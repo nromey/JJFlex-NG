@@ -70,8 +70,17 @@ namespace JJPortaudio
     /// nothing: the amount was an accident of the margin. The knee can sit
     /// above the close point, so the target can step when the decision
     /// closes; the release fades it in, as it always has at the gate setting.
-    /// With no room known (the stage driven directly) the knee is the close
-    /// point, as before. 1:1 is no attenuation at all.</item>
+    /// ABOVE the room the attenuation eases off one dB per dB at every ratio
+    /// (2:1's own slope), never (ratio - 1): the detector rides the room's
+    /// peaks and the gain rises fast and falls slowly, so the stage follows
+    /// the room's loudest moments, and at (ratio - 1) dB per dB a strong ratio
+    /// gave back most of its depth on every peak. Measured on pink noise at
+    /// depth 25 before this: 6:1 took the room down about 16.6 dB and 10:1
+    /// only 12.8, a stronger setting turning it down less. With one dB per dB
+    /// the attenuation at any reading rises with the ratio, so every stronger
+    /// stop turns the room down at least as much as a weaker one, and 2:1 is
+    /// exactly as it was. With no room known (the stage driven directly) the
+    /// knee is the close point, as before. 1:1 is no attenuation at all.</item>
     /// <item><b>The gate setting</b> (<see cref="GateSetting"/>): the fixed
     /// <see cref="RangeDb"/> attenuation whenever the decision is closed,
     /// which is the gate as it was before the conversion, sample for sample.
@@ -417,7 +426,10 @@ namespace JJPortaudio
             // The ratio's knee (#1349): depth / ratio over the room, which sits
             // the margin under the threshold; the close point when no room is known.
             float roomBelow = _roomBelowThresholdDb;
-            double kneeDb = float.IsFinite(roomBelow) ? thresholdDb - roomBelow + rangeDb / Math.Max(1.0, ratio) : closeDb;
+            bool roomKnown = float.IsFinite(roomBelow);
+            double kneeDb = roomKnown ? thresholdDb - roomBelow + rangeDb / Math.Max(1.0, ratio) : closeDb;
+            double roomDb = roomKnown ? thresholdDb - roomBelow : double.NaN;
+            double ratioLess2 = ratio - 2.0;
             bool sideChain = _sideChainEnabled;
             if (sideChain) _sideChainFilter.Design(_sideChainLowHz, _sideChainHighHz, sampleRate);
             int la = _lookAheadFrames;
@@ -468,7 +480,13 @@ namespace JJPortaudio
                 {
                     // The expander's law: (ratio - 1) dB per dB below the knee,
                     // never past the depth (see class remarks for the knee).
-                    double attDb = Math.Min(rangeDb, ratioLess1 * (kneeDb - envDb));
+                    // Above the room it eases off ONE dB per dB at every ratio
+                    // (#1349 repair, see class remarks): the ratio's own slope,
+                    // (ratio - 1), less (ratio - 2). That correction is exactly
+                    // zero at 2:1, so 2:1 is unchanged sample for sample.
+                    double attDb = ratioLess1 * (kneeDb - envDb);
+                    if (roomKnown && envDb > roomDb) attDb += ratioLess2 * (envDb - roomDb);
+                    attDb = Math.Min(rangeDb, attDb);
                     target = attDb <= 0.0 ? 1f : (float)Math.Exp(-attDb * DbToNeper);
                 }
 

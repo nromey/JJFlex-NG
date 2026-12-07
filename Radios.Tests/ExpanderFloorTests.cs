@@ -222,6 +222,50 @@ namespace Radios.Tests
             Assert.InRange(old.AttenuationDb, before - 0.05, before + 0.05);
         }
 
+        /// <summary>
+        /// #1349 repair 1 (B1): above the room the attenuation eases off one
+        /// dB per dB at every ratio, so at any level the stage reads while it
+        /// is closed, a stronger ratio turns it down at least as much as a
+        /// weaker one. At (ratio - 1) dB per dB, the law before this repair,
+        /// a level 2 dB over the room at depth 25 came down 4.5 dB at 10:1
+        /// and 12.75 at 4:1. The end-to-end order on noise that rises and falls is held by
+        /// JJFlexWpf.Tests' ExpanderStrengthMonotoneTests; this is the law
+        /// itself, on steady levels the detector reads exactly.
+        /// </summary>
+        [Theory]
+        [InlineData(25f)]
+        [InlineData(12f)]
+        [InlineData(6f)]
+        public void Above_the_room_a_stronger_ratio_never_turns_a_level_down_less(float depth)
+        {
+            float[] ratios = { 1.5f, 2f, 3f, 4f, 6f, 10f, 20f };
+            double room = -48;
+            float threshold = -40f;   // margin 8: the decision closes 5 dB over the room
+            foreach (double over in new[] { 0.5, 1.0, 2.0, 4.0 })
+            {
+                double last = double.NegativeInfinity;
+                foreach (float ratio in ratios)
+                {
+                    var g = new TxNoiseGate { Enabled = true, ThresholdDb = threshold, GateSetting = false, RatioToOne = ratio, RangeDb = depth, RoomBelowThresholdDb = 8f };
+                    Steady(g, room + over, 3.0);
+                    double law = Math.Max(0, depth * (1 - 1 / ratio) - over);
+                    _out.WriteLine($"depth {depth}, {over} dB over the room, {ratio}:1: {g.AttenuationDb:F3} dB (law {law:F3})");
+                    Assert.InRange(g.AttenuationDb, law - 0.05, law + 0.05);
+                    Assert.True(g.AttenuationDb >= last - 0.001, $"{ratio}:1 turned a level {over} dB over the room down {g.AttenuationDb:F2} dB, less than the weaker ratio's {last:F2}");
+                    last = g.AttenuationDb;
+                }
+            }
+
+            // Positive control: under the room the ratio's own slope still rules,
+            // (ratio - 1) dB more per dB, so the instrument sees the slopes differ.
+            var two = new TxNoiseGate { Enabled = true, ThresholdDb = threshold, GateSetting = false, RatioToOne = 2f, RangeDb = 40f, RoomBelowThresholdDb = 8f };
+            var four = new TxNoiseGate { Enabled = true, ThresholdDb = threshold, GateSetting = false, RatioToOne = 4f, RangeDb = 40f, RoomBelowThresholdDb = 8f };
+            Steady(two, room - 3, 3.0);
+            Steady(four, room - 3, 3.0);
+            Assert.InRange(two.AttenuationDb, 20 + 3 - 0.05, 20 + 3 + 0.05);
+            Assert.InRange(four.AttenuationDb, 30 + 9 - 0.05, 30 + 9 + 0.05);
+        }
+
         [Fact]
         public void One_to_one_turns_nothing_down_wherever_the_room_is()
         {
