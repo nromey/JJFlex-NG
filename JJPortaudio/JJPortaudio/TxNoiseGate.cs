@@ -42,9 +42,9 @@ namespace JJPortaudio
     /// Level model: the detector (<see cref="ExpanderDetector"/>) is an
     /// envelope of the per-frame channel-power sum, the same accounting
     /// BS.1770 uses (a -10 dBFS sine duplicated on both channels has a power
-    /// sum of -10 dB). It rises in half a millisecond and falls in fifty, so
-    /// it rides a signal's peaks: about 2.8 dB over a steady tone's level, and
-    /// on steady noise several dB over its average.
+    /// sum of -10 dB). On the S3 trial branch it averages over ten
+    /// milliseconds, scaled to read a steady tone 2.8 dB over its level, as
+    /// the old peak-riding envelope did (see <see cref="ExpanderDetector"/>).
     ///
     /// Thread model: Process runs on the PortAudio callback thread; property
     /// setters run on UI threads. All tunables are volatile floats read once
@@ -540,42 +540,58 @@ namespace JJPortaudio
     }
 
     /// <summary>
-    /// The expander's detector: a power envelope of the per-frame
-    /// channel-power sum that rises in half a millisecond and falls in fifty
-    /// (fast rise so the stage can open on a word onset, moderate fall so it
-    /// tracks speech level rather than the waveform inside a syllable). ONE
-    /// definition, used by <see cref="TxNoiseGate"/> and by the room's meter
-    /// (<see cref="TxRoomFloor"/>, #1349), so the floor the threshold is set
-    /// from is read on exactly what the stage compares with the threshold.
-    /// The coefficients are floats, as the gate always had them, so the gate
-    /// setting stays the old gate sample for sample (S7).
+    /// The expander's detector: an AVERAGE of the per-frame channel-power
+    /// sum over ten milliseconds (one time constant, rising and falling
+    /// alike), the way WDSP's expander averages its level (#1349, the S3
+    /// trial on <c>sprint49/expander-trial-s3</c>, ruled by Noel 2026-12-07
+    /// "yes", setting aside the 23 November "saved gates keep their sound"
+    /// ruling for this trial only). ONE definition, used by
+    /// <see cref="TxNoiseGate"/> and by the room's meter
+    /// (<see cref="TxRoomFloor"/>), so the floor the threshold is set from is
+    /// read on exactly what the stage compares with the threshold.
+    /// <para>Until this trial it was an envelope that rose in half a
+    /// millisecond and fell in fifty, so it rode the peaks of whatever it
+    /// heard: in a pause it took a few hundred milliseconds to fall from a
+    /// word to the room, so pauses under a second came down little. An
+    /// average falls in a few tens of milliseconds and reads steady noise
+    /// near its average, not its peaks.</para>
+    /// <para><b>Its scale is kept where the old one read a steady tone</b>
+    /// (<see cref="ToneBiasDb"/>, 2.8 dB over the tone's level, the figure
+    /// measured for the old envelope and pinned by the WDSP mapping's tests),
+    /// so a threshold set by hand opens on a steady tone exactly where it
+    /// did, and WDSP's mode is sent exactly what it was. The automatic
+    /// threshold does not see the constant at all: the room is read with
+    /// this same detector, so it cancels.</para>
     /// </summary>
     internal struct ExpanderDetector
     {
-        /// <summary>The rise and fall time constants, seconds.</summary>
-        internal const float AttackSec = 0.0005f, ReleaseSec = 0.050f;
+        /// <summary>The averaging time constant, seconds: ten milliseconds, as WDSP's expander.</summary>
+        internal const float AverageSec = 0.010f;
 
-        private float _attack, _release;
+        /// <summary>How far over a steady tone's level the reading sits, dB: where the old peak-riding envelope read a tone (see remarks).</summary>
+        internal const double ToneBiasDb = 2.8;
+
+        private static readonly double ToneScale = Math.Pow(10.0, ToneBiasDb / 10.0);
+
+        private float _coeff;
         private uint _rate;
 
-        /// <summary>The smoothed channel-power sum.</summary>
+        /// <summary>The averaged channel-power sum, unscaled (zero resets it).</summary>
         public double Power;
 
-        /// <summary>Set the coefficients for a rate (two exponentials when it changes; nothing otherwise).</summary>
+        /// <summary>Set the coefficient for a rate (one exponential when it changes; nothing otherwise).</summary>
         public void Design(uint sampleRate)
         {
             if (sampleRate == _rate) return;
             _rate = sampleRate;
-            _attack = TxNoiseGate.CoeffForSec(AttackSec, sampleRate);
-            _release = TxNoiseGate.CoeffForSec(ReleaseSec, sampleRate);
+            _coeff = TxNoiseGate.CoeffForSec(AverageSec, sampleRate);
         }
 
-        /// <summary>One frame's channel-power sum in; the smoothed power out.</summary>
+        /// <summary>One frame's channel-power sum in; the averaged power out, on the detector's scale.</summary>
         public double Step(double power)
         {
-            double coeff = power > Power ? _attack : _release;
-            Power += (power - Power) * coeff;
-            return Power;
+            Power += (power - Power) * _coeff;
+            return Power * ToneScale;
         }
     }
 }

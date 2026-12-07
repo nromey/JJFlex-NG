@@ -2190,10 +2190,14 @@ namespace JJFlexWpf
         /// How far above a steady tone's peak level our detector reads, dB,
         /// MEASURED: 2.8 (a -40 dB threshold opens for a tone of peak -42.8 dB,
         /// from 300 Hz to 2 kHz, side-chain filter on or off; pinned in
-        /// <c>TxWdspExpanderTwinTests</c>). Its envelope rises in 0.5 ms and
-        /// falls in 50 ms, so on a sine it rides the power's peaks (2A squared,
+        /// <c>TxWdspExpanderTwinTests</c>). Its old envelope rose in 0.5 ms and
+        /// fell in 50 ms, so on a sine it rode the power's peaks (2A squared,
         /// +3 dB) rather than their mean; DEXP's ten-millisecond average does
         /// not. So the mapping moves DEXP's threshold down by this as well.
+        /// On the S3 trial branch our detector averages over ten milliseconds
+        /// too, and its scale is set to read a tone this same 2.8 dB over its
+        /// level (<c>JJPortaudio.ExpanderDetector.ToneBiasDb</c>), so this
+        /// figure, and what WDSP's mode is sent, do not change.
         /// </summary>
         internal const double OurToneBiasDb = 2.8;
 
@@ -2201,7 +2205,8 @@ namespace JJFlexWpf
         /// Our threshold, on our detector's scale, as DEXP's threshold setting,
         /// with its side-channel filter on or off: so one steady tone opens both
         /// at the same level. Speech is not a steady tone, and the two detectors'
-        /// dynamics differ (ours rides peaks, DEXP's averages), so on a voice the
+        /// dynamics differ (ours rode peaks until the S3 trial, and now averages
+        /// power where DEXP averages magnitude), so on a voice the
         /// two modes open within a decibel or two of each other, not exactly.
         /// </summary>
         internal static double MapThresholdDb(float ourThresholdDb, bool sideFilter) =>

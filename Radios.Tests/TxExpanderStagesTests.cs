@@ -115,7 +115,8 @@ namespace Radios.Tests
             var g = new TxNoiseGate { Enabled = true, ThresholdDb = threshold, GateSetting = false, RatioToOne = ratio, RangeDb = 25f };
             double level = threshold - TxNoiseGate.CloseBelowThresholdDb - belowClose;
             double ph = 0;
-            var sig = Quadrature(997, level, (int)(2.5 * Fs), ref ph);
+            // The S3 trial's detector reads a steady pair ToneBiasDb over its power: made that much quieter, the detector reads `level`.
+            var sig = Quadrature(997, level - ExpanderDetector.ToneBiasDb, (int)(2.5 * Fs), ref ph);
             Run(g.Process, sig);
             Assert.InRange(g.AttenuationDb, expected - 0.25, expected + 0.25);
         }
@@ -126,7 +127,7 @@ namespace Radios.Tests
             // Just below the close point the attenuation is near zero, not the depth.
             var g = new TxNoiseGate { Enabled = true, ThresholdDb = -40f, GateSetting = false, RatioToOne = 4f, RangeDb = 40f };
             double ph = 0;
-            Run(g.Process, Quadrature(997, -43.5, (int)(2.5 * Fs), ref ph));
+            Run(g.Process, Quadrature(997, -43.5 - ExpanderDetector.ToneBiasDb, (int)(2.5 * Fs), ref ph));   // the detector reads -43.5 (S3 trial's scale)
             Assert.InRange(g.AttenuationDb, 1.0, 2.0); // (4 - 1) x 0.5 dB
         }
 
@@ -142,14 +143,24 @@ namespace Radios.Tests
             return Stereo(a.Concat(b).Concat(c).Concat(d).ToArray());
         }
 
+        /// <summary>
+        /// S7 ("a saved gate keeps its sound") is SET ASIDE on this branch, the S3
+        /// trial (#1349, Noel 2026-12-07: "yes"): the detector averages over ten
+        /// milliseconds, so the gate setting is no longer the old gate sample for
+        /// sample. Until the trial this test asserted exactly that equality on the
+        /// harness signal; it now pins what a migrated gate still keeps and where it
+        /// differs, so the change to saved gates is stated, not silent: audio well
+        /// over the threshold passes untouched, a long quiet stretch comes down by
+        /// the whole depth in both, and the two differ only around the edges.
+        /// </summary>
         [Fact]
-        public void At_the_migrated_state_the_expander_is_the_old_gate_sample_for_sample()
+        public void At_the_migrated_state_the_S3_trial_gate_keeps_the_old_gates_depth_and_passing_and_differs_only_at_the_edges()
         {
             var oldGate = new FrozenTxNoiseGate { Enabled = true, ThresholdDb = -45f, AttackMs = 3, HoldMs = 150, ReleaseMs = 200, RangeDb = 25 };
             var newGate = new TxNoiseGate { Enabled = true, ThresholdDb = -45f, AttackMs = 3, HoldMs = 150, ReleaseMs = 200, RangeDb = 25,
                 GateSetting = true, SideChainEnabled = false, LookAheadMs = 0 };
             oldGate.ResetsOnStreamGap = newGate.ResetsOnStreamGap = false;
-            var x1 = HarnessSignal(); var x2 = (float[])x1.Clone();
+            var x0 = HarnessSignal(); var x1 = (float[])x0.Clone(); var x2 = (float[])x0.Clone();
             // Key-downs midway, as the conditioner tells them.
             var b1 = new float[Buf]; var b2 = new float[Buf];
             for (int at = 0, k = 0; at < x1.Length; at += Buf, k++)
@@ -158,8 +169,26 @@ namespace Radios.Tests
                 if (k == 300 || k == 700) { oldGate.ResetOpen(); newGate.ResetOpen(); }
                 Array.Copy(x1, at, b1, 0, n); Array.Copy(x2, at, b2, 0, n);
                 oldGate.Process(b1, n, Fs); newGate.Process(b2, n, Fs);
-                for (int i = 0; i < n; i++) Assert.Equal(b1[i], b2[i]);
+                Array.Copy(b1, 0, x1, at, n); Array.Copy(b2, 0, x2, at, n);
             }
+            // The loud tone (the harness's third part, -15 dB, 30 dB over the threshold): both pass it,
+            // past its first 50 ms, within a hundredth of a decibel.
+            int toneAt = (int)((4.0 + 1.5) * Fs) * 2, toneLen = (int)(0.3 * Fs) * 2, skip = (int)(0.05 * Fs) * 2;
+            double toneIn = 20 * Math.Log10(Rms(x0, toneAt + skip, toneLen - skip));
+            Assert.InRange(toneIn - 20 * Math.Log10(Rms(x1, toneAt + skip, toneLen - skip)), -0.01, 0.01);
+            Assert.InRange(toneIn - 20 * Math.Log10(Rms(x2, toneAt + skip, toneLen - skip)), -0.01, 0.01);
+            // Half a second of the quiet white hiss (its average 14 dB under the threshold), from 0.7 s into
+            // it, before the second key-down at 7.0 s re-opens both: the trial's gate takes it down by the
+            // whole depth. The old gate's peak-riding detector read this hiss close enough to its close point
+            // to stay part open: one of the ways a saved gate set by hand now sounds different.
+            int end = (int)(7.0 * Fs) * 2, from = (int)(6.5 * Fs) * 2;
+            double inDb = 20 * Math.Log10(Rms(x0, from, end - from));
+            double oldDown = inDb - 20 * Math.Log10(Rms(x1, from, end - from)), newDown = inDb - 20 * Math.Log10(Rms(x2, from, end - from));
+            // (Not the whole depth yet: the release is a one-pole, and 25 dB takes about a second to arrive. S4's ground.)
+            Assert.True(newDown > 15, $"the trial's gate took the hiss down {newDown:F1} dB");
+            Assert.True(oldDown < newDown - 3, $"the old gate took the hiss down {oldDown:F1} dB, the trial's {newDown:F1}");
+            // Positive control: they are no longer the same gate sample for sample (S7 set aside).
+            Assert.Contains(Enumerable.Range(0, x0.Length), i => x1[i] != x2[i]);
         }
 
         [Fact]

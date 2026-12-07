@@ -288,9 +288,17 @@ namespace Radios.Tests
         }
 
         /// <summary>A steady channel-power sum at a level (dB) for a while.</summary>
+        /// <summary>
+        /// A steady level the detector reads as <paramref name="db"/>: a quadrature
+        /// pair, whose channel-power sum is constant. On the S3 trial branch the
+        /// detector's scale reads a steady signal <see cref="ExpanderDetector.ToneBiasDb"/>
+        /// over its power (where the old peak-riding envelope read a tone), so the
+        /// pair is made that much quieter: these tests pin the law against what
+        /// the detector reads, which the trial does not change.
+        /// </summary>
         private static void Steady(TxNoiseGate g, double db, double seconds)
         {
-            double a = Math.Pow(10, db / 20), phase = 0;
+            double a = Math.Pow(10, (db - ExpanderDetector.ToneBiasDb) / 20), phase = 0;
             var b = new float[Frames * 2];
             g.ResetsOnStreamGap = false;
             for (int k = 0; k < (int)(seconds * Fs / Frames); k++)
@@ -341,10 +349,16 @@ namespace Radios.Tests
         [InlineData(2f, true)]
         public void A_short_gap_between_syllables_is_held_open_so_a_word_is_not_chopped(float ratio, bool gate)
         {
-            // Two-syllable words: 250 ms, a 400 ms gap, 250 ms, then 2 s of pause.
+            // Two-syllable words: 250 ms, a 200 ms gap, 250 ms, then 2 s of pause.
             // The detector falls under the close point part way through the gap;
             // the hold must keep the stage open until the second syllable.
-            int key = 15 * (int)Fs, syl = (int)(0.25 * Fs), inner = (int)(0.40 * Fs), pause = 2 * (int)Fs;
+            // The gap was 400 ms until the S3 trial (#1349): the old detector took
+            // a few hundred milliseconds to fall from a word to the room, so with
+            // the hold it bridged 400 ms. The trial's ten-millisecond average falls
+            // in tens of milliseconds, so the hold alone bridges a gap: measured,
+            // the end of a 400 ms gap now comes down about 5 dB, and a 200 ms gap
+            // (the hold plus the fall) none.
+            int key = 15 * (int)Fs, syl = (int)(0.25 * Fs), inner = (int)(0.20 * Fs), pause = 2 * (int)Fs;
             var room = Room("pink", -50, key + 12 * (2 * syl + inner + pause) + (int)Fs, 33);
             var first = new List<(int Start, int End)>();
             var x = room;
