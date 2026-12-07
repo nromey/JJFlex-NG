@@ -19,16 +19,18 @@ namespace Radios
     /// lock, the sends) and the radio's own chokepoints ask the same judge.</para>
     /// <para><b>Where it is asked</b> (#1307): the operator's doors (push to talk,
     /// the lock, the voice sends, recorder playback, the VOX doors) and, beside
-    /// every <see cref="RefusedForNoCallsign"/> chokepoint except tune, the radio's
-    /// admission boundary: transmit going on (<c>EnqueueKeyOn</c>), the antenna
-    /// tuner going on (lockout only, no 60 m rule), VOX or break-in going on, both
-    /// forms of <c>SendCW</c>, the Fix tool's injected and spoken transmit checks,
-    /// and <c>TransmitKillSwitch.RaiseCarrier</c> for MOX. So a route with no door
-    /// of its own (the Fix tool) is refused too; SendCW(char) is guarded but has no
-    /// caller today: there is no CW typing route in the app, and CW reaches the radio
-    /// only through the message keys (KeyCommands.SendCWMessage). Tune, the Fix tool's
-    /// tune check and a tune carrier are never asked (ruled 2026-11-18). An unkey,
-    /// tune off, tuner off and VOX off are never refused.</para>
+    /// every <see cref="RefusedForNoCallsign"/> chokepoint except tune and the
+    /// antenna tuner, the radio's admission boundary: transmit going on
+    /// (<c>EnqueueKeyOn</c>), VOX or break-in going on, both forms of
+    /// <c>SendCW</c>, the Fix tool's injected and spoken transmit checks, and
+    /// <c>TransmitKillSwitch.RaiseCarrier</c> for MOX. So a route with no door of
+    /// its own (the Fix tool) is refused too; SendCW(char) is guarded but has no
+    /// caller today: there is no CW typing route in the app, and CW reaches the
+    /// radio only through the message keys (KeyCommands.SendCWMessage). Tune, the
+    /// antenna tuner (its door, its setter and its own queued key; ruled by Noel
+    /// 2026-12-07, night question J9: "go back to tune's treatment"), the Fix
+    /// tool's tune check and a tune carrier are never asked (ruled 2026-11-18). An
+    /// unkey, tune off, tuner off and VOX off are never refused.</para>
     /// <para><b>A limit:</b> turning VOX or break-in on is judged at that moment
     /// only. Once either is on, the radio keys itself on voice or the key wherever
     /// it is tuned, and no chokepoint of ours sees that.</para>
@@ -42,9 +44,12 @@ namespace Radios
     {
         /// <summary>
         /// The verdict of the application's judge on transmitting now, with the
-        /// 60 m rule asked or not (<paramref name="sixtyMeterRule"/>: false for
-        /// the antenna tuner, which raises a tune carrier). Allowed when no judge
-        /// was handed in, or it throws.
+        /// 60 m rule asked or not (<paramref name="sixtyMeterRule"/>). No product
+        /// caller passes false since repair round 4 of junk box batch 31 (the
+        /// antenna tuner, which did, is no longer asked the rules at all); the
+        /// flag is kept rather than changing the delegate's signature (the
+        /// orchestrator's decision). Allowed when no judge was handed in, or it
+        /// throws.
         /// </summary>
         public TransmitVerdict TransmitRulesVerdict(bool sixtyMeterRule)
         {
@@ -71,7 +76,8 @@ namespace Radios
         /// <see cref="RefusedForNoCallsign"/>, and never for tune.
         /// </summary>
         /// <param name="what">What would have keyed, for the trace.</param>
-        /// <param name="sixtyMeterRule">False for the antenna tuner, which raises a tune carrier.</param>
+        /// <param name="sixtyMeterRule">Whether the 60 m rule is asked; no product caller passes false
+        /// since repair round 4 (see <see cref="TransmitRulesVerdict"/>).</param>
         /// <param name="spokenPrefix">Said before the sentence where what is refused is not a
         /// transmission (turning VOX or break-in on).</param>
         internal string? TransmitRulesRefusal(string what, bool sixtyMeterRule = true, string? spokenPrefix = null)
@@ -95,33 +101,34 @@ namespace Radios
         /// <summary>
         /// Set only while the automatic tuner's own queued key runs
         /// (<see cref="KeyForTheTuner"/>), and read by <c>EnqueueKeyOn</c>, so that
-        /// key asks the lockout alone, as the tuner's start did (repair round 1 of
-        /// junk box batch 31). Thread-static, like <c>t_keyAskedHere</c>: the key
-        /// is written synchronously on the queue's thread inside
-        /// <c>WriteAtuStartIfCurrent</c>'s lock, so the marker cannot reach any
-        /// other key.
+        /// one key is not asked the transmit rules at all: the antenna tuner has
+        /// tune's treatment (ruled by Noel 2026-12-07, night question J9; repair
+        /// round 4 of junk box batch 31). Thread-static, like <c>t_keyAskedHere</c>,
+        /// and set and cleared around the one synchronous assignment: the key is
+        /// written on the queue's thread inside <c>WriteAtuStartIfCurrent</c>'s lock,
+        /// so the marker cannot reach any other key. Never replace it with a field
+        /// that outlives the assignment (<c>_atuKeyQueuedFor</c>,
+        /// <c>FlexTunerOn</c>): both stay set for the whole ATU cycle, and a push to
+        /// talk during the cycle would then skip the rules.
         /// </summary>
-        [ThreadStatic] private static bool t_tunerKeyLeavesSixtyMeterRule;
+        [ThreadStatic] private static bool t_tunerKeySkipsTransmitRules;
 
         /// <summary>
         /// The automatic tuner's key: <c>Transmit = true</c>, the public setter,
         /// on purpose (so whatever that setter records for a key-down is recorded
-        /// for the tuner's too), with the 60 m rule left out of
-        /// <c>EnqueueKeyOn</c>'s ask. The 60 m rule is not asked for the tuner,
-        /// which raises a tune carrier (the orchestrator's decision, night
-        /// question J4); before this the setter's own ask used the default and
-        /// refused our key while <c>atu start</c> still went out. The marker is
-        /// cleared even when the key throws.
+        /// for the tuner's too), with the transmit rules left out of
+        /// <c>EnqueueKeyOn</c>'s asks. The teardown and callsign asks stay. The
+        /// marker is cleared even when the key throws.
         /// </summary>
         private void KeyForTheTuner()
         {
-            t_tunerKeyLeavesSixtyMeterRule = true;
+            t_tunerKeySkipsTransmitRules = true;
             try { Transmit = true; }
-            finally { t_tunerKeyLeavesSixtyMeterRule = false; }
+            finally { t_tunerKeySkipsTransmitRules = false; }
         }
 
         /// <summary>For tests: whether the tuner's marker is set on this thread.</summary>
-        internal static bool TunerKeyMarkerSet => t_tunerKeyLeavesSixtyMeterRule;
+        internal static bool TunerKeyMarkerSet => t_tunerKeySkipsTransmitRules;
 
         /// <summary><see cref="TransmitRulesRefusal"/> as yes or no, for a chokepoint.</summary>
         internal bool RefusedByTransmitRules(string what, bool sixtyMeterRule = true, string? spokenPrefix = null)

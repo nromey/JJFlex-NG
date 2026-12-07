@@ -208,24 +208,35 @@ public sealed class TransmitRulesDoorsTests : IDisposable
         return main;
     }
 
+    /// <summary>
+    /// Repair round 4 (ruled by Noel 2026-12-07, night question J9: "Have it go
+    /// back to tunes treatment"): the antenna tuner's door is never asked the
+    /// transmit rules, so with the rules refusing it is admitted and says nothing.
+    /// Until then this pinned "asks the lockout alone and says only the refusal",
+    /// and changes on purpose. Its own refusals still stop it and are said alone.
+    /// </summary>
     [Fact]
-    public void The_antenna_tuner_s_door_asks_the_lockout_alone_and_says_only_the_refusal()
+    public void The_antenna_tuner_s_door_is_never_asked_the_transmit_rules()
     {
-        var asked = new List<bool>();
-        ZeroPowerDoors.TransmitRulesOverride = (_, sixty) => { asked.Add(sixty); return _verdict; };
+        int rulesAsked = 0;
+        ZeroPowerDoors.TransmitRulesOverride = (_, _) => { rulesAsked++; return TransmitVerdict.LockoutFrequency; };
         var main = MainWith(_rig);
-        _verdict = TransmitVerdict.LockoutFrequency;
-        bool refused = false;
+        bool refused = true;
         var said = Said(() => refused = TunerStartRefused(main));
-        Assert.True(refused);                              // the press stops: FlexTunerOn is never set
-        Assert.Equal(new[] { Frequency }, said);           // the refusal, and no "ATU tuning"
-        Assert.DoesNotContain(Lexicon.Get("audio.tune.atu_tuning"), said);
-        Assert.Equal(new[] { false }, asked);              // the 60 m rule is not asked for the tuner
-        Assert.False(_rig.FlexTunerOn);
+        Assert.False(refused);                             // admitted: the press goes on to start the tuner
+        Assert.Empty(said);
+        Assert.Equal(0, rulesAsked);
 
+        // Positive control: the door still refuses at zero tune power, and says only that.
         ZeroPowerDoors.Forget();
-        _verdict = TransmitVerdict.Allowed;                // positive control
-        Assert.False(TunerStartRefused(main));
+        ZeroPowerDoors.AtZeroOverride = (_, tune) => tune;
+        refused = false;
+        said = Said(() => refused = TunerStartRefused(main));
+        Assert.True(refused);
+        Assert.Equal(new[] { RadioPowerFloor.TuneRefusal }, said);
+        Assert.DoesNotContain(Lexicon.Get("audio.tune.atu_tuning"), said);
+        Assert.Equal(0, rulesAsked);
+        Assert.False(_rig.FlexTunerOn);
     }
 
     // Repair round 2 (the #1307 re-checks' N2 and N5): ZeroPowerDoors.RulesVerdict
@@ -246,9 +257,9 @@ public sealed class TransmitRulesDoorsTests : IDisposable
         Assert.Equal(new[] { Lexicon.Get("audio.check.teardown_refuses") }, said);
         Assert.Equal(0, rulesAsked);                       // the rules were not asked before the teardown answered
         ZeroPowerDoors.Forget();
-        ZeroPowerDoors.TeardownOverride = _ => false;      // positive control: past the teardown, the rules are asked
-        Assert.True(TunerStartRefused(main));
-        Assert.Equal(1, rulesAsked);
+        ZeroPowerDoors.TeardownOverride = _ => false;      // positive control: past the teardown it is admitted,
+        Assert.False(TunerStartRefused(main));             // and still never asked the rules (repair 4, J9)
+        Assert.Equal(0, rulesAsked);
     }
 
     [Fact]
@@ -258,18 +269,21 @@ public sealed class TransmitRulesDoorsTests : IDisposable
         ZeroPowerDoors.TransmitRulesOverride = (_, _) => { rulesAsked++; return TransmitVerdict.LockoutFrequency; };
         Assert.False(ZeroPowerDoors.RefuseTunePress(_rig, "the tune carrier"));
         Assert.False(ZeroPowerDoors.RefuseTunePress(_rig, "the tune menu", afterMenu: true));
+        Assert.False(ZeroPowerDoors.RefuseTunerStart(_rig, "the antenna tuner"));   // nor the tuner's, since repair 4 (J9)
         Assert.Equal(0, rulesAsked);
-        Assert.True(ZeroPowerDoors.RefuseTunerStart(_rig, "the antenna tuner"));   // positive control: the tuner's door does ask
+        Assert.NotNull(ZeroPowerDoors.TransmitRulesRefusalAt(null, _rig));         // positive control: a door that asks is counted
         Assert.Equal(1, rulesAsked);
     }
 
     /// <summary>
     /// The tuner's door asks, in order: an Audio Check teardown, the callsign
-    /// (with the callsign check ON), zero tune power, then the lockout alone.
-    /// Each question is recorded; a refusal at one stops every later one.
+    /// (with the callsign check ON), then zero tune power, and never the transmit
+    /// rules (repair round 4, J9; until then the lockout came fourth, and this
+    /// changes on purpose). Each question is recorded; a refusal at one stops
+    /// every later one.
     /// </summary>
     [Fact]
-    public void The_antenna_tuner_s_door_asks_teardown_then_callsign_then_tune_power_then_the_lockout_alone()
+    public void The_antenna_tuner_s_door_asks_teardown_then_callsign_then_tune_power_and_never_the_rules()
     {
         var asked = new List<string>();
         string refuseAt = "";
@@ -280,9 +294,9 @@ public sealed class TransmitRulesDoorsTests : IDisposable
         ZeroPowerDoors.TransmitRulesOverride = (_, sixty) =>
         {
             asked.Add(sixty ? "lockout and 60 m" : "lockout");
-            return refuseAt == "lockout" ? TransmitVerdict.LockoutFrequency : TransmitVerdict.Allowed;
+            return TransmitVerdict.LockoutFrequency;   // the rules would refuse, if they were asked
         };
-        var all = new[] { "teardown", "callsign", "tune power", "lockout" };
+        var all = new[] { "teardown", "callsign", "tune power" };
 
         Assert.False(ZeroPowerDoors.RefuseTunerStart(_rig, "the antenna tuner"));
         Assert.Equal(all, asked);                          // nothing refuses: every question, in order
@@ -303,7 +317,9 @@ public sealed class TransmitRulesDoorsTests : IDisposable
     /// teardown refusals were said at once, as the menu closed, and could be cut.
     /// The menu's handler cannot run windowless, so its statement is pinned by
     /// source and the door is driven with afterMenu: nothing said at once, the
-    /// same refusal after the menu's wait.
+    /// same refusal after the menu's wait. Since repair round 4 (J9) the door asks
+    /// no transmit rules; the wait stays for its teardown, callsign and tune
+    /// power refusals.
     /// </summary>
     [Fact]
     public void The_menu_s_Start_tune_asks_the_tuner_s_door_after_the_menu_closes()
@@ -315,13 +331,16 @@ public sealed class TransmitRulesDoorsTests : IDisposable
             + ": ZeroPowerDoors.RefuseTunePress(Rig, \"the ATU menu\", afterMenu: true))) return; "
             + "_window.StartATUTuneCycle();", menu, StringComparison.Ordinal);
 
+        // Repair round 4 (J9): the door no longer asks the rules; the menu's wait
+        // stays for its own refusals (teardown, callsign, tune power), shown here
+        // with zero tune power.
         int asked = 0;
-        ZeroPowerDoors.TransmitRulesOverride = (_, sixty) => { asked++; Assert.False(sixty); return _verdict; };
-        _verdict = TransmitVerdict.LockoutFrequency;
+        ZeroPowerDoors.TransmitRulesOverride = (_, _) => { asked++; return TransmitVerdict.LockoutFrequency; };
+        ZeroPowerDoors.AtZeroOverride = (_, tune) => tune;
         string marker = "marker " + Guid.NewGuid().ToString("N");
         ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
         Assert.True(ZeroPowerDoors.RefuseTunerStart(_rig, "the ATU menu", afterMenu: true));
-        Assert.Equal(1, asked);
+        Assert.Equal(0, asked);
         Assert.Empty(ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker));   // nothing while the menu closes
         var deadline = DateTime.UtcNow.AddSeconds(5);
         List<string> later;
@@ -330,7 +349,8 @@ public sealed class TransmitRulesDoorsTests : IDisposable
             System.Threading.Thread.Sleep(50);
             later = ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker).ToList();
         } while (later.Count == 0 && DateTime.UtcNow < deadline);
-        Assert.Equal(new[] { Frequency }, later);   // the same refusal, after the menu's wait
+        Assert.Equal(new[] { RadioPowerFloor.TuneRefusal }, later);   // the refusal, after the menu's wait
+        Assert.Equal(0, asked);
     }
 
     [Fact]

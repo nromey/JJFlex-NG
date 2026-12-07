@@ -17,8 +17,9 @@ namespace Radios
         /// <param name="selectedHz">The selected slice's frequency, judged when there is no transmit slice.</param>
         /// <param name="selectedLow">The selected slice's filter low edge.</param>
         /// <param name="selectedHigh">The selected slice's filter high edge.</param>
-        /// <param name="sixtyMeterRule">Whether the 60 m rule is asked at all (false for the antenna
-        /// tuner, which raises a tune carrier: the orchestrator's decision for junk box batch 31).</param>
+        /// <param name="sixtyMeterRule">Whether the 60 m rule is asked at all. No product caller passes
+        /// false since repair round 4 of junk box batch 31 (the antenna tuner, which did, is no longer
+        /// asked the rules); kept rather than changing the judge's signature.</param>
         /// <remarks>
         /// <para><b>Two switches, independent.</b> The lockout
         /// (<see cref="LicenseConfig.TxLockout"/>, off by default) and the 60 m rules

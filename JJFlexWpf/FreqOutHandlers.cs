@@ -4460,8 +4460,9 @@ public class FreqOutHandlers
     /// judgement itself is <see cref="TransmitRules.Judge"/>; this gathers its
     /// inputs and traces.
     /// </summary>
-    /// <param name="sixtyMeterRule">Whether the 60 m rule is asked as well
-    /// (false for the antenna tuner, which raises a tune carrier).</param>
+    /// <param name="sixtyMeterRule">Whether the 60 m rule is asked as well. No
+    /// product caller passes false since repair round 4 of junk box batch 31 (the
+    /// antenna tuner, which did, is no longer asked the rules).</param>
     /// <remarks>
     /// <para>#1173: the TRANSMIT slice is judged, its frequency with its own
     /// filter signed per mode (<see cref="TransmitBandLockout"/>), so a split

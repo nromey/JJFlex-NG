@@ -91,83 +91,119 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         Assert.Equal(0, _asked);
     }
 
+    /// <summary>
+    /// Repair round 4 (ruled by Noel 2026-12-07, night question J9: "Have it go
+    /// back to tunes treatment"): the antenna tuner, like tune, is not asked the
+    /// transmit rules at all, neither the lockout nor the 60 m rule. This pinned
+    /// "refused by the lockout alone" until then, and changes on purpose. Off is
+    /// never asked either.
+    /// </summary>
     [Theory]
     [InlineData("manual", "transmit tune 1")]
     [InlineData("auto", "atu start")]
-    public void The_antenna_tuner_is_refused_by_the_lockout_alone_and_off_is_never_asked(string type, string command)
+    public void The_antenna_tuner_is_never_asked_the_transmit_rules_on_or_off(string type, string command)
     {
-        using var c = Judged();
+        using var c = Judged();   // the rules refuse everything here
         typeof(FlexBase).GetField("_FlexTunerType", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .SetValue(c.F.Rig, type == "manual" ? FlexBase.FlexTunerTypes.manual : FlexBase.FlexTunerTypes.auto);
         int before = Sent(c, command);
         c.F.Rig.FlexTunerOn = true;
         RunQueue(c);
-        Assert.Equal(before, Sent(c, command));
-        Assert.False(c.F.Rig.FlexTunerOn);
-        Assert.False(_lastSixty);                  // the 60 m rule is not asked for the tuner
-        _verdict = TransmitVerdict.Allowed;
-        c.F.Rig.FlexTunerOn = true;
-        RunQueue(c);
-        Assert.True(Sent(c, command) > before);
-        // Repair round 1 (the Opus checker's N5): off, really. With the rules
-        // refusing again, turning the tuner off is never refused, nor asked.
+        Assert.True(Sent(c, command) > before);   // admitted, and started
         Assert.True(c.F.Rig.FlexTunerOn);
-        _verdict = Refused;
-        _asked = 0;
+        Assert.Equal(0, _asked);                    // its door, its setter and its own key: never asked
         c.F.Rig.FlexTunerOn = false;
         RunQueue(c);
         Assert.False(c.F.Rig.FlexTunerOn);
         Assert.Equal(0, _asked);
+        _verdict = TransmitVerdict.Allowed;         // positive control: the same rules ask an ordinary key
+        c.F.Rig.Transmit = true;
+        RunQueue(c);
+        Assert.Equal(1, _asked);
     }
 
     /// <summary>
-    /// Repair round 1 (Codex's and the Opus checker's #1307 blocker): the
-    /// automatic tuner's own queued key, <c>Transmit = true</c>, reached
-    /// <c>EnqueueKeyOn</c> asking the 60 m rule, so with the lockout off and the
-    /// 60 m rule refusing, our key was refused and spoken while <c>atu start</c>
-    /// still went out. Judged here by the real pure judge
-    /// (<see cref="TransmitRules.Judge"/>) on every US operator's defaults, lockout
-    /// off and the box on, for a transmit slice on 60 m between the channels.
+    /// The automatic tuner's own queued key, <c>Transmit = true</c>, judged by the
+    /// real pure judge (<see cref="TransmitRules.Judge"/>) with the lockout and the
+    /// 60 m box both on and the transmit slice outside a Technician's privileges
+    /// (20 m phone): never asked, so its key and its <c>atu start</c> both go out
+    /// (repair round 4, J9: the tuner has tune's treatment). Until repair 4 this
+    /// pinned "asks the lockout alone", and changes on purpose. Every other key is
+    /// still asked, and refused.
     /// </summary>
     [Fact]
-    public void The_automatic_tuner_s_own_key_asks_the_lockout_alone_so_its_key_and_its_start_both_go_out()
+    public void The_automatic_tuner_s_own_key_is_never_asked_the_rules_so_its_key_and_its_start_both_go_out()
     {
         using var c = new RadioCase();
-        var license = new LicenseConfig { LicenseClass = HamBands.Bands.Licenses.extra, Country = "US" };
-        Assert.False(license.TxLockout);
+        var license = new LicenseConfig { LicenseClass = HamBands.Bands.Licenses.technition, Country = "US", TxLockout = true };
         Assert.True(license.EnforceTxRules);
-        var between = new TransmitSliceReading(5_340_000, "USB", 100, 2800) { TxFilterLow = 100, TxFilterHigh = 2900 };
+        var outside = new TransmitSliceReading(14_200_000, "USB", 100, 2800) { TxFilterLow = 100, TxFilterHigh = 2900 };
         var asked = new System.Collections.Generic.List<bool>();
-        var markerWhenAsked = new System.Collections.Generic.List<bool>();
         c.F.Rig.Callouts.JudgeTransmitHere = sixty =>
         {
             asked.Add(sixty);
-            markerWhenAsked.Add(FlexBase.TunerKeyMarkerSet);
-            return TransmitRules.Judge(license, between, 0, 0, 0, sixty, out _, out _, out _);
+            return TransmitRules.Judge(license, outside, 0, 0, 0, sixty, out _, out _, out _);
         };
-        Assert.False(c.F.Rig.TransmitRulesVerdict(sixtyMeterRule: true).IsAllowed);   // positive control: the rule refuses here
-        asked.Clear(); markerWhenAsked.Clear();
+        Assert.False(c.F.Rig.TransmitRulesVerdict(sixtyMeterRule: true).IsAllowed);   // positive control: the rules refuse here
+        asked.Clear();
 
         typeof(FlexBase).GetField("_FlexTunerType", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .SetValue(c.F.Rig, FlexBase.FlexTunerTypes.auto);
         c.F.Rig.FlexTunerOn = true;
         RunQueue(c);
 
-        Assert.Equal(new[] { false, false }, asked);        // the setter's ask, then the queued key's
-        Assert.Equal(new[] { false, true }, markerWhenAsked);
+        Assert.Empty(asked);                                 // the setter, and the queued key: never asked
         Assert.Equal(1, Sent(c, "xmit 1"));
         Assert.Equal(1, Sent(c, "atu start"));
         Assert.True(c.F.Rig.FlexTunerOn);
         Assert.False(FlexBase.TunerKeyMarkerSet);
 
-        // Any other key still asks the 60 m rule, and is refused here.
-        asked.Clear();
+        // Any other key is still asked, and refused here.
         c.F.Rig.FlexTunerOn = false;
         RunQueue(c);
         c.F.Rig.Transmit = true;
         RunQueue(c);
         Assert.Equal(new[] { true }, asked);
         Assert.Equal(1, Sent(c, "xmit 1"));
+    }
+
+    /// <summary>
+    /// The tuner's exemption is its own key's and nobody else's: while the tuner is
+    /// tuning (its latch set, its key and start queued or sent), a key made on the
+    /// test thread is still asked the rules once, and refused. Keying the
+    /// exemption off <c>FlexTunerOn</c> or <c>_atuKeyQueuedFor</c>, which stay set
+    /// for the whole cycle, would let it through.
+    /// </summary>
+    [Fact]
+    public void While_the_tuner_is_tuning_any_other_key_is_still_asked_the_rules()
+    {
+        using var c = Judged();   // the rules refuse
+        typeof(FlexBase).GetField("_FlexTunerType", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(c.F.Rig, FlexBase.FlexTunerTypes.auto);
+
+        // The tuner started, its key and start still queued: a key from here is asked.
+        c.F.Rig.FlexTunerOn = true;
+        Assert.True(c.F.Rig.FlexTunerOn);
+        c.F.Rig.Transmit = true;
+        Assert.Equal(1, _asked);
+
+        // The cycle's own key and start go out, never asked; the latch stays set.
+        RunQueue(c);
+        Assert.Equal(1, _asked);
+        Assert.Equal(1, Sent(c, "atu start"));
+        Assert.True(c.F.Rig.FlexTunerOn);
+
+        // Mid-cycle, after an unkey, a fresh key on this thread is asked once and refused.
+        c.F.Rig.Transmit = false;
+        RunQueue(c);
+        int keyed = Sent(c, "xmit 1");
+        Assert.True(c.F.Rig.FlexTunerOn);
+        _asked = 0;
+        c.F.Rig.Transmit = true;
+        RunQueue(c);
+        Assert.Equal(1, _asked);
+        Assert.Equal(keyed, Sent(c, "xmit 1"));
+        Assert.False(FlexBase.TunerKeyMarkerSet);
     }
 
     [Fact]
@@ -288,14 +324,14 @@ public sealed class TransmitRulesChokepointTests : IDisposable
     public void Every_chokepoint_asks_and_the_tune_routes_do_not()
     {
         string flex = Src("Radios/FlexBase.cs");
-        // Repair round 1: the tuner's own queued key leaves the 60 m rule out; every other key asks
-        // it, right after the callsign.
+        // Repair round 4 (J9): the tuner's own queued key is not asked the rules at all; every
+        // other key asks them, right after the callsign. The tuner's setter asks nothing.
         int callsign = flex.IndexOf("if (RefusedForNoCallsign(\"transmit\")) return;   // #335\n", StringComparison.Ordinal);
-        int rules = flex.IndexOf("if (RefusedByTransmitRules(\"transmit\", sixtyMeterRule: !t_tunerKeyLeavesSixtyMeterRule)) return;",
+        int rules = flex.IndexOf("if (!t_tunerKeySkipsTransmitRules && RefusedByTransmitRules(\"transmit\")) return;",
             Math.Max(callsign, 0), StringComparison.Ordinal);
         Assert.True(callsign > 0 && rules > callsign && rules - callsign < 400, "EnqueueKeyOn asks the rules right after the callsign");
         Assert.Contains("_atuKeyQueuedFor = atuGen; KeyForTheTuner();", flex, StringComparison.Ordinal);
-        Assert.Contains("if (value && RefusedByTransmitRules(\"antenna tuner\", sixtyMeterRule: false)) return;", flex, StringComparison.Ordinal);
+        Assert.DoesNotContain("RefusedByTransmitRules(\"antenna tuner\"", flex, StringComparison.Ordinal);
         Assert.Contains("if (RefusedByTransmitRules(\"a CW message\")) return false;", flex, StringComparison.Ordinal);
         Assert.Contains("if (RefusedByTransmitRules(\"CW typing\")) return false;", flex, StringComparison.Ordinal);
         Assert.Contains("&& RefusedByTransmitRules(\"VOX\", spokenPrefix:", flex, StringComparison.Ordinal);

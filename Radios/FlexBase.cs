@@ -8861,9 +8861,9 @@ namespace Radios
             t_keyAskedHere = null;
             if (RefusedForCheckTeardown("transmit")) return;
             if (RefusedForNoCallsign("transmit")) return;   // #335
-            // #1307: the lockout and the 60 m rules; the automatic tuner's own
-            // queued key asks the lockout only (TunerKeyLeavesSixtyMeterRule).
-            if (RefusedByTransmitRules("transmit", sixtyMeterRule: !t_tunerKeyLeavesSixtyMeterRule)) return;
+            // #1307: the lockout and the 60 m rules; never for the automatic
+            // tuner's own queued key, which has tune's treatment (J9, repair 4).
+            if (!t_tunerKeySkipsTransmitRules && RefusedByTransmitRules("transmit")) return;
             if (TxReferenceArmed) txFilePlayer.RestartOnNextBuffer();
             // A new transmission, counted under the falling cue's gate before
             // it is queued (repair round 6, #863 S1): a falling cue being
@@ -10463,8 +10463,9 @@ namespace Radios
                 // runs. Turning it off is never refused.
                 if (value && RefusedForCheckTeardown("antenna tuner")) return;
                 if (value && RefusedForNoCallsign("antenna tuner")) return;   // #335
-                // #1307: the lockout asks too; the 60 m rule does not (a tune carrier).
-                if (value && RefusedByTransmitRules("antenna tuner", sixtyMeterRule: false)) return;
+                // The transmit rules are not asked: the antenna tuner has tune's
+                // treatment (ruled by Noel 2026-12-07, night question J9; repair
+                // round 4 of junk box batch 31).
                 switch (_FlexTunerType)
                 {
                     case FlexTunerTypes.manual:

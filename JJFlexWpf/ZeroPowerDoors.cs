@@ -163,8 +163,9 @@ internal static class ZeroPowerDoors
     }
 
     /// <summary>For tests: stands in for the radio's transmit rules verdict at a door. The
-    /// flag is whether the 60 m rule was asked (false at the antenna tuner's door), so a
-    /// test can show which question a door asked (repair round 1).</summary>
+    /// flag is whether the 60 m rule was asked, so a test can show which question a door
+    /// asked (repair round 1). No door passes false since repair round 4: the antenna
+    /// tuner, which did, is no longer asked the rules.</summary>
     internal static Func<FlexBase?, bool, TransmitVerdict>? TransmitRulesOverride { get; set; }
 
     /// <summary>
@@ -201,31 +202,15 @@ internal static class ZeroPowerDoors
     /// An operator's press that would start the ANTENNA TUNER (repair round 1 of
     /// junk box batch 31, the Opus checker's #1307 B1): an Audio Check teardown,
     /// then no callsign, then tune power at 0 watts, as
-    /// <see cref="RefuseTunePress"/> asks, then the TX band lockout alone (the 60 m
-    /// rule is not asked for the tuner, which raises a tune carrier: the
-    /// orchestrator's decision, night question J4). The tuner's setter refuses in
-    /// the same order and returns nothing, so without this its door said "ATU
-    /// tuning" over the setter's refusal. Never inside <see cref="RefuseTunePress"/>,
-    /// which the tune carrier's doors share: tune is never asked the rules.
+    /// <see cref="RefuseTunePress"/> asks. The tuner's setter refuses in the same
+    /// order and returns nothing, so without this its door said "ATU tuning" over
+    /// the setter's refusal. The transmit rules are not asked: the tuner has
+    /// tune's treatment (ruled by Noel 2026-12-07, night question J9, repair
+    /// round 4: "Have it go back to tunes treatment").
     /// </summary>
     internal static bool RefuseTunerStart(FlexBase? rig, string door, bool afterMenu = false)
         => RefuseTeardown(rig, door, afterMenu)
-        || RefuseTunePress(rig, door, afterMenu)
-        || RefuseTransmitRules(rig, door, sixtyMeterRule: false, afterMenu);
-
-    /// <summary>
-    /// The transmit rules refusing a press, said at the door: the reason's own
-    /// sentence, the refusal tone, Critical, as the chokepoint would say it. True
-    /// when refused: the caller must not go on, show or say anything else.
-    /// </summary>
-    internal static bool RefuseTransmitRules(FlexBase? rig, string door, bool sixtyMeterRule, bool afterMenu = false)
-    {
-        var verdict = RulesVerdict(rig, sixtyMeterRule, door);
-        if (verdict.IsAllowed) return false;
-        Answer("transmit rules: " + door, verdict.RefusalSentence() ?? "", afterMenu,
-            SpeechSubject.TransmitKeyRefused, "refused by the transmit rules: ", VerbosityLevel.Critical);
-        return true;
-    }
+        || RefuseTunePress(rig, door, afterMenu);
 
     /// <summary>
     /// An Audio Check teardown is putting things back (#835): a press that would
