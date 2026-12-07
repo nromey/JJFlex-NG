@@ -278,6 +278,32 @@ public sealed class RadioEqualizerShadowTests
         Assert.Equal(0, f.Noise.RadioEqualizerLevel(side, Hz32)); // the radio's own report again
     }
 
+    [Fact]
+    public void A_put_back_still_queued_reads_as_put_back_so_reopening_the_layer_at_once_starts_from_it()
+    {
+        long now = 0;
+        using var f = Lagged(() => now);
+        var side = DenoiseDirection.Receive;
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleRadioEqualizer(side, Layer);
+        f.Noise.AdjustRadioEqualizerBand(side, Hz32, +1, Layer);
+        f.Radio.FlushEq();
+        now += 3000;                                            // the layer's writes long echoed
+        Assert.True(f.Noise.RestoreSnapshot(snap, Layer));      // the put-back is queued, not echoed
+        now += 200;
+
+        Assert.False(f.Noise.RadioEqualizerOn(side));
+        Assert.Equal(0, f.Noise.RadioEqualizerLevel(side, Hz32));
+        var again = f.Noise.TakeSnapshot();                     // JJ key N straight away
+        f.Noise.AdjustRadioEqualizerBand(side, Hz32, +1, Layer);
+        Assert.EndsWith(":off:1,0,0,0,0,0,0,0,0", f.Radio.EqWrites[^1]);
+        f.Radio.FlushEq();
+        f.Noise.RestoreSnapshot(again, Layer);
+        f.Radio.FlushEq();
+        Assert.False(f.Radio.RadioEq[side].Enabled);
+        Assert.Equal(0, Band(f, side, Hz32));
+    }
+
     // ── The same rows through the real seam ──
 
     /// <summary>
