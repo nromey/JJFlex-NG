@@ -30,15 +30,31 @@ public sealed record ClarityGuardResult(
 /// <remarks>
 /// <para><b>How it reduces, one step at a time, and only the increase</b>
 /// (repair 1, the orchestrator's ruling: the loop adds, never takes away,
-/// #152): every band the proposal changes has its mix's INCREASE over the
-/// operator's current setting multiplied by <see cref="MixFactor"/>, and on
-/// every second step its drive lowered by <see cref="DriveStepDb"/>, never
-/// below the band's STORED drive, even when the band is off or at zero mix
-/// (repair 2; the floor is checked before the first render too). It never
-/// goes below the operator's current setting. A band whose increase falls below <see cref="MixLeastPercent"/>
-/// goes back to the current setting; when no band is left changed the
-/// proposal is WITHDRAWN (it is then "nothing", which the reader says, with
-/// the reason), and the current settings stand.</para>
+/// #152): every band the proposal changes has its INCREASE over the
+/// operator's current setting multiplied by <see cref="MixFactor"/> at each
+/// step. Since the 2026-12-07 repair (Codex's B1 on the brightness solve) the
+/// increase is measured in the band's WEIGHT, what is actually heard
+/// (<see cref="ClarityLiftModel.Weight"/>: mix times the harmonic ratio of
+/// drive), not in mix alone, because the solve raises drive when mix cannot
+/// reach its target, and an increase made of drive has no mix increase to
+/// shrink. Each smaller weight is turned back into levers by taking back
+/// drive first, the lever the solve raised last: the drive comes down to the
+/// least whole decibel at which the candidate's mix still holds the reduced
+/// weight (at least one decibel when nothing else can move), never below the
+/// band's STORED drive, even when the band is off or at zero mix (repair 2;
+/// the floor is checked before the first render too); then the mix makes up
+/// the exact weight, never below the operator's current mix and never above
+/// the candidate's. A proposal that changes only mix at the stored drive is
+/// reduced exactly as before: its mix's increase times
+/// <see cref="MixFactor"/>.</para>
+/// <para><b>What survives</b>: a band whose weight increase is less than
+/// <see cref="MixLeastPercent"/> of mix at its stored drive would add
+/// (the old "five percent more mix", now counted in what is heard, so a
+/// drive increase counts too) goes back to the current setting; when no band
+/// is left changed the proposal is WITHDRAWN (it is then "nothing", which the
+/// reader says, with the reason), and the current settings stand. A
+/// candidate that still fails after <see cref="MostSteps"/> is withdrawn as
+/// well: the guard never offers a setting it saw fail.</para>
 /// <para><b>The ceiling</b> (Track CL's limiter, when it is on; this track
 /// knows only a number): the after may not peak above it unless the before
 /// already did, and then not above the before.</para>
@@ -50,6 +66,7 @@ public static class ClarityPeakGuard
 {
     public const int MostSteps = 16;
     public const double MixFactor = 0.7;
+    /// <summary>The old fixed drive step, every second reduction. Unused since 2026-12-07: drive now comes down by whole decibels to the reduced weight. Kept (a public symbol); its removal is the merge's call.</summary>
     public const float DriveStepDb = 3f;
     public const float MixLeastPercent = 5f;
 
@@ -87,26 +104,35 @@ public static class ClarityPeakGuard
             double peakAfter = PeakDbfs(after);
             bool overs = overAfter > overBefore;
             bool ceiling = limiterCeilingDbfs is double c && peakAfter > c && peakAfter > peakBefore;
-            if ((!overs && !ceiling) || withdrawn || steps >= MostSteps)
+            if ((!overs && !ceiling) || withdrawn)
                 return new ClarityGuardResult(candidate, steps > 0, withdrawn, steps, overBefore, overAfter, peakBefore, peakAfter, limiterCeilingDbfs);
+            if (steps >= MostSteps)
+            {
+                // Still failing after the most steps: withdraw rather than offer
+                // a setting seen to fail (2026-12-07). The current settings are
+                // rendered once more, so the after figures are theirs.
+                candidate = WithdrawAll(candidate);
+                withdrawn = true;
+                continue;
+            }
             steps++;
-            candidate = Reduce(candidate, steps, out withdrawn);
+            candidate = Reduce(candidate, out withdrawn);
         }
     }
 
-    private static ClarityProposal Reduce(ClarityProposal p, int step, out bool withdrawn)
+    private static ClarityProposal Reduce(ClarityProposal p, out bool withdrawn)
     {
         var settings = p.Proposed;
         var brightness = p.Brightness;
         var fullness = p.Fullness;
         if (p.ProposesBrightness)
         {
-            if (!TrySmaller(settings.High, p.Current.High, step, out var b)) { settings = settings.WithHigh(p.Current.High); brightness = ClarityJudgement.WithdrawnByPeakGuard; }
+            if (!TrySmaller(settings.High, p.Current.High, out var b)) { settings = settings.WithHigh(p.Current.High); brightness = ClarityJudgement.WithdrawnByPeakGuard; }
             else settings = settings.WithHigh(b);
         }
         if (p.ProposesFullness)
         {
-            if (!TrySmaller(settings.Low, p.Current.Low, step, out var b)) { settings = settings.WithLow(p.Current.Low); fullness = ClarityJudgement.WithdrawnByPeakGuard; }
+            if (!TrySmaller(settings.Low, p.Current.Low, out var b)) { settings = settings.WithLow(p.Current.Low); fullness = ClarityJudgement.WithdrawnByPeakGuard; }
             else settings = settings.WithLow(b);
         }
         var next = p with { Proposed = settings, Brightness = brightness, Fullness = fullness };
@@ -117,22 +143,71 @@ public static class ClarityPeakGuard
     /// <summary>
     /// Shrink only the INCREASE a proposed band makes over the operator's
     /// current band (repair 1; the orchestrator's ruling, #152: the loop adds,
-    /// never takes away). The mix's increase is multiplied by
-    /// <see cref="MixFactor"/>; on every second step the drive comes down
-    /// <see cref="DriveStepDb"/>, never below the current band's STORED drive,
-    /// on, off or at zero mix (repair 2). False when the increase left is under
-    /// <see cref="MixLeastPercent"/>: the band is then withdrawn and the
-    /// current setting stands.
+    /// never takes away), measured in the band's weight, what is heard
+    /// (2026-12-07): the weight's increase is multiplied by
+    /// <see cref="MixFactor"/>. The levers for that weight: the drive comes
+    /// down first, to the least whole decibel at which the candidate's mix
+    /// still holds it (one decibel when the mix cannot move at all), never
+    /// below the current band's STORED drive, on, off or at zero mix
+    /// (repair 2); the mix then makes up the weight, between the current mix
+    /// (zero when the band adds nothing) and the candidate's. False when the
+    /// weight left over the current setting is under what
+    /// <see cref="MixLeastPercent"/> of mix adds at the stored drive: the band
+    /// is then withdrawn and the current setting stands.
     /// </summary>
-    private static bool TrySmaller(ClarityBand proposed, ClarityBand current, int step, out ClarityBand smaller)
+    private static bool TrySmaller(ClarityBand proposed, ClarityBand current, out ClarityBand smaller)
     {
         bool currentOn = !current.AddsNothing;
         float baseMix = currentOn ? current.MixPercent : 0f;
-        float increase = (float)((proposed.MixPercent - baseMix) * MixFactor);
         float driveFloor = current.DriveDb;   // the stored drive, whether the band is on or off (repair 2)
-        float drive = step % 2 == 0 ? Math.Max(driveFloor, proposed.DriveDb - DriveStepDb) : proposed.DriveDb;
-        smaller = proposed.WithMix(baseMix + increase).WithDrive(Math.Max(driveFloor, drive));
-        return increase >= MixLeastPercent;
+        double floorRatio = ClarityExciter.HarmonicRatio(driveFloor);
+        double baseWeight = baseMix / 100.0 * floorRatio;
+        double target = baseWeight + (ClarityLiftModel.Weight(proposed) - baseWeight) * MixFactor;
+
+        float mix = proposed.MixPercent;
+        float drive = Math.Max(driveFloor, proposed.DriveDb);
+        if (drive > driveFloor)
+        {
+            // Take back drive first: the least whole decibel down from the candidate's at which its mix still holds the target.
+            float lower = Math.Max(driveFloor, drive - 1f);
+            while (drive > driveFloor && mix / 100.0 * ClarityExciter.HarmonicRatio(lower) >= target)
+            {
+                drive = lower;
+                lower = Math.Max(driveFloor, drive - 1f);
+            }
+        }
+        // The mix makes up the target at that drive, within the current mix and the candidate's.
+        float fitted = MixFor(target, drive, baseMix, proposed.MixPercent);
+        if (drive == Math.Max(driveFloor, proposed.DriveDb) && !(fitted < proposed.MixPercent) && drive > driveFloor)
+        {
+            // Nothing moved (the mix is pinned at the current one): one decibel of drive comes off.
+            drive = Math.Max(driveFloor, drive - 1f);
+            fitted = MixFor(target, drive, baseMix, proposed.MixPercent);
+        }
+        smaller = proposed.WithMix(fitted).WithDrive(drive);
+        double increase = ClarityLiftModel.Weight(smaller) - baseWeight;
+        return increase >= MixLeastPercent / 100.0 * floorRatio;
+    }
+
+    /// <summary>The mix that gives <paramref name="weight"/> at <paramref name="drive"/>, held between <paramref name="least"/> and <paramref name="most"/>. At the stored drive this is the current mix plus the reduced mix increase, exactly as the guard has always reduced a mix.</summary>
+    private static float MixFor(double weight, float drive, float least, float most)
+    {
+        double mix = 100.0 * weight / ClarityExciter.HarmonicRatio(drive);
+        return (float)Math.Clamp(mix, least, Math.Max(least, most));
+    }
+
+    /// <summary>The proposal with every changed band put back to the current setting, each said as withdrawn by the guard.</summary>
+    private static ClarityProposal WithdrawAll(ClarityProposal p)
+    {
+        var settings = p.Proposed;
+        if (p.ProposesBrightness) settings = settings.WithHigh(p.Current.High);
+        if (p.ProposesFullness) settings = settings.WithLow(p.Current.Low);
+        return p with
+        {
+            Proposed = settings,
+            Brightness = p.ProposesBrightness ? ClarityJudgement.WithdrawnByPeakGuard : p.Brightness,
+            Fullness = p.ProposesFullness ? ClarityJudgement.WithdrawnByPeakGuard : p.Fullness,
+        };
     }
 
     /// <summary>A proposal whose changed bands each keep at least the operator's stored drive.</summary>

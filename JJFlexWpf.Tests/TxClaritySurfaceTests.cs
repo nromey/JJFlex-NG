@@ -28,7 +28,13 @@ public sealed class TxClaritySurfaceTests
     private const string Layer = NoiseController.LayerSource;
     private const string Radio8600 = "1234-5678-9012-3456";
 
-    public TxClaritySurfaceTests() => NoiseReductionPerChannelTests.AssertWindowless();
+    private readonly Xunit.Abstractions.ITestOutputHelper _out;
+
+    public TxClaritySurfaceTests(Xunit.Abstractions.ITestOutputHelper output)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        _out = output;
+    }
 
     private sealed class Bridge : IDisposable
     {
@@ -1240,6 +1246,94 @@ public sealed class TxClaritySurfaceTests
         // At the limiter's INPUT the same proposal raises the peak past the ceiling and past what was there before: what the guard refused.
         Assert.True(ClarityPeakGuard.PeakDbfs(renders.AtLimiterInput(true, raw.Proposed)) > ClarityPeakGuard.PeakDbfs(renders.AtLimiterInput(false, raw.Current)));
         Assert.True(ClarityPeakGuard.PeakDbfs(renders.AtLimiterInput(false, raw.Current)) > 0.0);
+    }
+
+    // ── repair 1 of the solve (2026-12-07, Codex's B1): a raised drive can be turned down, not only withdrawn ──
+
+    /// <summary>Samples past a ceiling, dBFS (full scale at 0).</summary>
+    private static int PastCeiling(float[] audio, double ceilingDb)
+    {
+        double limit = Math.Pow(10, ceilingDb / 20.0);
+        return audio.Count(v => Math.Abs(v) > limit);
+    }
+
+    /// <summary>
+    /// JJ Clarity on, its high band even from 1600 Hz at the stored drive 20
+    /// and a mix near or at the top; the limiter on at <paramref name="ceilingDb"/>;
+    /// the operator's own voice scaled so that its peak at the limiter's
+    /// input with drive 21 at the mix in force (one decibel over the stored
+    /// drive) sits 0.02 dB under that ceiling, so a smaller drive than the
+    /// solve's is safe when the solve's is not. Clarity's added level follows
+    /// the voice's level (the level fix), so the scale moves every peak
+    /// together. Generated here.
+    /// </summary>
+    private static (FlowBench Bench, ChainAuditionTwin.ClarityRenders Renders) NearTheCeiling(float mix, double ceilingDb, double tuneHz = 1600, double presenceDb = -8)
+    {
+        var f = new FlowBench();
+        f.Take = OffAirTake(f.Root, presenceDb: presenceDb);
+        f.Current = new TxClaritySetup
+        {
+            Enabled = true,
+            HighBand = new TxClarityBandSetup { Enabled = true, TuneHz = (float)tuneHz, DriveDb = 20, MixPercent = mix, Harmonics = TxClarityHarmonics.Even },
+            LowBand = TxClarityBandSetup.From(ClaritySettings.Default.Low),
+        };
+        f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone(), Limiter = new TxLimiterSetup { Enabled = true, CeilingDb = (float)ceilingDb } };
+        var unit = Voice(0.3);
+        var probe = Twin(f.Chain, Ssb).PrepareClarity((float[])unit.Clone(), Rate, CancellationToken.None, null, out _)!;
+        var settings = f.Current.ToSettings();
+        double peak = ClarityPeakGuard.PeakDbfs(probe.AtLimiterInput(true, settings.WithHigh(settings.High.WithDrive(21))));
+        double gain = Math.Pow(10, (ceilingDb - 0.02 - peak) / 20.0);
+        f.Retained = unit.Select(v => (float)(v * gain)).ToArray();
+        var renders = Twin(f.Chain, Ssb).PrepareClarity((float[])f.Retained.Clone(), Rate, CancellationToken.None, null, out _)!;
+        return (f, renders);
+    }
+
+    [Theory]
+    [InlineData(97f, 0.0)]
+    [InlineData(100f, 0.0)]
+    [InlineData(97f, -6.6)]
+    [InlineData(100f, -6.6)]
+    public void A_raised_drive_the_limiter_would_refuse_is_turned_down_to_a_smaller_drive_that_can_be_heard_and_kept(float mix, double ceilingDb)
+    {
+        var (f, renders) = NearTheCeiling(mix, ceilingDb);
+        using var _ = f;
+        var o = f.Flow().Run(CancellationToken.None, null);
+        var current = f.Current.ToSettings();
+        Assert.True(o.Result.GuardRan);
+        Assert.Equal(ceilingDb, o.Result.Guard!.CeilingDbfs!.Value, 3);
+
+        // The case: mix could not rise (far), so the solve raised the drive, and unguarded that offer pushes the peak past the ceiling.
+        var solved = o.Result.Solved!;
+        Assert.Equal(ClarityJudgement.Proposed, solved.Brightness);
+        Assert.True(solved.Proposed.High.DriveDb > current.High.DriveDb, $"the solve did not raise drive: {solved.Proposed.High}");
+        Assert.True(solved.Proposed.High.MixPercent - current.High.MixPercent < ClarityPeakGuard.MixLeastPercent, "the fixture is not a drive increase");
+        Assert.True(ClarityPeakGuard.PeakDbfs(renders.AtLimiterInput(true, solved.Proposed)) > ceilingDb, "unguarded, the solved offer stays under the ceiling");
+
+        // The positive control (Codex's): drive 21 at the mix in force, rendered on its own through the same seam, is under the ceiling and lifts.
+        var smaller = current.WithHigh(current.High.WithDrive(21));
+        Assert.Equal(0, PastCeiling(renders.AtLimiterInput(true, smaller), ceilingDb));
+        Assert.True(ClarityLiftModel.Weight(smaller.High) > ClarityLiftModel.Weight(current.High));
+
+        // The repair: the guard turns the raised drive down instead of withdrawing the offer.
+        var g = o.Result.Guard;
+        _out.WriteLine($"mix {mix}, ceiling {ceilingDb}: solved {solved.Proposed.High}; guard {g.Steps} steps, withdrawn {g.Withdrawn}; offer {g.Proposal.Proposed.High}; peak {g.PeakBeforeDbfs:F3} to {g.PeakAfterDbfs:F3}");
+        Assert.True(g.Reduced);
+        Assert.False(g.Withdrawn);
+        Assert.True(o.CanKeep);
+        Assert.Same(g.Proposal, o.Offer);
+        var kept = o.Offer!.Proposed.High;
+        Assert.InRange(kept.DriveDb, current.High.DriveDb + 1, solved.Proposed.High.DriveDb - 1);   // a smaller drive, still above the stored one
+        Assert.True(kept.MixPercent >= current.High.MixPercent, "the guard went below the mix in force");
+        Assert.Equal(current.High.TuneHz, kept.TuneHz);
+        Assert.True(ClarityLiftModel.Weight(kept) > ClarityLiftModel.Weight(current.High));
+        // What is kept is what was checked: rendered on its own, nothing past the ceiling.
+        Assert.Equal(0, PastCeiling(renders.AtLimiterInput(true, o.Offer.Proposed), ceilingDb));
+        // There is something to hear before keeping it.
+        Assert.NotNull(o.Pair);
+        Assert.Contains(Enumerable.Range(0, o.Pair!.Before.Length), i => o.Pair.Before[i] != o.Pair.After[i]);
+        var e = o.Result.Prediction!;
+        Assert.Equal(ClarityLiftLimit.PeakGuard, e.Limit);
+        Assert.InRange(e.PredictedLiftDb, 0.0001, e.SolvedLiftDb);
     }
 
     [Fact]
