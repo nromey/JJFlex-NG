@@ -26,11 +26,16 @@ namespace JJFlexWpf
     /// unkey rule does not apply.
     /// </para>
     /// <para>
-    /// <b>A write is believed over the radio's echo for a moment.</b> The
-    /// apply is queued on the rig's command queue, so a read straight after it
-    /// still returns the old curve. A second arrow press must step from what
-    /// the first asked for, so the controller keeps what it last wrote for
-    /// <see cref="ShadowMs"/>, by the same rule as its radio switches.
+    /// <b>A write waits for its echo, field by field.</b> The apply is queued
+    /// on the rig's command queue, so a read straight after it still returns
+    /// the old curve. A second arrow press must step from what the first asked
+    /// for, so each field the controller changed reads as what it asked until
+    /// the radio echoes it (or for at most <see cref="ShadowMs"/>). Only those
+    /// fields: every other band reads as the radio last reported it, and so
+    /// does a waited-on field whose report is newer than anything the
+    /// controller asked (<see cref="RadioEqWait"/>; repair 1, B1). Until then
+    /// the whole curve was believed for two seconds, which hid a newer report
+    /// on any band from the next arrow and from Escape.
     /// </para>
     /// <para>
     /// <b>Escape.</b> The layer's picture holds each side's curve under the
@@ -45,8 +50,53 @@ namespace JJFlexWpf
         /// <summary>How many bands the radio's equaliser has: fixed, 32 Hz to 8 kHz.</summary>
         public static int RadioEqualizerBands => FlexBase.EqBandHz.Length;
 
-        /// <summary>What the controller last wrote to each side, on which radio, and until when it is believed over the radio's own reading.</summary>
-        private readonly Dictionary<DenoiseDirection, (FlexBase.EqSettings Asked, string Serial, long Until)> _radioEqShadow = new();
+        /// <summary>Per side: what the controller wrote and has not yet seen the radio echo, field by field (repair 1, B1).</summary>
+        private readonly Dictionary<DenoiseDirection, RadioEqWait> _radioEqWait = new();
+
+        /// <summary>The fields of a curve: the nine bands, then the on or off as 1 or 0.</summary>
+        private static int RadioEqFields => RadioEqualizerBands + 1;
+
+        private static int RadioEqField(FlexBase.EqSettings eq, int field) =>
+            field == RadioEqualizerBands ? (eq.Enabled ? 1 : 0) : FlexBase.GetEqBand(eq, field);
+
+        private static void SetRadioEqField(FlexBase.EqSettings eq, int field, int value)
+        {
+            if (field == RadioEqualizerBands) eq.Enabled = value != 0;
+            else FlexBase.SetEqBand(eq, field, value);
+        }
+
+        /// <summary>
+        /// The controller's writes to one side that the radio has not echoed
+        /// yet (noise keys repair 1, B1 of Codex's check of 2026-11-27). Kept
+        /// per FIELD, not as a whole curve: a whole curve believed over the
+        /// radio for two seconds hid a newer report on every other band, so
+        /// Escape sent the layer's curve over it and an arrow on one band put
+        /// every other band back.
+        /// </summary>
+        /// <remarks>
+        /// For each field the layer is waiting on: <see cref="Sent"/>, the
+        /// values it asked for in order, still in flight, and <see cref="Base"/>,
+        /// what the radio reported for that field before the oldest of them.
+        /// A report equal to the base means not echoed yet; equal to the last
+        /// value asked, echoed, and the wait ends; equal to an earlier value
+        /// asked, that write landed and the later ones are still awaited;
+        /// anything else is newer than every write the layer made (another
+        /// client, Home's dialog, the radio), and the wait on that field ends
+        /// with the report taken as it stands. Fields the layer never changed
+        /// are never waited on, so they always read as the radio reports them.
+        /// <see cref="Until"/> bounds the wait as the old shadow bounded the
+        /// belief: a write the radio never echoes stops being believed after
+        /// <see cref="ShadowMs"/> from the last write.
+        /// </remarks>
+        private sealed class RadioEqWait
+        {
+            public RadioEqWait(string serial) { Serial = serial; }
+            public string Serial { get; }
+            public long Until { get; set; }
+            public int[] Base { get; } = new int[RadioEqFields];
+            public List<int>?[] Sent { get; } = new List<int>?[RadioEqFields];
+            public bool Waiting => Array.Exists(Sent, s => s != null);
+        }
 
         private static string RadioEqSubject(DenoiseDirection side) =>
             side == DenoiseDirection.Transmit ? SpeechSubject.TransmitRadioEqualizer : SpeechSubject.ReceiveRadioEqualizer;
@@ -75,12 +125,79 @@ namespace JJFlexWpf
             return true;
         }
 
-        /// <summary>The curve on a side as last written by the controller (while believed) or as the radio reports it; null when not reported.</summary>
+        /// <summary>
+        /// The curve on a side as the radio reports it, with each field the
+        /// controller is still waiting to see echoed read as what it last asked
+        /// for (<see cref="RadioEqWait"/>); null when not reported. Every other
+        /// field, and any field whose report is newer than the controller's
+        /// writes, reads as the radio reports it, however recent the write.
+        /// </summary>
         private FlexBase.EqSettings? ReadRadioEq(INoiseRadio r, DenoiseDirection side)
         {
-            if (_radioEqShadow.TryGetValue(side, out var shadow) && shadow.Serial == r.Serial && _clock() < shadow.Until)
-                return CopyRadioEq(shadow.Asked);
-            return r.ReadRadioEqualizer(side) is { } now ? CopyRadioEq(now) : null;
+            if (r.ReadRadioEqualizer(side) is not { } reported) return null;
+            var seen = CopyRadioEq(reported);
+            if (!_radioEqWait.TryGetValue(side, out var wait)) return seen;
+            if (wait.Serial != r.Serial || _clock() >= wait.Until)
+            {
+                _radioEqWait.Remove(side);
+                return seen;
+            }
+            for (int f = 0; f < RadioEqFields; f++)
+            {
+                if (wait.Sent[f] is not { } sent) continue;
+                int now = RadioEqField(reported, f);
+                if (now != wait.Base[f])
+                {
+                    int k = sent.IndexOf(now);
+                    if (k < 0 || k == sent.Count - 1)
+                    {
+                        // Echoed, or newer than anything the controller asked: the report stands.
+                        wait.Sent[f] = null;
+                        continue;
+                    }
+                    // An earlier write landed; the later ones are still in flight.
+                    sent.RemoveRange(0, k + 1);
+                    wait.Base[f] = now;
+                }
+                SetRadioEqField(seen, f, sent[^1]);
+            }
+            if (!wait.Waiting) _radioEqWait.Remove(side);
+            return seen;
+        }
+
+        /// <summary>
+        /// After a write the radio accepted: wait for each field the write
+        /// changes from the radio's report taken just before it, and for each
+        /// field already waited on whose value the write moves again.
+        /// </summary>
+        private void NoteRadioEqWait(INoiseRadio r, DenoiseDirection side, FlexBase.EqSettings? reported, FlexBase.EqSettings asked)
+        {
+            if (!_radioEqWait.TryGetValue(side, out var wait) || wait.Serial != r.Serial || _clock() >= wait.Until)
+                wait = new RadioEqWait(r.Serial);
+            for (int f = 0; f < RadioEqFields; f++)
+            {
+                int want = RadioEqField(asked, f);
+                if (wait.Sent[f] is { } sent)
+                {
+                    if (sent[^1] != want) sent.Add(want);
+                }
+                else if (reported is null || RadioEqField(reported, f) != want)
+                {
+                    wait.Sent[f] = new List<int> { want };
+                    wait.Base[f] = reported is null ? int.MinValue : RadioEqField(reported, f);
+                }
+            }
+            wait.Until = _clock() + ShadowMs;
+            if (wait.Waiting) _radioEqWait[side] = wait; else _radioEqWait.Remove(side);
+        }
+
+        /// <summary>Write a whole curve to the radio and, when it is accepted, wait for its echo field by field.</summary>
+        private bool SendRadioEq(INoiseRadio r, DenoiseDirection side, FlexBase.EqSettings want)
+        {
+            var reported = r.ReadRadioEqualizer(side) is { } x ? CopyRadioEq(x) : null;
+            if (!r.WriteRadioEqualizer(side, CopyRadioEq(want))) return false;
+            NoteRadioEqWait(r, side, reported, want);
+            return true;
         }
 
         /// <summary>Whether the radio's equaliser on a side is on; null with no radio or before the radio has reported it.</summary>
@@ -114,19 +231,19 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// Write a whole curve, believe it for <see cref="ShadowMs"/>, and, for
-        /// the layer's own write while its picture is live, note it for Escape.
-        /// False (and said) when the radio refused it as not reported.
+        /// Write a whole curve, wait for its echo (<see cref="SendRadioEq"/>),
+        /// and, for the layer's own write while its picture is live, note it
+        /// for Escape. False (and said) when the radio refused it as not
+        /// reported.
         /// </summary>
         private bool WriteRadioEq(INoiseRadio r, DenoiseDirection side, FlexBase.EqSettings before, FlexBase.EqSettings want, string source)
         {
-            if (!r.WriteRadioEqualizer(side, CopyRadioEq(want)))
+            if (!SendRadioEq(r, side, want))
             {
                 r.RequestRadioEqualizer(side);
                 Say(L("audio.eq.not_reported_yet"), RadioEqSubject(side));
                 return false;
             }
-            _radioEqShadow[side] = (CopyRadioEq(want), r.Serial, _clock() + ShadowMs);
             if (source == LayerSource && _live is { } snap) NoteLayerLeftRadioEq(snap, r, side, before, want);
             return true;
         }
@@ -272,9 +389,8 @@ namespace JJFlexWpf
                 snap.LeftRadioEq.TryGetValue(side, out var left);
                 bool owned = target != null && left != null && SameRadioEq(now, left) && !SameRadioEq(now, target);
                 var standing = now;
-                if (owned && r.WriteRadioEqualizer(side, CopyRadioEq(target!)))
+                if (owned && SendRadioEq(r, side, target!))
                 {
-                    _radioEqShadow[side] = (CopyRadioEq(target!), r.Serial, _clock() + ShadowMs);
                     NoiseSettingsJournal.Record(NoiseJournalKind.Switch, RadioEqJournalSource(side, source), "radio-equalizer", "", "layer changes", "put back");
                     standing = target!;
                     changed = true;

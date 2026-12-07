@@ -57,6 +57,8 @@ internal sealed class NoiseFixture : IDisposable
         }
         public void RequestRadioEqualizer(DenoiseDirection side) => EqRequests.Add(side);
         public void FlushEq() { foreach (var (side, eq) in _queuedEq) RadioEq[side] = eq; _queuedEq.Clear(); }
+        /// <summary>Only the oldest queued write lands (noise keys repair 1): the radio has echoed one apply of several.</summary>
+        public void FlushOneEq() { if (_queuedEq.Count == 0) return; var (side, eq) = _queuedEq[0]; RadioEq[side] = eq; _queuedEq.RemoveAt(0); }
         public static FlexBase.EqSettings Copy(FlexBase.EqSettings from)
         {
             var to = new FlexBase.TxEqSettings { Enabled = from.Enabled };
