@@ -1336,6 +1336,124 @@ public sealed class TxClaritySurfaceTests
         Assert.InRange(e.PredictedLiftDb, 0.0001, e.SolvedLiftDb);
     }
 
+    // ── S7 (Noel, 2026-12-07): a lower starting frequency, named in the offer, heard before it is kept ──
+
+    /// <summary>The operator's own voice, synthetic: the harmonics of a gliding 140 Hz fundamental, falling above 500 Hz, the region above 1.5 kHz 8 dB down, under a syllable envelope. Generated here.</summary>
+    private static float[] HarmonicVoice(double seconds = 4)
+    {
+        int n = (int)(Rate * seconds);
+        var x = new float[n];
+        var r = new Random(5);
+        const double f0 = 140;
+        int harmonics = (int)(3400 / f0);
+        var phase = Enumerable.Range(0, harmonics + 1).Select(_ => r.NextDouble() * 2 * Math.PI).ToArray();
+        double theta = 0;
+        for (int i = 0; i < n; i++)
+        {
+            double t = i / (double)Rate;
+            theta += 2 * Math.PI * f0 * (1 + 0.06 * Math.Sin(2 * Math.PI * 0.7 * t)) / Rate;
+            double syllable = (t * 4) % 1 > 0.85 ? 0 : Math.Pow(Math.Max(0, Math.Sin(Math.PI * ((t * 4) % 1))), 0.5);
+            double v = 0;
+            for (int h = 1; h <= harmonics; h++)
+            {
+                double hz = h * f0;
+                v += (hz <= 500 ? 1 : 500 / hz) * (hz >= 1500 ? Math.Pow(10, -8 / 20.0) : 1) * Math.Sin(h * theta + phase[h]);
+            }
+            x[i] = (float)(v * syllable);
+        }
+        double most = x.Max(v => Math.Abs(v));
+        return x.Select(v => (float)(v * 0.3 / most)).ToArray();
+    }
+
+    [Theory]
+    [InlineData(false)]   // the tune in force can close the shortfall: the offer keeps it, and so does Keep
+    [InlineData(true)]    // it cannot: the offer names a lower one, before and after are made there, and Keep sets it
+    public void Keep_changes_the_starting_frequency_only_when_the_offer_named_a_lower_one(bool lower)
+    {
+        using var b = new Bridge();
+        using var f = new FlowBench();
+        f.Take = OffAirTake(f.Root, presenceDb: lower ? -5 : -3.5);
+        f.Retained = HarmonicVoice();
+        f.Current = new TxClaritySetup { Enabled = true };   // on, at a new setting's high band: from 2000 Hz, drive 20, mix 50
+        f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone() };
+        TxAudioConditioning.SetClarityWhole(f.Current.Clone());
+        b.Unkey();
+        var current = f.Current.ToSettings();
+        Assert.Equal(2000f, current.High.TuneHz);
+
+        var o = f.Flow().Run(CancellationToken.None, null);
+        Assert.True(o.CanKeep);
+        var e = o.Result.Prediction!;
+        var offer = o.Offer!.Proposed;
+        var report = ClaritySuggestFlow.Report(o);
+        _out.WriteLine($"shortfall {e.ShortfallDb:F2}: offer {offer.High}; predicted {e.PredictedLiftDb:F2} ({e.Limit}); lowered from {e.LoweredFromTuneHz}; tried {string.Join(", ", e.TunesTried)}");
+        int brightness = report.ToList().FindIndex(s => s.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE: Brightness: your voice is", StringComparison.Ordinal));
+        Assert.True(brightness >= 0);
+        string loweredPrefix = Lexicon.Get("audio.clarity_suggest.brightness.tune_lowered").Split('{')[0];
+        if (lower)
+        {
+            Assert.Equal(1600f, offer.High.TuneHz);
+            Assert.Equal(2000f, e.LoweredFromTuneHz);
+            Assert.True(e.ClosesTheShortfall);
+            // Named in the offer, straight after the suggestion (which says the new tune), before what it is expected to do.
+            Assert.Contains("1600", report[brightness]);
+            Assert.Equal(ClaritySuggestFlow.TuneLoweredSentence(e), report[brightness + 1]);
+            Assert.Contains("2000", report[brightness + 1]);
+            Assert.Contains("1600", report[brightness + 1]);
+            Assert.Contains(ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb!.Value), report[brightness + 1]);
+            Assert.Equal(ClaritySuggestFlow.ExpectSentence(e), report[brightness + 2]);
+        }
+        else
+        {
+            Assert.Equal(2000f, offer.High.TuneHz);
+            Assert.Null(e.LoweredFromTuneHz);
+            Assert.Equal(new[] { 2000f }, e.TunesTried);
+            Assert.True(e.ClosesTheShortfall);
+            Assert.DoesNotContain(report, s => s.StartsWith(loweredPrefix, StringComparison.Ordinal));
+            Assert.Equal(ClaritySuggestFlow.ExpectSentence(e), report[brightness + 1]);
+        }
+
+        // Before and after are rendered at the offered tune: exactly what Keep would set.
+        var renders = Twin(f.Chain, Ssb).PrepareClarity((float[])f.Retained.Clone(), Rate, CancellationToken.None, null, out _)!;
+        var expected = ChainAudition.MatchPair(renders.Sent(true, current), renders.Sent(true, offer), renders.SentLatencySamples, Rate);
+        Assert.Equal(expected.After, o.Pair!.After);
+        Assert.Equal(expected.Before, o.Pair.Before);
+        if (lower)
+        {
+            // The control: the same levers from the tune in force would have sounded different.
+            var atFirst = ChainAudition.MatchPair(renders.Sent(true, current), renders.Sent(true, offer.WithHigh(offer.High.WithTune(2000))), renders.SentLatencySamples, Rate);
+            Assert.NotEqual(atFirst.After, o.Pair.After);
+        }
+
+        // Keep writes the offer, the tune included only when the offer named it.
+        b.Noise.KeepClaritySuggestion(offer, Dialogs.ClaritySuggestDialog.Source);
+        b.Unkey();
+        Assert.Equal(lower ? 1600f : 2000f, TxAudioConditioning.ClaritySetup.HighBand.TuneHz);
+        Assert.Equal(offer, TxAudioConditioning.ClaritySetup.ToSettings());
+        Assert.Equal(offer, b.Cond.Clarity.Settings);
+    }
+
+    [Fact]
+    public void A_voice_no_starting_frequency_can_lift_is_told_so_with_how_low_the_pass_tried_and_nothing_is_offered()
+    {
+        using var f = new FlowBench();
+        f.Take = OffAirTake(f.Root, presenceDb: -6);
+        // Only a 300 Hz tone: the high band's input is empty from every stop (S6 holds: under half a decibel, nothing is offered).
+        f.Retained = Enumerable.Range(0, Rate * 3).Select(i => (float)(0.3 * Math.Sin(2 * Math.PI * 300 * i / (double)Rate))).ToArray();
+        f.Current = new TxClaritySetup { Enabled = true };
+        var o = f.Flow().Run(CancellationToken.None, null);
+        Assert.False(o.CanKeep);
+        Assert.Null(o.Pair);
+        var e = o.Result.Prediction!;
+        Assert.Equal(ClarityJudgement.CannotLiftItMeasurably, o.Result.Solved!.Brightness);
+        Assert.Equal(new[] { 2000f, 1600f }, e.TunesTried);
+        var report = ClaritySuggestFlow.Report(o);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", ("shortfall", e.ShortfallDb.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)),
+            ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb)), ("lowest", "1600")), report);
+        Assert.DoesNotContain(report, s => s.StartsWith(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift").Split('{')[0], StringComparison.Ordinal)
+            && !s.Contains("1600", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void With_clarity_on_the_pass_adds_to_what_is_set_and_keeping_does_not_say_it_switched_on()
     {

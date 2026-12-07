@@ -248,7 +248,9 @@ namespace JJFlexWpf
             + (r.Guard == null ? ", guard not run" : FormattableString.Invariant(
                 $", guard at the limiter's input: {r.Guard.Steps} steps, {(r.Guard.Withdrawn ? "withdrawn" : r.Guard.Reduced ? "reduced" : "as proposed")}, over full scale {r.Guard.OverFullScaleBefore} before and {r.Guard.OverFullScaleAfter} after, peak {r.Guard.PeakBeforeDbfs:F1} to {r.Guard.PeakAfterDbfs:F1} dBFS, ceiling {(r.Guard.CeilingDbfs is double c ? c.ToString("F1", CultureInfo.InvariantCulture) : "none")}"))
             + (r.Prediction is not { } e ? "" : FormattableString.Invariant(
-                $", predicted lift {e.PredictedLiftDb:F2} dB in {e.RegionLowHz} to {e.RegionHighHz} Hz (solved {e.SolvedLiftDb:F2}, most {e.MostLiftDb:F2}, limit {e.Limit})"))
+                $", predicted lift {e.PredictedLiftDb:F2} dB in {e.RegionLowHz} to {e.RegionHighHz} Hz (solved {e.SolvedLiftDb:F2}, most {e.MostLiftDb:F2}, limit {e.Limit}), tune {e.TuneHz:0} Hz")
+                + (e.LoweredFromTuneHz is float from ? FormattableString.Invariant($" lowered from {from:0} Hz (most there {e.MostAtFirstTuneDb ?? 0:F2})") : "")
+                + (e.TunesTried.Count > 1 ? ", tunes tried " + string.Join(" ", e.TunesTried.Select(t => t.ToString("0", CultureInfo.InvariantCulture))) : ""))
             + (offer == null ? ", nothing to keep" : ", offer " + offer.Proposed);
 
         /// <summary>The live side for the trace line: facts only.</summary>
@@ -314,6 +316,8 @@ namespace JJFlexWpf
             if (p != null && shown != null)
             {
                 parts.Add(BandSentence(high: true, shown.Brightness, p.PresenceShortfallDb, shown.Proposed.High, r.Prediction));
+                // A lower starting frequency than the one first tried is named, so it is heard before it is kept (S7, 2026-12-07).
+                if (shown.Brightness == ClarityJudgement.Proposed && r.Prediction is { LoweredFromTuneHz: not null } lowered) parts.Add(TuneLoweredSentence(lowered));
                 // What the brightness offer is predicted to do, from the operator's own recording (2026-11-26).
                 if (shown.Brightness == ClarityJudgement.Proposed && r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
                 parts.Add(BandSentence(high: false, shown.Fullness, p.FullnessShortfallDb, shown.Proposed.Low, null));
@@ -384,6 +388,10 @@ namespace JJFlexWpf
                 case ClarityJudgement.AtTheRulesMost:
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.at_most" : "audio.clarity_suggest.fullness.at_most", shortfall);
                 case ClarityJudgement.CannotLiftItMeasurably:
+                    // Lower starting frequencies were tried too (S7): the sentence says how low, and the most any could do (S6).
+                    if (high && prediction is { TunesTried.Count: > 1 } tried)
+                        return Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", shortfall,
+                            ("most", Decibels(tried.MostLiftDb)), ("lowest", N(tried.TunesTried.Min(), "0")));
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.cannot_lift" : "audio.clarity_suggest.fullness.cannot_lift", shortfall,
                         ("most", Decibels(prediction?.MostLiftDb ?? 0)));
                 default:
@@ -423,6 +431,15 @@ namespace JJFlexWpf
                 _ => "audio.clarity_suggest.brightness.expect_most",
             }, args);
         }
+
+        /// <summary>
+        /// The offer starts brightness lower than the tune first tried (S7,
+        /// 2026-12-07): from where to where, and the most the first could lift,
+        /// so the operator hears the change named before keeping it. One key;
+        /// the numbers formatted before they reach it.
+        /// </summary>
+        internal static string TuneLoweredSentence(ClarityLiftPrediction e) => Lexicon.Get("audio.clarity_suggest.brightness.tune_lowered",
+            ("from", N(e.LoweredFromTuneHz ?? e.TuneHz, "0")), ("to", N(e.TuneHz, "0")), ("most_from", Decibels(e.MostAtFirstTuneDb ?? 0)));
 
         // ── The two renders, written for playing ──
 

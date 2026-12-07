@@ -98,7 +98,10 @@ public sealed record ClarityProposal(
 /// caps below, and says what it expects them to lift; a band at this rule's
 /// most is then solved too, since the ranges may still hold more. Without a
 /// recording this rule's proposal is shown for analysis and cannot be kept.
-/// The fullness band is this rule's in both cases.</para>
+/// The fullness band is this rule's in both cases. Since 2026-12-07 (S7) the
+/// tune chosen here is only the first tried: when it cannot close the
+/// shortfall, the pass may offer a lower stop of the presence region, and
+/// names it.</para>
 /// <para>Every number here is Track J's judgement (in the report, for Noel),
 /// meant to be settled by the harness walk and his ears; the rule's SHAPE (a
 /// shortfall against a cited reference, proposing more only when short) is

@@ -205,10 +205,14 @@ public static class ClaritySuggest
             float low = (float)spectrum.PassbandLowHz, high = (float)spectrum.PassbandHighHz;
             var audio = input.RetainedAudio;
             var solveRender = input.SolveRender ?? input.Render ?? (s => ClarityPeakGuard.RenderClarityOnly(audio, rate, s, low, high));
-            var brightness = SolveBrightness(proposal, solveRender, rate, low, high);
-            solved = brightness.Proposal;
-            guard = ClarityPeakGuard.Apply(solved, audio, rate, low, high, input.LimiterCeilingDbfs, input.Render);
-            prediction = brightness.Predict(guard);
+            ClarityGuardResult GuardOf(ClarityProposal p) => ClarityPeakGuard.Apply(p, audio, rate, low, high, input.LimiterCeilingDbfs, input.Render);
+
+            var (context, first) = SolveBrightness(proposal, solveRender, rate, low, high);
+            solved = first.Proposal;
+            guard = GuardOf(solved);
+            prediction = first.Predict(guard);
+            if (context != null && !(first.Offered && prediction is { ClosesTheShortfall: true }))
+                (solved, guard, prediction) = TryLowerTunes(context, first, solved, guard, prediction, GuardOf);
         }
         return new ClaritySuggestResult(true, ClaritySuggestRefusal.None, source, radio, spectrum, proposal, guard)
         {
@@ -217,7 +221,7 @@ public static class ClaritySuggest
         };
     }
 
-    /// <summary>The brightness solve's outcome: the proposal to guard, and what is needed to predict the guarded offer's lift.</summary>
+    /// <summary>One brightness solve's outcome, at one starting frequency: the proposal to guard, and what is needed to predict the guarded offer's lift.</summary>
     private sealed class BrightnessSolve
     {
         public ClarityProposal Proposal;
@@ -225,6 +229,11 @@ public static class ClaritySuggest
         public int[] Region, Middle;
         public ClarityBrightnessSolve.Solved Solution;
         public bool Offered;
+        /// <summary>The starting frequency this solve is for, Hz.</summary>
+        public float TuneHz;
+
+        /// <summary>The most this tune could lift, dB: the solve's, or zero when the band was already at the top of both ranges here and nothing was solved.</summary>
+        public double MostLiftDb => Model == null ? 0.0 : Solution.MostLiftDb;
 
         /// <summary>The prediction for the offer the guard left, or null when nothing was solved.</summary>
         public ClarityLiftPrediction Predict(ClarityGuardResult guard)
@@ -233,66 +242,185 @@ public static class ClaritySuggest
             double shortfall = Proposal.PresenceShortfallDb;
             int lowHz = Region.Min(), highHz = Region.Max();
             if (!Offered)
-                return new ClarityLiftPrediction(shortfall, 0.0, 0.0, Solution.MostLiftDb, ClarityLiftLimit.Ranges, lowHz, highHz);
+                return new ClarityLiftPrediction(shortfall, 0.0, 0.0, Solution.MostLiftDb, ClarityLiftLimit.Ranges, lowHz, highHz) { TuneHz = TuneHz, TunesTried = new[] { TuneHz } };
             var kept = guard?.Proposal ?? Proposal;
-            var band = kept.ProposesBrightness ? kept.Proposed.High : kept.Current.High;
-            double lift = Model.LiftDb(Region, Middle, ClarityLiftModel.Weight(band));
+            // Withdrawn: nothing is added, so nothing is lifted (at another tune the band in force is not on this model's curve).
+            double lift = kept.ProposesBrightness ? Model.LiftDb(Region, Middle, ClarityLiftModel.Weight(kept.Proposed.High)) : 0.0;
             bool reaches = lift >= shortfall - ClarityBrightnessSolve.ClosedWithinDb;
             var limit = reaches ? ClarityLiftLimit.None
                 : kept.Brightness == ClarityJudgement.WithdrawnByPeakGuard || (guard != null && guard.Reduced) ? ClarityLiftLimit.PeakGuard
                 : ClarityLiftLimit.Ranges;
-            return new ClarityLiftPrediction(shortfall, lift, Solution.LiftDb, Solution.MostLiftDb, limit, lowHz, highHz);
+            return new ClarityLiftPrediction(shortfall, lift, Solution.LiftDb, Solution.MostLiftDb, limit, lowHz, highHz) { TuneHz = TuneHz, TunesTried = new[] { TuneHz } };
+        }
+    }
+
+    /// <summary>
+    /// What every brightness solve of one pass shares: the rule's proposal,
+    /// the band in force and the shape first offered, the region and middle
+    /// measured, the weight in force, and the renders of the operator's own
+    /// recording at the settings in force and with the high band adding
+    /// nothing (each made once, when first needed).
+    /// </summary>
+    private sealed class BrightnessContext
+    {
+        public ClarityProposal Rule;
+        public ClarityBand Current, Shape;
+        public int[] Region, Middle;
+        public double WeightInForce;
+        public Func<ClaritySettings, float[]> Render;
+        public int Rate;
+        public float Low, High;
+        private float[] _inForce, _dry;
+
+        public float[] InForce() => _inForce ??= Render(Rule.Current);
+
+        /// <summary>The recording with the high band adding nothing and everything else as in force: the in-force render itself when the band adds nothing now.</summary>
+        public float[] Dry() => _dry ??= WeightInForce > 0 ? Render(Rule.Current.WithHigh(Current.WithEnabled(false))) : InForce();
+
+        /// <summary>
+        /// The lower starting frequencies to try (S7): the presence region's
+        /// own stops, the third-octave centres the rule already chooses a tune
+        /// from, below the tune first tried as it is applied (a tune clamped to
+        /// the transmit filter starts where it is applied), highest first.
+        /// </summary>
+        public IEnumerable<int> LowerStops()
+        {
+            float applied = ClarityDesign.ApplyHighTune(Shape.TuneHz, Shape.Harmonics, ClarityDesign.Ceiling(High, (uint)Rate));
+            return Region.Where(hz => hz < applied - 0.5f && hz >= ClaritySettings.HighTuneMinHz).OrderByDescending(hz => hz);
         }
     }
 
     /// <summary>
     /// Solve the brightness proposal from the operator's own recording
-    /// (2026-11-26): two renders build a <see cref="ClarityLiftModel"/>, and
-    /// <see cref="ClarityBrightnessSolve"/> finds the high band's drive and
-    /// mix whose predicted lift closes the shortfall, or the most it can.
-    /// The fullness band is the rule's, unchanged. When the brightness is not
+    /// (2026-11-26) at the tune first tried: the band's own when it is on, the
+    /// rule's when it is off. Two renders build a <see cref="ClarityLiftModel"/>,
+    /// and <see cref="ClarityBrightnessSolve"/> finds the high band's drive and
+    /// mix whose predicted lift closes the shortfall, or the most it can. The
+    /// fullness band is the rule's, unchanged. When the brightness is not
     /// short, or the model cannot be built (no speech in the recording), the
-    /// rule's proposal is returned as it is.
+    /// rule's proposal is returned as it is, with no context (nothing lower can
+    /// be tried either). A band at the top of both ranges is left as set here,
+    /// with a context, so a lower starting frequency can still be tried (S7).
     /// </summary>
-    private static BrightnessSolve SolveBrightness(ClarityProposal proposal, Func<ClaritySettings, float[]> render, int rate, float low, float high)
+    private static (BrightnessContext Context, BrightnessSolve First) SolveBrightness(ClarityProposal proposal, Func<ClaritySettings, float[]> render, int rate, float low, float high)
     {
         var result = new BrightnessSolve { Proposal = proposal };
-        if (!(proposal.PresenceShortfallDb >= ClarityProposalRule.PresenceThresholdDb)) return result;
-        if (proposal.Brightness is not (ClarityJudgement.Proposed or ClarityJudgement.AtTheRulesMost)) return result;
+        if (!(proposal.PresenceShortfallDb >= ClarityProposalRule.PresenceThresholdDb)) return (null, result);
+        if (proposal.Brightness is not (ClarityJudgement.Proposed or ClarityJudgement.AtTheRulesMost)) return (null, result);
 
         var current = proposal.Current.High;
         // The shape offered: the rule's tune and the stored harmonics (a band in force keeps its own tune).
         var shape = proposal.Brightness == ClarityJudgement.Proposed ? proposal.Proposed.High : current;
+        result.TuneHz = shape.TuneHz;
         double k0 = ClarityLiftModel.Weight(current);
-        if (!(k0 < 1.0 - 1e-9))
-        {
-            result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(current) };
-            return result;
-        }
         var region = proposal.Deviations.Where(d => d.NominalHz >= ClarityProposalRule.PresenceLowHz && d.NominalHz <= ClarityProposalRule.PresenceHighHz)
             .Select(d => d.NominalHz).ToArray();
         var middle = proposal.Deviations.Where(d => d.NominalHz >= ClarityProposalRule.MiddleLowHz && d.NominalHz <= ClarityProposalRule.MiddleHighHz)
             .Select(d => d.NominalHz).ToArray();
-        if (region.Length == 0 || middle.Length == 0) return result;
+        bool atMost = !(k0 < 1.0 - 1e-9);
+        if (atMost) result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(current) };
+        if (region.Length == 0 || middle.Length == 0) return (null, result);
+        result.Region = region; result.Middle = middle;
+        var context = new BrightnessContext
+        {
+            Rule = proposal, Current = current, Shape = shape, Region = region, Middle = middle, WeightInForce = Math.Min(1.0, k0),
+            Render = render, Rate = rate, Low = low, High = high,
+        };
+        if (atMost) return (context, result);
 
-        var baseline = render(proposal.Current);
         var full = render(proposal.Current.WithHigh(new ClarityBand(true, shape.TuneHz, ClaritySettings.DriveMaxDb, ClaritySettings.MixMaxPercent, shape.Harmonics)));
-        var model = ClarityLiftModel.Build(baseline, full, k0, rate, low, high);
-        if (model == null) return result;
+        var model = ClarityLiftModel.Build(context.InForce(), full, k0, rate, low, high);
+        if (model == null) return (null, result);
+        Judge(result, context, model, shape);
+        return (context, result);
+    }
 
-        var solution = ClarityBrightnessSolve.Solve(model, region, middle, current, shape, proposal.PresenceShortfallDb);
-        result.Model = model; result.Region = region; result.Middle = middle; result.Solution = solution;
-
+    /// <summary>Solve one tune's model and say what it offers: the solved band, the band as it is when that is all it can do, or that it cannot lift the region measurably.</summary>
+    private static void Judge(BrightnessSolve result, BrightnessContext context, ClarityLiftModel model, ClarityBand shape)
+    {
+        var proposal = context.Rule;
+        var solution = ClarityBrightnessSolve.Solve(model, context.Region, context.Middle, context.Current, shape, proposal.PresenceShortfallDb);
+        result.Model = model; result.Solution = solution;
         if (solution.MostLiftDb < ClarityBrightnessSolve.LeastUsefulLiftDb)
-            result.Proposal = proposal with { Brightness = ClarityJudgement.CannotLiftItMeasurably, Proposed = proposal.Proposed.WithHigh(current) };
-        else if (solution.Band.Equals(current))
-            result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(current) };
+            result.Proposal = proposal with { Brightness = ClarityJudgement.CannotLiftItMeasurably, Proposed = proposal.Proposed.WithHigh(context.Current) };
+        else if (solution.Band.Equals(context.Current))
+            result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(context.Current) };
         else
         {
             result.Proposal = proposal with { Brightness = ClarityJudgement.Proposed, Proposed = proposal.Proposed.WithHigh(solution.Band) };
             result.Offered = true;
         }
+    }
+
+    /// <summary>
+    /// The same solve at a lower starting frequency (S7): the model from the
+    /// in-force render, the dry render and one render of the band at weight
+    /// one at <paramref name="tuneHz"/>, the stored drive and harmonics kept,
+    /// the drive and mix in force still the floors. Null when the recording
+    /// holds no speech to build it from.
+    /// </summary>
+    private static BrightnessSolve SolveAtLowerTune(BrightnessContext context, float tuneHz)
+    {
+        var shape = new ClarityBand(true, tuneHz, context.Shape.DriveDb, context.Shape.MixPercent, context.Shape.Harmonics);
+        var full = context.Render(context.Rule.Current.WithHigh(new ClarityBand(true, tuneHz, ClaritySettings.DriveMaxDb, ClaritySettings.MixMaxPercent, shape.Harmonics)));
+        var model = ClarityLiftModel.BuildAtAnotherTune(context.InForce(), context.Dry(), full, context.WeightInForce, context.Rate, context.Low, context.High);
+        if (model == null) return null;
+        var result = new BrightnessSolve { Proposal = context.Rule, Region = context.Region, Middle = context.Middle, TuneHz = tuneHz };
+        Judge(result, context, model, shape);
         return result;
+    }
+
+    /// <summary>
+    /// When the tune first tried cannot close the shortfall (S7, Noel,
+    /// 2026-12-07): try each lower stop, highest first, each predicted the
+    /// same way and passed through the peak guard. The first that closes the
+    /// shortfall is offered; when none does, the one whose guarded offer lifts
+    /// most is offered if it lifts at least <see cref="ClarityBrightnessSolve.LeastUsefulLiftDb"/>
+    /// more than the tune first tried can (a lower starting frequency for a
+    /// change nobody could hear is not worth naming). Otherwise the first
+    /// tune's outcome stands. When no tune tried can lift the region
+    /// measurably, the pass says it cannot help (S6), with the most any tune
+    /// could do.
+    /// </summary>
+    private static (ClarityProposal Solved, ClarityGuardResult Guard, ClarityLiftPrediction Prediction) TryLowerTunes(BrightnessContext context,
+        BrightnessSolve first, ClarityProposal solved, ClarityGuardResult guard, ClarityLiftPrediction prediction,
+        Func<ClarityProposal, ClarityGuardResult> guardOf)
+    {
+        var tried = new List<float> { first.TuneHz };
+        double mostAnywhere = first.MostLiftDb;
+        (BrightnessSolve Solve, ClarityGuardResult Guard, ClarityLiftPrediction Prediction)? pick = null;
+        foreach (int stop in context.LowerStops())
+        {
+            var alt = SolveAtLowerTune(context, stop);
+            tried.Add(stop);
+            if (alt == null) continue;
+            mostAnywhere = Math.Max(mostAnywhere, alt.MostLiftDb);
+            if (!alt.Offered) continue;
+            var g = guardOf(alt.Proposal);
+            if (!g.Proposal.ProposesBrightness) continue;   // the guard withdrew it here too
+            var p = alt.Predict(g);
+            if (pick == null || p.PredictedLiftDb > pick.Value.Prediction.PredictedLiftDb) pick = (alt, g, p);
+            if (p.ClosesTheShortfall) { pick = (alt, g, p); break; }   // the highest stop that closes it
+        }
+
+        bool firstKept = first.Offered && guard.Proposal.ProposesBrightness;
+        double firstLift = firstKept ? prediction?.PredictedLiftDb ?? 0.0 : 0.0;
+        if (pick is { } chosen && chosen.Prediction.PredictedLiftDb >= ClarityBrightnessSolve.LeastUsefulLiftDb
+            && (chosen.Prediction.ClosesTheShortfall || chosen.Prediction.PredictedLiftDb >= firstLift + ClarityBrightnessSolve.LeastUsefulLiftDb))
+        {
+            return (chosen.Solve.Proposal, chosen.Guard, chosen.Prediction with
+            {
+                LoweredFromTuneHz = first.TuneHz, MostAtFirstTuneDb = first.MostLiftDb, TunesTried = tried,
+            });
+        }
+        if (prediction != null)
+        {
+            prediction = prediction with { TunesTried = tried };
+            // No tune tried can lift it measurably: the most any could do is the figure the pass says (S6).
+            if (first.Proposal.Brightness == ClarityJudgement.CannotLiftItMeasurably && mostAnywhere < ClarityBrightnessSolve.LeastUsefulLiftDb)
+                prediction = prediction with { MostLiftDb = mostAnywhere };
+        }
+        return (solved, guard, prediction);
     }
 
     private static ClaritySuggestResult Refused(ClaritySuggestRefusal why, ClaritySuggestSource source,

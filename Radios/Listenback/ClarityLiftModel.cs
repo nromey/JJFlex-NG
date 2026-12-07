@@ -40,6 +40,23 @@ public sealed record ClarityLiftPrediction(
 {
     /// <summary>True when the offer is predicted to close the whole shortfall.</summary>
     public bool ClosesTheShortfall => Limit == ClarityLiftLimit.None;
+
+    /// <summary>The high band's starting frequency (tune) this prediction is for, Hz: the offer's.</summary>
+    public float TuneHz { get; init; }
+
+    /// <summary>
+    /// Set when the offer starts LOWER than the tune first tried (S7, ruled
+    /// 2026-12-07): that tune, Hz (the band's own when it is on, the rule's
+    /// when it is off). Null when the offer keeps it. The offer names the
+    /// change, so the operator hears it before keeping it.
+    /// </summary>
+    public float? LoweredFromTuneHz { get; init; }
+
+    /// <summary>With <see cref="LoweredFromTuneHz"/>: the most the high band could lift the region from the tune first tried, dB (zero when it was already at the top of both ranges there).</summary>
+    public double? MostAtFirstTuneDb { get; init; }
+
+    /// <summary>Every starting frequency the pass tried, Hz, the first first, then each lower stop in turn. One entry when only the first was tried.</summary>
+    public IReadOnlyList<float> TunesTried { get; init; } = Array.Empty<float>();
 }
 
 /// <summary>
@@ -81,15 +98,23 @@ public sealed record ClarityLiftPrediction(
 public sealed class ClarityLiftModel
 {
     private readonly double[] _x, _cross, _a;
+    private readonly double[] _now;   // null: the settings in force are this model's own band at BaselineWeight
     private readonly int _bandCount;
 
-    private ClarityLiftModel(double[] x, double[] cross, double[] a, int bandCount, double baselineWeight, int framesUsed)
+    private ClarityLiftModel(double[] x, double[] cross, double[] a, double[] now, int bandCount, double baselineWeight, int framesUsed)
     {
-        _x = x; _cross = cross; _a = a; _bandCount = bandCount;
+        _x = x; _cross = cross; _a = a; _now = now; _bandCount = bandCount;
         BaselineWeight = baselineWeight; FramesUsed = framesUsed;
     }
 
-    /// <summary>The weight of the high band in the render the model was built from (the settings in force now).</summary>
+    /// <summary>
+    /// The weight of the high band in force now: the least weight an offer
+    /// may have (the stored drive and the mix in force are its floors). For a
+    /// model built by <see cref="Build"/> it is also the weight of the render
+    /// the model was built from; for one built by <see cref="BuildAtAnotherTune"/>
+    /// it is the weight of the band in force at ITS tune, so the lift at this
+    /// weight at the other tune is not zero.
+    /// </summary>
     public double BaselineWeight { get; }
 
     /// <summary>How many analysis frames were judged speech and summed.</summary>
@@ -182,7 +207,99 @@ public sealed class ClarityLiftModel
             for (int b = 0; b < bandCount; b++) { sx[b] += f.X[b]; sc[b] += f.C[b]; sa[b] += f.A[b]; }
             used++;
         }
-        return used == 0 ? null : new ClarityLiftModel(sx, sc, sa, bandCount, k0, used);
+        return used == 0 ? null : new ClarityLiftModel(sx, sc, sa, null, bandCount, k0, used);
+    }
+
+    /// <summary>
+    /// Build the model for the high band at ANOTHER tune than the one the
+    /// settings in force use (S7, ruled 2026-12-07: the pass may offer a lower
+    /// starting frequency when the one in force cannot close the shortfall).
+    /// Three renders of the same recording: <paramref name="inForce"/> at the
+    /// settings in force (which choose the frames of speech, by the same gate,
+    /// and are what every lift is measured from), <paramref name="dry"/> with
+    /// the high band adding nothing and everything else alike, and
+    /// <paramref name="full"/> with the high band at weight one at the other
+    /// tune. The added path at that tune is <c>full - dry</c>, exactly, for the
+    /// same reason as in <see cref="Build"/>; what differs is only that the
+    /// settings in force are no longer a point on this tune's curve, so their
+    /// power is taken from their own render. <paramref name="weightInForce"/>
+    /// is the high band's weight in force (zero when it adds nothing), the
+    /// least an offer may have. Null when there is too little audio or no
+    /// speech.
+    /// </summary>
+    public static ClarityLiftModel BuildAtAnotherTune(float[] inForce, float[] dry, float[] full, double weightInForce,
+        int rate, double filterLow, double filterHigh)
+    {
+        if (inForce == null || dry == null || full == null || rate <= 0) return null;
+        if (!(weightInForce >= 0) || !(weightInForce <= 1.0 + 1e-9)) return null;
+        int length = Math.Min(inForce.Length, Math.Min(dry.Length, full.Length));
+        int n = LongTermSpectrumMeter.FrameLength(rate);
+        while (n > 512 && n > length) n >>= 1;
+        if (n > length) return null;
+
+        int bandCount = 0;
+        while (bandCount < LongTermSpectrumMeter.NominalCentresHz.Length && LongTermSpectrumMeter.UpperHz(bandCount) < rate / 2.0) bandCount++;
+        var inside = new bool[bandCount];
+        for (int b = 0; b < bandCount; b++) inside[b] = filterHigh > filterLow && LongTermSpectrumMeter.Inside(b, filterLow, filterHigh);
+        if (!inside.Any(v => v)) for (int b = 0; b < bandCount; b++) inside[b] = true;
+
+        var binBand = new int[n / 2];
+        for (int k = 1; k < n / 2; k++)
+        {
+            double hz = k * (double)rate / n;
+            binBand[k] = -1;
+            for (int b = 0; b < bandCount; b++)
+                if (hz >= LongTermSpectrumMeter.LowerHz(b) && hz < LongTermSpectrumMeter.UpperHz(b)) { binBand[k] = b; break; }
+        }
+        var window = new double[n];
+        double windowPower = 0;
+        for (int i = 0; i < n; i++) { window[i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / n); windowPower += window[i] * window[i]; }
+        double scale = 2.0 / (n * windowPower);
+
+        var frames = new List<(double[] X, double[] C, double[] A, double[] Now, double Gate)>();
+        var xr = new double[n]; var xi = new double[n]; var ar = new double[n]; var ai = new double[n]; var nr = new double[n]; var ni = new double[n];
+        for (long start = 0; start + n <= length; start += n / 2)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                double x = dry[start + i];
+                double a = full[start + i] - (double)dry[start + i];
+                xr[i] = x * window[i]; xi[i] = 0;
+                ar[i] = a * window[i]; ai[i] = 0;
+                nr[i] = inForce[start + i] * window[i]; ni[i] = 0;
+            }
+            Radix2Fft.Forward(xr, xi);
+            Radix2Fft.Forward(ar, ai);
+            Radix2Fft.Forward(nr, ni);
+            var px = new double[bandCount]; var pc = new double[bandCount]; var pa = new double[bandCount]; var pn = new double[bandCount];
+            for (int k = 1; k < n / 2; k++)
+            {
+                int b = binBand[k];
+                if (b < 0) continue;
+                px[b] += (xr[k] * xr[k] + xi[k] * xi[k]) * scale;
+                pc[b] += 2.0 * (xr[k] * ar[k] + xi[k] * ai[k]) * scale;
+                pa[b] += (ar[k] * ar[k] + ai[k] * ai[k]) * scale;
+                pn[b] += (nr[k] * nr[k] + ni[k] * ni[k]) * scale;
+            }
+            // The gate reads the render at the settings in force, as the meter would.
+            double gate = 0;
+            for (int b = 0; b < bandCount; b++) if (inside[b]) gate += pn[b];
+            frames.Add((px, pc, pa, pn, gate));
+        }
+        if (frames.Count == 0) return null;
+        var totals = frames.Select(f => f.Gate).OrderBy(t => t).ToArray();
+        double p90 = totals[Math.Min(totals.Length - 1, (int)Math.Floor(0.9 * (totals.Length - 1)))];
+        if (!(p90 > 0)) return null;
+        double floor = p90 * Math.Pow(10.0, -LongTermSpectrumMeter.ActivityGateDb / 10.0);
+        var sx = new double[bandCount]; var sc = new double[bandCount]; var sa = new double[bandCount]; var sn = new double[bandCount];
+        int used = 0;
+        foreach (var f in frames)
+        {
+            if (!(f.Gate >= floor)) continue;
+            for (int b = 0; b < bandCount; b++) { sx[b] += f.X[b]; sc[b] += f.C[b]; sa[b] += f.A[b]; sn[b] += f.Now[b]; }
+            used++;
+        }
+        return used == 0 ? null : new ClarityLiftModel(sx, sc, sa, sn, bandCount, Math.Min(1.0, weightInForce), used);
     }
 
     /// <summary>The long-term power of the given bands (nominal Hz) at weight <paramref name="k"/>, summed over the frames of speech (not averaged: only ratios are read).</summary>
@@ -198,10 +315,24 @@ public sealed class ClarityLiftModel
         return p;
     }
 
-    /// <summary>How much the given bands' power changes, dB, going from the baseline weight to <paramref name="k"/>.</summary>
+    /// <summary>The long-term power of the given bands (nominal Hz) at the settings in force, summed over the same frames.</summary>
+    public double PowerInForce(IEnumerable<int> nominalsHz)
+    {
+        if (_now == null) return RegionPower(nominalsHz, BaselineWeight);
+        double p = 0;
+        foreach (int hz in nominalsHz)
+        {
+            int b = Array.IndexOf(LongTermSpectrumMeter.NominalCentresHz, hz);
+            if (b < 0 || b >= _bandCount) continue;
+            p += _now[b];
+        }
+        return p;
+    }
+
+    /// <summary>How much the given bands' power changes, dB, going from the settings in force to this model's band at weight <paramref name="k"/>.</summary>
     public double ChangeDb(IReadOnlyCollection<int> nominalsHz, double k)
     {
-        double now = RegionPower(nominalsHz, BaselineWeight), then = RegionPower(nominalsHz, k);
+        double now = PowerInForce(nominalsHz), then = RegionPower(nominalsHz, k);
         return 10.0 * Math.Log10(Math.Max(1e-30, then) / Math.Max(1e-30, now));
     }
 

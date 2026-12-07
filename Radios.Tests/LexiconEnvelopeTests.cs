@@ -3227,6 +3227,10 @@ namespace Radios.Tests
                 "audio.clarity_suggest.brightness.expect_most",
                 "audio.clarity_suggest.brightness.expect_guard",
                 "audio.clarity_suggest.fullness.cannot_lift",
+                // Sprint 49 Clarity repair 1, 2026-12-07 (#736, S7): an offer that starts brightness lower names
+                // the change, and "cannot lift" says how low it tried. DRAFT PROSE, for Codex.
+                "audio.clarity_suggest.brightness.tune_lowered",
+                "audio.clarity_suggest.brightness.cannot_lift_lower",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
