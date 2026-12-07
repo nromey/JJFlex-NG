@@ -4374,7 +4374,9 @@ public class FreqOutHandlers
     private string? GetSubBandKey(ulong freq, Bands.BandNames band)
     {
         // 60m: detect the segment's boundaries only.
-        // Channels are point frequencies, not zones — they don't need boundary tracking.
+        // The channels get no boundary notice: each is a 2.8 kHz allocation in the
+        // band table now, but a slice sits on a channel's own dial, and the notice
+        // only marks entering and leaving the segment.
         // The segment (5351.5 to 5366.5 kHz) has real edges.
         if (band == Bands.BandNames.m60)
         {

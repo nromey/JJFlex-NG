@@ -214,7 +214,9 @@ namespace HamBands
         /// One 60 m channel's division: its centre plus and minus 1.4 kHz, the
         /// 2.8 kHz channel 97.303(h)(3) describes. The centres are
         /// <c>Radios.SixtyMeterChannels.USChannels</c>'s (this project cannot
-        /// see that one; <c>SixtyMeterLockoutTests</c> holds the two equal).
+        /// see that one; <c>UsBandTableTests</c> holds the channel centres equal.
+        /// The segment's edges here, 5351.5 to 5366.5 kHz, are a second copy of
+        /// <c>SixtyMeterChannels.USSegment</c> that no test holds equal to it).
         /// </summary>
         private static BandDivision SixtyMeterChannel(ulong centreHz) =>
             new BandDivision(centreHz - 1400, centreHz + 1400, GeneralAndUp, SixtyMeterEmissions);

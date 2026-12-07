@@ -286,9 +286,11 @@ namespace Radios
         /// for CW on the 60 m channels, is used everywhere, the same width the 60 m
         /// rule uses (<see cref="SixtyMeterChannels.CwWidthHz"/>, one value). No
         /// class gains a mode anywhere: CW is permitted in every division already
-        /// (<see cref="Permits"/>, 97.305(a)); only signals near an edge change, CW
-        /// within 75 Hz to 1,925 Hz of it newly admitted, and CW with a filter
-        /// narrower than 150 Hz near an edge newly refused.</para>
+        /// (<see cref="Permits"/>, 97.305(a)); only signals near an edge change: CW
+        /// whose carrier is 75 Hz or more inside an edge but within the slice
+        /// filter's half-width of it is newly admitted (measured from 75 Hz to just
+        /// under the preset's half-width, 1,999 Hz with the Monitor preset), and CW
+        /// with a filter narrower than 150 Hz near an edge newly refused.</para>
         /// <para><b>Two orchestrator's decisions</b> (night question J4): the
         /// unreported fallback (100 to 2,900 Hz) now applies to the lockout on every
         /// band, not only 60 m; and for Digital USB and Digital LSB this rests on the
