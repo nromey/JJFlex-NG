@@ -30,7 +30,10 @@ public enum ClarityJudgement
     /// the high band cannot lift it measurably even at the most its ranges
     /// allow (under <see cref="ClarityBrightnessSolve.LeastUsefulLiftDb"/>):
     /// nothing is proposed (2026-11-26). Only the solve, which has a
-    /// recording, can judge this; the rule alone never does.
+    /// recording, can judge this; the rule alone never does. It is judged at
+    /// the starting frequency first tried: whether any lower one could, and
+    /// whether the peak guard refused it, is on the prediction
+    /// (<see cref="ClarityLiftPrediction.LowerTuneRefusedByPeakGuard"/>).
     /// </summary>
     CannotLiftItMeasurably,
 }

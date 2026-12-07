@@ -261,5 +261,9 @@ public sealed class ClarityLowerTuneTests
         Assert.Equal(new[] { 2000f, 1600f }, r.Prediction!.TunesTried);
         Assert.True(r.Prediction.MostLiftDb < ClarityBrightnessSolve.LeastUsefulLiftDb);
         Assert.Null(r.Prediction.LoweredFromTuneHz);
+        // The other "nothing offered" (Codex's B2): no lower stop was refused by the guard, so this is the voice, not the peaks.
+        Assert.False(r.Prediction.LowerTuneRefusedByPeakGuard);
+        Assert.Null(r.Prediction.RefusedLowerTuneHz);
+        Assert.Equal(ClarityLiftLimit.Ranges, r.Prediction.Limit);
     }
 }

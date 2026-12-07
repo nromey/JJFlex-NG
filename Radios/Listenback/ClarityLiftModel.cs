@@ -52,11 +52,40 @@ public sealed record ClarityLiftPrediction(
     /// </summary>
     public float? LoweredFromTuneHz { get; init; }
 
-    /// <summary>With <see cref="LoweredFromTuneHz"/>: the most the high band could lift the region from the tune first tried, dB (zero when it was already at the top of both ranges there).</summary>
+    /// <summary>With <see cref="LoweredFromTuneHz"/> or <see cref="RefusedLowerTuneHz"/>: the most the high band could lift the region from the tune first tried, dB (zero when it was already at the top of both ranges there).</summary>
     public double? MostAtFirstTuneDb { get; init; }
 
     /// <summary>Every starting frequency the pass tried, Hz, the first first, then each lower stop in turn. One entry when only the first was tried.</summary>
     public IReadOnlyList<float> TunesTried { get; init; } = Array.Empty<float>();
+
+    /// <summary>
+    /// Set when nothing is offered for brightness although a LOWER starting
+    /// frequency could have lifted the region measurably: the tune first
+    /// tried cannot (<see cref="ClarityJudgement.CannotLiftItMeasurably"/>),
+    /// and the peak guard refused the lower stop's offer, withdrawing it or
+    /// turning it down below a measurable lift (Codex's B2, repaired
+    /// 2026-12-07). That stop, Hz: the one whose refused offer would have
+    /// lifted most. Then <see cref="Limit"/> is
+    /// <see cref="ClarityLiftLimit.PeakGuard"/>, <see cref="MostLiftDb"/> is
+    /// the most any tune tried could lift within its ranges before the guard,
+    /// <see cref="MostAtFirstTuneDb"/> the most the tune first tried could,
+    /// and <see cref="RefusedLowerLiftDb"/> what the refused offer would have
+    /// lifted. Null otherwise; in particular when no tune tried can lift the
+    /// region measurably at all (S6), which is the other "nothing offered".
+    /// </summary>
+    public float? RefusedLowerTuneHz { get; init; }
+
+    /// <summary>With <see cref="RefusedLowerTuneHz"/>: what that stop's solved offer was predicted to lift the region, dB, before the peak guard refused it.</summary>
+    public double? RefusedLowerLiftDb { get; init; }
+
+    /// <summary>
+    /// True when nothing is offered because the peak guard refused a lower
+    /// starting frequency that could have lifted measurably
+    /// (<see cref="RefusedLowerTuneHz"/>); false when nothing is offered
+    /// because no tune tried could lift measurably, and whenever something
+    /// is offered.
+    /// </summary>
+    public bool LowerTuneRefusedByPeakGuard => RefusedLowerTuneHz != null;
 }
 
 /// <summary>

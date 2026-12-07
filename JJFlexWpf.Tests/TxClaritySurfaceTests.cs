@@ -1367,7 +1367,7 @@ public sealed class TxClaritySurfaceTests
 
     [Theory]
     [InlineData(false)]   // the tune in force can close the shortfall: the offer keeps it, and so does Keep
-    [InlineData(true)]    // it cannot: the offer names a lower one, before and after are made there, and Keep sets it
+    [InlineData(true)]    // it cannot: the offer names a lower one, after is made there (before is the setting in force), and Keep sets it
     public void Keep_changes_the_starting_frequency_only_when_the_offer_named_a_lower_one(bool lower)
     {
         using var b = new Bridge();
@@ -1413,7 +1413,8 @@ public sealed class TxClaritySurfaceTests
             Assert.Equal(ClaritySuggestFlow.ExpectSentence(e), report[brightness + 1]);
         }
 
-        // Before and after are rendered at the offered tune: exactly what Keep would set.
+        // Before is the setting in force, at the tune in force; after is the guarded offer, at the offered tune:
+        // so the pair is exactly what Keep would change (Codex's correction, 2026-12-07: not both at the offered tune).
         var renders = Twin(f.Chain, Ssb).PrepareClarity((float[])f.Retained.Clone(), Rate, CancellationToken.None, null, out _)!;
         var expected = ChainAudition.MatchPair(renders.Sent(true, current), renders.Sent(true, offer), renders.SentLatencySamples, Rate);
         Assert.Equal(expected.After, o.Pair!.After);
@@ -1447,11 +1448,120 @@ public sealed class TxClaritySurfaceTests
         var e = o.Result.Prediction!;
         Assert.Equal(ClarityJudgement.CannotLiftItMeasurably, o.Result.Solved!.Brightness);
         Assert.Equal(new[] { 2000f, 1600f }, e.TunesTried);
+        Assert.False(e.LowerTuneRefusedByPeakGuard);   // the voice, not the peaks (Codex's B2 is the other case)
+        Assert.Equal(ClarityLiftLimit.Ranges, e.Limit);
         var report = ClaritySuggestFlow.Report(o);
         Assert.Contains(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", ("shortfall", e.ShortfallDb.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)),
             ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb)), ("lowest", "1600")), report);
         Assert.DoesNotContain(report, s => s.StartsWith(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift").Split('{')[0], StringComparison.Ordinal)
             && !s.Contains("1600", StringComparison.Ordinal));
+    }
+
+    // ── repair 2 of the solve (2026-12-07, Codex's B2): a useful lower starting frequency the peak guard refused is not "nothing could help" ──
+
+    /// <summary>
+    /// The region over the middle, as the pass measures it (1.6 to 2.5 kHz
+    /// against 500 Hz to 1.25 kHz inside a 100 to 2,900 Hz passband): how many
+    /// decibels <paramref name="after"/> lifts it over <paramref name="before"/>.
+    /// Measured on its own, as a check on the pass's prediction.
+    /// </summary>
+    private static double RegionLiftDb(float[] before, float[] after)
+    {
+        int[] region = { 1600, 2000, 2500 }, middle = { 500, 630, 800, 1000, 1250 };
+        static double Sum(LongTermSpectrum s, int[] bands) => s.Bands.Where(b => bands.Contains(b.NominalHz)).Sum(b => Math.Pow(10, b.PowerDbfs / 10));
+        double Ratio(float[] x) { var s = LongTermSpectrumMeter.Measure(x, Rate, 100, 2900); return Sum(s, region) / Sum(s, middle); }
+        return 10 * Math.Log10(Ratio(after) / Ratio(before));
+    }
+
+    /// <summary>
+    /// Codex's B2, through the whole flow. JJ Clarity on, its high band even
+    /// from 2000 Hz at drive 24 and mix 95 (supported settings an earlier
+    /// solve can leave), the low band as a new setting has it; the limiter on
+    /// as a new setup has it, at its DEFAULT ceiling (0 dBFS); a take 6 dB
+    /// short of presence; the operator's own voice scaled so that its peak at
+    /// the limiter's input, with the settings in force, sits
+    /// <paramref name="marginDb"/> under that ceiling. From 2000 Hz the band
+    /// can add under half a decibel within its ranges; from 1600 Hz it could
+    /// add well over, but that offer pushes the peaks past the ceiling and the
+    /// guard refuses it. Nothing may be offered or changed (the guard is
+    /// right), and the report may not say that no starting frequency could
+    /// help: the peaks stopped it. Generated here.
+    /// </summary>
+    [Theory]
+    [InlineData(0.02)]
+    [InlineData(0.1)]
+    [InlineData(0.2)]
+    public void A_useful_lower_starting_frequency_the_peak_guard_refused_is_reported_as_the_guard_not_as_nothing_could_help(double marginDb)
+    {
+        using var f = new FlowBench();
+        f.Take = OffAirTake(f.Root, presenceDb: -6);
+        f.Current = new TxClaritySetup
+        {
+            Enabled = true,
+            HighBand = new TxClarityBandSetup { Enabled = true, TuneHz = 2000, DriveDb = 24, MixPercent = 95, Harmonics = TxClarityHarmonics.Even },
+            LowBand = TxClarityBandSetup.From(ClaritySettings.Default.Low),
+        };
+        f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone(), Limiter = TxLimiterSetup.ForNewSetup() };
+        Assert.True(f.Chain.Limiter.Enabled);
+        Assert.Equal(TxLimiterSettings.DefaultCeilingDb, f.Chain.Limiter.CeilingDb);
+        Assert.Equal(0f, f.Chain.Limiter.CeilingDb);
+        var current = f.Current.ToSettings();
+        var unit = HarmonicVoice();
+        var probe = Twin(f.Chain, Ssb).PrepareClarity((float[])unit.Clone(), Rate, CancellationToken.None, null, out _)!;
+        double gain = Math.Pow(10, (0.0 - marginDb - ClarityPeakGuard.PeakDbfs(probe.AtLimiterInput(true, current))) / 20.0);
+        f.Retained = unit.Select(v => (float)(v * gain)).ToArray();
+        var renders = Twin(f.Chain, Ssb).PrepareClarity((float[])f.Retained.Clone(), Rate, CancellationToken.None, null, out _)!;
+
+        // The case, on its own renders: from 1600 Hz, drive and mix at their tops lift the region measurably, and push the peak past the ceiling.
+        var lowerTop = current.WithHigh(new ClarityBand(true, 1600, ClaritySettings.DriveMaxDb, ClaritySettings.MixMaxPercent, ClarityHarmonics.Even));
+        double lowerLift = RegionLiftDb(renders.AtClarityOutput(true, current), renders.AtClarityOutput(true, lowerTop));
+        Assert.True(lowerLift > 2 * ClarityBrightnessSolve.LeastUsefulLiftDb, $"from 1600 Hz the band lifts only {lowerLift:F3} dB: the fixture is not B2");
+        Assert.True(ClarityPeakGuard.PeakDbfs(renders.AtLimiterInput(true, lowerTop)) > 0.0, "from 1600 Hz the peak stays under the ceiling: the fixture is not B2");
+        Assert.InRange(ClarityPeakGuard.PeakDbfs(renders.AtLimiterInput(true, current)), -marginDb - 0.001, -marginDb + 0.001);
+
+        var o = f.Flow().Run(CancellationToken.None, null);
+        var e = o.Result.Prediction!;
+        var report = ClaritySuggestFlow.Report(o);
+        _out.WriteLine($"margin {marginDb}: from 1600 at the tops {lowerLift:F3} dB; judgement {o.Result.Solved!.Brightness}; most {e.MostLiftDb:F3}; limit {e.Limit}; tried {string.Join(", ", e.TunesTried)}");
+        foreach (var line in report) _out.WriteLine(line);
+
+        // From 2000 Hz the band cannot lift it measurably (the first tune's own judgement), and 1600 Hz was tried.
+        Assert.Equal(ClarityJudgement.CannotLiftItMeasurably, o.Result.Solved!.Brightness);
+        Assert.Equal(new[] { 2000f, 1600f }, e.TunesTried);
+
+        // Nothing is offered and nothing changes: the guard's refusal and the settings in force stand.
+        Assert.False(o.CanKeep);
+        Assert.Null(o.Offer);
+        Assert.Null(o.Pair);
+        Assert.Equal(current.High, o.Result.Guard!.Proposal.Proposed.High);
+        Assert.Equal(current, f.Current.ToSettings());
+
+        // The repair: the most carried is not the first tune's, and the report does not say no starting frequency could help.
+        Assert.True(e.MostLiftDb >= ClarityBrightnessSolve.LeastUsefulLiftDb,
+            $"the result carries {e.MostLiftDb:F3} dB, the first tune's most, though 1600 Hz could lift {lowerLift:F3} dB: it reads as if nothing could help");
+        string shortfall = e.ShortfallDb.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", ("shortfall", shortfall),
+            ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb)), ("lowest", "1600")), report);
+
+        // The two outcomes are told apart in the result itself: the peaks stopped it, at 1600 Hz, which could have lifted measurably; the first tune could not.
+        Assert.True(e.LowerTuneRefusedByPeakGuard);
+        Assert.Equal(1600f, e.RefusedLowerTuneHz);
+        Assert.Equal(ClarityLiftLimit.PeakGuard, e.Limit);
+        Assert.Equal(2000f, e.TuneHz);
+        Assert.Null(e.LoweredFromTuneHz);
+        Assert.True(e.MostAtFirstTuneDb < ClarityBrightnessSolve.LeastUsefulLiftDb, $"the first tune's most is {e.MostAtFirstTuneDb:F3} dB: the fixture is not B2");
+        Assert.InRange(e.RefusedLowerLiftDb!.Value, ClarityBrightnessSolve.LeastUsefulLiftDb, e.MostLiftDb + 1e-9);
+        // The most carried is the most any tune could lift, the one 1600 Hz reaches at the tops (measured on its own above).
+        Assert.InRange(e.MostLiftDb - lowerLift, -0.01, 0.01);
+        Assert.Equal(0.0, e.PredictedLiftDb);
+        // And the report says that, in the brightness sentence, and neither "cannot help" sentence.
+        Assert.Contains(ClaritySuggestFlow.LowerRefusedSentence(e, e.ShortfallDb), report);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.brightness.lower_refused_by_guard", ("shortfall", shortfall), ("from", "2000"),
+            ("most_from", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb!.Value)), ("lower", "1600"), ("lift", ClaritySuggestFlow.Decibels(e.RefusedLowerLiftDb.Value))), report);
+        Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", ("shortfall", shortfall),
+            ("most", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb.Value)), ("lowest", "1600")), report);
+        Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift", ("shortfall", shortfall),
+            ("most", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb.Value))), report);
     }
 
     [Fact]

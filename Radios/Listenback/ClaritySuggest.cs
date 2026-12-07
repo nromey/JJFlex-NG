@@ -378,10 +378,27 @@ public static class ClaritySuggest
     /// most is offered if it lifts at least <see cref="ClarityBrightnessSolve.LeastUsefulLiftDb"/>
     /// more than the tune first tried can (a lower starting frequency for a
     /// change nobody could hear is not worth naming). Otherwise the first
-    /// tune's outcome stands. When no tune tried can lift the region
-    /// measurably, the pass says it cannot help (S6), with the most any tune
-    /// could do.
+    /// tune's outcome stands, and nothing it decided changes.
     /// </summary>
+    /// <remarks>
+    /// When the tune first tried cannot lift the region measurably and
+    /// nothing lower is offered, there are two different reasons, and the
+    /// prediction carries which (Codex's B2, repaired 2026-12-07):
+    /// <list type="bullet">
+    /// <item>No tune tried can lift it measurably (S6): the pass cannot help,
+    /// and <see cref="ClarityLiftPrediction.MostLiftDb"/> is the most any tune
+    /// tried could do, under half a decibel.</item>
+    /// <item>A lower stop could, but the peak guard refused its offer
+    /// (withdrew it, or turned it down below a measurable lift): the peaks,
+    /// not the voice, stopped it. The prediction names that stop
+    /// (<see cref="ClarityLiftPrediction.RefusedLowerTuneHz"/>), what its
+    /// offer would have lifted, the most any tune could lift, and
+    /// <see cref="ClarityLiftLimit.PeakGuard"/> as the limit.</item>
+    /// </list>
+    /// Either way the guard's refusal stands exactly as it was: the result
+    /// keeps the first tune's proposal and guard, so nothing is offered and
+    /// nothing changes. Only what is SAID differs.
+    /// </remarks>
     private static (ClarityProposal Solved, ClarityGuardResult Guard, ClarityLiftPrediction Prediction) TryLowerTunes(BrightnessContext context,
         BrightnessSolve first, ClarityProposal solved, ClarityGuardResult guard, ClarityLiftPrediction prediction,
         Func<ClarityProposal, ClarityGuardResult> guardOf)
@@ -389,6 +406,8 @@ public static class ClaritySuggest
         var tried = new List<float> { first.TuneHz };
         double mostAnywhere = first.MostLiftDb;
         (BrightnessSolve Solve, ClarityGuardResult Guard, ClarityLiftPrediction Prediction)? pick = null;
+        // The lower stop whose offer the guard refused (withdrawn, or left under a measurable lift), the one that would have lifted most.
+        (float TuneHz, double LiftDb)? refused = null;
         foreach (int stop in context.LowerStops())
         {
             var alt = SolveAtLowerTune(context, stop);
@@ -397,8 +416,11 @@ public static class ClaritySuggest
             mostAnywhere = Math.Max(mostAnywhere, alt.MostLiftDb);
             if (!alt.Offered) continue;
             var g = guardOf(alt.Proposal);
-            if (!g.Proposal.ProposesBrightness) continue;   // the guard withdrew it here too
-            var p = alt.Predict(g);
+            var p = g.Proposal.ProposesBrightness ? alt.Predict(g) : null;
+            // An offer is made only from a measurable lift; the guard took it below one, or withdrew it.
+            if ((p == null || p.PredictedLiftDb < ClarityBrightnessSolve.LeastUsefulLiftDb) && (refused == null || alt.Solution.LiftDb > refused.Value.LiftDb))
+                refused = (stop, alt.Solution.LiftDb);
+            if (p == null) continue;   // the guard withdrew it here too
             if (pick == null || p.PredictedLiftDb > pick.Value.Prediction.PredictedLiftDb) pick = (alt, g, p);
             if (p.ClosesTheShortfall) { pick = (alt, g, p); break; }   // the highest stop that closes it
         }
@@ -416,9 +438,19 @@ public static class ClaritySuggest
         if (prediction != null)
         {
             prediction = prediction with { TunesTried = tried };
-            // No tune tried can lift it measurably: the most any could do is the figure the pass says (S6).
-            if (first.Proposal.Brightness == ClarityJudgement.CannotLiftItMeasurably && mostAnywhere < ClarityBrightnessSolve.LeastUsefulLiftDb)
-                prediction = prediction with { MostLiftDb = mostAnywhere };
+            if (first.Proposal.Brightness == ClarityJudgement.CannotLiftItMeasurably)
+            {
+                // No tune tried can lift it measurably: the most any could do is the figure the pass says (S6).
+                if (mostAnywhere < ClarityBrightnessSolve.LeastUsefulLiftDb)
+                    prediction = prediction with { MostLiftDb = mostAnywhere };
+                // A lower stop could, and the peak guard refused it (Codex's B2): the peaks stopped it, not the voice. Said as such; nothing offered.
+                else if (refused is { } r)
+                    prediction = prediction with
+                    {
+                        Limit = ClarityLiftLimit.PeakGuard, MostLiftDb = mostAnywhere, MostAtFirstTuneDb = first.MostLiftDb,
+                        RefusedLowerTuneHz = r.TuneHz, RefusedLowerLiftDb = r.LiftDb,
+                    };
+            }
         }
         return (solved, guard, prediction);
     }

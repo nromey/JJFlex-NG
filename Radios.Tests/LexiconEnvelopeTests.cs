@@ -3231,6 +3231,9 @@ namespace Radios.Tests
                 // the change, and "cannot lift" says how low it tried. DRAFT PROSE, for Codex.
                 "audio.clarity_suggest.brightness.tune_lowered",
                 "audio.clarity_suggest.brightness.cannot_lift_lower",
+                // Sprint 49 Clarity repair 2, 2026-12-07 (#736, Codex's B2): nothing offered because the peak
+                // guard refused a lower starting frequency that could have lifted measurably. DRAFT PROSE, for Codex.
+                "audio.clarity_suggest.brightness.lower_refused_by_guard",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

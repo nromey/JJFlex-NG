@@ -221,7 +221,10 @@ namespace JJFlexWpf
             {
                 offer = guarded;
                 // What would be SENT, before and after, the limiter included,
-                // level-matched on speech loudness (#262).
+                // level-matched on speech loudness (#262). Before is the setting
+                // in force, its own starting frequency included; after is the
+                // guarded offer, at the starting frequency it names (S7): so the
+                // pair is what Keep would change, never both at the new one.
                 var before = renders.Sent(current.Enabled, current.ToSettings());
                 cancel.ThrowIfCancellationRequested();
                 var after = renders.Sent(true, guarded.Proposed);
@@ -250,6 +253,7 @@ namespace JJFlexWpf
             + (r.Prediction is not { } e ? "" : FormattableString.Invariant(
                 $", predicted lift {e.PredictedLiftDb:F2} dB in {e.RegionLowHz} to {e.RegionHighHz} Hz (solved {e.SolvedLiftDb:F2}, most {e.MostLiftDb:F2}, limit {e.Limit}), tune {e.TuneHz:0} Hz")
                 + (e.LoweredFromTuneHz is float from ? FormattableString.Invariant($" lowered from {from:0} Hz (most there {e.MostAtFirstTuneDb ?? 0:F2})") : "")
+                + (e.RefusedLowerTuneHz is float refused ? FormattableString.Invariant($", {refused:0} Hz refused by the peak guard (it would have lifted {e.RefusedLowerLiftDb ?? 0:F2}; most at {e.TuneHz:0} Hz {e.MostAtFirstTuneDb ?? 0:F2})") : "")
                 + (e.TunesTried.Count > 1 ? ", tunes tried " + string.Join(" ", e.TunesTried.Select(t => t.ToString("0", CultureInfo.InvariantCulture))) : ""))
             + (offer == null ? ", nothing to keep" : ", offer " + offer.Proposed);
 
@@ -388,6 +392,9 @@ namespace JJFlexWpf
                 case ClarityJudgement.AtTheRulesMost:
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.at_most" : "audio.clarity_suggest.fullness.at_most", shortfall);
                 case ClarityJudgement.CannotLiftItMeasurably:
+                    // A lower starting frequency could lift it measurably, but the peak guard refused it (Codex's B2):
+                    // the peaks stopped it, not the voice, so "cannot help" would be untrue. Nothing is offered either way.
+                    if (high && prediction is { RefusedLowerTuneHz: not null } refused) return LowerRefusedSentence(refused, shortfallDb);
                     // Lower starting frequencies were tried too (S7): the sentence says how low, and the most any could do (S6).
                     if (high && prediction is { TunesTried.Count: > 1 } tried)
                         return Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", shortfall,
@@ -440,6 +447,18 @@ namespace JJFlexWpf
         /// </summary>
         internal static string TuneLoweredSentence(ClarityLiftPrediction e) => Lexicon.Get("audio.clarity_suggest.brightness.tune_lowered",
             ("from", N(e.LoweredFromTuneHz ?? e.TuneHz, "0")), ("to", N(e.TuneHz, "0")), ("most_from", Decibels(e.MostAtFirstTuneDb ?? 0)));
+
+        /// <summary>
+        /// Nothing is offered for brightness although a lower starting
+        /// frequency could have lifted it measurably: the peak guard refused
+        /// that offer (Codex's B2, repaired 2026-12-07). The shortfall, the
+        /// tune first tried and the most it could lift, the lower one and what
+        /// it would have lifted. One key; the numbers formatted before they
+        /// reach it.
+        /// </summary>
+        internal static string LowerRefusedSentence(ClarityLiftPrediction e, double shortfallDb) => Lexicon.Get("audio.clarity_suggest.brightness.lower_refused_by_guard",
+            ("shortfall", N(shortfallDb)), ("from", N(e.TuneHz, "0")), ("most_from", Decibels(e.MostAtFirstTuneDb ?? 0)),
+            ("lower", N(e.RefusedLowerTuneHz ?? e.TuneHz, "0")), ("lift", Decibels(e.RefusedLowerLiftDb ?? 0)));
 
         // ── The two renders, written for playing ──
 
