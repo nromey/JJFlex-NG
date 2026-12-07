@@ -315,16 +315,20 @@ namespace JJFlexWpf
                 ("processor", Fact(radio.Processor)), ("processor_level", Fact(radio.ProcessorLevel)),
                 ("compander", Fact(radio.Compander)), ("compander_level", Fact(radio.CompanderLevel)), ("mic_gain", Fact(radio.MicGain))));
 
-            var p = r.Proposal;
-            var shown = o.Offer ?? r.Guard?.Proposal ?? p;
-            if (p != null && shown != null)
+            // Every sentence below is chosen from the FINAL outcome: the offer, else what the guard left of the
+            // solved proposal, else (no recording, or the chain not rendered, so nothing was solved or guarded) the
+            // rule's proposal, which is then the final one. Never from the rule's first proposal once the solve and
+            // the guard have superseded it (repair 3, 2026-12-07, Codex's B3: the closing summary came from it, and
+            // said "needs no more" after a useful lower tune the guard had refused).
+            var final = o.Offer ?? r.Guard?.Proposal ?? r.Proposal;
+            if (final != null)
             {
-                parts.Add(BandSentence(high: true, shown.Brightness, p.PresenceShortfallDb, shown.Proposed.High, r.Prediction));
+                parts.Add(BandSentence(high: true, final.Brightness, final.PresenceShortfallDb, final.Proposed.High, r.Prediction));
                 // A lower starting frequency than the one first tried is named, so it is heard before it is kept (S7, 2026-12-07).
-                if (shown.Brightness == ClarityJudgement.Proposed && r.Prediction is { LoweredFromTuneHz: not null } lowered) parts.Add(TuneLoweredSentence(lowered));
+                if (final.Brightness == ClarityJudgement.Proposed && r.Prediction is { LoweredFromTuneHz: not null } lowered) parts.Add(TuneLoweredSentence(lowered));
                 // What the brightness offer is predicted to do, from the operator's own recording (2026-11-26).
-                if (shown.Brightness == ClarityJudgement.Proposed && r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
-                parts.Add(BandSentence(high: false, shown.Fullness, p.FullnessShortfallDb, shown.Proposed.Low, null));
+                if (final.Brightness == ClarityJudgement.Proposed && r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
+                parts.Add(BandSentence(high: false, final.Fullness, final.FullnessShortfallDb, final.Proposed.Low, null));
             }
 
             if (r.Guard is { } guard)
@@ -336,7 +340,7 @@ namespace JJFlexWpf
                     parts.Add(Lexicon.Get("audio.clarity_suggest.already_past_full_scale",
                         ("samples", guard.OverFullScaleBefore.ToString(CultureInfo.InvariantCulture))));
             }
-            else if (p is { IsNothing: false })
+            else if (final is { IsNothing: false })
             {
                 // Something is proposed and the guard could not run: nothing can be heard or kept.
                 parts.Add(o.RenderRefusal is { } refused && refused.UnavailableKey.Length > 0
@@ -370,9 +374,29 @@ namespace JJFlexWpf
                 if (o.Pair is { LevelMatched: false }) parts.Add(Lexicon.Get("audio.clarity_suggest.not_level_matched"));
                 parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on" : "audio.clarity_suggest.can_keep"));
             }
-            else if (p is { IsNothing: true }) parts.Add(Lexicon.Get("audio.clarity_suggest.nothing_needed"));
+            // "Needs no more" only when the final outcome found no band short. A band found short and left as it is
+            // (at the rule's most, withdrawn by the guard, unable to lift, a lower tune refused) ends with no summary:
+            // its own sentence has already said why nothing is offered.
+            else if (NoBandShort(final)) parts.Add(Lexicon.Get("audio.clarity_suggest.nothing_needed"));
             parts.Add(Lexicon.Get("audio.clarity_suggest.changes_nothing"));
             return parts;
+        }
+
+        /// <summary>
+        /// Whether the final outcome found no band short, the one outcome the
+        /// report ends with "needs no more JJ Clarity" (repair 3, 2026-12-07):
+        /// each band either has enough already or could not be judged inside
+        /// the transmit filter, and at least one was judged. Any band found
+        /// short (proposed, at the rule's most, withdrawn by the peak guard,
+        /// unable to lift measurably) is not "nothing needed", whether or not
+        /// anything could be offered for it.
+        /// </summary>
+        internal static bool NoBandShort(ClarityProposal? final)
+        {
+            if (final == null) return false;
+            static bool Unshort(ClarityJudgement j) => j is ClarityJudgement.AlreadyEnough or ClarityJudgement.RegionOutsidePassband;
+            return Unshort(final.Brightness) && Unshort(final.Fullness)
+                && (final.Brightness == ClarityJudgement.AlreadyEnough || final.Fullness == ClarityJudgement.AlreadyEnough);
         }
 
         /// <summary>One band's sentence: what was found against the reference, and what is proposed for it. Each a whole key.</summary>
@@ -390,6 +414,9 @@ namespace JJFlexWpf
                 case ClarityJudgement.RegionOutsidePassband:
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.outside_passband" : "audio.clarity_suggest.fullness.outside_passband");
                 case ClarityJudgement.AtTheRulesMost:
+                    // Already at the top from the tune first tried, and a lower one could have lifted it measurably but the
+                    // peak guard refused it (repair 3, from Codex's note on recheck 2): the peaks are named, as in B2.
+                    if (high && prediction is { RefusedLowerTuneHz: not null } refusedFromMost) return AtMostLowerRefusedSentence(refusedFromMost, shortfallDb);
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.at_most" : "audio.clarity_suggest.fullness.at_most", shortfall);
                 case ClarityJudgement.CannotLiftItMeasurably:
                     // A lower starting frequency could lift it measurably, but the peak guard refused it (Codex's B2):
@@ -458,6 +485,20 @@ namespace JJFlexWpf
         /// </summary>
         internal static string LowerRefusedSentence(ClarityLiftPrediction e, double shortfallDb) => Lexicon.Get("audio.clarity_suggest.brightness.lower_refused_by_guard",
             ("shortfall", N(shortfallDb)), ("from", N(e.TuneHz, "0")), ("most_from", Decibels(e.MostAtFirstTuneDb ?? 0)),
+            ("lower", N(e.RefusedLowerTuneHz ?? e.TuneHz, "0")), ("lift", Decibels(e.RefusedLowerLiftDb ?? 0)));
+
+        /// <summary>
+        /// Brightness is already at the rule's most from the tune first tried,
+        /// and a lower starting frequency could have lifted the region
+        /// measurably, but the peak guard refused that offer (repair 3,
+        /// 2026-12-07, from Codex's note on recheck 2). The shortfall, the tune
+        /// first tried, the lower one and what it would have lifted. Its own
+        /// key, not <c>lower_refused_by_guard</c>: that one says the first tune
+        /// could lift "too little to hear", which describes a weak tune, not one
+        /// already at its top. One key; the numbers formatted before they reach it.
+        /// </summary>
+        internal static string AtMostLowerRefusedSentence(ClarityLiftPrediction e, double shortfallDb) => Lexicon.Get("audio.clarity_suggest.brightness.at_most_lower_refused_by_guard",
+            ("shortfall", N(shortfallDb)), ("from", N(e.TuneHz, "0")),
             ("lower", N(e.RefusedLowerTuneHz ?? e.TuneHz, "0")), ("lift", Decibels(e.RefusedLowerLiftDb ?? 0)));
 
         // ── The two renders, written for playing ──

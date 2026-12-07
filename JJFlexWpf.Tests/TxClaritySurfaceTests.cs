@@ -918,7 +918,11 @@ public sealed class TxClaritySurfaceTests
     private const int TakeRate = 8000;
 
     /// <summary>A synthetic off-air take shaped like the reference speech spectrum with its presence region moved; USB unless told otherwise. Generated here.</summary>
-    private static string OffAirTake(string root, string mode = "USB", double presenceDb = -10, Action<Dictionary<string, string>>? more = null)
+    private static string OffAirTake(string root, string mode = "USB", double presenceDb = -10, Action<Dictionary<string, string>>? more = null) =>
+        ShapedOffAirTake(root, mode, presenceDb, 0, more);
+
+    /// <summary>The same take with its low body (160 to 315 Hz) moved by <paramref name="fullnessDb"/> as well (repair 3's fullness rows). Generated here.</summary>
+    private static string ShapedOffAirTake(string root, string mode, double presenceDb, double fullnessDb, Action<Dictionary<string, string>>? more)
     {
         string directory = Path.Combine(root, "take-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -934,7 +938,8 @@ public sealed class TxClaritySurfaceTests
                     int band = Array.IndexOf(LongTermSpectrumMeter.NominalCentresHz, (int)nominal);
                     double f = LongTermSpectrumMeter.CentreHz(band);
                     double a = 0.05 * Math.Pow(10, (ReferenceSpeechSpectrum.BandLevelDb((int)nominal) - ReferenceSpeechSpectrum.BandLevelDb(500)) / 20)
-                        * (nominal >= 1600 ? Math.Pow(10, presenceDb / 20) : 1);
+                        * (nominal >= 1600 ? Math.Pow(10, presenceDb / 20) : 1)
+                        * (nominal <= 315 ? Math.Pow(10, fullnessDb / 20) : 1);
                     re += a * Math.Cos(2 * Math.PI * f * i / TakeRate);
                     im += a * Math.Sin(2 * Math.PI * f * i / TakeRate);
                 }
@@ -984,12 +989,14 @@ public sealed class TxClaritySurfaceTests
         /// <summary>The live transmit side the twin reads; null is no radio.</summary>
         public AuditionLiveState? Live;
         public int Loads;
+        /// <summary>The rate the retained take loads at: anything but 48 kHz and the twin refuses to render it (repair 3's "not rendered" rows).</summary>
+        public int LoadRate = Rate;
         public FlowBench() => Directory.CreateDirectory(Root);
         public ClaritySuggestFlow Flow() => new(new ClaritySuggestFlow.Sources
         {
             NewestOffAirTake = () => Take,
             Retained = () => Retained == null ? null : new ClaritySuggestFlow.RetainedTake(Path.Combine(Root, "take-2026-11-24-230000.wav"), ClaritySuggestFlow.RetainedKind.RecordingsTake),
-            Load = (_, _) => { Loads++; return Retained == null ? null : ((float[])Retained.Clone(), Rate); },
+            Load = (_, _) => { Loads++; return Retained == null ? null : ((float[])Retained.Clone(), LoadRate); },
             Current = () => Current,
             Twin = () => Twin(Chain, Ssb, () => Live),
         });
@@ -1562,6 +1569,523 @@ public sealed class TxClaritySurfaceTests
             ("most", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb.Value)), ("lowest", "1600")), report);
         Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift", ("shortfall", shortfall),
             ("most", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb.Value))), report);
+    }
+
+    // ── repair 3 of the solve (2026-12-07, Codex's B3): the WHOLE report agrees with the outcome ──
+    //
+    // One row per final outcome the suggest pass can reach (the report's outcome table), each through the real flow,
+    // each asserting the complete assembled report: every sentence that must be said, in order, and nothing else.
+    // The closing summary in particular is chosen from the final, solved and guarded outcome, never from the rule's
+    // first proposal: "needs no more JJ Clarity" is said only when no band was found short.
+
+    private static string Fig(double value, string format = "0.#") => value.ToString(format, System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string Said(string key, params (string, object?)[] args) => Lexicon.Get(key, args);
+
+    /// <summary>What every measured report opens with, for a take <see cref="ShapedOffAirTake"/> made.</summary>
+    private static List<string> Opening(string mode = "USB") => new()
+    {
+        Said("audio.clarity_suggest.source_off_air"),
+        Said("audio.clarity_suggest.measured_take", ("radio", "test-radio"), ("mode", mode), ("when", Said("audio.clarity_suggest.fact_unknown"))),
+        Said("audio.clarity_suggest.radio_was", ("processor", "True"), ("processor_level", "50"), ("compander", "False"), ("compander_level", "30"), ("mic_gain", "42")),
+    };
+
+    private static string ProposedLine(bool high, ClarityBand band, double shortfallDb) =>
+        Said(high ? "audio.clarity_suggest.brightness.proposed" : "audio.clarity_suggest.fullness.proposed", ("shortfall", Fig(shortfallDb)), ("mix", Fig(band.MixPercent)), ("tune", Fig(band.TuneHz, "0")),
+            ("drive", Fig(band.DriveDb)), ("harmonics", NoiseController.ClarityHarmonicsName(TxClarityHarmonics.ToWord(band.Harmonics))));
+
+    /// <summary>What the guard did, as the report says it: from the guard's own facts, asserted per row.</summary>
+    private static IEnumerable<string> GuardLines(ClaritySuggestFlow.Outcome o)
+    {
+        if (o.Result.Guard is not { } g) yield break;
+        if (g.Withdrawn) yield return Said("audio.clarity_suggest.guard_withdrawn");
+        else if (g.Reduced) yield return Said("audio.clarity_suggest.guard_reduced", ("steps", g.Steps.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        if (g.OverFullScaleBefore > 0) yield return Said("audio.clarity_suggest.already_past_full_scale", ("samples", g.OverFullScaleBefore.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>The flow bench has no radio: whenever the guard judged on renders, the report says there is no live chain.</summary>
+    private static IEnumerable<string> LiveLines(ClaritySuggestFlow.Outcome o)
+    {
+        if (o.Rendered && o.Result.Guard != null) yield return Said("audio.clarity_suggest.no_live_chain");
+    }
+
+    /// <summary>What is said when there is something to keep.</summary>
+    private static IEnumerable<string> KeepLines(ClaritySuggestFlow.Outcome o)
+    {
+        yield return Said("audio.clarity_suggest.retained_recording", ("file", "take-2026-11-24-230000"));
+        if (o.Pair is { LevelMatched: false }) yield return Said("audio.clarity_suggest.not_level_matched");
+        yield return Said(o.Current.Enabled ? "audio.clarity_suggest.can_keep" : "audio.clarity_suggest.can_keep_switches_on");
+    }
+
+    private static float[] Tone300() => Enumerable.Range(0, Rate * 3).Select(i => (float)(0.3 * Math.Sin(2 * Math.PI * 300 * i / (double)Rate))).ToArray();
+
+    private static TxClaritySetup HighAt(float drive, float mix, float lowMix = -1)
+    {
+        var low = TxClarityBandSetup.From(ClaritySettings.Default.Low);
+        if (lowMix >= 0) { low.Enabled = true; low.MixPercent = lowMix; }
+        return new TxClaritySetup
+        {
+            Enabled = true,
+            HighBand = new TxClarityBandSetup { Enabled = true, TuneHz = 2000, DriveDb = drive, MixPercent = mix, Harmonics = TxClarityHarmonics.Even },
+            LowBand = low,
+        };
+    }
+
+    /// <summary>
+    /// Codex's B2 and B3 fixture: JJ Clarity on, the high band even from 2000 Hz at drive 24 and <paramref name="mix"/>,
+    /// the limiter at its DEFAULT 0 dBFS ceiling, a take 6 dB short of presence, and the operator's own voice scaled so its
+    /// peak at the limiter's input sits <paramref name="marginDb"/> under that ceiling. Checks on its own renders that 1600 Hz
+    /// at the tops lifts the region measurably and peaks past the ceiling. Generated here.
+    /// </summary>
+    private static FlowBench AtDriveTopNearTheCeiling(float mix, double marginDb)
+    {
+        var f = new FlowBench();
+        f.Take = OffAirTake(f.Root, presenceDb: -6);
+        f.Current = HighAt(24, mix);
+        f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone(), Limiter = TxLimiterSetup.ForNewSetup() };
+        Assert.Equal(0f, f.Chain.Limiter.CeilingDb);
+        var current = f.Current.ToSettings();
+        var unit = HarmonicVoice();
+        var probe = Twin(f.Chain, Ssb).PrepareClarity((float[])unit.Clone(), Rate, CancellationToken.None, null, out _)!;
+        double gain = Math.Pow(10, (0.0 - marginDb - ClarityPeakGuard.PeakDbfs(probe.AtLimiterInput(true, current))) / 20.0);
+        f.Retained = unit.Select(v => (float)(v * gain)).ToArray();
+        var renders = Twin(f.Chain, Ssb).PrepareClarity((float[])f.Retained.Clone(), Rate, CancellationToken.None, null, out _)!;
+        var lowerTop = current.WithHigh(new ClarityBand(true, 1600, ClaritySettings.DriveMaxDb, ClaritySettings.MixMaxPercent, ClarityHarmonics.Even));
+        Assert.True(RegionLiftDb(renders.AtClarityOutput(true, current), renders.AtClarityOutput(true, lowerTop)) > 2 * ClarityBrightnessSolve.LeastUsefulLiftDb, "the fixture's lower tune cannot lift measurably");
+        Assert.True(ClarityPeakGuard.PeakDbfs(renders.AtLimiterInput(true, lowerTop)) > 0.0, "the fixture's lower tune stays under the ceiling");
+        return f;
+    }
+
+    /// <summary>The operator's own voice, hot: its peak at the limiter's input with the settings in force is 1 dB over the default ceiling, so anything added raises a peak already past it. Generated here.</summary>
+    private static float[] HotHarmonicVoice(TxNoiseSetup chain, TxClaritySetup current)
+    {
+        var unit = HarmonicVoice();
+        var probe = Twin(chain, Ssb).PrepareClarity((float[])unit.Clone(), Rate, CancellationToken.None, null, out _)!;
+        double gain = Math.Pow(10, (1.0 - ClarityPeakGuard.PeakDbfs(probe.AtLimiterInput(current.Enabled, current.ToSettings()))) / 20.0);
+        return unit.Select(v => (float)(v * gain)).ToArray();
+    }
+
+    /// <summary>One row of the outcome table, as built: its outcome, what may never be said there, and the whole report it should hear.</summary>
+    private sealed record OutcomeRow(FlowBench Bench, ClaritySuggestFlow.Outcome Outcome, string[] MustNot, Func<List<string>> Expected, Action? After = null);
+
+    private OutcomeRow BuildRow(string row)
+    {
+        var f = new FlowBench();
+        ClaritySuggestFlow.Outcome Run() => f.Flow().Run(CancellationToken.None, null);
+        string nothingNeeded = Said("audio.clarity_suggest.nothing_needed"), canKeep = Said("audio.clarity_suggest.can_keep"), canKeepOn = Said("audio.clarity_suggest.can_keep_switches_on"), recordingNeeded = Said("audio.clarity_suggest.recording_needed");
+        string[] noKeep = { canKeep, canKeepOn };
+        string[] noSummary = { nothingNeeded, canKeep, canKeepOn, recordingNeeded };
+        double Ps(ClaritySuggestFlow.Outcome o) => o.Result.Proposal!.PresenceShortfallDb;
+        double Fs(ClaritySuggestFlow.Outcome o) => o.Result.Proposal!.FullnessShortfallDb;
+        List<string> Build(ClaritySuggestFlow.Outcome o, IEnumerable<string> bands, IEnumerable<string> closing)
+        {
+            var all = Opening();
+            all.AddRange(bands);
+            all.AddRange(GuardLines(o));
+            all.AddRange(LiveLines(o));
+            all.AddRange(closing);
+            all.Add(Said("audio.clarity_suggest.changes_nothing"));
+            return all;
+        }
+        switch (row)
+        {
+            case "no shortfall":
+            {
+                f.Take = OffAirTake(f.Root, presenceDb: 0);
+                var o = Run();
+                Assert.Equal(ClarityJudgement.AlreadyEnough, o.Result.Proposal!.Brightness);
+                Assert.Equal(ClarityJudgement.AlreadyEnough, o.Result.Proposal.Fullness);
+                Assert.True(o.Result.GuardRan);
+                Assert.False(o.CanKeep);
+                return new(f, o, new[] { canKeep, canKeepOn, recordingNeeded }, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    new[] { nothingNeeded }));
+            }
+            case "no shortfall, no recording of the voice":
+            {
+                f.Take = OffAirTake(f.Root, presenceDb: 0);
+                f.Retained = null;
+                var o = Run();
+                Assert.False(o.Result.GuardRan);
+                return new(f, o, new[] { canKeep, canKeepOn, recordingNeeded }, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    new[] { nothingNeeded }));
+            }
+            case "offer at the first tune":
+            {
+                f.Take = OffAirTake(f.Root, presenceDb: -3.5);
+                f.Retained = HarmonicVoice();
+                f.Current = new TxClaritySetup { Enabled = true };
+                f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone() };
+                var o = Run();
+                Assert.True(o.CanKeep);
+                Assert.Equal(2000f, o.Offer!.Proposed.High.TuneHz);
+                Assert.Null(o.Result.Prediction!.LoweredFromTuneHz);
+                Assert.Equal(ClarityJudgement.AlreadyEnough, o.Offer.Fullness);
+                return new(f, o, new[] { nothingNeeded, recordingNeeded }, () => Build(o,
+                    new[] { ProposedLine(true, o.Offer.Proposed.High, Ps(o)), ClaritySuggestFlow.ExpectSentence(o.Result.Prediction!), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    KeepLines(o)));
+            }
+            case "offer at a lower tune":
+            {
+                f.Take = OffAirTake(f.Root, presenceDb: -5);
+                f.Retained = HarmonicVoice();
+                f.Current = new TxClaritySetup { Enabled = true };
+                f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone() };
+                var o = Run();
+                Assert.True(o.CanKeep);
+                var e = o.Result.Prediction!;
+                Assert.Equal(1600f, o.Offer!.Proposed.High.TuneHz);
+                Assert.Equal(2000f, e.LoweredFromTuneHz);
+                return new(f, o, new[] { nothingNeeded, recordingNeeded }, () => Build(o,
+                    new[]
+                    {
+                        ProposedLine(true, o.Offer.Proposed.High, Ps(o)),
+                        Said("audio.clarity_suggest.brightness.tune_lowered", ("from", "2000"), ("to", "1600"), ("most_from", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb!.Value))),
+                        ClaritySuggestFlow.ExpectSentence(e), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))),
+                    },
+                    KeepLines(o)));
+            }
+            case "offer turned down by the guard, from the rule's most":
+            {
+                f.Dispose();
+                var (near, _) = NearTheCeiling(97f, 0.0);
+                f = near;
+                var o = Run();
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Proposal!.Brightness);   // the rule's first proposal is "nothing"...
+                Assert.True(o.Result.Proposal.IsNothing);
+                Assert.True(o.Result.Guard!.Reduced);                                           // ...and the final outcome is a reduced offer
+                Assert.True(o.CanKeep);
+                return new(f, o, new[] { nothingNeeded, recordingNeeded }, () => Build(o,
+                    new[] { ProposedLine(true, o.Offer!.Proposed.High, Ps(o)), ClaritySuggestFlow.ExpectSentence(o.Result.Prediction!), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    KeepLines(o)));
+            }
+            case "at the rule's most, nothing lower useful":
+            {
+                f.Take = OffAirTake(f.Root, presenceDb: -6);
+                f.Retained = Tone300();
+                f.Current = HighAt(24, 100);
+                f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone() };
+                var o = Run();
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Solved!.Brightness);
+                Assert.False(o.CanKeep);
+                Assert.Null(o.Result.Prediction?.RefusedLowerTuneHz);
+                return new(f, o, noSummary, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    Array.Empty<string>()));
+            }
+            case "at the rule's most, a useful lower tune refused by the guard (mix 100)":
+            {
+                f.Dispose();
+                f = AtDriveTopNearTheCeiling(100f, 0.1);
+                var current = f.Current.ToSettings();
+                var o = Run();
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Solved!.Brightness);
+                Assert.False(o.CanKeep);
+                Assert.Null(o.Offer);
+                Assert.Null(o.Pair);
+                Assert.Equal(current.High, o.Result.Guard!.Proposal.Proposed.High);
+                Assert.Equal(current, f.Current.ToSettings());
+                return new(f, o, noSummary.Append(Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o))))).ToArray(), () =>
+                {
+                    var e = o.Result.Prediction!;
+                    Assert.NotNull(e);
+                    Assert.Equal(1600f, e.RefusedLowerTuneHz);
+                    Assert.Equal(ClarityLiftLimit.PeakGuard, e.Limit);
+                    Assert.Equal(0.0, e.PredictedLiftDb);
+                    Assert.Equal(new[] { 2000f, 1600f }, e.TunesTried);
+                    Assert.InRange(e.RefusedLowerLiftDb!.Value, ClarityBrightnessSolve.LeastUsefulLiftDb, e.MostLiftDb + 1e-9);
+                    return Build(o,
+                        new[]
+                        {
+                            Said("audio.clarity_suggest.brightness.at_most_lower_refused_by_guard", ("shortfall", Fig(Ps(o))), ("from", "2000"), ("lower", "1600"), ("lift", ClaritySuggestFlow.Decibels(e.RefusedLowerLiftDb.Value))),
+                            Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))),
+                        },
+                        Array.Empty<string>());
+                });
+            }
+            case "cannot lift at any tune, from the rule's own proposal":
+            case "cannot lift at any tune, from the rule's most":
+            {
+                bool fromMost = row.EndsWith("most", StringComparison.Ordinal);
+                f.Take = OffAirTake(f.Root, presenceDb: -6);
+                f.Retained = Tone300();
+                f.Current = fromMost ? HighAt(24, 95) : new TxClaritySetup { Enabled = true };
+                var o = Run();
+                Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, o.Result.Proposal!.Brightness);
+                Assert.Equal(ClarityJudgement.CannotLiftItMeasurably, o.Result.Solved!.Brightness);
+                var e = o.Result.Prediction!;
+                Assert.Equal(new[] { 2000f, 1600f }, e.TunesTried);
+                Assert.False(e.LowerTuneRefusedByPeakGuard);
+                Assert.False(o.CanKeep);
+                return new(f, o, noSummary, () => Build(o,
+                    new[]
+                    {
+                        Said("audio.clarity_suggest.brightness.cannot_lift_lower", ("shortfall", Fig(Ps(o))), ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb)), ("lowest", "1600")),
+                        Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))),
+                    },
+                    Array.Empty<string>()));
+            }
+            case "cannot lift at the first tune, a useful lower tune refused by the guard (mix 95)":
+            {
+                f.Dispose();
+                f = AtDriveTopNearTheCeiling(95f, 0.1);
+                var current = f.Current.ToSettings();
+                var o = Run();
+                Assert.Equal(ClarityJudgement.CannotLiftItMeasurably, o.Result.Solved!.Brightness);
+                var e = o.Result.Prediction!;
+                Assert.True(e.LowerTuneRefusedByPeakGuard);
+                Assert.Equal(1600f, e.RefusedLowerTuneHz);
+                Assert.False(o.CanKeep);
+                Assert.Null(o.Offer);
+                Assert.Null(o.Pair);
+                Assert.Equal(current.High, o.Result.Guard!.Proposal.Proposed.High);
+                Assert.Equal(current, f.Current.ToSettings());
+                return new(f, o, noSummary, () => Build(o,
+                    new[]
+                    {
+                        Said("audio.clarity_suggest.brightness.lower_refused_by_guard", ("shortfall", Fig(Ps(o))), ("from", "2000"), ("most_from", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb!.Value)),
+                            ("lower", "1600"), ("lift", ClaritySuggestFlow.Decibels(e.RefusedLowerLiftDb!.Value))),
+                        Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))),
+                    },
+                    Array.Empty<string>()));
+            }
+            case "withdrawn by the guard, from the rule's own proposal":
+            case "withdrawn by the guard, from the rule's most":
+            {
+                bool fromMost = row.EndsWith("most", StringComparison.Ordinal);
+                f.Take = OffAirTake(f.Root);
+                if (fromMost)
+                {
+                    f.Current = HighAt(20, 70);
+                    f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone(), Limiter = TxLimiterSetup.ForNewSetup() };
+                    f.Retained = HotHarmonicVoice(f.Chain, f.Current);
+                }
+                else
+                {
+                    f.Retained = Voice(1.3);
+                    f.Chain = new TxNoiseSetup { Limiter = new TxLimiterSetup { Enabled = true } };
+                }
+                var o = Run();
+                Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, o.Result.Proposal!.Brightness);
+                Assert.True(o.Result.Guard!.Withdrawn);
+                Assert.Equal(ClarityJudgement.WithdrawnByPeakGuard, o.Result.Guard.Proposal.Brightness);
+                Assert.False(o.CanKeep);
+                return new(f, o, noSummary, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.withdrawn", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    Array.Empty<string>()));
+            }
+            case "fullness offered, brightness enough":
+            {
+                f.Take = ShapedOffAirTake(f.Root, "USB", 0, -8, null);
+                f.Retained = HarmonicVoice();
+                var o = Run();
+                Assert.Equal(ClarityJudgement.AlreadyEnough, o.Result.Proposal!.Brightness);
+                Assert.True(o.CanKeep);
+                Assert.True(o.Offer!.ProposesFullness);
+                return new(f, o, new[] { nothingNeeded, recordingNeeded }, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))), ProposedLine(false, o.Offer.Proposed.Low, Fs(o)) },
+                    KeepLines(o)));
+            }
+            case "fullness at the rule's most, brightness enough":
+            {
+                f.Take = ShapedOffAirTake(f.Root, "USB", 0, -8, null);
+                f.Retained = HarmonicVoice();
+                f.Current = HighAt(ClaritySettings.HighDriveDefaultDb, ClaritySettings.HighMixDefaultPercent, lowMix: 60);
+                var o = Run();
+                Assert.Equal(ClarityJudgement.AlreadyEnough, o.Result.Proposal!.Brightness);
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Proposal.Fullness);
+                Assert.False(o.CanKeep);
+                return new(f, o, noSummary, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))) },
+                    Array.Empty<string>()));
+            }
+            case "fullness withdrawn by the guard, brightness enough":
+            {
+                f.Take = ShapedOffAirTake(f.Root, "USB", 0, -8, null);
+                f.Chain = new TxNoiseSetup { Limiter = TxLimiterSetup.ForNewSetup() };
+                f.Retained = HotHarmonicVoice(f.Chain, f.Current);
+                var o = Run();
+                Assert.Equal(ClarityJudgement.Proposed, o.Result.Proposal!.Fullness);
+                Assert.True(o.Result.Guard!.Withdrawn);
+                Assert.Equal(ClarityJudgement.WithdrawnByPeakGuard, o.Result.Guard.Proposal.Fullness);
+                Assert.False(o.CanKeep);
+                return new(f, o, noSummary, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.withdrawn", ("shortfall", Fig(Fs(o)))) },
+                    Array.Empty<string>()));
+            }
+            case "both offered":
+            {
+                f.Take = ShapedOffAirTake(f.Root, "USB", -6, -8, null);
+                f.Retained = HarmonicVoice();
+                var o = Run();
+                Assert.True(o.CanKeep);
+                Assert.True(o.Offer!.ProposesBrightness);
+                Assert.True(o.Offer.ProposesFullness);
+                Assert.Null(o.Result.Prediction!.LoweredFromTuneHz);
+                return new(f, o, new[] { nothingNeeded, recordingNeeded }, () => Build(o,
+                    new[] { ProposedLine(true, o.Offer.Proposed.High, Ps(o)), ClaritySuggestFlow.ExpectSentence(o.Result.Prediction!), ProposedLine(false, o.Offer.Proposed.Low, Fs(o)) },
+                    KeepLines(o)));
+            }
+            case "both at the rule's most":
+            {
+                f.Take = ShapedOffAirTake(f.Root, "USB", -6, -8, null);
+                f.Retained = Tone300();
+                f.Current = HighAt(24, 100, lowMix: 60);
+                var o = Run();
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Solved!.Brightness);
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Solved.Fullness);
+                Assert.False(o.CanKeep);
+                return new(f, o, noSummary, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))) },
+                    Array.Empty<string>()));
+            }
+            case "brightness offered, fullness at the rule's most":
+            {
+                f.Take = ShapedOffAirTake(f.Root, "USB", -3.5, -8, null);
+                f.Retained = HarmonicVoice();
+                f.Current = HighAt(ClaritySettings.HighDriveDefaultDb, ClaritySettings.HighMixDefaultPercent, lowMix: 60);
+                var o = Run();
+                Assert.True(o.CanKeep);
+                Assert.True(o.Offer!.ProposesBrightness);
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Offer.Fullness);
+                Assert.Null(o.Result.Prediction!.LoweredFromTuneHz);
+                return new(f, o, new[] { nothingNeeded, recordingNeeded }, () => Build(o,
+                    new[] { ProposedLine(true, o.Offer.Proposed.High, Ps(o)), ClaritySuggestFlow.ExpectSentence(o.Result.Prediction!), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))) },
+                    KeepLines(o)));
+            }
+            case "no recording of the voice, the rule proposes":
+            case "no recording of the voice, the rule at its most":
+            {
+                bool fromMost = row.EndsWith("most", StringComparison.Ordinal);
+                f.Take = OffAirTake(f.Root);
+                f.Retained = null;
+                if (fromMost) f.Current = HighAt(20, 70);
+                var o = Run();
+                Assert.False(o.Result.GuardRan);
+                Assert.False(o.CanKeep);
+                var p = o.Result.Proposal!;
+                Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, p.Brightness);
+                return new(f, o, fromMost ? noSummary : new[] { nothingNeeded, canKeep, canKeepOn }, () => Build(o,
+                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : ProposedLine(true, p.Proposed.High, Ps(o)), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    fromMost ? Array.Empty<string>() : new[] { recordingNeeded }));
+            }
+            case "not rendered, the rule proposes":
+            case "not rendered, the rule at its most":
+            {
+                bool fromMost = row.EndsWith("most", StringComparison.Ordinal);
+                f.Take = OffAirTake(f.Root);
+                f.LoadRate = 8000;   // the twin refuses a take at another rate: the chain is not rendered
+                if (fromMost) f.Current = HighAt(20, 70);
+                var o = Run();
+                Assert.False(o.Rendered);
+                Assert.NotNull(o.RenderRefusal);
+                Assert.False(o.Result.GuardRan);
+                var p = o.Result.Proposal!;
+                Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, p.Brightness);
+                return new(f, o, fromMost ? noSummary : new[] { nothingNeeded, canKeep, canKeepOn, recordingNeeded }, () => Build(o,
+                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : ProposedLine(true, p.Proposed.High, Ps(o)), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    fromMost ? Array.Empty<string>()
+                        : new[] { Said("audio.clarity_suggest.cannot_render", ("reason", Lexicon.Get(o.RenderRefusal!.UnavailableKey, o.RenderRefusal.UnavailableArgs.ToArray()))) }));
+            }
+            case "a recording that holds no speech, the rule at its most":
+            {
+                f.Take = OffAirTake(f.Root);
+                f.Retained = new float[Rate * 3];
+                f.Current = HighAt(20, 70);
+                var o = Run();
+                Assert.True(o.Result.GuardRan);
+                Assert.Null(o.Result.Prediction);
+                Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Solved!.Brightness);
+                Assert.False(o.CanKeep);
+                return new(f, o, noSummary, () => Build(o,
+                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    Array.Empty<string>()));
+            }
+            case "both regions outside the transmit filter":
+            case "brightness outside the transmit filter, fullness enough":
+            case "fullness outside the transmit filter, brightness enough":
+            {
+                var (low, high) = row.StartsWith("both", StringComparison.Ordinal) ? ("1400", "2900") : row.StartsWith("brightness", StringComparison.Ordinal) ? ("100", "1300") : ("450", "2900");
+                f.Take = ShapedOffAirTake(f.Root, "USB", 0, 0, facts => { facts["tx-filter-low"] = low; facts["tx-filter-high"] = high; });
+                var o = Run();
+                Assert.True(o.Result.Available);
+                var p = o.Result.Proposal!;
+                bool both = row.StartsWith("both", StringComparison.Ordinal);
+                Assert.Equal(row.StartsWith("fullness", StringComparison.Ordinal) ? ClarityJudgement.AlreadyEnough : ClarityJudgement.RegionOutsidePassband, p.Brightness);
+                Assert.Equal(row.StartsWith("brightness", StringComparison.Ordinal) ? ClarityJudgement.AlreadyEnough : ClarityJudgement.RegionOutsidePassband, p.Fullness);
+                Assert.False(o.CanKeep);
+                return new(f, o, both ? noSummary : new[] { canKeep, canKeepOn, recordingNeeded }, () => Build(o,
+                    new[]
+                    {
+                        p.Brightness == ClarityJudgement.AlreadyEnough ? Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))) : Said("audio.clarity_suggest.brightness.outside_passband"),
+                        p.Fullness == ClarityJudgement.AlreadyEnough ? Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) : Said("audio.clarity_suggest.fullness.outside_passband"),
+                    },
+                    both ? Array.Empty<string>() : new[] { nothingNeeded }));
+            }
+            case "refused: no take":
+            case "refused: a take in another mode":
+            {
+                bool none = row.EndsWith("take", StringComparison.Ordinal);
+                f.Take = none ? null : OffAirTake(f.Root, mode: "AM");
+                var o = Run();
+                Assert.False(o.Result.Available);
+                return new(f, o, noSummary, () => new List<string>
+                {
+                    none ? Said("audio.clarity_suggest.refused.no_take") : Said("audio.clarity_suggest.refused.no_speech_render", ("mode", "AM")),
+                    Said("audio.clarity_suggest.changes_nothing"),
+                });
+            }
+            default:
+                throw new ArgumentOutOfRangeException(nameof(row), row, "not a row of the outcome table");
+        }
+    }
+
+    /// <summary>
+    /// Every final outcome the suggest pass can reach, through the real flow, hears ONE whole report that agrees with
+    /// it: the complete list of sentences, in order (Codex's B3, 2026-12-07: the closing summary came from the rule's
+    /// first proposal, so after a useful lower tune the guard refused, at mix 95 and at mix 100 with the limiter at its
+    /// default 0 dBFS ceiling, the report ended "needs no more JJ Clarity"). A band found short and left as it is may
+    /// never end in that summary; a true no-shortfall result keeps it; the band's own sentence says why nothing is offered.
+    /// </summary>
+    [Theory]
+    [InlineData("no shortfall")]
+    [InlineData("no shortfall, no recording of the voice")]
+    [InlineData("offer at the first tune")]
+    [InlineData("offer at a lower tune")]
+    [InlineData("offer turned down by the guard, from the rule's most")]
+    [InlineData("at the rule's most, nothing lower useful")]
+    [InlineData("at the rule's most, a useful lower tune refused by the guard (mix 100)")]
+    [InlineData("cannot lift at any tune, from the rule's own proposal")]
+    [InlineData("cannot lift at any tune, from the rule's most")]
+    [InlineData("cannot lift at the first tune, a useful lower tune refused by the guard (mix 95)")]
+    [InlineData("withdrawn by the guard, from the rule's own proposal")]
+    [InlineData("withdrawn by the guard, from the rule's most")]
+    [InlineData("fullness offered, brightness enough")]
+    [InlineData("fullness at the rule's most, brightness enough")]
+    [InlineData("fullness withdrawn by the guard, brightness enough")]
+    [InlineData("both offered")]
+    [InlineData("both at the rule's most")]
+    [InlineData("brightness offered, fullness at the rule's most")]
+    [InlineData("no recording of the voice, the rule proposes")]
+    [InlineData("no recording of the voice, the rule at its most")]
+    [InlineData("not rendered, the rule proposes")]
+    [InlineData("not rendered, the rule at its most")]
+    [InlineData("a recording that holds no speech, the rule at its most")]
+    [InlineData("both regions outside the transmit filter")]
+    [InlineData("brightness outside the transmit filter, fullness enough")]
+    [InlineData("fullness outside the transmit filter, brightness enough")]
+    [InlineData("refused: no take")]
+    [InlineData("refused: a take in another mode")]
+    public void Every_outcome_of_the_pass_hears_one_whole_report_that_agrees_with_it(string row)
+    {
+        var r = BuildRow(row);
+        using var bench = r.Bench;
+        var report = ClaritySuggestFlow.Report(r.Outcome);
+        _out.WriteLine(row + ":");
+        foreach (var line in report) _out.WriteLine("  " + line);
+        foreach (var never in r.MustNot) Assert.DoesNotContain(never, report);
+        Assert.Equal(r.Expected(), report);
     }
 
     [Fact]

@@ -72,6 +72,11 @@ public sealed record ClarityLiftPrediction(
     /// and <see cref="RefusedLowerLiftDb"/> what the refused offer would have
     /// lifted. Null otherwise; in particular when no tune tried can lift the
     /// region measurably at all (S6), which is the other "nothing offered".
+    /// Also set, the same way, when the tune first tried is at the rule's most
+    /// (<see cref="ClarityJudgement.AtTheRulesMost"/>, the band already at the
+    /// top of both ranges there, so <see cref="MostAtFirstTuneDb"/> is zero)
+    /// and the peak guard refused a useful lower stop (repair 3, 2026-12-07,
+    /// from Codex's note on recheck 2).
     /// </summary>
     public float? RefusedLowerTuneHz { get; init; }
 

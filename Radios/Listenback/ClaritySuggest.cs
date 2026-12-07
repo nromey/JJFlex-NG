@@ -133,7 +133,7 @@ public sealed record ClaritySuggestResult(
     /// </summary>
     public ClarityProposal Solved { get; init; }
 
-    /// <summary>What the brightness offer is predicted to lift, and why it may fall short (2026-11-26). Null when nothing was solved: no recording, no brightness shortfall, or the recording held no speech to build the model from.</summary>
+    /// <summary>What the brightness offer is predicted to lift, and why it may fall short (2026-11-26). Null when nothing was solved: no recording, no brightness shortfall, or the recording held no speech to build the model from; also null when the band was at the rule's most from the tune first tried and no useful lower stop was refused by the peak guard (with one refused, it carries that refusal: repair 3, 2026-12-07).</summary>
     public ClarityLiftPrediction Prediction { get; init; }
 
     public bool GuardRan => Guard != null;
@@ -398,6 +398,13 @@ public static class ClaritySuggest
     /// Either way the guard's refusal stands exactly as it was: the result
     /// keeps the first tune's proposal and guard, so nothing is offered and
     /// nothing changes. Only what is SAID differs.
+    /// <para>The same refusal from a tune first tried at the rule's most
+    /// (<see cref="ClarityJudgement.AtTheRulesMost"/>: the band already at the
+    /// top of both ranges there) is carried the same way (repair 3,
+    /// 2026-12-07): the prediction is made for it when the first tune made
+    /// none, with <see cref="ClarityLiftPrediction.MostAtFirstTuneDb"/> zero,
+    /// and the refused stop, its lift, the most and the peak guard as the
+    /// limit. With no useful lower stop refused, nothing about it changes.</para>
     /// </remarks>
     private static (ClarityProposal Solved, ClarityGuardResult Guard, ClarityLiftPrediction Prediction) TryLowerTunes(BrightnessContext context,
         BrightnessSolve first, ClarityProposal solved, ClarityGuardResult guard, ClarityLiftPrediction prediction,
@@ -433,6 +440,20 @@ public static class ClaritySuggest
             return (chosen.Solve.Proposal, chosen.Guard, chosen.Prediction with
             {
                 LoweredFromTuneHz = first.TuneHz, MostAtFirstTuneDb = first.MostLiftDb, TunesTried = tried,
+            });
+        }
+        // At the rule's most from the tune first tried (the band already at the top of both ranges there, so no model was
+        // built and no prediction made), a lower stop could lift measurably, and the peak guard refused it (Codex's note on
+        // recheck 2, repaired 2026-12-07 as repair 3): the same two facts as B2, carried the same way, so the report can say
+        // the peaks stopped it. Nothing offered, nothing changed: the first tune's proposal and guard stand.
+        if (first.Proposal.Brightness == ClarityJudgement.AtTheRulesMost && refused is { } atMost && mostAnywhere >= ClarityBrightnessSolve.LeastUsefulLiftDb)
+        {
+            var basis = prediction ?? new ClarityLiftPrediction(context.Rule.PresenceShortfallDb, 0.0, 0.0, first.MostLiftDb, ClarityLiftLimit.Ranges,
+                context.Region.Min(), context.Region.Max()) { TuneHz = first.TuneHz };
+            return (solved, guard, basis with
+            {
+                TunesTried = tried, Limit = ClarityLiftLimit.PeakGuard, PredictedLiftDb = 0.0, MostLiftDb = mostAnywhere, MostAtFirstTuneDb = first.MostLiftDb,
+                RefusedLowerTuneHz = atMost.TuneHz, RefusedLowerLiftDb = atMost.LiftDb,
             });
         }
         if (prediction != null)

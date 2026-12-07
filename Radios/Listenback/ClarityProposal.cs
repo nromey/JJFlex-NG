@@ -21,7 +21,7 @@ public enum ClarityJudgement
     AlreadyEnough,
     /// <summary>The take's transmit filter holds too little of the region (or of the middle it is judged against) to judge.</summary>
     RegionOutsidePassband,
-    /// <summary>A setting would be proposed, but the band is already at or above the rule's most: it is left exactly as the operator set it.</summary>
+    /// <summary>A setting would be proposed, but the band is already at or above the rule's most: it is left exactly as the operator set it. The region IS short: this is never "nothing needed" (repair 3, 2026-12-07). When the solve judged it, at the starting frequency first tried, a useful lower one the peak guard refused is on the prediction (<see cref="ClarityLiftPrediction.LowerTuneRefusedByPeakGuard"/>).</summary>
     AtTheRulesMost,
     /// <summary>A setting was proposed, and the peak guard took it back: even reduced, it put more samples over full scale (or past the limiter's ceiling) than the operator's audio has now.</summary>
     WithdrawnByPeakGuard,
@@ -56,7 +56,14 @@ public sealed record ClarityProposal(
     public bool ProposesBrightness => Brightness == ClarityJudgement.Proposed;
     public bool ProposesFullness => Fullness == ClarityJudgement.Proposed;
 
-    /// <summary>True when the proposal changes nothing: "your voice needs no Clarity here" is a result.</summary>
+    /// <summary>
+    /// True when the proposal changes nothing. NOT the same as "your voice
+    /// needs no more Clarity": a band left at the rule's most, withdrawn by
+    /// the peak guard or unable to lift measurably is short and changes
+    /// nothing too (repair 3, 2026-12-07, Codex's B3). The report says
+    /// "nothing needed" only from the final outcome's judgements, when no band
+    /// was found short (<c>ClaritySuggestFlow.NoBandShort</c>).
+    /// </summary>
     public bool IsNothing => !ProposesBrightness && !ProposesFullness;
 }
 

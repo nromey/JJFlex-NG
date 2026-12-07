@@ -3234,6 +3234,9 @@ namespace Radios.Tests
                 // Sprint 49 Clarity repair 2, 2026-12-07 (#736, Codex's B2): nothing offered because the peak
                 // guard refused a lower starting frequency that could have lifted measurably. DRAFT PROSE, for Codex.
                 "audio.clarity_suggest.brightness.lower_refused_by_guard",
+                // Sprint 49 Clarity repair 3, 2026-12-07 (#736, Codex's note on recheck 2): the same refusal when
+                // brightness is already at the rule's most from the starting frequency first tried. DRAFT PROSE, for Codex.
+                "audio.clarity_suggest.brightness.at_most_lower_refused_by_guard",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
