@@ -600,8 +600,11 @@ namespace JJFlexWpf
                 // radio-neutral and lives beside the conditioner.
                 bool keyed = rig.TransmitKeyedOrInterlock;
                 cond.RefreshDerivedThreshold(keyed);
+                // #1349 repair 2: the hold and release lines name the threshold
+                // in force for the mode, the figure Home says and WDSP's expander
+                // is sent; in WDSP's mode our own expander's figure is unused.
                 TraceThresholdHold(cond.GateInForce.Enabled && cond.AutoThresholdInForce && keyed,
-                    cond.Gate.ThresholdDb, cond.ThresholdMarginInForceDb);
+                    ThresholdInForceDb(cond, ExpanderModes.IsWdsp(ExpanderMode)), cond.ThresholdMarginInForceDb);
             }
             catch (Exception ex)
             {
@@ -627,7 +630,7 @@ namespace JJFlexWpf
         /// nothing, because nothing is held.
         /// </summary>
         /// <param name="heldNow">Whether the hold is in force on this tick.</param>
-        /// <param name="thresholdDb">The gate's threshold in force after this tick's refresh.</param>
+        /// <param name="thresholdDb">The threshold in force for the expander's mode after this tick's refresh (<see cref="ThresholdInForceDb"/>), never our own expander's unused figure in WDSP's mode (#1349 repair 2).</param>
         /// <param name="marginDb">The margin over the measured floor in force.</param>
         private static void TraceThresholdHold(bool heldNow, float thresholdDb, float marginDb)
         {
