@@ -558,7 +558,7 @@ namespace Radios.Tests
             string said = ProfileReporter.RestoreFinishedSentence(ExportFrom(outcomes), Path);
             Assert.Contains(Path, said);
             Assert.Contains("select your Default transmit profile", said);
-            Assert.Contains("Profiles, in the Radio menu", said);
+            Assert.Contains("under Profiles in the Radio menu", said);
             Assert.DoesNotContain("global", said);
         }
 
@@ -581,7 +581,7 @@ namespace Radios.Tests
             var outcomes = s.Capture();
 
             string said = ProfileReporter.RestoreFinishedSentence(ExportFrom(outcomes), Path);
-            Assert.Contains("global profile JJ Flexible loaded was SO2RDefault", said);
+            Assert.Contains("global profile JJ Flexible Radio Access recorded as loaded was SO2RDefault", said);
             Assert.Contains("cannot be cleared", said);
             AssertNoClaimOfWhereTheRadioIs(said);
             // TX and mic were put back, so they are not named as not put back.
@@ -637,7 +637,7 @@ namespace Radios.Tests
 
             string said = ProfileReporter.ComparisonFinishedSentence(ReportFrom(outcomes), Path);
             Assert.StartsWith("Profile report saved to " + Path, said);
-            Assert.Contains("global profile JJ Flexible loaded was SO2RDefault", said);
+            Assert.Contains("global profile JJ Flexible Radio Access recorded as loaded was SO2RDefault", said);
             Assert.Contains("cannot be cleared", said);
             AssertNoClaimOfWhereTheRadioIs(said);
         }
@@ -674,7 +674,7 @@ namespace Radios.Tests
                     : ProfileReporter.RestoreFinishedSentence(ExportFrom(outcomes), Path);
                 Assert.Contains(Path, said);
                 Assert.Contains("not known", said);
-                Assert.Contains("Profiles, in the Radio menu", said);
+                Assert.Contains("under Profiles in the Radio menu", said);
                 Assert.DoesNotContain("profile loaded", said, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain("JJ Flexible loaded", said, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain("JJRadioDefault", said);
