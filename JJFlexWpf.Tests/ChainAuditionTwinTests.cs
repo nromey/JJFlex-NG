@@ -307,17 +307,141 @@ public sealed class ChainAuditionTwinTests
         Assert.Equal(AuditionThresholdSource.FromThisTake, r.ThresholdSource);
         var floor = ChainAudition.Measure(take, take.Length, Rate);
         Assert.True(floor.IsValid);
+        // The LUFS floor is kept as the take's own loudness measurement, which
+        // the verdict says; the threshold is not worked out from it (#1349 repair 1).
         Assert.Equal(floor.NoiseFloorLufs, r.ThresholdFloorLufs!.Value, 3);
-        // #1349: plus how far over the take's average room the expander's own
-        // detector reads it, as the live rule's floor is that reading.
-        float over = ChainAuditionTwin.DetectorOverAverageDb(setup.Gate, take);
-        Assert.True(over > 3, $"the detector reads the take's room {over:F1} dB over its average");
-        Assert.Equal(floor.NoiseFloorLufs + 8f + over, r.ThresholdDb!.Value, 3);
+        // The threshold is the one the LIVE expander's own rule gives on the same
+        // audio: a live conditioner hearing this take as the room between overs.
+        var live = new TxAudioConditioner { KeySource = () => false };
+        live.SetGateInForce(TxAudioConditioning.ToConditioner(setup.Gate, true, 8f));
+        var stereo = new float[960];
+        for (int at = 0; at + 480 <= take.Length; at += 480)
+        {
+            for (int f = 0; f < 480; f++) { stereo[2 * f] = take[at + f]; stereo[2 * f + 1] = take[at + f]; }
+            live.Process(stereo, stereo.Length, Rate);
+        }
+        Assert.NotNull(live.RefreshDerivedThreshold(false));
+        Assert.Equal(live.Gate.ThresholdDb, r.ThresholdDb!.Value, 3);
 
         var result = ChainAudition.Analyse(take, Rate, twin);
         string v = ChainAudition.Verdict(result);
         Assert.Contains(Lexicon.Get("audio.audition.verdict.threshold_from_take", ("floor", r.ThresholdFloorLufs.Value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture))), v);
         Assert.Contains(Lexicon.Get("audio.audition.verdict.live_threshold", ("threshold", "-30.0")), v);
+    }
+
+    /// <summary>
+    /// #1349 repair 1 (B2): on the same room and the same words, the audition
+    /// turns down what the live expander turns down, no more. Before the
+    /// repair the audition worked its threshold out from a K-weighted LUFS
+    /// floor, which is not on the expander's scale: on a white room it sat
+    /// about 11 dB over the live threshold and took the whole plateau of a
+    /// word the live expander passed. The live side here is the real
+    /// conditioner as the app drives it (15 s of room unkeyed, the rule twice
+    /// a second, then keyed for the take); the audition is the twin's render
+    /// of the same take. Compared: the threshold each held, and how far each
+    /// turned down a word's plateau and its first 20 ms.
+    /// </summary>
+    [Theory]
+    [InlineData("white", false)]
+    [InlineData("white", true)]
+    [InlineData("pink", false)]
+    [InlineData("hiss", false)]
+    public void On_the_same_room_and_words_the_audition_turns_down_what_the_live_expander_does(string kind, bool gateSetting)
+    {
+        const double wordOverRoomDb = 6;
+        int n = 8 * Rate, wordAt = 6 * Rate, wordLen = Rate / 2;
+        var lead = ExpanderStrengthMonotoneTests.Room(kind, 15 * Rate, Rate, 31);
+        var roomTake = ExpanderStrengthMonotoneTests.Room(kind, n, Rate, 32);
+        double roomAmp = Math.Pow(10, -50 / 20.0);
+        // A half-second voiced word 6 dB over the room (wideband RMS), 15 ms rise, 30 ms fall.
+        double wordAmp = Math.Pow(10, (-50 + wordOverRoomDb) / 20.0) / Math.Sqrt(0.5 * 8);
+        var take = new float[n];
+        var word = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            double w = 0;
+            int k = i - wordAt;
+            if (k >= 0 && k < wordLen)
+            {
+                double env = k < 720 ? 0.5 - 0.5 * Math.Cos(Math.PI * k / 720) : k > wordLen - 1440 ? 0.5 - 0.5 * Math.Cos(Math.PI * (wordLen - k) / 1440) : 1;
+                for (int h = 1; h <= 8; h++) w += Math.Sin(2 * Math.PI * 150 * h * i / Rate + h);
+                w *= wordAmp * env;
+            }
+            word[i] = w;
+            take[i] = (float)(roomAmp * roomTake[i] + w);
+        }
+        var setup = Setup(gate: true, margin: 8f);
+        setup.Gate.GateSetting = gateSetting;
+
+        // The audition.
+        var r = Twin(setup, () => FakeCatalog(() => new Fake(), () => new Fake())).Process((float[])take.Clone(), Rate, CancellationToken.None, null);
+        Assert.True(r.Available, r.UnavailableKey);
+        Assert.Equal(AuditionThresholdSource.FromThisTake, r.ThresholdSource);
+
+        // The live expander: the room between overs, then keyed for the take.
+        var (liveOut, liveThreshold) = LiveExpander(setup, lead, roomAmp, take, null);
+        int d = TxNoiseGate.LookAheadFramesFor(setup.Gate.LookAheadMs, Rate);
+        Assert.Equal(d, r.LatencySamples);
+        double Down(float[] y, int from, int to)
+        {
+            double a = 0, b = 0;
+            for (int i = from; i < to; i++) { a += (double)take[i] * take[i]; b += (double)y[i + d] * y[i + d]; }
+            return 10 * Math.Log10(a / Math.Max(b, 1e-30));
+        }
+        int plateauFrom = wordAt + Rate / 10, plateauTo = wordAt + 4 * Rate / 10, onsetTo = wordAt + Rate / 50;
+        double livePlateau = Down(liveOut, plateauFrom, plateauTo), twinPlateau = Down(r.Processed, plateauFrom, plateauTo);
+        double liveOnset = Down(liveOut, wordAt, onsetTo), twinOnset = Down(r.Processed, wordAt, onsetTo);
+        _out.WriteLine($"{kind}, {(gateSetting ? "gate setting" : "2:1")}, word {wordOverRoomDb} dB over the room: threshold live {liveThreshold:F2} dB, audition {r.ThresholdDb:F2} dB; "
+            + $"plateau down live {livePlateau:F2} dB, audition {twinPlateau:F2} dB; first 20 ms live {liveOnset:F2} dB, audition {twinOnset:F2} dB");
+        Assert.InRange(r.ThresholdDb!.Value, liveThreshold - 1.0f, liveThreshold + 1.0f);
+        Assert.InRange(twinPlateau, livePlateau - 1.0, livePlateau + 1.0);
+        Assert.InRange(twinOnset, liveOnset - 1.5, liveOnset + 1.5);
+
+        // Positive control: an expander holding a threshold 20 dB over the live
+        // one turns the same word's plateau down by several dB more, so the
+        // plateau comparison can fail. (The old discrepancy was 4 to 13 dB on
+        // these rooms; on a hiss the voice-band word stands so far over the
+        // detector's reading of the room that less does not reach it.)
+        var (highOut, _) = LiveExpander(setup, lead, roomAmp, take, liveThreshold + 20f);
+        double highPlateau = Down(highOut, plateauFrom, plateauTo);
+        _out.WriteLine($"  control: a threshold 20 dB higher turned the plateau down {highPlateau:F2} dB");
+        Assert.True(highPlateau > livePlateau + 3, $"{kind}: a threshold 20 dB higher turned the plateau down {highPlateau:F2} dB against {livePlateau:F2}");
+    }
+
+    /// <summary>
+    /// The live expander as the app drives it: <paramref name="lead"/> as the
+    /// room between overs (unkeyed, the rule twice a second), then keyed for
+    /// <paramref name="take"/>. With <paramref name="byHand"/>, the threshold
+    /// is set by hand to it instead. Channel 0 out for the take, and the
+    /// threshold the expander held.
+    /// </summary>
+    private static (float[] Out, float Threshold) LiveExpander(TxNoiseSetup setup, double[] lead, double leadAmp, float[] take, float? byHand)
+    {
+        var c = new TxAudioConditioner();
+        bool keyed = false;
+        c.KeySource = () => keyed;
+        var g = setup.Gate.Clone();
+        if (byHand is float t) { g.AutoThreshold = false; g.ThresholdDb = t; }
+        c.SetGateInForce(TxAudioConditioning.ToConditioner(g, g.AutoThreshold, g.ThresholdMarginDb));
+        var stereo = new float[960];
+        int b = 0;
+        for (int at = 0; at + 480 <= lead.Length; at += 480, b++)
+        {
+            if (b % 50 == 0) c.RefreshDerivedThreshold(false);
+            for (int f = 0; f < 480; f++) { float v = (float)(leadAmp * lead[at + f]); stereo[2 * f] = v; stereo[2 * f + 1] = v; }
+            c.Process(stereo, stereo.Length, Rate);
+        }
+        c.RefreshDerivedThreshold(false);
+        keyed = true;
+        var y = new float[take.Length];
+        for (int at = 0; at < take.Length; at += 480, b++)
+        {
+            if (b % 50 == 0) c.RefreshDerivedThreshold(true);
+            for (int f = 0; f < 480; f++) { float v = at + f < take.Length ? take[at + f] : 0f; stereo[2 * f] = v; stereo[2 * f + 1] = v; }
+            c.Process(stereo, stereo.Length, Rate);
+            for (int f = 0; f < 480 && at + f < take.Length; f++) y[at + f] = stereo[2 * f];
+        }
+        return (y, c.Gate.ThresholdDb);
     }
 
     [Fact]

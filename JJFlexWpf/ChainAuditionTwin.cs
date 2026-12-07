@@ -360,12 +360,12 @@ namespace JJFlexWpf
                 int delay = latency ?? 0;
                 var cleaned = Slice(noise, delay, Math.Max(0, rawMono.Length - delay));
                 var floorProfile = ChainAudition.Measure(cleaned, cleaned.Length, TxNoiseChain.SampleRate);
-                // #1349: JJ Flexible's expander sets its threshold over what its
-                // own detector reads on the room, which is above the room's
-                // average; the take's own room says by how much.
-                bool wdspModeHere = gate.Enabled && ExpanderModes.IsWdsp(gate.ExpanderMode);
-                float overAverage = wdspModeHere ? 0f : DetectorOverAverageDb(gate, cleaned);
-                var (threshold, source, floor) = Threshold(gate, floorProfile, live, overAverage);
+                // #1349 repair 1 (B2): the threshold is worked out on the live
+                // expander's own scale, by the live room meter run over the
+                // cleaned take; the LUFS floor above is kept only as the take's
+                // own loudness measurement, never added to.
+                var room = MeasureTakeRoom(gate, cleaned);
+                var (threshold, source, floor) = Threshold(gate, floorProfile, live, room);
 
                 // Phase 2: the expander in WDSP's mode runs in the helper, so it is
                 // NOT in the keyed in-process pass (a keyed bank latches dry on its
@@ -846,48 +846,62 @@ namespace JJFlexWpf
         }
 
         /// <summary>
+        /// The take's room as the live room meter reads it (#1349 repair 1,
+        /// B2): <see cref="TxRoomFloor"/>, hearing through the expander's
+        /// side-chain filter as set, run over the cleaned take as unkeyed
+        /// audio, exactly as the live meter hears the room between overs. Its
+        /// floor is the live expander's own detector reading and its mean the
+        /// room's average, both on the detector's scale (the channel-power
+        /// sum through that filter), which is the scale the live threshold
+        /// rule works on. A K-weighted LUFS floor is NOT on that scale: on a
+        /// white room it read about 11 dB higher, so an audition worked out
+        /// from it removed words the live expander passes.
+        /// </summary>
+        internal readonly record struct TakeRoom(bool HasFloor, float FloorDb, float MeanFloorDb);
+
+        /// <summary>Run the live room meter over the cleaned take (see <see cref="TakeRoom"/>).</summary>
+        internal static TakeRoom MeasureTakeRoom(TxNoiseGateSetup gate, float[] cleaned)
+        {
+            var meter = new TxRoomFloor();
+            meter.SetSideChain(gate.SideChainFilter, gate.SideChainLowCutHz, gate.SideChainHighCutHz);
+            var stereo = new float[BufferFrames * 2];
+            for (int at = 0; at + BufferFrames <= cleaned.Length; at += BufferFrames)
+            {
+                for (int f = 0; f < BufferFrames; f++) { stereo[2 * f] = cleaned[at + f]; stereo[2 * f + 1] = cleaned[at + f]; }
+                meter.Process(stereo, stereo.Length, TxNoiseChain.SampleRate);
+            }
+            bool has = meter.HasFloor && float.IsFinite(meter.FloorDb) && float.IsFinite(meter.MeanFloorDb);
+            return new TakeRoom(has, meter.FloorDb, meter.MeanFloorDb);
+        }
+
+        /// <summary>
         /// Item 7, as ruled (Noel's S3): automatic is worked out from this take's
         /// own floor by the live rule itself; a take too short for a floor uses
         /// the live figure in force when there is a radio, else the gate's inert
         /// default; by hand is the setup's figure.
         /// </summary>
-        /// <param name="detectorOverAverageDb">
-        /// How far over the take's average room level the expander's own
-        /// detector reads it (#1349; <see cref="DetectorOverAverageDb"/>), added
-        /// to a threshold worked out from the take: the live rule's margin is
-        /// over that reading. Zero for WDSP's mode, whose detector averages.
-        /// </param>
+        /// <remarks>
+        /// #1349 repair 1 (B2): "the take's own floor" is <paramref name="room"/>,
+        /// the live room meter's reading of the take, and the rule is the live
+        /// one for the mode: the margin over the detector's reading for JJ
+        /// Flexible's expander (<see cref="TxAudioConditioner.RefreshDerivedThreshold"/>),
+        /// over the room's average for WDSP's
+        /// (<see cref="TxAudioConditioner.AveragingDetectorThreshold"/>). The
+        /// third value is the take's LUFS floor, a separate loudness
+        /// measurement the verdict may say; the threshold is not worked out
+        /// from it. A take is long enough when both the meter and the LUFS
+        /// profile have a floor, as before.
+        /// </remarks>
         internal static (float? Threshold, AuditionThresholdSource? Source, float? Floor) Threshold(
-            TxNoiseGateSetup gate, LufsMeter.LoudnessProfile floor, AuditionLiveState? live, float detectorOverAverageDb = 0f)
+            TxNoiseGateSetup gate, LufsMeter.LoudnessProfile floor, AuditionLiveState? live, TakeRoom room)
         {
             if (!gate.Enabled) return (null, null, null);
             if (!gate.AutoThreshold) return (gate.ThresholdDb, AuditionThresholdSource.SetByHand, null);
-            var derived = TxAudioConditioning.DerivedThreshold(true, false, floor.IsValid, floor.NoiseFloorLufs, gate.ThresholdMarginDb);
-            if (derived is float d) return (d + detectorOverAverageDb, AuditionThresholdSource.FromThisTake, floor.NoiseFloorLufs);
+            float roomDb = ExpanderModes.IsWdsp(gate.ExpanderMode) ? room.MeanFloorDb : room.FloorDb;
+            var derived = TxRoomFloor.ThresholdRule(true, false, room.HasFloor && floor.IsValid, roomDb, gate.ThresholdMarginDb);
+            if (derived is float d) return (d, AuditionThresholdSource.FromThisTake, floor.NoiseFloorLufs);
             if (live != null) return (live.Gate.ThresholdDb, AuditionThresholdSource.LiveFigure, null);
             return (TxNoiseGate.DefaultThresholdDb, AuditionThresholdSource.Default, null);
-        }
-
-        /// <summary>
-        /// How far over the room's average the expander's detector reads the
-        /// take's own room, dB (#1349): the live room meter
-        /// (<see cref="TxRoomFloor"/>), hearing through the expander's
-        /// side-chain filter as set, run over the cleaned take as unkeyed
-        /// audio; its floor (the detector's reading) less its mean floor. Zero
-        /// when the take is too short for a floor.
-        /// </summary>
-        internal static float DetectorOverAverageDb(TxNoiseGateSetup gate, float[] cleaned)
-        {
-            var room = new TxRoomFloor();
-            room.SetSideChain(gate.SideChainFilter, gate.SideChainLowCutHz, gate.SideChainHighCutHz);
-            var stereo = new float[BufferFrames * 2];
-            for (int at = 0; at + BufferFrames <= cleaned.Length; at += BufferFrames)
-            {
-                for (int f = 0; f < BufferFrames; f++) { stereo[2 * f] = cleaned[at + f]; stereo[2 * f + 1] = cleaned[at + f]; }
-                room.Process(stereo, stereo.Length, TxNoiseChain.SampleRate);
-            }
-            if (!room.HasFloor || !float.IsFinite(room.FloorDb) || !float.IsFinite(room.MeanFloorDb)) return 0f;
-            return Math.Max(0f, room.FloorDb - room.MeanFloorDb);
         }
 
         private static float[] Slice(float[] source, int from, int count)
