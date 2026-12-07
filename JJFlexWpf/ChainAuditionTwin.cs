@@ -285,6 +285,13 @@ namespace JJFlexWpf
             public int ExpanderDelay;
             public bool WdspMode;
             public float? Threshold;
+            /// <summary>
+            /// In WDSP's mode, the threshold WDSP's expander pass was given, on
+            /// the application's scale (before <see cref="TxWdspExpander.ValuesFor"/>
+            /// maps it): the figure the audition reports in that mode (#1349
+            /// repair 3). Null in JJ Flexible's mode.
+            /// </summary>
+            public float? WdspThreshold;
             public AuditionThresholdSource? Source;
             public float? Floor;
         }
@@ -382,8 +389,10 @@ namespace JJFlexWpf
                 float[] expanderInput = noise;
                 if (wdspMode)
                 {
-                    var refused = WdspExpanderPass(expanderHost, gate, threshold, noise, buffers, cancel, out expanderInput, out expanderDelay);
+                    float given = threshold ?? TxNoiseGate.DefaultThresholdDb;
+                    var refused = WdspExpanderPass(expanderHost, gate, given, noise, buffers, cancel, out expanderInput, out expanderDelay);
                     if (refused != null) return refused;
+                    upstream.WdspThreshold = given;
                 }
                 upstream.Noise = noise;
                 upstream.ExpanderInput = expanderInput;
@@ -480,8 +489,16 @@ namespace JJFlexWpf
                     // stages after it, the in-process expander switched off.
                     var record = TxAudioConditioning.ToConditioner(setup);
                     if (wdspMode) record.Enabled = false;
-                    reported = InProcessPass(record, gate, threshold, edge, expanderInput, output, buffers, stereo, cancel,
+                    float held = InProcessPass(record, gate, threshold, edge, expanderInput, output, buffers, stereo, cancel,
                         b => Report(buffers + b + 1));
+                    // #1349 repair 3 (Codex's recheck 2): the threshold reported is
+                    // the one the running expander used. In JJ Flexible's mode that
+                    // is what our expander held, its setter's clamp included. In
+                    // WDSP's mode ours is switched off and WDSP's expander was given
+                    // the derived figure unclamped, so that figure is the report:
+                    // after native noise reduction an ordinary room can derive near
+                    // -112 dB, which our expander would have held at -80.
+                    reported = wdspMode ? up.WdspThreshold!.Value : held;
                     // "What was removed" is the cleanup stages only (S8): the same
                     // pass with the equaliser and the de-esser off. The expander
                     // never hears them, so this is exactly its output.
@@ -673,7 +690,9 @@ namespace JJFlexWpf
         /// inside <paramref name="passband"/>: the de-esser's edge on the
         /// de-esser, and JJ Clarity's two edges through the conditioner's one
         /// owner (never Clarity's own setters). Returns the threshold the
-        /// expander really held (its setter clamps).
+        /// expander really held (its setter clamps). In WDSP's mode our
+        /// expander is off here, so this is not the threshold reported then
+        /// (see <see cref="UpstreamAudio.WdspThreshold"/>).
         /// </summary>
         internal static float InProcessPass(TxAudioConditioner.StagedGate record, TxNoiseGateSetup gate, float? threshold, Passband passband,
             float[] noise, float[] output, int buffers, float[] stereo, CancellationToken cancel, Action<int>? report)
@@ -702,7 +721,7 @@ namespace JJFlexWpf
         /// offline wait. Null when it ran completely; otherwise the verdict, which
         /// names WDSP's expander, never a partly dry render presented as the chain's.
         /// </summary>
-        private ChainProcessing? WdspExpanderPass(WdspHost? host, TxNoiseGateSetup gate, float? threshold, float[] noise, int buffers,
+        private ChainProcessing? WdspExpanderPass(WdspHost? host, TxNoiseGateSetup gate, float threshold, float[] noise, int buffers,
             CancellationToken cancel, out float[] output, out int delay)
         {
             output = noise;
@@ -719,7 +738,7 @@ namespace JJFlexWpf
                 ClearOnGap = false,
             };
             holder.WantWdsp(true);
-            var bank = holder.BuildNow(TxWdspExpander.ValuesFor(gate, threshold ?? TxNoiseGate.DefaultThresholdDb));
+            var bank = holder.BuildNow(TxWdspExpander.ValuesFor(gate, threshold));
             try
             {
                 if (bank == null || !bank.IsAvailable)
