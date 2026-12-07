@@ -107,7 +107,7 @@ namespace JJFlexWpf.Dialogs
                 return tcpReported
                     ? new PortFieldWords(
                         Lexicon.Get("settings.network.port_label_tcp_only"),
-                        Lexicon.Get("settings.network.port_name_shared"),
+                        Lexicon.Get("settings.network.port_name_tcp_only"),
                         string.Empty,
                         udpLabel, udpName, udpHelp)
                     : new PortFieldWords(

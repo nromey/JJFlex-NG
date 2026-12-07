@@ -228,7 +228,7 @@ public sealed class PortForwardShownTests
     private static void AssertTodaysSeparateWords(Words w)
     {
         Assert.Equal(L("settings.network.port_label_tcp_only"), w.TcpLabel);
-        Assert.Equal(L("settings.network.port_name_shared"), w.TcpName);
+        Assert.Equal(L("settings.network.port_name_tcp_only"), w.TcpName);
         Assert.Equal(string.Empty, w.TcpHelp);
         Assert.Equal(L("settings.network.port_label_udp"), w.UdpLabel);
         Assert.Equal(L("settings.network.port_name_udp"), w.UdpName);
@@ -264,6 +264,7 @@ public sealed class PortForwardShownTests
         Assert.NotEqual(L("settings.network.port_label_shared"), w.TcpLabel);
         Assert.NotEqual(L("settings.network.port_label_tcp_only"), w.TcpLabel);
         Assert.NotEqual(L("settings.network.port_name_shared"), w.TcpName);
+        Assert.NotEqual(L("settings.network.port_name_tcp_only"), w.TcpName);
         Assert.NotEqual(L("settings.network.port_label_udp"), w.UdpLabel);
         Assert.NotEqual(L("settings.network.port_name_udp"), w.UdpName);
         Assert.False(string.IsNullOrWhiteSpace(w.TcpHelp));
@@ -352,7 +353,7 @@ public sealed class PortForwardShownTests
         Assert.Equal(new Fill("25678", "25679", true), SettingsDialog.PortBoxFill(true, 25678, 25679));
         var w = WordsAfterFill(true, 25678, 25679);
         Assert.Equal(L("settings.network.port_label_tcp_only"), w.TcpLabel);
-        Assert.Equal(L("settings.network.port_name_shared"), w.TcpName);
+        Assert.Equal(L("settings.network.port_name_tcp_only"), w.TcpName);
         Assert.Equal(string.Empty, w.TcpHelp);
         Assert.Equal(L("settings.network.port_label_udp"), w.UdpLabel);
         Assert.Equal(L("settings.network.port_name_udp"), w.UdpName);

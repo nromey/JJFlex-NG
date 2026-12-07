@@ -948,6 +948,7 @@ namespace Radios.Tests
                 "settings.network.port_name_shared",
                 "settings.network.port_name_shared_suggested",
                 "settings.network.port_name_shared_udp_suggested",
+                "settings.network.port_name_tcp_only",
                 "settings.network.port_name_tcp_only_suggested",
                 "settings.network.port_name_udp",
                 "settings.network.port_name_udp_suggested",
