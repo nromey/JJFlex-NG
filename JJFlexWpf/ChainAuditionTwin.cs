@@ -184,7 +184,12 @@ namespace JJFlexWpf
                 string mode;
                 try { mode = TxAudioConditioning.TransmitModeOf(rig) ?? ""; }
                 catch (Exception) { mode = ""; }
-                return LiveState(cond.AutoThresholdInForce, cond.Gate.ThresholdDb, room.HasFloor, room.HasFloor ? room.FloorDb : LufsMeter.Floor,
+                // #1349 repair 1 (B3): the threshold in force for the expander's
+                // mode, the one WDSP's expander is actually given in its mode,
+                // never our own expander's unused figure.
+                bool wdsp = ExpanderModes.IsWdsp(TxAudioConditioning.ExpanderMode);
+                return LiveState(cond.AutoThresholdInForce, TxAudioConditioning.ThresholdInForceDb(cond, wdsp), room.HasFloor,
+                    room.HasFloor ? TxAudioConditioning.RoomFloorInForceDb(cond, wdsp) : LufsMeter.Floor,
                     cond.ThresholdMarginInForceDb, mode) with { TransmitRateHz = cond.LastSampleRate };
             }
             catch (Exception ex)

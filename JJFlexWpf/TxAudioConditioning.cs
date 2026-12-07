@@ -859,12 +859,39 @@ namespace JJFlexWpf
             _ => new TxChangeResult(TxChangeTiming.Refused, "unknown-gate-lever"),
         };
 
-        /// <summary>The gate's threshold by hand, dB (used when <see cref="AutoThreshold"/> is off). Held with no radio.</summary>
+        /// <summary>
+        /// Read: the threshold the expander in force is actually given, dB on
+        /// our scale (<see cref="ThresholdInForceDb"/>): in WDSP's mode with
+        /// the automatic threshold, the margin over the room's average, which
+        /// is what WDSP's expander receives, never our own expander's unused
+        /// figure (#1349 repair 1, B3); the intent's with no radio. Set: the
+        /// threshold by hand (used when <see cref="AutoThreshold"/> is off),
+        /// held with no radio, unchanged.
+        /// </summary>
         public static float GateThresholdDb
         {
-            get { var c = Conditioner; if (c != null) return c.Gate.ThresholdDb; lock (_gate) return _gateIntent.ThresholdDb; }
+            get { var c = Conditioner; if (c != null) return ThresholdInForceDb(c, ExpanderModes.IsWdsp(ExpanderMode)); lock (_gate) return _gateIntent.ThresholdDb; }
             set { GateLever(g => g.ThresholdDb = value, g => g.ThresholdDb = value, g => g.ThresholdDb = value); }
         }
+
+        /// <summary>
+        /// THE threshold in force for the expander's mode, dB on our scale, and
+        /// the one figure both what WDSP's expander is sent and what is said
+        /// about it come from (#1349 repair 1, B3), so the two cannot drift.
+        /// JJ Flexible's expander: its own threshold, the margin over its
+        /// detector's reading of the room when automatic. WDSP's: when
+        /// automatic, the margin over the room's AVERAGE (its detector
+        /// averages, <see cref="JJPortaudio.TxAudioConditioner.AveragingDetectorThreshold"/>);
+        /// by hand, the hand-set figure, which is our expander's too. Before
+        /// WDSP's own mapping (<see cref="TxWdspExpander.MapThresholdDb"/>),
+        /// which only converts it to WDSP's scale. Reads only.
+        /// </summary>
+        internal static float ThresholdInForceDb(JJPortaudio.TxAudioConditioner cond, bool wdspMode) =>
+            wdspMode ? cond.AveragingDetectorThreshold() ?? cond.Gate.ThresholdDb : cond.Gate.ThresholdDb;
+
+        /// <summary>The room's floor that <see cref="ThresholdInForceDb"/> adds the margin to, for the mode: our detector's reading, or the room's average for WDSP's. NaN before any measurement.</summary>
+        internal static float RoomFloorInForceDb(JJPortaudio.TxAudioConditioner cond, bool wdspMode) =>
+            wdspMode ? cond.RoomFloor.MeanFloorDb : cond.RoomFloor.FloorDb;
 
         /// <summary>Gate attack, ms. Held with no radio.</summary>
         public static float GateAttackMs
@@ -1061,7 +1088,7 @@ namespace JJFlexWpf
                 // #1349: an automatic threshold reaches WDSP's expander as the
                 // margin over the room's AVERAGE, which is what its averaging
                 // detector reads, never over our detector's higher reading.
-                wdsp.Update(g, cond?.AveragingDetectorThreshold() ?? cond?.Gate.ThresholdDb ?? g.ThresholdDb, keyed);
+                wdsp.Update(g, cond != null ? ThresholdInForceDb(cond, true) : g.ThresholdDb, keyed);
             }
             catch (Exception ex)
             {
@@ -1334,7 +1361,7 @@ namespace JJFlexWpf
             float threshold = JJPortaudio.TxRoomFloor.ThresholdRule(true, false, true, floor, margin) ?? JJPortaudio.TxNoiseGate.DefaultThresholdDb;
             if (auto) cond.RefreshDerivedThreshold(false);
             else GateThresholdDb = threshold;
-            threshold = auto && wdsp ? cond.AveragingDetectorThreshold() ?? cond.Gate.ThresholdDb : cond.Gate.ThresholdDb;
+            threshold = ThresholdInForceDb(cond, wdsp);
             Trace.WriteLine(FormattableString.Invariant(
                 $"TxAudioConditioning: the room was learned: floor {floor:F1} dB at the expander's input; threshold {threshold:F1} dB ({(auto ? "automatic, tracking carries on from here" : "set by hand from the learn, holds until the next learn or a change by hand")})"));
             RoomLearned?.Invoke(new RoomLearnedResult(floor, threshold, auto));
@@ -1346,9 +1373,13 @@ namespace JJFlexWpf
             TraceDynamicsOverStats(cond);
             TraceClarityOverStats(cond);
             var (clips, reduced, deepest) = cond.TakeOverStats();
-            var (hasFloor, floor) = (cond.RoomFloor.HasFloor, cond.RoomFloor.FloorDb);
+            // #1349 repair 1: the floor the mode's threshold is worked out from,
+            // named as what it is (our detector's reading, or the room's average
+            // in WDSP's mode), so the line never implies the wrong threshold's source.
+            bool wdspMode = ExpanderModes.IsWdsp(ExpanderMode);
+            var (hasFloor, floor) = (cond.RoomFloor.HasFloor, RoomFloorInForceDb(cond, wdspMode));
             Trace.WriteLine(FormattableString.Invariant(
-                $"TxAudioConditioning: over ended: equaliser {(cond.Eq.IsActive ? "on" : "off")}, {clips} samples past full scale; de-esser {(cond.DeEsser.Enabled ? "on" : "off")} at {cond.DeEsser.AppliedFrequencyHz:F0} Hz{(cond.DeEsser.Clamped ? " (clamped to the transmit filter)" : "")}, {reduced} frames reduced, deepest {deepest:F1} dB; chain delay {cond.AppliedDelayFrames} frames; room floor {(hasFloor ? floor.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " dB" : "not yet measured")}"));
+                $"TxAudioConditioning: over ended: equaliser {(cond.Eq.IsActive ? "on" : "off")}, {clips} samples past full scale; de-esser {(cond.DeEsser.Enabled ? "on" : "off")} at {cond.DeEsser.AppliedFrequencyHz:F0} Hz{(cond.DeEsser.Clamped ? " (clamped to the transmit filter)" : "")}, {reduced} frames reduced, deepest {deepest:F1} dB; chain delay {cond.AppliedDelayFrames} frames; room floor {(hasFloor ? floor.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " dB (" + (wdspMode ? "the room's average, WDSP's mode" : "our detector's reading") + ")" : "not yet measured")}"));
         }
 
         // ------------------------------------------------------------------

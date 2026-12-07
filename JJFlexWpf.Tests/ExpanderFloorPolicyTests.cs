@@ -128,6 +128,80 @@ public sealed class ExpanderFloorPolicyTests
         }
     }
 
+    /// <summary>
+    /// #1349 repair 1 (B3): Home and the layer (<see cref="TxAudioConditioning.GateThresholdDb"/>),
+    /// the audition's live clause (<see cref="ChainAuditionTwin.ReadLive"/>) and
+    /// the Fixer's description all say the threshold the expander in force is
+    /// given. In WDSP's mode with the automatic threshold that is the margin
+    /// over the room's average, the figure WDSP's expander is sent; before the
+    /// repair they said our own expander's unused figure, about 8 dB higher.
+    /// The Fixer's method runs on an uninitialised dialog with only its radio
+    /// delegate set: no window, no connection.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Home_the_audition_and_the_Fixer_say_the_threshold_the_mode_in_force_is_given(bool wdsp)
+    {
+        using var x = new TxGateOwnerTests.Context();
+        var savedWdsp = typeof(TxAudioConditioning).GetField("_wdsp", Statics)!.GetValue(null);
+        var rec = new Recorder();
+        try
+        {
+            TxAudioConditioning.UseWdspForTest(rec.X);
+            var g = new TxNoiseGateSetup { Enabled = true, AutoThreshold = true, ThresholdMarginDb = 8f, ExpanderMode = wdsp ? ExpanderModes.Wdsp : ExpanderModes.Jj, SideChainFilter = true };
+            SetIntent(g);
+            typeof(TxAudioConditioning).GetField("_autoThreshold", Statics)!.SetValue(null, true);
+            typeof(TxAudioConditioning).GetField("_thresholdMarginDb", Statics)!.SetValue(null, 8f);
+            x.Cond.SetGateInForce(TxAudioConditioning.ToConditioner(g, true, 8f));
+            Feed(x.Cond, PinkStereo(-50, 6, 73), () => x.Cond.RefreshDerivedThreshold(false));
+            x.Cond.RefreshDerivedThreshold(false);
+            Assert.True(x.Cond.RoomFloor.HasFloor);
+
+            float floor = wdsp ? x.Cond.RoomFloor.MeanFloorDb : x.Cond.RoomFloor.FloorDb;
+            float inForce = floor + 8f;
+            var rig = (FlexBase)typeof(TxAudioConditioning).GetField("_rig", Statics)!.GetValue(null)!;
+
+            // Home and the layer.
+            Assert.Equal(inForce, TxAudioConditioning.GateThresholdDb, 3);
+            // The audition's live clause.
+            var live = ChainAuditionTwin.ReadLive(rig);
+            Assert.NotNull(live);
+            Assert.Equal(inForce, live!.Gate.ThresholdDb, 3);
+            // The Fixer's description, read through its own method.
+            var fixer = (JJFlexWpf.Dialogs.FixerDialog)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(JJFlexWpf.Dialogs.FixerDialog));
+            typeof(JJFlexWpf.Dialogs.FixerDialog).GetField("_radio", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(fixer, (Func<FlexBase?>)(() => rig));
+            string said = (string)typeof(JJFlexWpf.Dialogs.FixerDialog).GetMethod("DescribeGateDerivation", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(fixer, null)!;
+            string N(float v) => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Equal(Lexicon.Get("audio.fixer.gate.derived", ("threshold", N(inForce)), ("floor", N(floor)), ("margin", "8")), said);
+            _out.WriteLine($"{(wdsp ? "WDSP's mode" : "JJ's mode")}: said {inForce:F2} dB over a floor of {floor:F2}; our expander holds {x.Cond.Gate.ThresholdDb:F2}; the Fixer: {said}");
+
+            if (wdsp)
+            {
+                // The figure said is the figure sent: WDSP's mapping of it is what WDSP's expander was asked for.
+                SyncWdsp(x.Cond, false);
+                Assert.Equal(Math.Round(TxWdspExpander.MapThresholdDb(TxAudioConditioning.GateThresholdDb, true), 2), rec.LastThreshold(1), 2);
+                // Positive control: our own expander's unused figure differs, so the test can tell which was said.
+                Assert.True(x.Cond.Gate.ThresholdDb > inForce + 3, $"ours {x.Cond.Gate.ThresholdDb:F1} against WDSP's {inForce:F1}");
+            }
+            else Assert.Equal(x.Cond.Gate.ThresholdDb, inForce, 3);
+
+            // A threshold set by hand is said as set, in either mode (the intent is kept).
+            var hand = g.Clone(); hand.AutoThreshold = false; hand.ThresholdDb = -37f;
+            SetIntent(hand);
+            typeof(TxAudioConditioning).GetField("_autoThreshold", Statics)!.SetValue(null, false);
+            x.Cond.SetGateInForce(TxAudioConditioning.ToConditioner(hand, false, 8f));
+            x.Buffer();
+            Assert.Equal(-37f, TxAudioConditioning.GateThresholdDb, 3);
+            Assert.Equal(-37f, ChainAuditionTwin.ReadLive(rig)!.Gate.ThresholdDb, 3);
+        }
+        finally
+        {
+            rec.X.Dispose();
+            typeof(TxAudioConditioning).GetField("_wdsp", Statics)!.SetValue(null, savedWdsp);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
