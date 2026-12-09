@@ -9,6 +9,33 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-08 (COVERS 2026-12-07 01:00 TO 2026-12-08 22:10, MEASURED FROM `a7f29567`) — BATCHES 28 TO 30 GET NOEL'S FINAL WORDS; BATCH 31'S TUNER REPAIR CHECKED CLEAN; THREE SPRINT 49 BRANCHES CODEX MERGE; THE BENCH KEYING HARNESS GIVEN A LASTING HOME AND HELD FOR SUPERVISION; THE FOURTEENTH NIGHT MODE
+
+*Noel came back after Covid on 2026-12-07, answered the 26 November night questions and the edits sheet, and started night mode at 02:51 in the junk box window. Two windows ran: junk box and sound processing. He returned the evening of 2026-12-08 and asked for the seal; the restarted sound window sent its wrap-up (`for-claude/2026-12-08-sound-window-wrapped-up.md`).*
+
+**Main:** unchanged at `a7f29567`; nothing merged. The stray uncommitted `LogEntry.vb` still sits in the main checkout, Noel's to drop; not staged by this seal.
+
+**Junk box (unmerged):**
+- **Batches 28 to 30: Noel's final words placed**, all ten items word for word, each checked against his sheet: batch 28 `1716a331`, batch 29 `64e4bbe0` + `efba8811` (the profile restore tests follow the new words), batch 30 `a50f6f14` (a new key for the port box name when only TCP is forwarded). Stack refreshed to `30e31e11`, no conflicts; Radios.Tests 10,261 of 10,261, the windowless WPF filter 1,890 of 1,890. Merging waits on #1355 and Noel's word, then the nightly (his J3).
+- **Batch 31 repair 4 (#1307, Noel's J9):** the antenna tuner gets tune's treatment, never refused by the TX band lockout or the 60 meter rules, still refused by a closing sound check, no callsign or zero tune power (`59ff8014`, comments `24df75b6`). Codex and an Opus second checker both MERGE AFTER CHECKS. Still owed: the Fix tool's yes-or-no (night question J3), the words pass (#1363), the harness walk, the sheet.
+- **The bench, no keying:** batch 30's Network tab passed with no radio and with the 8600 connected; the station's RF power set to 0 on 20 m through the app (J2) and held across a reconnect; the bench settings tree moved to a lasting home with Local first in its connection order.
+- **The 31 settings lost with no radio (J7)** sorted: all are the operator's or this computer's, none is a radio's; two doubtful ones are J1 and J2. New: #1369 (PC volume slider may undo itself at OK), #1370 (the Power dialog's profile-save sentence is untrue).
+- **#1364's one CW message press** is step 6 of the supervised bench session (`for-noel/2026-12-07-supervised-bench-session-plan.md`), with VOX read back off first.
+
+**Sprint 49 (sound window), none merged into integration, none pushed:** `sprint49/noise-keys` `a7ebcf02`, `sprint49/expander-floor` `929ceb12` and `sprint49/clarity-level-2` `a5ed5e34`, each repaired and Codex MERGE (the radio equaliser no longer hides a newer change; a stronger expander setting never turns noise down less, and WDSP mode reports the right threshold; JJ Clarity's peak guard trims an offer instead of discarding it, offers a lower named starting frequency, and its report matches every outcome). `sprint49/expander-trial-s3` `3f572548` is a listening trial, merged only after Noel listens.
+
+**The bench keying harness** now lives in `JJFlex-private/tools/bench-keying/` after its scratchpad copy was swept; three Codex reviews, still NOT YET (its test audio could have keyed the radio through VOX). All keying waits on Noel's supervised session (S3) and S9.
+
+**The radio:** the 8600 has run straight from the battery stack since 2026-12-07 02:17 with no drop; Noel's phone is now subscribed to the watchdog and a test push arrived.
+
+**Seal checks:** no vulnerable packages; memory drift unchanged in kind (no new entry flags beyond a long-standing one); Codex instruction tests 5 of 5, prompt check positive, sandbox healthy; register intake, 13 entries opened since the last seal all targeted and prioritized, 0 junk box entries unprioritized (304 junk box, 723 open); 687 for-claude entries archived to the NAS (`2026-W47-3`, `2026-W48`); NVDA logs archived; backups run. The nightly promote is skipped: main has no new build, and Noel wants to read the notes first.
+
+**Next:** Noel's night questions J1 to J5 and S1 to S9 (S3 first); #1355; the nightly's notes and contents (Sprint 49 first, or small fixes now); the supervised bench session; merges on his word.
+
+### Rigmeter snapshot — end of 2026-12-08
+- **Main only**, since `a7f29567`: 0 commits. The night's code is on branches: Sprint 49's three repairs +3,293 / -166, the S3 trial +109 / -37, batch 31 repair 4 +204 / -143, batches 28 to 30's words +33 / -30.
+- Snapshot: `historical\stats\2026-11-27-a7f29567.json` on the NAS.
+
 ## END-OF-DAY SEAL — 2026-11-27 (COVERS 2026-11-26 11:35 TO 2026-11-27 06:40, MEASURED FROM `03e75ef5`) — BATCHES 28 TO 30 GET NOEL'S WORDS; JUNK BOX BATCH 31 BUILT THROUGH THREE REPAIR ROUNDS, EVERY CHECK MERGE; CW MESSAGE KEYS FOUND SILENT SINCE FEBRUARY (BY READING); SPRINT 49 CLARITY, EXPANDER AND NOISE KEYS BUILT; THE THIRTEENTH NIGHT MODE
 
 *2026-11-26 was a working day; Noel finished the batch 28 to 30 sheets in the evening and started night mode at 21:11 in the junk box window. Two windows ran: junk box and sound processing. He said "morning" at 06:23; the sound window replied "received" and "wrapped up".*
