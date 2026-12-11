@@ -356,12 +356,9 @@ namespace Radios.Tests
                 Assert.Contains(write, body, StringComparison.Ordinal);
             }
             // #1375: no write of VOX or break-in, in either direction and by
-            // either the vendor property or our own wrapper.
-            var code = Regex.Replace(body, @"//[^\n]*", "");
-            foreach (var gone in new[] { @"\.SimpleVOXEnable\s*=", @"\.CWBreakIn\s*=", @"\bVox\s*=", @"vox_enable", @"break_in" })
-            {
-                Assert.False(Regex.IsMatch(code, gone), "owner initialisation writes VOX or CW break-in again (" + gone + "); #1375 ruled it leaves both as the radio has them");
-            }
+            // any road: the vendor property, our own Vox wrapper, a raw
+            // command, the VOX owner's writer or one of its leases.
+            AssertNoVoxWrite("RunOwnerInitialization", body);
             var flex = Read(FlexBase);
             int main = flex.IndexOf("private void mainThreadProc()", StringComparison.Ordinal);
             int end = flex.IndexOf("public class cfg7620", main, StringComparison.Ordinal);
@@ -375,6 +372,150 @@ namespace Radios.Tests
             int gate = orchestrator.IndexOf("bool mayWriteShared = ProfileStewardship.MayWriteSharedStateAutomatically(baseSituation)", StringComparison.Ordinal);
             int call = orchestrator.IndexOf("_port.RunOwnerInitialization(() => OwnerInitRefusalAtWrite(operation, phase, factsAtPlan));", StringComparison.Ordinal);
             Assert.True(gate >= 0 && call > gate, "owner initialisation must be behind the shared-write gate");
+        }
+
+        // ── #1375 repair 1: NO connect path writes VOX or CW break-in ──
+
+        /// <summary>
+        /// Every road by which our code writes VOX or CW break-in, as source
+        /// patterns over code with its comments removed. An assignment is an
+        /// <c>=</c> not followed by <c>=</c> or <c>&gt;</c>, so a comparison
+        /// (<c>Vox == OffOnValues.off</c>) or a lambda is not a write.
+        /// <see cref="TheVoxWritePatternsSeeEveryRoadTheyClaim"/> pins each
+        /// one against a real writer in the tree, so the list cannot go blind.
+        /// </summary>
+        internal static readonly (string Road, string Pattern)[] VoxWritePatterns =
+        {
+            ("the vendor VOX property", @"\.SimpleVOXEnable\s*=(?![=>])"),
+            ("the vendor break-in property", @"\.CWBreakIn\s*=(?![=>])"),
+            ("our Vox wrapper", @"\bVox\s*=(?![=>])"),
+            ("a raw VOX command", @"vox_enable"),
+            ("a raw break-in command", @"break_in\b"),
+            ("the VOX owner's writer", @"\bWriteVoxSetting(To)?\s*\("),
+            ("a VOX pause lease", @"\bAcquire\s*\(\s*(FlexBase\.)?VoxSetting\b|\bVoxPauses\s*\??\.\s*Acquire\b|_voxPauses\s*\??\.\s*Acquire\b"),
+        };
+
+        /// <summary>The code of <paramref name="source"/> without its comments: whole-line
+        /// comments, and trailing ones after whitespace (a "://" inside a string stays).</summary>
+        internal static string CodeOnly(string source) =>
+            Regex.Replace(Regex.Replace(source, @"(?m)^\s*//[^\n]*", ""), @"[ \t]+//[^\n]*", "");
+
+        private static void AssertNoVoxWrite(string what, string source)
+        {
+            string code = CodeOnly(source);
+            foreach (var (road, pattern) in VoxWritePatterns)
+            {
+                var m = Regex.Match(code, pattern);
+                Assert.False(m.Success, what + " writes VOX or CW break-in through " + road + " (\""
+                    + (m.Success ? code.Substring(Math.Max(0, m.Index - 40), Math.Min(100, code.Length - Math.Max(0, m.Index - 40))).Trim() : "")
+                    + "\"). #1375 (RULED 2026-12-11 13:56, shape A1): no connect leaves the radio's VOX or break-in other than as its microphone profile has them.");
+            }
+        }
+
+        /// <summary>
+        /// The connect path, file by file and member by member. A whole file
+        /// is pinned where every member of it is connect-path work; a member
+        /// is pinned where its file also holds the operator's own VOX doors
+        /// or the VOX owner. Opus's M6 (a VOX-off write in
+        /// RunNonOwnerTnfEnable) survived the whole project before this test;
+        /// LiveAudioPathTests also runs that member on the vendor rig.
+        /// <para>
+        /// What this cannot see: a connect member that CALLS an innocently
+        /// named helper which writes VOX. The roads the helpers use are
+        /// themselves on the list (the VOX owner's writer and its leases), and
+        /// every caller of those today is an operator door, a send, a
+        /// playback, the tone or the reference (read for #1375, 2026-12-11).
+        /// </para>
+        /// </summary>
+        [Fact]
+        public void NoConnectPathWritesVoxOrBreakIn()
+        {
+            foreach (var file in new[]
+            {
+                FlexBaseStation,                              // EstablishStationOnConnect, the post-station phase and its port, owner init, non-owner TNF
+                "Radios/FlexBase.MainThread.cs",              // mainThreadProc, the open
+                "Radios/FlexBase.ConnectTiers.cs",
+                "Radios/FlexBase.ClientIdentity.cs",          // the connect fence
+                "Radios/FlexBase.SmartLinkAttempts.cs",       // the SmartLink open
+                "Radios/FlexBase.Wan.cs",                     // ConnectToSmartLink, sendRemoteConnect
+                "Radios/FlexBase.Profiles.cs",                // the connect's profile question and stewardship
+                "Radios/FlexBase.CheckRestoreReminder.cs",    // PutBackAtConnectAsync
+                "Radios/ConnectQuietScope.cs",
+            })
+            {
+                AssertNoVoxWrite(file, Read(file));
+            }
+            foreach (var path in Directory.GetFiles(Path.Combine(RepoRoot(), "Radios", "StationConnect"), "*.cs"))
+            {
+                AssertNoVoxWrite("Radios/StationConnect/" + Path.GetFileName(path), File.ReadAllText(path));
+            }
+
+            var flex = Read(FlexBase);
+            foreach (var signature in new[]
+            {
+                "public bool Connect(string serial, bool lowBW, bool preferWanPath = false)",
+                "public bool TryAutoConnect(AutoConnectConfig config, int timeoutMs = 10000)",
+                "public bool ReconnectRemote(",
+                "private bool retryConnectCore(",
+                "private bool TryAutoConnectRemote(",
+                "private bool startOpenPhase(",
+                "private void onRadioConnectedChanged(",
+                "private void onCommandConnectionChanged(",
+                "private void resetClientEvidenceForNewConnection()",
+                "private void raiseConnectedEvent(bool connected)",
+                "private void NoteSpeakerFoundAtConnect(Radio radio)",
+                "private void PutBackSpeakerFoundAtConnect(string why)",
+                "internal void ApplyChoicesWaitingForAConnect(string serial)",
+                "private void RevokeWorkBeforeNewConnection()",
+                "private void AnnounceVoxPauseAfterReconnect(Radio radio)",
+            })
+            {
+                AssertNoVoxWrite(signature, SourceMember.CSharp(flex, signature));
+            }
+            AssertNoVoxWrite("AllRadios.raisePowerOn", SourceMember.CSharp(Read("Radios/AllRadios.cs"), "internal void raisePowerOn()"));
+            AssertNoVoxWrite("MainWindow.PowerStatusHandler",
+                SourceMember.CSharp(Read(MainWindow), "private void PowerStatusHandler(object sender, bool powerOn)"));
+        }
+
+        /// <summary>
+        /// The positive control for the pattern list: each road matches a real
+        /// writer in the tree (so a pattern that stopped matching anything
+        /// would fail here, not pass every absence check), and a comparison
+        /// and a comment are not counted as writes.
+        /// </summary>
+        [Fact]
+        public void TheVoxWritePatternsSeeEveryRoadTheyClaim()
+        {
+            var flex = Read(FlexBase);
+            string Code(string signature) => CodeOnly(SourceMember.CSharp(flex, signature));
+            string writer = Code("private bool WriteVoxSettingTo(Radio? radio, VoxSetting which, bool on, bool immediate)");
+            var seen = new Dictionary<string, string>
+            {
+                ["the vendor VOX property"] = writer,
+                ["the vendor break-in property"] = writer,
+                ["our Vox wrapper"] = CodeOnly(Read("JJFlexWpf/FreqOutHandlers.cs")),
+                ["a raw VOX command"] = writer,
+                ["a raw break-in command"] = writer,
+                ["the VOX owner's writer"] = Code("public bool WriteVoxSetting(VoxSetting which, bool on, bool immediate)"),
+                ["a VOX pause lease"] = CodeOnly(Read("Radios/FlexBase.LocalPlaybackVox.cs")),
+            };
+            foreach (var (road, pattern) in VoxWritePatterns)
+            {
+                Assert.True(seen.ContainsKey(road), "no positive control for " + road);
+                Assert.True(Regex.IsMatch(seen[road], pattern), road + " (" + pattern + ") no longer matches its known writer; the absence checks would be blind to it");
+            }
+            // A comparison, a lambda and a comment are not writes.
+            foreach (var notAWrite in new[]
+            {
+                "if (!Transmit & (Vox == OffOnValues.off)) return;",
+                "var on = Vox => true;",
+                "// r.SimpleVOXEnable = false;",
+                "x = 1; // r.CWBreakIn = false; WriteVoxSetting(a, b, c)",
+            })
+            {
+                string code = CodeOnly(notAWrite);
+                Assert.DoesNotContain(VoxWritePatterns, p => Regex.IsMatch(code, p.Pattern));
+            }
         }
 
         /// <summary>
