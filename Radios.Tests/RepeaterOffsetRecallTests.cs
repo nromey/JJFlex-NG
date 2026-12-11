@@ -118,6 +118,7 @@ public sealed class RepeaterOffsetRecallTests : IDisposable
         string main = File.ReadAllText(Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "MainWindow.xaml.cs"));
         string wiring = main[main.IndexOf("dialog.SelectMemory = (memRef) =>", StringComparison.Ordinal)..];
         wiring = wiring[..wiring.IndexOf("};", StringComparison.Ordinal)];
-        Assert.Contains("RigControl.RecallMemory(mem)", wiring);
+        // Any receiver: the merge with Sprint 49 puts this inside AskRadioForMode with a local rig.
+        Assert.Contains(".RecallMemory(mem)", wiring);
     }
 }

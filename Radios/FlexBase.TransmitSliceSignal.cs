@@ -36,9 +36,10 @@ namespace Radios
         /// 14.200; <c>FMRepeaterOffsetFreq</c> and <c>RepeaterOffsetDirection</c>
         /// moved nothing, as FlexLib's own comment says (stored in the radio,
         /// acted on by a client setting <c>TXOffsetFreq</c>), so neither is read
-        /// here. This app never sets the offset today; another client can, and a
-        /// value set earlier survives a simplex memory recall (2026-11-24,
-        /// reading 1), so that is the slice this covers.</para>
+        /// here. Since #1288 this app sets the offset itself, from Home's Offset
+        /// field and after every memory recall (<see cref="SetRepeaterOffset"/>,
+        /// <see cref="RecallMemory"/>); another client can set it too, so the
+        /// judge reads the slice, never what this app last asked for.</para>
         /// <para><b>Which modes, from the 2026-11-24 readings at rest</b>
         /// (<see cref="TxOffsetRuleFor"/>): in USB, plus or minus 0.05 left the
         /// transmit frequency on the dial, and the stored value came back into
