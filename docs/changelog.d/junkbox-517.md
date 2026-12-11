@@ -1,2 +1,2 @@
-- Heads-up: Up and Down on the Slice and Slice operations fields now tune by your coarse step; use the slice letters to select a slice, and the JJ key's audio layer for volume and pan.
-- Heads-up: Page Up, Page Down and Home no longer pan from the Slice fields; Page Up and Page Down on the slice row tell you where pan moved.
+- By default, Up and Down switch slices on the Slice field and tune by your coarse step in Slice operations. I put both choices in the Slice list group under Accessibility timing and input preferences in Settings. Check **Tune with Up and Down on the Slice field** to tune there. Clear **Tune with Up and Down in Slice operations** to adjust the slice's volume. Press a slice's letter, A through H, on either field to select it.
+- Page Down still pans hard left on the Slice field, Home centers the pan, and Page Up pans hard right. Page Down and Page Up still move pan one step left or right in Slice operations.
