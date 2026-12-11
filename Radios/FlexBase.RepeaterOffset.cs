@@ -112,8 +112,9 @@ namespace Radios
         /// one, plus or minus uses the slice's own size, else the band's
         /// customary size (stored on the slice), else the slice is set simplex
         /// and nothing moves. Returns what was set, for the announcement; null
-        /// with no slice, or a typed size outside 1 to
-        /// <see cref="MaxRepeaterOffsetKHz"/>, when nothing is sent.
+        /// with no slice, a typed size outside 1 to
+        /// <see cref="MaxRepeaterOffsetKHz"/>, or no command loop to send it
+        /// (repair 2, N-a), when nothing is sent.
         /// </summary>
         /// <remarks>
         /// <para>Planned on the caller's thread so the answer can be spoken at
@@ -145,8 +146,9 @@ namespace Radios
                 outcome = new RepeaterOffsetOutcome(OffsetDirections.off, t, false, false);   // the size kept, simplex
             bool storeSize = typedSizeKHz != null || outcome.SizeIsBandDefault;
             double sizeMhz = storeSize ? outcome.SizeKHz / 1000d : nowSizeMhz;
-            WriteRepeaterOffset(slice, OffsetDirectionToFlexOffsetDirection(outcome.Direction), sizeMhz, storeSize,
-                SignedTxOffsetMhz(outcome.Direction, outcome.SizeKHz), "repeater offset");
+            if (!WriteRepeaterOffset(slice, OffsetDirectionToFlexOffsetDirection(outcome.Direction), sizeMhz, storeSize,
+                    SignedTxOffsetMhz(outcome.Direction, outcome.SizeKHz), "repeater offset"))
+                return null;
             return outcome;
         }
 
@@ -154,8 +156,9 @@ namespace Radios
         /// Set the selected slice's repeater offset size in kilohertz, typed in
         /// Home's Offset field and set by Enter (decision 1), and the transmit
         /// offset with it, signed by the direction in force. Returns what was
-        /// set; null with no slice or a size outside 1 to
-        /// <see cref="MaxRepeaterOffsetKHz"/>, when nothing is sent.
+        /// set; null with no slice, a size outside 1 to
+        /// <see cref="MaxRepeaterOffsetKHz"/>, or no command loop to send it,
+        /// when nothing is sent.
         /// </summary>
         /// <remarks>The direction is <see cref="RepeaterStateNow"/>'s, so a
         /// direction key still waiting in the queue counts (B1's class).</remarks>
@@ -166,8 +169,9 @@ namespace Radios
             if (slice == null) return null;
             var (nowDir, _) = RepeaterStateNow(slice);
             OffsetDirections direction = FlexOffsetDirectionToOffsetDirection(nowDir);
-            WriteRepeaterOffset(slice, nowDir, sizeKHz / 1000d, true,
-                SignedTxOffsetMhz(direction, sizeKHz), "repeater offset size");
+            if (!WriteRepeaterOffset(slice, nowDir, sizeKHz / 1000d, true,
+                    SignedTxOffsetMhz(direction, sizeKHz), "repeater offset size"))
+                return null;
             return new RepeaterOffsetOutcome(direction, sizeKHz, false, false);
         }
 
@@ -283,14 +287,19 @@ namespace Radios
 
         /// <summary>One queue item: the size (when <paramref name="storeSize"/>),
         /// the direction and the transmit offset, onto <paramref name="slice"/>;
-        /// recorded as pending until it runs.</summary>
-        private void WriteRepeaterOffset(Slice slice, FMTXOffsetDirection dir, double sizeMhz, bool storeSize,
+        /// recorded as pending until it runs, or until the loop closes with it
+        /// unrun. False when the queue refused the item (no command loop:
+        /// connecting, or the connection ending): then
+        /// nothing will be sent, the pending record is withdrawn so the field
+        /// reads the radio's own state again, and the caller must not say the
+        /// offset was set (repair 2, N-a).</summary>
+        private bool WriteRepeaterOffset(Slice slice, FMTXOffsetDirection dir, double sizeMhz, bool storeSize,
             double txOffsetMhz, string what)
         {
             var ledger = LedgerFor(slice);
             long seq = System.Threading.Interlocked.Increment(ref _txOffsetPendingSeq);
             lock (ledger) { ledger.Pending = (dir, sizeMhz); ledger.PendingSeq = seq; }
-            q.Enqueue((FunctionDel)(() =>
+            bool queued = q.Enqueue((FunctionDel)(() =>
             {
                 try
                 {
@@ -302,7 +311,18 @@ namespace Radios
                 {
                     lock (ledger) if (ledger.PendingSeq == seq) ledger.Pending = null;
                 }
-            }), what);
+            }), what, () =>
+            {
+                // Accepted, then dropped unrun as the loop closed: the same as a refusal.
+                lock (ledger) if (ledger.PendingSeq == seq) ledger.Pending = null;
+            });
+            if (!queued)
+            {
+                lock (ledger) if (ledger.PendingSeq == seq) ledger.Pending = null;
+                Tracing.TraceLine("RepeaterOffset: " + what + " for slice " + slice.Index
+                    + " not sent: the command loop is not running", System.Diagnostics.TraceLevel.Warning);
+            }
+            return queued;
         }
 
         /// <summary>
@@ -444,14 +464,50 @@ namespace Radios
                     {
                         var ledger = LedgerFor(slice);
                         lock (ledger) { ledger.Corrections = 0; ledger.GaveUp = false; }
-                        q.Enqueue((FunctionDel)(() => ReconcileTxOffset(slice, false, "reported " + e.PropertyName)),
-                            "repeater offset report");
+                        QueueReconcileTxOffset(slice, "reported " + e.PropertyName);
                     }
                     break;
                 case "TXOffsetFreq":
-                    q.Enqueue((FunctionDel)(() => ReconcileTxOffset(slice, false, "reported TXOffsetFreq")),
-                        "repeater offset report");
+                    QueueReconcileTxOffset(slice, "reported TXOffsetFreq");
                     break;
+            }
+        }
+
+        /// <summary>
+        /// Queue <see cref="ReconcileTxOffset"/> for a report or an arrival,
+        /// once the command loop is running; before it, nothing, because the
+        /// queue refuses (and traces an error for) work offered before the
+        /// loop, and <see cref="ReconcileTxOffsetsAtLoopOpen"/> covers every
+        /// slice of ours the moment the loop opens (repair 2, R1 and N-c).
+        /// </summary>
+        private void QueueReconcileTxOffset(Slice slice, string why)
+        {
+            if (!q.MainLoop) return;
+            q.Enqueue((FunctionDel)(() => ReconcileTxOffset(slice, false, why)), "repeater offset report");
+        }
+
+        /// <summary>
+        /// The command loop has just opened on a connect (repair 2, R1): queue
+        /// <see cref="ReconcileTxOffset"/> for every slice of ours. Called from
+        /// the main thread right after <c>q.MainLoop = true</c>, beside
+        /// <c>ApplyPendingMonitorPutBack</c> (#835's pattern), because work
+        /// offered earlier is refused: the slices a returning connect restores
+        /// arrive, and the station's profile load reports, during the station
+        /// phase, before the loop exists, and the radio brings back their
+        /// direction and size without <c>tx_offset_freq</c> (2026-11-24,
+        /// reading 1). As SmartSDR derives the offset when it builds a slice's
+        /// view (decompiled 4.1.x, 55191 and 55196). Each reconcile sends
+        /// nothing where the slice already agrees.
+        /// </summary>
+        internal void ReconcileTxOffsetsAtLoopOpen()
+        {
+            Slice[] ours;
+            lock (mySlices) ours = mySlices.ToArray();
+            foreach (Slice s in ours)
+            {
+                Slice slice = s;
+                q.Enqueue((FunctionDel)(() => ReconcileTxOffset(slice, false, "command loop opened")),
+                    "repeater offset at loop open");
             }
         }
 

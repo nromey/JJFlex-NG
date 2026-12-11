@@ -124,7 +124,9 @@ public sealed class RepeaterOffsetRecallTests : IDisposable
         Assert.Equal(FlexBase.OffsetDirections.plus, k.C.F.Rig.OffsetDirection);
         Assert.Equal("", k.C.F.Rig.ShownFrequencyOffsetMark);               // control: they disagree on arrival
 
-        k.C.F.Rig.ReconcileTxOffset(k.C.Tx, false, "slice arrived");        // what sliceAdded queues
+        // What sliceAdded queues, or the loop's opening on a returning connect;
+        // the closed-queue route itself is RepeaterOffsetLoopTests' (repair 2).
+        k.C.F.Rig.ReconcileTxOffset(k.C.Tx, false, "slice arrived");
         Assert.Equal(new[] { "slice set 1 tx_offset_freq=0.600000" }, k.OffsetsSent());
         Assert.Equal(FlexBase.OffsetDirections.plus, k.C.F.Rig.OffsetDirection);
         Assert.Equal("+", k.C.F.Rig.ShownFrequencyOffsetMark);
@@ -224,8 +226,12 @@ public sealed class RepeaterOffsetRecallTests : IDisposable
         string flexBase = File.ReadAllText(Path.Combine(IntegrationPassTree.Root, "Radios", "FlexBase.cs"));
         string added = SourceMember.CSharp(flexBase, "private void sliceAdded(");
         Assert.Contains("slc.PropertyChanged += new PropertyChangedEventHandler(OnRepeaterOffsetReported);", added);
-        Assert.Contains("ReconcileTxOffset(slc, false, \"slice arrived\")", added);
+        Assert.Contains("QueueReconcileTxOffset(slc, \"slice arrived\")", added);
         Assert.Contains("if (TxOffsetDisagrees(slc))", added);
+        // After the insert into mySlices, which the loop-open reconcile reads
+        // (repair 2, R1): an arrival racing the loop's opening is seen by one.
+        Assert.True(added.IndexOf("mySlices.Insert(pos, slc);", StringComparison.Ordinal)
+            < added.IndexOf("QueueReconcileTxOffset(slc", StringComparison.Ordinal));
     }
 
     [Fact]
