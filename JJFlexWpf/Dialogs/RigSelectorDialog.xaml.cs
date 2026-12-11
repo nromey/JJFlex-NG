@@ -4329,20 +4329,47 @@ namespace JJFlexWpf.Dialogs
         private Action? _passLandingHeld;
 
         /// <summary>
-        /// An account switch arrived while a remote pass for the previous
-        /// account was still running. That pass's landing starts the new
-        /// account's pass instead of showing the old account's list; before
-        /// #1233 the new pass was refused as "already running" and the chosen
-        /// account's radios were never fetched.
+        /// The account an account switch chose while a remote pass for the
+        /// previous account was still running, or null when none waits. That
+        /// pass's landing starts this account's pass instead of showing the
+        /// old account's list; before #1233 the new pass was refused as
+        /// "already running" and the chosen account's radios were never
+        /// fetched.
         /// </summary>
-        private bool _switchWaitsForPass;
+        private string? _switchWaitingAccount;
 
         /// <summary>
-        /// The account a pass was started for by an account switch, so its
-        /// landing says the list now shows that account (#1233); empty for
-        /// every other pass.
+        /// The identity of the newest remote pass: each start takes the next
+        /// number, and the pass carries it to its landing (#1233 repair 1).
+        /// Only the landing of the newest pass may mark the list live, speak,
+        /// resume a pending connect or take focus.
         /// </summary>
-        private string _switchPassAccount = "";
+        /// <remarks>
+        /// The SmartLink thread clears <see cref="_remoteDiscoveryInFlight"/>
+        /// before the landing it posts has run, so a switch can start the
+        /// chosen account's pass in between. Without this, the old pass's
+        /// landing then ran as if it were the new one: it named the chosen
+        /// account over the old account's list, took the new pass's
+        /// announcement, resumed a pending connect with the old outcome, and
+        /// left the list marked live after the chosen account's pass failed
+        /// (Codex's check of #1233, B2). UI thread only.
+        /// </remarks>
+        private long _passGeneration;
+
+        /// <summary>
+        /// Which account's SmartLink list carried a serial, when a test sets
+        /// it; null, as in the app, reads FlexBase's WAN bank (#1233 repair 1).
+        /// See <see cref="WanListedBy"/>.
+        /// </summary>
+        private Func<string, string>? _wanListedBy;
+
+        /// <summary>
+        /// The account whose SmartLink list carried this serial, "" when no
+        /// list has: the same answer the roster records a sighting under
+        /// (<see cref="Radios.FlexBase.WanAccountForSerial"/>).
+        /// </summary>
+        private string WanListedBy(string serial)
+            => (_wanListedBy ?? Radios.FlexBase.WanAccountForSerial)(serial) ?? "";
 
         /// <param name="forceSessionCycle">
         /// Take the session-cycling refresh path even if no remote pass has
@@ -4362,7 +4389,14 @@ namespace JJFlexWpf.Dialogs
         /// the fallbacks, the list delta and the failure reporting are
         /// identical - a background pass that fails still says so.</para>
         /// </param>
-        private void StartRemoteFlow(bool forceSessionCycle = false, bool operatorInitiated = true)
+        /// <param name="switchedTo">
+        /// The account an account switch started this pass for, so its landing
+        /// says the list now shows that account (#1233); empty for every other
+        /// pass. Carried by the pass itself, never left in a field a later pass
+        /// could find (#1233 repair 1).
+        /// </param>
+        private void StartRemoteFlow(bool forceSessionCycle = false, bool operatorInitiated = true,
+            string switchedTo = "")
         {
             if (_remoteDiscoveryInFlight)
             {
@@ -4443,19 +4477,17 @@ namespace JJFlexWpf.Dialogs
                 : null;
 
             var liveBefore = LiveSerialSet();
+            long pass = ++_passGeneration;
 
             var start = refreshing ? _callbacks.StartRemoteRefresh! : _callbacks.StartRemoteDiscovery;
             start((outcome) =>
             {
-                // Called from SmartLink thread when discovery completes.
-                bool success = outcome == RemotePassOutcome.Live;
+                // Called from SmartLink thread when discovery completes. The
+                // list's live state is NOT written here: a switch can start
+                // another account's pass before this landing runs, so only
+                // the landing, and only of the newest pass, writes it
+                // (#1233 repair 1).
                 _remoteDiscoveryInFlight = false;
-                if (success)
-                {
-                    // The remote list is a state, not an event: the context
-                    // menu's list item reads this to retitle itself.
-                    _remoteListLive = true;
-                }
                 // Close ConnectingForm first.
                 if (_closeConnecting != null)
                 {
@@ -4475,7 +4507,7 @@ namespace JJFlexWpf.Dialogs
                 // click) on top of the protocol-layer speech, which was
                 // redundant and friction-tax-hostile for screen-reader users.
                 // The dialog's empty state is now self-announcing.
-                Dispatcher.BeginInvoke(() => LandRemotePass(liveBefore, outcome, operatorInitiated));
+                Dispatcher.BeginInvoke(() => LandRemotePass(pass, switchedTo, liveBefore, outcome, operatorInitiated));
             });
         }
 
@@ -4497,12 +4529,25 @@ namespace JJFlexWpf.Dialogs
         /// pass was for the account before it, so its list is not the one the
         /// operator chose: the chosen account's pass starts here instead, and
         /// lands, speaks and takes focus in its turn.</para>
+        /// <para><b>Only the newest pass lands (#1233 repair 1).</b> A landing
+        /// whose pass has been superseded (<see cref="_passGeneration"/>) does
+        /// nothing at all: the newer pass owns the list's live state, its
+        /// sentence, any pending connect and the focus.</para>
         /// </remarks>
-        private void LandRemotePass(HashSet<string> liveBefore, RemotePassOutcome outcome, bool operatorInitiated)
+        private void LandRemotePass(long pass, string switchedTo, HashSet<string> liveBefore,
+            RemotePassOutcome outcome, bool operatorInitiated)
         {
+            if (pass != _passGeneration)
+            {
+                Tracing.TraceLine(
+                    $"RigSelector.LandRemotePass: pass {pass} outcome={outcome} was superseded by pass {_passGeneration} - not landed",
+                    System.Diagnostics.TraceLevel.Info);
+                return;
+            }
+
             if (_accountWindowOpen)
             {
-                _passLandingHeld = () => LandRemotePass(liveBefore, outcome, operatorInitiated);
+                _passLandingHeld = () => LandRemotePass(pass, switchedTo, liveBefore, outcome, operatorInitiated);
                 Tracing.TraceLine(
                     $"RigSelector.LandRemotePass: outcome={outcome} ended while the accounts window is open - landing held until it closes",
                     System.Diagnostics.TraceLevel.Info);
@@ -4510,18 +4555,28 @@ namespace JJFlexWpf.Dialogs
             }
 
             bool success = outcome == RemotePassOutcome.Live;
-            MarkCachedRowsRefreshing(false);
-            UpdateAccountAffordances();
 
-            if (_switchWaitsForPass)
+            if (_switchWaitingAccount != null)
             {
-                _switchWaitsForPass = false;
+                // The previous account's pass: its list is not the chosen
+                // account's, so it neither marks the list live, nor speaks,
+                // nor resumes a connect.
+                string chosen = _switchWaitingAccount;
+                _switchWaitingAccount = null;
                 Tracing.TraceLine(
                     $"RigSelector.LandRemotePass: outcome={outcome} was the previous account's pass - starting the switched account's pass instead of showing it",
                     System.Diagnostics.TraceLevel.Info);
-                StartRemoteFlow(forceSessionCycle: true);
+                MarkCachedRowsRefreshing(false);
+                StartRemoteFlow(forceSessionCycle: true, switchedTo: chosen);
+                UpdateAccountAffordances();
                 return;
             }
+
+            // The remote list is a state, not an event: the context menu's
+            // list item reads this to retitle itself.
+            if (success) _remoteListLive = true;
+            MarkCachedRowsRefreshing(false);
+            UpdateAccountAffordances();
 
             // Reorder only if the OPERATOR asked for this pass. Press
             // Remote and the remote radios come to the top, which is
@@ -4544,8 +4599,6 @@ namespace JJFlexWpf.Dialogs
             //
             // A pass an account switch started names the account instead
             // (#1233): the list the operator is reading changed owner.
-            string switchedTo = _switchPassAccount ?? "";
-            _switchPassAccount = "";
             if (switchedTo.Length > 0)
                 AnnounceAccountSwitchLanded(switchedTo, success);
             else
@@ -4569,10 +4622,18 @@ namespace JJFlexWpf.Dialogs
         /// <see cref="AnnounceRemotePassResult"/>: the protocol layer owns the
         /// failure wording.
         /// </summary>
+        /// <remarks>
+        /// The count is the chosen account's own: radios its SmartLink list
+        /// carries and that list still vouches for (#1233 repair 1, Codex's
+        /// B1). The unified list also holds the local network's radios and
+        /// other accounts', and counting those named the chosen account with
+        /// radios it does not have. The list itself is unchanged; every row
+        /// stays there to connect to.
+        /// </remarks>
         private void AnnounceAccountSwitchLanded(string email, bool success)
         {
             if (!success) return;
-            int live = LiveSerialSet().Count;
+            int live = AccountLiveRadioCount(email);
             string text = live == 0
                 ? Lexicon.Get("connect.selector.switch_landed_none", ("email", email))
                 : live == 1
@@ -4638,6 +4699,28 @@ namespace JJFlexWpf.Dialogs
                     ? Lexicon.Get("connect.selector.still_connecting_smartlink_chatty", ("email", email))
                     : Lexicon.Get("connect.selector.still_connecting_smartlink_terse"),
             };
+        }
+
+        /// <summary>
+        /// How many radios <paramref name="email"/>'s SmartLink list carries
+        /// that are online now: the SmartLink half is up and current, and that
+        /// account's list is the one that listed it (#1233 repair 1).
+        /// </summary>
+        private int AccountLiveRadioCount(string email)
+        {
+            if (string.IsNullOrWhiteSpace(email)) return 0;
+            List<string> serials;
+            lock (_radiosLock)
+            {
+                serials = _radiosList
+                    .Where(r => r.WanAvailable && !r.WanUnconfirmed && !string.IsNullOrWhiteSpace(r.Serial))
+                    .Select(r => r.Serial)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
+            // Asked outside _radiosLock: the WAN bank takes its own lock.
+            return serials.Count(serial =>
+                string.Equals(WanListedBy(serial), email, StringComparison.OrdinalIgnoreCase));
         }
 
         private HashSet<string> LiveSerialSet()
@@ -4909,6 +4992,20 @@ namespace JJFlexWpf.Dialogs
                         "RigSelector.ReturnFromAccountWindow: the pass that ended while the accounts window was open was the previous account's - dropped",
                         System.Diagnostics.TraceLevel.Info);
                 }
+                // An Enter that was waiting on the previous account's pass
+                // was made against that account's list. The operator has
+                // since chosen another account, so it does not resume on the
+                // chosen account's result (#1233 repair 1). A connect to a
+                // radio on another account carries its Enter through
+                // SwitchToAccount directly, never through here, and keeps it.
+                if (_pendingConnectSerial != null)
+                {
+                    Tracing.TraceLine(
+                        $"RigSelector.ReturnFromAccountWindow: another account was chosen - the connect waiting on the previous account's pass ({_pendingConnectSerial}) is dropped",
+                        System.Diagnostics.TraceLevel.Info);
+                    _pendingConnectSerial = null;
+                    _pendingConnectForced = null;
+                }
                 // Fast paint: this account's last known radios, immediately
                 // speakable, clearly labelled as last-known — then a live fetch
                 // replaces them. Never connect from what is painted here.
@@ -4982,7 +5079,6 @@ namespace JJFlexWpf.Dialogs
             // session cycle — the old account's session would answer with the
             // old account's radios.
             _remoteListLive = false;
-            _switchPassAccount = state.Email ?? "";
 
             // A pass for the previous account is still running (#1233): it
             // cannot be joined, and refusing this one as "already running"
@@ -4990,13 +5086,17 @@ namespace JJFlexWpf.Dialogs
             // this account's pass instead.
             if (_remoteDiscoveryInFlight)
             {
-                _switchWaitsForPass = true;
+                _switchWaitingAccount = state.Email ?? "";
                 Tracing.TraceLine(
                     "RigSelector.SwitchToAccount: a pass for the previous account is still running - this account's pass starts when it ends",
                     System.Diagnostics.TraceLevel.Info);
                 return;
             }
-            StartRemoteFlow(forceSessionCycle: true);
+            // Started here, so nothing is left waiting for an earlier pass:
+            // a waiting switch whose pass was dropped would otherwise turn
+            // this pass's landing into a restart.
+            _switchWaitingAccount = null;
+            StartRemoteFlow(forceSessionCycle: true, switchedTo: state.Email ?? "");
         }
 
         private void CancelButton_Click(object sender, RoutedEventArgs e)

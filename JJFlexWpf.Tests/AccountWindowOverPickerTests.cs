@@ -48,8 +48,11 @@ public sealed class AccountWindowOverPickerTests
     private const string Bench = "1234-5678-8600-1233";
     private const string OldRow = "1234-5678-6300-1233";
     private const string Shack = "1234-5678-6600-1233";
+    private const string SecondsOne = "1234-5678-8400-1233";
+    private const string SecondsTwo = "1234-5678-6400-1233";
     private const string AccountA = "first-1233@example.invalid";
     private const string AccountB = "second-1233@example.invalid";
+    private const string AccountC = "third-1233@example.invalid";
     private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
 
     /// <summary>
@@ -157,7 +160,9 @@ public sealed class AccountWindowOverPickerTests
     /// Another account chosen: the old account's offline row is gone and
     /// focus is on the list BEFORE anything is fetched or said; then the
     /// fetch starts; when it lands, the list says it now shows the chosen
-    /// account, never the plain "Remote loaded".
+    /// account, never the plain "Remote loaded", and counts that account's
+    /// own SmartLink radios: not the local network's, not another account's
+    /// (#1233 repair 1, Codex's B1).
     /// </summary>
     [Fact]
     public void Choosing_another_account_repaints_lands_focus_then_fetches_and_names_it()
@@ -167,8 +172,9 @@ public sealed class AccountWindowOverPickerTests
             var rig = new Rig();
             var account = rig.Account(AccountA, 2);
             // Two live radios, so the list's own auto-select of a lone live
-            // radio cannot stand in for the focus landing this test pins.
-            rig.AddLiveRow(Shack);
+            // radio cannot stand in for the focus landing this test pins: the
+            // local network's Bench, and the first account's own radio.
+            rig.AddWanRow(Shack, AccountA);
             rig.AddOfflineRow(OldRow);
             Invoke(rig.Dialog, "RefreshRadiosList", true);
             rig.List.SelectedIndex = -1;
@@ -181,7 +187,11 @@ public sealed class AccountWindowOverPickerTests
             rig.OnFetch = () =>
             {
                 selectedAtFetch = rig.List.SelectedIndex;
-                rowsAtFetch = rig.List.Items.Count;
+                // This fixture's own rows only: the switch paints the roster,
+                // which also holds radios other test classes saved into the
+                // same per-process settings tree.
+                rowsAtFetch = rig.List.Items.OfType<RadioListItem>()
+                    .Count(r => r.Serial is Bench or Shack or OldRow);
                 saidBeforeFetch = SinceMark(marker);
             };
             rig.AccountWindow = _ => account.Email = AccountB;
@@ -199,6 +209,11 @@ public sealed class AccountWindowOverPickerTests
                 },
                 saidBeforeFetch);
 
+            // The chosen account's list brings its two radios. Four rows are
+            // live then: one local, one the first account's, two the chosen
+            // account's; the count is the chosen account's two.
+            rig.AddWanRow(SecondsOne, AccountB);
+            rig.AddWanRow(SecondsTwo, AccountB);
             var landed = Said(() =>
             {
                 rig.Passes[0](RemotePassOutcome.Live);
@@ -206,6 +221,293 @@ public sealed class AccountWindowOverPickerTests
             });
             Assert.Equal(new[] { Lexicon.Get("connect.selector.switch_landed_many", ("email", AccountB), ("count", 2)) }, landed);
             Assert.Equal(0, rig.List.SelectedIndex);
+        });
+    }
+
+    /// <summary>
+    /// The chosen account's list carries none of its radios: the landing says
+    /// none are online, although a local radio and the first account's radio
+    /// are live in the same list (#1233 repair 1, Codex's B1 probe: zero
+    /// SmartLink rows and one live local row was announced as one radio).
+    /// </summary>
+    [Fact]
+    public void The_switch_landing_counts_none_when_only_other_radios_are_live()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 2);
+            rig.AddWanRow(Shack, AccountA);
+            Invoke(rig.Dialog, "RefreshRadiosList", true);
+            rig.AccountWindow = _ => account.Email = AccountB;
+
+            Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Single(rig.Passes);
+
+            var landed = Said(() =>
+            {
+                rig.Passes[0](RemotePassOutcome.Live);
+                Pump();
+            });
+            Assert.Equal(new[] { Lexicon.Get("connect.selector.switch_landed_none", ("email", AccountB)) }, landed);
+        });
+    }
+
+    /// <summary>
+    /// Ordering one of Codex's B2: the old account's pass had FINISHED but its
+    /// landing had not yet run when the operator chose another account. The
+    /// chosen account's pass starts at once; the old landing, when it runs,
+    /// says nothing, marks nothing live and resumes nothing; the chosen
+    /// account's own landing then names it.
+    /// </summary>
+    [Fact]
+    public void An_old_pass_that_finished_but_had_not_landed_leaves_the_new_pass_its_own_landing()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 2);
+            rig.AddWanRow(Shack, AccountA);
+            Invoke(rig.Dialog, "RefreshRadiosList", true);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, false);
+            Assert.Single(rig.Passes);
+
+            rig.AccountWindow = _ =>
+            {
+                // The old pass finishes; its landing is queued, not yet run.
+                rig.Passes[0](RemotePassOutcome.Live);
+                account.Email = AccountB;
+            };
+            Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Equal(2, rig.Passes.Count);   // the chosen account's pass, at once
+
+            var oldLanded = Said(Pump);
+            Assert.Empty(oldLanded);
+            Assert.False(Get<bool>(rig.Dialog, "_remoteListLive"));
+
+            rig.AddWanRow(SecondsOne, AccountB);
+            var newLanded = Said(() =>
+            {
+                rig.Passes[1](RemotePassOutcome.Live);
+                Pump();
+            });
+            Assert.Equal(new[] { Lexicon.Get("connect.selector.switch_landed_one", ("email", AccountB)) }, newLanded);
+            Assert.True(Get<bool>(rig.Dialog, "_remoteListLive"));
+        });
+    }
+
+    /// <summary>
+    /// The same ordering, and the chosen account's pass fails: nothing says
+    /// the chosen account's list arrived, and the list is not left marked
+    /// live, so the next Enter asks SmartLink again rather than reading an
+    /// absence from a list that never came.
+    /// </summary>
+    [Fact]
+    public void An_old_pass_that_finished_before_the_switch_cannot_make_a_failed_new_pass_read_live()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 2);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, false);
+            rig.AccountWindow = _ =>
+            {
+                rig.Passes[0](RemotePassOutcome.Live);
+                account.Email = AccountB;
+            };
+            Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Equal(2, rig.Passes.Count);
+
+            var said = Said(() =>
+            {
+                Pump();
+                rig.Passes[1](RemotePassOutcome.NotLive);
+                Pump();
+            });
+            Assert.Empty(said);
+            Assert.False(Get<bool>(rig.Dialog, "_remoteListLive"));
+        });
+    }
+
+    /// <summary>
+    /// Ordering two of Codex's B2: the old account's pass was still RUNNING
+    /// when the operator chose another account; it succeeds, the chosen
+    /// account's pass starts, and fails. The list is not left marked live by
+    /// the old pass's success.
+    /// </summary>
+    [Fact]
+    public void A_running_old_pass_that_succeeds_cannot_make_a_failed_new_pass_read_live()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 2);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, false);
+            rig.AccountWindow = _ => account.Email = AccountB;
+            Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Single(rig.Passes);   // waits for the old pass
+
+            var said = Said(() =>
+            {
+                rig.Passes[0](RemotePassOutcome.Live);
+                Pump();
+                Assert.Equal(2, rig.Passes.Count);
+                rig.Passes[1](RemotePassOutcome.NotLive);
+                Pump();
+            });
+            // Only the chosen account's pass saying what it is doing; the old
+            // pass's list is neither shown nor announced, and the failure is
+            // the protocol layer's to say.
+            Assert.Equal(new[] { Lexicon.Get("connect.selector.refreshing_for_account", ("email", AccountB)) }, said);
+            Assert.False(Get<bool>(rig.Dialog, "_remoteListLive"));
+        });
+    }
+
+    /// <summary>
+    /// A connect to a radio on another account carries its Enter across the
+    /// switch (the other caller of the switch). An old pass that finished but
+    /// had not landed must not resume it with the old account's outcome; the
+    /// chosen account's landing resumes it.
+    /// </summary>
+    [Fact]
+    public void A_connect_carried_across_a_switch_resumes_on_the_chosen_accounts_landing_only()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 2);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, false);
+            rig.Passes[0](RemotePassOutcome.Live);   // finished, landing queued
+
+            Put(rig.Dialog, "_pendingConnectSerial", SecondsOne);
+            account.Email = AccountB;
+            Invoke(rig.Dialog, "SwitchToAccount", Call(rig.Dialog, "CurrentAccountState")!);
+            Assert.Equal(2, rig.Passes.Count);
+
+            Pump();   // the old landing
+            Assert.Equal(SecondsOne, Get<string?>(rig.Dialog, "_pendingConnectSerial"));
+
+            rig.Passes[1](RemotePassOutcome.Live);
+            Pump();
+            Assert.Null(Get<string?>(rig.Dialog, "_pendingConnectSerial"));
+        });
+    }
+
+    /// <summary>
+    /// An Enter waiting on the old account's pass is not resumed on another
+    /// account's result after the operator explicitly switched in the
+    /// accounts window. Control: Cancel keeps it, and the pass resumes it.
+    /// </summary>
+    [Fact]
+    public void An_explicit_switch_drops_a_connect_waiting_on_the_old_account()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 2);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, false);
+            Put(rig.Dialog, "_pendingConnectSerial", Shack);
+            rig.AccountWindow = _ => account.Email = AccountB;
+
+            Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Null(Get<string?>(rig.Dialog, "_pendingConnectSerial"));
+
+            var control = new Rig();
+            control.Account(AccountA, 2);
+            Invoke(control.Dialog, "StartRemoteFlow", false, false);
+            Put(control.Dialog, "_pendingConnectSerial", Shack);
+            control.AccountWindow = _ => { };
+            Invoke(control.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Equal(Shack, Get<string?>(control.Dialog, "_pendingConnectSerial"));
+            control.Passes[0](RemotePassOutcome.Live);
+            Pump();
+            Assert.Null(Get<string?>(control.Dialog, "_pendingConnectSerial"));
+        });
+    }
+
+    /// <summary>
+    /// A switch that waits for the old pass, then a second switch made after
+    /// that pass ended under the accounts window: the second account's pass
+    /// starts at once, and the first switch no longer waits, so the second
+    /// pass lands as itself instead of restarting for the first account.
+    /// </summary>
+    [Fact]
+    public void A_switch_that_starts_at_once_clears_an_earlier_waiting_switch()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 3);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, false);
+
+            rig.AccountWindow = _ => account.Email = AccountB;
+            Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Single(rig.Passes);   // B waits for the old pass
+
+            rig.AccountWindow = _ =>
+            {
+                rig.Passes[0](RemotePassOutcome.Live);
+                Pump();   // held under the window, then dropped
+                account.Email = AccountC;
+            };
+            Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+            Assert.Equal(2, rig.Passes.Count);   // C's pass, at once
+
+            rig.AddWanRow(SecondsOne, AccountC);
+            var landed = Said(() =>
+            {
+                rig.Passes[1](RemotePassOutcome.Live);
+                Pump();
+            });
+            Assert.Equal(2, rig.Passes.Count);   // no restart for B
+            Assert.Equal(new[] { Lexicon.Get("connect.selector.switch_landed_one", ("email", AccountC)) }, landed);
+        });
+    }
+
+    /// <summary>
+    /// The old account's pass ends while the accounts window is open and the
+    /// operator then chooses another account (the Opus check's probe P1):
+    /// nothing from the old pass is said, exactly one new pass starts, and its
+    /// landing names the chosen account.
+    /// </summary>
+    [Fact]
+    public void A_pass_held_under_the_window_is_dropped_when_another_account_is_chosen()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            var account = rig.Account(AccountA, 2);
+            rig.AddWanRow(Shack, AccountA);
+            Invoke(rig.Dialog, "RefreshRadiosList", true);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, false);
+            rig.AccountWindow = _ =>
+            {
+                rig.Passes[0](RemotePassOutcome.Live);
+                Pump();   // held under the window
+                account.Email = AccountB;
+            };
+
+            var said = Said(() =>
+            {
+                Invoke(rig.Dialog, "SwitchAccountButton_Click", null!, null!);
+                Pump();
+            });
+            Assert.Equal(2, rig.Passes.Count);
+            Assert.Equal(
+                new[]
+                {
+                    Lexicon.Get("connect.selector.switch_no_cache", ("email", AccountB)),
+                    Lexicon.Get("connect.selector.refreshing_for_account", ("email", AccountB)),
+                },
+                said);
+
+            rig.AddWanRow(SecondsOne, AccountB);
+            var landed = Said(() =>
+            {
+                rig.Passes[1](RemotePassOutcome.Live);
+                Pump();
+            });
+            Assert.Equal(new[] { Lexicon.Get("connect.selector.switch_landed_one", ("email", AccountB)) }, landed);
         });
     }
 
@@ -222,6 +524,8 @@ public sealed class AccountWindowOverPickerTests
         {
             var rig = new Rig();
             var account = rig.Account(AccountA, 2);
+            rig.AddWanRow(Shack, AccountA);
+            Invoke(rig.Dialog, "RefreshRadiosList", true);
             Invoke(rig.Dialog, "StartRemoteFlow", false, false);
             Assert.Single(rig.Passes);
 
@@ -239,6 +543,9 @@ public sealed class AccountWindowOverPickerTests
             Assert.Equal(2, rig.Passes.Count);   // the chosen account's pass
             Assert.DoesNotContain(oldLanded, s => s.StartsWith("Remote loaded", StringComparison.Ordinal));
 
+            // Live then: the local Bench, the first account's radio, and the
+            // chosen account's one; the count is the chosen account's one.
+            rig.AddWanRow(SecondsOne, AccountB);
             var newLanded = Said(() =>
             {
                 rig.Passes[1](RemotePassOutcome.Live);
@@ -316,6 +623,14 @@ public sealed class AccountWindowOverPickerTests
         public Action? OnFetch { get; set; }
         private readonly List<RadioListItem> _rows = new();
         private readonly HashSet<string> _live = new(StringComparer.OrdinalIgnoreCase) { Bench };
+        private readonly HashSet<string> _wanLive = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _listedBy = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>A SmartLink sighting whose list is current: no list
+        /// recorded, so <c>StillCurrent</c> answers yes, as for any sighting
+        /// nothing has superseded.</summary>
+        private static readonly FlexBase.RigData CurrentSighting =
+            (FlexBase.RigData)RuntimeHelpers.GetUninitializedObject(typeof(FlexBase.RigData));
         private AccountState? _account;
 
         public sealed class AccountState
@@ -348,10 +663,14 @@ public sealed class AccountWindowOverPickerTests
             Put(Dialog, "AccountStatusText", status);
             Put(Dialog, "_radiosLock", new object());
             Put(Dialog, "_radiosList", _rows);
-            Put(Dialog, "_sightingsRecorded", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Bench, OldRow, Shack });
+            Put(Dialog, "_sightingsRecorded", new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Bench, OldRow, Shack, SecondsOne, SecondsTwo });
             Put(Dialog, "_arrivalsAnnounced", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
             Put(Dialog, "_autoSelectAnnounced", new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-            Put(Dialog, "_learnedPaths", new Dictionary<string, ConnectPathKind?>(StringComparer.OrdinalIgnoreCase) { [Bench] = null, [OldRow] = null, [Shack] = null });
+            Put(Dialog, "_learnedPaths", new Dictionary<string, ConnectPathKind?>(StringComparer.OrdinalIgnoreCase) { [Bench] = null, [OldRow] = null, [Shack] = null, [SecondsOne] = null, [SecondsTwo] = null });
+            // Which account's SmartLink list carried each radio, as FlexBase's
+            // WAN bank would answer it; a local radio is carried by none.
+            Put(Dialog, "_wanListedBy", new Func<string, string>(serial =>
+                _listedBy.TryGetValue(serial ?? "", out var by) ? by : ""));
             Put(Dialog, "_pathAffordanceKey", "");
             Put(Dialog, "_localSettled", true);
 
@@ -369,7 +688,9 @@ public sealed class AccountWindowOverPickerTests
                 // Into the same history the picker's own sentences reach, so
                 // their order can be read in one place.
                 ScreenReaderSpeak = (m, _) => ScreenReaderOutput.Speak(m, VerbosityLevel.Critical, false),
-                GetRadioAvailability = serial => (_live.Contains(serial ?? ""), false, null),
+                GetRadioAvailability = serial => _wanLive.Contains(serial ?? "")
+                    ? (false, true, CurrentSighting)
+                    : (_live.Contains(serial ?? ""), false, null),
                 GetSmartLinkAccountState = () => new SmartLinkAccountState
                 {
                     Email = _account?.Email ?? "",
@@ -391,12 +712,16 @@ public sealed class AccountWindowOverPickerTests
 
         public AccountState Account(string email, int count) => _account = new AccountState { Email = email, Count = count };
 
-        public void AddLiveRow(string serial)
+        /// <summary>A radio reachable only over SmartLink, carried by
+        /// <paramref name="listedBy"/>'s list.</summary>
+        public void AddWanRow(string serial, string listedBy)
         {
-            _live.Add(serial);
+            _wanLive.Add(serial);
+            _listedBy[serial] = listedBy;
             _rows.Add(new RadioListItem
             {
-                Serial = serial, Name = "Shack", ModelName = "FLEX-6600", RigData = null!, LanAvailable = true,
+                Serial = serial, Name = "Remote " + serial[^9..], ModelName = "FLEX-6400", RigData = null!,
+                WanAvailable = true,
             });
         }
 
@@ -431,12 +756,29 @@ public sealed class AccountWindowOverPickerTests
     private static void Pump()
         => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
-    private static void Invoke(object target, string method, params object[] args)
+    private static void Invoke(object target, string method, params object[] args) => Call(target, method, args);
+
+    /// <summary>
+    /// Call a private method: the overload with exactly as many parameters as
+    /// arguments, else one whose remaining parameters are all optional, which
+    /// get their defaults.
+    /// </summary>
+    private static object? Call(object target, string method, params object[] args)
     {
-        var m = target.GetType().GetMethods(Private)
-            .FirstOrDefault(x => x.Name == method && x.GetParameters().Length == args.Length);
+        var methods = target.GetType().GetMethods(Private).Where(x => x.Name == method).ToList();
+        var m = methods.FirstOrDefault(x => x.GetParameters().Length == args.Length)
+            ?? methods.FirstOrDefault(x => x.GetParameters().Length > args.Length
+                && x.GetParameters().Skip(args.Length).All(p => p.IsOptional));
         Assert.True(m != null, target.GetType().Name + "." + method + " is not where this test calls it.");
-        m!.Invoke(target, args);
+        var full = args.Concat(m!.GetParameters().Skip(args.Length).Select(p => p.DefaultValue)).ToArray();
+        return m.Invoke(target, full);
+    }
+
+    private static T Get<T>(object target, string field)
+    {
+        var f = target.GetType().GetField(field, Private);
+        Assert.True(f != null, target.GetType().Name + "." + field + " is not where this test reads it.");
+        return (T)f!.GetValue(target)!;
     }
 
     private static void Put(object target, string field, object value)
