@@ -9780,6 +9780,9 @@ namespace Radios
             q.Enqueue((FunctionDel)(() => { outSlice.FMToneValue = inSlice.FMToneValue; }));
             q.Enqueue((FunctionDel)(() => { outSlice.FMTX1750 = inSlice.FMTX1750; }));
             q.Enqueue((FunctionDel)(() => { outSlice.RepeaterOffsetDirection = inSlice.RepeaterOffsetDirection; }));
+            // #1288: the transmit offset is what the radio acts on; without it
+            // a copy read "plus" and transmitted simplex.
+            q.Enqueue((FunctionDel)(() => { outSlice.TXOffsetFreq = inSlice.TXOffsetFreq; }));
 
             List<Slice> sList = new List<Slice>();
             sList.Add(inSlice);
@@ -13785,14 +13788,9 @@ namespace Radios
                     ? FlexOffsetDirectionToOffsetDirection(slice.RepeaterOffsetDirection)
                     : OffsetDirections.off;
             }
-            set
-            {
-                if (theRadio?.ActiveSlice != null)
-                {
-                    FMTXOffsetDirection val = OffsetDirectionToFlexOffsetDirection(value);
-                    q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.RepeaterOffsetDirection = val; }));
-                }
-            }
+            // #1288: the direction alone moves nothing on the radio, so setting
+            // it sets the transmit offset too (see SetRepeaterOffset).
+            set { SetRepeaterOffset(value); }
         }
 
         internal OffOnValues FMEmphasis

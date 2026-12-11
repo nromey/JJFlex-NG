@@ -2489,9 +2489,6 @@ settings.network.udp_port_invalid	62eb494768d045f0
 settings.network.udp_port_invalid_spoken	ad743cdce7a34ec6
 settings.network.uses_upnp_or_hole_punch	157d7835f3f97f88
 settings.no_radio_connected	d29848d935afc9c0
-settings.offset.direction	b767b14b812c694e
-settings.offset.minus	daf968700c821a6f
-settings.offset.plus	42a6e0619876f264
 settings.operator.api_key_required	c58b401028dac10e
 settings.operator.braille_size_invalid	a088a4473eb6ee39
 settings.operator.duplicate	c2c6d030b6af3a81

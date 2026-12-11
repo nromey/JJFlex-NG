@@ -3353,6 +3353,17 @@ namespace Radios.Tests
                 // ...and #1307 repair 6: a declined question refuses the check.
                 // WORDING PLACEHOLDER: DRAFT.
                 "audio.fixer.rules_question_declined",
+                // Junk box batch 32 (2026-12-11), #1288: Home's Offset field
+                // sets the transmit offset; it says the direction and the size.
+                // WORDING PLACEHOLDER: DRAFT.
+                "settings.offset.off",
+                "settings.offset.set",
+                "settings.offset.size_cancelled",
+                "settings.offset.size_not_set",
+                "settings.offset.size_refused",
+                "settings.offset.size_set_simplex",
+                "settings.offset.word_minus",
+                "settings.offset.word_plus",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3423,7 +3434,10 @@ namespace Radios.Tests
             // Three fewer (3023 to 3020): junk box batch 29 (#990) removed
             // audio.check.line_transmitting, audio.fields.atu_mode_none and
             // settings.atu.mode, which nothing called.
-            Assert.Equal(3020, unclassified);
+            // Three fewer (3020 to 3017): junk box batch 32 (#1288) replaced
+            // settings.offset.direction, minus and plus with classified
+            // settings.offset entries that say the direction and the size.
+            Assert.Equal(3017, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

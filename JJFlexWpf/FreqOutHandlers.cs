@@ -1243,6 +1243,7 @@ public class FreqOutHandlers
     /// <param name="toKey">Where the caret went, or null when focus left the display.</param>
     public void FieldLeft(string fromKey, string? toKey)
     {
+        OffsetFieldLeft(fromKey, toKey);
         if (!LeavingEndsNumberEntry(fromKey, toKey) || !_inQuickType) return;
         Tracing.TraceLine("FreqOutHandlers: left the Frequency field with an unfinished number ("
             + _quickTypeBuffer + "); cancelled", TraceLevel.Info);
@@ -3175,8 +3176,18 @@ public class FreqOutHandlers
 
     #region AdjustOffset
 
+    /// <summary>The offset size typed so far on the Offset field, in kilohertz
+    /// digits; empty when no size is being typed (#1288, decision 1).</summary>
+    private string _offsetSizeBuffer = "";
+
     /// <summary>
-    /// FM offset field handler.
+    /// FM offset field handler (#1288). Plus and Minus set the direction,
+    /// Space, Up and Down cycle it off, plus, minus, as before; each now sets
+    /// the transmit offset the radio acts on (<see cref="FlexBase.SetRepeaterOffset"/>).
+    /// Digits type the offset size in kilohertz, as RIT and XIT take a value
+    /// (ruled by Noel 2026-11-24, decision 1): Enter sets it; Plus, Minus,
+    /// Space, Up or Down set it and then the direction; Escape, or leaving the
+    /// field, drops it.
     /// </summary>
     public void AdjustOffset(FrequencyDisplay.DisplayField field, KeyEventArgs e)
     {
@@ -3185,39 +3196,94 @@ public class FreqOutHandlers
         var key = RawKey(e);
         char ch = KeyToChar(e);
 
-        if (ch == '+')
+        if (ch >= '0' && ch <= '9')
         {
-            Rig.OffsetDirection = FlexBase.OffsetDirections.plus;
-            Radios.ScreenReaderOutput.Speak(Lexicon.Get("settings.offset.plus"), VerbosityLevel.Terse);
+            if (_offsetSizeBuffer.Length < 5) _offsetSizeBuffer += ch;
+            Radios.ScreenReaderOutput.Speak(ch.ToString(), VerbosityLevel.Terse, true);
             e.Handled = true;
         }
-        else if (ch == '-')
+        else if (key == Key.Escape && _offsetSizeBuffer.Length > 0)
         {
-            Rig.OffsetDirection = FlexBase.OffsetDirections.minus;
-            Radios.ScreenReaderOutput.Speak(Lexicon.Get("settings.offset.minus"), VerbosityLevel.Terse);
+            _offsetSizeBuffer = "";
+            SayRepeaterOffset(Lexicon.Get("settings.offset.size_cancelled"));
             e.Handled = true;
         }
-        else if (key == Key.Space || key == Key.Up || key == Key.Down)
+        else if (key == Key.Enter && _offsetSizeBuffer.Length > 0)
         {
-            // Cycle offset direction: off → plus → minus → off
-            var dir = Rig.OffsetDirection;
-            dir = dir switch
+            CommitOffsetSize(sayOutcome: true);
+            e.Handled = true;
+        }
+        else if (ch == '+' || ch == '-' || key == Key.Space || key == Key.Up || key == Key.Down)
+        {
+            // A size typed first is set first, so "600 plus" is one
+            // repeater setup. A size refused stops there: nothing half-set.
+            if (_offsetSizeBuffer.Length > 0 && !CommitOffsetSize(sayOutcome: false))
             {
-                FlexBase.OffsetDirections.off => FlexBase.OffsetDirections.plus,
-                FlexBase.OffsetDirections.plus => FlexBase.OffsetDirections.minus,
-                _ => FlexBase.OffsetDirections.off
-            };
-            Rig.OffsetDirection = dir;
-            // {direction} is the enum member name, so renaming OffsetDirections
-            // changes what is spoken. Flagged in the Track A report.
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.offset.direction", ("direction", dir)), VerbosityLevel.Terse);
-            e.Handled = true;
+                e.Handled = true;
+            }
+            else
+            {
+                FlexBase.OffsetDirections asked = ch == '+' ? FlexBase.OffsetDirections.plus
+                    : ch == '-' ? FlexBase.OffsetDirections.minus
+                    : Rig.OffsetDirection switch
+                    {
+                        // Cycle offset direction: off → plus → minus → off
+                        FlexBase.OffsetDirections.off => FlexBase.OffsetDirections.plus,
+                        FlexBase.OffsetDirections.plus => FlexBase.OffsetDirections.minus,
+                        _ => FlexBase.OffsetDirections.off
+                    };
+                SayRepeaterOffset(RepeaterOffsetSentence(Rig.SetRepeaterOffset(asked)));
+                e.Handled = true;
+            }
         }
 
         // Universal Home keys fall-through (M/V/R/X/Q/=, Shift+M, Shift+,)
         if (!e.Handled) TryHandleUniversalHomeKey(e);
         if (!e.Handled) AnnounceDeadHomeKey(field, e);
+    }
+
+    /// <summary>
+    /// Set the typed size. True when it was set; false, with the refusal said
+    /// whatever <paramref name="sayOutcome"/> asks, when it was not. The typed
+    /// digits are dropped either way.
+    /// </summary>
+    private bool CommitOffsetSize(bool sayOutcome)
+    {
+        string typed = _offsetSizeBuffer;
+        _offsetSizeBuffer = "";
+        if (Rig == null) return false;
+        if (!int.TryParse(typed, out int sizeKHz) || sizeKHz < 1 || sizeKHz > FlexBase.MaxRepeaterOffsetKHz)
+        {
+            SayRepeaterOffset(Lexicon.Get("settings.offset.size_refused",
+                ("max", FlexBase.MaxRepeaterOffsetKHz)));
+            return false;
+        }
+        var outcome = Rig.SetRepeaterOffsetSize(sizeKHz);
+        if (outcome == null) return false;
+        if (sayOutcome) SayRepeaterOffset(RepeaterOffsetSentence(outcome));
+        return true;
+    }
+
+    /// <summary>What a repeater offset change says (#1288).</summary>
+    private static string RepeaterOffsetSentence(Radios.RepeaterOffsetOutcome? outcome) =>
+        outcome is { } o ? FlexBase.RepeaterOffsetWords(o) : "";
+
+    private static void SayRepeaterOffset(string sentence)
+    {
+        if (string.IsNullOrEmpty(sentence)) return;
+        Radios.ScreenReaderOutput.Speak(sentence, VerbosityLevel.Terse);
+    }
+
+    /// <summary>
+    /// Leaving the Offset field drops a size typed and not set (#1288), as
+    /// leaving the Frequency field drops a number (see <see cref="FieldLeft"/>).
+    /// </summary>
+    private void OffsetFieldLeft(string fromKey, string? toKey)
+    {
+        if (fromKey != "Offset" || toKey == "Offset" || _offsetSizeBuffer.Length == 0) return;
+        Tracing.TraceLine("FreqOutHandlers: left the Offset field with an offset size typed and not set ("
+            + _offsetSizeBuffer + "); dropped", TraceLevel.Info);
+        _offsetSizeBuffer = "";
     }
 
     #endregion

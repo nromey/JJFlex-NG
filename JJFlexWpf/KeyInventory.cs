@@ -366,6 +366,11 @@ public static class KeyInventory
             new[] { "offset", "repeater", "direction" }),
         new("Offset", "Offset field", "Plus / Minus", "Set offset direction directly",
             new[] { "offset", "plus", "minus" }),
+        // #1288, decision 1. DRAFT wording for the words pass.
+        new("Offset", "Offset field", "Digits", "Type the offset size in kilohertz, then Enter to set it",
+            new[] { "offset", "size", "repeater", "kilohertz", "digits" }),
+        new("Offset", "Offset field", "Escape", "Drop an offset size typed and not set",
+            new[] { "offset", "size", "cancel" }),
 
         // ── RIT and XIT fields ──
         new("RIT", "RIT field", "Space", "Toggle RIT on or off",
