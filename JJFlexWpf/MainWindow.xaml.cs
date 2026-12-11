@@ -1080,10 +1080,17 @@ public partial class MainWindow : UserControl
     /// <summary>
     /// Persist the current PC output volume (Audio Arc Track A). Called by the
     /// menu handler and the leader volume mode after an adjustment so the
-    /// setting survives a crash; app close captures it too via
-    /// CaptureFromEngine. Deliberately writes just this one value plus the
-    /// existing config — no full engine capture from a hot path.
+    /// setting survives a restart and a crash. Deliberately writes just this
+    /// one value plus the existing config — no full engine capture from a hot
+    /// path.
     /// </summary>
+    /// <remarks>
+    /// Nothing else saves it later: there is no save at power-off or at app
+    /// close (#1339, the J7 reading). Settings' OK keeps its own slider's value
+    /// itself (the commit captures it, then the connected save or
+    /// <see cref="AudioOutputConfig.PersistUserScope"/>). With no live config,
+    /// before the first power-on of a launch, this saves nothing.
+    /// </remarks>
     public void PersistPcOutputVolume()
     {
         if (CurrentAudioConfig == null || OpenParms == null) return;
