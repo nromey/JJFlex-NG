@@ -151,21 +151,154 @@ public sealed class SettingsChoicesKeptTests
         }
     }
 
-    // ---- #1369 and speak connection progress (source pins) ---------------
+    // ---- Repair 1: a setting shown from a static opens at the saved value ----
 
     [Fact]
-    public void Settings_captures_the_live_PC_output_volume_before_Apply_puts_the_old_one_back()
+    public void An_untouched_volume_rate_duck_and_trim_survive_a_no_radio_OK_after_launch()
     {
-        // #1369. The slider applies only live (FlexBase.PcOutputVolumeDbSetting),
-        // and Apply() sets that static from the config, so the commit must
-        // copy the live value into the config first. A source pin: the commit
-        // needs a built dialog, which a windowless test cannot have.
+        // Codex's two blockers, and the duck and trims with them: Settings and
+        // its picker show these from live statics, which held their start-up
+        // defaults until the first connect, so an OK that touched nothing saved
+        // 12 dB and 48 kHz (and no duck, no trims) over the operator's values.
         NoiseReductionPerChannelTests.AssertWindowless();
-        string settings = StripLineComments(File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")));
-        int capture = settings.IndexOf("_audioConfig.PcOutputVolumeDb = FlexBase.PcOutputVolumeDbSetting;", StringComparison.Ordinal);
+        var held = LiveStatics.Take();
+        string dir = TempDir();
+        try
+        {
+            SaveRoot(dir, c =>
+            {
+                c.PcOutputVolumeDb = 6;
+                c.OpusTxSampleRate = 24000;
+                c.RxDuckEnabled = true;
+                c.RxDuckDepthDb = 9f;
+                c.RxDuckTiming = "Lingering";
+                c.EarconLevelTrims = new() { new() { Id = "TrimKept", Db = -4f } };
+            });
+            LiveStatics.FreshProcess();
+            Launch(dir);
+
+            NoRadioSettingsOk(dir, picker: true);
+
+            var kept = AudioOutputConfig.Load(dir);
+            Assert.Equal(6, kept.PcOutputVolumeDb);
+            Assert.Equal(24000, kept.OpusTxSampleRate);
+            Assert.True(kept.RxDuckEnabled);
+            Assert.Equal(9f, kept.RxDuckDepthDb);
+            Assert.Equal("Lingering", kept.RxDuckTiming);
+            Assert.Equal("TrimKept", Assert.Single(kept.EarconLevelTrims).Id);
+        }
+        finally
+        {
+            LiveStatics.Restore(held);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void A_deliberate_change_and_an_explicit_return_to_the_default_are_both_kept()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var held = LiveStatics.Take();
+        string dir = TempDir();
+        try
+        {
+            SaveRoot(dir, c => { c.PcOutputVolumeDb = 6; c.OpusTxSampleRate = 24000; c.RxDuckEnabled = true; });
+            LiveStatics.FreshProcess();
+            Launch(dir);
+
+            // The slider moved to 9 (it sets the static live), the picker chose 16 kHz.
+            Radios.FlexBase.PcOutputVolumeDbSetting = 9;
+            NoRadioSettingsOk(dir, picker: true, pickerRate: 16000);
+            var changed = AudioOutputConfig.Load(dir);
+            Assert.Equal(9, changed.PcOutputVolumeDb);
+            Assert.Equal(16000, changed.OpusTxSampleRate);
+
+            // Back to the defaults on purpose: 12 dB, 48 kHz, the duck off.
+            Radios.FlexBase.PcOutputVolumeDbSetting = Radios.FlexBase.PcOutputVolumeDbDefault;
+            RxDuck.Enabled = false;
+            NoRadioSettingsOk(dir, picker: true, pickerRate: (int)Radios.FlexBase.OpusTxSampleRateDefault);
+            var defaults = AudioOutputConfig.Load(dir);
+            Assert.Equal(Radios.FlexBase.PcOutputVolumeDbDefault, defaults.PcOutputVolumeDb);
+            Assert.Equal((int)Radios.FlexBase.OpusTxSampleRateDefault, defaults.OpusTxSampleRate);
+            Assert.False(defaults.RxDuckEnabled);
+        }
+        finally
+        {
+            LiveStatics.Restore(held);
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void A_saved_volume_survives_repeated_OKs_unchanged()
+    {
+        // Settings shows a saved 0-to-1 volume as a percentage and commits the
+        // percentage over 100. A truncating cast read 0.53 as 52, so each OK,
+        // now written to disk with no radio, walked the volume down a point.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string dir = TempDir();
+        try
+        {
+            for (int pct = 0; pct <= 100; pct++)
+            {
+                SaveRoot(dir, c => { c.MasterVolume = pct / 100f; c.AlertVolume = pct / 100f; c.MeterMasterVolume = pct / 100f; });
+                for (int ok = 0; ok < 3; ok++)
+                {
+                    var chosen = AudioOutputConfig.Load(dir);
+                    // What the form shows, then what its commit writes back.
+                    int master = AudioOutputConfig.PercentOf(chosen.MasterVolume);
+                    int alert = AudioOutputConfig.PercentOf(chosen.AlertVolume);
+                    int meter = AudioOutputConfig.PercentOf(chosen.MeterMasterVolume);
+                    Assert.Equal(pct, master);
+                    Assert.Equal(pct, alert);
+                    Assert.Equal(pct, meter);
+                    chosen.MasterVolume = master / 100f;
+                    chosen.AlertVolume = alert / 100f;
+                    chosen.MasterEarconVolume = alert;
+                    chosen.MeterMasterVolume = meter / 100f;
+                    AudioOutputConfig.PersistUserScope(chosen, dir);
+                }
+                var after = AudioOutputConfig.Load(dir);
+                Assert.Equal(pct, AudioOutputConfig.PercentOf(after.MasterVolume));
+                Assert.Equal(pct, AudioOutputConfig.PercentOf(after.AlertVolume));
+                Assert.Equal(pct, after.MasterEarconVolume);
+                Assert.Equal(pct, AudioOutputConfig.PercentOf(after.MeterMasterVolume));
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Launch_applies_the_saved_live_values_and_Settings_captures_them_before_Apply()
+    {
+        // Wiring pins for the three callers the behavioural tests above stand
+        // in for: MainWindow's constructor (a window), Settings' commit (a
+        // window) and Apply() (opens sound devices). Comments stripped, so a
+        // commented-out call does not read as present.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string repo = Repo();
+        string main = StripLineComments(File.ReadAllText(Path.Combine(repo, "JJFlexWpf", "MainWindow.xaml.cs")));
+        int load = main.IndexOf("var userConfig = AudioOutputConfig.Load(baseConfigDir);", StringComparison.Ordinal);
+        int launch = main.IndexOf("userConfig.ApplyValuesEditedLive();", StringComparison.Ordinal);
+        int catchAt = main.IndexOf("user-scope CW config load failed", StringComparison.Ordinal);
+        Assert.True(load > 0 && launch > load && catchAt > launch,
+            "MainWindow's constructor does not apply the saved live values from the root file at launch");
+
+        string settings = StripLineComments(File.ReadAllText(Path.Combine(repo, "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")));
+        int capture = settings.IndexOf("_audioConfig.CaptureValuesEditedLive();", StringComparison.Ordinal);
         int apply = settings.IndexOf("_audioConfig.Apply();", StringComparison.Ordinal);
-        Assert.True(capture > 0, "the commit does not capture the live PC output volume");
+        Assert.True(capture > 0, "the commit does not capture the live values back");
         Assert.True(apply > capture, "the capture must come before Apply(), or Apply() undoes the slider first");
+        Assert.DoesNotContain("(int)(_audioConfig.", settings);
+
+        string config = StripLineComments(File.ReadAllText(Path.Combine(repo, "JJFlexWpf", "AudioOutputConfig.cs")));
+        int applyAt = config.IndexOf("public void Apply()", StringComparison.Ordinal);
+        int next = config.IndexOf("internal void ApplyValuesEditedLive()", StringComparison.Ordinal);
+        int call = config.IndexOf("ApplyValuesEditedLive();", applyAt, StringComparison.Ordinal);
+        Assert.True(applyAt > 0 && call > applyAt && call < next, "Apply() no longer applies the live values");
     }
 
     [Fact]
@@ -187,6 +320,67 @@ public sealed class SettingsChoicesKeptTests
     }
 
     // ---- Helpers --------------------------------------------------------
+
+    private static void SaveRoot(string dir, Action<AudioOutputConfig> choose)
+    {
+        var c = new AudioOutputConfig();
+        choose(c);
+        c.Save(dir);
+    }
+
+    /// <summary>What MainWindow's constructor does with the root file (pinned above).</summary>
+    private static void Launch(string dir) => AudioOutputConfig.Load(dir).ApplyValuesEditedLive();
+
+    /// <summary>
+    /// Settings with no radio: it opens on the root file; the Audio Devices
+    /// picker, accepted, writes the rate it shows (selected from the static,
+    /// <c>LoadTxRates</c>) or the one chosen; the commit captures the live
+    /// values back and OK saves through PersistUserScope. Apply() is left out:
+    /// it opens sound devices, and the statics it would set are the ones just
+    /// captured.
+    /// </summary>
+    private static void NoRadioSettingsOk(string dir, bool picker, int? pickerRate = null)
+    {
+        var chosen = AudioOutputConfig.Load(dir);
+        if (picker)
+        {
+            int shown = pickerRate ?? (int)Radios.FlexBase.OpusTxSampleRateSetting;
+            if (chosen.OpusTxSampleRate != shown) chosen.OpusTxSampleRate = shown;
+            Radios.FlexBase.OpusTxSampleRateSetting = (uint)shown;
+        }
+        chosen.CaptureValuesEditedLive();
+        AudioOutputConfig.PersistUserScope(chosen, dir);
+    }
+
+    /// <summary>The statics these tests move, held and put back.</summary>
+    private sealed record LiveStatics(int PcDb, uint Rate, bool Duck, float Depth, RxDuckTimingPreset Timing,
+        List<KeyValuePair<string, float>> Trims)
+    {
+        public static LiveStatics Take() => new(Radios.FlexBase.PcOutputVolumeDbSetting,
+            Radios.FlexBase.OpusTxSampleRateSetting, RxDuck.Enabled, RxDuck.DepthDb, RxDuck.Timing,
+            EarconPlayer.GetAllLevelTrimsDb().ToList());
+
+        /// <summary>The start-up defaults a fresh process holds before anything is applied.</summary>
+        public static void FreshProcess()
+        {
+            Radios.FlexBase.PcOutputVolumeDbSetting = Radios.FlexBase.PcOutputVolumeDbDefault;
+            Radios.FlexBase.OpusTxSampleRateSetting = Radios.FlexBase.OpusTxSampleRateDefault;
+            RxDuck.Enabled = false;
+            RxDuck.DepthDb = RxDuck.DefaultDepthDb;
+            RxDuck.Timing = RxDuck.DefaultTiming;
+            EarconPlayer.SetAllLevelTrimsDb(null);
+        }
+
+        public static void Restore(LiveStatics s)
+        {
+            Radios.FlexBase.PcOutputVolumeDbSetting = s.PcDb;
+            Radios.FlexBase.OpusTxSampleRateSetting = s.Rate;
+            RxDuck.Enabled = s.Duck;
+            RxDuck.DepthDb = s.Depth;
+            RxDuck.Timing = s.Timing;
+            EarconPlayer.SetAllLevelTrimsDb(s.Trims);
+        }
+    }
 
     /// <summary>
     /// The fields batch 32 put on both roads: J7's 31 plus the PC output
@@ -331,6 +525,11 @@ public sealed class SettingsChoicesKeptTests
                         fields.Add(m.Groups[1].Value);
                 foreach (Match m in Regex.Matches(text, @"\b" + me + @"\??\.(\w+)\??\.(?:Add|AddRange|Clear|Insert|Remove\w*)\("))
                     fields.Add(m.Groups[1].Value);
+                // A method of the config the commit calls on it (the live-value
+                // capture today): its own assignments count as Settings' writes.
+                foreach (Match m in Regex.Matches(text, @"\b" + me + @"\??\.(\w+)\s*\("))
+                    foreach (string f in ConfigMethodWrites(m.Groups[1].Value))
+                        fields.Add(f);
 
                 foreach (Match c in Regex.Matches(text, @"\bnew\s+(\w+)\s*\(([^;{}]*?)\b" + me + @"\b"))
                 {
@@ -342,6 +541,32 @@ public sealed class SettingsChoicesKeptTests
             }
         }
         return fields;
+    }
+
+    /// <summary>
+    /// The public read-write properties an AudioOutputConfig instance method
+    /// assigns on its own object, read from its body; none for anything else.
+    /// </summary>
+    private static IEnumerable<string> ConfigMethodWrites(string method)
+    {
+        string src = StripLineComments(File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "AudioOutputConfig.cs")));
+        var sig = Regex.Match(src, @"\b(?:public|internal|private)\s+void\s+" + Regex.Escape(method) + @"\s*\(");
+        if (!sig.Success) yield break;
+        int open = src.IndexOf('{', sig.Index);
+        int depth = 0, end = open;
+        for (; end < src.Length; end++)
+        {
+            if (src[end] == '{') depth++;
+            else if (src[end] == '}' && --depth == 0) break;
+        }
+        string body = src.Substring(open, end - open);
+        var props = typeof(AudioOutputConfig).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanRead && p.CanWrite).Select(p => p.Name).ToHashSet();
+        foreach (Match m in Regex.Matches(body, @"(?m)^\s*(?:this\.)?(\w+)\s*=(?![=>])"))
+            if (props.Contains(m.Groups[1].Value)) yield return m.Groups[1].Value;
+        foreach (Match t in Regex.Matches(body, @"\(([^()]*)\)\s*=(?![=>])"))
+            foreach (Match m in Regex.Matches(t.Groups[1].Value, @"(?:^|[\s,(])(?:this\.)?(\w+)\s*(?=,|$)"))
+                if (props.Contains(m.Groups[1].Value)) yield return m.Groups[1].Value;
     }
 
     private static string StripLineComments(string source) =>
