@@ -1865,6 +1865,11 @@ namespace JJFlexWpf.Dialogs
             // Sorted by id for a stable file, mirroring CaptureFromEngine.
             liveTrims.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
             _audioConfig.EarconLevelTrims = liveTrims;
+            // #1369: the PC output volume slider applies live too, and only
+            // live, so it is captured back here for the same reason. Missed,
+            // Apply() put the value Settings opened with back at every OK, with
+            // a radio or without, and the save that follows kept the old one.
+            _audioConfig.PcOutputVolumeDb = FlexBase.PcOutputVolumeDbSetting;
 
             // Apply audio settings immediately
             _audioConfig.Apply();

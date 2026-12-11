@@ -122,10 +122,13 @@ namespace JJFlexWpf
         /// <remarks>
         /// <para><b>Written only by <see cref="PendingSliceOverwriteWarningStore"/>.</b>
         /// Every other save carries over whatever the file already holds
-        /// (<see cref="WriteTo"/>), because the live config is loaded once and
-        /// saved again much later, at power-off: a value read into it then would
-        /// write a choice the connect has since spent back over the cleared one,
-        /// and the next start would apply it a second time.</para>
+        /// (<see cref="WriteTo"/>), because the live config is loaded once, at
+        /// power-on, and saved whole again later by Settings' OK with a radio,
+        /// the PC output volume and noise reduction saves, the Audio Workshop,
+        /// the meters panel and a noise capture (there is no save at power-off
+        /// or at close): a value read into it at power-on would write a choice
+        /// the connect has since spent back over the cleared one, and the next
+        /// start would apply it a second time.</para>
         /// <para>Absent from an older audioConfig.xml, which reads as no choice
         /// waiting; an older build reading a newer file skips the element.</para>
         /// </remarks>
@@ -340,8 +343,10 @@ namespace JJFlexWpf
         /// <summary>
         /// The operator ticked "don't ask me again" on the disconnect question:
         /// switch the offer off now and on disk. The live config, when there is
-        /// one, is changed as well as the file, because it is saved again at
-        /// power-off and would otherwise write the old "on" back over this.
+        /// one, is changed as well as the file, because it is saved whole again
+        /// later (Settings' OK with a radio, the volume, noise reduction, Audio
+        /// Workshop and meters panel saves; not at power-off, #1339) and would
+        /// otherwise write the old "on" back over this.
         /// There is one audioConfig.xml (see <see cref="CanonicalDir"/>), so
         /// one save covers every radio.
         /// <para><b>Per operator since #1113</b> (ruled 2026-11-12, J3): with
@@ -477,6 +482,77 @@ namespace JJFlexWpf
             // #1339: speech verbosity is the operator's, set in Settings with a
             // radio or without and by the verbosity key, which saves it to root.
             SpeechVerbosity = root.SpeechVerbosity;
+            // #1339, batch 32: the rest of what Settings edits, by the same rule.
+            TakeSettingsChoicesFrom(root);
+        }
+
+        /// <summary>
+        /// Every setting Settings (and its Audio Devices picker) edits that is
+        /// not carried by name in <see cref="PersistUserScope"/>'s own list:
+        /// copied from <paramref name="from"/> onto this config. Called by both
+        /// <see cref="PersistUserScope"/> (the only save a Settings change gets
+        /// before the first connect) and <see cref="TakeOperatorChoicesFrom"/>
+        /// (so a connect cannot load an older copy over a choice).
+        /// </summary>
+        /// <remarks>
+        /// <para>#1339 (J7, read 2026-12-07; J1 and J2 ruled by Noel 2026-12-11):
+        /// every one of these is the operator's or this computer's, none belongs
+        /// to a radio, and none is sent to one. The transmit sample rate and the
+        /// PC output volume are one setting for this computer, as before. Missing
+        /// from this list, a change made in Settings with no radio connected was
+        /// applied live, undone by the first connect's reload, and gone at the
+        /// next start, though Settings said it saved.</para>
+        /// <para><b>A new field Settings writes goes here</b> (or in
+        /// <see cref="PersistUserScope"/>'s own list): <c>SettingsChoicesKeptTests</c>
+        /// reads every field Settings and its picker assign and fails, naming
+        /// the field, when one reaches neither road.</para>
+        /// <para>Left out on purpose: the meter list, the user voices, the meter
+        /// speech timer and interval and the tones-on-tune switch, which Settings
+        /// does not edit and whose own roads save the root file.</para>
+        /// </remarks>
+        private void TakeSettingsChoicesFrom(AudioOutputConfig from)
+        {
+            // Alert sounds: the master switch, the categories and their volume.
+            EarconsEnabled = from.EarconsEnabled;
+            EarconConnectionEnabled = from.EarconConnectionEnabled;
+            EarconTransmitEnabled = from.EarconTransmitEnabled;
+            EarconDialogsEnabled = from.EarconDialogsEnabled;
+            EarconDialogTonesEnabled = from.EarconDialogTonesEnabled;
+            EarconTuningEnabled = from.EarconTuningEnabled;
+            EarconCommandsEnabled = from.EarconCommandsEnabled;
+            EarconWarningsEnabled = from.EarconWarningsEnabled;
+            // The older whole-number copy travels with the alert volume, or an
+            // older build reading the file would disagree with it.
+            MasterEarconVolume = from.MasterEarconVolume;
+            AlertVolume = from.AlertVolume;
+            MasterVolume = from.MasterVolume;
+            // The sound cards, chosen on the Audio tab or in the picker.
+            EarconDeviceNumber = from.EarconDeviceNumber;
+            MeterDeviceNumber = from.MeterDeviceNumber;
+            // Meter tones.
+            MeterTonesEnabled = from.MeterTonesEnabled;
+            MeterMasterVolume = from.MeterMasterVolume;
+            MeterPreset = from.MeterPreset;
+            MeterSpeechEnabled = from.MeterSpeechEnabled;
+            PeakWatcherEnabled = from.PeakWatcherEnabled;
+            // Speech and the recorder.
+            MicVerdictOutput = from.MicVerdictOutput;
+            AnnounceSwrAfterTune = from.AnnounceSwrAfterTune;
+            SpeakConnectionProgress = from.SpeakConnectionProgress;
+            TuneDebounceEnabled = from.TuneDebounceEnabled;
+            TuneDebounceMs = from.TuneDebounceMs;
+            RecorderBeepsEnabled = from.RecorderBeepsEnabled;
+            RecorderSpeechEnabled = from.RecorderSpeechEnabled;
+            RecordingPlaybackRadioLevel = from.RecordingPlaybackRadioLevel;
+            // Braille and the panadapter.
+            BrailleEnabled = from.BrailleEnabled;
+            BrailleCellCount = from.BrailleCellCount;
+            ShowPanadapter = from.ShowPanadapter;
+            // The VOX send box: one operator preference (#835).
+            VoxSendKeysRadio = from.VoxSendKeysRadio;
+            // This computer's link and speakers (J1, J2): one setting each.
+            OpusTxSampleRate = from.OpusTxSampleRate;
+            PcOutputVolumeDb = from.PcOutputVolumeDb;
         }
 
         /// <summary>Per-slot meter tone configurations. LEGACY: retained so old
@@ -881,6 +957,8 @@ namespace JJFlexWpf
             // said it saved. In TakeOperatorChoicesFrom too, or a connect loads the
             // radio's older copy over it.
             rootConfig.SpeechVerbosity = chosen.SpeechVerbosity;
+            // #1339, batch 32: and every other setting Settings edits.
+            rootConfig.TakeSettingsChoicesFrom(chosen);
             rootConfig.Save(rootConfigDir);
         }
 
@@ -1184,6 +1262,13 @@ namespace JJFlexWpf
             // The callsign check (#1306), the same way: the gate lives in
             // Radios and reads one static at each key.
             Radios.FlexBase.CallsignCheckOn = RequireCallsignToTransmit;
+
+            // Speak connection progress (#1339), the same way. The connect it
+            // governs speaks before any power-on, so a choice made in Settings
+            // with no radio has to be live at OK, not at the next start: until
+            // batch 32 only MainWindow set it, from the live config, which does
+            // not exist before the first connect.
+            Radios.ScreenReaderOutput.SpeakConnectionProgressEnabled = SpeakConnectionProgress;
 
             // #128: restoring saved state is not a toggle. The engine's
             // operator booleans tone in their setters (so every road answers
