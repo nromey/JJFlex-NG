@@ -70,16 +70,19 @@ public sealed class SettingsChoicesKeptTests
     [Fact]
     public void The_guard_names_a_field_a_save_drops()
     {
-        // The guard's own detector, shown on a save that drops one field: it
-        // must name that field and nothing else.
+        // The guard's own detector, on saves this test owns so the verdict
+        // does not depend on the production list (the guard above owns that):
+        // a whole-object save keeps every field, and the same save with one
+        // field put back must be named, alone.
         NoiseReductionPerChannelTests.AssertWindowless();
         var fields = FieldsSettingsWrites();
+        Assert.Empty(MissingFromSave(fields, (chosen, dir) => chosen.Save(dir)));
         var missing = MissingFromSave(fields, (chosen, dir) =>
         {
-            AudioOutputConfig.PersistUserScope(chosen, dir);
-            var onDisk = AudioOutputConfig.Load(dir);
-            onDisk.BrailleCellCount = new AudioOutputConfig().BrailleCellCount;
-            onDisk.Save(dir);
+            int keep = chosen.BrailleCellCount;
+            chosen.BrailleCellCount = new AudioOutputConfig().BrailleCellCount;
+            chosen.Save(dir);
+            chosen.BrailleCellCount = keep;
         });
         Assert.Equal(new[] { "BrailleCellCount" }, missing);
     }
@@ -158,7 +161,7 @@ public sealed class SettingsChoicesKeptTests
         // copy the live value into the config first. A source pin: the commit
         // needs a built dialog, which a windowless test cannot have.
         NoiseReductionPerChannelTests.AssertWindowless();
-        string settings = File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs"));
+        string settings = StripLineComments(File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")));
         int capture = settings.IndexOf("_audioConfig.PcOutputVolumeDb = FlexBase.PcOutputVolumeDbSetting;", StringComparison.Ordinal);
         int apply = settings.IndexOf("_audioConfig.Apply();", StringComparison.Ordinal);
         Assert.True(capture > 0, "the commit does not capture the live PC output volume");
@@ -175,7 +178,7 @@ public sealed class SettingsChoicesKeptTests
         // other Apply-made-live switches (FilterUnitsWithNoRadioTests,
         // CallsignCheckSettingTests): Apply() opens sound devices.
         NoiseReductionPerChannelTests.AssertWindowless();
-        string config = File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "AudioOutputConfig.cs"));
+        string config = StripLineComments(File.ReadAllText(Path.Combine(Repo(), "JJFlexWpf", "AudioOutputConfig.cs")));
         int apply = config.IndexOf("public void Apply()", StringComparison.Ordinal);
         int next = config.IndexOf("public static bool EngineHoldsSavedConfig", StringComparison.Ordinal);
         int live = config.IndexOf("Radios.ScreenReaderOutput.SpeakConnectionProgressEnabled = SpeakConnectionProgress;", StringComparison.Ordinal);
