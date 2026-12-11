@@ -136,7 +136,15 @@ namespace Radios.Fixer
               .Append(" tests — Test ").Append(Esc(run.RunId)).AppendLine("</title>");
             sb.AppendLine("<style>").AppendLine(Css).AppendLine("</style>");
             sb.AppendLine("</head>");
-            sb.Append("<body data-run=\"").Append(Attr(run.RunId)).AppendLine("\">");
+            // The render's stamp (#1376): the page's script sends it back on every
+            // message, and the host runs a stage only for a request from the render
+            // now on screen whose run has not already started. Left off when the
+            // host gave none, so such a page's run requests are refused, not guessed.
+            sb.Append("<body data-run=\"").Append(Attr(run.RunId)).Append('"');
+            if (state.RenderStamp > 0)
+                sb.Append(' ').Append(FixerPageRenders.BodyAttribute).Append("=\"")
+                  .Append(state.RenderStamp.ToString(CultureInfo.InvariantCulture)).Append('"');
+            sb.AppendLine(">");
 
             Header(sb, run, state);
             HowToSection(sb, state);
@@ -1002,7 +1010,11 @@ namespace Radios.Fixer
         private const string Script = @"(function () {
   'use strict';
   var runId = (document.body && document.body.dataset && document.body.dataset.run) || '';
+  // The stamp of THIS render, sent back on every message so the host
+  // can tell a press on this page from one on the page it has since replaced.
+  var renderId = (document.body && document.body.dataset && document.body.dataset.render) || '';
   function post(msg) {
+    msg.render = renderId;
     if (window.chrome && window.chrome.webview) {
       window.chrome.webview.postMessage(JSON.stringify(msg));
     }
@@ -1238,6 +1250,13 @@ section.report-region { background: var(--report-bg); border-radius: 8px;
         /// only promise "pick it up later" while something is really writing
         /// the run to disk.</summary>
         public bool RunIsSaved { get; set; }
+
+        /// <summary>The stamp of this render (#1376), from the host's
+        /// <see cref="FixerPageRenders.Upcoming"/>. Written to the body, and sent
+        /// back by the page's script on every message, so a run request can be
+        /// told from one made on a render the host has since replaced. Zero (the
+        /// default) writes no stamp, and a page with none cannot run a stage.</summary>
+        public long RenderStamp { get; set; }
 
         internal string DeclarationAnswerFor(string declId)
             => DeclarationAnswers != null

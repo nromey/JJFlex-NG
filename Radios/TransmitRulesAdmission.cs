@@ -46,10 +46,34 @@ namespace Radios
         /// <summary>How many times the judge was consulted under this admission.</summary>
         internal int Asks => Volatile.Read(ref _asks);
 
+        /// <summary>The transmit power setting read at the raise, beside <see cref="AtTheRaise"/>
+        /// (#1376); null when the raise never got that far, -1 when it could not be read.</summary>
+        internal int? PowerAtTheRaise { get; private set; }
+
+        /// <summary>The transmit power setting read at <c>EnqueueKeyOn</c>, beside
+        /// <see cref="AtTheKey"/> (#1376): the setting the key was made with, read before the
+        /// wait for the radio to confirm, so a change during that wait is not reported as the
+        /// key's. Null when the key was never asked, -1 when it could not be read.</summary>
+        internal int? PowerAtTheKey { get; private set; }
+
         internal void NoteAtTheCheck(TransmitVerdict v) { AtTheCheck = v; Interlocked.Increment(ref _asks); }
 
         internal void NoteAtTheRaise(TransmitVerdict v) { AtTheRaise = v; Interlocked.Increment(ref _asks); }
 
         internal void NoteAtTheKey(TransmitVerdict v) { AtTheKey = v; Interlocked.Increment(ref _asks); }
+
+        /// <summary>The verdict at the raise and the power setting read with it.</summary>
+        internal void NoteAtTheRaise(TransmitVerdict v, int powerSettingWatts)
+        {
+            PowerAtTheRaise = powerSettingWatts;
+            NoteAtTheRaise(v);
+        }
+
+        /// <summary>The verdict at the key and the power setting read with it.</summary>
+        internal void NoteAtTheKey(TransmitVerdict v, int powerSettingWatts)
+        {
+            PowerAtTheKey = powerSettingWatts;
+            NoteAtTheKey(v);
+        }
     }
 }

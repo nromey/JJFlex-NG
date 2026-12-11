@@ -147,6 +147,15 @@ namespace Radios.Fixer
         /// </summary>
         public string Choice { get; }
 
+        /// <summary>
+        /// The stamp of the page render this message came from (#1376), as the
+        /// page's script read it from <see cref="FixerPageRenders.BodyAttribute"/>;
+        /// empty when the message carried none. Every message carries it; the host
+        /// checks it on the run requests, through <see cref="FixerPageRenders"/>.
+        /// Checked, never trusted, like <see cref="RunId"/>.
+        /// </summary>
+        public string Render { get; }
+
         /// <summary>True when this message can be acted on.</summary>
         public bool Usable => What != Kind.Unusable;
 
@@ -159,6 +168,18 @@ namespace Radios.Fixer
             StageId = stageId ?? "";
             Value = value ?? "";
             Choice = choice ?? "";
+            Render = "";
+        }
+
+        private FixerPageMessage(FixerPageMessage m, string render)
+        {
+            What = m.What;
+            Problem = m.Problem;
+            RunId = m.RunId;
+            StageId = m.StageId;
+            Value = m.Value;
+            Choice = m.Choice;
+            Render = render ?? "";
         }
 
         private static FixerPageMessage Bad(Fault why)
@@ -183,123 +204,131 @@ namespace Radios.Fixer
                 JsonElement root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object) return Bad(Fault.NotJson);
 
-                string kind = Text(root, "kind");
-                if (kind.Length == 0) return Bad(Fault.UnknownKind);
+                FixerPageMessage m = ParseKind(root);
+                return m.Usable
+                    ? new FixerPageMessage(m, Text(root, FixerPageRenders.WireField))
+                    : m;
+            }
+        }
 
-                string run = Text(root, "run");
-                string stage = Text(root, "stage");
+        private static FixerPageMessage ParseKind(JsonElement root)
+        {
+            string kind = Text(root, "kind");
+            if (kind.Length == 0) return Bad(Fault.UnknownKind);
 
-                switch (kind)
+            string run = Text(root, "run");
+            string stage = Text(root, "stage");
+
+            switch (kind)
+            {
+                case "ready":
+                    return new FixerPageMessage(Kind.Ready, Fault.None, run, "", "");
+
+                case "declare-load":
                 {
-                    case "ready":
-                        return new FixerPageMessage(Kind.Ready, Fault.None, run, "", "");
-
-                    case "declare-load":
-                    {
-                        string what = Text(root, "what");
-                        if (what.Length == 0) return Bad(Fault.MissingField);
-                        if (what.Length > MaxDeclarationChars)
-                            what = what.Substring(0, MaxDeclarationChars);
-                        return new FixerPageMessage(Kind.DeclareLoad, Fault.None, run, "", what,
-                                                    Text(root, "choice"));
-                    }
-
-                    case "declare-hearing":
-                    {
-                        string what = Text(root, "what");
-                        if (what.Length == 0) return Bad(Fault.MissingField);
-                        if (what.Length > MaxDeclarationChars)
-                            what = what.Substring(0, MaxDeclarationChars);
-                        return new FixerPageMessage(Kind.DeclareHearing, Fault.None, run, "", what,
-                                                    Text(root, "choice"));
-                    }
-
-                    case "explain":
-                    {
-                        // The disclosure toggle. "open" is a real JSON boolean;
-                        // the value records the state the operator chose so a
-                        // re-render can honour it.
-                        if (stage.Length == 0) return Bad(Fault.MissingField);
-                        return new FixerPageMessage(Kind.ExplainToggled, Fault.None, run, stage,
-                                                    Flag(root, "open") ? "open" : "closed");
-                    }
-
-                    case "current-stage":
-                    {
-                        if (stage.Length == 0) return Bad(Fault.MissingField);
-                        return new FixerPageMessage(Kind.CurrentStage, Fault.None, run, stage, "");
-                    }
-
-                    case "run-stage":
-                    {
-                        if (stage.Length == 0) return Bad(Fault.MissingField);
-                        // "again" is the operator's deliberate repeat, and it
-                        // becomes a DIFFERENT kind rather than a flag — so a
-                        // handler cannot treat the two as one by forgetting to
-                        // read a boolean.
-                        bool again = Flag(root, "again");
-                        return new FixerPageMessage(
-                            again ? Kind.RunStageAgain : Kind.RunStage,
-                            Fault.None, run, stage, "");
-                    }
-
-                    case "skip-stage":
-                    {
-                        string choice = Text(root, "choice");
-                        if (stage.Length == 0 || choice.Length == 0) return Bad(Fault.MissingField);
-                        return new FixerPageMessage(Kind.SkipStage, Fault.None, run, stage, choice);
-                    }
-
-                    case "apply-fix":
-                    {
-                        string fix = Text(root, "fix");
-                        if (fix.Length == 0) return Bad(Fault.MissingField);
-                        return new FixerPageMessage(Kind.ApplyFix, Fault.None, run, stage, fix);
-                    }
-
-                    case "stop":
-                    {
-                        // The source is recorded but never gates anything: every
-                        // route to Stop is equally authoritative, and Escape may
-                        // be swallowed in browse mode, so the button is a
-                        // primary route rather than a fallback.
-                        string source = Text(root, "source");
-                        return new FixerPageMessage(Kind.Stop, Fault.None, run, "", source);
-                    }
-
-                    case "copy-report":
-                        return new FixerPageMessage(Kind.CopyReport, Fault.None, run, "", "");
-
-                    case "open-help":
-                    {
-                        string topic = Text(root, "topic");
-                        if (topic.Length == 0) return Bad(Fault.MissingField);
-                        return new FixerPageMessage(Kind.OpenHelp, Fault.None, run, stage, topic);
-                    }
-
-                    case "open-device-picker":
-                        return new FixerPageMessage(Kind.OpenDevicePicker, Fault.None, run, "", "");
-
-                    case "open-power-dialog":
-                        return new FixerPageMessage(Kind.OpenPowerDialog, Fault.None, run, "", "");
-
-                    // The literal is TransmitStageSet.OpenFrequency, and the two
-                    // must stay equal — a switch label cannot be a const
-                    // reference in C#, so a test asserts the pair instead of
-                    // leaving them to drift.
-                    case "open-frequency":
-                        return new FixerPageMessage(Kind.OpenFrequencyDialog, Fault.None,
-                                                    run, "", "");
-
-                    // TransmitStageSet.OpenMode, held to this literal by the
-                    // same test that holds the frequency pair (#411).
-                    case "open-mode":
-                        return new FixerPageMessage(Kind.OpenModeDialog, Fault.None,
-                                                    run, "", "");
-
-                    default:
-                        return Bad(Fault.UnknownKind);
+                    string what = Text(root, "what");
+                    if (what.Length == 0) return Bad(Fault.MissingField);
+                    if (what.Length > MaxDeclarationChars)
+                        what = what.Substring(0, MaxDeclarationChars);
+                    return new FixerPageMessage(Kind.DeclareLoad, Fault.None, run, "", what,
+                                                Text(root, "choice"));
                 }
+
+                case "declare-hearing":
+                {
+                    string what = Text(root, "what");
+                    if (what.Length == 0) return Bad(Fault.MissingField);
+                    if (what.Length > MaxDeclarationChars)
+                        what = what.Substring(0, MaxDeclarationChars);
+                    return new FixerPageMessage(Kind.DeclareHearing, Fault.None, run, "", what,
+                                                Text(root, "choice"));
+                }
+
+                case "explain":
+                {
+                    // The disclosure toggle. "open" is a real JSON boolean;
+                    // the value records the state the operator chose so a
+                    // re-render can honour it.
+                    if (stage.Length == 0) return Bad(Fault.MissingField);
+                    return new FixerPageMessage(Kind.ExplainToggled, Fault.None, run, stage,
+                                                Flag(root, "open") ? "open" : "closed");
+                }
+
+                case "current-stage":
+                {
+                    if (stage.Length == 0) return Bad(Fault.MissingField);
+                    return new FixerPageMessage(Kind.CurrentStage, Fault.None, run, stage, "");
+                }
+
+                case "run-stage":
+                {
+                    if (stage.Length == 0) return Bad(Fault.MissingField);
+                    // "again" is the operator's deliberate repeat, and it
+                    // becomes a DIFFERENT kind rather than a flag — so a
+                    // handler cannot treat the two as one by forgetting to
+                    // read a boolean.
+                    bool again = Flag(root, "again");
+                    return new FixerPageMessage(
+                        again ? Kind.RunStageAgain : Kind.RunStage,
+                        Fault.None, run, stage, "");
+                }
+
+                case "skip-stage":
+                {
+                    string choice = Text(root, "choice");
+                    if (stage.Length == 0 || choice.Length == 0) return Bad(Fault.MissingField);
+                    return new FixerPageMessage(Kind.SkipStage, Fault.None, run, stage, choice);
+                }
+
+                case "apply-fix":
+                {
+                    string fix = Text(root, "fix");
+                    if (fix.Length == 0) return Bad(Fault.MissingField);
+                    return new FixerPageMessage(Kind.ApplyFix, Fault.None, run, stage, fix);
+                }
+
+                case "stop":
+                {
+                    // The source is recorded but never gates anything: every
+                    // route to Stop is equally authoritative, and Escape may
+                    // be swallowed in browse mode, so the button is a
+                    // primary route rather than a fallback.
+                    string source = Text(root, "source");
+                    return new FixerPageMessage(Kind.Stop, Fault.None, run, "", source);
+                }
+
+                case "copy-report":
+                    return new FixerPageMessage(Kind.CopyReport, Fault.None, run, "", "");
+
+                case "open-help":
+                {
+                    string topic = Text(root, "topic");
+                    if (topic.Length == 0) return Bad(Fault.MissingField);
+                    return new FixerPageMessage(Kind.OpenHelp, Fault.None, run, stage, topic);
+                }
+
+                case "open-device-picker":
+                    return new FixerPageMessage(Kind.OpenDevicePicker, Fault.None, run, "", "");
+
+                case "open-power-dialog":
+                    return new FixerPageMessage(Kind.OpenPowerDialog, Fault.None, run, "", "");
+
+                // The literal is TransmitStageSet.OpenFrequency, and the two
+                // must stay equal — a switch label cannot be a const
+                // reference in C#, so a test asserts the pair instead of
+                // leaving them to drift.
+                case "open-frequency":
+                    return new FixerPageMessage(Kind.OpenFrequencyDialog, Fault.None,
+                                                run, "", "");
+
+                // TransmitStageSet.OpenMode, held to this literal by the
+                // same test that holds the frequency pair (#411).
+                case "open-mode":
+                    return new FixerPageMessage(Kind.OpenModeDialog, Fault.None,
+                                                run, "", "");
+
+                default:
+                    return Bad(Fault.UnknownKind);
             }
         }
 
