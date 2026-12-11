@@ -3264,14 +3264,22 @@ public class FreqOutHandlers
         return true;
     }
 
-    /// <summary>What a repeater offset change says (#1288).</summary>
+    /// <summary>
+    /// What a repeater offset change says (#1288, decision 3): the direction
+    /// and the size in the operator's "Speak offset in" unit, shorter at
+    /// Terse; never the transmit frequency.
+    /// </summary>
     private static string RepeaterOffsetSentence(Radios.RepeaterOffsetOutcome? outcome) =>
-        outcome is { } o ? FlexBase.RepeaterOffsetWords(o) : "";
+        outcome is { } o
+            ? FlexBase.RepeaterOffsetWords(o, Radios.AccessibilityConfig.Current.RepeaterOffsetSpokenIn,
+                Radios.ScreenReaderOutput.CurrentVerbosity)
+            : "";
 
     private static void SayRepeaterOffset(string sentence)
     {
         if (string.IsNullOrEmpty(sentence)) return;
-        Radios.ScreenReaderOutput.Speak(sentence, VerbosityLevel.Terse);
+        Radios.ScreenReaderOutput.Speak(sentence, VerbosityLevel.Terse,
+            subject: Radios.Speech.SpeechSubject.RepeaterOffset);
     }
 
     /// <summary>

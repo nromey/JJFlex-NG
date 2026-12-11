@@ -861,5 +861,12 @@ namespace Radios.Speech
         /// announcement neither cuts it nor is cut by it.
         /// </summary>
         public const string FullDuplexOutcome = "full-duplex-outcome";
+
+        /// <summary>
+        /// What Home's Offset field set (#1288): the repeater offset's
+        /// direction and size, or that the size is not set. A newer setting of
+        /// the offset covers an unheard older one.
+        /// </summary>
+        public const string RepeaterOffset = "repeater-offset";
     }
 }

@@ -584,6 +584,8 @@ namespace JJFlexWpf.Dialogs
                 // #517 (2026-11-09 21:01): what the two slice fields' arrows do.
                 SliceFieldArrowsTuneCheckbox.IsChecked = AccessibilityConfig.Current.SliceFieldArrowsTune;
                 SliceOpsFieldArrowsTuneCheckbox.IsChecked = AccessibilityConfig.Current.SliceOpsFieldArrowsTune;
+                // #1288: the unit Home speaks a repeater offset in.
+                LoadRepeaterOffsetUnit();
 
                 // Sprint 45 Track D2 — the focus watchdog's off switch, same
                 // tab, same config file, same suppression window.
@@ -1884,6 +1886,8 @@ namespace JJFlexWpf.Dialogs
             // three-state, so IsChecked is never null here.
             AccessibilityConfig.Current.SliceFieldArrowsTune = SliceFieldArrowsTuneCheckbox.IsChecked == true;
             AccessibilityConfig.Current.SliceOpsFieldArrowsTune = SliceOpsFieldArrowsTuneCheckbox.IsChecked == true;
+            // #1288: same file, same commit.
+            AccessibilityConfig.Current.RepeaterOffsetSpokenIn = SelectedRepeaterOffsetUnit();
             // Sprint 45 Track D2 — the focus watchdog's off switch. Committed
             // here rather than applied on the Checked event: JJFlexDialog reads
             // AccessibilityConfig.Current on every tick, so a live-applied

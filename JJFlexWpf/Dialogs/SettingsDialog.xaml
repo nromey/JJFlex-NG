@@ -2080,6 +2080,22 @@
                         </StackPanel>
                     </GroupBox>
 
+                    <!-- #1288, ruled by Noel 2026-11-24 (decision 3): "Setting
+                         could be 'speak offset in (khz, mhz)'". The unit Home's
+                         Offset field speaks a repeater offset's size in. Header,
+                         choices and names are set from the Lexicon in
+                         LoadRepeaterOffsetUnit (SettingsDialog.RepeaterOffset.cs). -->
+                    <GroupBox x:Name="RepeaterOffsetUnitGroup" Margin="0,4,0,8">
+                        <StackPanel Margin="4">
+                            <RadioButton x:Name="RepeaterOffsetKilohertzRadio"
+                                         GroupName="RepeaterOffsetUnit"
+                                         Margin="0,4,0,4"/>
+                            <RadioButton x:Name="RepeaterOffsetMegahertzRadio"
+                                         GroupName="RepeaterOffsetUnit"
+                                         Margin="0,4,0,4"/>
+                        </StackPanel>
+                    </GroupBox>
+
                     <!-- Sprint 45 Track D2 — the #529 focus watchdog's off
                          switch. It lives on THIS tab, not Diagnostics and not
                          Notifications, because it is not a log setting and not

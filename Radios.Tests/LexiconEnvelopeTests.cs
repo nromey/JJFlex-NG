@@ -145,7 +145,10 @@ namespace Radios.Tests
             // power limit above the radio's power, Noel's own Chatty and Terse
             // sentences (2026-11-19). Both sides moved 42 to 43, so the merge
             // took one line and the count was one short.
-            Assert.Equal(44, ladders);
+            // Forty-seven with junk box batch 32 (#1288): the repeater offset
+            // said with its size and unit, and Terse shorter (Noel's ruling of
+            // 2026-11-24, decision 3), and the size not set or stored. DRAFT.
+            Assert.Equal(47, ladders);
             Assert.True(tiers >= 27, "only " + tiers + " ladder tiers were seen");
         }
 
@@ -3364,6 +3367,11 @@ namespace Radios.Tests
                 "settings.offset.size_set_simplex",
                 "settings.offset.word_minus",
                 "settings.offset.word_plus",
+                "settings.offset.speak_in_label",
+                "settings.offset.speak_in_kilohertz",
+                "settings.offset.speak_in_megahertz",
+                "settings.offset.unit_kilohertz",
+                "settings.offset.unit_megahertz",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

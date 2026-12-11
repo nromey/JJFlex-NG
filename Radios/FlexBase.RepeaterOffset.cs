@@ -164,19 +164,31 @@ namespace Radios
 
         /// <summary>
         /// What Home says for a repeater offset change (#1288, decision 3):
-        /// the direction and the size, never the transmit frequency. DRAFT
-        /// words in the Lexicon (<c>settings.offset.*</c>). Pure.
+        /// the direction and the size, never the transmit frequency, the size
+        /// in the operator's unit; Terse drops the comma and the unit ("Offset
+        /// positive 600"). DRAFT words in the Lexicon (<c>settings.offset.*</c>).
+        /// Pure.
         /// </summary>
-        public static string RepeaterOffsetWords(RepeaterOffsetOutcome outcome)
+        public static string RepeaterOffsetWords(RepeaterOffsetOutcome outcome, RepeaterOffsetUnit unit, VerbosityLevel level)
         {
-            if (outcome.SizeNotSet) return Lexicon.Get("settings.offset.size_not_set");
+            if (outcome.SizeNotSet) return Lexicon.Get("settings.offset.size_not_set", level);
+            string size = SpokenOffsetSize(outcome.SizeKHz, unit);
+            string unitWord = Lexicon.Get(unit == RepeaterOffsetUnit.Megahertz
+                ? "settings.offset.unit_megahertz" : "settings.offset.unit_kilohertz");
             if (outcome.Direction == OffsetDirections.off)
                 return outcome.SizeKHz > 0
-                    ? Lexicon.Get("settings.offset.size_set_simplex", ("size", outcome.SizeKHz))
-                    : Lexicon.Get("settings.offset.off");
+                    ? Lexicon.Get("settings.offset.size_set_simplex", level, ("size", size), ("unit", unitWord))
+                    : Lexicon.Get("settings.offset.off", level);
             string direction = Lexicon.Get(outcome.Direction == OffsetDirections.plus
                 ? "settings.offset.word_plus" : "settings.offset.word_minus");
-            return Lexicon.Get("settings.offset.set", ("direction", direction), ("size", outcome.SizeKHz));
+            return Lexicon.Get("settings.offset.set", level, ("direction", direction), ("size", size), ("unit", unitWord));
         }
+
+        /// <summary>The size as said: whole kilohertz, or megahertz with up to
+        /// three decimals and no trailing zeros ("0.6", "5", "1.25"). Pure.</summary>
+        public static string SpokenOffsetSize(int sizeKHz, RepeaterOffsetUnit unit) =>
+            unit == RepeaterOffsetUnit.Megahertz
+                ? (sizeKHz / 1000m).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+                : sizeKHz.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 }
