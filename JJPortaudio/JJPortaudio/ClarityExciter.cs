@@ -29,7 +29,7 @@ namespace JJPortaudio
         public bool Enabled { get; }
         /// <summary>The band's corner, Hz: for the high band where the added brightness starts; for the low band the top of the fundamentals it enriches.</summary>
         public float TuneHz { get; }
-        /// <summary>How hard harmonics are made, dB (0 to 24).</summary>
+        /// <summary>How strong the harmonics are, dB (0 to 24): 24 makes them at the level of the band they come from, each decibel less a decibel lower, whatever the microphone level (<see cref="ClarityExciter.HarmonicRatio"/>).</summary>
         public float DriveDb { get; }
         /// <summary>How much of what is made is added back, percent (0 to 100).</summary>
         public float MixPercent { get; }
@@ -78,8 +78,17 @@ namespace JJPortaudio
     {
         public const float HighTuneMinHz = 1000f, HighTuneMaxHz = 8000f, HighTuneDefaultHz = 2000f;
         public const float LowTuneMinHz = 60f, LowTuneMaxHz = 300f, LowTuneDefaultHz = 150f;
-        public const float DriveMinDb = 0f, DriveMaxDb = 24f, HighDriveDefaultDb = 12f, LowDriveDefaultDb = 6f;
-        public const float MixMinPercent = 0f, MixMaxPercent = 100f, MixDefaultPercent = 25f;
+        /// <remarks>
+        /// The high band's defaults are the gentle preset's high band (drive
+        /// 20, mix 50; ruled 2026-11-26): with the level fix's meaning of drive,
+        /// the first design's drive 12 and mix 25 added too little to hear on
+        /// a real headset take, so a first switch-on did nothing. The low band's
+        /// defaults are unchanged. A saved setting keeps the values it stored.
+        /// </remarks>
+        public const float DriveMinDb = 0f, DriveMaxDb = 24f, HighDriveDefaultDb = 20f, LowDriveDefaultDb = 6f;
+
+        /// <summary><see cref="MixDefaultPercent"/> is the low band's default mix (and it was both bands' until 2026-11-26); <see cref="HighMixDefaultPercent"/> is the high band's.</summary>
+        public const float MixMinPercent = 0f, MixMaxPercent = 100f, MixDefaultPercent = 25f, HighMixDefaultPercent = 50f;
 
         public ClaritySettings(ClarityBand high, ClarityBand low)
         {
@@ -95,7 +104,7 @@ namespace JJPortaudio
 
         /// <summary>A new setting: the high band on at its defaults, the low band off. (Clarity as a whole starts OFF; that switch is the stage's.)</summary>
         public static ClaritySettings Default { get; } = new ClaritySettings(
-            new ClarityBand(true, HighTuneDefaultHz, HighDriveDefaultDb, MixDefaultPercent, ClarityHarmonics.Even),
+            new ClarityBand(true, HighTuneDefaultHz, HighDriveDefaultDb, HighMixDefaultPercent, ClarityHarmonics.Even),
             new ClarityBand(false, LowTuneDefaultHz, LowDriveDefaultDb, MixDefaultPercent, ClarityHarmonics.Both));
 
         /// <summary>True when neither band adds anything.</summary>
@@ -110,7 +119,7 @@ namespace JJPortaudio
             float tune = Clamp(b.TuneHz, isHigh ? HighTuneMinHz : LowTuneMinHz, isHigh ? HighTuneMaxHz : LowTuneMaxHz,
                 isHigh ? HighTuneDefaultHz : LowTuneDefaultHz);
             float drive = Clamp(b.DriveDb, DriveMinDb, DriveMaxDb, isHigh ? HighDriveDefaultDb : LowDriveDefaultDb);
-            float mix = Clamp(b.MixPercent, MixMinPercent, MixMaxPercent, MixDefaultPercent);
+            float mix = Clamp(b.MixPercent, MixMinPercent, MixMaxPercent, isHigh ? HighMixDefaultPercent : MixDefaultPercent);
             var h = Enum.IsDefined(typeof(ClarityHarmonics), b.Harmonics) ? b.Harmonics : ClarityHarmonics.Even;
             return new ClarityBand(b.Enabled, tune, drive, mix, h);
         }
@@ -341,25 +350,85 @@ namespace JJPortaudio
     /// <see cref="ClarityDesign"/>), a level control, the shaper, the added
     /// path's filter, and the mix. The output is the input plus the bands'
     /// added paths. The dry path is never filtered, so off is exact.</para>
-    /// <para><b>The level control</b> keeps the shaper's argument at about one
-    /// at most (on release it can pass one by the release step, at most about
-    /// 1.0016 at 8 kHz): the band's peak, linked across
-    /// both channels, is HELD for <see cref="HoldMs"/> and then released over
-    /// <see cref="ReleaseMs"/>; the drive gain is lowered to one over that
-    /// peak when drive times peak would pass one. A steady signal's peak is
-    /// refreshed before the hold ends, so its gain is exactly constant and the
-    /// shaper's output is a pure polynomial of the band. A rising level steps
-    /// the gain at the sample that sets a new peak, and a falling one releases
-    /// it; both modulate the band, which makes products beyond the
-    /// polynomial's order (see <see cref="ClarityDesign"/>).</para>
-    /// <para><b>The shapers are harmonic-only.</b> With u the driven band and
-    /// m the running mean of u squared: even is u^2 - m (the second harmonic,
-    /// and the DC that u^2 makes removed by m); odd is u^3 - 1.5 m u (the third
-    /// harmonic; the fundamental u^3 makes cancels exactly for a steady tone).
-    /// Divided by the drive gain they give a harmonic whose ratio to the band
-    /// is u's amplitude (even) or its square (odd): more drive, more harmonic,
-    /// up to the band's own level. The added path's high-pass removes any DC
-    /// that is left.</para>
+    /// <para><b>The level control normalises the band</b> (the level fix,
+    /// 2026-11-26, after the prior-art survey and a real voice showed the
+    /// first design's effect falling a decibel for every decibel the voice
+    /// fell). The detector is the band's peak, linked across both channels:
+    /// the largest sample of the last <see cref="HoldMs"/> (the high band) or
+    /// <see cref="LowBandHoldMs"/> (the low band, longer than one period of
+    /// the lowest frequency its input filter passes), a sliding maximum,
+    /// released over <see cref="ReleaseMs"/> when it falls. That peak, eased at
+    /// the floors (below), is the envelope e. The shaper is fed v = band / e,
+    /// and what it makes is multiplied by e again. So the shaper always works
+    /// on the band at unit size whatever the microphone level, and the
+    /// harmonic it makes rises and falls LINEARLY with the band: scale the
+    /// input by any factor above the floor and the added path scales by the
+    /// same factor. The argument is at most one, strictly: the envelope is
+    /// never below the band's own sample, because the sliding maximum includes
+    /// it (the first design's turn-down-only control could pass one by its
+    /// release step, at most about 1.0016 at 8 kHz). Any signal whose cycles
+    /// repeat within the window (a steady tone, two tones, a vowel's
+    /// harmonics) holds the sliding maximum still, so the shaper's output is a
+    /// polynomial of the band with no envelope ripple (to within the few tenths
+    /// of a percent its sampled peaks differ by, released at the release rate);
+    /// a rising level steps the envelope at the sample that sets a new
+    /// maximum, and a falling one releases it, and both modulate the band,
+    /// which makes products beyond the polynomial's order (see
+    /// <see cref="ClarityDesign"/>). Before the fix that modulation happened
+    /// only once the drive had pushed the band into the control; now it
+    /// follows the voice's own rise and fall at every level above the
+    /// floor.</para>
+    /// <para><b>Why a peak and not a smoothed RMS:</b> the bound. A band
+    /// divided by its own RMS has the band's crest factor as its peak
+    /// argument (three to four for speech in these narrow bands), so the cubic
+    /// would see 30 to 60 times its unit-size output at a peak, and a smoothed
+    /// detector fast enough to follow syllables ripples at twice the band's
+    /// frequency, modulating even a steady tone. <b>Why a sliding maximum and
+    /// not the first design's held peak:</b> a held peak renews its hold only
+    /// on a new maximum, so a signal whose cycles peak a hair apart (two
+    /// tones, or a vowel's harmonics, sampled at slightly different phases)
+    /// let the hold run out, released a little and stepped back up, a
+    /// sawtooth at the hold's rate. Measured (2026-11-26, two tones 200 Hz
+    /// apart, drive 24, mix 100) as energy off the shaper's own product lines:
+    /// -37 dB (even) and -21 to -29 dB (odd) relative to them with the held
+    /// peak, the first design's figures once its control engaged. A
+    /// sliding maximum has no hold to run out, and no onset to stick on: an
+    /// onset's overshoot leaves the window after <see cref="HoldMs"/>.</para>
+    /// <para><b>The floor</b> (<see cref="LevelFloorDbfs"/>, a band peak in
+    /// dBFS): the envelope is sqrt(peak^2 + floor^2 + relative^2), not the
+    /// peak itself, where the relative floor (<see cref="RelativeFloorDb"/>)
+    /// follows the band's wide signal and keeps leakage from being
+    /// normalised. Well
+    /// above the floor that is the peak (within 0.04 dB at 20 dB above); well
+    /// below it, it is the floor, a constant, so the shaper falls back to a
+    /// plain polynomial of the band and the harmonic falls a decibel for every
+    /// decibel the band falls (even) or two (odd): pauses and room noise are
+    /// not lifted to the band's level. The ease is smooth, never a switch: at
+    /// the floor itself the harmonic sits 3 dB (even) or 6 dB (odd) below its
+    /// setting, and the slope runs continuously from none to one (or two)
+    /// decibels per decibel across about 20 dB.</para>
+    /// <para><b>What drive means</b>: the harmonic's level relative to the band
+    /// it is made from, for a steady tone above the floor:
+    /// <see cref="HarmonicRatio"/>, 10^((drive - 24) / 20). At 24 dB (the top of
+    /// the range) the harmonic is at the band's own level, which is the most
+    /// the first design could ever make; every decibel less is a decibel lower,
+    /// down to 24 dB below the band at zero. Mix then scales it again. Even or
+    /// odd, the drive means the same: the shaper's output is weighted by that
+    /// ratio after it is made, not by driving its input, so the odd shaper's
+    /// harmonic no longer follows the square of the drive. "Both" makes each
+    /// harmonic at half that ratio. A real voice reads lower than a tone at
+    /// the same drive, because its band sits below its peak between peaks and
+    /// several of its harmonics share the band; what is level
+    /// independent is the ratio at a given drive, not its exact figure.</para>
+    /// <para><b>The shapers are harmonic-only.</b> With v the normalised band
+    /// and m the running mean of v squared: even is 2 (v^2 - m) (the second
+    /// harmonic, the DC that v^2 makes removed by m); odd is 4 (v^3 - 1.5 m v)
+    /// (the third harmonic; the fundamental v^3 makes cancels exactly for a
+    /// steady tone). For a steady unit tone each is a unit harmonic. They
+    /// replace the first design's division by the drive gain: that division
+    /// turned the shaped signal back to the band's scale, which is now the
+    /// multiplication by the envelope. The added path's high-pass removes any
+    /// DC that is left.</para>
     /// <para><b>Publish, never mutate:</b> <see cref="Use(ClarityDesign)"/>
     /// takes a whole immutable design from any thread without allocating; the
     /// audio thread adopts it at its next buffer and cross-fades the added
@@ -399,11 +468,62 @@ namespace JJPortaudio
         /// <summary>How long a change of design, or the stage switching on or off, fades the added path.</summary>
         public const float CrossFadeMs = 20f;
 
-        /// <summary>How long the level control holds a band's peak before releasing it.</summary>
+        /// <summary>The level control's window for the high band: its envelope is the band's largest sample in the last this-many milliseconds (its input starts above 300 Hz, a period under 4 ms).</summary>
         public const float HoldMs = 20f;
 
-        /// <summary>The level control's release time constant.</summary>
+        /// <summary>The level control's window for the low band: longer than one period of its input filter's lowest frequency (<see cref="ClarityDesign.LowBandFloorHz"/>, 33 ms), so a steady low tone's envelope does not fall between its peaks.</summary>
+        public const float LowBandHoldMs = 40f;
+
+        /// <summary>The level control's release time constant, once the window's maximum falls.</summary>
         public const float ReleaseMs = 80f;
+
+        /// <summary>
+        /// The highest rate the level control's detectors are sized for, with
+        /// no allocation: above it their window is the most their rings hold
+        /// (a shorter hold). The transmit stream runs at 48 kHz or below.
+        /// </summary>
+        public const int DetectorMostRate = 96000;
+
+        /// <summary>
+        /// The level fix's floor, a band peak in dBFS: below it the envelope
+        /// stops following the band, so pauses and room noise are not lifted
+        /// (see the class remarks). Chosen from the author's live recording
+        /// setup (headset mic), a take of running speech at an everyday
+        /// microphone level (2026-11-25): in its pauses the high band's peak
+        /// sits near -80 dBFS (95th percentile about -60, the tails of words),
+        /// and in speech its median is -35 and its 5th percentile -54. -60 is
+        /// 20 dB above that room and below nearly all speech. A design
+        /// constant for now; it is meant to follow the room's measured floor
+        /// once the room measurement is reliable.
+        /// </summary>
+        public const double LevelFloorDbfs = -60.0;
+
+        /// <summary>The drive at which the harmonic is at the band's own level.</summary>
+        public const float DriveAtBandLevelDb = 24f;
+
+        /// <summary>
+        /// The harmonic's amplitude relative to the band it is made from, for a
+        /// steady tone above <see cref="LevelFloorDbfs"/>, at a drive:
+        /// 10^((drive - <see cref="DriveAtBandLevelDb"/>) / 20). Before mix.
+        /// </summary>
+        public static double HarmonicRatio(float driveDb) => Math.Pow(10.0, (driveDb - DriveAtBandLevelDb) / 20.0);
+
+        private static readonly double FloorSquared = Math.Pow(10.0, LevelFloorDbfs / 10.0);
+
+        /// <summary>
+        /// The relative floor, dB: the envelope is never less than this far
+        /// below the peak of the band's WIDE signal, the input after the
+        /// band's high-pass and before its band limit. In-band content sits
+        /// well above it (for a tone in the band, wide and band are the same
+        /// signal, and the floor costs 0.004 dB). What the band limit lets
+        /// through from content above it, 40 dB and more down, sits below it,
+        /// so it keeps the first design's polynomial suppression instead of
+        /// being normalised to full size: without this, a 1.8 kHz tone at an
+        /// 8 kHz rate folded back at -54 dBc instead of -115.
+        /// </summary>
+        public const double RelativeFloorDb = -30.0;
+
+        private static readonly double RelativeFloor = Math.Pow(10.0, RelativeFloorDb / 20.0);
 
         private volatile bool _enabled;
         private ClarityDesign _wanted;          // published, any thread
@@ -637,6 +757,68 @@ namespace JJPortaudio
                 if (Interlocked.CompareExchange(ref target, v, was) == was) break;
         }
 
+        /// <summary>
+        /// The level control's detector: the largest value of the last
+        /// <c>window</c> frames (a sliding maximum, kept as a monotonic queue in
+        /// preallocated rings), released over <see cref="ReleaseMs"/> when it
+        /// falls. Allocation-free after construction.
+        /// </summary>
+        private sealed class SlidingPeak
+        {
+            private readonly double[] _val;
+            private readonly int[] _at;
+            private int _head, _count;
+
+            /// <summary>The detector's output: the sliding maximum, or its release when that is higher.</summary>
+            public double Envelope;
+
+            public SlidingPeak(int capacity) { _val = new double[capacity]; _at = new int[capacity]; }
+
+            /// <summary>The longest window this detector can hold (one less than its ring).</summary>
+            public int MostWindow => _val.Length - 1;
+
+            public void Clear() { _head = 0; _count = 0; Envelope = 0; }
+
+            public void CopyFrom(SlidingPeak o)
+            {
+                int cap = _val.Length;
+                _head = 0; _count = o._count; Envelope = o.Envelope;
+                for (int i = 0, j = o._head; i < o._count; i++)
+                {
+                    _val[i] = o._val[j]; _at[i] = o._at[j];
+                    if (++j == cap) j = 0;
+                }
+            }
+
+            /// <summary>One frame: <paramref name="a"/> enters at <paramref name="frame"/> (a counter rising by one a frame; it may wrap).</summary>
+            public double Step(double a, int frame, int window, double release)
+            {
+                int cap = _val.Length;
+                // The values this one is at least as large as can never be the maximum again.
+                while (_count > 0)
+                {
+                    int back = _head + _count - 1;
+                    if (back >= cap) back -= cap;
+                    if (_val[back] <= a) _count--; else break;
+                }
+                int slot = _head + _count;
+                if (slot >= cap) slot -= cap;
+                _val[slot] = a; _at[slot] = frame; _count++;
+                // The oldest leaves when it falls out of the window (the newest never does).
+                while (_count > 1 && frame - _at[_head] >= window)
+                {
+                    if (++_head == cap) _head = 0;
+                    _count--;
+                }
+                double most = _val[_head];
+                double released = Envelope - Envelope * release;
+                Envelope = most > released ? most : released;
+                return Envelope;
+            }
+
+            public void FlushTiny() { if (Envelope < 1e-20) Envelope = 0; }
+        }
+
         /// <summary>One complete set of coefficients and state for both bands and both channels. Preallocated; nothing here allocates.</summary>
         private sealed class Engine
         {
@@ -644,15 +826,21 @@ namespace JJPortaudio
             private readonly BiquadCoefficients[] _co = new BiquadCoefficients[2 * S];
             private readonly BiquadState[] _st = new BiquadState[2 * S * Channels]; // [band][section][channel]
             private readonly bool[] _bandOn = new bool[2];
-            private readonly ClarityHarmonics[] _harm = new ClarityHarmonics[2];
-            private readonly double[] _drive = new double[2];   // linear
+            private readonly double[] _wEven = new double[2];   // the even harmonic's ratio to the band (HarmonicRatio, halved for Both)
+            private readonly double[] _wOdd = new double[2];    // the odd harmonic's
             private readonly double[] _mix = new double[2];     // fraction
-            private readonly double[] _peak = new double[2];    // held peak, linked across channels
-            private readonly int[] _holdLeft = new int[2];
+            // The detectors, linked across channels: [band * 2] the band's own peak, [band * 2 + 1] its wide signal's
+            // (after the input high-pass, before the band limit). Sized for DetectorMostRate.
+            private readonly SlidingPeak[] _det =
+            {
+                new SlidingPeak((int)(HoldMs * 0.001 * DetectorMostRate) + 2), new SlidingPeak((int)(HoldMs * 0.001 * DetectorMostRate) + 2),
+                new SlidingPeak((int)(LowBandHoldMs * 0.001 * DetectorMostRate) + 2), new SlidingPeak((int)(LowBandHoldMs * 0.001 * DetectorMostRate) + 2),
+            };
             private readonly double[] _meanSq = new double[Channels * 2]; // [band][channel]
             private readonly double[] _meanAlpha = new double[2];
-            private int _holdFrames;
+            private readonly int[] _window = new int[2];
             private double _release;
+            private int _frame;
 
             public bool Active;
 
@@ -661,7 +849,7 @@ namespace JJPortaudio
             public void ClearState()
             {
                 for (int k = 0; k < _st.Length; k++) _st[k].Clear();
-                for (int b = 0; b < 2; b++) { _peak[b] = 0; _holdLeft[b] = 0; }
+                for (int k = 0; k < _det.Length; k++) _det[k].Clear();
                 for (int k = 0; k < _meanSq.Length; k++) _meanSq[k] = 0;
             }
 
@@ -670,15 +858,15 @@ namespace JJPortaudio
                 Array.Copy(e._co, _co, _co.Length);
                 Array.Copy(e._st, _st, _st.Length);
                 Array.Copy(e._bandOn, _bandOn, 2);
-                Array.Copy(e._harm, _harm, 2);
-                Array.Copy(e._drive, _drive, 2);
+                Array.Copy(e._wEven, _wEven, 2);
+                Array.Copy(e._wOdd, _wOdd, 2);
                 Array.Copy(e._mix, _mix, 2);
-                Array.Copy(e._peak, _peak, 2);
-                Array.Copy(e._holdLeft, _holdLeft, 2);
+                for (int k = 0; k < _det.Length; k++) _det[k].CopyFrom(e._det[k]);
                 Array.Copy(e._meanSq, _meanSq, _meanSq.Length);
                 Array.Copy(e._meanAlpha, _meanAlpha, 2);
-                _holdFrames = e._holdFrames;
+                Array.Copy(e._window, _window, 2);
                 _release = e._release;
+                _frame = e._frame;
                 Active = e.Active;
             }
 
@@ -692,9 +880,11 @@ namespace JJPortaudio
                     ClarityDesign.Compute(d.Settings, d.PassbandLowEdgeHz, d.PassbandHighEdgeHz, rate, _co, d.InputBandLimited);
                 Set(ClarityDesign.HighBand, d.Settings.High, wasActive);
                 Set(ClarityDesign.LowBand, d.Settings.Low, wasActive);
-                _holdFrames = Math.Max(1, (int)(HoldMs * 0.001 * rate));
+                // Above DetectorMostRate the window is the most the rings hold (a shorter hold), never an allocation.
+                _window[ClarityDesign.HighBand] = Math.Clamp((int)(HoldMs * 0.001 * rate), 1, _det[0].MostWindow);
+                _window[ClarityDesign.LowBand] = Math.Clamp((int)(LowBandHoldMs * 0.001 * rate), 1, _det[2].MostWindow);
                 _release = 1.0 - Math.Exp(-1.0 / (ReleaseMs * 0.001 * rate));
-                // The running mean of u^2: long enough to smooth twice the band's lowest input frequency.
+                // The running mean of v^2: long enough to smooth twice the band's lowest input frequency.
                 _meanAlpha[ClarityDesign.HighBand] = 1.0 - Math.Exp(-1.0 / (0.005 * rate));
                 _meanAlpha[ClarityDesign.LowBand] = 1.0 - Math.Exp(-1.0 / (0.040 * rate));
                 Active = _bandOn[0] || _bandOn[1];
@@ -707,40 +897,43 @@ namespace JJPortaudio
                 {
                     // A band coming on starts from rest.
                     for (int k = 0; k < S * Channels; k++) _st[band * S * Channels + k].Clear();
-                    _peak[band] = 0; _holdLeft[band] = 0;
+                    _det[band * 2].Clear(); _det[band * 2 + 1].Clear();
                     _meanSq[band * Channels] = 0; _meanSq[band * Channels + 1] = 0;
                 }
                 _bandOn[band] = on;
-                _harm[band] = b.Harmonics;
-                _drive[band] = Math.Pow(10.0, b.DriveDb / 20.0);
+                double r = HarmonicRatio(b.DriveDb);
+                _wEven[band] = b.Harmonics switch { ClarityHarmonics.Even => r, ClarityHarmonics.Odd => 0.0, _ => 0.5 * r };
+                _wOdd[band] = b.Harmonics switch { ClarityHarmonics.Odd => r, ClarityHarmonics.Even => 0.0, _ => 0.5 * r };
                 _mix[band] = b.MixPercent / 100.0;
             }
 
             public void Frame(double xl, double xr, out double al, out double ar)
             {
                 al = 0; ar = 0;
+                _frame++;
                 for (int band = 0; band < 2; band++)
                 {
                     if (!_bandOn[band]) continue;
                     int c = band * S;
                     int sl = band * S * Channels, sr = sl + S;
-                    // The input filter: what the shaper may be fed.
-                    double bl = xl, br = xr;
-                    for (int k = 0; k < 5; k++)
+                    // The input filter: what the shaper may be fed. Section 0 is its
+                    // high-pass; what leaves it, before the band limit, is the wide signal.
+                    double bl = _st[sl].Step(in _co[c], xl), br = _st[sr].Step(in _co[c], xr);
+                    double w = Math.Max(Math.Abs(bl), Math.Abs(br));
+                    for (int k = 1; k < 5; k++)
                     {
                         bl = _st[sl + k].Step(in _co[c + k], bl);
                         br = _st[sr + k].Step(in _co[c + k], br);
                     }
-                    // The level control: a held peak, linked.
+                    // The level control: the band's sliding peak, linked, eased at the two floors, is the envelope.
                     double a = Math.Max(Math.Abs(bl), Math.Abs(br));
-                    if (a >= _peak[band]) { _peak[band] = a; _holdLeft[band] = _holdFrames; }
-                    else if (_holdLeft[band] > 0) _holdLeft[band]--;
-                    else _peak[band] -= _peak[band] * _release;
-                    double g = _drive[band];
-                    double pk = _peak[band];
-                    if (g * pk > 1.0) g = 1.0 / pk;
-                    double hl = Shape(band, 0, g * bl, g);
-                    double hr = Shape(band, 1, g * br, g);
+                    double pk = _det[band * 2].Step(a, _frame, _window[band], _release);
+                    double pw = _det[band * 2 + 1].Step(w, _frame, _window[band], _release) * RelativeFloor;
+                    double e = Math.Sqrt(pk * pk + pw * pw + FloorSquared);
+                    double inv = 1.0 / e;
+                    // Shape the band at unit size, then put it back at the band's scale.
+                    double hl = e * Shape(band, 0, bl * inv);
+                    double hr = e * Shape(band, 1, br * inv);
                     // The added path's filter, then the mix.
                     for (int k = 5; k < S; k++)
                     {
@@ -752,28 +945,26 @@ namespace JJPortaudio
                 }
             }
 
-            /// <summary>The harmonic-only shapers, scaled back by the drive gain.</summary>
-            private double Shape(int band, int ch, double u, double g)
+            /// <summary>
+            /// The harmonic-only shapers on the normalised band v (at most one
+            /// in size), each weighted by its ratio to the band (the drive, see
+            /// <see cref="HarmonicRatio"/>). The caller multiplies by the envelope.
+            /// </summary>
+            private double Shape(int band, int ch, double v)
             {
                 int mi = band * Channels + ch;
-                double u2 = u * u;
-                double m = _meanSq[mi] += (u2 - _meanSq[mi]) * _meanAlpha[band];
-                double even = 2.0 * (u2 - m);
-                double odd = 4.0 * (u2 * u - 1.5 * m * u);
-                double h = _harm[band] switch
-                {
-                    ClarityHarmonics.Even => even,
-                    ClarityHarmonics.Odd => odd,
-                    _ => 0.5 * (even + odd),
-                };
-                return h / g;
+                double v2 = v * v;
+                double m = _meanSq[mi] += (v2 - _meanSq[mi]) * _meanAlpha[band];
+                double even = 2.0 * (v2 - m);
+                double odd = 4.0 * (v2 * v - 1.5 * m * v);
+                return _wEven[band] * even + _wOdd[band] * odd;
             }
 
             public void FlushTiny()
             {
                 for (int k = 0; k < _st.Length; k++) _st[k].FlushTiny();
                 for (int k = 0; k < _meanSq.Length; k++) if (_meanSq[k] < 1e-30) _meanSq[k] = 0;
-                for (int b = 0; b < 2; b++) if (_peak[b] < 1e-20) _peak[b] = 0;
+                for (int k = 0; k < _det.Length; k++) _det[k].FlushTiny();
             }
         }
     }

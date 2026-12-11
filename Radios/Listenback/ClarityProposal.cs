@@ -21,10 +21,21 @@ public enum ClarityJudgement
     AlreadyEnough,
     /// <summary>The take's transmit filter holds too little of the region (or of the middle it is judged against) to judge.</summary>
     RegionOutsidePassband,
-    /// <summary>A setting would be proposed, but the band is already at or above the rule's most: it is left exactly as the operator set it.</summary>
+    /// <summary>A setting would be proposed, but the band is already at or above the rule's most: it is left exactly as the operator set it. The region IS short: this is never "nothing needed" (repair 3, 2026-12-07). When the solve judged it, at the starting frequency first tried, a useful lower one the peak guard refused is on the prediction (<see cref="ClarityLiftPrediction.LowerTuneRefusedByPeakGuard"/>).</summary>
     AtTheRulesMost,
     /// <summary>A setting was proposed, and the peak guard took it back: even reduced, it put more samples over full scale (or past the limiter's ceiling) than the operator's audio has now.</summary>
     WithdrawnByPeakGuard,
+    /// <summary>
+    /// The region is short, but rendering the operator's own recording shows
+    /// the high band cannot lift it measurably even at the most its ranges
+    /// allow (under <see cref="ClarityBrightnessSolve.LeastUsefulLiftDb"/>):
+    /// nothing is proposed (2026-11-26). Only the solve, which has a
+    /// recording, can judge this; the rule alone never does. It is judged at
+    /// the starting frequency first tried: whether any lower one could, and
+    /// whether the peak guard refused it, is on the prediction
+    /// (<see cref="ClarityLiftPrediction.LowerTuneRefusedByPeakGuard"/>).
+    /// </summary>
+    CannotLiftItMeasurably,
 }
 
 /// <summary>
@@ -45,7 +56,14 @@ public sealed record ClarityProposal(
     public bool ProposesBrightness => Brightness == ClarityJudgement.Proposed;
     public bool ProposesFullness => Fullness == ClarityJudgement.Proposed;
 
-    /// <summary>True when the proposal changes nothing: "your voice needs no Clarity here" is a result.</summary>
+    /// <summary>
+    /// True when the proposal changes nothing. NOT the same as "your voice
+    /// needs no more Clarity": a band left at the rule's most, withdrawn by
+    /// the peak guard or unable to lift measurably is short and changes
+    /// nothing too (repair 3, 2026-12-07, Codex's B3). The report says
+    /// "nothing needed" only from the final outcome's judgements, when no band
+    /// was found short (<c>ClaritySuggestFlow.NoBandShort</c>).
+    /// </summary>
     public bool IsNothing => !ProposesBrightness && !ProposesFullness;
 }
 
@@ -82,6 +100,18 @@ public sealed record ClarityProposal(
 /// <see cref="FullnessThresholdDb"/> and <see cref="FullnessMixPerDb"/>,
 /// capped at <see cref="FullnessMixMostPercent"/>; tune 150 Hz unless the
 /// band is already on.</para>
+/// <para><b>Since 2026-11-26 the brightness mix here is only the first word.</b>
+/// When the operator's own recording is at hand (the only time anything can
+/// be kept), <see cref="ClaritySuggest"/> replaces the high band's drive and
+/// mix with ones SOLVED from renders of that recording
+/// (<see cref="ClarityBrightnessSolve"/>), within the ranges rather than the
+/// caps below, and says what it expects them to lift; a band at this rule's
+/// most is then solved too, since the ranges may still hold more. Without a
+/// recording this rule's proposal is shown for analysis and cannot be kept.
+/// The fullness band is this rule's in both cases. Since 2026-12-07 (S7) the
+/// tune chosen here is only the first tried: when it cannot close the
+/// shortfall, the pass may offer a lower stop of the presence region, and
+/// names it.</para>
 /// <para>Every number here is Track J's judgement (in the report, for Noel),
 /// meant to be settled by the harness walk and his ears; the rule's SHAPE (a
 /// shortfall against a cited reference, proposing more only when short) is

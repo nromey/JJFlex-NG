@@ -3235,6 +3235,24 @@ namespace Radios.Tests
                 "audio.noise_layer.row.limiter",
                 "audio.noise_layer.row.handoff",
                 "audio.noise_layer.row.learn_room",
+                // Sprint 49 Clarity, 2026-11-26 (#736): the suggest pass's solve says what its
+                // brightness offer is expected to lift, and the singular decibel. DRAFT PROSE, for Codex.
+                "audio.unit.decibel",
+                "audio.clarity_suggest.brightness.cannot_lift",
+                "audio.clarity_suggest.brightness.expect",
+                "audio.clarity_suggest.brightness.expect_most",
+                "audio.clarity_suggest.brightness.expect_guard",
+                "audio.clarity_suggest.fullness.cannot_lift",
+                // Sprint 49 Clarity repair 1, 2026-12-07 (#736, S7): an offer that starts brightness lower names
+                // the change, and "cannot lift" says how low it tried. DRAFT PROSE, for Codex.
+                "audio.clarity_suggest.brightness.tune_lowered",
+                "audio.clarity_suggest.brightness.cannot_lift_lower",
+                // Sprint 49 Clarity repair 2, 2026-12-07 (#736, Codex's B2): nothing offered because the peak
+                // guard refused a lower starting frequency that could have lifted measurably. DRAFT PROSE, for Codex.
+                "audio.clarity_suggest.brightness.lower_refused_by_guard",
+                // Sprint 49 Clarity repair 3, 2026-12-07 (#736, Codex's note on recheck 2): the same refusal when
+                // brightness is already at the rule's most from the starting frequency first tried. DRAFT PROSE, for Codex.
+                "audio.clarity_suggest.brightness.at_most_lower_refused_by_guard",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
