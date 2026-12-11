@@ -68,15 +68,26 @@ public sealed class RepeaterOffsetJudgedTests : IDisposable
         Assert.Equal(29_521_000UL, c.F.Rig.TransmitSliceSignal()!.Value.Hz);
     }
 
+    /// <summary>
+    /// Repair 1, B2: at 147.900 with a +600 memory recalled, the radio
+    /// transmits on 148.500, outside 2 m, and a Technician is refused. The
+    /// radio here answers as the 8600 did (reading 1): it never echoes our
+    /// write, the apply reports the memory's direction and size with the
+    /// slice's OLD transmit offset, and a stale line can follow the recall.
+    /// </summary>
     [Fact]
-    public void A_recalled_repeater_memory_is_judged_at_its_offset()
+    public void A_recalled_repeater_memory_is_judged_where_the_radio_will_transmit()
     {
-        using var c = TransmittingFm(147.9, FlexBase.OffsetDirections.off);
-        var memory = new Flex.Smoothlake.FlexLib.Memory(c.F.Vendor.Radio, 7);
-        Field(memory, "_offsetDirection", Flex.Smoothlake.FlexLib.FMTXOffsetDirection.Up);
-        Field(memory, "_repeaterOffset", 0.6);
-        c.F.Rig.RecallMemory(memory);
-        Assert.Equal(148_500_000UL, c.F.Rig.TransmitSliceSignal()!.Value.Hz);
-        Assert.False(Judged(c).IsAllowed);
+        using var k = new RepeaterOffsetRadio(147.9);
+        Assert.True(Judged(k.C).IsAllowed);                                       // control: simplex, 147.9, allowed
+        k.RecallByKeys(k.Memory(3, RepeaterOffsetRadio.Up600));
+        Assert.Equal(148_500_000UL, k.C.F.Rig.TransmitSliceSignal()!.Value.Hz);
+        Assert.False(Judged(k.C).IsAllowed);
+
+        // The apply's pre-apply offset arriving late does not leave the judge on 147.9.
+        k.C.F.Vendor.Status("slice 1 " + RepeaterOffsetRadio.Up600 + " tx_offset_freq=0.000000");
+        k.Drain();
+        Assert.Equal(148_500_000UL, k.C.F.Rig.TransmitSliceSignal()!.Value.Hz);
+        Assert.False(Judged(k.C).IsAllowed);
     }
 }

@@ -3157,8 +3157,13 @@ public partial class MainWindow : UserControl
             }
         }
 
+        // #1288 repair 1 (N5): Escape on the Offset field with a size typed
+        // and not set drops that size first; it reaches the field instead of
+        // closing an open field group, or the typed digits would stay pending
+        // and a later plus would set them.
         if (rawKey == Key.Escape && Keyboard.Modifiers == ModifierKeys.None &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin) &&
+            !(FreqOut.IsKeyboardFocusWithin && _freqOutHandlers?.OffsetSizeBeingTyped == true) &&
             FieldsPanel.TryCloseExpandedGroups())
         {
             e.Handled = true;

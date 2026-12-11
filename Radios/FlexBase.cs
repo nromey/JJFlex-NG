@@ -6763,6 +6763,15 @@ namespace Radios
             {
                 mySliceAdded = true;
                 slc.PropertyChanged += new PropertyChangedEventHandler(slicePropertyChangedHandler);
+                // #1288, decision 8: the transmit offset follows the repeater
+                // direction and size the radio reports, from the moment a slice
+                // of ours arrives (a reconnect brings the direction and size
+                // back but drops tx_offset_freq, 2026-11-24 reading 1).
+                // Queued only when the slice arrives disagreeing, so an ordinary
+                // arrival adds nothing to the queue.
+                slc.PropertyChanged += new PropertyChangedEventHandler(OnRepeaterOffsetReported);
+                if (TxOffsetDisagrees(slc))
+                    q.Enqueue((FunctionDel)(() => ReconcileTxOffset(slc, false, "slice arrived")), "repeater offset report");
                 slc.PropertyChanged += new PropertyChangedEventHandler((s2, e2) =>
                 {
                     // One field per notification: a mode report never blesses
@@ -13783,9 +13792,11 @@ namespace Radios
         {
             get
             {
+                // #1288 repair 1: a direction of ours still in the queue counts,
+                // so a second key pressed before it runs cycles from it.
                 var slice = theRadio?.ActiveSlice;
                 return (slice != null)
-                    ? FlexOffsetDirectionToOffsetDirection(slice.RepeaterOffsetDirection)
+                    ? FlexOffsetDirectionToOffsetDirection(RepeaterStateNow(slice).Dir)
                     : OffsetDirections.off;
             }
             // #1288: the direction alone moves nothing on the radio, so setting
@@ -13804,16 +13815,19 @@ namespace Radios
         }
 
         // Note the Flex frequency is in MhZ, and ours in KHZ.
-        internal const int offsetMin = 50;
-        internal const int offsetMax = 2000;
-        internal const int offsetIncrement = 50;
+        // #1288 repair 1 (N6): the size alone moves nothing on the radio, so
+        // setting it goes through SetRepeaterOffsetSize, which sets the
+        // transmit offset with it; reading it counts a size of ours still in
+        // the queue. The unused offsetMin, offsetMax (2000 kHz, which would
+        // have clamped 70 cm) and offsetIncrement are gone.
         public int OffsetFrequency
         {
-            get { return (int)((theRadio?.ActiveSlice?.FMRepeaterOffsetFreq ?? 0) * 1e3); }
-            set
+            get
             {
-                q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.FMRepeaterOffsetFreq = (double)value / 1e3; }));
+                var slice = theRadio?.ActiveSlice;
+                return slice == null ? 0 : StoredSizeKHz(RepeaterStateNow(slice).SizeMhz);
             }
+            set { SetRepeaterOffsetSize(value); }
         }
 
         // Valid FM tone modes for this rig, see FMToneMode in Memory.cs in FlexLib.

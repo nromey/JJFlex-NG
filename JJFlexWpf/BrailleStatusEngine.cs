@@ -104,14 +104,6 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// Build a display-size-aware braille status string.
-        /// Content and formatting adapt to CellCount:
-        ///   20 cells: freq + mode (critical minimum)
-        ///   32 cells: freq + mode + meter + slice
-        ///   40 cells: all fields, compact labels (current default behavior)
-        ///   80 cells: all fields, full labels with extra spacing
-        /// </summary>
-        /// <summary>
         /// The frequency as brailled: megahertz to three places, five on a wide
         /// display, and the repeater offset's "+" or "-" straight after it while
         /// one is in force (#1288, decision 7 and Noel's note of 2026-11-24
@@ -124,6 +116,14 @@ namespace JJFlexWpf
             return (wide ? mhz.ToString("F5") : mhz.ToString("F3")) + (offsetMark ?? "");
         }
 
+        /// <summary>
+        /// Build a display-size-aware braille status string.
+        /// Content and formatting adapt to CellCount:
+        ///   20 cells: freq + mode (critical minimum)
+        ///   32 cells: freq + mode + meter + slice
+        ///   40 cells: all fields, compact labels (current default behavior)
+        ///   80 cells: all fields, full labels with extra spacing
+        /// </summary>
         private string BuildBrailleStatus()
         {
             if (_rig == null) return "";

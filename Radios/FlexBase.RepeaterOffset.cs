@@ -2,6 +2,7 @@
 using System;
 using Flex.Smoothlake.FlexLib;
 using JJTrace;
+using Flex.Util;
 
 namespace Radios
 {
@@ -105,61 +106,68 @@ namespace Radios
         /// <summary>
         /// Set the selected slice's repeater offset direction, and with it the
         /// transmit offset the radio actually acts on (#1288). Off clears the
-        /// transmit offset. Plus or minus with no size of the slice's own uses
-        /// the band's customary size and stores it on the slice; with no
-        /// customary size either, the slice is set simplex and nothing moves.
-        /// Returns what was set, for the announcement; null with no slice.
+        /// transmit offset. With <paramref name="typedSizeKHz"/>, a size just
+        /// typed in Home's Offset field, the plan starts from THAT size and the
+        /// size is stored with the direction ("600 plus" is one setup). Without
+        /// one, plus or minus uses the slice's own size, else the band's
+        /// customary size (stored on the slice), else the slice is set simplex
+        /// and nothing moves. Returns what was set, for the announcement; null
+        /// with no slice, or a typed size outside 1 to
+        /// <see cref="MaxRepeaterOffsetKHz"/>, when nothing is sent.
         /// </summary>
         /// <remarks>
-        /// Read on the caller's thread, from FlexLib's cached slice values, so
-        /// the answer can be spoken at once; written through the command queue
-        /// in one item, onto the slice that was read, so the three writes go
-        /// out together and to that slice even if another is selected before
-        /// the queue runs. FlexLib's setters skip a value equal to what the
-        /// slice already holds, so nothing redundant is sent.
+        /// <para>Planned on the caller's thread so the answer can be spoken at
+        /// once, from <see cref="RepeaterStateNow"/>: the slice's state with any
+        /// repeater write of ours still waiting in the queue applied, never
+        /// FlexLib's cache alone, which changes only when that write runs (the
+        /// queue drains then sleeps 25 ms). Planning from the cache was repair
+        /// 1's B1: a size typed and then a direction key, two calls
+        /// microseconds apart, planned from the old size.</para>
+        /// <para>Written through the command queue in ONE item, onto the slice
+        /// that was read: size, direction and transmit offset together. The
+        /// transmit offset is sent even when FlexLib's cache already holds it
+        /// (decision 8): that cache can be stale, because the radio does not
+        /// echo a <c>slice set</c> to the client that sent it.</para>
         /// <para>Not gated on the mode (decision 4): outside FM the radio keeps
         /// the transmit offset idle and acts on it again on return to FM
         /// (reading a, 2026-11-24), so an offset set or kept while in another
         /// mode is the repeater setup waiting for FM.</para>
         /// </remarks>
-        public RepeaterOffsetOutcome? SetRepeaterOffset(OffsetDirections asked)
+        public RepeaterOffsetOutcome? SetRepeaterOffset(OffsetDirections asked, int? typedSizeKHz = null)
         {
+            if (typedSizeKHz is int typed && (typed < 1 || typed > MaxRepeaterOffsetKHz)) return null;
             Slice? slice = theRadio?.ActiveSlice;
             if (slice == null) return null;
-            var outcome = PlanRepeaterOffset(asked, StoredSizeKHz(slice.FMRepeaterOffsetFreq), ValueOf(slice));
-            FMTXOffsetDirection dir = OffsetDirectionToFlexOffsetDirection(outcome.Direction);
-            double txOffset = SignedTxOffsetMhz(outcome.Direction, outcome.SizeKHz);
-            bool storeSize = outcome.SizeIsBandDefault;
-            double sizeMhz = outcome.SizeKHz / 1000d;
-            q.Enqueue((FunctionDel)(() =>
-            {
-                if (storeSize) slice.FMRepeaterOffsetFreq = sizeMhz;
-                slice.RepeaterOffsetDirection = dir;
-                slice.TXOffsetFreq = txOffset;
-            }), "repeater offset");
+            var (_, nowSizeMhz) = RepeaterStateNow(slice);
+            int storedKHz = typedSizeKHz ?? StoredSizeKHz(nowSizeMhz);
+            var outcome = PlanRepeaterOffset(asked, storedKHz, ValueOf(slice));
+            if (typedSizeKHz is int t && outcome.Direction == OffsetDirections.off)
+                outcome = new RepeaterOffsetOutcome(OffsetDirections.off, t, false, false);   // the size kept, simplex
+            bool storeSize = typedSizeKHz != null || outcome.SizeIsBandDefault;
+            double sizeMhz = storeSize ? outcome.SizeKHz / 1000d : nowSizeMhz;
+            WriteRepeaterOffset(slice, OffsetDirectionToFlexOffsetDirection(outcome.Direction), sizeMhz, storeSize,
+                SignedTxOffsetMhz(outcome.Direction, outcome.SizeKHz), "repeater offset");
             return outcome;
         }
 
         /// <summary>
         /// Set the selected slice's repeater offset size in kilohertz, typed in
-        /// Home's Offset field (decision 1), and the transmit offset with it
-        /// when a direction is set. Returns what was set; null with no slice or
-        /// a size outside 1 to <see cref="MaxRepeaterOffsetKHz"/>, when nothing
-        /// is sent.
+        /// Home's Offset field and set by Enter (decision 1), and the transmit
+        /// offset with it, signed by the direction in force. Returns what was
+        /// set; null with no slice or a size outside 1 to
+        /// <see cref="MaxRepeaterOffsetKHz"/>, when nothing is sent.
         /// </summary>
+        /// <remarks>The direction is <see cref="RepeaterStateNow"/>'s, so a
+        /// direction key still waiting in the queue counts (B1's class).</remarks>
         public RepeaterOffsetOutcome? SetRepeaterOffsetSize(int sizeKHz)
         {
             if (sizeKHz < 1 || sizeKHz > MaxRepeaterOffsetKHz) return null;
             Slice? slice = theRadio?.ActiveSlice;
             if (slice == null) return null;
-            OffsetDirections direction = FlexOffsetDirectionToOffsetDirection(slice.RepeaterOffsetDirection);
-            double txOffset = SignedTxOffsetMhz(direction, sizeKHz);
-            double sizeMhz = sizeKHz / 1000d;
-            q.Enqueue((FunctionDel)(() =>
-            {
-                slice.FMRepeaterOffsetFreq = sizeMhz;
-                slice.TXOffsetFreq = txOffset;
-            }), "repeater offset size");
+            var (nowDir, _) = RepeaterStateNow(slice);
+            OffsetDirections direction = FlexOffsetDirectionToOffsetDirection(nowDir);
+            WriteRepeaterOffset(slice, nowDir, sizeKHz / 1000d, true,
+                SignedTxOffsetMhz(direction, sizeKHz), "repeater offset size");
             return new RepeaterOffsetOutcome(direction, sizeKHz, false, false);
         }
 
@@ -239,12 +247,90 @@ namespace Radios
             }
         }
 
+        // ---- the slice's repeater state, ours in flight included ----
+
+        /// <summary>What this app knows of one slice's repeater offset: a
+        /// write of ours still in the queue, and the transmit offset we last
+        /// sent it, with the corrections made since (the loop guard).</summary>
+        private sealed class TxOffsetLedger
+        {
+            internal (FMTXOffsetDirection Dir, double SizeMhz)? Pending;
+            internal long PendingSeq;
+            internal double? LastSent;
+            internal long CorrectionHz;
+            internal int Corrections;
+            internal long FirstCorrectionTick;
+            internal bool GaveUp;
+        }
+
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Slice, TxOffsetLedger> _txOffsetLedgers = new();
+        private long _txOffsetPendingSeq;
+
+        private TxOffsetLedger LedgerFor(Slice slice) => _txOffsetLedgers.GetValue(slice, _ => new TxOffsetLedger());
+
         /// <summary>
-        /// The transmit offset a recalled memory means (#1288, decision 5):
-        /// its stored size, signed by its stored direction; 0 for simplex.
-        /// Pure. The size's own sign is ignored, as the radio stores a size.
+        /// The slice's repeater direction and size as they will be once any
+        /// repeater write of ours already queued for it has run; FlexLib's
+        /// cached values when none is. Plan from this, never from the cache
+        /// alone (repair 1, B1).
         /// </summary>
-        public static double MemoryTxOffsetMhz(FMTXOffsetDirection direction, double repeaterOffsetMhz)
+        private (FMTXOffsetDirection Dir, double SizeMhz) RepeaterStateNow(Slice slice)
+        {
+            var ledger = LedgerFor(slice);
+            lock (ledger)
+                return ledger.Pending ?? (slice.RepeaterOffsetDirection, slice.FMRepeaterOffsetFreq);
+        }
+
+        /// <summary>One queue item: the size (when <paramref name="storeSize"/>),
+        /// the direction and the transmit offset, onto <paramref name="slice"/>;
+        /// recorded as pending until it runs.</summary>
+        private void WriteRepeaterOffset(Slice slice, FMTXOffsetDirection dir, double sizeMhz, bool storeSize,
+            double txOffsetMhz, string what)
+        {
+            var ledger = LedgerFor(slice);
+            long seq = System.Threading.Interlocked.Increment(ref _txOffsetPendingSeq);
+            lock (ledger) { ledger.Pending = (dir, sizeMhz); ledger.PendingSeq = seq; }
+            q.Enqueue((FunctionDel)(() =>
+            {
+                try
+                {
+                    if (storeSize) slice.FMRepeaterOffsetFreq = sizeMhz;
+                    slice.RepeaterOffsetDirection = dir;
+                    SendTxOffset(slice, txOffsetMhz);
+                }
+                finally
+                {
+                    lock (ledger) if (ledger.PendingSeq == seq) ledger.Pending = null;
+                }
+            }), what);
+        }
+
+        /// <summary>
+        /// Send the slice's transmit offset, whatever FlexLib's cache holds
+        /// (decision 8): through FlexLib's setter when the value differs, so
+        /// the cache follows; as the same command, sent directly, when it does
+        /// not, because the setter would skip it and the cache may be stale.
+        /// </summary>
+        private void SendTxOffset(Slice slice, double txOffsetMhz)
+        {
+            if (TxOffsetHz(slice.TXOffsetFreq) != TxOffsetHz(txOffsetMhz))
+                slice.TXOffsetFreq = txOffsetMhz;
+            else
+                // FlexLib's plain SendCommand is internal; the reply is not needed.
+                theRadio?.SendReplyCommand((seq, code, text) => { }, "slice set " + slice.Index + " tx_offset_freq="
+                    + StringHelper.DoubleToString(txOffsetMhz, "f6"));
+            var ledger = LedgerFor(slice);
+            lock (ledger) ledger.LastSent = txOffsetMhz;
+        }
+
+        /// <summary>
+        /// The slice's transmit offset as its repeater direction and size say
+        /// (decision 5 and decision 8, as SmartSDR's
+        /// <c>SliceViewModel.UpdateTXOffsetFreq</c>): plus the size for up,
+        /// minus it for down, 0 for simplex. Pure. The size's own sign is
+        /// ignored, as the radio stores a size.
+        /// </summary>
+        public static double DerivedTxOffsetMhz(FMTXOffsetDirection direction, double repeaterOffsetMhz)
         {
             double size = Math.Abs(repeaterOffsetMhz);
             if (double.IsNaN(size) || double.IsInfinity(size)) return 0d;
@@ -256,37 +342,169 @@ namespace Radios
             };
         }
 
+        /// <summary>The loop guard: corrections to one value, within this
+        /// window, after which a slice is left alone until its direction or
+        /// size changes.</summary>
+        internal const int TxOffsetCorrectionLimit = 3;
+        internal const long TxOffsetCorrectionWindowMs = 5_000;
+
         /// <summary>
-        /// Recall a memory, and then set the transmit offset from the memory's
-        /// own direction and size, or clear it for a simplex memory (#1288,
-        /// decision 5). Runs where <c>Memory.Select</c> ran before: on the radio
-        /// queue from the memory keys, directly from the Memories dialog.
+        /// Keep the slice's transmit offset matched to the repeater direction
+        /// and size the radio reports (decision 8, Noel 2026-12-11: "make it
+        /// similar to smartsdr's default"). Runs on the command queue, after
+        /// the whole status line that prompted it has been read.
         /// </summary>
         /// <remarks>
-        /// <para>On the 8600 (2026-11-24, readings 2 and 3), "memory apply" sets
-        /// the slice's stored direction and size and leaves tx_offset_freq
-        /// alone: a repeater memory recalled simplex on the air, and a simplex
-        /// memory recalled after a repeater one kept the old offset and
-        /// transmitted on the wrong frequency. FlexLib 4.3.19's
-        /// <c>Memory.Select</c> sends the same "memory apply N"; whether newer
-        /// firmware also sets the offset is not known on this machine, and this
-        /// step is harmless if it does: the same value is set twice.</para>
-        /// <para>The memory lands on the radio's active slice (reading 5), so
-        /// the offset goes to that slice. Commands reach the radio in order, so
-        /// the offset follows the apply.</para>
+        /// <para><b>As SmartSDR does.</b> Its <c>SliceViewModel</c> calls
+        /// <c>UpdateTXOffsetFreq</c> when the radio reports a change to
+        /// <c>RepeaterOffsetDirection</c> or <c>FMRepeaterOffsetFreq</c>, and
+        /// when it builds a slice's view (decompiled 4.1.x, 55921 to 55925,
+        /// 55963 to 55968, 55191 and 55196), in every mode, and never on a
+        /// mode change; so this runs on those reports and when a slice of ours
+        /// arrives, in every mode, and a mode change sends nothing (decision
+        /// 4 stands).</para>
+        /// <para><b>Beyond SmartSDR, on purpose:</b> it also runs when the radio
+        /// reports a <c>tx_offset_freq</c> that disagrees. During a
+        /// <c>memory apply</c> the radio sends status lines carrying the
+        /// slice's transmit offset as it stood before (2026-11-24, reading 1),
+        /// and it never echoes our own <c>slice set</c> to us; so a stale line
+        /// can overwrite FlexLib's cache after our write, and the lockout
+        /// would judge a frequency the radio is not transmitting on (repair 1,
+        /// B2). The next correction puts the cache and the radio right.</para>
+        /// <para>A correction is sent when the cache disagrees with the derived
+        /// value, or when what we last sent disagrees; with
+        /// <paramref name="force"/>, always. <b>The loop guard:</b> the radio
+        /// does not echo our write, so a correction prompts no report; but if
+        /// something keeps reporting another value (another client setting it,
+        /// a firmware that refuses it), a slice is corrected at most
+        /// <see cref="TxOffsetCorrectionLimit"/> times to one value within
+        /// <see cref="TxOffsetCorrectionWindowMs"/>, then left alone and
+        /// traced, until its direction or size changes.</para>
+        /// </remarks>
+        internal void ReconcileTxOffset(Slice slice, bool force, string why)
+        {
+            if (slice == null || theRadio == null) return;
+            var ledger = LedgerFor(slice);
+            double derived = DerivedTxOffsetMhz(slice.RepeaterOffsetDirection, slice.FMRepeaterOffsetFreq);
+            long derivedHz = TxOffsetHz(derived);
+            lock (ledger)
+            {
+                if (ledger.Pending != null) return;   // our own write is on its way, and carries the offset
+                bool cacheAgrees = TxOffsetHz(slice.TXOffsetFreq) == derivedHz;
+                bool sentAgrees = ledger.LastSent is not double last || TxOffsetHz(last) == derivedHz;
+                if (!force && cacheAgrees && sentAgrees) return;
+                if (!force)
+                {
+                    long now = Environment.TickCount64;
+                    if (ledger.CorrectionHz != derivedHz || now - ledger.FirstCorrectionTick > TxOffsetCorrectionWindowMs)
+                    {
+                        ledger.CorrectionHz = derivedHz;
+                        ledger.Corrections = 0;
+                        ledger.FirstCorrectionTick = now;
+                        ledger.GaveUp = false;
+                    }
+                    if (ledger.Corrections >= TxOffsetCorrectionLimit)
+                    {
+                        if (!ledger.GaveUp)
+                        {
+                            ledger.GaveUp = true;
+                            Tracing.TraceLine("ReconcileTxOffset: slice " + slice.Index + " keeps reporting tx_offset_freq "
+                                + slice.TXOffsetFreq.ToString("F6", System.Globalization.CultureInfo.InvariantCulture)
+                                + " against " + derived.ToString("F6", System.Globalization.CultureInfo.InvariantCulture)
+                                + "; left alone until its direction or size changes", System.Diagnostics.TraceLevel.Warning);
+                        }
+                        return;
+                    }
+                    ledger.Corrections++;
+                }
+            }
+            Tracing.TraceLine("ReconcileTxOffset: slice " + slice.Index + " " + why + ", tx_offset_freq "
+                + derived.ToString("F6", System.Globalization.CultureInfo.InvariantCulture), System.Diagnostics.TraceLevel.Info);
+            SendTxOffset(slice, derived);
+        }
+
+        /// <summary>True when the slice's reported transmit offset is not the
+        /// one its reported direction and size say. Pure over the slice.</summary>
+        internal static bool TxOffsetDisagrees(Slice slice) =>
+            TxOffsetHz(slice.TXOffsetFreq) != TxOffsetHz(DerivedTxOffsetMhz(slice.RepeaterOffsetDirection, slice.FMRepeaterOffsetFreq));
+
+        /// <summary>
+        /// A slice of ours reported a property: on its repeater direction,
+        /// size or transmit offset, queue <see cref="ReconcileTxOffset"/>, so
+        /// it runs once the whole status line has been read. A change of
+        /// direction or size also lifts the loop guard.
+        /// </summary>
+        internal void OnRepeaterOffsetReported(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (sender is not Slice slice) return;
+            switch (e.PropertyName)
+            {
+                case "RepeaterOffsetDirection":
+                case "FMRepeaterOffsetFreq":
+                    {
+                        var ledger = LedgerFor(slice);
+                        lock (ledger) { ledger.Corrections = 0; ledger.GaveUp = false; }
+                        q.Enqueue((FunctionDel)(() => ReconcileTxOffset(slice, false, "reported " + e.PropertyName)),
+                            "repeater offset report");
+                    }
+                    break;
+                case "TXOffsetFreq":
+                    q.Enqueue((FunctionDel)(() => ReconcileTxOffset(slice, false, "reported TXOffsetFreq")),
+                        "repeater offset report");
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Recall a memory (#1288, decisions 5 and 8): send "memory apply N",
+        /// and once the radio has answered it, bring every slice of ours to the
+        /// transmit offset its reported direction and size say; the slice the
+        /// memory landed on is sent its offset whatever the cache holds. Runs
+        /// where <c>Memory.Select</c> ran before: on the radio queue from the
+        /// memory keys, directly from the Memories dialog.
+        /// </summary>
+        /// <remarks>
+        /// <para>On the 8600 (2026-11-24, reading 1), "memory apply" sets the
+        /// slice's direction and size and leaves <c>tx_offset_freq</c> alone,
+        /// so a repeater memory recalled simplex and a simplex memory recalled
+        /// after a repeater one kept the old offset. The status lines the apply
+        /// prompts come BEFORE its reply, and each re-derives the offset
+        /// (<see cref="OnRepeaterOffsetReported"/>); the reply is the moment the
+        /// apply's status has all arrived, so the final word is sent then, not
+        /// straight after the apply, where a stale status line could follow
+        /// and overwrite it (repair 1, B2).</para>
+        /// <para>Sent as FlexLib 4.3.19's <c>Memory.Select</c> sends it, "memory
+        /// apply N", with a reply handler. Which slice it lands on: FlexLib sends
+        /// no slice, so the radio decides; AetherSDR's source says the ACTIVE
+        /// slice (<c>FlexStoredControls.cpp</c> 92 and <c>RadioModel.cpp</c>
+        /// 10233), and SmartSDR's Memories window calls <c>Select</c> with no
+        /// slice either. Not read off a radio with two slices. So the active
+        /// slice is sent its offset outright, and every other slice of ours is
+        /// reconciled too, which sends nothing where its report agrees.</para>
         /// </remarks>
         public void RecallMemory(Memory memory)
         {
             if (memory == null) return;
-            memory.Select();
-            Slice? slice = theRadio?.ActiveSlice;
-            if (slice == null)
+            var radio = theRadio;
+            if (radio == null) { memory.Select(); return; }
+            radio.SendReplyCommand((seq, resp, s) =>
             {
-                Tracing.TraceLine("RecallMemory: no active slice; memory " + memory.Index + " recalled, offset not set",
+                q.Enqueue((FunctionDel)(() => ReconcileAfterRecall(memory.Index, resp == 0)), "memory recall offset");
+            }, "memory apply " + memory.Index);
+        }
+
+        private void ReconcileAfterRecall(int memoryIndex, bool applied)
+        {
+            Slice? active = theRadio?.ActiveSlice;
+            if (!applied)
+                Tracing.TraceLine("RecallMemory: memory " + memoryIndex + " was refused; offsets reconciled from the radio's report only",
                     System.Diagnostics.TraceLevel.Warning);
-                return;
-            }
-            slice.TXOffsetFreq = MemoryTxOffsetMhz(memory.OffsetDirection, memory.RepeaterOffset);
+            Slice[] ours;
+            lock (mySlices) ours = mySlices.ToArray();
+            foreach (Slice s in ours)
+                ReconcileTxOffset(s, force: applied && ReferenceEquals(s, active), "memory " + memoryIndex + " recalled");
+            if (active != null && Array.IndexOf(ours, active) < 0)
+                ReconcileTxOffset(active, force: applied, "memory " + memoryIndex + " recalled");
         }
     }
 }

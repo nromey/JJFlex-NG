@@ -12,16 +12,21 @@ using static Radios.Tests.ListenbackRoundTwoTests;
 namespace Radios.Tests;
 
 /// <summary>
-/// #1288 step 4 (decision 5): after every memory recall the client sets the
-/// transmit offset from the memory's own direction and size, and clears it for
-/// a simplex memory.
+/// #1288 decisions 5 and 8 (repair 1): the transmit offset follows the repeater
+/// direction and size the radio REPORTS, as SmartSDR's
+/// <c>SliceViewModel.UpdateTXOffsetFreq</c> does: on a memory recall, once the
+/// apply's status has arrived; when a slice of ours arrives (a reconnect); and
+/// on any report of the direction, the size or a disagreeing transmit offset.
 /// </summary>
 /// <remarks>
-/// On the 8600 (2026-11-24, readings 2 and 3) "memory apply" sets the slice's
-/// direction and size and leaves tx_offset_freq alone, so a repeater memory
-/// recalled simplex on the air and a simplex memory after a repeater one kept
-/// the old offset. The tests drive the vendored Radio and Slice over the fake
-/// transport and read the commands it was sent, in order.
+/// <para><b>The fixture here does NOT echo.</b> The house fixture
+/// (<c>RadioCase.Respond</c>) echoes every <c>slice set</c> back as status, and
+/// the 8600 does not echo to the client that wrote it (2026-11-24 readings,
+/// set-up). So these tests answer each command with a bare reply, and answer
+/// "memory apply" as the 8600 did in reading 1: two slice status lines (the
+/// first resetting, the second carrying the memory's direction and size and
+/// the slice's OLD tx_offset_freq), then the reply.</para>
+/// <para>Commands are counted off the fake transport, in order.</para>
 /// </remarks>
 [Collection(RadioConfigStaticsCollection.Name)]
 public sealed class RepeaterOffsetRecallTests : IDisposable
@@ -29,34 +34,8 @@ public sealed class RepeaterOffsetRecallTests : IDisposable
     private readonly RadioConfigStaticsScope _scope = new(nameof(RepeaterOffsetRecallTests));
     public void Dispose() => _scope.Dispose();
 
-    private static Memory MemoryOf(RadioCase c, int index, FMTXOffsetDirection direction, double sizeMhz)
-    {
-        var m = new Memory(c.F.Vendor.Radio, index);
-        Field(m, "_offsetDirection", direction);
-        Field(m, "_repeaterOffset", sizeMhz);
-        return m;
-    }
-
-    /// <summary>Recall through the memory keys' own route: the manager, the radio queue.</summary>
-    private static List<string> RecallByKeys(RadioCase c, Memory memory)
-    {
-        var manager = new WpfMemoryManager(c.F.Rig);
-        manager.SortedMemories.Add(new WpfMemoryManager.MemoryElement(memory));
-        manager.CurrentMemoryChannel = 0;
-        c.F.Vendor.Transport.Written.Clear();
-        int before = c.F.Vendor.Transport.Commands.Count;
-        Assert.True(manager.SelectMemory());
-        while (c.F.Rig.q.Count > 0) c.F.Rig.RunQueuedItem(c.F.Rig.q.Dequeue());
-        return c.F.Vendor.Transport.Commands.Skip(before).ToList();
-    }
-
-    private static RadioCase OnRepeaterBand(string status = "")
-    {
-        var c = new RadioCase();
-        VendorRadioFixture.SetFrequencyCache(c.Tx, 146.94);
-        c.F.Vendor.Status(("slice 1 mode=FM " + status).Trim());
-        return c;
-    }
+    private const string Up600 = RepeaterOffsetRadio.Up600;
+    private const string Simplex = RepeaterOffsetRadio.Simplex;
 
     [Theory]
     [InlineData(FMTXOffsetDirection.Up, 0.6, 0.6)]
@@ -65,51 +44,168 @@ public sealed class RepeaterOffsetRecallTests : IDisposable
     [InlineData(FMTXOffsetDirection.Up, -0.1, 0.1)]       // a size is a size: its own sign is not a direction
     [InlineData(FMTXOffsetDirection.Simplex, 0.6, 0.0)]
     [InlineData(FMTXOffsetDirection.Up, double.NaN, 0.0)]
-    public void The_memory_means_its_direction_times_its_size(FMTXOffsetDirection direction, double size, double expected)
+    public void The_offset_is_the_direction_times_the_size(FMTXOffsetDirection direction, double size, double expected)
     {
-        Assert.Equal(expected, FlexBase.MemoryTxOffsetMhz(direction, size), 9);
+        Assert.Equal(expected, FlexBase.DerivedTxOffsetMhz(direction, size), 9);
     }
 
     [Fact]
-    public void A_repeater_memory_recalled_sets_the_transmit_offset_after_the_apply()
+    public void A_repeater_memory_recalled_ends_with_its_offset_sent_after_the_apply()
     {
-        using var c = OnRepeaterBand();
-        var sent = RecallByKeys(c, MemoryOf(c, 3, FMTXOffsetDirection.Up, 0.6));
-        int apply = sent.FindIndex(x => x.EndsWith("memory apply 3"));
-        int offset = sent.FindIndex(x => x.Contains("slice set 1 tx_offset_freq=0.600000"));
-        Assert.True(apply >= 0, "the memory was applied: " + string.Join(" | ", sent));
-        Assert.True(offset > apply, "the offset follows the apply: " + string.Join(" | ", sent));
+        using var k = new RepeaterOffsetRadio();
+        var sent = k.RecallByKeys(k.Memory(3, Up600));
+        int apply = sent.FindIndex(x => x == "memory apply 3");
+        int last = sent.FindLastIndex(x => x.StartsWith("slice set 1 tx_offset_freq="));
+        Assert.True(apply >= 0, string.Join(" | ", sent));
+        Assert.True(last > apply, "the offset follows the apply: " + string.Join(" | ", sent));
+        Assert.Equal("slice set 1 tx_offset_freq=0.600000", sent[last]);
+        Assert.Equal(0.6, k.C.Tx.TXOffsetFreq, 9);   // the cache the lockout reads agrees with the radio
+        Assert.Equal("+", k.C.F.Rig.ShownFrequencyOffsetMark);
     }
 
     [Fact]
-    public void A_minus_memory_sets_a_negative_offset()
+    public void A_stale_status_after_the_recall_is_corrected()
     {
-        using var c = OnRepeaterBand();
-        var sent = RecallByKeys(c, MemoryOf(c, 4, FMTXOffsetDirection.Down, 5.0));
-        Assert.Contains(sent, x => x.Contains("slice set 1 tx_offset_freq=-5.000000"));
+        // Opus's B2 probe: the apply's pre-apply transmit offset arriving AFTER
+        // our write. The radio does not echo our write, so only a correction
+        // puts the cache back.
+        using var k = new RepeaterOffsetRadio();
+        k.RecallByKeys(k.Memory(3, Up600));
+        int before = k.OffsetsSent().Count;
+        k.C.F.Vendor.Status("slice 1 " + Up600 + " tx_offset_freq=0.000000");
+        Assert.Equal(0.0, k.C.Tx.TXOffsetFreq, 9);   // control: the stale line did overwrite the cache
+        k.Drain();
+        Assert.Equal(new[] { "slice set 1 tx_offset_freq=0.600000" }, k.OffsetsSent().Skip(before));
+        Assert.Equal(0.6, k.C.Tx.TXOffsetFreq, 9);
     }
 
     [Fact]
-    public void A_simplex_memory_after_a_repeater_clears_the_stale_offset()
+    public void A_simplex_memory_after_a_repeater_clears_the_offset()
     {
-        // Reading 3: the old offset survived a simplex recall, and the radio
-        // transmitted 600 kHz away from the memory's frequency.
-        using var c = OnRepeaterBand("tx_offset_freq=0.600000 repeater_offset_dir=UP");
-        var sent = RecallByKeys(c, MemoryOf(c, 5, FMTXOffsetDirection.Simplex, 0.6));
-        Assert.Contains(sent, x => x.EndsWith("memory apply 5"));
-        Assert.Contains(sent, x => x.Contains("slice set 1 tx_offset_freq=0.000000"));
+        // Reading 1, the stale case: 0.1 survived a simplex apply on the 8600.
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.600000");
+        var sent = k.RecallByKeys(k.Memory(5, Simplex));
+        Assert.Equal("slice set 1 tx_offset_freq=0.000000", sent.Last(x => x.StartsWith("slice set 1 tx_offset_freq=")));
+        Assert.Equal(0.0, k.C.Tx.TXOffsetFreq, 9);
+        Assert.Equal("", k.C.F.Rig.ShownFrequencyOffsetMark);
+    }
+
+    [Fact]
+    public void Home_plus_then_a_simplex_memory_then_a_repeater_memory_each_send_their_offset()
+    {
+        // Opus's sequence where the equality skip sent nothing.
+        using var k = new RepeaterOffsetRadio();
+        k.C.F.Rig.SetRepeaterOffset(FlexBase.OffsetDirections.plus);
+        k.Drain();
+        Assert.Equal("slice set 1 tx_offset_freq=0.600000", k.OffsetsSent().Last());
+        k.RecallByKeys(k.Memory(5, Simplex));
+        Assert.Equal("slice set 1 tx_offset_freq=0.000000", k.OffsetsSent().Last());
+        k.RecallByKeys(k.Memory(3, Up600));
+        Assert.Equal("slice set 1 tx_offset_freq=0.600000", k.OffsetsSent().Last());
+    }
+
+    [Fact]
+    public void The_offset_goes_out_even_when_the_cache_already_holds_it()
+    {
+        // The slice reports up 600 with 0.6 in force; recalling the same memory
+        // changes nothing FlexLib would raise, and its setter would skip 0.6.
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.600000");
+        var sent = k.RecallByKeys(k.Memory(3, Up600));
+        Assert.Contains("slice set 1 tx_offset_freq=0.600000", sent);
+    }
+
+    [Fact]
+    public void After_a_reconnect_the_offset_comes_back_and_the_field_and_the_mark_agree()
+    {
+        // Reading 1, also seen: a reconnect keeps the direction and size and
+        // drops tx_offset_freq. The slice arrives reporting exactly that.
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.000000");
+        k.C.F.Vendor.Transport.Written.Clear();
+        Assert.Equal(FlexBase.OffsetDirections.plus, k.C.F.Rig.OffsetDirection);
+        Assert.Equal("", k.C.F.Rig.ShownFrequencyOffsetMark);               // control: they disagree on arrival
+
+        k.C.F.Rig.ReconcileTxOffset(k.C.Tx, false, "slice arrived");        // what sliceAdded queues
+        Assert.Equal(new[] { "slice set 1 tx_offset_freq=0.600000" }, k.OffsetsSent());
+        Assert.Equal(FlexBase.OffsetDirections.plus, k.C.F.Rig.OffsetDirection);
+        Assert.Equal("+", k.C.F.Rig.ShownFrequencyOffsetMark);
+    }
+
+    [Fact]
+    public void A_slice_that_arrives_in_agreement_is_sent_nothing()
+    {
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.600000");
+        k.C.F.Vendor.Transport.Written.Clear();
+        k.C.F.Rig.ReconcileTxOffset(k.C.Tx, false, "slice arrived");
+        Assert.Empty(k.OffsetsSent());
+    }
+
+    [Fact]
+    public void A_direction_reported_from_elsewhere_brings_its_offset()
+    {
+        // Another client, or the radio, changes the direction: as SmartSDR
+        // re-derives on that report, so do we.
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.600000");
+        k.C.F.Vendor.Status("slice 1 repeater_offset_dir=DOWN");
+        k.Drain();
+        Assert.Equal(new[] { "slice set 1 tx_offset_freq=-0.600000" }, k.OffsetsSent());
+    }
+
+    [Fact]
+    public void Leaving_FM_still_sends_nothing()
+    {
+        // Decision 4 stands: SmartSDR does not re-derive on a mode change either.
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.600000");
+        k.C.F.Vendor.Status("slice 1 mode=USB");
+        k.Drain();
+        Assert.Empty(k.OffsetsSent());
+    }
+
+    [Fact]
+    public void A_report_that_keeps_disagreeing_is_corrected_three_times_then_left_alone()
+    {
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.600000");
+        for (int i = 0; i < 6; i++)
+        {
+            k.C.F.Vendor.Status("slice 1 tx_offset_freq=0.000000");   // something keeps putting it back
+            k.Drain();
+        }
+        Assert.Equal(FlexBase.TxOffsetCorrectionLimit, k.OffsetsSent().Count);
+        // A change of direction lifts the guard.
+        k.C.F.Vendor.Status("slice 1 repeater_offset_dir=DOWN");
+        k.Drain();
+        Assert.Equal("slice set 1 tx_offset_freq=-0.600000", k.OffsetsSent().Last());
+    }
+
+    [Fact]
+    public void A_radio_that_echoes_our_write_makes_no_loop()
+    {
+        // Status, set, status: if the radio did echo, the echo agrees and nothing more goes out.
+        using var c = new RadioCase();   // the house fixture echoes every slice set
+        VendorRadioFixture.SetFrequencyCache(c.Tx, 147.9);
+        c.F.Vendor.Status("slice 1 mode=FM " + Up600 + " tx_offset_freq=0.600000");
+        c.Tx.PropertyChanged += c.F.Rig.OnRepeaterOffsetReported;
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("slice 1 tx_offset_freq=0.000000");
+        for (int i = 0; i < 5 && c.F.Rig.q.Count > 0; i++)
+            while (c.F.Rig.q.Count > 0) c.F.Rig.RunQueuedItem(c.F.Rig.q.Dequeue());
+        Assert.Single(c.F.Vendor.Transport.Commands, x => x.StartsWith("slice set 1 tx_offset_freq="));
+        Assert.Equal(0, c.F.Rig.q.Count);
     }
 
     [Fact]
     public void The_offset_goes_to_the_slice_the_memory_landed_on()
     {
-        // Reading 5: "memory apply" lands on the radio's active slice.
-        using var c = OnRepeaterBand();
-        var other = c.Add(0, 446.0);
-        Field(c.Tx, "_active", false); Field(other, "_active", true);
-        var sent = RecallByKeys(c, MemoryOf(c, 6, FMTXOffsetDirection.Down, 5.0));
-        Assert.Contains(sent, x => x.Contains("slice set 0 tx_offset_freq=-5.000000"));
-        Assert.DoesNotContain(sent, x => x.Contains("slice set 1 tx_offset_freq"));
+        using var k = new RepeaterOffsetRadio(status: Simplex + " tx_offset_freq=0.000000");
+        var other = k.C.Add(0, 446.0);
+        k.C.F.Vendor.Status("slice 0 mode=FM " + Simplex + " tx_offset_freq=0.000000");
+        other.PropertyChanged += k.C.F.Rig.OnRepeaterOffsetReported;
+        Field(k.C.Tx, "_active", false); Field(other, "_active", true);
+        k.LandsOn = 0;
+        k.Drain();
+        k.C.F.Vendor.Transport.Written.Clear();
+        k.RecallByKeys(k.Memory(6, "fm_repeater_offset_freq=5.000000 repeater_offset_dir=DOWN"));
+        Assert.Equal("slice set 0 tx_offset_freq=-5.000000", k.OffsetsSent(0).Last());
+        Assert.Empty(k.OffsetsSent(1));
     }
 
     [Fact]
@@ -120,5 +216,26 @@ public sealed class RepeaterOffsetRecallTests : IDisposable
         wiring = wiring[..wiring.IndexOf("};", StringComparison.Ordinal)];
         // Any receiver: the merge with Sprint 49 puts this inside AskRadioForMode with a local rig.
         Assert.Contains(".RecallMemory(mem)", wiring);
+    }
+
+    [Fact]
+    public void A_slice_of_ours_is_watched_and_reconciled_from_the_moment_it_arrives()
+    {
+        string flexBase = File.ReadAllText(Path.Combine(IntegrationPassTree.Root, "Radios", "FlexBase.cs"));
+        string added = SourceMember.CSharp(flexBase, "private void sliceAdded(");
+        Assert.Contains("slc.PropertyChanged += new PropertyChangedEventHandler(OnRepeaterOffsetReported);", added);
+        Assert.Contains("ReconcileTxOffset(slc, false, \"slice arrived\")", added);
+        Assert.Contains("if (TxOffsetDisagrees(slc))", added);
+    }
+
+    [Fact]
+    public void A_slice_arriving_after_a_reconnect_disagrees_and_one_in_agreement_does_not()
+    {
+        using var k = new RepeaterOffsetRadio(status: Up600 + " tx_offset_freq=0.000000");
+        Assert.True(FlexBase.TxOffsetDisagrees(k.C.Tx));
+        k.C.F.Vendor.Status("slice 1 tx_offset_freq=0.600000");
+        Assert.False(FlexBase.TxOffsetDisagrees(k.C.Tx));
+        k.C.F.Vendor.Status("slice 1 " + Simplex + " tx_offset_freq=0.000000");
+        Assert.False(FlexBase.TxOffsetDisagrees(k.C.Tx));
     }
 }

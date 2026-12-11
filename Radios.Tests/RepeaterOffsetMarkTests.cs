@@ -35,7 +35,7 @@ public sealed class RepeaterOffsetMarkTests : IDisposable
     [InlineData("FM", 0.0, "")]
     [InlineData("fm", 5.0, "+")]
     [InlineData("NFM", -0.1, "-")]   // FM-like, not read off a radio: shown, as the lockout judges it
-    [InlineData("USB", 0.6, "")]     // the radio keeps it idle outside FM (reading 4)
+    [InlineData("USB", 0.6, "")]     // the radio keeps it idle outside FM (reading a)
     [InlineData("AM", -0.6, "")]
     [InlineData("FM", 0.0000004, "")] // under a hertz is no offset
     public void The_mark_follows_the_offset_the_radio_acts_on(string mode, double txOffsetMhz, string mark)

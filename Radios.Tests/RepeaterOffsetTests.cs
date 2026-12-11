@@ -194,7 +194,8 @@ public sealed class RepeaterOffsetTests : IDisposable
 
         Assert.Equal(new RepeaterOffsetOutcome(FlexBase.OffsetDirections.off, 600, false, false), outcome);
         Assert.Equal(new[] { "slice set 1 fm_repeater_offset_freq=0.600000" }, Sent(c, "fm_repeater_offset_freq"));
-        Assert.Empty(Sent(c, "tx_offset_freq"));
+        // Simplex, said to the radio whatever its cache holds (decision 8).
+        Assert.Equal(new[] { "slice set 1 tx_offset_freq=0.000000" }, Sent(c, "tx_offset_freq"));
     }
 
     [Theory]
@@ -272,5 +273,119 @@ public sealed class RepeaterOffsetTests : IDisposable
         Assert.Contains("slice set 0 tx_offset_freq=0.100000", c.F.Vendor.Transport.Commands);
         Assert.Contains("slice set 0 repeater_offset_dir=up", c.F.Vendor.Transport.Commands);   // control: as before
         Assert.Equal(0.1, target.TXOffsetFreq, 9);
+    }
+
+    // ---- repair 1, B1: a typed size, then a direction key ----
+
+    /// <summary>The last transmit offset and size sent to slice 1, as the radio would hold them.</summary>
+    private static (string? Tx, string? Size) Final(RadioCase c) =>
+        (Sent(c, "tx_offset_freq").LastOrDefault(), Sent(c, "fm_repeater_offset_freq").LastOrDefault());
+
+    /// <summary>
+    /// Opus's three probes. The typed size goes with the direction in one
+    /// call and is planned from; before repair 1 the size was queued first
+    /// and the direction then planned from the slice's OLD size.
+    /// </summary>
+    [Theory]
+    [InlineData(52.525, "", 500, FlexBase.OffsetDirections.minus, "-0.500000", "0.500000")]        // 6 m: no default; the typed size is the size
+    [InlineData(146.94, "fm_repeater_offset_freq=0.600000", 1000, FlexBase.OffsetDirections.plus, "1.000000", "1.000000")]
+    [InlineData(29.62, "", 600, FlexBase.OffsetDirections.plus, "0.600000", "0.600000")]           // 10 m: not the band's 100
+    public void A_typed_size_then_a_direction_key_sets_the_typed_size(
+        double mhz, string status, int typedKHz, FlexBase.OffsetDirections asked, string tx, string size)
+    {
+        using var c = Selected(mhz, status: status);
+        var outcome = c.F.Rig.SetRepeaterOffset(asked, typedKHz);
+        Drain(c);
+
+        Assert.Equal(new RepeaterOffsetOutcome(asked, typedKHz, false, false), outcome);
+        Assert.Equal(("slice set 1 tx_offset_freq=" + tx, "slice set 1 fm_repeater_offset_freq=" + size), Final(c));
+    }
+
+    /// <summary>The class: the size set alone (Enter) and then a direction,
+    /// the queue NOT run between them, as on the UI thread. The direction is
+    /// planned from the size still in the queue.</summary>
+    [Fact]
+    public void A_direction_right_after_a_size_plans_from_the_size_still_in_the_queue()
+    {
+        using var c = Selected(146.94, status: "fm_repeater_offset_freq=0.600000");
+        c.F.Rig.SetRepeaterOffsetSize(1000);
+        var outcome = c.F.Rig.SetRepeaterOffset(FlexBase.OffsetDirections.plus);   // the queue has not run
+        Drain(c);
+
+        Assert.Equal(1000, outcome!.Value.SizeKHz);
+        Assert.Equal(("slice set 1 tx_offset_freq=1.000000", "slice set 1 fm_repeater_offset_freq=1.000000"), Final(c));
+    }
+
+    [Fact]
+    public void Control_with_the_queue_run_between_the_same_comes_out()
+    {
+        using var c = Selected(146.94, status: "fm_repeater_offset_freq=0.600000");
+        c.F.Rig.SetRepeaterOffsetSize(1000);
+        Drain(c);
+        c.F.Rig.SetRepeaterOffset(FlexBase.OffsetDirections.plus);
+        Drain(c);
+        Assert.Equal(("slice set 1 tx_offset_freq=1.000000", "slice set 1 fm_repeater_offset_freq=1.000000"), Final(c));
+    }
+
+    /// <summary>The other order: a direction and then a size, the queue not
+    /// run between; the size is signed by the direction still in the queue.</summary>
+    [Fact]
+    public void A_size_right_after_a_direction_takes_the_direction_still_in_the_queue()
+    {
+        using var c = Selected(146.94, status: "fm_repeater_offset_freq=0.600000");
+        c.F.Rig.SetRepeaterOffset(FlexBase.OffsetDirections.minus);
+        var outcome = c.F.Rig.SetRepeaterOffsetSize(700);
+        Drain(c);
+
+        Assert.Equal(FlexBase.OffsetDirections.minus, outcome!.Value.Direction);
+        Assert.Equal("slice set 1 tx_offset_freq=-0.700000", Final(c).Tx);
+    }
+
+    /// <summary>Space pressed twice before the queue runs cycles off, plus,
+    /// minus: the second press reads the direction the first one queued.</summary>
+    [Fact]
+    public void Two_quick_cycles_read_the_direction_still_in_the_queue()
+    {
+        using var c = Selected(146.94, status: "fm_repeater_offset_freq=0.600000");
+        c.F.Rig.SetRepeaterOffset(FlexBase.OffsetDirections.plus);
+        Assert.Equal(FlexBase.OffsetDirections.plus, c.F.Rig.OffsetDirection);   // before the queue runs
+        Assert.Equal(600, c.F.Rig.OffsetFrequency);
+        Drain(c);
+        Assert.Equal(FlexBase.OffsetDirections.plus, c.F.Rig.OffsetDirection);
+    }
+
+    /// <summary>N6: the old size wrapper goes through the size path, so it
+    /// sets the transmit offset with the size.</summary>
+    [Fact]
+    public void The_offset_frequency_property_sets_the_transmit_offset_with_the_size()
+    {
+        using var c = Selected(146.94, status: "repeater_offset_dir=UP fm_repeater_offset_freq=0.600000");
+        c.F.Rig.OffsetFrequency = 1000;
+        Drain(c);
+        Assert.Equal(("slice set 1 tx_offset_freq=1.000000", "slice set 1 fm_repeater_offset_freq=1.000000"), Final(c));
+    }
+
+    /// <summary>The Offset field's handler passes the typed size with the
+    /// direction in one call, and never sets the size first.</summary>
+    [Fact]
+    public void Home_passes_a_typed_size_with_the_direction_in_one_call()
+    {
+        string handlers = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "FreqOutHandlers.cs"));
+        string adjust = SourceMember.CSharp(handlers, "public void AdjustOffset(");
+        Assert.Contains("Rig.SetRepeaterOffset(asked, typed)", adjust);
+        Assert.DoesNotContain("CommitOffsetSize(sayOutcome: false)", adjust);
+    }
+
+    /// <summary>N5: Escape with a size typed on the Offset field reaches the
+    /// field, which drops the size, instead of closing an open field group
+    /// and leaving the digits for a later plus to set.</summary>
+    [Fact]
+    public void Escape_with_a_size_typed_is_not_taken_by_an_open_field_group()
+    {
+        string main = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "MainWindow.xaml.cs"));
+        int close = main.IndexOf("FieldsPanel.TryCloseExpandedGroups())", StringComparison.Ordinal);
+        Assert.True(close > 0);
+        string condition = main[main.LastIndexOf("if (rawKey == Key.Escape", close, StringComparison.Ordinal)..close];
+        Assert.Contains("_freqOutHandlers?.OffsetSizeBeingTyped == true", condition);
     }
 }

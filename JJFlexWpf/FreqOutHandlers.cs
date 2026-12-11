@@ -3180,6 +3180,10 @@ public class FreqOutHandlers
     /// digits; empty when no size is being typed (#1288, decision 1).</summary>
     private string _offsetSizeBuffer = "";
 
+    /// <summary>True while an offset size is typed on the Offset field and not
+    /// yet set or dropped (#1288 repair 1, N5: Escape must reach the field).</summary>
+    internal bool OffsetSizeBeingTyped => _offsetSizeBuffer.Length > 0;
+
     /// <summary>
     /// FM offset field handler (#1288). Plus and Minus set the direction,
     /// Space, Up and Down cycle it off, plus, minus, as before; each now sets
@@ -3215,26 +3219,29 @@ public class FreqOutHandlers
         }
         else if (ch == '+' || ch == '-' || key == Key.Space || key == Key.Up || key == Key.Down)
         {
-            // A size typed first is set first, so "600 plus" is one
-            // repeater setup. A size refused stops there: nothing half-set.
-            if (_offsetSizeBuffer.Length > 0 && !CommitOffsetSize(sayOutcome: false))
+            // A size typed first goes with the direction in ONE call, planned
+            // from the typed size, so "600 plus" is one repeater setup
+            // (repair 1, B1: committing the size first and then planning the
+            // direction from the slice read the old size, because the size
+            // was still in the queue). A size refused stops there: nothing
+            // half-set.
+            int? typed = null;
+            if (_offsetSizeBuffer.Length > 0)
             {
-                e.Handled = true;
+                typed = TakeTypedOffsetSize();
+                if (typed == null) { e.Handled = true; return; }
             }
-            else
-            {
-                FlexBase.OffsetDirections asked = ch == '+' ? FlexBase.OffsetDirections.plus
-                    : ch == '-' ? FlexBase.OffsetDirections.minus
-                    : Rig.OffsetDirection switch
-                    {
-                        // Cycle offset direction: off → plus → minus → off
-                        FlexBase.OffsetDirections.off => FlexBase.OffsetDirections.plus,
-                        FlexBase.OffsetDirections.plus => FlexBase.OffsetDirections.minus,
-                        _ => FlexBase.OffsetDirections.off
-                    };
-                SayRepeaterOffset(RepeaterOffsetSentence(Rig.SetRepeaterOffset(asked)));
-                e.Handled = true;
-            }
+            FlexBase.OffsetDirections asked = ch == '+' ? FlexBase.OffsetDirections.plus
+                : ch == '-' ? FlexBase.OffsetDirections.minus
+                : Rig.OffsetDirection switch
+                {
+                    // Cycle offset direction: off → plus → minus → off
+                    FlexBase.OffsetDirections.off => FlexBase.OffsetDirections.plus,
+                    FlexBase.OffsetDirections.plus => FlexBase.OffsetDirections.minus,
+                    _ => FlexBase.OffsetDirections.off
+                };
+            SayRepeaterOffset(RepeaterOffsetSentence(Rig.SetRepeaterOffset(asked, typed)));
+            e.Handled = true;
         }
 
         // Universal Home keys fall-through (M/V/R/X/Q/=, Shift+M, Shift+,)
@@ -3243,25 +3250,33 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Set the typed size. True when it was set; false, with the refusal said
-    /// whatever <paramref name="sayOutcome"/> asks, when it was not. The typed
-    /// digits are dropped either way.
+    /// Set the typed size alone (Enter), and say what it came to. False, with
+    /// the refusal said, when it was not set. The typed digits are dropped
+    /// either way.
     /// </summary>
     private bool CommitOffsetSize(bool sayOutcome)
     {
-        string typed = _offsetSizeBuffer;
-        _offsetSizeBuffer = "";
-        if (Rig == null) return false;
-        if (!int.TryParse(typed, out int sizeKHz) || sizeKHz < 1 || sizeKHz > FlexBase.MaxRepeaterOffsetKHz)
-        {
-            SayRepeaterOffset(Lexicon.Get("settings.offset.size_refused",
-                ("max", FlexBase.MaxRepeaterOffsetKHz)));
-            return false;
-        }
-        var outcome = Rig.SetRepeaterOffsetSize(sizeKHz);
+        int? sizeKHz = TakeTypedOffsetSize();
+        if (sizeKHz == null || Rig == null) return false;
+        var outcome = Rig.SetRepeaterOffsetSize(sizeKHz.Value);
         if (outcome == null) return false;
         if (sayOutcome) SayRepeaterOffset(RepeaterOffsetSentence(outcome));
         return true;
+    }
+
+    /// <summary>
+    /// The size typed on the Offset field, in kilohertz, with the digits
+    /// dropped; null, with the refusal said, when it is not 1 to
+    /// <see cref="FlexBase.MaxRepeaterOffsetKHz"/>.
+    /// </summary>
+    private int? TakeTypedOffsetSize()
+    {
+        string typed = _offsetSizeBuffer;
+        _offsetSizeBuffer = "";
+        if (int.TryParse(typed, out int sizeKHz) && sizeKHz >= 1 && sizeKHz <= FlexBase.MaxRepeaterOffsetKHz)
+            return sizeKHz;
+        SayRepeaterOffset(Lexicon.Get("settings.offset.size_refused", ("max", FlexBase.MaxRepeaterOffsetKHz)));
+        return null;
     }
 
     /// <summary>
