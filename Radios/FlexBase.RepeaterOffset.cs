@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using Flex.Smoothlake.FlexLib;
+using JJTrace;
 
 namespace Radios
 {
@@ -190,5 +191,52 @@ namespace Radios
             unit == RepeaterOffsetUnit.Megahertz
                 ? (sizeKHz / 1000m).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
                 : sizeKHz.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// The marker the shown frequency carries while a repeater offset is
+        /// in force (#1288, decision 7 and Noel's notes of 2026-11-24 06:00 and
+        /// 06:01): "+" for an offset above, "-" below, "" when none is in
+        /// force. Plain text: whether a screen reader speaks it is the
+        /// operator's punctuation setting. Pure.
+        /// </summary>
+        /// <remarks>
+        /// "In force" is the radio's own rule (#1207, <see cref="TxOffsetRuleFor"/>):
+        /// a transmit offset in FM, or in an FM-like mode nobody has read
+        /// (shown rather than hidden, as the lockout judges it); none in a mode
+        /// where the radio keeps it idle. Read from <c>TXOffsetFreq</c>, not the
+        /// direction: after a reconnect the radio keeps the direction and drops
+        /// the transmit offset (2026-11-24, reading 1), and the marker then
+        /// tells the truth by going away.
+        /// </remarks>
+        public static string RepeaterOffsetMark(string? mode, double txOffsetMhz)
+        {
+            if (TxOffsetRuleFor(mode) == TxOffsetRule.Ignored) return "";
+            long hz = TxOffsetHz(txOffsetMhz);
+            return hz > 0 ? "+" : hz < 0 ? "-" : "";
+        }
+
+        /// <summary>
+        /// The marker for the frequency Home and braille show (decision 7): the
+        /// transmit slice's while transmitting or showing the transmit
+        /// frequency, the selected slice's otherwise, matching
+        /// <see cref="TXFrequency"/> and <see cref="VirtualRXFrequency"/>. The
+        /// frequency itself is unchanged: still the slice's (the repeater's).
+        /// </summary>
+        public string ShownFrequencyOffsetMark
+        {
+            get
+            {
+                try
+                {
+                    Slice? s = (Transmit || ShowingXmitFrequency) ? DesignatedTransmitSlice() : SelectedSliceNow();
+                    return s == null ? "" : RepeaterOffsetMark(s.DemodMode, s.TXOffsetFreq);
+                }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLine("ShownFrequencyOffsetMark: " + ex.Message, System.Diagnostics.TraceLevel.Warning);
+                    return "";
+                }
+            }
+        }
     }
 }

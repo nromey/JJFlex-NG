@@ -108,6 +108,19 @@ public partial class FrequencyDisplay : UserControl
         internal string Text { get; set; } = "";
         internal int Position { get; set; }
 
+        /// <summary>
+        /// Width of a marker shown straight after the field's value, 0 for
+        /// none (#1288: the Frequency field's "+" or "-" while a repeater
+        /// offset is in force). The marker is NOT part of the field: it is
+        /// counted in the row like a delimiter, so the caret skips it, the
+        /// field's text and every digit position stay as they were, and tuning
+        /// by the digit under the caret is unchanged whether it shows or not.
+        /// </summary>
+        public int MarkWidth { get; init; }
+
+        /// <summary>The marker's text, padded to <see cref="MarkWidth"/> when the row is built.</summary>
+        internal string Mark { get; set; } = "";
+
         public DisplayField(string key, int length, string leftDelim, string rightDelim,
                            FieldHandlerDelegate? handler = null)
         {
@@ -178,16 +191,66 @@ public partial class FrequencyDisplay : UserControl
         _fields = fields;
         _fieldDict.Clear();
 
-        int pos = 0;
         foreach (var field in _fields)
         {
-            field.Position = pos;
             field.Text = new string(' ', field.Length);
+            field.Mark = "";
             _fieldDict[field.Key] = field;
-            pos += field.LeftDelim.Length + field.Length + field.RightDelim.Length;
         }
+        AssignPositions(_fields);
 
         Display();
+    }
+
+    /// <summary>
+    /// Each field's start in the row: its left delimiter, value, marker and
+    /// right delimiter, one after another. Pure apart from the fields' own
+    /// <c>Position</c>.
+    /// </summary>
+    internal static void AssignPositions(IEnumerable<DisplayField> fields)
+    {
+        int pos = 0;
+        foreach (var field in fields)
+        {
+            field.Position = pos;
+            pos += field.LeftDelim.Length + field.Length + field.MarkWidth + field.RightDelim.Length;
+        }
+    }
+
+    /// <summary>
+    /// The row as shown: for each field, its left delimiter, value, marker
+    /// (padded or cut to its width) and right delimiter. Pure.
+    /// </summary>
+    internal static string ComposeRow(IEnumerable<DisplayField> fields)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var field in fields)
+        {
+            sb.Append(field.LeftDelim);
+            sb.Append(field.Text);
+            if (field.MarkWidth > 0)
+            {
+                string mark = field.Mark ?? "";
+                sb.Append(mark.Length > field.MarkWidth ? mark[..field.MarkWidth] : mark.PadRight(field.MarkWidth));
+            }
+            sb.Append(field.RightDelim);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Set the marker shown after a field's value (#1288); "" for none. Sets
+    /// Changed when it changed. A field without a marker width ignores it.
+    /// </summary>
+    public void WriteMark(string key, string mark)
+    {
+        if (!_fieldDict.TryGetValue(key, out var field) || field.MarkWidth <= 0) return;
+        mark ??= "";
+        if (mark != field.Mark)
+        {
+            field.Mark = mark;
+            Changed = true;
+        }
     }
 
     /// <summary>
@@ -290,19 +353,13 @@ public partial class FrequencyDisplay : UserControl
         }
 
         // Build display string from all fields
-        var sb = new System.Text.StringBuilder();
-        foreach (var field in _fields)
-        {
-            sb.Append(field.LeftDelim);
-            sb.Append(field.Text);
-            sb.Append(field.RightDelim);
-        }
+        string row = ComposeRow(_fields);
 
         // Preserve cursor position
         int savedPos = DisplayBox.SelectionStart;
         int savedLen = DisplayBox.SelectionLength;
 
-        DisplayBox.Text = sb.ToString();
+        DisplayBox.Text = row;
 
         // Restore cursor
         if (savedPos <= DisplayBox.Text.Length)

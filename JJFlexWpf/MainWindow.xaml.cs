@@ -5082,6 +5082,7 @@ public partial class MainWindow : UserControl
         fields.Add(new FrequencyDisplay.DisplayField("SliceOps", 3, "", "") { Label = "Slice operations",
             HelpItems = KeyInventory.HelpItemsFor("SliceOps", modern: false) });
         fields.Add(new FrequencyDisplay.DisplayField("Freq", 12, "", "") { Label = "Frequency", DefaultCursorOffset = 8,
+            MarkWidth = 1,   // #1288: "+" or "-" while a repeater offset is in force
             HelpItems = KeyInventory.HelpItemsFor("Freq", modern: false) });
         fields.Add(new FrequencyDisplay.DisplayField("SMeter", 4, "", "") { Label = "S Meter",
             HelpItems = KeyInventory.HelpItemsFor("SMeter", modern: false) });
@@ -5175,6 +5176,7 @@ public partial class MainWindow : UserControl
         fields.Add(new FrequencyDisplay.DisplayField("SliceOps", 3, "", "") { Label = "Slice operations",
             HelpItems = KeyInventory.HelpItemsFor("SliceOps", modern: true) });
         fields.Add(new FrequencyDisplay.DisplayField("Freq", 12, "", "") { Label = "Frequency", DefaultCursorOffset = 8,
+            MarkWidth = 1,   // #1288: "+" or "-" while a repeater offset is in force
             HelpItems = KeyInventory.HelpItemsFor("Freq", modern: true) });
         fields.Add(new FrequencyDisplay.DisplayField("SMeter", 4, " ", "") { Label = "S Meter",
             HelpItems = KeyInventory.HelpItemsFor("SMeter", modern: true) });
@@ -5437,6 +5439,10 @@ public partial class MainWindow : UserControl
             {
                 FreqOut.Write("Freq", OpenParms.FormatFreq(freq));
             }
+            // #1288 (decision 7): the frequency stays the slice's, the
+            // repeater's; a plain "+" or "-" after it says an offset is in
+            // force. Never spoken by us: the reader's punctuation decides.
+            FreqOut.WriteMark("Freq", RigControl.ShownFrequencyOffsetMark);
 
             // S-meter (raw value)
             int smeter = (int)RigControl.SMeter;
