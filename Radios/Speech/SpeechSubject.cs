@@ -155,6 +155,15 @@ namespace Radios.Speech
         public const string TransmitKeyRefused = "transmit-key-refused";
 
         /// <summary>
+        /// The answer to Check your audio's "Turn off the callsign check"
+        /// button (#1306): the check is off for everyone on this computer, or
+        /// off only until the program closes because the change could not be
+        /// saved. Said once per press, after focus has moved back to Start.
+        /// The next press, or the check started again, retires an unheard one.
+        /// </summary>
+        public const string CallsignCheckTurnedOff = "callsign-check-turned-off";
+
+        /// <summary>
         /// The radio did not key for the tune carrier (#447): it refused with
         /// a reason, or the time for it to report has passed. Critical, so it
         /// reaches every verbosity: the operator is waiting for RF that is not
@@ -587,6 +596,13 @@ namespace Radios.Speech
         /// same dialog about the same list.
         /// </summary>
         public const string TuningStepListEdit = "tuning-step-list-edit";
+
+        /// <summary>
+        /// The answer to exporting or importing one filter preset in the
+        /// filter preset editor (#314): written, imported, or refused. Each is
+        /// covered by the next such answer from the same editor.
+        /// </summary>
+        public const string FilterPresetFile = "filter-preset-file";
 
         /// <summary>
         /// The outcome of an edit in the Memories dialog that the dialog's own

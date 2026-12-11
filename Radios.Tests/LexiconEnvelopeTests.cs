@@ -924,6 +924,60 @@ namespace Radios.Tests
                 "connect.smartlink.account.tier_3",
                 "settings.network.tier_in_use",
                 "settings.network.tier_no_account",
+                // Junk box batch 30 (2026-11-25), #1065: manual forwarding on,
+                // the external TCP port known and the UDP port not. DRAFT
+                // facts for Codex to word; not approved copy.
+                "settings.network.advertises_tcp_udp_unknown",
+                "settings.network.router_rules_udp_unknown",
+                "settings.radio.way_in.ports_udp_unknown",
+                "settings.radio.way_in.set_udp_unknown",
+                // Junk box batch 30 repair round 1: forwarding on and neither
+                // external port known. DRAFT facts for Codex to word.
+                "settings.network.forwarding_on_ports_unknown",
+                "settings.network.router_rules_ports_unknown",
+                "settings.radio.way_in.set_ports_unknown",
+                // Junk box batch 30 repair round 2: the port boxes' words when
+                // a number in them was supplied by the app. The _label_udp,
+                // _name_shared and _name_udp keys are today's words moved out
+                // of the layout; the rest are DRAFT facts for Codex to word.
+                "settings.network.port_label_shared_suggested",
+                "settings.network.port_label_shared_udp_suggested",
+                "settings.network.port_label_tcp_only_suggested",
+                "settings.network.port_label_udp",
+                "settings.network.port_label_udp_suggested",
+                "settings.network.port_name_shared",
+                "settings.network.port_name_shared_suggested",
+                "settings.network.port_name_shared_udp_suggested",
+                "settings.network.port_name_tcp_only",
+                "settings.network.port_name_tcp_only_suggested",
+                "settings.network.port_name_udp",
+                "settings.network.port_name_udp_suggested",
+                "settings.network.port_help_suggested",
+                "settings.network.port_help_udp_copied",
+                // Junk box batch 30, #276: the on-demand read closes with one
+                // clause for the Routine things running. DRAFT, for Codex.
+                "logging.running.routine_clause",
+                "logging.running.routine_only",
+                "logging.running.routine_clause_terse",
+                "logging.running.routine_only_terse",
+                // Junk box batch 30, #346: a step with no label of its own,
+                // written in the starting labels' style. DRAFT, for Codex.
+                "settings.tuning.step_label_hz",
+                "settings.tuning.step_label_khz",
+                "settings.tuning.step_label_mhz",
+                // Junk box batch 30, #314: export and import one filter preset.
+                // DRAFT, for Codex.
+                "settings.filter_presets.export_button",
+                "settings.filter_presets.export_name",
+                "settings.filter_presets.export_help",
+                "settings.filter_presets.import_button",
+                "settings.filter_presets.import_name",
+                "settings.filter_presets.import_help",
+                "settings.filter_presets.file_filter",
+                "settings.filter_presets.exported",
+                "settings.filter_presets.export_failed",
+                "settings.filter_presets.imported",
+                "settings.filter_presets.import_unreadable",
                 "settings.profile.choice_would_be_refused",
                 // SmartLink connection tiers, Track B (2026-11-20): the names of the
                 // SmartLink methods in the walk's move sentence, and the reason a
@@ -2120,6 +2174,23 @@ namespace Radios.Tests
                 "settings.profile.report_saved_loaded",
                 "settings.restore_export.saved_loaded",
                 "settings.restore_export.saved_nothing_moved",
+                // Junk box batch 29 (#1292): the finished sentences when a kind
+                // the walk moved was not put back name the kind and the profile
+                // (Noel 2026-11-24, "select your Default transmit profile").
+                // Same classification and reasoning as above: spoken only as
+                // the delayed answer to the operator's own press. DRAFT, for
+                // Codex; the kind_ entries are fragments never spoken alone.
+                "settings.restore_export.saved_not_put_back",
+                "settings.profile.report_saved_not_put_back",
+                "settings.restore_export.not_put_back.select",
+                "settings.restore_export.not_put_back.global_none",
+                "settings.restore_export.not_put_back.global_none_unknown",
+                "settings.restore_export.not_put_back.none_now_on",
+                "settings.restore_export.not_put_back.unknown_now_on",
+                "settings.restore_export.not_put_back.unknown",
+                "settings.restore_export.not_put_back.kind_global",
+                "settings.restore_export.not_put_back.kind_tx",
+                "settings.restore_export.not_put_back.kind_mic",
 
                 // Same track, follow-up (Noel 07:55, 08:09): the answers to the
                 // Radio menu's Switch Mic Input Back to PC, and the action
@@ -2672,6 +2743,13 @@ namespace Radios.Tests
                 "connect.home.frequency_both",
                 "connect.home.frequency_selected",
                 "connect.home.frequency_transmit",
+                // Junk box batch 29 (#564): Home's status line and power field
+                // say what is known about why the radio stopped reading as on,
+                // shown text only. DRAFT prose.
+                "connect.home.status_disconnected",
+                "connect.home.status_not_responding",
+                "connect.home.status_field_power_off",
+                "connect.home.status_field_power_unknown",
                 "settings.speech.frequency_key_both",
                 "settings.speech.frequency_key_help",
                 "settings.speech.frequency_key_label",
@@ -2760,6 +2838,10 @@ namespace Radios.Tests
                 "audio.fields.rf_preamp",
                 "audio.fields.rf_preamp_on",
                 "audio.fields.rf_preamp_off",
+                // Junk box batch 29 (#1291): RF Gain Up or Down before the
+                // panadapter has reported its range steps nothing and says so,
+                // in answer to the operator's own menu press. DRAFT prose.
+                "audio.fields.rf_gain_range_asked",
                 // Junk box 2026-11-06 integration (#747): the unit travels
                 // with the width from the shared formatter, so Home's receive
                 // filter field is one string (it was a Hz and a kHz pair) and
@@ -3172,7 +3254,6 @@ namespace Radios.Tests
                 // refusal, shared by push to talk, the lock and voice messages.
                 // Codex's words with Noel's edit, approved 2026-11-19.
                 "audio.ptt.blocked_by_license",
-                "settings.band.tx_lockout_message",
                 // Junk box batch 16 (2026-11-19), approved by Noel 2026-11-21:
                 // #1204, an update whose exit the operator cancelled.
                 "connect.update.exit_cancelled",
@@ -3199,6 +3280,22 @@ namespace Radios.Tests
                 // whose mode changes says the channel and dial, then the mode
                 // request's own clause. DRAFT words, for Codex.
                 "connect.home.sixty_meter_channel_arriving",
+                // Junk box batch 28 (2026-11-24), #1306: the callsign check
+                // becomes the operator's choice. DRAFT words, for Codex.
+                "settings.license.require_callsign_label",
+                "settings.license.require_callsign_help",
+                // ...and the way out from a refusal: Check your audio's own
+                // sentence, its button, and the button's answers. DRAFT.
+                "settings.operators.no_callsign_check_your_audio",
+                "settings.operators.callsign_check_off_button",
+                "settings.operators.callsign_check_off_help",
+                "settings.operators.callsign_check_turned_off",
+                "settings.operators.callsign_check_off_not_saved",
+                // ...and the startup reminder when no callsign is set, with its
+                // line in Messages You Have Silenced. DRAFT.
+                "connect.startup.no_callsign_reminder_title",
+                "connect.startup.no_callsign_reminder_body",
+                "settings.silenced.no_callsign_reminder",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3266,7 +3363,10 @@ namespace Radios.Tests
             // way_in.not_set, settings.network.test_punched_declined, settings.radio.
             // check.punched_declined, settings.profile.mode_automatic) and removed
             // connect.connecting.phase_slice_wait, which had no caller.
-            Assert.Equal(3023, unclassified);
+            // Three fewer (3023 to 3020): junk box batch 29 (#990) removed
+            // audio.check.line_transmitting, audio.fields.atu_mode_none and
+            // settings.atu.mode, which nothing called.
+            Assert.Equal(3020, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

@@ -114,6 +114,9 @@ public partial class MainWindow : UserControl
                     "FocusReturnCallback: connect quiet scope active - landing "
                     + "stands down; scheduling the silent focus check",
                     System.Diagnostics.TraceLevel.Info);
+                // No landing runs for this close, so the replayed-arrival mark
+                // is spent here rather than left for a later, unrelated one.
+                TakeArrivalJustReplayed();
                 ScheduleQuietScopeFocusRescue();
                 return;
             }
@@ -413,6 +416,8 @@ public partial class MainWindow : UserControl
                 // #979: "hertz" on spoken filter widths, so a session that
                 // never connects reads widths the way the operator chose.
                 Radios.HertzSpeech.SpeakUnits = userConfig.FilterWidthUnits;
+                // #1306: the callsign check, before any radio can be opened.
+                Radios.FlexBase.CallsignCheckOn = userConfig.RequireCallsignToTransmit;
             }
         }
         catch (Exception ex)
@@ -665,6 +670,11 @@ public partial class MainWindow : UserControl
         try { runningNotice = Radios.RunningCostRegister.DescribeNotableForSpeech(); }
         catch { /* never let a diagnostics read cost somebody their arrival announcement */ }
 
+        // #1306: the no-callsign reminder is decided here, once per launch.
+        // When it takes the turn now, Home's focus grab and arrival wait
+        // behind it like an advisory's (MainWindow.CallsignReminder.cs).
+        bool reminderFirst = TakeCallsignReminderTurnAtWelcome();
+
         // Land on the frequency display at startup — or on the rescue page's
         // first button when there is no radio and the display is collapsed.
         // The grab waits while an advisory is up (it would yank keyboard
@@ -685,8 +695,23 @@ public partial class MainWindow : UserControl
         // operator is. Until 2026-09-02 the arrival spoke here, 250 ms after
         // the shell was shown, which put it in the MIDDLE of the connect
         // narration with profile talk on both sides of it.
+        bool Arrive() => RequestWelcomeArrival(message, runningNotice);
+        // #1306: behind the reminder when it has the floor, replayed when it closes.
+        if (reminderFirst) _pendingArrival = Arrive;
+        else Arrive();
+    }
+
+    /// <summary>
+    /// Home's arrival at the welcome, and the running-instrumentation notice
+    /// behind it. True only when the where-you-are sentence was admitted for
+    /// speech now (<see cref="Radios.ConnectBriefing.RequestHomeArrival"/>):
+    /// not when it is held for a connect settle, and not when the operator's
+    /// verbosity setting keeps it back.
+    /// </summary>
+    private static bool RequestWelcomeArrival(string message, string? runningNotice)
+    {
         var briefing = Radios.ConnectBriefing.Current;
-        briefing.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
+        bool admitted = briefing.RequestHomeArrival(message, Radios.VerbosityLevel.Terse);
         if (runningNotice != null)
         {
             // Critical because the operator did not ask and cannot see it.
@@ -699,6 +724,7 @@ public partial class MainWindow : UserControl
                 Radios.VerbosityLevel.Critical,
                 Radios.Speech.SpeechSubject.RunningInstrumentation));
         }
+        return admitted;
     }
 
     /// <summary>
@@ -1462,6 +1488,7 @@ public partial class MainWindow : UserControl
             else
             {
                 Tracing.TraceLine($"UpdateStatus error: {ex.Message}", TraceLevel.Error);
+                _powerOffCauses.Once(Radios.PowerOffStatus.Cause.StatusUnreadable);   // #564
                 PowerNowOffInternal();
             }
         }
@@ -2374,6 +2401,7 @@ public partial class MainWindow : UserControl
                 Tracing.TraceLine(
                     "FocusReturnCallback: another window of ours holds the foreground - standing down",
                     System.Diagnostics.TraceLevel.Info);
+                TakeArrivalJustReplayed();   // spent by this landing, though it says nothing
                 return;
             }
 
@@ -2415,6 +2443,10 @@ public partial class MainWindow : UserControl
                 System.Diagnostics.TraceLevel.Warning);
         }
 
+        // Taken on every landing that gets this far, whichever branch speaks:
+        // the mark belongs to the one landing behind a replayed arrival
+        // (MainWindow.CallsignReminder.cs, _arrivalJustReplayed).
+        bool arrivalJustReplayed = TakeArrivalJustReplayed();
         var rig = RigControl;
         if (rig != null && rig.MyNumSlices > 0)
         {
@@ -2460,6 +2492,18 @@ public partial class MainWindow : UserControl
             // they came back to. Queued, not interrupting, so it lands
             // behind whatever the close itself announced; Critical, since
             // connection state is the always-spoken class.
+            // Not when the startup reminder's close has just replayed Home's
+            // arrival, which said where the operator is a moment ago.
+            if (arrivalJustReplayed)
+            {
+                Tracing.TraceLine(
+                    "FocusReturnCallback: no radio - where-you-are sentence left out; Home's replayed arrival just said it",
+                    System.Diagnostics.TraceLevel.Info);
+                return;
+            }
+            Tracing.TraceLine(
+                "FocusReturnCallback: no radio - saying where the operator came back to (connect.no_radio.plain)",
+                System.Diagnostics.TraceLevel.Info);
             Radios.ScreenReaderOutput.Speak(
                 Radios.Lexicon.Get("connect.no_radio.plain",
                     Radios.ScreenReaderOutput.CurrentVerbosity),
@@ -3236,6 +3280,17 @@ public partial class MainWindow : UserControl
         _pttHoldEndedByApp = true;
         _pttLatchDoor = _pttHoldDoor;
         _pttHoldDoor = PttDoor.None;
+        // Only the repeat guard goes, as at a dialog's window loss (#900), and
+        // here, at the latch itself, so every route that latches gets it once
+        // (#1089): Escape, the radio's own off, a reference's end, the hard
+        // kill, the fifteen-minute limit and the reflected-power cut. The up
+        // the guard waits for may never reach us (focus can leave before the
+        // key comes up), and a guard left set silently swallowed the next
+        // press. Every door drops a held key's repeats before the edge, and
+        // every up that does arrive clears the guard anyway, so the guard is
+        // not what stops a held key keying again; the latch and the hold
+        // filter are (the second check of #1089, N1).
+        _pttKeyDown = false;
         Tracing.TraceLine("PTT: the app ended a held push to talk (" + why + "); until the key is"
             + " really let go, a down the hold filter reads as the hold continuing keys nothing", TraceLevel.Info);
     }
@@ -3286,17 +3341,9 @@ public partial class MainWindow : UserControl
     {
         bool held = _pttController != null && _pttController.State == PttSafetyController.PttState.PttHold;
         end();
-        if (held)
-        {
-            LatchAppEndedHold(why);
-            // Only the repeat guard goes, as at a dialog's window loss (#900):
-            // the up it waits for may never reach us (focus can leave before
-            // the key comes up), and a guard left set silently swallowed the
-            // next press. Every door drops a held key's repeats before the
-            // edge, so the guard is not what stops a held key keying again;
-            // the latch and the hold filter are (the second check of #1089, N1).
-            _pttKeyDown = false;
-        }
+        // A hold is latched, which also clears the repeat guard (see
+        // LatchAppEndedHold, #1089).
+        if (held) LatchAppEndedHold(why);
         else ResetPttInput();
     }
 
@@ -4209,32 +4256,25 @@ public partial class MainWindow : UserControl
     /// </summary>
     private async void RunStartupAdvisories()
     {
+        // #1306: never stacked over the no-callsign reminder's own turn.
+        await WaitForCallsignReminderTurnAsync();
         _advisorySequenceActive = true;
         try
         {
             await SuggestRegistrationIfUnregisteredAsync();
             await SuggestFirmwareUpdateIfAvailableAsync();
+            // Last, so the connect statement stays parked behind it too.
+            await ShowCallsignReminderInChainAsync();
         }
         finally
         {
             _advisorySequenceActive = false;
 
             // Bring-up that arrived while the chain was active gets its turn
-            // now that the user is done reading — focus first (the parked
-            // welcome focus grab), then the parked connect settle, which
-            // speaks the composed statement and releases the Home arrival
-            // behind it. One policy for every bring-up path, not per-path
-            // patches.
-            if (_welcomeFocusPending)
-            {
-                _welcomeFocusPending = false;
-                try { FocusHome(); } catch { /* window may be closing */ }
-            }
-            if (_pendingSettle is { } settle)
-            {
-                _pendingSettle = null;
-                Radios.ConnectBriefing.Current.Settle(settle.lead, settle.censusFull);
-            }
+            // now that the user is done reading. One policy for every
+            // bring-up path, not per-path patches: ReplayParkedBringUp, shared
+            // with the no-callsign reminder (MainWindow.CallsignReminder.cs).
+            ReplayParkedBringUp();
         }
     }
 
@@ -4681,6 +4721,7 @@ public partial class MainWindow : UserControl
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
         UnwireDropHandler();
+        _powerOffCauses.Boundary();   // #564: this connection's teardown is complete
 
         FreqOut.Clear();
         _comboControls.Clear();
@@ -4786,13 +4827,15 @@ public partial class MainWindow : UserControl
         ModeControl.IsEnabled = true;
         ModeControl.ClearCache();
         ModeControl.TheList = null;
-        var modeList = new ArrayList();
-        foreach (string val in RigCaps.ModeTable)
+        // The radio's own modes (#1017), as every other mode surface reads
+        // them, re-read on each poll and when the list opens (see
+        // RefreshModeComboList). Filled once here it may catch the fallback list.
+        ModeControl.TheList = ModeComboItems(RigControl.RadioModeList);
+        ModeControl.UpdateDisplayFunction = () =>
         {
-            modeList.Add(val);
-        }
-        ModeControl.TheList = modeList;
-        ModeControl.UpdateDisplayFunction = () => RigControl.Mode;
+            RefreshModeComboList();
+            return RigControl.Mode;
+        };
         ModeControl.UpdateRigFunction = (v) =>
         {
             if (!_radioPowerOn)
@@ -4804,9 +4847,100 @@ public partial class MainWindow : UserControl
         };
         _comboControls.Add(ModeControl);
         _enableDisableControls.Add(ModeControl);
+        GuardModeComboWrites();
 
         // SentTextBox in enable/disable collection
         _enableDisableControls.Add(SentTextBox);
+    }
+
+    /// <summary>
+    /// The classic Mode combo's items: the radio's own mode list through
+    /// <see cref="Radios.ModeCycle.KnownModes"/>, the one definition the Mode
+    /// menu, the cycle and <see cref="SetMode"/> use (#1017). Until then it
+    /// offered our fixed <c>RigCaps.ModeTable</c>, which names modes a radio may
+    /// not have (the 8600 lists no DSB). FlexLib's documented set stands in
+    /// until the radio reports a list. Pure, so a test reaches it windowless.
+    /// </summary>
+    internal static ArrayList ModeComboItems(IReadOnlyList<string> radioModes) =>
+        new ArrayList(Radios.ModeCycle.KnownModes(radioModes).ToArray());
+
+    /// <summary>
+    /// The items the combo should now show, or null when what it shows is
+    /// already the radio's list, item for item. The order is the radio's: the
+    /// order the list arrives in is not established, so it is never assumed.
+    /// </summary>
+    internal static ArrayList? ModeComboRefresh(IList? shown, IReadOnlyList<string> radioModes)
+    {
+        var wanted = ModeComboItems(radioModes);
+        if (shown != null && shown.Count == wanted.Count)
+        {
+            bool same = true;
+            for (int i = 0; i < wanted.Count && same; i++)
+                same = string.Equals(shown[i] as string, (string?)wanted[i], StringComparison.Ordinal);
+            if (same) return null;
+        }
+        return wanted;
+    }
+
+    /// <summary>
+    /// Whether the combo may write <paramref name="choice"/>: only a mode the
+    /// radio lists, the test <see cref="SetMode"/> makes. Pure.
+    /// </summary>
+    internal static bool ModeComboWriteAllowed(object? choice, IReadOnlyList<string> radioModes) =>
+        Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(radioModes), choice?.ToString());
+
+    /// <summary>
+    /// Re-read the radio's mode list into the combo when it changed: on every
+    /// poll (the radio's list can arrive after connect) and when the list is
+    /// opened. A changed list drops the combo's selection, so the display is
+    /// forced to put the current mode back.
+    /// </summary>
+    private void RefreshModeComboList()
+    {
+        if (RigControl == null) return;
+        var fresh = ModeComboRefresh(ModeControl.TheList, RigControl.RadioModeList);
+        if (fresh == null) return;
+        ModeControl.TheList = fresh;
+        ModeControl.ClearCache();
+        Tracing.TraceLine("ModeControl: the radio's mode list changed; now " + fresh.Count + " modes", TraceLevel.Info);
+    }
+
+    private void ModeControl_DropDownOpened(object? sender, EventArgs e)
+    {
+        RefreshModeComboList();
+        ModeControl.UpdateDisplay(forceUpdate: true);
+    }
+
+    /// <summary>
+    /// The combo refuses a mode the radio has not listed, out loud and in
+    /// SetMode's words, and writes nothing (#1017). Wraps the write SetupBoxes
+    /// just set rather than editing it, so the write itself stays exactly where
+    /// it is. Also listens for the list opening, once.
+    /// </summary>
+    private void GuardModeComboWrites()
+    {
+        ModeControl.DropDownOpened -= ModeControl_DropDownOpened;
+        ModeControl.DropDownOpened += ModeControl_DropDownOpened;
+        var write = ModeControl.UpdateRigFunction;
+        if (write == null) return;
+        ModeControl.UpdateRigFunction = v =>
+        {
+            if (RigControl != null && !ModeComboWriteAllowed(v, RigControl.RadioModeList))
+            {
+                string mode = v?.ToString() ?? "";
+                Tracing.TraceLine("ModeControl: refused " + mode + ", which this radio does not list", TraceLevel.Info);
+                // DRAFT PROSE, SetMode's sentence.
+                Radios.ScreenReaderOutput.Speak(
+                    Radios.Lexicon.Get("settings.mode.not_on_radio", ("mode", Radios.ModeWords.Spoken(mode))),
+                    Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
+                    subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
+                // The combo shows the refused choice; the next poll puts the
+                // radio's mode back.
+                ModeControl.ClearCache();
+                return;
+            }
+            write(v);
+        };
     }
 
     /// <summary>
@@ -5903,10 +6037,21 @@ public partial class MainWindow : UserControl
                 break;
             case "Bypass":
             case "ManualBypass":
+            {
+                // #1221: said only as the result of a tune press's ATU cycle;
+                // the radio's own bypass on a frequency change (a memory miss,
+                // or a memory hit whose solution is bypass) says nothing.
+                // Read before EndAtuCycle, which stops the cycle's timer.
+                bool ourCycleRunning = _atuTuneTimer != null;
                 EndAtuCycle(AtuCycleEnd.Result);
-                if (isAutoATU)
-                    Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("audio.tune.atu_bypassed"), VerbosityLevel.Terse);
+                string? bypassed = FlexBase.AtuBypassStatusSentence(e.Status, isAutoATU, ourCycleRunning);
+                if (bypassed != null)
+                    Radios.ScreenReaderOutput.Speak(bypassed, VerbosityLevel.Terse);
+                else if (isAutoATU)
+                    Tracing.TraceLine("FlexAntTuneStartStop: " + e.Status
+                        + " with no tune cycle of ours running; not said", TraceLevel.Info);
                 break;
+            }
             case "NotStarted":
             case "Aborted":
                 EndAtuCycle(AtuCycleEnd.Result);
@@ -6094,6 +6239,94 @@ public partial class MainWindow : UserControl
 
     // ── Power On/Off ──────────────────────────────────────
 
+    /// <summary>Why a <see cref="PowerNowOffInternal"/> runs, set by the caller
+    /// that knows (#564) and taken there. A confirmed restart is held for its
+    /// own connection's teardown notices (a local restart raises two), until
+    /// that teardown completes (UnwireRadioEvents) or the radio comes back on
+    /// (PowerNowOn); a notice with no cause is the command loop ending.</summary>
+    private readonly Radios.PowerOffStatus.CauseLatch _powerOffCauses = new();
+
+    /// <summary>The rig the live push-to-talk controller was built for (#901).</summary>
+    private FlexBase? _pttControllerRig;
+
+    /// <summary>What a power-on does with a push-to-talk controller already live (#901).</summary>
+    internal enum PowerOnPttStep
+    {
+        /// <summary>No live controller: build one.</summary>
+        Build,
+        /// <summary>A live, idle controller: dispose it, then build one, so two never run.</summary>
+        DisposeThenBuild,
+        /// <summary>A live controller with the key in use, on the same rig: keep it; build none.
+        /// Disposing it would unkey, and a second would run beside it.</summary>
+        KeepLive,
+        /// <summary>A live controller with the key in use, and the rig has changed (#915's
+        /// reconnect path): change nothing here, build as before, and say so in the trace.
+        /// Its fix point, UnwireRadioEvents, is #915's.</summary>
+        LeaveForReconnectPath,
+    }
+
+    /// <summary>
+    /// Whether a push-to-talk controller can be disposed without changing
+    /// anything on the air or dropping a safety hold (#901): no key held or
+    /// locked (Idle), no release still waiting for the radio's receive, no
+    /// reflected-power cut hold, and no external transmit being watched. Pure,
+    /// over the controller's public state.
+    /// </summary>
+    internal static bool PttControllerIsIdle(PttSafetyController c) =>
+        c.State == PttSafetyController.PttState.Idle
+        && !c.AwaitingRadioReceive
+        && !c.CutHold.Holding
+        && !c.ExternalTransmitWatch;
+
+    /// <summary>Why <see cref="PttControllerIsIdle"/> said no, for the trace:
+    /// the key's state alone reads "Idle" when a release watch, a cut hold or
+    /// an external watch is what keeps it (#901 repair 1).</summary>
+    private static string PttNotIdleDetail(PttSafetyController c) =>
+        "state " + c.State
+        + ", awaiting the radio's receive " + c.AwaitingRadioReceive
+        + ", reflected-power cut hold " + c.CutHold.Holding
+        + ", external transmit watch " + c.ExternalTransmitWatch;
+
+    /// <summary>The rule for <see cref="PowerOnPttStep"/>. Pure.</summary>
+    internal static PowerOnPttStep DecidePowerOnPtt(bool haveLive, bool liveIdle, bool sameRig) =>
+        !haveLive ? PowerOnPttStep.Build
+        : liveIdle ? PowerOnPttStep.DisposeThenBuild
+        : sameRig ? PowerOnPttStep.KeepLive
+        : PowerOnPttStep.LeaveForReconnectPath;
+
+    /// <summary>
+    /// The push-to-talk controller after a power-on (#901): a power-on raised
+    /// while the radio is already on used to build a second controller and
+    /// leave the first running, with its timers acting through
+    /// <c>() =&gt; RigControl</c>. Never unkeys, and never carries a held key
+    /// onto a different rig.
+    /// </summary>
+    internal PttSafetyController PttControllerAtPowerOn(Func<PttSafetyController> build)
+    {
+        var live = _pttController;
+        var rig = RigControl;
+        var step = DecidePowerOnPtt(live != null, live != null && PttControllerIsIdle(live),
+            ReferenceEquals(_pttControllerRig, rig));
+        switch (step)
+        {
+            case PowerOnPttStep.KeepLive:
+                Tracing.TraceLine("MainWindow PowerNowOn: a power-on arrived with the push-to-talk controller not idle ("
+                    + PttNotIdleDetail(live!) + "); it was kept and no second one built", TraceLevel.Info);
+                return live;
+            case PowerOnPttStep.LeaveForReconnectPath:
+                Tracing.TraceLine("MainWindow PowerNowOn: a power-on arrived with the push-to-talk controller not idle ("
+                    + PttNotIdleDetail(live!) + ") on a different rig; a new controller is built and the old one left as before", TraceLevel.Warning);
+                break;
+            case PowerOnPttStep.DisposeThenBuild:
+                Tracing.TraceLine("MainWindow PowerNowOn: an idle push-to-talk controller was already live; disposed before building its replacement", TraceLevel.Info);
+                live!.Dispose();
+                break;
+        }
+        var built = build();
+        _pttControllerRig = rig;
+        return built;
+    }
+
     private void PowerNowOn()
     {
         // Capture the off→on transition FIRST, before anything in this body
@@ -6109,6 +6342,7 @@ public partial class MainWindow : UserControl
         // from a first connect.
         bool wasOff = !_radioPowerOn;
         _radioPowerOn = true;
+        _powerOffCauses.Boundary();   // #564: the radio is back on; no earlier cause applies
         Tracing.TraceLine($"MainWindow PowerNowOn wasOff={wasOff}", TraceLevel.Info);
         if (wasOff && RigControl != null)
         {
@@ -6190,11 +6424,12 @@ public partial class MainWindow : UserControl
             CurrentPttConfig = PttConfig.Load(
                 OpenParms.ConfigDirectory,
                 OpenParms.GetOperatorName());
-            _pttController = new PttSafetyController(
+            // #901: never two controllers; a live one with the key in use is kept.
+            _pttController = PttControllerAtPowerOn(() => new PttSafetyController(
                 () => RigControl,
                 () => _radioPowerOn,
                 CurrentPttConfig,
-                text => StatusTx.Text = text);
+                text => StatusTx.Text = text));
 
             // A held key the controller ends at its fifteen-minute limit may
             // still be down (#1020): latched as an app-ended hold, so it keys
@@ -6698,6 +6933,7 @@ public partial class MainWindow : UserControl
         // Dispose PTT safety controller (Sprint 15) — stops TX if active
         _pttController?.Dispose();
         _pttController = null;
+        _pttControllerRig = null;   // #901 repair 1: no strong reference to a rig torn down
 
         // A deferred PTT release (#216) has nothing left to release; the hold
         // filter keeps its learned state — that describes the screen reader,
@@ -6723,12 +6959,15 @@ public partial class MainWindow : UserControl
             RigControl.ModeChanged -= OnRadioModeChanged;
         }
 
+        // #564: say what is known about why, not "power off" for every cause.
+        var powerOffCause = _powerOffCauses.Take(RigControl, importing);
+        Tracing.TraceLine("MainWindow PowerNowOff: cause " + powerOffCause, TraceLevel.Info);
         if (!_isClosing)
         {
             FreqOut.Clear();
-            WriteStatus("Power", "Off");
+            WriteStatus("Power", Radios.PowerOffStatus.PowerField(powerOffCause));
             EnableDisableWindowControls(false);
-            StatusText.Text = Radios.Lexicon.Get("connect.home.status_power_off");
+            StatusText.Text = Radios.PowerOffStatus.StatusText(powerOffCause);
         }
     }
 
@@ -9124,6 +9363,10 @@ public partial class MainWindow : UserControl
             Dispatcher.Invoke(powerNowOff);
             return;
         }
+        // #564: its callers are the confirmed restart routes. The restart is
+        // held for this connection: a local restart's disconnect ends the
+        // command loop, whose own power-off notice follows this one.
+        _powerOffCauses.RestartConfirmed(RigControl);
         PowerNowOffInternal();
     }
 
