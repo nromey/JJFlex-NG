@@ -413,7 +413,8 @@ namespace Radios.Tests.StationConnect
         [Fact]
         public void TheGenericTransmitChainWritesAreOwnerOnly_AndInsideTheEstablishedStationPhase()
         {
-            // TNF, MicInput, VOX, CW break-in, TX1 AND the keyer restore are
+            // TNF, MicInput, TX1 AND the keyer restore (and, until #1375
+            // removed them, VOX off and CW break-in off) are
             // RunOwnerInitialization, dispatched by the orchestrator only
             // under the full gate with the recheck at the write (Track G3).
             // Nothing in mainThreadProc, issue7620 or Connect writes them.

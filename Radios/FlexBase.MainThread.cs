@@ -90,14 +90,16 @@ namespace Radios
                 // Null-guard: theRadio can be nulled by Disconnect() during test cycles
                 if (theRadio == null || stopMainThread) return;
 
-                // The owner's generic writes — MicInput, VOX, CW break-in,
-                // TX1 — no longer run here. They are RunOwnerInitialization,
-                // inside the established-station phase under the full gate
-                // (hold, intent, ownership, roster, station established),
-                // before the final profile choices (design step 8; Track G2).
+                // The owner's generic writes — MicInput, TX1 — no longer run
+                // here. They are RunOwnerInitialization, inside the
+                // established-station phase under the full gate (hold,
+                // intent, ownership, roster, station established), before
+                // the final profile choices (design step 8; Track G2).
                 // Until 2026-09-22 they ran here on every outcome, after the
                 // phase and its assessment, guarded by the hold and
-                // ownership alone.
+                // ownership alone. VOX off and CW break-in off went with
+                // them, and were then removed altogether (#1375, 2026-12-11):
+                // no connect writes either any more.
                 if (!await(() =>
                 {
                     return theRadio == null || !theRadio.RemoteTxOn;

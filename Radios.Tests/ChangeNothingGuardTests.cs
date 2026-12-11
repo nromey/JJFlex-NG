@@ -271,7 +271,9 @@ namespace Radios.Tests
             var station = Read(FlexBaseStation);
             int init = station.IndexOf("private ProfileActionOutcome RunOwnerInitialization(StationOperation operation, Func<string> refusalAtWrite)", StringComparison.Ordinal);
             Assert.True(init >= 0, "RunOwnerInitialization is gone");
-            string body = station.Substring(init, 2500);
+            // The whole method, not a fixed window (#604): the #1375 comment
+            // pushed the keyer line past the old 2,500 characters.
+            string body = SourceMember.CSharpAt(station, init);
             int recheck = body.IndexOf("refusal = refusalAtWrite?.Invoke();", StringComparison.Ordinal);
             int tnf = body.IndexOf("r.TNFEnabled = true;", StringComparison.Ordinal);
             int keyer = body.IndexOf("ApplyKeyerRestoreToRadio(r);", StringComparison.Ordinal);
@@ -324,14 +326,22 @@ namespace Radios.Tests
         }
 
         /// <summary>
-        /// The owner's generic connect-time writes (MicInput, VOX, CW
-        /// break-in, TX1) moved on 2026-09-22 (Track G2) from mainThreadProc
-        /// into RunOwnerInitialization, which the post-station orchestrator
-        /// calls only under MayWriteSharedStateAutomatically — whose first
-        /// clause after Connected is the hold. The hold on these four is a
-        /// BEHAVIOURAL test now (PostStationOrchestratorTests, the "hold"
-        /// case of OwnerInitialisation_RunsOnlyUnderTheFullGate); this pins
-        /// that the writes live there and nowhere else.
+        /// The owner's generic connect-time writes (MicInput, TX1, TNF, the
+        /// keyer) moved on 2026-09-22 (Track G2) from mainThreadProc into
+        /// RunOwnerInitialization, which the post-station orchestrator calls
+        /// only under MayWriteSharedStateAutomatically — whose first clause
+        /// after Connected is the hold. The hold on these is a BEHAVIOURAL
+        /// test now (PostStationOrchestratorTests, the "hold" case of
+        /// OwnerInitialisation_RunsOnlyUnderTheFullGate); this pins that the
+        /// writes live there and nowhere else.
+        /// <para>
+        /// VOX off and CW break-in off were in this set until #1375 (RULED by
+        /// Noel 2026-12-11 13:56, shape A1): an owner connect no longer
+        /// writes either, so the radio's microphone profile keeps what the
+        /// operator set. They are pinned ABSENT, in any form, from the whole
+        /// method; the wire-level proof is LiveAudioPathTests'
+        /// OwnerInitialisation_LeavesVoxAndBreakInAsTheRadioHasThem.
+        /// </para>
         /// </summary>
         [Fact]
         public void TheOwnerInitialisationWritesLiveBehindTheOrchestratorsGate()
@@ -339,11 +349,18 @@ namespace Radios.Tests
             var station = Read(FlexBaseStation);
             int method = station.IndexOf("private ProfileActionOutcome RunOwnerInitialization(StationOperation operation, Func<string> refusalAtWrite)", StringComparison.Ordinal);
             Assert.True(method >= 0, "RunOwnerInitialization is gone");
-            string body = station.Substring(method, 2500);
+            string body = SourceMember.CSharpAt(station, method);
             // Round six: the mic default goes through SetMicInputTracked, so its echo is tied to this write.
-            foreach (var write in new[] { "SetMicInputTracked(r, \"mic\");", "r.SimpleVOXEnable = false;", "r.CWBreakIn = false;", "r.TX1Enabled = true;", "r.TNFEnabled = true;" })
+            foreach (var write in new[] { "SetMicInputTracked(r, \"mic\");", "r.TX1Enabled = true;", "r.TNFEnabled = true;", "ApplyKeyerRestoreToRadio(r);" })
             {
                 Assert.Contains(write, body, StringComparison.Ordinal);
+            }
+            // #1375: no write of VOX or break-in, in either direction and by
+            // either the vendor property or our own wrapper.
+            var code = Regex.Replace(body, @"//[^\n]*", "");
+            foreach (var gone in new[] { @"\.SimpleVOXEnable\s*=", @"\.CWBreakIn\s*=", @"\bVox\s*=", @"vox_enable", @"break_in" })
+            {
+                Assert.False(Regex.IsMatch(code, gone), "owner initialisation writes VOX or CW break-in again (" + gone + "); #1375 ruled it leaves both as the radio has them");
             }
             var flex = Read(FlexBase);
             int main = flex.IndexOf("private void mainThreadProc()", StringComparison.Ordinal);
@@ -372,8 +389,9 @@ namespace Radios.Tests
         [InlineData("if (!GuardSkips(\"IsMuteLocalAudioWhenRemoteOn=true on remote audio start\"))")]
         // Round five: the stop's write is GiveShackSpeakerBack's, whose guard returns early.
         [InlineData("if (GuardSkips(\"IsMuteLocalAudioWhenRemoteOn=false on remote audio stop\")) return;")]
-        // MicInput, VOX/CWBreakIn and TX1 are RunOwnerInitialization since
-        // 2026-09-22 (Track G2); see TheOwnerInitialisationWritesLiveBehindTheOrchestratorsGate.
+        // MicInput and TX1 are RunOwnerInitialization since 2026-09-22
+        // (Track G2); VOX/CWBreakIn were too, until #1375 removed them; see
+        // TheOwnerInitialisationWritesLiveBehindTheOrchestratorsGate.
         public void TheConnectPathLiteralIsGuarded(string guardedForm)
         {
             Assert.Contains(guardedForm, Read(FlexBase), StringComparison.Ordinal);

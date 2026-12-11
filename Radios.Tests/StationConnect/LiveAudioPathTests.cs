@@ -196,6 +196,45 @@ namespace Radios.Tests.StationConnect
             Assert.DoesNotContain(commands, c => c.Contains("break_in_delay", StringComparison.Ordinal));
         }
 
+        private static readonly FieldInfo VendorVoxField =
+            typeof(Radio).GetField("_simpleVOXEnable", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        private static readonly FieldInfo VendorBreakInField =
+            typeof(Radio).GetField("_cwBreakIn", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        /// <summary>
+        /// #1375, RULED by Noel 2026-12-11 13:56 (shape A1): an owner connect
+        /// leaves VOX and CW break-in as the radio's microphone profile has
+        /// them. The radio here says both are ON (the vendor's cache, set with
+        /// no command of ours behind it), because the vendor setter sends only
+        /// on a change: with both off, a write of "off" would send nothing and
+        /// this test could not see it. The control is the same call's TNF and
+        /// TX1, which still go out on the wire.
+        /// </summary>
+        [Fact]
+        public void OwnerInitialisation_LeavesVoxAndBreakInAsTheRadioHasThem()
+        {
+            Assert.NotNull(OwnerInit);
+            Assert.NotNull(VendorVoxField);
+            Assert.NotNull(VendorBreakInField);
+            var r = NewRig();
+            VendorVoxField.SetValue(r.Vendor.Radio, true);
+            VendorBreakInField.SetValue(r.Vendor.Radio, true);
+            var op = r.Rig.StationAttempt.BeginOperation("connect");
+
+            var outcome = (ProfileActionOutcome)OwnerInit.Invoke(r.Rig, new object[] { op, (Func<string>)(() => null) })!;
+
+            Assert.Equal(ProfileActionOutcome.Confirmed, outcome);
+            var commands = r.Vendor.Transport.Commands;
+            // The control: the owner initialisation really ran and wrote.
+            Assert.Contains(commands, c => c.StartsWith("radio set tnf_enabled=", StringComparison.Ordinal));
+            Assert.Contains(commands, c => c.StartsWith("interlock tx1_enabled=", StringComparison.Ordinal));
+            // The ruling: nothing about VOX or break-in, and the radio still says on.
+            Assert.DoesNotContain(commands, c => c.Contains("vox_enable", StringComparison.Ordinal));
+            Assert.DoesNotContain(commands, c => c.StartsWith("cw break_in ", StringComparison.Ordinal));
+            Assert.True(r.Vendor.Radio.SimpleVOXEnable, "VOX was on at the radio and must still be on");
+            Assert.True(r.Vendor.Radio.CWBreakIn, "CW break-in was on at the radio and must still be on");
+        }
+
         // ── a non-owner alone on the radio, TNF off, on the same rig
         //    (refined 2026-09-22 21:37) ──
 
@@ -240,8 +279,9 @@ namespace Radios.Tests.StationConnect
 
                 Assert.Equal(ProfileActionOutcome.Confirmed, outcome);
                 Assert.Contains(r.Vendor.Transport.Commands, c => c.StartsWith("radio set tnf_enabled=", StringComparison.Ordinal));
-                // MicInput, VOX, CW break-in, TX1 and the keyer are the
-                // owner's alone and are not in this path.
+                // MicInput, TX1 and the keyer are the owner's alone and are
+                // not in this path (and since #1375 no connect writes VOX or
+                // CW break-in at all).
                 Assert.DoesNotContain(r.Vendor.Transport.Commands, c => c.StartsWith("interlock tx1_enabled=", StringComparison.Ordinal));
             }
             finally { StationPolicies.Current = saved; }
