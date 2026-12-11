@@ -184,7 +184,12 @@ namespace JJFlexWpf
                 string mode;
                 try { mode = TxAudioConditioning.TransmitModeOf(rig) ?? ""; }
                 catch (Exception) { mode = ""; }
-                return LiveState(cond.AutoThresholdInForce, cond.Gate.ThresholdDb, room.HasFloor, room.HasFloor ? room.FloorDb : LufsMeter.Floor,
+                // #1349 repair 1 (B3): the threshold in force for the expander's
+                // mode, the one WDSP's expander is actually given in its mode,
+                // never our own expander's unused figure.
+                bool wdsp = ExpanderModes.IsWdsp(TxAudioConditioning.ExpanderMode);
+                return LiveState(cond.AutoThresholdInForce, TxAudioConditioning.ThresholdInForceDb(cond, wdsp), room.HasFloor,
+                    room.HasFloor ? TxAudioConditioning.RoomFloorInForceDb(cond, wdsp) : LufsMeter.Floor,
                     cond.ThresholdMarginInForceDb, mode) with { TransmitRateHz = cond.LastSampleRate };
             }
             catch (Exception ex)
@@ -280,6 +285,13 @@ namespace JJFlexWpf
             public int ExpanderDelay;
             public bool WdspMode;
             public float? Threshold;
+            /// <summary>
+            /// In WDSP's mode, the threshold WDSP's expander pass was given, on
+            /// the application's scale (before <see cref="TxWdspExpander.ValuesFor"/>
+            /// maps it): the figure the audition reports in that mode (#1349
+            /// repair 3). Null in JJ Flexible's mode.
+            /// </summary>
+            public float? WdspThreshold;
             public AuditionThresholdSource? Source;
             public float? Floor;
         }
@@ -358,9 +370,14 @@ namespace JJFlexWpf
 
                 // 6 and 7. The floor the threshold comes from, and the threshold.
                 int delay = latency ?? 0;
-                var floorProfile = ChainAudition.Measure(Slice(noise, delay, Math.Max(0, rawMono.Length - delay)),
-                    Math.Max(0, rawMono.Length - delay), TxNoiseChain.SampleRate);
-                var (threshold, source, floor) = Threshold(gate, floorProfile, live);
+                var cleaned = Slice(noise, delay, Math.Max(0, rawMono.Length - delay));
+                var floorProfile = ChainAudition.Measure(cleaned, cleaned.Length, TxNoiseChain.SampleRate);
+                // #1349 repair 1 (B2): the threshold is worked out on the live
+                // expander's own scale, by the live room meter run over the
+                // cleaned take; the LUFS floor above is kept only as the take's
+                // own loudness measurement, never added to.
+                var room = MeasureTakeRoom(gate, cleaned);
+                var (threshold, source, floor) = Threshold(gate, floorProfile, live, room);
 
                 // Phase 2: the expander in WDSP's mode runs in the helper, so it is
                 // NOT in the keyed in-process pass (a keyed bank latches dry on its
@@ -372,8 +389,10 @@ namespace JJFlexWpf
                 float[] expanderInput = noise;
                 if (wdspMode)
                 {
-                    var refused = WdspExpanderPass(expanderHost, gate, threshold, noise, buffers, cancel, out expanderInput, out expanderDelay);
+                    float given = threshold ?? TxNoiseGate.DefaultThresholdDb;
+                    var refused = WdspExpanderPass(expanderHost, gate, given, noise, buffers, cancel, out expanderInput, out expanderDelay);
                     if (refused != null) return refused;
+                    upstream.WdspThreshold = given;
                 }
                 upstream.Noise = noise;
                 upstream.ExpanderInput = expanderInput;
@@ -470,8 +489,16 @@ namespace JJFlexWpf
                     // stages after it, the in-process expander switched off.
                     var record = TxAudioConditioning.ToConditioner(setup);
                     if (wdspMode) record.Enabled = false;
-                    reported = InProcessPass(record, gate, threshold, edge, expanderInput, output, buffers, stereo, cancel,
+                    float held = InProcessPass(record, gate, threshold, edge, expanderInput, output, buffers, stereo, cancel,
                         b => Report(buffers + b + 1));
+                    // #1349 repair 3 (Codex's recheck 2): the threshold reported is
+                    // the one the running expander used. In JJ Flexible's mode that
+                    // is what our expander held, its setter's clamp included. In
+                    // WDSP's mode ours is switched off and WDSP's expander was given
+                    // the derived figure unclamped, so that figure is the report:
+                    // after native noise reduction an ordinary room can derive near
+                    // -112 dB, which our expander would have held at -80.
+                    reported = wdspMode ? up.WdspThreshold!.Value : held;
                     // "What was removed" is the cleanup stages only (S8): the same
                     // pass with the equaliser and the de-esser off. The expander
                     // never hears them, so this is exactly its output.
@@ -663,7 +690,9 @@ namespace JJFlexWpf
         /// inside <paramref name="passband"/>: the de-esser's edge on the
         /// de-esser, and JJ Clarity's two edges through the conditioner's one
         /// owner (never Clarity's own setters). Returns the threshold the
-        /// expander really held (its setter clamps).
+        /// expander really held (its setter clamps). In WDSP's mode our
+        /// expander is off here, so this is not the threshold reported then
+        /// (see <see cref="UpstreamAudio.WdspThreshold"/>).
         /// </summary>
         internal static float InProcessPass(TxAudioConditioner.StagedGate record, TxNoiseGateSetup gate, float? threshold, Passband passband,
             float[] noise, float[] output, int buffers, float[] stereo, CancellationToken cancel, Action<int>? report)
@@ -692,7 +721,7 @@ namespace JJFlexWpf
         /// offline wait. Null when it ran completely; otherwise the verdict, which
         /// names WDSP's expander, never a partly dry render presented as the chain's.
         /// </summary>
-        private ChainProcessing? WdspExpanderPass(WdspHost? host, TxNoiseGateSetup gate, float? threshold, float[] noise, int buffers,
+        private ChainProcessing? WdspExpanderPass(WdspHost? host, TxNoiseGateSetup gate, float threshold, float[] noise, int buffers,
             CancellationToken cancel, out float[] output, out int delay)
         {
             output = noise;
@@ -709,7 +738,7 @@ namespace JJFlexWpf
                 ClearOnGap = false,
             };
             holder.WantWdsp(true);
-            var bank = holder.BuildNow(TxWdspExpander.ValuesFor(gate, threshold ?? TxNoiseGate.DefaultThresholdDb));
+            var bank = holder.BuildNow(TxWdspExpander.ValuesFor(gate, threshold));
             try
             {
                 if (bank == null || !bank.IsAvailable)
@@ -841,17 +870,59 @@ namespace JJFlexWpf
         }
 
         /// <summary>
+        /// The take's room as the live room meter reads it (#1349 repair 1,
+        /// B2): <see cref="TxRoomFloor"/>, hearing through the expander's
+        /// side-chain filter as set, run over the cleaned take as unkeyed
+        /// audio, exactly as the live meter hears the room between overs. Its
+        /// floor is the live expander's own detector reading and its mean the
+        /// room's average, both on the detector's scale (the channel-power
+        /// sum through that filter), which is the scale the live threshold
+        /// rule works on. A K-weighted LUFS floor is NOT on that scale: on a
+        /// white room it read about 11 dB higher, so an audition worked out
+        /// from it removed words the live expander passes.
+        /// </summary>
+        internal readonly record struct TakeRoom(bool HasFloor, float FloorDb, float MeanFloorDb);
+
+        /// <summary>Run the live room meter over the cleaned take (see <see cref="TakeRoom"/>).</summary>
+        internal static TakeRoom MeasureTakeRoom(TxNoiseGateSetup gate, float[] cleaned)
+        {
+            var meter = new TxRoomFloor();
+            meter.SetSideChain(gate.SideChainFilter, gate.SideChainLowCutHz, gate.SideChainHighCutHz);
+            var stereo = new float[BufferFrames * 2];
+            for (int at = 0; at + BufferFrames <= cleaned.Length; at += BufferFrames)
+            {
+                for (int f = 0; f < BufferFrames; f++) { stereo[2 * f] = cleaned[at + f]; stereo[2 * f + 1] = cleaned[at + f]; }
+                meter.Process(stereo, stereo.Length, TxNoiseChain.SampleRate);
+            }
+            bool has = meter.HasFloor && float.IsFinite(meter.FloorDb) && float.IsFinite(meter.MeanFloorDb);
+            return new TakeRoom(has, meter.FloorDb, meter.MeanFloorDb);
+        }
+
+        /// <summary>
         /// Item 7, as ruled (Noel's S3): automatic is worked out from this take's
         /// own floor by the live rule itself; a take too short for a floor uses
         /// the live figure in force when there is a radio, else the gate's inert
         /// default; by hand is the setup's figure.
         /// </summary>
+        /// <remarks>
+        /// #1349 repair 1 (B2): "the take's own floor" is <paramref name="room"/>,
+        /// the live room meter's reading of the take, and the rule is the live
+        /// one for the mode: the margin over the detector's reading for JJ
+        /// Flexible's expander (<see cref="TxAudioConditioner.RefreshDerivedThreshold"/>),
+        /// over the room's average for WDSP's
+        /// (<see cref="TxAudioConditioner.AveragingDetectorThreshold"/>). The
+        /// third value is the take's LUFS floor, a separate loudness
+        /// measurement the verdict may say; the threshold is not worked out
+        /// from it. A take is long enough when both the meter and the LUFS
+        /// profile have a floor, as before.
+        /// </remarks>
         internal static (float? Threshold, AuditionThresholdSource? Source, float? Floor) Threshold(
-            TxNoiseGateSetup gate, LufsMeter.LoudnessProfile floor, AuditionLiveState? live)
+            TxNoiseGateSetup gate, LufsMeter.LoudnessProfile floor, AuditionLiveState? live, TakeRoom room)
         {
             if (!gate.Enabled) return (null, null, null);
             if (!gate.AutoThreshold) return (gate.ThresholdDb, AuditionThresholdSource.SetByHand, null);
-            var derived = TxAudioConditioning.DerivedThreshold(true, false, floor.IsValid, floor.NoiseFloorLufs, gate.ThresholdMarginDb);
+            float roomDb = ExpanderModes.IsWdsp(gate.ExpanderMode) ? room.MeanFloorDb : room.FloorDb;
+            var derived = TxRoomFloor.ThresholdRule(true, false, room.HasFloor && floor.IsValid, roomDb, gate.ThresholdMarginDb);
             if (derived is float d) return (d, AuditionThresholdSource.FromThisTake, floor.NoiseFloorLufs);
             if (live != null) return (live.Gate.ThresholdDb, AuditionThresholdSource.LiveFigure, null);
             return (TxNoiseGate.DefaultThresholdDb, AuditionThresholdSource.Default, null);

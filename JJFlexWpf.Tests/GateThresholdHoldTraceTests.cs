@@ -79,6 +79,73 @@ public sealed class GateThresholdHoldTraceTests : IDisposable
         Assert.Contains("held at " + Db(floor + 8) + " dB, now " + Db(floor + 13) + " dB", all[1]);
     }
 
+    /// <summary>
+    /// #1349 repair 2 (Codex's recheck of repair 1): the hold and release lines
+    /// name the threshold in force for the expander's mode, the figure Home says
+    /// (<see cref="TxAudioConditioning.GateThresholdDb"/>). In WDSP's mode with
+    /// the automatic threshold that is the margin over the room's AVERAGE; at
+    /// <c>c68f5bc4</c> both lines named our own expander's unused figure, the
+    /// margin over its detector's higher reading. The room is learned unkeyed
+    /// through the real policy tick on generated pink noise, where the two
+    /// floors differ by several decibels. WDSP's mode is the intent and the gate
+    /// record only: nothing here syncs WDSP's expander, so no helper starts.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_hold_and_release_lines_name_the_threshold_Home_says_in_either_expander_mode(bool wdsp)
+    {
+        using var x = new TxGateOwnerTests.Context();
+        using var capture = new HelperTestRig.TraceCapture();
+        var g = new TxNoiseGateSetup { Enabled = true, AutoThreshold = true, ThresholdMarginDb = 8f, SideChainFilter = true,
+            ExpanderMode = wdsp ? ExpanderModes.Wdsp : ExpanderModes.Jj };
+        typeof(TxAudioConditioning).GetField("_gateIntent", Any)!.SetValue(null, g);
+        typeof(TxAudioConditioning).GetField("_autoThreshold", Any)!.SetValue(null, true);
+        typeof(TxAudioConditioning).GetField("_thresholdMarginDb", Any)!.SetValue(null, 8f);
+        x.Cond.SetGateInForce(TxAudioConditioning.ToConditioner(g, true, 8f));
+
+        // The room, learned unkeyed: pink at -50 dBFS, the real policy tick twice a second.
+        const int rate = 48000;
+        double scale = Math.Pow(10, -50 / 20.0);
+        var room = ExpanderStrengthMonotoneTests.Room("pink", 8 * rate, rate, 1349);
+        var stereo = new float[960];
+        for (int at = 0, b = 0; at + 480 <= room.Length; at += 480, b++)
+        {
+            for (int i = 0; i < 480; i++) stereo[2 * i] = stereo[2 * i + 1] = (float)(room[at + i] * scale);
+            x.Cond.Process(stereo, stereo.Length, rate);
+            if (b % 50 == 49) x.Tick();
+        }
+        x.Tick();
+        Assert.True(x.Cond.RoomFloor.HasFloor);
+        Assert.True(x.Cond.AutoThresholdInForce);
+        float home = TxAudioConditioning.GateThresholdDb;
+        float ours = x.Cond.Gate.ThresholdDb;
+        Assert.Empty(Mine(capture));                         // nothing held yet, nothing written
+        if (wdsp)
+        {
+            // Positive control: our own expander's unused figure is well away from
+            // WDSP's, so the test can tell which one a line names.
+            Assert.Equal(x.Cond.RoomFloor.MeanFloorDb + 8f, home, 3);
+            Assert.True(ours > home + 3, $"ours {ours:F1} against WDSP's {home:F1}");
+        }
+        else Assert.Equal(ours, home, 3);
+
+        SetKeyed(x, true); x.Buffer(); x.Tick(); x.Tick();
+        var held = Assert.Single(Mine(capture));
+        Assert.True(held.Contains("held for the over at " + Db(home) + " dB", StringComparison.Ordinal),
+            $"Home says {Db(home)} dB, our own expander holds {Db(ours)} dB; the line: {held}");
+        Assert.Equal(home, TxAudioConditioning.GateThresholdDb, 3);   // held: Home says the same mid-over
+
+        SetKeyed(x, false); x.Buffer(); x.Tick();
+        var lines = Mine(capture);
+        Assert.Equal(2, lines.Length);
+        float after = TxAudioConditioning.GateThresholdDb;
+        Assert.Contains("released", lines[1]);
+        Assert.True(lines[1].Contains("held at " + Db(home) + " dB, now " + Db(after) + " dB", StringComparison.Ordinal),
+            $"Home says {Db(home)} dB, then {Db(after)} dB; the line: {lines[1]}");
+        if (wdsp) Assert.DoesNotContain(Db(ours) + " dB", string.Join("\n", lines));
+    }
+
     [Fact]
     public void An_over_with_a_threshold_by_hand_or_the_gate_off_holds_nothing_and_writes_nothing()
     {

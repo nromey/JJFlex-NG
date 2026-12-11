@@ -645,13 +645,17 @@ public sealed class FixerDialog : JJFlexDialog
                 return Radios.Lexicon.Get("audio.fixer.gate.off");
 
             string N(float v) => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
-            float threshold = gate.ThresholdDb;
+            // #1349 repair 1 (B3): the threshold in force for the expander's mode
+            // and the floor it is worked out from, so in WDSP's mode the figure is
+            // the one WDSP's expander is given, never our own expander's unused one.
+            bool wdsp = ExpanderModes.IsWdsp(TxAudioConditioning.ExpanderMode);
+            float threshold = TxAudioConditioning.ThresholdInForceDb(cond, wdsp);
             if (!cond.AutoThresholdInForce)
                 return Radios.Lexicon.Get("audio.fixer.gate.by_hand", ("threshold", N(threshold)));
             var room = cond.RoomFloor;
             if (!room.HasFloor)
                 return Radios.Lexicon.Get("audio.fixer.gate.default", ("threshold", N(threshold)));
-            return Radios.Lexicon.Get("audio.fixer.gate.derived", ("threshold", N(threshold)), ("floor", N(room.FloorDb)),
+            return Radios.Lexicon.Get("audio.fixer.gate.derived", ("threshold", N(threshold)), ("floor", N(TxAudioConditioning.RoomFloorInForceDb(cond, wdsp))),
                 ("margin", N(cond.ThresholdMarginInForceDb)));
         }
         catch (Exception ex)
