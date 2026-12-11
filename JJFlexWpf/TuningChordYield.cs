@@ -10,7 +10,8 @@ using Radios;
 namespace JJFlexWpf;
 
 /// <summary>
-/// Where the four tuning chords give the arrows back (#703 J4).
+/// Where the four tuning chords give the arrows back (#703 J4), and where the
+/// four slice audio chords give them back (#1377): to a text box only.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -100,12 +101,69 @@ public static class TuningChordYield
 
     /// <summary>
     /// The question DoCommand asks: a tuning command, pressed on one of the
-    /// arrow chords, with focus on something that keeps the arrows. The chord
-    /// is checked before focus is read, so a non-arrow binding never consults
-    /// focus at all. Pure, given the focused element.
+    /// arrow chords, with focus on something that keeps the arrows; or a
+    /// slice audio command (#1377), pressed on an arrow chord, with focus in
+    /// a text box that is not the slice row. The chord is checked before
+    /// focus is read, so a non-arrow binding never consults focus at all.
+    /// Pure, given the focused element.
     /// </summary>
     public static bool Yields(CommandValues id, System.Windows.Forms.Keys pressed, Func<DependencyObject?> focused) =>
-        IsTuningChord(id) && IsLocalArrowChord(pressed) && FocusOwnsArrows(focused());
+        (IsTuningChord(id) && IsLocalArrowChord(pressed) && FocusOwnsArrows(focused()))
+        || (IsSliceAudioChord(id) && IsTextArrowChord(pressed) && FocusEditsText(focused()));
+
+    /// <summary>
+    /// The four slice audio commands (#1377): the active slice's volume
+    /// (Ctrl+Shift+Up and Down by default) and pan (Ctrl+Shift+Left and
+    /// Right).
+    /// </summary>
+    public static bool IsSliceAudioChord(CommandValues id) =>
+        id == CommandValues.SliceVolumeUp || id == CommandValues.SliceVolumeDown
+        || id == CommandValues.SlicePanLeft || id == CommandValues.SlicePanRight;
+
+    /// <summary>
+    /// Whether the pressed chord is an arrow, any of the four, with Ctrl,
+    /// Shift or both and no Alt: the chords a text box uses to move and
+    /// select by word and by paragraph. Pure.
+    /// </summary>
+    public static bool IsTextArrowChord(System.Windows.Forms.Keys pressed)
+    {
+        var code = pressed & System.Windows.Forms.Keys.KeyCode;
+        var mods = pressed & System.Windows.Forms.Keys.Modifiers;
+        return (code == System.Windows.Forms.Keys.Up || code == System.Windows.Forms.Keys.Down
+                || code == System.Windows.Forms.Keys.Left || code == System.Windows.Forms.Keys.Right)
+            && (mods & (System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Shift)) != 0
+            && (mods & System.Windows.Forms.Keys.Alt) == 0;
+    }
+
+    /// <summary>
+    /// Whether focus is in a text box or a password box (an editable combo
+    /// box's own text box included, read-only boxes too, where Ctrl+Shift with
+    /// the arrows still selects by word), EXCEPT inside Home's slice row.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>The slice row is a text box and is not text (#1377).</b>
+    /// <see cref="FrequencyDisplay"/>'s DisplayBox is a TextBox so it can hold
+    /// a caret, but every character typed into it goes to a field handler and
+    /// nothing is ever selected by word there. The slice audio chords are the
+    /// slice row's to run, so they are not given back to it: they run from
+    /// the registry, which sees the key before FrequencyDisplay does (the
+    /// main window's PreviewKeyDown tunnels).</para>
+    /// <para>Unlike <see cref="FocusOwnsArrows"/>, lists, grids, trees, combo
+    /// boxes and Home's value and cycle fields do NOT count: the slice audio
+    /// chords work from anywhere the radio's keys work (Noel, 2026-12-11
+    /// 12:35, "the way Alt+Up changes band from anywhere"), and only editing
+    /// text is kept.</para>
+    /// </remarks>
+    public static bool FocusEditsText(DependencyObject? focused)
+    {
+        bool text = false;
+        for (DependencyObject? d = focused; d != null; d = ParentOf(d))
+        {
+            if (d is FrequencyDisplay) return false;
+            if (d is TextBoxBase || d is PasswordBox) text = true;
+        }
+        return text;
+    }
 
     /// <summary>The element focused now, as the input manager reports it. UI thread only.</summary>
     public static DependencyObject? FocusedNow() => Keyboard.FocusedElement as DependencyObject;

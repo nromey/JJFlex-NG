@@ -1701,6 +1701,47 @@ public class FreqOutHandlers
             Lexicon.Get("settings.pan.level", ("level", newVal)), VerbosityLevel.Terse);
     }
 
+    /// <summary>
+    /// One step of the active slice's volume (#1377): above zero louder,
+    /// below zero quieter.
+    /// </summary>
+    /// <remarks>
+    /// <para>The seam for the SliceVolumeUp and SliceVolumeDown commands
+    /// (Ctrl+Shift+Up and Ctrl+Shift+Down by default; Noel, 2026-12-11 12:35).
+    /// It is <see cref="AdjustGain"/> with <see cref="FlexBase.GainIncrement"/>,
+    /// exactly what the Slice operations field's Up and Down run when its
+    /// arrows are set to volume, so the step, the clamp and the spoken value
+    /// are one path, not two. Like that field, it does nothing when there is
+    /// no valid active slice.</para>
+    /// </remarks>
+    public void StepActiveSliceVolume(int direction)
+    {
+        if (Rig == null || direction == 0) return;
+        int vfo = Rig.RXVFO;
+        if (Rig.ValidVFO(vfo))
+            AdjustGain(vfo, direction > 0 ? FlexBase.GainIncrement : -FlexBase.GainIncrement);
+    }
+
+    /// <summary>
+    /// One step of the active slice's pan (#1377): above zero to the right,
+    /// below zero to the left.
+    /// </summary>
+    /// <remarks>
+    /// <para>The seam for the SlicePanRight and SlicePanLeft commands
+    /// (Ctrl+Shift+Right and Ctrl+Shift+Left by default; Noel, 2026-12-11
+    /// 12:39). It is <see cref="AdjustPan"/> with <see cref="FlexBase.PanIncrement"/>,
+    /// exactly what Page Up (right) and Page Down (left) run on the Slice
+    /// operations field, with the same spoken position. Like that field, it
+    /// does nothing when there is no valid active slice.</para>
+    /// </remarks>
+    public void StepActiveSlicePan(int direction)
+    {
+        if (Rig == null || direction == 0) return;
+        int vfo = Rig.RXVFO;
+        if (Rig.ValidVFO(vfo))
+            AdjustPan(vfo, direction > 0 ? FlexBase.PanIncrement : -FlexBase.PanIncrement);
+    }
+
     #endregion
 
     #region AdjustSliceOps
@@ -2614,7 +2655,9 @@ public class FreqOutHandlers
     /// does nothing on this field, the promise the letters already keep
     /// (<see cref="AnnounceDeadHomeKey"/>). A chord the registry binds is
     /// left alone; the registry runs before this and normally takes it
-    /// first.</para>
+    /// first. Control and Shift together are bound by default since #1377
+    /// (the active slice's volume), so this answer is theirs only when the
+    /// operator has moved that command to another key.</para>
     /// <para>The bare arrows are NOT claimed here: they stay each field's own
     /// (Classic Frequency's digit tuning included).</para>
     /// </remarks>
@@ -3292,8 +3335,9 @@ public class FreqOutHandlers
         // them before this switch, through the same TuneByStep the four
         // tuning commands run (#703). This field used to test only Shift, so
         // Control+Up was the coarse step by accident and Control+Shift+Up
-        // the fine step; the first is now deliberate and the second says it
-        // does nothing.
+        // the fine step; the first is now deliberate, and the second is the
+        // active slice's volume (#1377), which the registry runs before any
+        // field handler sees the key.
         switch (key)
         {
             case Key.Up:

@@ -226,6 +226,15 @@ public enum CommandValues
     TuneCoarseDown = 134,
     TuneFineUp = 135,
     TuneFineDown = 136,
+    // #1377 (Noel, 2026-12-11 12:35 and 12:39): the active slice's volume
+    // and pan by the Slice operations field's own steps, from anywhere the
+    // radio's keys work, on Ctrl+Shift with the arrows. Appended for the same
+    // reason as every entry above: these are ordinals and a stored KeyDefs.xml
+    // references them by value.
+    SliceVolumeUp = 137,
+    SliceVolumeDown = 138,
+    SlicePanLeft = 139,
+    SlicePanRight = 140,
 }
 
 /// <summary>
