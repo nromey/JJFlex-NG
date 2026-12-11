@@ -238,5 +238,55 @@ namespace Radios
                 }
             }
         }
+
+        /// <summary>
+        /// The transmit offset a recalled memory means (#1288, decision 5):
+        /// its stored size, signed by its stored direction; 0 for simplex.
+        /// Pure. The size's own sign is ignored, as the radio stores a size.
+        /// </summary>
+        public static double MemoryTxOffsetMhz(FMTXOffsetDirection direction, double repeaterOffsetMhz)
+        {
+            double size = Math.Abs(repeaterOffsetMhz);
+            if (double.IsNaN(size) || double.IsInfinity(size)) return 0d;
+            return direction switch
+            {
+                FMTXOffsetDirection.Up => size,
+                FMTXOffsetDirection.Down => -size,
+                _ => 0d,
+            };
+        }
+
+        /// <summary>
+        /// Recall a memory, and then set the transmit offset from the memory's
+        /// own direction and size, or clear it for a simplex memory (#1288,
+        /// decision 5). Runs where <c>Memory.Select</c> ran before: on the radio
+        /// queue from the memory keys, directly from the Memories dialog.
+        /// </summary>
+        /// <remarks>
+        /// <para>On the 8600 (2026-11-24, readings 2 and 3), "memory apply" sets
+        /// the slice's stored direction and size and leaves tx_offset_freq
+        /// alone: a repeater memory recalled simplex on the air, and a simplex
+        /// memory recalled after a repeater one kept the old offset and
+        /// transmitted on the wrong frequency. FlexLib 4.3.19's
+        /// <c>Memory.Select</c> sends the same "memory apply N"; whether newer
+        /// firmware also sets the offset is not known on this machine, and this
+        /// step is harmless if it does: the same value is set twice.</para>
+        /// <para>The memory lands on the radio's active slice (reading 5), so
+        /// the offset goes to that slice. Commands reach the radio in order, so
+        /// the offset follows the apply.</para>
+        /// </remarks>
+        public void RecallMemory(Memory memory)
+        {
+            if (memory == null) return;
+            memory.Select();
+            Slice? slice = theRadio?.ActiveSlice;
+            if (slice == null)
+            {
+                Tracing.TraceLine("RecallMemory: no active slice; memory " + memory.Index + " recalled, offset not set",
+                    System.Diagnostics.TraceLevel.Warning);
+                return;
+            }
+            slice.TXOffsetFreq = MemoryTxOffsetMhz(memory.OffsetDirection, memory.RepeaterOffset);
+        }
     }
 }

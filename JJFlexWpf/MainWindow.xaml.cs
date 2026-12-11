@@ -7200,7 +7200,9 @@ public partial class MainWindow : UserControl
         {
             if (memRef is Flex.Smoothlake.FlexLib.Memory mem)
             {
-                mem.Select();
+                // #1288 (decision 5): recall, then the memory's own transmit offset.
+                if (RigControl != null) RigControl.RecallMemory(mem);
+                else mem.Select();
             }
         };
 
