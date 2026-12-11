@@ -3340,6 +3340,16 @@ namespace Radios.Tests
                 // ...and #1307: VOX or break-in refused by the transmit rules. DRAFT.
                 "audio.ptt.vox_stays_off",
                 "audio.ptt.break_in_stays_off",
+                // ...and #1307 repair 5 (J3): the Fix tool's transmit rules
+                // question into a declared dummy load. WORDING PLACEHOLDER: DRAFT.
+                "audio.fixer.rules_question_title",
+                "audio.fixer.rules_question",
+                "audio.fixer.rules_question_power",
+                "audio.fixer.rules_question_power_unread",
+                "audio.fixer.rules_question_yes",
+                "audio.fixer.rules_question_yes_help",
+                "audio.fixer.rules_question_no",
+                "audio.fixer.rules_question_no_help",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

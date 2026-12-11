@@ -30,7 +30,12 @@ namespace Radios
     /// antenna tuner (its door, its setter and its own queued key; ruled by Noel
     /// 2026-12-07, night question J9: "go back to tune's treatment"), the Fix
     /// tool's tune check and a tune carrier are never asked (ruled 2026-11-18). An
-    /// unkey, tune off, tuner off and VOX off are never refused.</para>
+    /// unkey, tune off, tuner off and VOX off are never refused. The Fix tool's
+    /// injected and spoken checks, run into a locally declared dummy load, offer the
+    /// operator a yes-or-no when the rules would refuse (ruled by Noel 2026-12-11,
+    /// question J3); on Yes their one key is still asked at the check, the raise and
+    /// <c>EnqueueKeyOn</c>, silently, and refused at none of them
+    /// (<see cref="TransmitRulesAdmission"/>).</para>
     /// <para><b>A limit:</b> turning VOX or break-in on is judged at that moment
     /// only. Once either is on, the radio keys itself on voice or the key wherever
     /// it is tuned, and no chokepoint of ours sees that.</para>
@@ -129,6 +134,44 @@ namespace Radios
 
         /// <summary>For tests: whether the tuner's marker is set on this thread.</summary>
         internal static bool TunerKeyMarkerSet => t_tunerKeySkipsTransmitRules;
+
+        /// <summary>
+        /// Set only while <c>TransmitKillSwitch.RaiseCarrier</c> writes the ONE key
+        /// the operator said Yes to in the Fix tool (#1307, ruled by Noel
+        /// 2026-12-11, question J3: a yes-or-no into a declared dummy load; repair
+        /// round 5 of junk box batch 31), and read by <c>EnqueueKeyOn</c>, which then
+        /// asks the transmit rules silently and does not refuse. Thread-static and
+        /// set and cleared around that one synchronous assignment, as the tuner's
+        /// marker is, so no other key, on this thread or another, can carry it.
+        /// Unlike the tuner's marker it does not skip the ask: the judge is still
+        /// consulted, and its verdict recorded for the check's audit line.
+        /// </summary>
+        [ThreadStatic] private static TransmitRulesAdmission? t_keyAdmittedPastTransmitRules;
+
+        /// <summary>
+        /// The raise's handle on that marker: set immediately before its one
+        /// <c>Transmit = true</c> and cleared in a finally immediately after. Nothing
+        /// else sets it.
+        /// </summary>
+        internal static TransmitRulesAdmission? KeyAdmittedPastTransmitRules
+        {
+            get => t_keyAdmittedPastTransmitRules;
+            set => t_keyAdmittedPastTransmitRules = value;
+        }
+
+        /// <summary>
+        /// <c>EnqueueKeyOn</c>'s question for the Fix tool's admitted key: false when
+        /// this key carries no admission (it is then asked, and refused, as any key
+        /// is); true after the judge has been consulted silently and its verdict
+        /// recorded. Never speaks, never traces a refusal.
+        /// </summary>
+        private static bool AskedSilentlyForAdmittedKey(FlexBase rig)
+        {
+            TransmitRulesAdmission? yes = t_keyAdmittedPastTransmitRules;
+            if (yes == null) return false;
+            yes.NoteAtTheKey(rig.TransmitRulesVerdict(sixtyMeterRule: true));
+            return true;
+        }
 
         /// <summary><see cref="TransmitRulesRefusal"/> as yes or no, for a chokepoint.</summary>
         internal bool RefusedByTransmitRules(string what, bool sixtyMeterRule = true, string? spokenPrefix = null)

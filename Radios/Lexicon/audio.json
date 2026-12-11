@@ -1763,5 +1763,14 @@
   "audio.tune.turn_off_first": {"text": "Tune is on. Turn it off first.", "delivery": null},
   "audio.tune.wont_go_out": {"text": "Tune is on, so this recording won't go out on the air.", "delivery": null},
   "audio.tune.tuner_still_tuning": {"text": "The tuner is still tuning.", "delivery": null},
-  "audio.tune.not_during_check": {"text": "The check is using the transmitter. Stop it first.", "delivery": null}
+  "audio.tune.not_during_check": {"text": "The check is using the transmitter. Stop it first.", "delivery": null},
+  "_note_1307_r5_rules_question": "WORDING PLACEHOLDER: DRAFT PROSE: junk box batch 31 repair 5, 2026-12-11, Noel's J3 ruling. audio.fixer.rules_question and its title, power phrases and two buttons are the yes-or-no the Fix tool's injected and spoken checks offer when the transmit rules (the TX band lockout or the 60 meter rule) would refuse them and the declared load is a dummy load declared at the station. {reason} is the refusal's own sentence (never a fixed licence sentence), {load} the operator's own words for the load, {power} one of the two power phrases: the transmit power SETTING, never a measurement. No is the default and what Escape and closing the window answer. For Codex to word; not approved copy.",
+  "audio.fixer.rules_question_title": {"text": "Transmit past the transmit rules?", "delivery": null},
+  "audio.fixer.rules_question": {"text": "{reason} You said the antenna socket is connected to: {load}. {power} This check would transmit into that load. Run it anyway, this once?", "delivery": null},
+  "audio.fixer.rules_question_power": {"text": "Your transmit power setting is {watts} watts.", "delivery": null},
+  "audio.fixer.rules_question_power_unread": {"text": "Your transmit power setting could not be read.", "delivery": null},
+  "audio.fixer.rules_question_yes": {"text": "Yes, transmit this once", "delivery": null},
+  "audio.fixer.rules_question_yes_help": {"text": "Runs this check once, into the dummy load you declared, although the transmit rules would refuse it. The next run asks again.", "delivery": null},
+  "audio.fixer.rules_question_no": {"text": "No, do not transmit", "delivery": null},
+  "audio.fixer.rules_question_no_help": {"text": "Nothing is transmitted. The check is refused, as it would be without this question.", "delivery": null}
 }

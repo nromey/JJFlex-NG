@@ -326,8 +326,11 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         string flex = Src("Radios/FlexBase.cs");
         // Repair round 4 (J9): the tuner's own queued key is not asked the rules at all; every
         // other key asks them, right after the callsign. The tuner's setter asks nothing.
+        // Repair round 5 (J3), changed on purpose: the one Fix tool key the operator said Yes
+        // to is asked silently (AskedSilentlyForAdmittedKey) and not refused; every other key
+        // is still asked and refused here.
         int callsign = flex.IndexOf("if (RefusedForNoCallsign(\"transmit\")) return;   // #335\n", StringComparison.Ordinal);
-        int rules = flex.IndexOf("if (!t_tunerKeySkipsTransmitRules && RefusedByTransmitRules(\"transmit\")) return;",
+        int rules = flex.IndexOf("if (!t_tunerKeySkipsTransmitRules && !AskedSilentlyForAdmittedKey(this) && RefusedByTransmitRules(\"transmit\")) return;",
             Math.Max(callsign, 0), StringComparison.Ordinal);
         Assert.True(callsign > 0 && rules > callsign && rules - callsign < 400, "EnqueueKeyOn asks the rules right after the callsign");
         Assert.Contains("_atuKeyQueuedFor = atuGen; KeyForTheTuner();", flex, StringComparison.Ordinal);
@@ -339,17 +342,31 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         Assert.DoesNotContain("RefusedByTransmitRules(\"tune\")", flex, StringComparison.Ordinal);
         Assert.DoesNotContain("RefusedByTransmitRules", Src("Radios/FlexBase.RemoteAudio.cs"), StringComparison.Ordinal);
 
+        // Repair round 5 (J3), changed on purpose: both audio stages ask the rules through
+        // the one walk they share with the transmit rules question, last, speaking;
+        // with the operator's Yes the walk consults the judge silently instead.
         string fixAudio = Src("Radios/ChainChecks/FixerTransmitAudioBoundary.cs");
-        Assert.Contains("TransmitKillSwitch.RefusedByTransmitRules(rig, \"the injected transmit check\")", fixAudio, StringComparison.Ordinal);
-        Assert.Contains("TransmitKillSwitch.RefusedByTransmitRules(rig, \"the spoken transmit check\")", fixAudio, StringComparison.Ordinal);
+        Assert.Contains("private const string InjectedWhat = \"the injected transmit check\";", fixAudio, StringComparison.Ordinal);
+        Assert.Contains("private const string SpokenWhat = \"the spoken transmit check\";", fixAudio, StringComparison.Ordinal);
+        Assert.Contains("Walked w = Walk(rig, stageId, spoken: false, InjectedWhat, speak: true, yes);", fixAudio, StringComparison.Ordinal);
+        Assert.Contains("Walked w = Walk(rig, stageId, spoken: true, SpokenWhat, speak: true, yes);", fixAudio, StringComparison.Ordinal);
+        Assert.Contains("string rules = TransmitKillSwitch.RefusedByTransmitRules(rig, what);", fixAudio, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(fixAudio, "RefusedByTransmitRules\\("));
         Assert.DoesNotContain("RefusedByTransmitRules", Src("Radios/ChainChecks/FixerTransmitBoundary.cs"), StringComparison.Ordinal);
 
-        // RaiseCarrier: for MOX only, and before the lock block records the carrier.
+        // RaiseCarrier: for MOX only, and before the lock block records the carrier. Repair
+        // round 5 (J3), changed on purpose: the public raise delegates to the one that carries
+        // the operator's Yes, which asks silently with it and refuses without it; and its key
+        // is still rig.Transmit = true, inside a marker set and cleared around that one write.
         string kill = Src("Radios/TransmitKillSwitch.cs");
-        int raise = kill.IndexOf("public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)", StringComparison.Ordinal);
-        int ask = kill.IndexOf("if (carrier == Carrier.Mox)\n            {\n                string rules = RefusedByTransmitRules(rig,", raise, StringComparison.Ordinal);
+        Assert.Contains("public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)\n            => RaiseCarrier(rig, carrier, admission, rulesYes: null);", kill, StringComparison.Ordinal);
+        int raise = kill.IndexOf("internal static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission,\n                                          TransmitRulesAdmission rulesYes)", StringComparison.Ordinal);
+        int silent = kill.IndexOf("if (carrier == Carrier.Mox && rulesYes != null)\n                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true));", raise, StringComparison.Ordinal);
+        int ask = kill.IndexOf("else if (carrier == Carrier.Mox)\n            {\n                string rules = RefusedByTransmitRules(rig,", raise, StringComparison.Ordinal);
         int gate = kill.IndexOf("lock (Gate)", raise, StringComparison.Ordinal);
-        Assert.True(raise > 0 && ask > raise && gate > ask, "RaiseCarrier asks the rules for MOX before its lock block");
+        Assert.True(raise > 0 && silent > raise && ask == silent + "if (carrier == Carrier.Mox && rulesYes != null)\n                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true));\n            ".Length
+                    && gate > ask, "RaiseCarrier asks the rules for MOX, silently only with a Yes, before its lock block");
+        Assert.Contains("FlexBase.KeyAdmittedPastTransmitRules = rulesYes;\n                    try { rig.Transmit = true; }\n                    finally { FlexBase.KeyAdmittedPastTransmitRules = null; }", kill, StringComparison.Ordinal);
         string helper = kill.Substring(kill.IndexOf("public static string RefusedForNoCallsign(FlexBase rig, string what)", StringComparison.Ordinal));
         helper = helper.Substring(0, helper.IndexOf("}", StringComparison.Ordinal));
         Assert.DoesNotContain("RefusedByTransmitRules", helper, StringComparison.Ordinal);

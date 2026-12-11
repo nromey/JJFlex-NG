@@ -229,6 +229,21 @@ namespace Radios.ChainChecks
         /// </summary>
         private TxDifferential.TxRunSample _injectedSample;
 
+        /// <summary>
+        /// The stage ids the two stages were built for, so the question knows
+        /// which stage's path check to walk. Empty until the host builds them.
+        /// </summary>
+        private string _injectedStageId = "";
+        private string _spokenStageId = "";
+
+        /// <summary>
+        /// The operator's Yes to the transmit rules question (#1307, J3), held for
+        /// the ONE run it was given for and taken, read and cleared, as that
+        /// stage's very first statement; nothing else reads it. See
+        /// <see cref="AdmitNextRunPastRules"/>.
+        /// </summary>
+        private RulesQuestion _rulesYes;
+
         private FixerTransmitAudioBoundary(FixerTransmitGate gate,
                                            FixerTransmitBoundary.RadioSource radio,
                                            VoicePreparer prepareVoice,
@@ -422,15 +437,25 @@ namespace Radios.ChainChecks
         public Func<InjectedTransmitFacts> InjectedTransmit(string stageId)
         {
             if (string.IsNullOrWhiteSpace(stageId)) return null;
+            _injectedStageId = stageId;
 
             return () =>
             {
+                // THE FIRST STATEMENT, before any early return (#1307, J3;
+                // amendment A1 of repair round 5): the operator's Yes, if one
+                // was given for this run, this stage and this load, is taken
+                // and cleared here and nowhere else. So a stage that ends early
+                // (stopped in its countdown, refused by the gate, the path) can
+                // never leave a Yes behind for a later run, and every run,
+                // Run this test again included, is asked afresh.
+                RulesYes yes = TakeRulesYes(stageId, InjectedWhat);
+
                 // Out here so the catch keeps what the run established: above
                 // all that it keyed, which a fresh object would forget.
                 var facts = new InjectedTransmitFacts();
                 try
                 {
-                    return RunInjected(stageId, facts);
+                    return RunInjected(stageId, facts, yes);
                 }
                 catch (Exception ex)
                 {
@@ -442,10 +467,14 @@ namespace Radios.ChainChecks
                     facts.Detail = "The injected check failed unexpectedly: " + ex.Message;
                     return facts;
                 }
+                finally { AuditUnusedRulesYes(yes); }
             };
         }
 
-        private InjectedTransmitFacts RunInjected(string stageId, InjectedTransmitFacts facts)
+        private const string InjectedWhat = "the injected transmit check";
+        private const string SpokenWhat = "the spoken transmit check";
+
+        private InjectedTransmitFacts RunInjected(string stageId, InjectedTransmitFacts facts, RulesYes yes)
         {
             FlexBase rig = FixerTransmitBoundary.Safely(_radio);
 
@@ -455,73 +484,14 @@ namespace Radios.ChainChecks
             // without consulting it.
             facts.ConditioningActive = TxDifferentialCapture.ConditioningActive(rig);
 
-            // The reference in Check your audio shares the transmit player
-            // (Unified takes, round five, 7e; Noel 2026-11-06 03:14). Armed, this
-            // stage's voice would take it over and its stop would disarm it;
-            // in the silence after its end, the stage would replace that
-            // silence and its stop would hand the microphone back while a hand
-            // mic may still key the radio. Refused before the gate is asked, so
-            // nothing is charged, armed or keyed, and the stage reads as not run.
-            string inTheWay = ReferenceInTheWay(rig);
-            if (inTheWay.Length > 0)
+            // Everything that may stop this stage before its countdown, in the
+            // one order the transmit rules question shares (see Walk): the
+            // reference, the callsign, the hold, the teardown, the gate, the
+            // injection path, then the transmit rules.
+            Walked w = Walk(rig, stageId, spoken: false, InjectedWhat, speak: true, yes);
+            if (w.StoppedAt != PreflightStep.Clear)
             {
-                Tracing.TraceLine("FixerTransmitAudioBoundary: injected transmit not run — "
-                                  + inTheWay, TraceLevel.Warning);
-                facts.Detail = inTheWay;
-                return facts;
-            }
-
-            // Facts the gate is not allowed to take on trust, read from the
-            // radio itself. This stage keys MOX, so the transmit power — not
-            // tune power — is what the low-power ceiling judges (#180).
-            // No callsign, no transmit (#335), asked here, before the gate and
-            // the countdown, so the stage is not counted down and then refused
-            // at its key, and its page says what the operator heard rather than
-            // that the radio never reported transmitting.
-            string noCallsign = TransmitKillSwitch.RefusedForNoCallsign(rig, "the injected transmit check");
-            if (noCallsign != null)
-            {
-                facts.Detail = noCallsign;
-                return facts;
-            }
-            // The transmit rules (#1307), asked here for the same reason.
-            string rules = TransmitKillSwitch.RefusedByTransmitRules(rig, "the injected transmit check");
-            if (rules != null)
-            {
-                facts.Detail = rules;
-                return facts;
-            }
-
-            FixerTransmitGate.Decision d = _gate.Request(
-                _gate.RunId, stageId, stageTransmits: true,
-                radioReachable: rig != null,
-                rigIsKeyed: FixerTransmitBoundary.ReadKeyed(rig),
-                transmitPowerWatts: FixerTransmitBoundary.ReadTransmitPowerWatts(
-                    rig, tuneCarrier: false));
-
-            if (!d.Allowed)
-            {
-                Tracing.TraceLine("FixerTransmitAudioBoundary: injected transmit refused ("
-                                  + d.Why + ") — " + d.Explanation, TraceLevel.Warning);
-                // The gate's own words, verbatim — every refusal it writes
-                // already says that nothing was transmitted, and wrapping it
-                // would say it twice.
-                facts.Detail = d.Explanation;
-                return facts;
-            }
-
-            // The injected probes ride the PC-audio transmit path; the rig
-            // already knows, in reviewed words, every way that path can be
-            // shut. Keying with the path shut would put dead air on the air
-            // and then truthfully report that nothing arrived — a measurement
-            // of the wrong thing.
-            string pathTrouble = SafeTonePathTrouble(rig);
-            if (pathTrouble.Length > 0)
-            {
-                Tracing.TraceLine("FixerTransmitAudioBoundary: injected transmit not run — "
-                                  + pathTrouble, TraceLevel.Warning);
-                facts.Detail = "Nothing was transmitted — the injection path is not "
-                             + "available. " + pathTrouble;
+                facts.Detail = w.Detail;
                 return facts;
             }
 
@@ -575,14 +545,22 @@ namespace Radios.ChainChecks
 
                     Tracing.TraceLine("FixerTransmitAudioBoundary: keying for the injected "
                                       + "probes", TraceLevel.Info);
-                    if (!TransmitKillSwitch.RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox))
+                    // The operator's Yes, if any, travels into the raise by hand
+                    // (J3), never as the send's connection pin.
+                    if (!TransmitKillSwitch.RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox,
+                                                         null, yes?.Admission))
                     {
                         facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                      ?? "Nothing was transmitted, because no way to stop the "
                                       + "transmission was in place.";
+                        AuditRulesYesAtTheKey(yes, "the raise refused it, so nothing was transmitted: "
+                                                   + facts.Detail);
                         return facts;
                     }
                     everKeyed = WaitForMox(rig, wantKeyed: true);
+                    AuditRulesYesAtTheKey(yes, everKeyed
+                        ? "the key was made and the radio confirmed transmitting"
+                        : "the key was asked for and the radio never reported transmitting");
 
                     if (!everKeyed)
                     {
@@ -766,14 +744,19 @@ namespace Radios.ChainChecks
         public Func<SpokenTransmitFacts> SpokenTransmit(string stageId)
         {
             if (string.IsNullOrWhiteSpace(stageId)) return null;
+            _spokenStageId = stageId;
 
             return () =>
             {
+                // THE FIRST STATEMENT, as in the injected stage (J3, A1): the
+                // operator's Yes is taken and cleared before anything can return.
+                RulesYes yes = TakeRulesYes(stageId, SpokenWhat);
+
                 // As the injected stage: the catch keeps that it keyed.
                 var facts = new SpokenTransmitFacts();
                 try
                 {
-                    return RunSpoken(stageId, facts);
+                    return RunSpoken(stageId, facts, yes);
                 }
                 catch (Exception ex)
                 {
@@ -782,74 +765,25 @@ namespace Radios.ChainChecks
                     facts.Detail = "The spoken check failed unexpectedly: " + ex.Message;
                     return facts;
                 }
+                finally { AuditUnusedRulesYes(yes); }
             };
         }
 
-        private SpokenTransmitFacts RunSpoken(string stageId, SpokenTransmitFacts facts)
+        private SpokenTransmitFacts RunSpoken(string stageId, SpokenTransmitFacts facts, RulesYes yes)
         {
             FlexBase rig = FixerTransmitBoundary.Safely(_radio);
 
-            // The reference in Check your audio shares the transmit player with
-            // the computer microphone this stage measures (Unified takes, round
-            // five repair, 7h-5; the injected stage's refusal, 7e). Armed, it
-            // takes the microphone's place at this stage's own key, so the
-            // operator's voice would never be what reached the radio; in the
-            // silence after its end the encoder carries zeros instead. Refused
-            // first, in the same order and words, before the gate is asked:
-            // nothing is charged or keyed, and the stage reads as not run.
-            string inTheWay = ReferenceInTheWay(rig);
-            if (inTheWay.Length > 0)
+            // Everything that may stop this stage before its count-in, in the one
+            // order the transmit rules question shares (see Walk): the reference,
+            // the callsign, the hold, the teardown, the gate, the spoken path,
+            // then the transmit rules.
+            Walked w = Walk(rig, stageId, spoken: true, SpokenWhat, speak: true, yes);
+            if (w.StoppedAt != PreflightStep.Clear)
             {
-                Tracing.TraceLine("FixerTransmitAudioBoundary: spoken transmit not run — "
-                                  + inTheWay, TraceLevel.Warning);
-                facts.Detail = inTheWay;
+                facts.Detail = w.Detail;
                 return facts;
             }
-
-            // No callsign, no transmit (#335), asked here, before the gate and
-            // the countdown, so the stage is not counted down and then refused
-            // at its key, and its page says what the operator heard rather than
-            // that the radio never reported transmitting.
-            string noCallsign = TransmitKillSwitch.RefusedForNoCallsign(rig, "the spoken transmit check");
-            if (noCallsign != null)
-            {
-                facts.Detail = noCallsign;
-                return facts;
-            }
-            // The transmit rules (#1307), asked here for the same reason.
-            string rules = TransmitKillSwitch.RefusedByTransmitRules(rig, "the spoken transmit check");
-            if (rules != null)
-            {
-                facts.Detail = rules;
-                return facts;
-            }
-
-            FixerTransmitGate.Decision d = _gate.Request(
-                _gate.RunId, stageId, stageTransmits: true,
-                radioReachable: rig != null,
-                rigIsKeyed: FixerTransmitBoundary.ReadKeyed(rig),
-                transmitPowerWatts: FixerTransmitBoundary.ReadTransmitPowerWatts(
-                    rig, tuneCarrier: false));
-
-            if (!d.Allowed)
-            {
-                Tracing.TraceLine("FixerTransmitAudioBoundary: spoken transmit refused ("
-                                  + d.Why + ") — " + d.Explanation, TraceLevel.Warning);
-                // The gate's own words, verbatim — see the injected stage.
-                facts.Detail = d.Explanation;
-                return facts;
-            }
-
-            string micSource = SafeMicSource(rig);
-            string pathTrouble = TxAudioProbe.SpokenPathTrouble(
-                SafeMode(rig), micSource, SafePcAudio(rig));
-            if (pathTrouble.Length > 0)
-            {
-                Tracing.TraceLine("FixerTransmitAudioBoundary: spoken transmit not run — "
-                                  + pathTrouble, TraceLevel.Warning);
-                facts.Detail = "Nothing was transmitted. " + pathTrouble;
-                return facts;
-            }
+            string micSource = w.MicSource;
 
             // Which microphone is in the path — the whole difference between
             // this stage and the injected one, so the evidence must name it.
@@ -893,14 +827,21 @@ namespace Radios.ChainChecks
 
                 Tracing.TraceLine("FixerTransmitAudioBoundary: keying for the spoken check",
                                   TraceLevel.Info);
-                if (!TransmitKillSwitch.RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox))
+                // The operator's Yes, if any, travels into the raise by hand (J3).
+                if (!TransmitKillSwitch.RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox,
+                                                     null, yes?.Admission))
                 {
                     facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                  ?? "Nothing was transmitted, because no way to stop the "
                                   + "transmission was in place.";
+                    AuditRulesYesAtTheKey(yes, "the raise refused it, so nothing was transmitted: "
+                                               + facts.Detail);
                     return facts;
                 }
                 everKeyed = WaitForMox(rig, wantKeyed: true);
+                AuditRulesYesAtTheKey(yes, everKeyed
+                    ? "the key was made and the radio confirmed transmitting"
+                    : "the key was asked for and the radio never reported transmitting");
 
                 if (!everKeyed)
                 {
@@ -1004,6 +945,476 @@ namespace Radios.ChainChecks
 
             facts.Detail = detail.ToString().TrimEnd();
             return facts;
+        }
+
+        // ================================================================
+        // The transmit rules question (#1307, ruled by Noel 2026-12-11, J3)
+        // ================================================================
+
+        /// <summary>
+        /// The steps a transmit-audio stage passes before its countdown, in the
+        /// ONE order the stage and its transmit rules question share, so the
+        /// question can never be offered for a stage something else would stop.
+        /// </summary>
+        internal enum PreflightStep
+        {
+            /// <summary>Nothing stops the stage.</summary>
+            Clear = 0,
+            /// <summary>The reference in Check your audio is armed or holding its silence.</summary>
+            Reference,
+            /// <summary>No callsign, no transmit (#335).</summary>
+            Callsign,
+            /// <summary>Keying is held after a reflected-power cut (#571).</summary>
+            Hold,
+            /// <summary>An Audio Check teardown holds admission (#835).</summary>
+            Teardown,
+            /// <summary>The Fix tool's own transmit gate refuses.</summary>
+            Gate,
+            /// <summary>The stage's audio path is shut.</summary>
+            Path,
+            /// <summary>The transmit rules (the TX band lockout, the 60 m rule) refuse.</summary>
+            Rules,
+        }
+
+        /// <summary>
+        /// Whether to ask the operator a yes-or-no before running one of the two
+        /// audio stages, and what to put in it. Built only by
+        /// <see cref="PreflightRulesQuestion"/>; the host shows it and, on Yes,
+        /// hands it back to <see cref="AdmitNextRunPastRules"/>.
+        /// </summary>
+        /// <remarks>
+        /// <para><b>Offered ONLY when every other check would let the stage key,
+        /// the transmit rules alone would refuse it, and the Fix tool's load is a
+        /// dummy load declared at the station</b> (ruled by Noel 2026-12-11, J3:
+        /// "I agree to your recommendations on j3"). Into a declared antenna or
+        /// amplifier it is never offered, and the stage refuses as before.</para>
+        /// <para><b>A dummy load declared over a remote session is NOT offered the
+        /// question, the orchestrator's decision</b> (repair round 5, after the
+        /// cold reading's finding 4): the gate caps a remote declaration exactly as
+        /// it caps an antenna because it rests on someone else's word (#247), so it
+        /// is the case where "nothing radiates" is least reliable, and J3 did not
+        /// put it to Noel. It goes back to him as a question.</para>
+        /// <para>The question carries the real reason, the verdict's own sentence
+        /// (never a fixed "not licensed", because a 60 m refusal is usually a dial
+        /// or a width), the declared load in the operator's own words, and the
+        /// transmit POWER SETTING, named as the setting, or that it could not be
+        /// read.</para>
+        /// </remarks>
+        public sealed class RulesQuestion
+        {
+            internal RulesQuestion(bool offer, string runId, string stageId, PreflightStep stoppedAt,
+                                   TransmitVerdict verdict, FixerLoadKind loadKind,
+                                   bool loadDeclaredRemotely, string loadDeclaration,
+                                   int powerSettingWatts)
+            {
+                Offer = offer;
+                RunId = runId ?? "";
+                StageId = stageId ?? "";
+                StoppedAt = stoppedAt;
+                Verdict = verdict;
+                LoadKind = loadKind;
+                LoadDeclaredRemotely = loadDeclaredRemotely;
+                LoadDeclaration = loadDeclaration ?? "";
+                PowerSettingWatts = powerSettingWatts;
+            }
+
+            /// <summary>True when the operator is to be asked.</summary>
+            public bool Offer { get; }
+
+            /// <summary>The run the question was asked in.</summary>
+            public string RunId { get; }
+
+            /// <summary>The stage the question was asked for.</summary>
+            public string StageId { get; }
+
+            /// <summary>The first step that would stop the stage, or Clear.</summary>
+            internal PreflightStep StoppedAt { get; }
+
+            /// <summary>The transmit rules' silent verdict (Allowed when the walk
+            /// stopped before the rules).</summary>
+            public TransmitVerdict Verdict { get; }
+
+            /// <summary>The declared load's kind, as the gate holds it.</summary>
+            public FixerLoadKind LoadKind { get; }
+
+            /// <summary>Whether the load was declared over a remote session.</summary>
+            public bool LoadDeclaredRemotely { get; }
+
+            /// <summary>The declared load, in the operator's own words.</summary>
+            public string LoadDeclaration { get; }
+
+            /// <summary>The transmit power SETTING (<c>XmitPower</c>), in watts; -1
+            /// when it could not be read. A setting, never a measurement.</summary>
+            public int PowerSettingWatts { get; }
+
+            /// <summary>The verdict's own sentence: the real reason.</summary>
+            public string Reason => Verdict.RefusalSentence() ?? "";
+
+            /// <summary>The power setting as the question says it.</summary>
+            public string PowerPhrase => PowerSettingWatts >= 0
+                ? Lexicon.Get("audio.fixer.rules_question_power", ("watts", PowerSettingWatts))
+                : Lexicon.Get("audio.fixer.rules_question_power_unread");
+
+            /// <summary>The question's window title.</summary>
+            public string Title => Lexicon.Get("audio.fixer.rules_question_title");
+
+            /// <summary>The whole question, as the operator reads it.</summary>
+            public string Text => Lexicon.Get("audio.fixer.rules_question",
+                ("reason", Reason), ("load", LoadDeclaration), ("power", PowerPhrase));
+        }
+
+        /// <summary>
+        /// Whether to ask the operator before running <paramref name="stageId"/>,
+        /// and what to ask (#1307, J3; amendment A6 of repair round 5). Silent and
+        /// free of side effects: it speaks nothing, traces nothing but a fault,
+        /// charges nothing and keys nothing.
+        /// </summary>
+        /// <remarks>
+        /// It walks the stage's own steps in the stage's own order, through the
+        /// same method the stage uses (<see cref="Walk"/>), with every step asked
+        /// its silent way: the reference, the callsign, the hold after a
+        /// reflected-power cut, the Audio Check teardown, the gate's
+        /// <c>Request</c> (which decides and charges nothing; <c>NoteKeyed</c>
+        /// charges), the stage's audio path, then the transmit rules' silent
+        /// verdict. "No kill route armed" and "a stop already asked" are met
+        /// inside the stage after the question and are never overridden by it.
+        /// A fault answers "do not ask", so the stage then refuses as it always
+        /// has.
+        /// </remarks>
+        public RulesQuestion PreflightRulesQuestion(string stageId)
+        {
+            try
+            {
+                bool spoken;
+                if (!string.IsNullOrEmpty(_spokenStageId)
+                    && string.Equals(stageId, _spokenStageId, StringComparison.OrdinalIgnoreCase))
+                    spoken = true;
+                else if (!string.IsNullOrEmpty(_injectedStageId)
+                         && string.Equals(stageId, _injectedStageId, StringComparison.OrdinalIgnoreCase))
+                    spoken = false;
+                else
+                    return NotAsked(stageId);
+
+                FlexBase rig = FixerTransmitBoundary.Safely(_radio);
+                Walked w = Walk(rig, stageId, spoken, spoken ? SpokenWhat : InjectedWhat,
+                                speak: false, yes: null);
+                bool dummyLoadHere = _gate.LoadKind == FixerLoadKind.DummyLoad
+                                     && !_gate.LoadDeclaredRemotely;
+                return new RulesQuestion(
+                    offer: w.StoppedAt == PreflightStep.Rules && dummyLoadHere,
+                    _gate.RunId, stageId, w.StoppedAt, w.Verdict, _gate.LoadKind,
+                    _gate.LoadDeclaredRemotely, _gate.LoadDeclaration, w.PowerSettingWatts);
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("FixerTransmitAudioBoundary: the transmit rules question could not be "
+                                  + "prepared, so it is not asked — " + ex.Message, TraceLevel.Warning);
+                return NotAsked(stageId);
+            }
+        }
+
+        private RulesQuestion NotAsked(string stageId) =>
+            new RulesQuestion(false, _gate.RunId, stageId, PreflightStep.Clear, TransmitVerdict.Allowed,
+                              _gate.LoadKind, _gate.LoadDeclaredRemotely, _gate.LoadDeclaration, -1);
+
+        /// <summary>
+        /// The operator answered Yes to <paramref name="answeredYes"/>: the NEXT
+        /// run of that stage may key once past the transmit rules (#1307, J3;
+        /// amendment A1 of repair round 5). A one-shot value: the stage takes it,
+        /// reading and clearing it, as its very first statement, and it is void
+        /// there unless the run, the stage, the load's kind and its remoteness are
+        /// all still what they were at the question. Null, or a question that was
+        /// not offered, withdraws anything still held.
+        /// </summary>
+        public void AdmitNextRunPastRules(RulesQuestion answeredYes)
+        {
+            if (answeredYes == null || !answeredYes.Offer)
+            {
+                RulesQuestion withdrawn = Interlocked.Exchange(ref _rulesYes, null);
+                if (withdrawn != null)
+                    Tracing.TraceLine("FixerTransmitAudioBoundary: an untaken Yes for " + withdrawn.StageId
+                                      + " was withdrawn", TraceLevel.Info);
+                return;
+            }
+            Interlocked.Exchange(ref _rulesYes, answeredYes);
+        }
+
+        /// <summary>The operator's Yes as the stage carries it to its key.</summary>
+        private sealed class RulesYes
+        {
+            internal RulesYes(RulesQuestion question, TransmitRulesAdmission admission)
+            {
+                Question = question;
+                Admission = admission;
+            }
+
+            internal RulesQuestion Question { get; }
+            internal TransmitRulesAdmission Admission { get; }
+            internal bool Audited { get; set; }
+        }
+
+        /// <summary>
+        /// Take the operator's Yes for this run of <paramref name="stageId"/>:
+        /// read it and clear it in one step, and keep it only if the run, the
+        /// stage, the load's kind and its remoteness are what they were at the
+        /// question, and the load is a dummy load declared at the station. A Yes
+        /// that does not match is void, traced, and the stage is asked the rules
+        /// as usual.
+        /// </summary>
+        private RulesYes TakeRulesYes(string stageId, string what)
+        {
+            RulesQuestion q = Interlocked.Exchange(ref _rulesYes, null);
+            if (q == null) return null;
+
+            string voidBecause = null;
+            if (!string.Equals(q.RunId, _gate.RunId, StringComparison.Ordinal))
+                voidBecause = "it was given in another run";
+            else if (!string.Equals(q.StageId, stageId, StringComparison.OrdinalIgnoreCase))
+                voidBecause = "it was given for another check (" + q.StageId + ")";
+            else if (q.LoadKind != _gate.LoadKind || q.LoadDeclaredRemotely != _gate.LoadDeclaredRemotely)
+                voidBecause = "the load was declared again as " + _gate.LoadKind
+                            + (_gate.LoadDeclaredRemotely ? ", remotely" : "");
+            else if (q.LoadKind != FixerLoadKind.DummyLoad || q.LoadDeclaredRemotely)
+                voidBecause = "only a dummy load declared at the station may be admitted";
+
+            if (voidBecause != null)
+            {
+                Tracing.TraceLine("FixerTransmitAudioBoundary: the operator's Yes is void for " + what
+                                  + ", because " + voidBecause + "; the transmit rules are asked as usual",
+                                  TraceLevel.Warning);
+                return null;
+            }
+            return new RulesYes(q, new TransmitRulesAdmission(what));
+        }
+
+        /// <summary>
+        /// THE AUDIT LINE (finding 17; amendment A3), written at the key, by this
+        /// boundary, once per Yes: that the operator answered Yes, what the rules
+        /// said where the key was judged, the question's verdict beside it when
+        /// they differ, the declared load, the power setting, how many times the
+        /// judge was asked under the Yes, and whether the key happened.
+        /// </summary>
+        private static void AuditRulesYesAtTheKey(RulesYes yes, string outcome)
+        {
+            if (yes == null || yes.Audited) return;
+            yes.Audited = true;
+
+            RulesQuestion q = yes.Question;
+            TransmitRulesAdmission a = yes.Admission;
+            TransmitVerdict? atKey = a.WouldHaveRefusedOn;
+            var line = new StringBuilder("FixerTransmitAudioBoundary: TRANSMIT RULES, THE OPERATOR'S YES: ");
+            line.Append(a.What).Append(" into ").Append(DescribeLoad(q))
+                .Append(", transmit power setting ").Append(DescribePower(q.PowerSettingWatts))
+                .Append("; at the key the rules ")
+                .Append(atKey.HasValue ? DescribeVerdict(atKey.Value) : "were never asked");
+            if (!atKey.HasValue || atKey.Value != q.Verdict)
+                line.Append("; at the question they ").Append(DescribeVerdict(q.Verdict));
+            line.Append("; asked ").Append(a.Asks.ToString(CultureInfo.InvariantCulture))
+                .Append(" times under the Yes, silently, refused at none; ").Append(outcome);
+            Tracing.TraceLine(line.ToString(), TraceLevel.Warning);
+        }
+
+        /// <summary>
+        /// The same line for a Yes whose stage ended before its key: one line per
+        /// Yes either way, so a Yes is never read later as a transmission.
+        /// </summary>
+        private static void AuditUnusedRulesYes(RulesYes yes) =>
+            AuditRulesYesAtTheKey(yes, "the check ended before its key, so the Yes was not used and nothing "
+                                       + "was transmitted under it");
+
+        private static string DescribeLoad(RulesQuestion q) =>
+            "\"" + q.LoadDeclaration + "\" (" + q.LoadKind
+            + (q.LoadDeclaredRemotely ? ", declared remotely" : ", declared at the station") + ")";
+
+        private static string DescribePower(int watts) =>
+            watts >= 0 ? watts.ToString(CultureInfo.InvariantCulture) + " W" : "unreadable";
+
+        private static string DescribeVerdict(TransmitVerdict v) =>
+            v.IsAllowed ? "admitted it"
+                        : "would have refused it (lockout " + v.Lockout + ", 60 m " + v.SixtyMeter + ")";
+
+        /// <summary>Where <see cref="Walk"/> stopped, and what it read on the way.</summary>
+        private sealed class Walked
+        {
+            internal PreflightStep StoppedAt = PreflightStep.Clear;
+            internal string Detail = "";
+            internal TransmitVerdict Verdict = TransmitVerdict.Allowed;
+            internal int PowerSettingWatts = -1;
+            internal string MicSource = "";
+
+            internal Walked Stop(PreflightStep step, string detail)
+            {
+                StoppedAt = step;
+                Detail = detail ?? "";
+                return this;
+            }
+        }
+
+        /// <summary>
+        /// Everything that may stop an audio stage before its countdown, in ONE
+        /// order, shared by the stage (<paramref name="speak"/> true: each step
+        /// asked its speaking way, as the stage always has) and by the transmit
+        /// rules question (false: each asked silently). One method, so the
+        /// question and the stage cannot drift (amendment A6, finding 13): the
+        /// operator hears the first thing that would stop them.
+        /// </summary>
+        /// <remarks>
+        /// <para>The order: the reference in Check your audio; the callsign
+        /// (#335); the hold after a reflected-power cut (#571); an Audio Check
+        /// teardown (#835); the gate; the stage's audio path; the transmit rules
+        /// (#1307). Until repair round 5 the rules were asked second, before the
+        /// gate, and the hold and the teardown were met only at the key, after the
+        /// countdown. All of them are asked before the gate is charged, the tone
+        /// armed or the countdown started, so nothing is charged, armed or keyed
+        /// and the stage reads as not run.</para>
+        /// <para>With the operator's Yes (<paramref name="yes"/>), the rules step
+        /// consults the judge silently, records the verdict and stops nothing.
+        /// The steps before it are never covered by a Yes.</para>
+        /// </remarks>
+        private Walked Walk(FlexBase rig, string stageId, bool spoken, string what, bool speak, RulesYes yes)
+        {
+            var w = new Walked();
+            string stage = spoken ? "spoken" : "injected";
+
+            // The reference in Check your audio shares the transmit player
+            // (Unified takes, round five, 7e and 7h-5; Noel 2026-11-06 03:14).
+            // Armed, the injected stage's voice would take it over and its stop
+            // would disarm it, and at the spoken stage's key it would take the
+            // microphone's place; in the silence after its end the stage would
+            // replace that silence, or carry zeros, and a hand mic may still key
+            // the radio. Its own words, traced or not, are already silent.
+            string inTheWay = ReferenceInTheWay(rig);
+            if (inTheWay.Length > 0)
+            {
+                if (speak)
+                    Tracing.TraceLine("FixerTransmitAudioBoundary: " + stage + " transmit not run — "
+                                      + inTheWay, TraceLevel.Warning);
+                return w.Stop(PreflightStep.Reference, inTheWay);
+            }
+
+            // No callsign, no transmit (#335), before the gate and the countdown,
+            // so the stage is not counted down and then refused at its key, and its
+            // page says what the operator heard rather than that the radio never
+            // reported transmitting.
+            if (speak)
+            {
+                string noCallsign = TransmitKillSwitch.RefusedForNoCallsign(rig, what);
+                if (noCallsign != null) return w.Stop(PreflightStep.Callsign, noCallsign);
+            }
+            else if (CallsignMissingSilently(rig))
+                return w.Stop(PreflightStep.Callsign, FlexBase.NoCallsignRefusal);
+
+            // The hold after a reflected-power cut (#571): the raise would refuse
+            // it at the key, after the countdown; asked here so it is said first.
+            if (speak)
+            {
+                string held = TransmitKillSwitch.HeldAfterCut();
+                if (held != null)
+                {
+                    Tracing.TraceLine("FixerTransmitAudioBoundary: " + stage + " transmit not run — "
+                                      + "keying is held after a reflected-power cut", TraceLevel.Warning);
+                    return w.Stop(PreflightStep.Hold, held);
+                }
+            }
+            else if (HeldSilently())
+                return w.Stop(PreflightStep.Hold, "");
+
+            // An Audio Check teardown (#835): EnqueueKeyOn would refuse the key,
+            // behind a raise that returned true; asked here for the same reason.
+            if (rig != null && (speak ? rig.RefusedForCheckTeardown(what) : TeardownSilently(rig)))
+                return w.Stop(PreflightStep.Teardown, Lexicon.Get("audio.check.teardown_refuses"));
+
+            // Facts the gate is not allowed to take on trust, read from the radio
+            // itself. These stages key MOX, so the transmit power setting, not tune
+            // power, is what the low-power ceiling judges (#180).
+            w.PowerSettingWatts = FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false);
+            FixerTransmitGate.Decision d = _gate.Request(
+                _gate.RunId, stageId, stageTransmits: true,
+                radioReachable: rig != null,
+                rigIsKeyed: FixerTransmitBoundary.ReadKeyed(rig),
+                transmitPowerWatts: w.PowerSettingWatts);
+            if (!d.Allowed)
+            {
+                if (speak)
+                    Tracing.TraceLine("FixerTransmitAudioBoundary: " + stage + " transmit refused ("
+                                      + d.Why + ") — " + d.Explanation, TraceLevel.Warning);
+                // The gate's own words, verbatim — every refusal it writes
+                // already says that nothing was transmitted, and wrapping it
+                // would say it twice.
+                return w.Stop(PreflightStep.Gate, d.Explanation);
+            }
+
+            // The stage's audio path. The injected probes ride the PC-audio
+            // transmit path; the rig already knows, in reviewed words, every way
+            // that path can be shut. Keying with the path shut would put dead air
+            // on the air and then truthfully report that nothing arrived — a
+            // measurement of the wrong thing.
+            if (spoken)
+            {
+                w.MicSource = SafeMicSource(rig);
+                string spokenTrouble = TxAudioProbe.SpokenPathTrouble(SafeMode(rig), w.MicSource, SafePcAudio(rig));
+                if (spokenTrouble.Length > 0)
+                {
+                    if (speak)
+                        Tracing.TraceLine("FixerTransmitAudioBoundary: spoken transmit not run — "
+                                          + spokenTrouble, TraceLevel.Warning);
+                    return w.Stop(PreflightStep.Path, "Nothing was transmitted. " + spokenTrouble);
+                }
+            }
+            else
+            {
+                string toneTrouble = SafeTonePathTrouble(rig);
+                if (toneTrouble.Length > 0)
+                {
+                    if (speak)
+                        Tracing.TraceLine("FixerTransmitAudioBoundary: injected transmit not run — "
+                                          + toneTrouble, TraceLevel.Warning);
+                    return w.Stop(PreflightStep.Path, "Nothing was transmitted — the injection path is not "
+                                                      + "available. " + toneTrouble);
+                }
+            }
+
+            // The transmit rules (#1307), last: the question is offered only where
+            // nothing else would stop the stage. Silently for the question; with the
+            // operator's Yes, silently and refusing nothing; otherwise asked the
+            // speaking way, which says and traces the refusal, as it always has.
+            if (!speak)
+            {
+                w.Verdict = SilentRulesVerdict(rig);
+                return w.Verdict.IsAllowed ? w : w.Stop(PreflightStep.Rules, w.Verdict.RefusalSentence());
+            }
+            if (yes != null)
+            {
+                w.Verdict = SilentRulesVerdict(rig);
+                yes.Admission.NoteAtTheCheck(w.Verdict);
+                return w;
+            }
+            string rules = TransmitKillSwitch.RefusedByTransmitRules(rig, what);
+            if (rules != null) return w.Stop(PreflightStep.Rules, rules);
+            return w;
+        }
+
+        private static bool CallsignMissingSilently(FlexBase rig)
+        {
+            if (rig == null) return false;
+            try { return rig.OperatorCallsignMissing; } catch { return false; }
+        }
+
+        private static bool HeldSilently()
+        {
+            try { return FlexBase.IsTransmitHeld?.Invoke() == true; } catch { return false; }
+        }
+
+        private static bool TeardownSilently(FlexBase rig)
+        {
+            try { return rig.TeardownInProgress; } catch { return false; }
+        }
+
+        private static TransmitVerdict SilentRulesVerdict(FlexBase rig)
+        {
+            if (rig == null) return TransmitVerdict.Allowed;
+            try { return rig.TransmitRulesVerdict(sixtyMeterRule: true); }
+            catch { return TransmitVerdict.Allowed; }
         }
 
         // ================================================================

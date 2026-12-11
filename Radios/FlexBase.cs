@@ -8862,8 +8862,10 @@ namespace Radios
             if (RefusedForCheckTeardown("transmit")) return;
             if (RefusedForNoCallsign("transmit")) return;   // #335
             // #1307: the lockout and the 60 m rules; never for the automatic
-            // tuner's own queued key, which has tune's treatment (J9, repair 4).
-            if (!t_tunerKeySkipsTransmitRules && RefusedByTransmitRules("transmit")) return;
+            // tuner's own queued key, which has tune's treatment (J9, repair 4);
+            // and for the one Fix tool key the operator said Yes to (J3, repair 5)
+            // asked silently, never refused.
+            if (!t_tunerKeySkipsTransmitRules && !AskedSilentlyForAdmittedKey(this) && RefusedByTransmitRules("transmit")) return;
             if (TxReferenceArmed) txFilePlayer.RestartOnNextBuffer();
             // A new transmission, counted under the falling cue's gate before
             // it is queued (repair round 6, #863 S1): a falling cue being
