@@ -372,7 +372,7 @@ namespace Radios
         /// before the command goes and ignores the answer, so a refused write
         /// left the cache, Home's mark and the transmit rules on a value the
         /// radio never took. Until the answer, the value is in flight, and the
-        /// rules judge it (<see cref="PlannedTxOffsetMhz"/>); acknowledged, it
+        /// rules judge it (<see cref="PlannedTxOffsetsMhz"/>); acknowledged, it
         /// goes into FlexLib's cache through the slice's own status parser;
         /// refused, the cache keeps the radio's value and the refusal is
         /// traced.</para>
@@ -432,14 +432,33 @@ namespace Radios
                 }
             }
             if (reply.Acknowledged)
+            {
                 // Into FlexLib's cache as the radio's own report would put it;
                 // the change notification that raises reconciles to nothing.
-                slice.StatusUpdate("tx_offset_freq=" + value);
+                // Only while the slice is in OUR list (repair 4, F2): a slice in
+                // it is ready, so the status parser's trailing CheckReady does
+                // nothing, whereas a slice not yet ours (the recall's reach) or
+                // already removed could be raised as newly added and put in our
+                // list as a phantom. A slice not yet ours takes the value when it
+                // arrives: it arrives disagreeing and is corrected like any
+                // arrival. The check and the update run on FlexLib's receive
+                // thread, where a removal's status runs too, so no removal can
+                // fall between them; the update runs outside our lock, as
+                // FlexLib raises slice notifications under no lock of its own.
+                bool ours;
+                var slices = mySlices;
+                if (slices == null) ours = false;
+                else lock (slices) ours = slices.Contains(slice);
+                if (ours) slice.StatusUpdate("tx_offset_freq=" + value);
+                else
+                    Tracing.TraceLine("RepeaterOffset: tx_offset_freq=" + value + " acknowledged for slice " + slice.Index
+                        + ", which is not in our list; its cache is left to the radio's own status", System.Diagnostics.TraceLevel.Info);
+            }
             else
                 Tracing.TraceLine("RepeaterOffset: the radio refused tx_offset_freq=" + value + " for slice " + slice.Index
                     + " (" + reply + "); its own value stands, and no correction sends that value again until the slice's"
                     + " direction or size changes, or a report comes more than " + (TxOffsetCorrectionWindowMs / 1000)
-                    + " seconds from now", System.Diagnostics.TraceLevel.Warning);
+                    + " seconds from now; a memory recall still sends its own offset", System.Diagnostics.TraceLevel.Warning);
         }
 
         /// <summary>How long a <c>tx_offset_freq</c> of ours may go unanswered
@@ -495,21 +514,33 @@ namespace Radios
         /// admitted and the key then waits in the same queue behind any of
         /// these, so the radio keys on THIS value, not the cache's; the
         /// frequency is judged the same way, a tune still on its way included.
+        /// <para><b>A second value (repair 4, F1):</b> while our value is
+        /// unanswered, a correction queued behind it (another client changed
+        /// the direction or size) returns at once if it runs before the answer
+        /// and sends its own value if it runs after; which, depends on timing.
+        /// So when that correction would derive a different value and the guard
+        /// would let it go, both are returned, and both are judged.</para>
         /// </summary>
-        internal double PlannedTxOffsetMhz(Slice slice)
+        internal (double Planned, double? AlsoPlanned) PlannedTxOffsetsMhz(Slice slice)
         {
             var ledger = LedgerFor(slice);
             lock (ledger)
             {
-                if (ledger.Pending != null) return ledger.PendingTx;
-                if (InFlightNow(ledger)) return ledger.InFlight!.Value;
+                if (ledger.Pending != null) return (ledger.PendingTx, null);
+                double? correction = null;
                 if (ledger.QueuedCorrections > 0)
                 {
                     double derived = DerivedTxOffsetMhz(slice.RepeaterOffsetDirection, slice.FMRepeaterOffsetFreq);
-                    if (!GuardWouldHold(ledger, TxOffsetHz(derived), Environment.TickCount64)) return derived;
+                    if (!GuardWouldHold(ledger, TxOffsetHz(derived), Environment.TickCount64)) correction = derived;
                 }
+                if (InFlightNow(ledger))
+                {
+                    double flying = ledger.InFlight!.Value;
+                    return correction is double c && TxOffsetHz(c) != TxOffsetHz(flying) ? (flying, c) : (flying, null);
+                }
+                if (correction is double only) return (only, null);
             }
-            return slice.TXOffsetFreq;
+            return (slice.TXOffsetFreq, null);
         }
 
         /// <summary>True when the loop guard would leave the slice alone rather
@@ -522,7 +553,7 @@ namespace Radios
         /// <summary>
         /// Queue a correction for <paramref name="slices"/>, counted on each
         /// slice until it runs or is dropped, so the transmit rules judge what
-        /// it will send (<see cref="PlannedTxOffsetMhz"/>, repair 3, C1).
+        /// it will send (<see cref="PlannedTxOffsetsMhz"/>, repair 3, C1).
         /// </summary>
         private bool QueueOffsetCorrection(Slice[] slices, FunctionDel run, string name)
         {

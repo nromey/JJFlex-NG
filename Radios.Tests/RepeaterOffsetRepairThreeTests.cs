@@ -328,6 +328,16 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
         rig.Rig.RecallMemory(new Memory(rig.Vendor.Radio, 3));
         Drain(rig);
         Assert.Contains("slice set 0 tx_offset_freq=0.600000", SliceSets(rig, 0));
+        // Repair 4, F2: acknowledged, but not written into the cache of a slice
+        // not yet ours; when it becomes ready it arrives disagreeing and is
+        // corrected like any arrival, and then the cache takes the value.
+        Slice slice = rig.Vendor.Radio.SliceList.Single(s => s.Index == 0);
+        Assert.Equal(0d, slice.TXOffsetFreq);
+        Assert.Empty(Mine(rig.Rig));
+        rig.Vendor.Status("display pan 0x40000001 client_handle=" + H(RigOnVendorRadio.OurHandle) + " waterfall=0x0 center=146.940000 bandwidth=0.200000");
+        Assert.Single(Mine(rig.Rig));
+        Drain(rig);
+        Assert.Equal(0.6, slice.TXOffsetFreq, 6);
     }
 
     /// <summary>A foreign slice active on the radio is never reached by a recall.</summary>
@@ -340,6 +350,131 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
         rig.Rig.RecallMemory(new Memory(rig.Vendor.Radio, 3));
         Drain(rig);
         Assert.Empty(SliceSets(rig, 0));
+    }
+
+    // ---- Repair 4 ----
+
+    /// <summary>F2 (Opus's Q4b): our acknowledgement must not raise, as newly
+    /// added, a slice the radio has already removed. The recall reached our
+    /// active slice before it was ready; it was removed; its pan status came;
+    /// then our answer.</summary>
+    [Fact]
+    public void F2_an_answer_for_a_removed_unready_slice_does_not_put_it_in_our_list()
+    {
+        using var rig = Wired();
+        int? held = null;
+        rig.Vendor.Transport.CommandWritten = c =>
+        {
+            if (c == "memory apply 3") rig.Vendor.Status("slice 0 " + Up600 + " tx_offset_freq=0.000000");
+            if (c.Contains("tx_offset_freq=")) held = rig.Vendor.LastSequence; else rig.Vendor.ReplyOk(rig.Vendor.LastSequence);
+        };
+        Arrives(rig, 0, RigOnVendorRadio.OurHandle, Simplex + " tx_offset_freq=0.000000 active=1", ready: false);
+        Assert.Empty(Mine(rig.Rig));
+        rig.Rig.RecallMemory(new Memory(rig.Vendor.Radio, 3));
+        Drain(rig);
+        Assert.NotNull(held);                                                     // control: the reach sent it
+        rig.Vendor.Status("slice 0 in_use=0");
+        rig.Vendor.Status("display pan 0x40000001 client_handle=" + H(RigOnVendorRadio.OurHandle) + " waterfall=0x0 center=146.940000 bandwidth=0.200000");
+        Assert.Empty(rig.Vendor.Radio.SliceList);
+        Drain(rig);
+        Assert.Empty(Mine(rig.Rig));                                              // control: nothing else adds it
+        rig.Vendor.ReplyOk(held!.Value);
+        Drain(rig);
+        Assert.Empty(Mine(rig.Rig));
+    }
+
+    /// <summary>F1 (Opus's Q1, now an assertion): our minus is in flight; another
+    /// client reports up, queueing a correction that will send plus 0.6 if our
+    /// answer arrives first. A key admitted now is judged on both, and 148.5 is
+    /// outside 2 m for a Technician, so it is refused.</summary>
+    [Fact]
+    public void F1_in_flight_and_a_disagreeing_queued_correction_are_both_judged()
+    {
+        using var k = new RepeaterOffsetRadio();
+        var rig = k.C.F.Rig;
+        int? held = null;
+        k.C.F.Vendor.Transport.CommandWritten = c => { if (c.Contains("tx_offset_freq=")) held = k.C.F.Vendor.LastSequence; else k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence); };
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.minus));
+        k.Drain();
+        Assert.NotNull(held);
+        Assert.True(Judged(rig).IsAllowed);                                       // control: 147.3 in flight, alone
+        k.C.F.Vendor.Status("slice 1 fm_repeater_offset_freq=0.600000 repeater_offset_dir=UP");   // another client
+        Assert.True(rig.QueuedOffsetCorrectionsFor(k.C.Tx) > 0);
+        var reading = rig.TransmitSliceSignal()!.Value;
+        Assert.Equal(147_300_000UL, reading.Hz);
+        Assert.Equal(148_500_000UL, reading.AlsoJudgeHz);
+        Assert.False(Judged(rig).IsAllowed);
+        // What the key would have met: the answer first, then the correction.
+        k.C.F.Vendor.Transport.CommandWritten = c => k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence);
+        k.C.F.Vendor.ReplyOk(held!.Value);
+        k.Drain();
+        Assert.Equal("slice set 1 tx_offset_freq=0.600000", k.OffsetsSent().Last());
+    }
+
+    /// <summary>F1's unmeasured corner: in an FM-like mode nobody has read, a
+    /// slice already judged with and without its offset has no third slot, so
+    /// two disagreeing planned offsets refuse outright.</summary>
+    [Fact]
+    public void F1_in_an_unmeasured_mode_two_planned_offsets_and_the_dial_refuse()
+    {
+        Assert.Equal((147_300_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, null, "FM"));
+        Assert.Equal((147_300_000UL, (ulong?)148_500_000UL), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "FM"));
+        Assert.Equal((147_300_000UL, (ulong?)147_900_000UL), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, null, "NFM"));
+        Assert.Equal((1UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "NFM"));
+        Assert.Equal((147_900_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "USB"));
+        Assert.Equal((147_300_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, -600_000, "FM"));
+    }
+
+    /// <summary>Opus's Q7: a newer Home write queued while an older one is in
+    /// flight is the one judged.</summary>
+    [Fact]
+    public void A_queued_Home_write_outranks_one_in_flight()
+    {
+        using var k = new RepeaterOffsetRadio();
+        var rig = k.C.F.Rig;
+        k.C.F.Vendor.Transport.CommandWritten = c => { if (!c.Contains("tx_offset_freq=")) k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence); };
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.plus));
+        k.Drain();
+        Assert.Equal(148_500_000UL, JudgedHz(rig));                               // control: +0.6 in flight
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.off));
+        Assert.Equal(147_900_000UL, JudgedHz(rig));
+    }
+
+    /// <summary>Opus's Q8, the send-counting version: an older answer does not
+    /// end a newer value's flight.</summary>
+    [Fact]
+    public void An_older_answer_leaves_a_newer_send_in_flight()
+    {
+        using var k = new RepeaterOffsetRadio();
+        var rig = k.C.F.Rig;
+        var held = new List<int>();
+        k.C.F.Vendor.Transport.CommandWritten = c => { if (c.Contains("tx_offset_freq=")) held.Add(k.C.F.Vendor.LastSequence); else k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence); };
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.minus));
+        k.Drain();
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.plus));
+        k.Drain();
+        Assert.Equal(2, held.Count);
+        Assert.Equal(148_500_000UL, JudgedHz(rig));                               // control
+        k.C.F.Vendor.ReplyOk(held[0]);                                            // the minus's answer
+        Assert.Equal(148_500_000UL, JudgedHz(rig));                               // still the plus
+        k.Drain();
+        Assert.Equal(2, k.OffsetsSent().Count);                                   // nothing re-sent while the plus flies
+    }
+
+    /// <summary>Opus's Q9: a correction the queue refuses is never counted.</summary>
+    [Fact]
+    public void A_correction_the_queue_refuses_is_not_counted()
+    {
+        using var k = new RepeaterOffsetRadio();
+        var rig = k.C.F.Rig;
+        rig.q.MainLoop = false;
+        try
+        {
+            rig.RecallMemory(k.Memory(3, Up600));                                 // its answer queues while the loop is closed
+            Assert.Equal(0, rig.QueuedOffsetCorrectionsFor(k.C.Tx));
+            Assert.Equal(147_900_000UL, JudgedHz(rig));
+        }
+        finally { rig.q.MainLoop = true; }
     }
 
     // ---- Lower notes ----
