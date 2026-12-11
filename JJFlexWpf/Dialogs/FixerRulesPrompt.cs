@@ -20,8 +20,9 @@ namespace JJFlexWpf.Dialogs;
 /// </para>
 /// <para>
 /// <b>No is the default</b> and what Escape and closing the window answer, so a
-/// stray Enter or a reflexive Escape costs nothing: the check is then run
-/// without the Yes and refuses exactly as it always has, saying the reason once.
+/// stray Enter or a reflexive Escape costs nothing: the check is then refused,
+/// not run, with the reason the question showed, said once (repair round 6: a
+/// declined question is its own outcome, never a run that is judged again).
 /// Only a press of the Yes button answers Yes (<see cref="Decide"/>).
 /// </para>
 /// <para>

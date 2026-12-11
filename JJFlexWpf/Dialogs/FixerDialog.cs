@@ -1351,12 +1351,15 @@ document.addEventListener('keydown', function (e) {
         // every run, Run this test again included; nothing is remembered.
         // Offered only for the two audio checks, only when the rules alone
         // would stop them, and only into a dummy load declared at the station.
-        // On No, Escape or close the stage runs as it always has and its own
-        // ask says the refusal once.
-        bool admitted = AskTransmitRulesQuestion(stageId);
+        // A declined question (No, Escape, the close button, anything but an
+        // explicit Yes) is its own outcome (repair round 6, the orchestrator's
+        // decision): the stage is refused at its first statement with the reason
+        // the question showed, and is never judged again, so a verdict that
+        // changed while the question was open cannot turn the No into a key.
+        bool answered = AskTransmitRulesQuestion(stageId);
         if (_closing)
         {
-            if (admitted) _audio?.AdmitNextRunPastRules(null);
+            if (answered) _audio?.AdmitNextRunPastRules(null);
             return;
         }
 
@@ -1380,8 +1383,8 @@ document.addEventListener('keydown', function (e) {
                 .Run(() => _run.RunStage(stageId, token))
                 .ContinueWith(t =>
                 {
-                    // As the synchronous path: a Yes the stage never took is withdrawn.
-                    if (admitted) _audio?.AdmitNextRunPastRules(null);
+                    // As the synchronous path: an answer the stage never took is withdrawn.
+                    if (answered) _audio?.AdmitNextRunPastRules(null);
                     if (t.IsFaulted)
                     {
                         Tracing.TraceLine("FixerDialog: stage " + stageId + " faulted — "
@@ -1412,21 +1415,32 @@ document.addEventListener('keydown', function (e) {
         }
         finally
         {
-            // The stage takes the operator's Yes as its very first statement;
-            // a Yes it never took (the stage was not bound, or the engine did
+            // The stage takes the operator's answer as its very first statement;
+            // an answer it never took (the stage was not bound, or the engine did
             // not reach it) is withdrawn here, so it can never reach a later run.
-            if (admitted) _audio?.AdmitNextRunPastRules(null);
+            if (answered) _audio?.AdmitNextRunPastRules(null);
             FinishStage(stageId, again, result);
         }
     }
 
     /// <summary>
     /// Put the transmit rules question for <paramref name="stageId"/>, if the
-    /// boundary says to, and on Yes hand the answer back to the boundary for the
-    /// stage's next run (#1307, J3). True when the operator answered Yes.
-    /// Silent when there is nothing to ask: the boundary's preflight speaks
-    /// nothing, charges nothing and keys nothing.
+    /// boundary says to, and hand the answer back to the boundary for the
+    /// stage's next run (#1307, J3). True when an answer was handed back, Yes or
+    /// No; false when nothing was asked. Silent when there is nothing to ask: the
+    /// boundary's preflight speaks nothing, charges nothing and keys nothing.
     /// </summary>
+    /// <remarks>
+    /// <b>A declined question is its own outcome</b> (repair round 6, the
+    /// orchestrator's decision, after a re-check reproduced a key on "No"): No,
+    /// Escape, the close button, anything <see cref="FixerRulesPrompt.Decide"/>
+    /// maps to No, is handed to the boundary as a No, and the stage then refuses
+    /// at its first statement with the reason the question showed, said once in
+    /// the stage's own refusal words, and finishes through
+    /// <see cref="FinishStage"/> like any refused stage. Until then a No simply
+    /// ran the stage, whose fresh ask could find the radio moved inside the
+    /// rules while the question was open, and key.
+    /// </remarks>
     private bool AskTransmitRulesQuestion(string stageId)
     {
         if (_audio == null) return false;
@@ -1448,7 +1462,11 @@ document.addEventListener('keydown', function (e) {
                           + answer + " (load " + question.LoadKind + ", power setting "
                           + (question.PowerSettingWatts >= 0 ? question.PowerSettingWatts + " W" : "unreadable")
                           + ")", TraceLevel.Info);
-        if (answer != FixerRulesPrompt.Answer.Yes) return false;
+        if (answer != FixerRulesPrompt.Answer.Yes)
+        {
+            _audio.DeclineNextRunPastRules(question);
+            return true;
+        }
         _audio.AdmitNextRunPastRules(question);
         return true;
     }

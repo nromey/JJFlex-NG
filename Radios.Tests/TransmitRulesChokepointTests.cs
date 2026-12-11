@@ -348,10 +348,17 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         string fixAudio = Src("Radios/ChainChecks/FixerTransmitAudioBoundary.cs");
         Assert.Contains("private const string InjectedWhat = \"the injected transmit check\";", fixAudio, StringComparison.Ordinal);
         Assert.Contains("private const string SpokenWhat = \"the spoken transmit check\";", fixAudio, StringComparison.Ordinal);
-        Assert.Contains("Walked w = Walk(rig, stageId, spoken: false, InjectedWhat, speak: true, yes);", fixAudio, StringComparison.Ordinal);
-        Assert.Contains("Walked w = Walk(rig, stageId, spoken: true, SpokenWhat, speak: true, yes);", fixAudio, StringComparison.Ordinal);
+        // Repair round 6, changed on purpose: the walk carries the operator's answer,
+        // Yes or No (a No refuses before the first step, with the question's verdict,
+        // through FlexBase.TransmitRulesRefusalFor, in the same words), so the
+        // variable is named for it.
+        Assert.Contains("Walked w = Walk(rig, stageId, spoken: false, InjectedWhat, speak: true, answer);", fixAudio, StringComparison.Ordinal);
+        Assert.Contains("Walked w = Walk(rig, stageId, spoken: true, SpokenWhat, speak: true, answer);", fixAudio, StringComparison.Ordinal);
         Assert.Contains("string rules = TransmitKillSwitch.RefusedByTransmitRules(rig, what);", fixAudio, StringComparison.Ordinal);
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(fixAudio, "RefusedByTransmitRules\\("));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(fixAudio, "TransmitRulesRefusalFor\\("));
+        Assert.Contains("said = rig?.TransmitRulesRefusalFor(q.Verdict, what);", fixAudio, StringComparison.Ordinal);
+
         Assert.DoesNotContain("RefusedByTransmitRules", Src("Radios/ChainChecks/FixerTransmitBoundary.cs"), StringComparison.Ordinal);
 
         // RaiseCarrier: for MOX only, and before the lock block records the carrier. Repair

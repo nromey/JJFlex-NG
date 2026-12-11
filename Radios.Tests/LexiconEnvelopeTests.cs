@@ -3350,6 +3350,9 @@ namespace Radios.Tests
                 "audio.fixer.rules_question_yes_help",
                 "audio.fixer.rules_question_no",
                 "audio.fixer.rules_question_no_help",
+                // ...and #1307 repair 6: a declined question refuses the check.
+                // WORDING PLACEHOLDER: DRAFT.
+                "audio.fixer.rules_question_declined",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

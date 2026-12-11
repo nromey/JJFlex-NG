@@ -1772,5 +1772,7 @@
   "audio.fixer.rules_question_yes": {"text": "Yes, transmit this once", "delivery": null},
   "audio.fixer.rules_question_yes_help": {"text": "Runs this check once, into the dummy load you declared, although the transmit rules would refuse it. The next run asks again.", "delivery": null},
   "audio.fixer.rules_question_no": {"text": "No, do not transmit", "delivery": null},
-  "audio.fixer.rules_question_no_help": {"text": "Nothing is transmitted. The check is refused, as it would be without this question.", "delivery": null}
+  "audio.fixer.rules_question_no_help": {"text": "Nothing is transmitted. The check is refused, as it would be without this question.", "delivery": null},
+  "_note_1307_r6_rules_declined": "WORDING PLACEHOLDER: DRAFT PROSE: junk box batch 31 repair 6, 2026-12-11. audio.fixer.rules_question_declined follows the transmit rules refusal sentence in the check's detail on the Fix tool's page and in its report when the operator answered No (or Escape, or closed) to the transmit rules question: the check is refused, not run. It is not spoken on its own; the refusal sentence is. For Codex to word; not approved copy.",
+  "audio.fixer.rules_question_declined": {"text": "You answered No, so the check was not run and nothing was transmitted.", "delivery": null}
 }

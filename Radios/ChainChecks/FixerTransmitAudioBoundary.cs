@@ -237,12 +237,12 @@ namespace Radios.ChainChecks
         private string _spokenStageId = "";
 
         /// <summary>
-        /// The operator's Yes to the transmit rules question (#1307, J3), held for
-        /// the ONE run it was given for and taken, read and cleared, as that
-        /// stage's very first statement; nothing else reads it. See
-        /// <see cref="AdmitNextRunPastRules"/>.
+        /// The operator's answer to the transmit rules question (#1307, J3), Yes or
+        /// No, held for the ONE run it was given for and taken, read and cleared, as
+        /// that stage's very first statement; nothing else reads it. See
+        /// <see cref="AdmitNextRunPastRules"/> and <see cref="DeclineNextRunPastRules"/>.
         /// </summary>
-        private RulesQuestion _rulesYes;
+        private HeldAnswer _rulesAnswer;
 
         private FixerTransmitAudioBoundary(FixerTransmitGate gate,
                                            FixerTransmitBoundary.RadioSource radio,
@@ -442,20 +442,22 @@ namespace Radios.ChainChecks
             return () =>
             {
                 // THE FIRST STATEMENT, before any early return (#1307, J3;
-                // amendment A1 of repair round 5): the operator's Yes, if one
-                // was given for this run, this stage and this load, is taken
-                // and cleared here and nowhere else. So a stage that ends early
-                // (stopped in its countdown, refused by the gate, the path) can
-                // never leave a Yes behind for a later run, and every run,
-                // Run this test again included, is asked afresh.
-                RulesYes yes = TakeRulesYes(stageId, InjectedWhat);
+                // amendment A1 of repair round 5): the operator's answer, if one
+                // was given for this run, is taken and cleared here and nowhere
+                // else. A Yes counts only for this run, this stage and this load;
+                // a No refuses this run before anything else is asked (repair
+                // round 6). So a stage that ends early (stopped in its countdown,
+                // refused by the gate, the path) can never leave an answer behind
+                // for a later run, and every run, Run this test again included,
+                // is asked afresh.
+                RulesAnswer answer = TakeRulesAnswer(stageId, InjectedWhat);
 
                 // Out here so the catch keeps what the run established: above
                 // all that it keyed, which a fresh object would forget.
                 var facts = new InjectedTransmitFacts();
                 try
                 {
-                    return RunInjected(stageId, facts, yes);
+                    return RunInjected(stageId, facts, answer);
                 }
                 catch (Exception ex)
                 {
@@ -467,14 +469,14 @@ namespace Radios.ChainChecks
                     facts.Detail = "The injected check failed unexpectedly: " + ex.Message;
                     return facts;
                 }
-                finally { AuditUnusedRulesYes(yes); }
+                finally { AuditUnusedRulesYes(answer); }
             };
         }
 
         private const string InjectedWhat = "the injected transmit check";
         private const string SpokenWhat = "the spoken transmit check";
 
-        private InjectedTransmitFacts RunInjected(string stageId, InjectedTransmitFacts facts, RulesYes yes)
+        private InjectedTransmitFacts RunInjected(string stageId, InjectedTransmitFacts facts, RulesAnswer answer)
         {
             FlexBase rig = FixerTransmitBoundary.Safely(_radio);
 
@@ -487,8 +489,9 @@ namespace Radios.ChainChecks
             // Everything that may stop this stage before its countdown, in the
             // one order the transmit rules question shares (see Walk): the
             // reference, the callsign, the hold, the teardown, the gate, the
-            // injection path, then the transmit rules.
-            Walked w = Walk(rig, stageId, spoken: false, InjectedWhat, speak: true, yes);
+            // injection path, then the transmit rules. The operator's No to the
+            // transmit rules question stops it first (repair round 6).
+            Walked w = Walk(rig, stageId, spoken: false, InjectedWhat, speak: true, answer);
             if (w.StoppedAt != PreflightStep.Clear)
             {
                 facts.Detail = w.Detail;
@@ -548,17 +551,17 @@ namespace Radios.ChainChecks
                     // The operator's Yes, if any, travels into the raise by hand
                     // (J3), never as the send's connection pin.
                     if (!TransmitKillSwitch.RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox,
-                                                         null, yes?.Admission))
+                                                         null, answer?.Admission))
                     {
                         facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                      ?? "Nothing was transmitted, because no way to stop the "
                                       + "transmission was in place.";
-                        AuditRulesYesAtTheKey(yes, "the raise refused it, so nothing was transmitted: "
-                                                   + facts.Detail);
+                        AuditRulesYesAtTheKey(answer, "the raise refused it, so nothing was transmitted: "
+                                                      + facts.Detail);
                         return facts;
                     }
                     everKeyed = WaitForMox(rig, wantKeyed: true);
-                    AuditRulesYesAtTheKey(yes, everKeyed
+                    AuditRulesYesAtTheKey(answer, everKeyed
                         ? "the key was made and the radio confirmed transmitting"
                         : "the key was asked for and the radio never reported transmitting");
 
@@ -749,14 +752,14 @@ namespace Radios.ChainChecks
             return () =>
             {
                 // THE FIRST STATEMENT, as in the injected stage (J3, A1): the
-                // operator's Yes is taken and cleared before anything can return.
-                RulesYes yes = TakeRulesYes(stageId, SpokenWhat);
+                // operator's answer is taken and cleared before anything can return.
+                RulesAnswer answer = TakeRulesAnswer(stageId, SpokenWhat);
 
                 // As the injected stage: the catch keeps that it keyed.
                 var facts = new SpokenTransmitFacts();
                 try
                 {
-                    return RunSpoken(stageId, facts, yes);
+                    return RunSpoken(stageId, facts, answer);
                 }
                 catch (Exception ex)
                 {
@@ -765,19 +768,20 @@ namespace Radios.ChainChecks
                     facts.Detail = "The spoken check failed unexpectedly: " + ex.Message;
                     return facts;
                 }
-                finally { AuditUnusedRulesYes(yes); }
+                finally { AuditUnusedRulesYes(answer); }
             };
         }
 
-        private SpokenTransmitFacts RunSpoken(string stageId, SpokenTransmitFacts facts, RulesYes yes)
+        private SpokenTransmitFacts RunSpoken(string stageId, SpokenTransmitFacts facts, RulesAnswer answer)
         {
             FlexBase rig = FixerTransmitBoundary.Safely(_radio);
 
             // Everything that may stop this stage before its count-in, in the one
             // order the transmit rules question shares (see Walk): the reference,
             // the callsign, the hold, the teardown, the gate, the spoken path,
-            // then the transmit rules.
-            Walked w = Walk(rig, stageId, spoken: true, SpokenWhat, speak: true, yes);
+            // then the transmit rules. The operator's No to the transmit rules
+            // question stops it first (repair round 6).
+            Walked w = Walk(rig, stageId, spoken: true, SpokenWhat, speak: true, answer);
             if (w.StoppedAt != PreflightStep.Clear)
             {
                 facts.Detail = w.Detail;
@@ -829,17 +833,17 @@ namespace Radios.ChainChecks
                                   TraceLevel.Info);
                 // The operator's Yes, if any, travels into the raise by hand (J3).
                 if (!TransmitKillSwitch.RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox,
-                                                     null, yes?.Admission))
+                                                     null, answer?.Admission))
                 {
                     facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                  ?? "Nothing was transmitted, because no way to stop the "
                                   + "transmission was in place.";
-                    AuditRulesYesAtTheKey(yes, "the raise refused it, so nothing was transmitted: "
-                                               + facts.Detail);
+                    AuditRulesYesAtTheKey(answer, "the raise refused it, so nothing was transmitted: "
+                                                  + facts.Detail);
                     return facts;
                 }
                 everKeyed = WaitForMox(rig, wantKeyed: true);
-                AuditRulesYesAtTheKey(yes, everKeyed
+                AuditRulesYesAtTheKey(answer, everKeyed
                     ? "the key was made and the radio confirmed transmitting"
                     : "the key was asked for and the radio never reported transmitting");
 
@@ -979,8 +983,9 @@ namespace Radios.ChainChecks
         /// <summary>
         /// Whether to ask the operator a yes-or-no before running one of the two
         /// audio stages, and what to put in it. Built only by
-        /// <see cref="PreflightRulesQuestion"/>; the host shows it and, on Yes,
-        /// hands it back to <see cref="AdmitNextRunPastRules"/>.
+        /// <see cref="PreflightRulesQuestion"/>; the host shows it and hands the
+        /// answer back: a Yes to <see cref="AdmitNextRunPastRules"/>, anything
+        /// else to <see cref="DeclineNextRunPastRules"/>.
         /// </summary>
         /// <remarks>
         /// <para><b>Offered ONLY when every other check would let the stage key,
@@ -1097,7 +1102,7 @@ namespace Radios.ChainChecks
 
                 FlexBase rig = FixerTransmitBoundary.Safely(_radio);
                 Walked w = Walk(rig, stageId, spoken, spoken ? SpokenWhat : InjectedWhat,
-                                speak: false, yes: null);
+                                speak: false, answer: null);
                 bool dummyLoadHere = _gate.LoadKind == FixerLoadKind.DummyLoad
                                      && !_gate.LoadDeclaredRemotely;
                 return new RulesQuestion(
@@ -1124,47 +1129,107 @@ namespace Radios.ChainChecks
         /// reading and clearing it, as its very first statement, and it is void
         /// there unless the run, the stage, the load's kind and its remoteness are
         /// all still what they were at the question. Null, or a question that was
-        /// not offered, withdraws anything still held.
+        /// not offered, withdraws anything still held, Yes or No.
         /// </summary>
         public void AdmitNextRunPastRules(RulesQuestion answeredYes)
         {
             if (answeredYes == null || !answeredYes.Offer)
             {
-                RulesQuestion withdrawn = Interlocked.Exchange(ref _rulesYes, null);
+                HeldAnswer withdrawn = Interlocked.Exchange(ref _rulesAnswer, null);
                 if (withdrawn != null)
-                    Tracing.TraceLine("FixerTransmitAudioBoundary: an untaken Yes for " + withdrawn.StageId
-                                      + " was withdrawn", TraceLevel.Info);
+                    Tracing.TraceLine("FixerTransmitAudioBoundary: an untaken " + (withdrawn.Yes ? "Yes" : "No")
+                                      + " for " + withdrawn.Question.StageId + " was withdrawn", TraceLevel.Info);
                 return;
             }
-            Interlocked.Exchange(ref _rulesYes, answeredYes);
+            Interlocked.Exchange(ref _rulesAnswer, new HeldAnswer(answeredYes, yes: true));
         }
 
-        /// <summary>The operator's Yes as the stage carries it to its key.</summary>
-        private sealed class RulesYes
+        /// <summary>
+        /// The operator declined <paramref name="answeredNo"/> (No, Escape, the close
+        /// button, anything but an explicit Yes): the NEXT run of that stage is refused
+        /// by the transmit rules, with the reason the question showed, before anything
+        /// else is asked (#1307; repair round 6 of junk box batch 31, the
+        /// orchestrator's decision). Nothing is judged again, charged, armed, counted
+        /// down or keyed, so a verdict that changed while the question was open (the
+        /// dial moved, another client retuned) can never turn a No into a key. The
+        /// refusal is said once and traced once in the stage's own words
+        /// (<c>FlexBase.TransmitRulesRefusalFor</c>), and the stage's detail records
+        /// that the operator answered No.
+        /// </summary>
+        /// <remarks>
+        /// The same one-shot as a Yes: taken, read and cleared, as the stage's very
+        /// first statement, so it reaches that run only. Unlike a Yes it is never
+        /// void: a No refuses whichever audio stage takes it, which can only fail
+        /// closed. Null, or a question that was not offered, withdraws anything still
+        /// held.
+        /// </remarks>
+        public void DeclineNextRunPastRules(RulesQuestion answeredNo)
         {
-            internal RulesYes(RulesQuestion question, TransmitRulesAdmission admission)
+            if (answeredNo == null || !answeredNo.Offer)
+            {
+                AdmitNextRunPastRules(null);
+                return;
+            }
+            Interlocked.Exchange(ref _rulesAnswer, new HeldAnswer(answeredNo, yes: false));
+        }
+
+        /// <summary>The operator's answer as the boundary holds it until the stage takes it.</summary>
+        private sealed class HeldAnswer
+        {
+            internal HeldAnswer(RulesQuestion question, bool yes)
+            {
+                Question = question;
+                Yes = yes;
+            }
+
+            internal RulesQuestion Question { get; }
+            internal bool Yes { get; }
+        }
+
+        /// <summary>
+        /// The operator's answer as the stage carries it: a Yes with its admission
+        /// to the one key, or a No (<see cref="Declined"/>, no admission).
+        /// </summary>
+        private sealed class RulesAnswer
+        {
+            internal RulesAnswer(RulesQuestion question, TransmitRulesAdmission admission)
             {
                 Question = question;
                 Admission = admission;
             }
 
             internal RulesQuestion Question { get; }
+
+            /// <summary>The Yes's admission to the one key; null for a No.</summary>
             internal TransmitRulesAdmission Admission { get; }
+
+            /// <summary>The operator answered No: the run is refused before anything else.</summary>
+            internal bool Declined => Admission == null;
+
             internal bool Audited { get; set; }
         }
 
         /// <summary>
-        /// Take the operator's Yes for this run of <paramref name="stageId"/>:
-        /// read it and clear it in one step, and keep it only if the run, the
-        /// stage, the load's kind and its remoteness are what they were at the
-        /// question, and the load is a dummy load declared at the station. A Yes
-        /// that does not match is void, traced, and the stage is asked the rules
-        /// as usual.
+        /// Take the operator's answer for this run of <paramref name="stageId"/>:
+        /// read it and clear it in one step. A No is always kept: it refuses this run.
+        /// A Yes is kept only if the run, the stage, the load's kind and its
+        /// remoteness are what they were at the question, and the load is a dummy
+        /// load declared at the station; a Yes that does not match is void, traced,
+        /// and the stage is asked the rules as usual.
         /// </summary>
-        private RulesYes TakeRulesYes(string stageId, string what)
+        private RulesAnswer TakeRulesAnswer(string stageId, string what)
         {
-            RulesQuestion q = Interlocked.Exchange(ref _rulesYes, null);
-            if (q == null) return null;
+            HeldAnswer held = Interlocked.Exchange(ref _rulesAnswer, null);
+            if (held == null) return null;
+            RulesQuestion q = held.Question;
+
+            if (!held.Yes)
+            {
+                if (!string.Equals(q.StageId, stageId, StringComparison.OrdinalIgnoreCase))
+                    Tracing.TraceLine("FixerTransmitAudioBoundary: the operator's No was given for " + q.StageId
+                                      + " and is honoured by " + what + " all the same", TraceLevel.Warning);
+                return new RulesAnswer(q, admission: null);
+            }
 
             string voidBecause = null;
             if (!string.Equals(q.RunId, _gate.RunId, StringComparison.Ordinal))
@@ -1184,7 +1249,31 @@ namespace Radios.ChainChecks
                                   TraceLevel.Warning);
                 return null;
             }
-            return new RulesYes(q, new TransmitRulesAdmission(what));
+            return new RulesAnswer(q, new TransmitRulesAdmission(what));
+        }
+
+        /// <summary>
+        /// The stage's refusal for the operator's No (repair round 6): the reason the
+        /// question showed, said once and traced once in the words every transmit
+        /// rules refusal uses, and never judged again; then that the operator
+        /// answered No. Fails closed: with no radio, or a verdict that somehow
+        /// admits, it is still a refusal.
+        /// </summary>
+        private static string RefuseDeclined(FlexBase rig, string what, RulesQuestion q)
+        {
+            string said = null;
+            try { said = rig?.TransmitRulesRefusalFor(q.Verdict, what); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("FixerTransmitAudioBoundary: the declined refusal could not be said — "
+                                  + ex.Message, TraceLevel.Warning);
+            }
+            if (said == null)
+                Tracing.TraceLine("Refused by the transmit rules: " + what + " (the operator answered No)",
+                                  TraceLevel.Warning);
+            string reason = said ?? q.Reason;
+            string declined = Lexicon.Get("audio.fixer.rules_question_declined");
+            return reason.Length > 0 ? reason + " " + declined : declined;
         }
 
         /// <summary>
@@ -1192,15 +1281,15 @@ namespace Radios.ChainChecks
         /// boundary, once per Yes: that the operator answered Yes, what the rules
         /// said where the key was judged, the question's verdict beside it when
         /// they differ, the declared load, the power setting, how many times the
-        /// judge was asked under the Yes, and whether the key happened.
+        /// judge was asked under the Yes, and whether the key happened. Nothing for a No.
         /// </summary>
-        private static void AuditRulesYesAtTheKey(RulesYes yes, string outcome)
+        private static void AuditRulesYesAtTheKey(RulesAnswer answer, string outcome)
         {
-            if (yes == null || yes.Audited) return;
-            yes.Audited = true;
+            if (answer == null || answer.Declined || answer.Audited) return;
+            answer.Audited = true;
 
-            RulesQuestion q = yes.Question;
-            TransmitRulesAdmission a = yes.Admission;
+            RulesQuestion q = answer.Question;
+            TransmitRulesAdmission a = answer.Admission;
             TransmitVerdict? atKey = a.WouldHaveRefusedOn;
             var line = new StringBuilder("FixerTransmitAudioBoundary: TRANSMIT RULES, THE OPERATOR'S YES: ");
             line.Append(a.What).Append(" into ").Append(DescribeLoad(q))
@@ -1218,9 +1307,9 @@ namespace Radios.ChainChecks
         /// The same line for a Yes whose stage ended before its key: one line per
         /// Yes either way, so a Yes is never read later as a transmission.
         /// </summary>
-        private static void AuditUnusedRulesYes(RulesYes yes) =>
-            AuditRulesYesAtTheKey(yes, "the check ended before its key, so the Yes was not used and nothing "
-                                       + "was transmitted under it");
+        private static void AuditUnusedRulesYes(RulesAnswer answer) =>
+            AuditRulesYesAtTheKey(answer, "the check ended before its key, so the Yes was not used and nothing "
+                                          + "was transmitted under it");
 
         private static string DescribeLoad(RulesQuestion q) =>
             "\"" + q.LoadDeclaration + "\" (" + q.LoadKind
@@ -1267,14 +1356,27 @@ namespace Radios.ChainChecks
         /// countdown. All of them are asked before the gate is charged, the tone
         /// armed or the countdown started, so nothing is charged, armed or keyed
         /// and the stage reads as not run.</para>
-        /// <para>With the operator's Yes (<paramref name="yes"/>), the rules step
+        /// <para>With the operator's Yes (<paramref name="answer"/>), the rules step
         /// consults the judge silently, records the verdict and stops nothing.
         /// The steps before it are never covered by a Yes.</para>
+        /// <para>With the operator's No, the walk stops before its first step, at
+        /// the rules, with the reason the question showed (repair round 6): a
+        /// declined question is its own outcome, so nothing is asked, judged,
+        /// charged or counted down, and a verdict that changed while the question
+        /// was open cannot turn the No into a key.</para>
         /// </remarks>
-        private Walked Walk(FlexBase rig, string stageId, bool spoken, string what, bool speak, RulesYes yes)
+        private Walked Walk(FlexBase rig, string stageId, bool spoken, string what, bool speak, RulesAnswer answer)
         {
             var w = new Walked();
             string stage = spoken ? "spoken" : "injected";
+
+            // The operator answered No to the transmit rules question: refused,
+            // first, in the stage's own words, with the verdict the question showed.
+            if (answer != null && answer.Declined)
+            {
+                w.Verdict = answer.Question.Verdict;
+                return w.Stop(PreflightStep.Rules, RefuseDeclined(rig, what, answer.Question));
+            }
 
             // The reference in Check your audio shares the transmit player
             // (Unified takes, round five, 7e and 7h-5; Noel 2026-11-06 03:14).
@@ -1383,10 +1485,10 @@ namespace Radios.ChainChecks
                 w.Verdict = SilentRulesVerdict(rig);
                 return w.Verdict.IsAllowed ? w : w.Stop(PreflightStep.Rules, w.Verdict.RefusalSentence());
             }
-            if (yes != null)
+            if (answer?.Admission != null)
             {
                 w.Verdict = SilentRulesVerdict(rig);
-                yes.Admission.NoteAtTheCheck(w.Verdict);
+                answer.Admission.NoteAtTheCheck(w.Verdict);
                 return w;
             }
             string rules = TransmitKillSwitch.RefusedByTransmitRules(rig, what);

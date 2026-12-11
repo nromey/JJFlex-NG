@@ -86,8 +86,18 @@ namespace Radios
         /// <param name="spokenPrefix">Said before the sentence where what is refused is not a
         /// transmission (turning VOX or break-in on).</param>
         internal string? TransmitRulesRefusal(string what, bool sixtyMeterRule = true, string? spokenPrefix = null)
+            => TransmitRulesRefusalFor(TransmitRulesVerdict(sixtyMeterRule), what, spokenPrefix);
+
+        /// <summary>
+        /// <see cref="TransmitRulesRefusal"/>'s second half, for a verdict already in
+        /// hand: null when <paramref name="verdict"/> admits; otherwise its sentence,
+        /// traced and spoken (throttled) in exactly the words the chokepoints use. The
+        /// Fix tool's declined transmit rules question says its refusal through this,
+        /// with the verdict the question showed, so the operator's No is said in the
+        /// stage's own words and never re-judged (repair round 6 of junk box batch 31).
+        /// </summary>
+        internal string? TransmitRulesRefusalFor(TransmitVerdict verdict, string what, string? spokenPrefix = null)
         {
-            var verdict = TransmitRulesVerdict(sixtyMeterRule);
             if (verdict.IsAllowed) return null;
             string sentence = verdict.RefusalSentence() ?? "";
             if (spokenPrefix != null) sentence = spokenPrefix + " " + sentence;

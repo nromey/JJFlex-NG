@@ -142,6 +142,33 @@ public sealed class FixerTransmitRulesQuestionTests : IDisposable
         return t.Result;
     }
 
+    /// <summary>Open the fake radio's PC-audio transmit path, the injected check's path:
+    /// PC audio on (the field, so no audio thread is started), the radio's transmit audio
+    /// from PC, and the radio connected, so the test tone can be armed (a sample
+    /// generator in the transmit stream; it opens no device).</summary>
+    private void OpenInjectionPath()
+    {
+        Field(_rig, "_PCAudio", true);
+        _case.F.Vendor.Status("transmit mic_selection=PC");
+        Field(_rig, "_IsConnected", true);
+    }
+
+    /// <summary>As <see cref="RunSpokenPumping"/>, for the injected check.</summary>
+    private InjectedTransmitFacts RunInjectedPumping(FixerTransmitAudioBoundary b)
+    {
+        Func<InjectedTransmitFacts> stage = b.InjectedTransmit(TransmitStageSet.InjectedTransmit)!;
+        Task<InjectedTransmitFacts> t = Task.Run(stage);
+        var w = Stopwatch.StartNew();
+        while (!t.IsCompleted && w.ElapsedMilliseconds < 20000)
+        {
+            RunQueue();
+            Thread.Sleep(5);
+        }
+        Assert.True(t.IsCompleted, "the injected stage did not finish");
+        RunQueue();
+        return t.Result;
+    }
+
     // ------------------------------------------------------- when it is asked
 
     [Fact]
@@ -308,19 +335,165 @@ public sealed class FixerTransmitRulesQuestionTests : IDisposable
 
     // ------------------------------------------------------------- the answers
 
+    private string Declined(FixerTransmitAudioBoundary.RulesQuestion q) =>
+        q.Reason + " " + Lexicon.Get("audio.fixer.rules_question_declined");
+
     [Fact]
-    public void On_No_the_stage_refuses_as_it_always_has_and_says_so_once()
+    public void On_No_the_check_is_refused_with_the_questions_reason_and_says_so_once()
     {
-        FixerTransmitAudioBoundary b = Audio(Gate());
-        Assert.True(b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit).Offer);
-        // No: nothing is handed back.
+        FixerTransmitGate gate = Gate();
+        FixerTransmitAudioBoundary b = Audio(gate);
+        FixerTransmitAudioBoundary.RulesQuestion q = b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+        Assert.True(q.Offer);
+        Assert.Equal(1, _asked);
+
+        b.DeclineNextRunPastRules(q);
         SpokenTransmitFacts f = b.SpokenTransmit(TransmitStageSet.SpokenTransmit)!();
 
-        Assert.Equal(TransmitVerdict.LockoutFrequency.RefusalSentence(), f.Detail);
+        // Refused, with the question's reason and that the operator answered No.
+        Assert.Equal(Declined(q), f.Detail);
+        Assert.False(f.Keyed);
+        // Said once and traced once, in the stage's own refusal words.
         Assert.Equal(1, RulesRefusals("the spoken transmit check"));
+        Assert.Single(Lines("Refused by the transmit rules: the spoken transmit check (lockout Frequency, 60 m None)"));
+        // Never judged again, nothing charged, armed, counted down or sent.
+        Assert.Equal(1, _asked);
+        Assert.Equal(0, gate.TransmitCount);
+        Assert.False(_counted);
+        Assert.Equal(0, Sent("xmit"));
+        Assert.Empty(AuditLines());
+    }
+
+    [Fact]
+    public void A_declined_question_refuses_the_check_even_when_the_verdict_changed_while_it_was_open()
+    {
+        // Codex's sequence (repair 5's blocker): the question offered on a refusal,
+        // then the radio moved inside the rules while it was open (a front-panel or
+        // second-client retune), then No. Repair 5 ran the stage, whose fresh ask
+        // found the radio allowed, and it keyed once.
+        FixerTransmitGate gate = Gate();
+        FixerTransmitAudioBoundary b = Audio(gate);
+        FixerTransmitAudioBoundary.RulesQuestion q = b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+        Assert.True(q.Offer);
+
+        _verdict = TransmitVerdict.Allowed;
+        b.DeclineNextRunPastRules(q);
+        SpokenTransmitFacts f = RunSpokenPumping(b);
+
+        Assert.Equal(0, Sent("xmit 1"));
+        Assert.False(_counted, "a declined question reached the countdown: " + f.Detail);
+        Assert.Equal(0, gate.TransmitCount);
+        Assert.Equal(1, _asked);   // the preflight's ask only
+        Assert.Equal(Declined(q), f.Detail);
+        Assert.Equal(1, RulesRefusals("the spoken transmit check"));
+        Assert.Empty(AuditLines());
+    }
+
+    [Fact]
+    public void A_declined_question_refuses_the_injected_check_too_when_the_verdict_changed()
+    {
+        OpenInjectionPath();
+        FixerTransmitAudioBoundary b = Audio(Gate());
+        FixerTransmitAudioBoundary.RulesQuestion q = b.PreflightRulesQuestion(TransmitStageSet.InjectedTransmit);
+        Assert.True(q.Offer, "positive control: the injection path is open on the fake radio");
+
+        _verdict = TransmitVerdict.Allowed;
+        b.DeclineNextRunPastRules(q);
+        InjectedTransmitFacts f = RunInjectedPumping(b);
+
+        Assert.Equal(0, Sent("xmit 1"));
+        Assert.False(_counted);
+        Assert.Equal(1, _asked);
+        Assert.Equal(Declined(q), f.Detail);
+        Assert.Equal(1, RulesRefusals("the injected transmit check"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_stage_never_offered_the_question_keeps_its_normal_path(bool rulesRefuse)
+    {
+        if (!rulesRefuse) _verdict = TransmitVerdict.Allowed;
+        // Into an antenna (five watts, so the gate admits it) when the rules refuse;
+        // into the dummy load when they do not. Either way nothing is offered and
+        // nothing is handed back, as the dialog does then.
+        FixerTransmitAudioBoundary b = Audio(rulesRefuse
+            ? Gate(FixerLoadKind.Antenna, what: "my antenna")
+            : Gate());
+        Assert.False(b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit).Offer);
+
+        SpokenTransmitFacts f = RunSpokenPumping(b);
+
+        Assert.DoesNotContain(Lexicon.Get("audio.fixer.rules_question_declined"), f.Detail, StringComparison.Ordinal);
+        Assert.Empty(AuditLines());
+        if (rulesRefuse)
+        {
+            Assert.Equal(2, _asked);   // the preflight, and the stage's own ask, which refuses
+            Assert.Equal(TransmitVerdict.LockoutFrequency.RefusalSentence(), f.Detail);
+            Assert.Equal(1, RulesRefusals("the spoken transmit check"));
+            Assert.Equal(0, Sent("xmit 1"));
+        }
+        else
+        {
+            Assert.Equal(4, _asked);   // the preflight, then the stage, the raise and the key, as always
+            Assert.Equal(0, RulesRefusals("the spoken transmit check"));
+            Assert.True(_counted);
+            Assert.Equal(1, Sent("xmit 1"));
+        }
+    }
+
+    [Fact]
+    public void Run_this_test_again_after_a_No_asks_again_and_nothing_is_remembered()
+    {
+        FixerTransmitGate gate = Gate();
+        FixerTransmitAudioBoundary b = Audio(gate);
+        FixerTransmitAudioBoundary.RulesQuestion first = b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+        b.DeclineNextRunPastRules(first);
+        Assert.Equal(Declined(first), b.SpokenTransmit(TransmitStageSet.SpokenTransmit)!().Detail);
+
+        // Run this test again: the dialog clears the gate's once-per-stage flag and
+        // goes back through RunStage, which asks afresh.
+        gate.AllowReRun(TransmitStageSet.SpokenTransmit);
+        FixerTransmitAudioBoundary.RulesQuestion again = b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+        Assert.True(again.Offer);
+        Assert.Equal(2, _asked);   // judged afresh, not carried from the first
+
+        b.AdmitNextRunPastRules(again);
+        RunSpokenPumping(b);
+        Assert.Equal(1, Sent("xmit 1"));
+        Assert.Single(AuditLines());
+    }
+
+    [Fact]
+    public void An_untaken_No_is_withdrawn_and_the_next_run_is_asked_as_usual()
+    {
+        FixerTransmitAudioBoundary b = Audio(Gate());
+        b.DeclineNextRunPastRules(b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit));
+        b.AdmitNextRunPastRules(null);   // the dialog's withdrawal after every run
+
+        SpokenTransmitFacts f = b.SpokenTransmit(TransmitStageSet.SpokenTransmit)!();
+        Assert.Equal(TransmitVerdict.LockoutFrequency.RefusalSentence(), f.Detail);
+        Assert.Single(Lines("an untaken No for " + TransmitStageSet.SpokenTransmit + " was withdrawn"));
+        Assert.Equal(2, _asked);
+    }
+
+    [Fact]
+    public void A_No_is_never_void_and_refuses_whichever_audio_check_takes_it()
+    {
+        var injectedNo = new FixerTransmitAudioBoundary.RulesQuestion(
+            offer: true, Run, TransmitStageSet.InjectedTransmit, FixerTransmitAudioBoundary.PreflightStep.Rules,
+            TransmitVerdict.LockoutFrequency, FixerLoadKind.DummyLoad, loadDeclaredRemotely: false, Load, 5);
+        FixerTransmitAudioBoundary b = Audio(Gate());
+        b.DeclineNextRunPastRules(injectedNo);
+        _verdict = TransmitVerdict.Allowed;
+
+        SpokenTransmitFacts f = b.SpokenTransmit(TransmitStageSet.SpokenTransmit)!();
+
+        Assert.Equal(Declined(injectedNo), f.Detail);
+        Assert.Single(Lines("the operator's No was given for " + TransmitStageSet.InjectedTransmit));
+        Assert.Equal(0, _asked);
         Assert.False(_counted);
         Assert.Equal(0, Sent("xmit 1"));
-        Assert.Empty(AuditLines());
     }
 
     [Fact]
