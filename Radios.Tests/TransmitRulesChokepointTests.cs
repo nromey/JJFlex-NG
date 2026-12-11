@@ -359,6 +359,25 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(fixAudio, "TransmitRulesRefusalFor\\("));
         Assert.Contains("said = rig?.TransmitRulesRefusalFor(q.Verdict, what);", fixAudio, StringComparison.Ordinal);
 
+        // Repair round 6 (Opus's re-check, noted 1): BOTH stages hand the Yes to their
+        // own raise. A mutation dropping it from the injected stage stayed green until
+        // FixerTransmitRulesQuestionTests drove the injected check to its key; this
+        // pin holds each stage's raise to the argument as well.
+        const string raiseWithTheYes = "RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox,\n";
+        int injected = fixAudio.IndexOf("private InjectedTransmitFacts RunInjected(", StringComparison.Ordinal);
+        int spoken = fixAudio.IndexOf("private SpokenTransmitFacts RunSpoken(", StringComparison.Ordinal);
+        Assert.True(injected > 0 && spoken > injected, "the two stage bodies were not found in order");
+        int injectedRaise = fixAudio.IndexOf(raiseWithTheYes, injected, StringComparison.Ordinal);
+        int spokenRaise = fixAudio.IndexOf(raiseWithTheYes, spoken, StringComparison.Ordinal);
+        Assert.True(injectedRaise > injected && injectedRaise < spoken, "the injected stage's raise was not found in its body");
+        Assert.True(spokenRaise > spoken, "the spoken stage's raise was not found in its body");
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(fixAudio, "RaiseCarrier\\(").Count);
+        foreach (int at in new[] { injectedRaise, spokenRaise })
+        {
+            int close = fixAudio.IndexOf("))", at, StringComparison.Ordinal);
+            string call = System.Text.RegularExpressions.Regex.Replace(fixAudio.Substring(at, close - at), "\\s+", " ");
+            Assert.Equal("RaiseCarrier(rig, TransmitKillSwitch.Carrier.Mox, null, answer?.Admission", call);
+        }
         Assert.DoesNotContain("RefusedByTransmitRules", Src("Radios/ChainChecks/FixerTransmitBoundary.cs"), StringComparison.Ordinal);
 
         // RaiseCarrier: for MOX only, and before the lock block records the carrier. Repair

@@ -46,9 +46,6 @@ namespace Radios
         /// <summary>How many times the judge was consulted under this admission.</summary>
         internal int Asks => Volatile.Read(ref _asks);
 
-        /// <summary>The verdict the key would have refused on: the key's own, else the raise's, else the check's.</summary>
-        internal TransmitVerdict? WouldHaveRefusedOn => AtTheKey ?? AtTheRaise ?? AtTheCheck;
-
         internal void NoteAtTheCheck(TransmitVerdict v) { AtTheCheck = v; Interlocked.Increment(ref _asks); }
 
         internal void NoteAtTheRaise(TransmitVerdict v) { AtTheRaise = v; Interlocked.Increment(ref _asks); }

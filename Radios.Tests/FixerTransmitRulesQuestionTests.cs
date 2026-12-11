@@ -548,6 +548,50 @@ public sealed class FixerTransmitRulesQuestionTests : IDisposable
         Assert.Equal(1, Sent("xmit 1"));
     }
 
+    [Fact]
+    public void The_audit_line_names_the_power_setting_read_at_the_question_and_the_one_read_at_the_key()
+    {
+        // Codex's note 1: the setting changed between the question and the key.
+        SetPower(5);
+        FixerTransmitAudioBoundary b = Audio(Gate());
+        FixerTransmitAudioBoundary.RulesQuestion q = b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+        Assert.Equal(5, q.PowerSettingWatts);
+        b.AdmitNextRunPastRules(q);
+        SetPower(37);
+
+        RunSpokenPumping(b);
+
+        string[] audit = AuditLines();
+        Assert.Single(audit);
+        Assert.Contains("transmit power setting 5 W at the question and 37 W at the key", audit[0], StringComparison.Ordinal);
+        Assert.Equal(1, Sent("xmit 1"));
+    }
+
+    [Fact]
+    public void On_Yes_the_injected_check_keys_once_through_its_own_raise()
+    {
+        // Opus's note 1: the injected check's own Yes leg, driven to its key on the
+        // fake radio with the PC-audio path open.
+        OpenInjectionPath();
+        FixerTransmitAudioBoundary b = Audio(Gate());
+        FixerTransmitAudioBoundary.RulesQuestion q = b.PreflightRulesQuestion(TransmitStageSet.InjectedTransmit);
+        Assert.True(q.Offer, "positive control: the injection path is open on the fake radio");
+        int preflightAsks = _asked;
+
+        b.AdmitNextRunPastRules(q);
+        InjectedTransmitFacts f = RunInjectedPumping(b);
+
+        Assert.Equal(3, _asked - preflightAsks);
+        Assert.Equal(0, Lines("Refused by the transmit rules").Length);
+        Assert.True(_counted, "the injected stage never reached its countdown: " + f.Detail);
+        Assert.Equal(1, Sent("xmit 1"));
+        string[] audit = AuditLines();
+        Assert.Single(audit);
+        Assert.Contains("the injected transmit check", audit[0], StringComparison.Ordinal);
+        Assert.Contains("at the key the rules would have refused it", audit[0], StringComparison.Ordinal);
+        Assert.Contains("asked 3 times", audit[0], StringComparison.Ordinal);
+    }
+
     // ----------------------------------------------------- the one-shot (A1)
 
     [Fact]
@@ -564,6 +608,13 @@ public sealed class FixerTransmitRulesQuestionTests : IDisposable
         string[] audit = AuditLines();
         Assert.Single(audit);
         Assert.Contains("ended before its key", audit[0], StringComparison.Ordinal);
+        // Codex's note 3: the only verdict read under this Yes was the stage's, so
+        // the line says so, and never calls it the verdict at the key; nor does it
+        // claim a power setting read at a key that never happened.
+        Assert.Contains("; at the stage the rules would have refused it (lockout Frequency, 60 m None)",
+                        audit[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("at the key", audit[0], StringComparison.Ordinal);
+        Assert.Contains("transmit power setting 5 W at the question;", audit[0], StringComparison.Ordinal);
 
         _stop = false;
         _counted = false;

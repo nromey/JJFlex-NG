@@ -556,12 +556,12 @@ namespace Radios.ChainChecks
                         facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                      ?? "Nothing was transmitted, because no way to stop the "
                                       + "transmission was in place.";
-                        AuditRulesYesAtTheKey(answer, "the raise refused it, so nothing was transmitted: "
-                                                      + facts.Detail);
+                        AuditRulesYesAtTheKey(answer, rig, "the raise refused it, so nothing was transmitted: "
+                                                           + facts.Detail);
                         return facts;
                     }
                     everKeyed = WaitForMox(rig, wantKeyed: true);
-                    AuditRulesYesAtTheKey(answer, everKeyed
+                    AuditRulesYesAtTheKey(answer, rig, everKeyed
                         ? "the key was made and the radio confirmed transmitting"
                         : "the key was asked for and the radio never reported transmitting");
 
@@ -838,12 +838,12 @@ namespace Radios.ChainChecks
                     facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                  ?? "Nothing was transmitted, because no way to stop the "
                                   + "transmission was in place.";
-                    AuditRulesYesAtTheKey(answer, "the raise refused it, so nothing was transmitted: "
-                                                  + facts.Detail);
+                    AuditRulesYesAtTheKey(answer, rig, "the raise refused it, so nothing was transmitted: "
+                                                       + facts.Detail);
                     return facts;
                 }
                 everKeyed = WaitForMox(rig, wantKeyed: true);
-                AuditRulesYesAtTheKey(answer, everKeyed
+                AuditRulesYesAtTheKey(answer, rig, everKeyed
                     ? "the key was made and the radio confirmed transmitting"
                     : "the key was asked for and the radio never reported transmitting");
 
@@ -1279,24 +1279,39 @@ namespace Radios.ChainChecks
         /// <summary>
         /// THE AUDIT LINE (finding 17; amendment A3), written at the key, by this
         /// boundary, once per Yes: that the operator answered Yes, what the rules
-        /// said where the key was judged, the question's verdict beside it when
-        /// they differ, the declared load, the power setting, how many times the
-        /// judge was asked under the Yes, and whether the key happened. Nothing for a No.
+        /// said at the last place they were asked, NAMED (the key, the raise, or the
+        /// stage; repair round 6, never "at the key" for a verdict read anywhere
+        /// else), the question's verdict beside it when they differ, the declared
+        /// load, the power setting read at the question and, at the key, the one
+        /// read there (repair round 6), how many times the judge was asked under the
+        /// Yes, and whether the key happened. Nothing for a No.
         /// </summary>
-        private static void AuditRulesYesAtTheKey(RulesAnswer answer, string outcome)
+        private static void AuditRulesYesAtTheKey(RulesAnswer answer, FlexBase rig, string outcome)
         {
             if (answer == null || answer.Declined || answer.Audited) return;
             answer.Audited = true;
 
             RulesQuestion q = answer.Question;
             TransmitRulesAdmission a = answer.Admission;
-            TransmitVerdict? atKey = a.WouldHaveRefusedOn;
+            string where;
+            TransmitVerdict? last;
+            if (a.AtTheKey.HasValue) { where = "at the key"; last = a.AtTheKey; }
+            else if (a.AtTheRaise.HasValue) { where = "at the raise"; last = a.AtTheRaise; }
+            else if (a.AtTheCheck.HasValue) { where = "at the stage"; last = a.AtTheCheck; }
+            else { where = null; last = null; }
+
             var line = new StringBuilder("FixerTransmitAudioBoundary: TRANSMIT RULES, THE OPERATOR'S YES: ");
             line.Append(a.What).Append(" into ").Append(DescribeLoad(q))
                 .Append(", transmit power setting ").Append(DescribePower(q.PowerSettingWatts))
-                .Append("; at the key the rules ")
-                .Append(atKey.HasValue ? DescribeVerdict(atKey.Value) : "were never asked");
-            if (!atKey.HasValue || atKey.Value != q.Verdict)
+                .Append(" at the question");
+            if (rig != null)
+                line.Append(" and ")
+                    .Append(DescribePower(FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false)))
+                    .Append(" at the key");
+            line.Append(where != null
+                ? "; " + where + " the rules " + DescribeVerdict(last.Value)
+                : "; the rules were never asked under the Yes");
+            if (!last.HasValue || last.Value != q.Verdict)
                 line.Append("; at the question they ").Append(DescribeVerdict(q.Verdict));
             line.Append("; asked ").Append(a.Asks.ToString(CultureInfo.InvariantCulture))
                 .Append(" times under the Yes, silently, refused at none; ").Append(outcome);
@@ -1305,11 +1320,12 @@ namespace Radios.ChainChecks
 
         /// <summary>
         /// The same line for a Yes whose stage ended before its key: one line per
-        /// Yes either way, so a Yes is never read later as a transmission.
+        /// Yes either way, so a Yes is never read later as a transmission. No power
+        /// is read here: there was no key.
         /// </summary>
         private static void AuditUnusedRulesYes(RulesAnswer answer) =>
-            AuditRulesYesAtTheKey(answer, "the check ended before its key, so the Yes was not used and nothing "
-                                          + "was transmitted under it");
+            AuditRulesYesAtTheKey(answer, null, "the check ended before its key, so the Yes was not used and nothing "
+                                                + "was transmitted under it");
 
         private static string DescribeLoad(RulesQuestion q) =>
             "\"" + q.LoadDeclaration + "\" (" + q.LoadKind
