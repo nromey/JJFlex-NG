@@ -3202,8 +3202,16 @@ public class FreqOutHandlers
 
         if (ch >= '0' && ch <= '9')
         {
-            if (_offsetSizeBuffer.Length < 5) _offsetSizeBuffer += ch;
-            Radios.ScreenReaderOutput.Speak(ch.ToString(), VerbosityLevel.Terse, true);
+            // A sixth digit is refused, with the size refusal the field already
+            // says, rather than echoed and dropped (#1288 repair 3).
+            string? typed = FlexBase.AppendOffsetSizeDigit(_offsetSizeBuffer, ch);
+            if (typed == null)
+                SayRepeaterOffset(Lexicon.Get("settings.offset.size_refused", ("max", FlexBase.MaxRepeaterOffsetKHz)));
+            else
+            {
+                _offsetSizeBuffer = typed;
+                Radios.ScreenReaderOutput.Speak(ch.ToString(), VerbosityLevel.Terse, true);
+            }
             e.Handled = true;
         }
         else if (key == Key.Escape && _offsetSizeBuffer.Length > 0)

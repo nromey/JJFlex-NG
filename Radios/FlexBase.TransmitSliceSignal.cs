@@ -39,7 +39,12 @@ namespace Radios
         /// here. Since #1288 this app sets the offset itself, from Home's Offset
         /// field and after every memory recall (<see cref="SetRepeaterOffset"/>,
         /// <see cref="RecallMemory"/>); another client can set it too, so the
-        /// judge reads the slice, never what this app last asked for.</para>
+        /// judge reads the slice, never what this app last asked for, EXCEPT
+        /// while an offset of ours is on its way (#1288 repair 3, C1): a key is
+        /// judged when it is admitted and then queued behind that write, so the
+        /// radio keys on the written value, and that is the one judged
+        /// (<see cref="PlannedTxOffsetMhz"/>), as the frequency is judged with
+        /// a tune still on its way.</para>
         /// <para><b>Which modes, from the 2026-11-24 readings at rest</b>
         /// (<see cref="TxOffsetRuleFor"/>): in USB, plus or minus 0.05 left the
         /// transmit frequency on the dial, and the stored value came back into
@@ -61,7 +66,7 @@ namespace Radios
             ulong hz = ValueOf(s);
             if (hz == 0UL) return null;
             string mode = s.DemodMode ?? "";
-            var (judged, also) = TransmittedHz(hz, XitOffsetHz(s.XITOn, s.XITFreq), TxOffsetHz(s.TXOffsetFreq), mode);
+            var (judged, also) = TransmittedHz(hz, XitOffsetHz(s.XITOn, s.XITFreq), TxOffsetHz(PlannedTxOffsetMhz(s)), mode);
             // The radio's transmit filter rides along for the 60 m rule's
             // emission judgement (#1161), and for the lockout's in the four
             // sideband modes (repair round 1).

@@ -22,6 +22,8 @@ internal sealed class RepeaterOffsetRadio : IDisposable
     /// it lands on: the memory's direction and size.</summary>
     internal readonly Dictionary<int, string> Memories = new();
     internal int LandsOn = 1;
+    /// <summary>A command the radio refuses (an error reply, no status).</summary>
+    internal Func<string, bool>? Refuse;
 
     internal RepeaterOffsetRadio(double mhz = 147.9, string status = "")
     {
@@ -35,6 +37,11 @@ internal sealed class RepeaterOffsetRadio : IDisposable
 
     private void Answer(string command)
     {
+        if (Refuse?.Invoke(command) == true)
+        {
+            C.F.Vendor.Reply(C.F.Vendor.LastSequence, 0x50000016, "refused");
+            return;
+        }
         var m = System.Text.RegularExpressions.Regex.Match(command, @"^memory apply (\d+)$");
         if (m.Success && Memories.TryGetValue(int.Parse(m.Groups[1].Value), out string? fields))
         {

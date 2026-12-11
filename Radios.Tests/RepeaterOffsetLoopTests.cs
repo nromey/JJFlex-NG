@@ -45,6 +45,9 @@ public sealed class RepeaterOffsetLoopTests : IDisposable
         var rig = new RigOnVendorRadio("b32d-r2-" + Guid.NewGuid().ToString("N"));
         rig.Rig.WireStationHandlers(rig.Vendor.Radio);
         rig.Rig.q.MainLoop = loopOpen;
+        // The radio answers every command (repair 3: our tx_offset_freq is
+        // taken into FlexLib's cache when it is acknowledged).
+        rig.Vendor.Transport.CommandWritten = c => rig.Vendor.ReplyOk(rig.Vendor.LastSequence);
         rig.Vendor.Status("slice 0 in_use=1 client_handle=" + H + " pan=0x40000001 RF_frequency=29.640000 mode=FM index_letter=A "
             + repeater);
         rig.Vendor.Status("display pan 0x40000001 client_handle=" + H + " waterfall=0x0 center=29.640000 bandwidth=0.200000");
