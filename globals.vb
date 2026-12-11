@@ -4885,6 +4885,7 @@ Module globals
                                   Return Sub() frm.CloseForm()
                               End Function,
             .ShowSmartLinkAccountManager = Sub() WpfMainWindow.ShowSmartLinkAccountManager(),
+            .ShowSmartLinkAccountManagerOwnedBy = Sub(owner) WpfMainWindow.ShowSmartLinkAccountManager(owner),
             .AutoStartRemote = autoStartRemote,
             .GetRadioAvailability = Function(serial)
                                         ' The SmartLink answer carries the list behind it, so the

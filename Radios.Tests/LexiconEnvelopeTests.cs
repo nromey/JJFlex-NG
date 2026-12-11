@@ -3353,6 +3353,13 @@ namespace Radios.Tests
                 // ...and #1307 repair 6: a declined question refuses the check.
                 // WORDING PLACEHOLDER: DRAFT.
                 "audio.fixer.rules_question_declined",
+                // ...and #1233 (junk box batch 32 lane B): the account switch's
+                // landing line, and Cancel's name in the accounts window opened
+                // from Connect to Radio. WORDING PLACEHOLDER: DRAFT.
+                "connect.selector.switch_landed_none",
+                "connect.selector.switch_landed_one",
+                "connect.selector.switch_landed_many",
+                "connect.smartlink.account.cancel_back_to_connect_name",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

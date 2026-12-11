@@ -347,6 +347,14 @@ namespace Radios.Speech
         public const string SignInCancelled = "sign-in-cancelled";
 
         /// <summary>
+        /// Which SmartLink account Connect to Radio's list now shows, said when
+        /// the live list for an account the operator has just switched to
+        /// arrives (#1233). Only the newest switch is true: a line about an
+        /// account switched away from again is not worth hearing.
+        /// </summary>
+        public const string AccountSwitch = "account-switch";
+
+        /// <summary>
         /// Where the operator is — the Home arrival ("JJ Flexible Home,
         /// Modern tuning mode") and the Home landing prefix ("JJ Flexible
         /// Home, slice, 14.100.000"). Only the newest is true: an arrival

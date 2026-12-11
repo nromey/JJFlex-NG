@@ -803,7 +803,25 @@ namespace JJFlexWpf.Dialogs
         public Func<string, ConnectWaitVoice?, Action>? ShowConnecting { get; init; }
 
         /// <summary>Open the SmartLink account manager to switch accounts.</summary>
+        /// <remarks>
+        /// The fallback only: the picker uses
+        /// <see cref="ShowSmartLinkAccountManagerOwnedBy"/> when it is wired,
+        /// because this one opens the window owned by the shell, beside the
+        /// picker rather than over it (#1233).
+        /// </remarks>
         public Action? ShowSmartLinkAccountManager { get; init; }
+
+        /// <summary>
+        /// Open the SmartLink account manager as a modal window OWNED BY the
+        /// window passed in (the picker), and return when it closes (#1233).
+        /// </summary>
+        /// <remarks>
+        /// Owned by the shell, the accounts window was a sibling of the picker:
+        /// Windows did not know it belonged to the picker, so nothing kept it
+        /// above the picker or tied activation to it, and a pass that ended
+        /// while it was open could hand the picker the keyboard underneath it.
+        /// </remarks>
+        public Action<Window>? ShowSmartLinkAccountManagerOwnedBy { get; init; }
 
         /// <summary>
         /// Remote-first startup: the SmartLink account that will be used has
@@ -4292,6 +4310,40 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private bool _remoteListLive;
 
+        /// <summary>
+        /// True while Switch Account's accounts window is open over the picker
+        /// (#1233). The picker is Win32-disabled then, and anything that
+        /// activates it or moves its focus hands the keyboard to a window the
+        /// operator cannot see is in front: WPF routes the accounts window's
+        /// keys to the picker's focused row, so the arrows read radios while
+        /// Tab finds accounts, which is exactly what was reported.
+        /// </summary>
+        private bool _accountWindowOpen;
+
+        /// <summary>
+        /// A remote pass that ended while the accounts window was open: its
+        /// landing (repaint, result sentence, focus) waits here, and runs when
+        /// the window closes on the same account, or is dropped when the
+        /// operator chose another, whose own pass then lands instead (#1233).
+        /// </summary>
+        private Action? _passLandingHeld;
+
+        /// <summary>
+        /// An account switch arrived while a remote pass for the previous
+        /// account was still running. That pass's landing starts the new
+        /// account's pass instead of showing the old account's list; before
+        /// #1233 the new pass was refused as "already running" and the chosen
+        /// account's radios were never fetched.
+        /// </summary>
+        private bool _switchWaitsForPass;
+
+        /// <summary>
+        /// The account a pass was started for by an account switch, so its
+        /// landing says the list now shows that account (#1233); empty for
+        /// every other pass.
+        /// </summary>
+        private string _switchPassAccount = "";
+
         /// <param name="forceSessionCycle">
         /// Take the session-cycling refresh path even if no remote pass has
         /// succeeded yet. An account switch needs this: the server sends its
@@ -4423,41 +4475,111 @@ namespace JJFlexWpf.Dialogs
                 // click) on top of the protocol-layer speech, which was
                 // redundant and friction-tax-hostile for screen-reader users.
                 // The dialog's empty state is now self-announcing.
-                Dispatcher.BeginInvoke(() =>
-                {
-                    MarkCachedRowsRefreshing(false);
-                    UpdateAccountAffordances();
-                    // Reorder only if the OPERATOR asked for this pass. Press
-                    // Remote and the remote radios come to the top, which is
-                    // the 2026-08-05 rule doing its job. The AutoStartRemote
-                    // pass runs from a standing preference and lands whenever
-                    // it lands — possibly while somebody is arrowing the list —
-                    // so it appends and says so instead (#254, #85).
-                    RefreshRadiosList(reorder: operatorInitiated);
-                    UpdateListAutomationName();
-                    SyncPathAffordance();
-                    // ONE utterance for the completion, not two.
-                    //
-                    // This used to speak the loaded-state line and then the
-                    // delta line — "Remote loaded", then "Radio list updated. 2
-                    // radios online." Both true, both queued, and together part
-                    // of how one keypress produced six announcements in under
-                    // 700 ms from two threads (2026-08-25 capture). The state
-                    // and the count are one fact from the operator's chair, so
-                    // they are now one sentence.
-                    AnnounceRemotePassResult(liveBefore, success);
-
-                    // A connect intention that started this pass resumes
-                    // here — the double-Enter fix: the walk continues into
-                    // the connect the first Enter asked for. It may close
-                    // the dialog, so focus only when it did not. It gets the
-                    // whole outcome, not success: a sign-in the operator
-                    // cancelled ends the intention quietly (#1244).
-                    bool hadPending = _pendingConnectSerial != null;
-                    if (hadPending) ResumePendingConnect(outcome);
-                    if (DialogResult != true) FocusRadioList();
-                });
+                Dispatcher.BeginInvoke(() => LandRemotePass(liveBefore, outcome, operatorInitiated));
             });
+        }
+
+        /// <summary>
+        /// A remote pass has ended: repaint, say the result, resume a connect
+        /// the pass was started for, and put focus on the radio list. Runs on
+        /// the UI thread, after the Connecting window has been closed.
+        /// </summary>
+        /// <remarks>
+        /// <para><b>Held while the accounts window is open (#1233).</b> The
+        /// accounts window pumps this dispatcher while it is up, so this used
+        /// to run underneath it: the list was repainted, the result was spoken
+        /// over the accounts window, and <see cref="FocusRadioList"/> activated
+        /// the picker and moved its keyboard focus to a row. Now the landing
+        /// waits and the window's return decides: the same account, and it
+        /// runs then; another account, and that account's own pass lands
+        /// instead.</para>
+        /// <para><b>A switch that arrived during this pass (#1233).</b> This
+        /// pass was for the account before it, so its list is not the one the
+        /// operator chose: the chosen account's pass starts here instead, and
+        /// lands, speaks and takes focus in its turn.</para>
+        /// </remarks>
+        private void LandRemotePass(HashSet<string> liveBefore, RemotePassOutcome outcome, bool operatorInitiated)
+        {
+            if (_accountWindowOpen)
+            {
+                _passLandingHeld = () => LandRemotePass(liveBefore, outcome, operatorInitiated);
+                Tracing.TraceLine(
+                    $"RigSelector.LandRemotePass: outcome={outcome} ended while the accounts window is open - landing held until it closes",
+                    System.Diagnostics.TraceLevel.Info);
+                return;
+            }
+
+            bool success = outcome == RemotePassOutcome.Live;
+            MarkCachedRowsRefreshing(false);
+            UpdateAccountAffordances();
+
+            if (_switchWaitsForPass)
+            {
+                _switchWaitsForPass = false;
+                Tracing.TraceLine(
+                    $"RigSelector.LandRemotePass: outcome={outcome} was the previous account's pass - starting the switched account's pass instead of showing it",
+                    System.Diagnostics.TraceLevel.Info);
+                StartRemoteFlow(forceSessionCycle: true);
+                return;
+            }
+
+            // Reorder only if the OPERATOR asked for this pass. Press
+            // Remote and the remote radios come to the top, which is
+            // the 2026-08-05 rule doing its job. The AutoStartRemote
+            // pass runs from a standing preference and lands whenever
+            // it lands — possibly while somebody is arrowing the list —
+            // so it appends and says so instead (#254, #85).
+            RefreshRadiosList(reorder: operatorInitiated);
+            UpdateListAutomationName();
+            SyncPathAffordance();
+            // ONE utterance for the completion, not two.
+            //
+            // This used to speak the loaded-state line and then the
+            // delta line — "Remote loaded", then "Radio list updated. 2
+            // radios online." Both true, both queued, and together part
+            // of how one keypress produced six announcements in under
+            // 700 ms from two threads (2026-08-25 capture). The state
+            // and the count are one fact from the operator's chair, so
+            // they are now one sentence.
+            //
+            // A pass an account switch started names the account instead
+            // (#1233): the list the operator is reading changed owner.
+            string switchedTo = _switchPassAccount ?? "";
+            _switchPassAccount = "";
+            if (switchedTo.Length > 0)
+                AnnounceAccountSwitchLanded(switchedTo, success);
+            else
+                AnnounceRemotePassResult(liveBefore, success);
+
+            // A connect intention that started this pass resumes
+            // here — the double-Enter fix: the walk continues into
+            // the connect the first Enter asked for. It may close
+            // the dialog, so focus only when it did not. It gets the
+            // whole outcome, not success: a sign-in the operator
+            // cancelled ends the intention quietly (#1244).
+            bool hadPending = _pendingConnectSerial != null;
+            if (hadPending) ResumePendingConnect(outcome);
+            if (DialogResult != true) FocusRadioList();
+        }
+
+        /// <summary>
+        /// The pass an account switch started has landed: say which account
+        /// the list now shows, and how many of its radios are online (#1233).
+        /// A failure says nothing here, as in
+        /// <see cref="AnnounceRemotePassResult"/>: the protocol layer owns the
+        /// failure wording.
+        /// </summary>
+        private void AnnounceAccountSwitchLanded(string email, bool success)
+        {
+            if (!success) return;
+            int live = LiveSerialSet().Count;
+            string text = live == 0
+                ? Lexicon.Get("connect.selector.switch_landed_none", ("email", email))
+                : live == 1
+                    ? Lexicon.Get("connect.selector.switch_landed_one", ("email", email))
+                    : Lexicon.Get("connect.selector.switch_landed_many", ("email", email), ("count", live));
+            Radios.ScreenReaderOutput.Speak(text, Radios.VerbosityLevel.Terse, false,
+                subject: Radios.Speech.SpeechSubject.AccountSwitch);
         }
 
         /// <summary>
@@ -4599,6 +4721,17 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private void FocusRadioList()
         {
+            // Never while the accounts window is open over the picker (#1233):
+            // activating the picker then, or moving its focus, gives the
+            // picker's list the keys the operator is pressing in the accounts
+            // window. The window's return lands focus here itself.
+            if (_accountWindowOpen)
+            {
+                Tracing.TraceLine(
+                    "RigSelector.FocusRadioList: the accounts window is open - not taking the keyboard from it",
+                    System.Diagnostics.TraceLevel.Info);
+                return;
+            }
             Activate();
             if (RadiosBox.Items.Count == 0)
             {
@@ -4717,10 +4850,52 @@ namespace JJFlexWpf.Dialogs
         private void SwitchAccountButton_Click(object sender, RoutedEventArgs e)
         {
             var before = CurrentAccountState();
-            _callbacks.ShowSmartLinkAccountManager?.Invoke();
-            var after = CurrentAccountState();
+            ShowAccountWindow();
+            ReturnFromAccountWindow(before, CurrentAccountState());
+        }
 
+        /// <summary>
+        /// Open the accounts (Manage SmartLink Accounts) as a modal window
+        /// owned by this picker, and return when it closes (#1233). While it
+        /// is open the picker neither takes focus nor lands a pass; see
+        /// <see cref="_accountWindowOpen"/>.
+        /// </summary>
+        private void ShowAccountWindow()
+        {
+            _accountWindowOpen = true;
+            try
+            {
+                if (_callbacks.ShowSmartLinkAccountManagerOwnedBy != null)
+                    _callbacks.ShowSmartLinkAccountManagerOwnedBy(this);
+                else
+                    _callbacks.ShowSmartLinkAccountManager?.Invoke();
+            }
+            finally
+            {
+                _accountWindowOpen = false;
+            }
+        }
+
+        /// <summary>
+        /// Back from the accounts window: focus on the radio list, and the list
+        /// says which account it shows (#1233).
+        /// </summary>
+        /// <remarks>
+        /// <para>Another account was chosen: the list is repainted for it
+        /// FIRST, focus lands on it SECOND, and only then is it spoken and
+        /// fetched, so the list never changes under the operator's focus. A
+        /// pass that ended while the window was open was the old account's,
+        /// and is dropped.</para>
+        /// <para>The same account (Cancel, Escape, or an edit that kept it):
+        /// focus on the list, the sentence that says nothing changed, then
+        /// the held pass, if one ended meanwhile, lands as it would have.</para>
+        /// </remarks>
+        private void ReturnFromAccountWindow(SmartLinkAccountState before, SmartLinkAccountState after)
+        {
             UpdateAccountAffordances();
+
+            var held = _passLandingHeld;
+            _passLandingHeld = null;
 
             bool accountChanged = !string.Equals(before.Email ?? "", after.Email ?? "",
                 StringComparison.OrdinalIgnoreCase);
@@ -4728,30 +4903,50 @@ namespace JJFlexWpf.Dialogs
 
             if (accountChanged)
             {
+                if (held != null)
+                {
+                    Tracing.TraceLine(
+                        "RigSelector.ReturnFromAccountWindow: the pass that ended while the accounts window was open was the previous account's - dropped",
+                        System.Diagnostics.TraceLevel.Info);
+                }
                 // Fast paint: this account's last known radios, immediately
                 // speakable, clearly labelled as last-known — then a live fetch
                 // replaces them. Never connect from what is painted here.
-                SwitchToAccount(after);
+                SwitchToAccount(after, landFocusOnList: true);
                 return;
             }
+
+            FocusRadioList();
 
             if (rosterChanged)
             {
                 _callbacks.ScreenReaderSpeak?.Invoke(
                     Lexicon.Get("connect.selector.accounts_updated", ("count", after.Count)), false);
-                return;
+            }
+            else
+            {
+                // Nothing changed. Silence after a button press reads as a dead
+                // control, so say what is still true.
+                _callbacks.ScreenReaderSpeak?.Invoke(
+                    string.IsNullOrWhiteSpace(after.Email)
+                        ? Lexicon.Get("connect.selector.no_account_change")
+                        : Lexicon.Get("connect.selector.no_account_change_who", ("email", after.Email)),
+                    false);
             }
 
-            // Nothing changed. Silence after a button press reads as a dead
-            // control, so say what is still true.
-            _callbacks.ScreenReaderSpeak?.Invoke(
-                string.IsNullOrWhiteSpace(after.Email)
-                    ? Lexicon.Get("connect.selector.no_account_change")
-                    : Lexicon.Get("connect.selector.no_account_change_who", ("email", after.Email)),
-                false);
+            held?.Invoke();
         }
 
-        private void SwitchToAccount(SmartLinkAccountState state)
+        private void SwitchToAccount(SmartLinkAccountState state) =>
+            SwitchToAccount(state, landFocusOnList: false);
+
+        /// <param name="landFocusOnList">
+        /// True from the accounts window's return (#1233): focus lands on the
+        /// repainted list before anything is said or fetched. False from a
+        /// connect to a radio on another account, where focus is already on
+        /// the row the operator pressed Enter on.
+        /// </param>
+        private void SwitchToAccount(SmartLinkAccountState state, bool landFocusOnList)
         {
             ClearOfflineRows();
             PaintRoster(state.Email ?? "");
@@ -4759,6 +4954,12 @@ namespace JJFlexWpf.Dialogs
             // rather than a change to the one they were reading (#254).
             RefreshRadiosList(reorder: true);
             SyncPathAffordance();
+
+            // After the repaint, never before it: the operator lands on the
+            // new account's list, not on the old one about to be replaced.
+            // Before the pass, too: its Connecting window takes the foreground,
+            // and focusing the list after it would take it back (#1233).
+            if (landFocusOnList) FocusRadioList();
 
             int cached;
             lock (_radiosLock) { cached = _radiosList.Count(r => r.FromAccountCache); }
@@ -4781,6 +4982,20 @@ namespace JJFlexWpf.Dialogs
             // session cycle — the old account's session would answer with the
             // old account's radios.
             _remoteListLive = false;
+            _switchPassAccount = state.Email ?? "";
+
+            // A pass for the previous account is still running (#1233): it
+            // cannot be joined, and refusing this one as "already running"
+            // left the chosen account's radios unfetched. Its landing starts
+            // this account's pass instead.
+            if (_remoteDiscoveryInFlight)
+            {
+                _switchWaitsForPass = true;
+                Tracing.TraceLine(
+                    "RigSelector.SwitchToAccount: a pass for the previous account is still running - this account's pass starts when it ends",
+                    System.Diagnostics.TraceLevel.Info);
+                return;
+            }
             StartRemoteFlow(forceSessionCycle: true);
         }
 

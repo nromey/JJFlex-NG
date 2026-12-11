@@ -133,6 +133,27 @@ namespace JJFlexWpf.Dialogs
         /// <summary>The same guard for the tier box: a selection synced from the account is not a choice.</summary>
         private bool _suppressTierEvent;
 
+        private bool _returnsToConnect;
+
+        /// <summary>
+        /// True when Connect to Radio's Switch Account opened this window over
+        /// itself (#1233): Cancel and Escape go back there, and Cancel's
+        /// spoken name says so, as the plain way back. Set before showing.
+        /// </summary>
+        public bool ReturnsToConnect
+        {
+            get => _returnsToConnect;
+            set
+            {
+                _returnsToConnect = value;
+                if (value)
+                {
+                    System.Windows.Automation.AutomationProperties.SetName(CancelButton,
+                        Radios.Lexicon.Get("connect.smartlink.account.cancel_back_to_connect_name"));
+                }
+            }
+        }
+
         public SmartLinkAccountDialog(SmartLinkAccountCallbacks callbacks)
         {
             _callbacks = callbacks ?? throw new ArgumentNullException(nameof(callbacks));
