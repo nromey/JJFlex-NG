@@ -3198,7 +3198,7 @@ public class FreqOutHandlers
         if (TryHandleSliceRowKey(field, e)) return;
         var rig = Rig;
         if (rig == null) { AnnounceDeadHomeKey(field, e); return; }
-        if (OffsetEntryKey(rig, RawKey(e), KeyToChar(e), Keyboard.Modifiers, () => IsRegistryBound(e), e))
+        if (OffsetEntryKey(rig, RawKey(e), KeyToChar(e), Keyboard.Modifiers, e.IsRepeat, () => IsRegistryBound(e), e))
             e.Handled = true;
 
         // Universal Home keys fall-through (M/V/R/X/Q/=, Shift+M, Shift+,)
@@ -3210,11 +3210,12 @@ public class FreqOutHandlers
     /// The Offset field's own keys, for a connected rig: true when the key
     /// was the field's (#1288). Split from <see cref="AdjustOffset"/> so a
     /// test can press a key with no window and no key event (repair 7).
+    /// <paramref name="repeat"/> is the key event's auto-repeat flag.
     /// <paramref name="e"/> is the key event, null from a test; it is passed so
     /// the field key map (Radios.Tests, FieldKeyMapScan) follows this call as
     /// it follows <c>HandleQuickTypeKey(key, ch, e)</c>, and nothing here reads it.
     /// </summary>
-    internal bool OffsetEntryKey(FlexBase rig, Key key, char ch, ModifierKeys mods, Func<bool> registryBound, KeyEventArgs? e)
+    internal bool OffsetEntryKey(FlexBase rig, Key key, char ch, ModifierKeys mods, bool repeat, Func<bool> registryBound, KeyEventArgs? e)
     {
         if (ch >= '0' && ch <= '9')
         {
@@ -3243,7 +3244,7 @@ public class FreqOutHandlers
             CommitOffsetSize(rig);
             return true;
         }
-        if (key == Key.Enter && _offsetSizeBuffer.Length == 0 && mods == ModifierKeys.None && !registryBound())
+        if (key == Key.Enter && _offsetSizeBuffer.Length == 0 && !repeat && mods == ModifierKeys.None && !registryBound())
         {
             // Enter with nothing typed (repair 7): nothing else answers it here
             // (no Home or window binding takes a bare Enter, and the dead-key
@@ -3251,6 +3252,11 @@ public class FreqOutHandlers
             // operator gave Enter keeps it. Gated on the entry, as the commit
             // above is: Enter is the Digits row's second half, not a binding
             // of its own (the field key map reads both as state-gated).
+            // Not on an auto-repeat (repair 8): a held Enter commits on its
+            // key-down and clears the entry, and its repeats would then ask
+            // for a size right after, sharing the commit line's subject. A
+            // screen reader that sends a held key as separate presses (JAWS's
+            // down/up pairs) is not told apart: each is a fresh press.
             SayRepeaterOffset(Lexicon.Get("settings.offset.size_entry_required"));
             return true;
         }
@@ -3301,7 +3307,7 @@ public class FreqOutHandlers
     /// is not kept for a retry: digits typed next would join it into a
     /// different size, and a size moves the transmit frequency.
     /// </summary>
-    private static string OffsetOutcomeSentence(Radios.RepeaterOffsetOutcome? outcome) =>
+    internal static string OffsetOutcomeSentence(Radios.RepeaterOffsetOutcome? outcome) =>
         outcome == null ? Lexicon.Get("settings.offset.write_unavailable") : RepeaterOffsetSentence(outcome);
 
     /// <summary>

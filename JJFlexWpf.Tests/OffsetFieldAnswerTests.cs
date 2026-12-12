@@ -56,8 +56,8 @@ public sealed class OffsetFieldAnswerTests : IDisposable
 
     private string Typed => (string)Buffer.GetValue(_handlers)!;
 
-    private bool Press(Key key, char ch = '\0', ModifierKeys mods = ModifierKeys.None) =>
-        _handlers.OffsetEntryKey(_rig, key, ch, mods, () => _registryBound, null);
+    private bool Press(Key key, char ch = '\0', ModifierKeys mods = ModifierKeys.None, bool repeat = false) =>
+        _handlers.OffsetEntryKey(_rig, key, ch, mods, repeat, () => _registryBound, null);
 
     private bool Digit(char d) => Press(Key.D0 + (d - '0'), d);
 
@@ -129,6 +129,45 @@ public sealed class OffsetFieldAnswerTests : IDisposable
         Assert.Empty(Said(() => Assert.False(Press(Key.Enter))));
         _registryBound = false;
         Assert.Empty(Said(() => Assert.False(Press(Key.Enter, mods: ModifierKeys.Control))));
+        Assert.Empty(Said(() => Assert.False(Press(Key.Enter, mods: ModifierKeys.Shift))));   // repair 8, from Codex's check
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") },
+            Said(() => Assert.True(Press(Key.Enter))));                            // control: bare Enter, unbound, still asks
+    }
+
+    // ---- Repair 8 ----
+
+    /// <summary>A held Enter: the key-down commits the typed size and clears
+    /// it; the auto-repeats that follow see an empty entry and must not ask
+    /// for a size, which would follow (and, sharing the subject, could
+    /// withdraw) the commit's own line. A fresh Enter still asks.</summary>
+    [Fact]
+    public void A_held_Enter_after_a_commit_does_not_ask_for_the_size()
+    {
+        Type("600");
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.write_unavailable") }, Said(() => Assert.True(Press(Key.Enter))));
+        Assert.Equal("", Typed);
+        Assert.Empty(Said(() => Assert.False(Press(Key.Enter, repeat: true))));
+        Assert.Empty(Said(() => Assert.False(Press(Key.Enter, repeat: true))));
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") },
+            Said(() => Assert.True(Press(Key.Enter))));                            // control: released, pressed again
+    }
+
+    /// <summary>A write the radio accepted says the ordinary Offset line,
+    /// never the refusal (from Codex's check: every other test here has no
+    /// slice, so only the null outcome was exercised).</summary>
+    [Theory]
+    [InlineData(FlexBase.OffsetDirections.off, 0, "settings.offset.off")]
+    [InlineData(FlexBase.OffsetDirections.off, 600, "settings.offset.size_set_simplex")]
+    [InlineData(FlexBase.OffsetDirections.plus, 600, "settings.offset.set")]
+    public void A_write_handed_over_says_the_ordinary_line(FlexBase.OffsetDirections direction, int sizeKHz, string key)
+    {
+        var outcome = new RepeaterOffsetOutcome(direction, sizeKHz, false, false);
+        string said = FreqOutHandlers.OffsetOutcomeSentence(outcome);
+        Assert.Equal(FlexBase.RepeaterOffsetWords(outcome, AccessibilityConfig.Current.RepeaterOffsetSpokenIn,
+            ScreenReaderOutput.CurrentVerbosity), said);
+        Assert.NotEqual(Lexicon.Get("settings.offset.write_unavailable"), said);
+        if (key == "settings.offset.off") Assert.Equal(Lexicon.Get(key), said);
+        Assert.Equal(Lexicon.Get("settings.offset.write_unavailable"), FreqOutHandlers.OffsetOutcomeSentence(null));   // control
     }
 
     // ---- The tier: as the field's other Offset lines ----

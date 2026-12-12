@@ -682,7 +682,7 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
         Assert.Contains("FlexBase.AppendOffsetSizeDigit(_offsetSizeBuffer, ch)", entry);
         Assert.Contains("\"settings.offset.size_digit_limit\"", entry);
         Assert.DoesNotContain("_offsetSizeBuffer.Length < 5", entry);
-        Assert.Contains("OffsetEntryKey(rig, RawKey(e), KeyToChar(e), Keyboard.Modifiers, () => IsRegistryBound(e), e)",
+        Assert.Contains("OffsetEntryKey(rig, RawKey(e), KeyToChar(e), Keyboard.Modifiers, e.IsRepeat, () => IsRegistryBound(e), e)",
             SourceMember.CSharp(handlers, "public void AdjustOffset("));
     }
 
