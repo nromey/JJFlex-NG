@@ -8779,7 +8779,16 @@ public partial class MainWindow : UserControl
     /// Show the SmartLink Account Manager dialog.
     /// Works without a radio connection — manages saved accounts (view, rename, delete).
     /// </summary>
-    public void ShowSmartLinkAccountManager()
+    public void ShowSmartLinkAccountManager() => ShowSmartLinkAccountManager(owner: null);
+
+    /// <summary>
+    /// Show the SmartLink Account Manager dialog as a modal window owned by
+    /// <paramref name="owner"/> (#1233). Connect to Radio's Switch Account
+    /// passes itself, so the accounts sit in their own window OVER the picker,
+    /// and Cancel names the way back to it. Null keeps the shell as the owner,
+    /// as from the Radio menu.
+    /// </summary>
+    public void ShowSmartLinkAccountManager(Window? owner)
     {
         // The SHARED manager, never a fresh instance: a private copy here is
         // how Reset Sign-In got silently undone on 2026-08-06 — the rig's
@@ -8833,6 +8842,13 @@ public partial class MainWindow : UserControl
             };
 
             var dialog = new Dialogs.SmartLinkAccountDialog(callbacks);
+            if (owner != null)
+            {
+                // Each pass of this loop (after a sign-in, the window opens
+                // again) is owned by the same window (#1233).
+                dialog.Owner = owner;
+                dialog.ReturnsToConnect = owner is Dialogs.RigSelectorDialog;
+            }
             var result = dialog.ShowDialog();
 
             if (result != true)
