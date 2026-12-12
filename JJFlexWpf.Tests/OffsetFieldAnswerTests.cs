@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Windows.Input;
 using JJFlexWpf.Tests.Infrastructure;
 using Radios;
@@ -15,7 +17,8 @@ namespace JJFlexWpf.Tests;
 /// Codex's words round, section 1): a sixth digit says the first five are
 /// kept; a size or direction the app could not hand to the radio says so;
 /// Enter with nothing typed asks for the size. Each is said as the field's
-/// other Offset lines are, at Terse.
+/// other Offset lines are, at Terse. Repair 9: a held Enter sent as down/up
+/// pairs answers once, and the digit limit interrupts as the digit echoes do.
 /// </summary>
 /// <remarks>
 /// Windowless, proved: an MTA thread, a <see cref="FreqOutHandlers"/> built as
@@ -23,8 +26,10 @@ namespace JJFlexWpf.Tests;
 /// offset setters return null (no slice): exactly the write refused before it
 /// is queued. Keys go through <see cref="FreqOutHandlers.OffsetEntryKey"/>,
 /// the field's own key method, so no key event and no window is needed. Speech
-/// is read back from the recent-message history after a marker. Serial with
-/// the other speech-reading classes (the TuneDoors collection).
+/// is read back from the recent-message history after a marker, or, where the
+/// intent matters, from a transcript (render stays off). The Enter gate reads a
+/// test clock. Serial with the other speech-reading classes (the TuneDoors
+/// collection; the assembly also runs no two classes at once).
 /// </remarks>
 [Collection("TuneDoors")]
 public sealed class OffsetFieldAnswerTests : IDisposable
@@ -36,6 +41,9 @@ public sealed class OffsetFieldAnswerTests : IDisposable
     private readonly FreqOutHandlers _handlers = (FreqOutHandlers)RuntimeHelpers.GetUninitializedObject(typeof(FreqOutHandlers));
     private readonly VerbosityLevel _verbosityWas;
     private bool _registryBound;
+    private readonly Func<long> _clockWas;
+    private long _now = 1_000_000;
+    private string? _transcript;
 
     public OffsetFieldAnswerTests()
     {
@@ -46,10 +54,14 @@ public sealed class OffsetFieldAnswerTests : IDisposable
         _verbosityWas = ScreenReaderOutput.CurrentVerbosity;
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
         Buffer.SetValue(_handlers, "");
+        _clockWas = FreqOutHandlers.OffsetPressClock;
+        FreqOutHandlers.OffsetPressClock = () => _now;
     }
 
     public void Dispose()
     {
+        FreqOutHandlers.OffsetPressClock = _clockWas;
+        if (_transcript != null) OutputChannelRecorder.Configure(render: false, record: false);
         ScreenReaderOutput.CurrentVerbosity = _verbosityWas;
         try { _rig.Dispose(); } catch { }
     }
@@ -148,6 +160,7 @@ public sealed class OffsetFieldAnswerTests : IDisposable
         Assert.Equal("", Typed);
         Assert.Empty(Said(() => Assert.False(Press(Key.Enter, repeat: true))));
         Assert.Empty(Said(() => Assert.False(Press(Key.Enter, repeat: true))));
+        _now += FreshPressGate.SameChordWindowMs + 1;                              // released; a while later
         Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") },
             Said(() => Assert.True(Press(Key.Enter))));                            // control: released, pressed again
     }
@@ -168,6 +181,118 @@ public sealed class OffsetFieldAnswerTests : IDisposable
         Assert.NotEqual(Lexicon.Get("settings.offset.write_unavailable"), said);
         if (key == "settings.offset.off") Assert.Equal(Lexicon.Get(key), said);
         Assert.Equal(Lexicon.Get("settings.offset.write_unavailable"), FreqOutHandlers.OffsetOutcomeSentence(null));   // control
+    }
+
+    // ---- Repair 9: a held Enter sent as down/up pairs ----
+
+    /// <summary>The shape measured under JAWS on a key it scripts: the first
+    /// pair at the keyboard's repeat delay, the rest about 250 ms apart, none
+    /// flagged a repeat (from the 8600 bench, 2026-12-12: seven pairs in 2 s
+    /// said the size prompt six or seven times).</summary>
+    private void PairsOfAHeldEnter(int pairs = 7)
+    {
+        for (int i = 0; i < pairs; i++)
+        {
+            _now += i == 0 ? 512 : 250;
+            Assert.Empty(Said(() => Assert.True(Press(Key.Enter))));
+        }
+    }
+
+    [Fact]
+    public void A_held_Enter_sent_as_pairs_after_a_commit_says_the_commit_and_nothing_more()
+    {
+        Type("600");
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.write_unavailable") }, Said(() => Assert.True(Press(Key.Enter))));
+        PairsOfAHeldEnter();
+        _now += FreshPressGate.SameChordWindowMs + 1;                              // released; a deliberate Enter later
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") },
+            Said(() => Assert.True(Press(Key.Enter))));                            // control: still asked
+    }
+
+    [Fact]
+    public void A_held_Enter_sent_as_pairs_with_nothing_typed_asks_once()
+    {
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") }, Said(() => Assert.True(Press(Key.Enter))));
+        PairsOfAHeldEnter();
+        _now += FreshPressGate.SameChordWindowMs + 1;
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") },
+            Said(() => Assert.True(Press(Key.Enter))));                            // control: still asked
+    }
+
+    /// <summary>The window is the door gate's, renewed by each press inside it:
+    /// an Enter just inside it is more of the press; just past it, a new one.</summary>
+    [Fact]
+    public void An_Enter_inside_the_gate_window_is_more_of_the_press_and_past_it_is_new()
+    {
+        Assert.Single(Said(() => Assert.True(Press(Key.Enter))));
+        _now += FreshPressGate.SameChordWindowMs - 1;
+        Assert.Empty(Said(() => Assert.True(Press(Key.Enter))));
+        _now += FreshPressGate.SameChordWindowMs;
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") },
+            Said(() => Assert.True(Press(Key.Enter))));
+    }
+
+    /// <summary>A reader's pairs never have another key between them, so an
+    /// Enter after a digit and Escape, or after a direction, is a new press and
+    /// is asked, however soon.</summary>
+    [Fact]
+    public void An_Enter_after_another_key_is_a_new_press()
+    {
+        Assert.Single(Said(() => Assert.True(Press(Key.Enter))));
+        _now += 100;
+        Type("3");
+        _now += 100;
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_cancelled") }, Said(() => Assert.True(Press(Key.Escape))));
+        _now += 100;
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") }, Said(() => Assert.True(Press(Key.Enter))));
+        _now += 100;
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.write_unavailable") }, Said(() => Assert.True(Press(Key.OemPlus, '+'))));
+        _now += 100;
+        Assert.Equal(new[] { Lexicon.Get("settings.offset.size_entry_required") }, Said(() => Assert.True(Press(Key.Enter))));
+        _now += 100;
+        Assert.Empty(Said(() => Assert.True(Press(Key.Enter))));                   // control: no key between, so more of it
+    }
+
+    // ---- Repair 9: the digit limit, when the sixth digit follows at once ----
+
+    /// <summary>
+    /// The limit sentence is the answer to the key just pressed, so it
+    /// interrupts, as the digit echo it follows does; queued, it waited behind
+    /// the fifth digit's echo, and the reader's cut of that echo for the same
+    /// key withdrew it unspoken (8600 bench, 2026-12-12). Read from the
+    /// transcript, which records the intent the arbiter was handed.
+    /// </summary>
+    [Fact]
+    public void The_digit_limit_interrupts_as_the_digit_echoes_do()
+    {
+        Listen();
+        Type("60000");
+        Assert.True(Digit('0'));
+        Assert.True(Press(Key.Escape));
+        var said = Spoken();
+        string limit = Lexicon.Get("settings.offset.size_digit_limit");
+        Assert.Equal(new[] { true }, said.Where(s => s.Text == limit).Select(s => s.Interrupt));
+        Assert.Equal(new[] { true, true, true, true, true }, said.Where(s => s.Text is "6" or "0").Select(s => s.Interrupt));   // control: the echoes
+        Assert.Equal(new[] { false }, said.Where(s => s.Text == Lexicon.Get("settings.offset.size_cancelled")).Select(s => s.Interrupt));   // control: the field's other lines queue, as before
+    }
+
+    private void Listen()
+    {
+        _transcript = Path.Combine(Path.GetTempPath(), "jjflex-offset-field-answer-" + Guid.NewGuid().ToString("N") + ".jsonl");
+        OutputChannelRecorder.Configure(render: false, record: true, explicitPath: _transcript);
+        Assert.False(OutputChannelRecorder.RenderEnabled, "Refusing: render is on");
+    }
+
+    private List<(string Text, bool Interrupt)> Spoken()
+    {
+        using var stream = new FileStream(_transcript!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => JsonDocument.Parse(l).RootElement)
+            .Where(e => e.GetProperty("event").GetString() == "speech"
+                        && !e.GetProperty("gated").GetBoolean() && !e.GetProperty("suppressed").GetBoolean())
+            .Select(e => (e.GetProperty("text").GetString()!, e.GetProperty("interrupt").GetBoolean()))
+            .ToList();
     }
 
     // ---- The tier: as the field's other Offset lines ----
