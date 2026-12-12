@@ -441,10 +441,16 @@ namespace Radios
                 // already removed could be raised as newly added and put in our
                 // list as a phantom. A slice not yet ours takes the value when it
                 // arrives: it arrives disagreeing and is corrected like any
-                // arrival. The check and the update run on FlexLib's receive
-                // thread, where a removal's status runs too, so no removal can
-                // fall between them; the update runs outside our lock, as
-                // FlexLib raises slice notifications under no lock of its own.
+                // arrival. A removal CAN fall between the check and the update
+                // (our own Slice.Close on the command queue, the loopback
+                // release, disconnect cleanup), and that is safe: a slice that
+                // was in our list is ready, FlexLib never makes it unready (its
+                // only SliceAdded is raised from CheckReady as _ready becomes
+                // true, and _ready is never cleared), so the update's trailing
+                // CheckReady does nothing and it can raise no phantom; at most
+                // it writes a removed object's cache, which nothing reads. The
+                // update runs outside our lock, as FlexLib raises slice
+                // notifications under no lock of its own.
                 bool ours;
                 var slices = mySlices;
                 if (slices == null) ours = false;
@@ -514,12 +520,19 @@ namespace Radios
         /// admitted and the key then waits in the same queue behind any of
         /// these, so the radio keys on THIS value, not the cache's; the
         /// frequency is judged the same way, a tune still on its way included.
-        /// <para><b>A second value (repair 4, F1):</b> while our value is
-        /// unanswered, a correction queued behind it (another client changed
-        /// the direction or size) returns at once if it runs before the answer
-        /// and sends its own value if it runs after; which, depends on timing.
-        /// So when that correction would derive a different value and the guard
-        /// would let it go, both are returned, and both are judged.</para>
+        /// <para><b>A second value (repair 4, F1; repair 5, R4-1):</b> while
+        /// our value is unanswered, the slice's direction and size may give
+        /// another (another client changed them). A correction then sends that
+        /// value whichever order things run in: queued behind our send, it
+        /// sends it if it runs after the answer; if it ran before, it returned,
+        /// and the answer's own cache write queues one that sends it. So the
+        /// derived value is returned as well whenever it differs and the guard
+        /// would let it go, whether or not a correction is queued at that
+        /// moment. With one client the two agree, since our write sets the
+        /// direction and size it sends; the exception is a stored size with
+        /// sub-kilohertz precision (another program's; ours are whole
+        /// kilohertz), judged as a pair 500 Hz apart or less from our send until
+        /// the correction that follows the answer is answered.</para>
         /// </summary>
         internal (double Planned, double? AlsoPlanned) PlannedTxOffsetsMhz(Slice slice)
         {
@@ -527,18 +540,14 @@ namespace Radios
             lock (ledger)
             {
                 if (ledger.Pending != null) return (ledger.PendingTx, null);
-                double? correction = null;
-                if (ledger.QueuedCorrections > 0)
-                {
-                    double derived = DerivedTxOffsetMhz(slice.RepeaterOffsetDirection, slice.FMRepeaterOffsetFreq);
-                    if (!GuardWouldHold(ledger, TxOffsetHz(derived), Environment.TickCount64)) correction = derived;
-                }
+                double derived = DerivedTxOffsetMhz(slice.RepeaterOffsetDirection, slice.FMRepeaterOffsetFreq);
+                bool guardLetsGo = !GuardWouldHold(ledger, TxOffsetHz(derived), Environment.TickCount64);
                 if (InFlightNow(ledger))
                 {
                     double flying = ledger.InFlight!.Value;
-                    return correction is double c && TxOffsetHz(c) != TxOffsetHz(flying) ? (flying, c) : (flying, null);
+                    return guardLetsGo && TxOffsetHz(derived) != TxOffsetHz(flying) ? (flying, derived) : (flying, null);
                 }
-                if (correction is double only) return (only, null);
+                if (ledger.QueuedCorrections > 0 && guardLetsGo) return (derived, null);
             }
             return (slice.TXOffsetFreq, null);
         }

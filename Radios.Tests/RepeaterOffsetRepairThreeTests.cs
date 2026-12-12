@@ -411,18 +411,19 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
         Assert.Equal("slice set 1 tx_offset_freq=0.600000", k.OffsetsSent().Last());
     }
 
-    /// <summary>F1's unmeasured corner: in an FM-like mode nobody has read, a
-    /// slice already judged with and without its offset has no third slot, so
-    /// two disagreeing planned offsets refuse outright.</summary>
+    /// <summary>F1's unmeasured corner (repair 5, R4-2): in an FM-like mode
+    /// nobody has read, two disagreeing planned offsets and the dial are all
+    /// judged, in three slots; never a sentinel frequency.</summary>
     [Fact]
-    public void F1_in_an_unmeasured_mode_two_planned_offsets_and_the_dial_refuse()
+    public void F1_in_an_unmeasured_mode_two_planned_offsets_and_the_dial_are_all_judged()
     {
-        Assert.Equal((147_300_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, null, "FM"));
-        Assert.Equal((147_300_000UL, (ulong?)148_500_000UL), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "FM"));
-        Assert.Equal((147_300_000UL, (ulong?)147_900_000UL), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, null, "NFM"));
-        Assert.Equal((1UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "NFM"));
-        Assert.Equal((147_900_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "USB"));
-        Assert.Equal((147_300_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, -600_000, "FM"));
+        Assert.Equal((147_300_000UL, (ulong?)null, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, null, "FM"));
+        Assert.Equal((147_300_000UL, (ulong?)148_500_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "FM"));
+        Assert.Equal((147_300_000UL, (ulong?)147_900_000UL, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, null, "NFM"));
+        Assert.Equal((147_300_000UL, (ulong?)147_900_000UL, (ulong?)148_500_000UL), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "NFM"));
+        Assert.Equal((147_300_000UL, (ulong?)147_900_000UL, (ulong?)148_500_000UL), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, ""));
+        Assert.Equal((147_900_000UL, (ulong?)null, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, 600_000, "USB"));
+        Assert.Equal((147_300_000UL, (ulong?)null, (ulong?)null), FlexBase.JudgedWithPlanned(147_900_000UL, 0, -600_000, -600_000, "FM"));
     }
 
     /// <summary>Opus's Q7: a newer Home write queued while an older one is in
@@ -475,6 +476,162 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
             Assert.Equal(147_900_000UL, JudgedHz(rig));
         }
         finally { rig.q.MainLoop = true; }
+    }
+
+    // ---- Repair 5 ----
+
+    private static TransmitVerdict JudgedLockoutOff(TransmitSliceReading reading, HamBands.Bands.Licenses cls) =>
+        TransmitRules.Judge(new LicenseConfig { LicenseClass = cls, Country = "US", TxLockout = false },
+            reading, 0, 0, 0, sixtyMeterRule: true, out _, out _, out _);
+
+    private static TransmitSliceReading ReadingOf((ulong Hz, ulong? AlsoHz, ulong? ThirdHz) j, string mode) =>
+        new(j.Hz, mode, -5000, 5000) { AlsoJudgeHz = j.AlsoHz, ThirdJudgeHz = j.ThirdHz };
+
+    /// <summary>R4-1 (Opus's P2, now an assertion): our minus is in flight;
+    /// another client reports up; the correction runs BEFORE our answer and
+    /// returns. The answer's own cache write would then queue a correction
+    /// behind any key admitted now, so a key admitted now is judged on the
+    /// derived plus as well, and refused.</summary>
+    [Fact]
+    public void R4_1_after_the_correction_ran_ahead_of_our_answer_the_derived_value_is_still_judged()
+    {
+        using var k = new RepeaterOffsetRadio();
+        var rig = k.C.F.Rig;
+        int? held = null;
+        k.C.F.Vendor.Transport.CommandWritten = c => { if (c.Contains("tx_offset_freq=")) held = k.C.F.Vendor.LastSequence; else k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence); };
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.minus));
+        k.Drain();
+        Assert.NotNull(held);
+        Assert.True(Judged(rig).IsAllowed);                                       // control: 147.3 in flight, alone
+        k.C.F.Vendor.Status("slice 1 fm_repeater_offset_freq=0.600000 repeater_offset_dir=UP");   // another client
+        Assert.False(Judged(rig).IsAllowed);                                      // control: repair 4's case
+        k.Drain();                                                                // the correction runs first, and returns
+        Assert.Equal(0, rig.QueuedOffsetCorrectionsFor(k.C.Tx));
+        var reading = rig.TransmitSliceSignal()!.Value;
+        Assert.Equal(147_300_000UL, reading.Hz);
+        Assert.Equal(148_500_000UL, reading.AlsoJudgeHz);
+        Assert.False(Judged(rig).IsAllowed);
+        // What the key would have met: the answer, then the follow-up correction.
+        k.C.F.Vendor.Transport.CommandWritten = c => k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence);
+        k.C.F.Vendor.ReplyOk(held!.Value);
+        k.Drain();
+        Assert.Equal("slice set 1 tx_offset_freq=0.600000", k.OffsetsSent().Last());
+        Assert.Null(rig.TransmitSliceSignal()!.Value.AlsoJudgeHz);                // settled: one value again
+    }
+
+    /// <summary>R4-1's ordinary-use check, from Opus's P1: one client, a stored
+    /// size with sub-kilohertz precision (another program's; ours are whole
+    /// kilohertz). Home minus sends the rounded -0.601 while the slice derives
+    /// -0.6005, so the 500 Hz pair is judged from our send until the
+    /// follow-up correction that the answer queues has been answered. Neither
+    /// refuses a key on 2 m, in FM or in NFM.</summary>
+    [Theory]
+    [InlineData("FM")]
+    [InlineData("NFM")]
+    public void R4_1_a_sub_kilohertz_stored_size_refuses_no_ordinary_key(string mode)
+    {
+        using var k = new RepeaterOffsetRadio(status: "mode=" + mode + " fm_repeater_offset_freq=0.600500 repeater_offset_dir=SIMPLEX tx_offset_freq=0.000000");
+        var rig = k.C.F.Rig;
+        int? held = null;
+        k.C.F.Vendor.Transport.CommandWritten = c => { if (c.Contains("tx_offset_freq=")) held = k.C.F.Vendor.LastSequence; else k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence); };
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.minus));
+        rig.RunQueuedItem(rig.q.Dequeue());                                       // only the Home write runs
+        Assert.True(Judged(rig).IsAllowed);
+        k.Drain();                                                                // the echo correction ran and returned
+        var midway = rig.TransmitSliceSignal()!.Value;
+        Assert.Equal(147_299_000UL, midway.Hz);                                   // -0.601 in flight
+        Assert.Contains(147_299_500UL, new[] { midway.AlsoJudgeHz, midway.ThirdJudgeHz });   // control: the pair is judged
+        Assert.True(Judged(rig).IsAllowed);
+        int first = held!.Value;
+        k.C.F.Vendor.ReplyOk(first);                                              // the answer to -0.601
+        k.Drain();                                                                // its cache write queued the follow-up, now sent
+        Assert.NotEqual(first, held);
+        Assert.Equal("slice set 1 tx_offset_freq=-0.600500", k.OffsetsSent().Last());
+        Assert.True(Judged(rig).IsAllowed);
+        k.C.F.Vendor.Transport.CommandWritten = c => k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence);
+        k.C.F.Vendor.ReplyOk(held!.Value);
+        k.Drain();
+        var settled = rig.TransmitSliceSignal()!.Value;                           // one value again
+        Assert.Equal(147_299_500UL, settled.Hz);
+        Assert.Null(settled.ThirdJudgeHz);
+        Assert.Equal(mode == "NFM" ? 147_900_000UL : null, settled.AlsoJudgeHz);
+        Assert.True(Judged(rig).IsAllowed);
+        Assert.Equal(2, k.OffsetsSent().Count);
+    }
+
+    /// <summary>R4-1's guard: a derived value the loop guard will not send
+    /// again (the radio refused it) is not judged beside ours in flight; the
+    /// control, the same derived value acknowledged, is. Ours differs from
+    /// the derived one only when we send something else (CopyVFO sends the
+    /// other slice's offset), so the send is driven directly.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void R4_1_a_derived_value_the_guard_holds_is_not_judged_beside_ours_in_flight(bool refused)
+    {
+        using var k = new RepeaterOffsetRadio();
+        var rig = k.C.F.Rig;
+        if (refused) k.Refuse = c => c == "slice set 1 tx_offset_freq=0.600000";
+        k.C.F.Vendor.Status("slice 1 fm_repeater_offset_freq=0.600000 repeater_offset_dir=UP");   // another client
+        k.Drain();
+        Assert.Equal(new[] { "slice set 1 tx_offset_freq=0.600000" }, k.OffsetsSent());
+        Assert.Equal(refused ? 0d : 0.6, k.C.Tx.TXOffsetFreq, 6);
+        k.C.F.Vendor.Transport.CommandWritten = c => { if (!c.Contains("tx_offset_freq=")) k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence); };
+        var send = typeof(FlexBase).GetMethod("SendTxOffset", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.True((bool)send.Invoke(rig, new object[] { k.C.Tx, 0.0, "test", false })!);
+        var r = rig.TransmitSliceSignal()!.Value;
+        Assert.Equal(147_900_000UL, r.Hz);
+        Assert.Equal(refused ? null : 148_500_000UL, r.AlsoJudgeHz);
+        Assert.Equal(refused, Judged(rig).IsAllowed);
+    }
+
+    /// <summary>R4-2 (Opus's P6, now an assertion): with the lockout off, the
+    /// default, the 60 m rule judges all three frequencies; collapsing them to
+    /// 1 Hz had let the key through.</summary>
+    [Fact]
+    public void R4_2_three_frequencies_on_60_metres_are_each_judged_by_the_60_metre_rule()
+    {
+        Assert.True(new LicenseConfig().EnforceTxRules);
+        Assert.False(new LicenseConfig().TxLockout);
+        var single = FlexBase.JudgedWithPlanned(5_340_000UL, 0, 1_000, null, "NFM");
+        Assert.False(JudgedLockoutOff(ReadingOf(single, "NFM"), HamBands.Bands.Licenses.general).IsAllowed);   // control
+        var three = FlexBase.JudgedWithPlanned(5_340_000UL, 0, 1_000, -1_000, "NFM");
+        Assert.Equal((5_341_000UL, (ulong?)5_340_000UL, (ulong?)5_339_000UL), three);
+        Assert.False(JudgedLockoutOff(ReadingOf(three, "NFM"), HamBands.Bands.Licenses.general).IsAllowed);
+    }
+
+    /// <summary>R4-2's readers: the third frequency is judged by the lockout
+    /// (both of its judges) and by the 60 m rule, each with its own reason.</summary>
+    [Fact]
+    public void R4_2_every_rule_judges_the_third_frequency()
+    {
+        var techLockout = new LicenseConfig { LicenseClass = HamBands.Bands.Licenses.technition, Country = "US", TxLockout = true };
+        var inside = new TransmitSliceReading(147_300_000UL, "NFM", -5000, 5000) { AlsoJudgeHz = 147_900_000UL, ThirdJudgeHz = 147_400_000UL };
+        var outside = inside with { ThirdJudgeHz = 148_500_000UL };
+        Assert.True(TransmitRules.Judge(techLockout, inside, 0, 0, 0, true, out _, out _, out _).IsAllowed);     // control
+        Assert.False(TransmitRules.Judge(techLockout, outside, 0, 0, 0, true, out _, out _, out _).IsAllowed);
+        Assert.True(TransmitBandLockout.Judge(inside, 0, 0, 0, HamBands.Bands.Licenses.technition, out _));
+        Assert.False(TransmitBandLockout.Judge(outside, 0, 0, 0, HamBands.Bands.Licenses.technition, out _));
+        var sixtyOk = new TransmitSliceReading(5_330_500UL, "USB", 0, 0) { TxFilterLow = 100, TxFilterHigh = 2_900, AlsoJudgeHz = 5_330_500UL, ThirdJudgeHz = 5_330_500UL };
+        var sixtyOff = sixtyOk with { ThirdJudgeHz = 5_340_000UL };
+        Assert.True(JudgedLockoutOff(sixtyOk, HamBands.Bands.Licenses.general).IsAllowed);                       // control
+        Assert.False(JudgedLockoutOff(sixtyOff, HamBands.Bands.Licenses.general).IsAllowed);
+    }
+
+    /// <summary>R4-2 in the reading itself: an NFM slice with our minus in
+    /// flight and another client's plus queued carries all three.</summary>
+    [Fact]
+    public void R4_2_the_transmit_reading_carries_the_third_frequency()
+    {
+        using var k = new RepeaterOffsetRadio(status: "mode=NFM");
+        var rig = k.C.F.Rig;
+        k.C.F.Vendor.Transport.CommandWritten = c => { if (!c.Contains("tx_offset_freq=")) k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence); };
+        Assert.NotNull(rig.SetRepeaterOffset(FlexBase.OffsetDirections.minus));
+        k.Drain();
+        k.C.F.Vendor.Status("slice 1 fm_repeater_offset_freq=0.600000 repeater_offset_dir=UP");
+        var r = rig.TransmitSliceSignal()!.Value;
+        Assert.Equal((147_300_000UL, (ulong?)147_900_000UL, (ulong?)148_500_000UL), (r.Hz, r.AlsoJudgeHz, r.ThirdJudgeHz));
+        Assert.False(Judged(rig).IsAllowed);
     }
 
     // ---- Lower notes ----
