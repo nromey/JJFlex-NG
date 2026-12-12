@@ -486,6 +486,32 @@ public class KeyCommands
                 "Tune down by your fine step", "Fine tune down", false, FunctionGroups.General, KeyScope.Radio)
                 { Keywords = new[] { "tune", "tuning", "fine", "step", "down", "frequency", "vfo", "shift down" }, ShortActionLabel = "tune", RunsWithoutRadio = true },
 
+            // ── The active slice's volume and pan (#1377) ──
+            // Noel, 2026-12-11 12:35 (volume) and 12:39 (pan): Ctrl+Shift
+            // with the arrows, wherever the radio's keys work, whatever the
+            // two slice-row arrow settings say (#517). Through the Slice
+            // operations field's own code (FreqOutHandlers.StepActiveSliceVolume
+            // and StepActiveSlicePan: AdjustGain and AdjustPan by
+            // GainIncrement and PanIncrement), so the step and the spoken
+            // value are the field's. DoCommand leaves the arrow chords to a
+            // text box (TuningChordYield.Yields), so word selection is never
+            // taken. RunsWithoutRadio for the same reason as the tuning four:
+            // with no radio they say the slice row's own sentence. The audio
+            // layer's V and P (Ctrl+J, A) stay the JJ key's road to both.
+            // Descriptions and labels are DRAFT.
+            new(CommandValues.SliceVolumeUp, KeyTypes.Command, () => SliceAudioFromCommand(volume: true, direction: 1),
+                "Raise the active slice's volume", "Slice volume up", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "volume", "slice volume", "louder", "up", "audio", "gain", "level", "slice" }, ShortActionLabel = "change slice volume", RunsWithoutRadio = true },
+            new(CommandValues.SliceVolumeDown, KeyTypes.Command, () => SliceAudioFromCommand(volume: true, direction: -1),
+                "Lower the active slice's volume", "Slice volume down", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "volume", "slice volume", "quieter", "softer", "down", "audio", "gain", "level", "slice" }, ShortActionLabel = "change slice volume", RunsWithoutRadio = true },
+            new(CommandValues.SlicePanLeft, KeyTypes.Command, () => SliceAudioFromCommand(volume: false, direction: -1),
+                "Pan the active slice to the left", "Slice pan left", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "pan", "balance", "left", "slice pan", "stereo", "audio", "slice" }, ShortActionLabel = "pan the slice", RunsWithoutRadio = true },
+            new(CommandValues.SlicePanRight, KeyTypes.Command, () => SliceAudioFromCommand(volume: false, direction: 1),
+                "Pan the active slice to the right", "Slice pan right", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "pan", "balance", "right", "slice pan", "stereo", "audio", "slice" }, ShortActionLabel = "pan the slice", RunsWithoutRadio = true },
+
             // ── Mode switching ──
             new(CommandValues.ModeNext, KeyTypes.Command, () => _context.GetMainWindow()?.CycleMode(1),
                 "Cycle to next mode", "Next mode", false, FunctionGroups.General, KeyScope.Radio)
@@ -1978,6 +2004,41 @@ public class KeyCommands
     }
 
     /// <summary>
+    /// The four slice audio commands (#1377): one step of the active slice's
+    /// volume or pan, through the Slice operations field's own code. With no
+    /// radio, the slice row's sentence, as the tuning commands say it.
+    /// </summary>
+    /// <param name="volume">True for volume, false for pan.</param>
+    /// <param name="direction">Above zero louder or to the right; below zero
+    /// quieter or to the left.</param>
+    private void SliceAudioFromCommand(bool volume, int direction)
+    {
+        if (_context.GetRigControl() == null)
+        {
+            Radios.ScreenReaderOutput.Speak(
+                Radios.Lexicon.Get("connect.command_needs_radio"),
+                Radios.VerbosityLevel.Critical, true);
+            return;
+        }
+        if (SliceAudioStepProbe != null)
+        {
+            SliceAudioStepProbe(volume, direction);
+            return;
+        }
+        var handlers = _context.GetMainWindow()?.FreqHandlers;
+        if (volume) handlers?.StepActiveSliceVolume(direction);
+        else handlers?.StepActiveSlicePan(direction);
+    }
+
+    /// <summary>
+    /// For tests only: when set, the four slice audio commands hand their
+    /// step here (volume, direction) instead of to Home's
+    /// <see cref="FreqOutHandlers"/>, so a test can count the calls and their
+    /// signs without a main window. Null in the app.
+    /// </summary>
+    internal Action<bool, int>? SliceAudioStepProbe { get; set; }
+
+    /// <summary>
     /// Every command that defaults to <c>Keys.None</c>, and why.
     /// </summary>
     /// <remarks>
@@ -2242,6 +2303,14 @@ public class KeyCommands
         new(Keys.Down | Keys.Control, CommandValues.TuneCoarseDown, KeyScope.Radio),
         new(Keys.Up | Keys.Shift, CommandValues.TuneFineUp, KeyScope.Radio),
         new(Keys.Down | Keys.Shift, CommandValues.TuneFineDown, KeyScope.Radio),
+        // The active slice's volume and pan (#1377; Noel, 2026-12-11 12:35
+        // and 12:39), whatever the slice-row arrow settings say. Left to a
+        // text box by TuningChordYield, so Ctrl+Shift+Left and Right still
+        // select by word wherever text is edited.
+        new(Keys.Up | Keys.Control | Keys.Shift, CommandValues.SliceVolumeUp, KeyScope.Radio),
+        new(Keys.Down | Keys.Control | Keys.Shift, CommandValues.SliceVolumeDown, KeyScope.Radio),
+        new(Keys.Left | Keys.Control | Keys.Shift, CommandValues.SlicePanLeft, KeyScope.Radio),
+        new(Keys.Right | Keys.Control | Keys.Shift, CommandValues.SlicePanRight, KeyScope.Radio),
 
         // Mode switching
         new(Keys.M | Keys.Alt, CommandValues.ModeNext, KeyScope.Radio),

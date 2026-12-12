@@ -143,7 +143,10 @@ namespace Radios.Tests
                 Assert.Equal(name, Enum.GetName(type, (CommandValues)value));
             }
 
-            // 138 as of 2026-11-09 (#703 and #877), which appended
+            // 142 as of 2026-12-11 (#1377), which appended SliceVolumeUp =
+            // 137, SliceVolumeDown = 138, SlicePanLeft = 139 and SlicePanRight
+            // = 140, the active slice's volume and pan on Ctrl+Shift with the
+            // arrows. Was 138 as of 2026-11-09 (#703 and #877), which appended
             // TuneCoarseUp = 133, TuneCoarseDown = 134, TuneFineUp = 135 and
             // TuneFineDown = 136, tuning by the coarse and fine step as
             // commands, with no default key until the main window is ruled.
@@ -174,7 +177,7 @@ namespace Radios.Tests
             // build chord (#269). Bump this deliberately when a command is
             // added; a test that counts is how an accidental renumbering gets
             // noticed.
-            Assert.Equal(138, names.Length);
+            Assert.Equal(142, names.Length);
         }
     }
 }
