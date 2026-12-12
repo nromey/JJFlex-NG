@@ -371,9 +371,10 @@ public sealed class RepeaterOffsetTests : IDisposable
     public void Home_passes_a_typed_size_with_the_direction_in_one_call()
     {
         string handlers = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "FreqOutHandlers.cs"));
-        string adjust = SourceMember.CSharp(handlers, "public void AdjustOffset(");
-        Assert.Contains("Rig.SetRepeaterOffset(asked, typed)", adjust);
-        Assert.DoesNotContain("CommitOffsetSize(sayOutcome: false)", adjust);
+        // Repair 7: the field's keys are in OffsetEntryKey, which AdjustOffset calls.
+        string adjust = SourceMember.CSharp(handlers, "internal bool OffsetEntryKey(");
+        Assert.Contains("rig.SetRepeaterOffset(asked, typed)", adjust);
+        Assert.DoesNotContain("CommitOffsetSize(", adjust.Substring(adjust.IndexOf("ch == '+'", System.StringComparison.Ordinal)));
     }
 
     /// <summary>N5: Escape with a size typed on the Offset field reaches the

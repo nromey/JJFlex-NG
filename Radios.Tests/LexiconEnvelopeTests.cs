@@ -3372,6 +3372,11 @@ namespace Radios.Tests
                 "settings.offset.speak_in_megahertz",
                 "settings.offset.unit_kilohertz",
                 "settings.offset.unit_megahertz",
+                // ...and repair 7: a sixth digit, Enter with nothing typed, and a
+                // write the app could not hand to the radio. DRAFT (Codex's).
+                "settings.offset.size_digit_limit",
+                "settings.offset.size_entry_required",
+                "settings.offset.write_unavailable",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

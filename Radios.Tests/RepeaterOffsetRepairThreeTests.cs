@@ -672,13 +672,18 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
     }
 
     [Fact]
-    public void The_Offset_field_types_through_the_digit_rule_and_says_the_size_refusal()
+    public void The_Offset_field_types_through_the_digit_rule_and_says_the_digit_limit()
     {
+        // Repair 7: the field's keys moved to OffsetEntryKey, and a sixth digit
+        // says the digit limit, not the size refusal (JJFlexWpf.Tests,
+        // OffsetFieldAnswerTests, hears it).
         string handlers = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "FreqOutHandlers.cs"));
-        string adjust = SourceMember.CSharp(handlers, "public void AdjustOffset(");
-        Assert.Contains("FlexBase.AppendOffsetSizeDigit(_offsetSizeBuffer, ch)", adjust);
-        Assert.Contains("\"settings.offset.size_refused\"", adjust);
-        Assert.DoesNotContain("_offsetSizeBuffer.Length < 5", adjust);
+        string entry = SourceMember.CSharp(handlers, "internal bool OffsetEntryKey(");
+        Assert.Contains("FlexBase.AppendOffsetSizeDigit(_offsetSizeBuffer, ch)", entry);
+        Assert.Contains("\"settings.offset.size_digit_limit\"", entry);
+        Assert.DoesNotContain("_offsetSizeBuffer.Length < 5", entry);
+        Assert.Contains("OffsetEntryKey(rig, RawKey(e), KeyToChar(e), Keyboard.Modifiers, () => IsRegistryBound(e), e)",
+            SourceMember.CSharp(handlers, "public void AdjustOffset("));
     }
 
     [Fact]

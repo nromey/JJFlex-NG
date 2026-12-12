@@ -3196,36 +3196,65 @@ public class FreqOutHandlers
     public void AdjustOffset(FrequencyDisplay.DisplayField field, KeyEventArgs e)
     {
         if (TryHandleSliceRowKey(field, e)) return;
-        if (Rig == null) { AnnounceDeadHomeKey(field, e); return; }
-        var key = RawKey(e);
-        char ch = KeyToChar(e);
+        var rig = Rig;
+        if (rig == null) { AnnounceDeadHomeKey(field, e); return; }
+        if (OffsetEntryKey(rig, RawKey(e), KeyToChar(e), Keyboard.Modifiers, () => IsRegistryBound(e), e))
+            e.Handled = true;
 
+        // Universal Home keys fall-through (M/V/R/X/Q/=, Shift+M, Shift+,)
+        if (!e.Handled) TryHandleUniversalHomeKey(e);
+        if (!e.Handled) AnnounceDeadHomeKey(field, e);
+    }
+
+    /// <summary>
+    /// The Offset field's own keys, for a connected rig: true when the key
+    /// was the field's (#1288). Split from <see cref="AdjustOffset"/> so a
+    /// test can press a key with no window and no key event (repair 7).
+    /// <paramref name="e"/> is the key event, null from a test; it is passed so
+    /// the field key map (Radios.Tests, FieldKeyMapScan) follows this call as
+    /// it follows <c>HandleQuickTypeKey(key, ch, e)</c>, and nothing here reads it.
+    /// </summary>
+    internal bool OffsetEntryKey(FlexBase rig, Key key, char ch, ModifierKeys mods, Func<bool> registryBound, KeyEventArgs? e)
+    {
         if (ch >= '0' && ch <= '9')
         {
-            // A sixth digit is refused, with the size refusal the field already
-            // says, rather than echoed and dropped (#1288 repair 3).
+            // A sixth digit is refused rather than echoed and dropped (#1288
+            // repair 3), and says that the first five are kept, as they are:
+            // Enter still sets them (repair 7; the size refusal said the size
+            // was wrong, and it was not).
             string? typed = FlexBase.AppendOffsetSizeDigit(_offsetSizeBuffer, ch);
             if (typed == null)
-                SayRepeaterOffset(Lexicon.Get("settings.offset.size_refused", ("max", FlexBase.MaxRepeaterOffsetKHz)));
+                SayRepeaterOffset(Lexicon.Get("settings.offset.size_digit_limit"));
             else
             {
                 _offsetSizeBuffer = typed;
                 Radios.ScreenReaderOutput.Speak(ch.ToString(), VerbosityLevel.Terse, true);
             }
-            e.Handled = true;
+            return true;
         }
-        else if (key == Key.Escape && _offsetSizeBuffer.Length > 0)
+        if (key == Key.Escape && _offsetSizeBuffer.Length > 0)
         {
             _offsetSizeBuffer = "";
             SayRepeaterOffset(Lexicon.Get("settings.offset.size_cancelled"));
-            e.Handled = true;
+            return true;
         }
-        else if (key == Key.Enter && _offsetSizeBuffer.Length > 0)
+        if (key == Key.Enter && _offsetSizeBuffer.Length > 0)
         {
-            CommitOffsetSize(sayOutcome: true);
-            e.Handled = true;
+            CommitOffsetSize(rig);
+            return true;
         }
-        else if (ch == '+' || ch == '-' || key == Key.Space || key == Key.Up || key == Key.Down)
+        if (key == Key.Enter && _offsetSizeBuffer.Length == 0 && mods == ModifierKeys.None && !registryBound())
+        {
+            // Enter with nothing typed (repair 7): nothing else answers it here
+            // (no Home or window binding takes a bare Enter, and the dead-key
+            // answer names letters only), so it said nothing. A binding the
+            // operator gave Enter keeps it. Gated on the entry, as the commit
+            // above is: Enter is the Digits row's second half, not a binding
+            // of its own (the field key map reads both as state-gated).
+            SayRepeaterOffset(Lexicon.Get("settings.offset.size_entry_required"));
+            return true;
+        }
+        if (ch == '+' || ch == '-' || key == Key.Space || key == Key.Up || key == Key.Down)
         {
             // A size typed first goes with the direction in ONE call, planned
             // from the typed size, so "600 plus" is one repeater setup
@@ -3237,40 +3266,43 @@ public class FreqOutHandlers
             if (_offsetSizeBuffer.Length > 0)
             {
                 typed = TakeTypedOffsetSize();
-                if (typed == null) { e.Handled = true; return; }
+                if (typed == null) return true;
             }
             FlexBase.OffsetDirections asked = ch == '+' ? FlexBase.OffsetDirections.plus
                 : ch == '-' ? FlexBase.OffsetDirections.minus
-                : Rig.OffsetDirection switch
+                : rig.OffsetDirection switch
                 {
                     // Cycle offset direction: off → plus → minus → off
                     FlexBase.OffsetDirections.off => FlexBase.OffsetDirections.plus,
                     FlexBase.OffsetDirections.plus => FlexBase.OffsetDirections.minus,
                     _ => FlexBase.OffsetDirections.off
                 };
-            SayRepeaterOffset(RepeaterOffsetSentence(Rig.SetRepeaterOffset(asked, typed)));
-            e.Handled = true;
+            SayRepeaterOffset(OffsetOutcomeSentence(rig.SetRepeaterOffset(asked, typed)));
+            return true;
         }
-
-        // Universal Home keys fall-through (M/V/R/X/Q/=, Shift+M, Shift+,)
-        if (!e.Handled) TryHandleUniversalHomeKey(e);
-        if (!e.Handled) AnnounceDeadHomeKey(field, e);
+        return false;
     }
 
     /// <summary>
-    /// Set the typed size alone (Enter), and say what it came to. False, with
-    /// the refusal said, when it was not set. The typed digits are dropped
-    /// either way.
+    /// Set the typed size alone (Enter), and say what it came to. The typed
+    /// digits are dropped either way.
     /// </summary>
-    private bool CommitOffsetSize(bool sayOutcome)
+    private void CommitOffsetSize(FlexBase rig)
     {
         int? sizeKHz = TakeTypedOffsetSize();
-        if (sizeKHz == null || Rig == null) return false;
-        var outcome = Rig.SetRepeaterOffsetSize(sizeKHz.Value);
-        if (outcome == null) return false;
-        if (sayOutcome) SayRepeaterOffset(RepeaterOffsetSentence(outcome));
-        return true;
+        if (sizeKHz == null) return;
+        SayRepeaterOffset(OffsetOutcomeSentence(rig.SetRepeaterOffsetSize(sizeKHz.Value)));
     }
+
+    /// <summary>
+    /// What a valid size or direction says: the outcome, or, when the setter
+    /// returned null (no slice, or the command queue declined the write), that
+    /// the offset could not be set (repair 7; it said nothing). The typed size
+    /// is not kept for a retry: digits typed next would join it into a
+    /// different size, and a size moves the transmit frequency.
+    /// </summary>
+    private static string OffsetOutcomeSentence(Radios.RepeaterOffsetOutcome? outcome) =>
+        outcome == null ? Lexicon.Get("settings.offset.write_unavailable") : RepeaterOffsetSentence(outcome);
 
     /// <summary>
     /// The size typed on the Offset field, in kilohertz, with the digits

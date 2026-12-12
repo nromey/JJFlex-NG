@@ -35,7 +35,8 @@ public sealed class RepeaterOffsetWordsTests
                      "settings.offset.size_set_simplex", "settings.offset.unit_kilohertz", "settings.offset.unit_megahertz",
                      "settings.offset.word_plus", "settings.offset.word_minus", "settings.offset.speak_in_label",
                      "settings.offset.speak_in_kilohertz", "settings.offset.speak_in_megahertz",
-                     "settings.offset.size_cancelled", "settings.offset.size_refused" })
+                     "settings.offset.size_cancelled", "settings.offset.size_refused",
+                     "settings.offset.size_digit_limit", "settings.offset.size_entry_required", "settings.offset.write_unavailable" })
             Assert.NotEqual(key, Lexicon.Get(key));
     }
 
