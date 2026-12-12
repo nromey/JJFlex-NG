@@ -484,6 +484,13 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
         TransmitRules.Judge(new LicenseConfig { LicenseClass = cls, Country = "US", TxLockout = false },
             reading, 0, 0, 0, sixtyMeterRule: true, out _, out _, out _);
 
+    private static void AssertDerivedAlone(TransmitSliceReading r, string mode)
+    {
+        Assert.Equal(147_299_500UL, r.Hz);                                        // -0.6005
+        Assert.Null(r.ThirdJudgeHz);
+        Assert.Equal(mode == "NFM" ? 147_900_000UL : null, r.AlsoJudgeHz);        // NFM also judges the dial
+    }
+
     private static TransmitSliceReading ReadingOf((ulong Hz, ulong? AlsoHz, ulong? ThirdHz) j, string mode) =>
         new(j.Hz, mode, -5000, 5000) { AlsoJudgeHz = j.AlsoHz, ThirdJudgeHz = j.ThirdHz };
 
@@ -522,9 +529,10 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
     /// <summary>R4-1's ordinary-use check, from Opus's P1: one client, a stored
     /// size with sub-kilohertz precision (another program's; ours are whole
     /// kilohertz). Home minus sends the rounded -0.601 while the slice derives
-    /// -0.6005, so the 500 Hz pair is judged from our send until the
-    /// follow-up correction that the answer queues has been answered. Neither
-    /// refuses a key on 2 m, in FM or in NFM.</summary>
+    /// -0.6005, so the 500 Hz pair is judged from our send until OUR answer
+    /// (one round trip; repair 6 corrects repair 5's "until the follow-up is
+    /// answered"), then the derived value alone, as Opus's P1w steps it.
+    /// Neither refuses a key on 2 m, in FM or in NFM.</summary>
     [Theory]
     [InlineData("FM")]
     [InlineData("NFM")]
@@ -544,8 +552,12 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
         Assert.True(Judged(rig).IsAllowed);
         int first = held!.Value;
         k.C.F.Vendor.ReplyOk(first);                                              // the answer to -0.601
-        k.Drain();                                                                // its cache write queued the follow-up, now sent
+        Assert.True(rig.QueuedOffsetCorrectionsFor(k.C.Tx) > 0);                  // its cache write queued the follow-up
+        AssertDerivedAlone(rig.TransmitSliceSignal()!.Value, mode);               // the pair ended with OUR answer
+        Assert.True(Judged(rig).IsAllowed);
+        k.Drain();                                                                // the follow-up is sent, in flight
         Assert.NotEqual(first, held);
+        AssertDerivedAlone(rig.TransmitSliceSignal()!.Value, mode);
         Assert.Equal("slice set 1 tx_offset_freq=-0.600500", k.OffsetsSent().Last());
         Assert.True(Judged(rig).IsAllowed);
         k.C.F.Vendor.Transport.CommandWritten = c => k.C.F.Vendor.ReplyOk(k.C.F.Vendor.LastSequence);
@@ -586,18 +598,32 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
     }
 
     /// <summary>R4-2 (Opus's P6, now an assertion): with the lockout off, the
-    /// default, the 60 m rule judges all three frequencies; collapsing them to
-    /// 1 Hz had let the key through.</summary>
+    /// default, the 60 m rule judges all three frequencies. A slice with no
+    /// mode (judged on frequency alone, and with and without its offset) on
+    /// the 5330.5 kHz channel, with planned offsets of +16 kHz (the 5346.5
+    /// channel) and -5 kHz: only the THIRD frequency is off-channel, so the
+    /// refusal is the third's (repair 6, from Opus's N2). Then Opus's NFM
+    /// case: collapsing three to 1 Hz had let that key through.</summary>
     [Fact]
     public void R4_2_three_frequencies_on_60_metres_are_each_judged_by_the_60_metre_rule()
     {
         Assert.True(new LicenseConfig().EnforceTxRules);
         Assert.False(new LicenseConfig().TxLockout);
+        var general = HamBands.Bands.Licenses.general;
+        var onlyThirdOff = FlexBase.JudgedWithPlanned(5_330_500UL, 0, 16_000, -5_000, "");
+        Assert.Equal((5_346_500UL, (ulong?)5_330_500UL, (ulong?)5_325_500UL), onlyThirdOff);
+        var firstTwo = ReadingOf(onlyThirdOff, "") with { ThirdJudgeHz = null };
+        Assert.True(JudgedLockoutOff(firstTwo, general).IsAllowed);                                  // control: the first two are channels
+        var allChannels = FlexBase.JudgedWithPlanned(5_330_500UL, 0, 16_000, 41_000, "");
+        Assert.Equal((5_346_500UL, (ulong?)5_330_500UL, (ulong?)5_371_500UL), allChannels);
+        Assert.True(JudgedLockoutOff(ReadingOf(allChannels, ""), general).IsAllowed);                // control: a third on a channel
+        Assert.False(JudgedLockoutOff(ReadingOf(onlyThirdOff, ""), general).IsAllowed);
+
         var single = FlexBase.JudgedWithPlanned(5_340_000UL, 0, 1_000, null, "NFM");
-        Assert.False(JudgedLockoutOff(ReadingOf(single, "NFM"), HamBands.Bands.Licenses.general).IsAllowed);   // control
+        Assert.False(JudgedLockoutOff(ReadingOf(single, "NFM"), general).IsAllowed);                 // control
         var three = FlexBase.JudgedWithPlanned(5_340_000UL, 0, 1_000, -1_000, "NFM");
         Assert.Equal((5_341_000UL, (ulong?)5_340_000UL, (ulong?)5_339_000UL), three);
-        Assert.False(JudgedLockoutOff(ReadingOf(three, "NFM"), HamBands.Bands.Licenses.general).IsAllowed);
+        Assert.False(JudgedLockoutOff(ReadingOf(three, "NFM"), general).IsAllowed);
     }
 
     /// <summary>R4-2's readers: the third frequency is judged by the lockout

@@ -532,7 +532,10 @@ namespace Radios
         /// direction and size it sends; the exception is a stored size with
         /// sub-kilohertz precision (another program's; ours are whole
         /// kilohertz), judged as a pair 500 Hz apart or less from our send until
-        /// the correction that follows the answer is answered.</para>
+        /// OUR answer arrives: one round trip, never beyond
+        /// <see cref="TxOffsetAnswerWaitMs"/>. From the answer on, the derived
+        /// value is judged alone, the follow-up correction it queues being
+        /// ahead of any key admitted then (repair 6, from Opus's probe P1w).</para>
         /// </summary>
         internal (double Planned, double? AlsoPlanned) PlannedTxOffsetsMhz(Slice slice)
         {
