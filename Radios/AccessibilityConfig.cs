@@ -61,6 +61,21 @@ namespace Radios
     }
 
     /// <summary>
+    /// The unit Home speaks a repeater offset's size in (#1288). Ruled by Noel
+    /// 2026-11-24, decision 3: <i>"Setting could be 'speak offset in (khz,
+    /// mhz)'"</i>. "Offset positive, 600 kilohertz" or "0.6 megahertz". The size
+    /// is always TYPED in kilohertz (decision 1); this governs only what is said.
+    /// </summary>
+    public enum RepeaterOffsetUnit
+    {
+        /// <summary>"600 kilohertz". The default.</summary>
+        Kilohertz = 0,
+
+        /// <summary>"0.6 megahertz".</summary>
+        Megahertz = 1
+    }
+
+    /// <summary>
     /// Per-operator accessibility preferences — input timing, UI pacing, and other
     /// accessibility-tuning knobs that may accumulate in future sprints (Sprint 28 ships
     /// this with just DoubleTapTolerance; future phases may add hold-to-repeat delay,
@@ -145,6 +160,13 @@ namespace Radios
         /// Down pan on the field whatever this says.
         /// </remarks>
         public bool SliceOpsFieldArrowsTune { get; set; } = true;
+
+        /// <summary>
+        /// The unit Home speaks a repeater offset's size in (#1288, decision
+        /// 3). Default <see cref="RepeaterOffsetUnit.Kilohertz"/>; a missing
+        /// element in an older file leaves it there.
+        /// </summary>
+        public RepeaterOffsetUnit RepeaterOffsetSpokenIn { get; set; } = RepeaterOffsetUnit.Kilohertz;
 
         /// <summary>
         /// Whether the #529 focus watchdog may take the keyboard back when
@@ -574,6 +596,9 @@ namespace Radios
 
             if (!Enum.IsDefined(typeof(SliceArrowOrder), SliceArrowOrder))
                 SliceArrowOrder = SliceArrowOrder.TopToBottom;
+
+            if (!Enum.IsDefined(typeof(RepeaterOffsetUnit), RepeaterOffsetSpokenIn))
+                RepeaterOffsetSpokenIn = RepeaterOffsetUnit.Kilohertz;
         }
 
         private static AccessibilityConfig CreateDefault()

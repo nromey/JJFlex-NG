@@ -54,6 +54,8 @@ namespace Radios
                     sixty = SixtyMeterChannels.JudgeTransmission(country, t.Hz, t.Mode, t.TxFilterLow, t.TxFilterHigh, out rttyLetThrough);
                     if (sixty == SixtyMeterReason.None && t.AlsoJudgeHz is { } also)
                         sixty = SixtyMeterChannels.JudgeTransmission(country, also, t.Mode, t.TxFilterLow, t.TxFilterHigh, out _);
+                    if (sixty == SixtyMeterReason.None && t.ThirdJudgeHz is { } third)
+                        sixty = SixtyMeterChannels.JudgeTransmission(country, third, t.Mode, t.TxFilterLow, t.TxFilterHigh, out _);
                 }
                 else
                 {

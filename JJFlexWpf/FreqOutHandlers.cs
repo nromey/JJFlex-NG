@@ -1243,6 +1243,7 @@ public class FreqOutHandlers
     /// <param name="toKey">Where the caret went, or null when focus left the display.</param>
     public void FieldLeft(string fromKey, string? toKey)
     {
+        OffsetFieldLeft(fromKey, toKey);
         if (!LeavingEndsNumberEntry(fromKey, toKey) || !_inQuickType) return;
         Tracing.TraceLine("FreqOutHandlers: left the Frequency field with an unfinished number ("
             + _quickTypeBuffer + "); cancelled", TraceLevel.Info);
@@ -3175,49 +3176,183 @@ public class FreqOutHandlers
 
     #region AdjustOffset
 
+    /// <summary>The offset size typed so far on the Offset field, in kilohertz
+    /// digits; empty when no size is being typed (#1288, decision 1).</summary>
+    private string _offsetSizeBuffer = "";
+
+    /// <summary>True while an offset size is typed on the Offset field and not
+    /// yet set or dropped (#1288 repair 1, N5: Escape must reach the field).</summary>
+    internal bool OffsetSizeBeingTyped => _offsetSizeBuffer.Length > 0;
+
     /// <summary>
-    /// FM offset field handler.
+    /// FM offset field handler (#1288). Plus and Minus set the direction,
+    /// Space, Up and Down cycle it off, plus, minus, as before; each now sets
+    /// the transmit offset the radio acts on (<see cref="FlexBase.SetRepeaterOffset"/>).
+    /// Digits type the offset size in kilohertz, as RIT and XIT take a value
+    /// (ruled by Noel 2026-11-24, decision 1): Enter sets it; Plus, Minus,
+    /// Space, Up or Down set it and then the direction; Escape, or leaving the
+    /// field, drops it.
     /// </summary>
     public void AdjustOffset(FrequencyDisplay.DisplayField field, KeyEventArgs e)
     {
         if (TryHandleSliceRowKey(field, e)) return;
-        if (Rig == null) { AnnounceDeadHomeKey(field, e); return; }
-        var key = RawKey(e);
-        char ch = KeyToChar(e);
-
-        if (ch == '+')
-        {
-            Rig.OffsetDirection = FlexBase.OffsetDirections.plus;
-            Radios.ScreenReaderOutput.Speak(Lexicon.Get("settings.offset.plus"), VerbosityLevel.Terse);
+        var rig = Rig;
+        if (rig == null) { AnnounceDeadHomeKey(field, e); return; }
+        if (OffsetEntryKey(rig, RawKey(e), KeyToChar(e), Keyboard.Modifiers, e.IsRepeat, () => IsRegistryBound(e), e))
             e.Handled = true;
-        }
-        else if (ch == '-')
-        {
-            Rig.OffsetDirection = FlexBase.OffsetDirections.minus;
-            Radios.ScreenReaderOutput.Speak(Lexicon.Get("settings.offset.minus"), VerbosityLevel.Terse);
-            e.Handled = true;
-        }
-        else if (key == Key.Space || key == Key.Up || key == Key.Down)
-        {
-            // Cycle offset direction: off → plus → minus → off
-            var dir = Rig.OffsetDirection;
-            dir = dir switch
-            {
-                FlexBase.OffsetDirections.off => FlexBase.OffsetDirections.plus,
-                FlexBase.OffsetDirections.plus => FlexBase.OffsetDirections.minus,
-                _ => FlexBase.OffsetDirections.off
-            };
-            Rig.OffsetDirection = dir;
-            // {direction} is the enum member name, so renaming OffsetDirections
-            // changes what is spoken. Flagged in the Track A report.
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.offset.direction", ("direction", dir)), VerbosityLevel.Terse);
-            e.Handled = true;
-        }
 
         // Universal Home keys fall-through (M/V/R/X/Q/=, Shift+M, Shift+,)
         if (!e.Handled) TryHandleUniversalHomeKey(e);
         if (!e.Handled) AnnounceDeadHomeKey(field, e);
+    }
+
+    /// <summary>
+    /// The Offset field's own keys, for a connected rig: true when the key
+    /// was the field's (#1288). Split from <see cref="AdjustOffset"/> so a
+    /// test can press a key with no window and no key event (repair 7).
+    /// <paramref name="repeat"/> is the key event's auto-repeat flag.
+    /// <paramref name="e"/> is the key event, null from a test; it is passed so
+    /// the field key map (Radios.Tests, FieldKeyMapScan) follows this call as
+    /// it follows <c>HandleQuickTypeKey(key, ch, e)</c>, and nothing here reads it.
+    /// </summary>
+    internal bool OffsetEntryKey(FlexBase rig, Key key, char ch, ModifierKeys mods, bool repeat, Func<bool> registryBound, KeyEventArgs? e)
+    {
+        if (ch >= '0' && ch <= '9')
+        {
+            // A sixth digit is refused rather than echoed and dropped (#1288
+            // repair 3), and says that the first five are kept, as they are:
+            // Enter still sets them (repair 7; the size refusal said the size
+            // was wrong, and it was not).
+            string? typed = FlexBase.AppendOffsetSizeDigit(_offsetSizeBuffer, ch);
+            if (typed == null)
+                SayRepeaterOffset(Lexicon.Get("settings.offset.size_digit_limit"));
+            else
+            {
+                _offsetSizeBuffer = typed;
+                Radios.ScreenReaderOutput.Speak(ch.ToString(), VerbosityLevel.Terse, true);
+            }
+            return true;
+        }
+        if (key == Key.Escape && _offsetSizeBuffer.Length > 0)
+        {
+            _offsetSizeBuffer = "";
+            SayRepeaterOffset(Lexicon.Get("settings.offset.size_cancelled"));
+            return true;
+        }
+        if (key == Key.Enter && _offsetSizeBuffer.Length > 0)
+        {
+            CommitOffsetSize(rig);
+            return true;
+        }
+        if (key == Key.Enter && _offsetSizeBuffer.Length == 0 && !repeat && mods == ModifierKeys.None && !registryBound())
+        {
+            // Enter with nothing typed (repair 7): nothing else answers it here
+            // (no Home or window binding takes a bare Enter, and the dead-key
+            // answer names letters only), so it said nothing. A binding the
+            // operator gave Enter keeps it. Gated on the entry, as the commit
+            // above is: Enter is the Digits row's second half, not a binding
+            // of its own (the field key map reads both as state-gated).
+            // Not on an auto-repeat (repair 8): a held Enter commits on its
+            // key-down and clears the entry, and its repeats would then ask
+            // for a size right after, sharing the commit line's subject. A
+            // screen reader that sends a held key as separate presses (JAWS's
+            // down/up pairs) is not told apart: each is a fresh press.
+            SayRepeaterOffset(Lexicon.Get("settings.offset.size_entry_required"));
+            return true;
+        }
+        if (ch == '+' || ch == '-' || key == Key.Space || key == Key.Up || key == Key.Down)
+        {
+            // A size typed first goes with the direction in ONE call, planned
+            // from the typed size, so "600 plus" is one repeater setup
+            // (repair 1, B1: committing the size first and then planning the
+            // direction from the slice read the old size, because the size
+            // was still in the queue). A size refused stops there: nothing
+            // half-set.
+            int? typed = null;
+            if (_offsetSizeBuffer.Length > 0)
+            {
+                typed = TakeTypedOffsetSize();
+                if (typed == null) return true;
+            }
+            FlexBase.OffsetDirections asked = ch == '+' ? FlexBase.OffsetDirections.plus
+                : ch == '-' ? FlexBase.OffsetDirections.minus
+                : rig.OffsetDirection switch
+                {
+                    // Cycle offset direction: off → plus → minus → off
+                    FlexBase.OffsetDirections.off => FlexBase.OffsetDirections.plus,
+                    FlexBase.OffsetDirections.plus => FlexBase.OffsetDirections.minus,
+                    _ => FlexBase.OffsetDirections.off
+                };
+            SayRepeaterOffset(OffsetOutcomeSentence(rig.SetRepeaterOffset(asked, typed)));
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Set the typed size alone (Enter), and say what it came to. The typed
+    /// digits are dropped either way.
+    /// </summary>
+    private void CommitOffsetSize(FlexBase rig)
+    {
+        int? sizeKHz = TakeTypedOffsetSize();
+        if (sizeKHz == null) return;
+        SayRepeaterOffset(OffsetOutcomeSentence(rig.SetRepeaterOffsetSize(sizeKHz.Value)));
+    }
+
+    /// <summary>
+    /// What a valid size or direction says: the outcome, or, when the setter
+    /// returned null (no slice, or the command queue declined the write), that
+    /// the offset could not be set (repair 7; it said nothing). The typed size
+    /// is not kept for a retry: digits typed next would join it into a
+    /// different size, and a size moves the transmit frequency.
+    /// </summary>
+    internal static string OffsetOutcomeSentence(Radios.RepeaterOffsetOutcome? outcome) =>
+        outcome == null ? Lexicon.Get("settings.offset.write_unavailable") : RepeaterOffsetSentence(outcome);
+
+    /// <summary>
+    /// The size typed on the Offset field, in kilohertz, with the digits
+    /// dropped; null, with the refusal said, when it is not 1 to
+    /// <see cref="FlexBase.MaxRepeaterOffsetKHz"/>.
+    /// </summary>
+    private int? TakeTypedOffsetSize()
+    {
+        string typed = _offsetSizeBuffer;
+        _offsetSizeBuffer = "";
+        if (int.TryParse(typed, out int sizeKHz) && sizeKHz >= 1 && sizeKHz <= FlexBase.MaxRepeaterOffsetKHz)
+            return sizeKHz;
+        SayRepeaterOffset(Lexicon.Get("settings.offset.size_refused", ("max", FlexBase.MaxRepeaterOffsetKHz)));
+        return null;
+    }
+
+    /// <summary>
+    /// What a repeater offset change says (#1288, decision 3): the direction
+    /// and the size in the operator's "Speak offset in" unit, shorter at
+    /// Terse; never the transmit frequency.
+    /// </summary>
+    private static string RepeaterOffsetSentence(Radios.RepeaterOffsetOutcome? outcome) =>
+        outcome is { } o
+            ? FlexBase.RepeaterOffsetWords(o, Radios.AccessibilityConfig.Current.RepeaterOffsetSpokenIn,
+                Radios.ScreenReaderOutput.CurrentVerbosity)
+            : "";
+
+    private static void SayRepeaterOffset(string sentence)
+    {
+        if (string.IsNullOrEmpty(sentence)) return;
+        Radios.ScreenReaderOutput.Speak(sentence, VerbosityLevel.Terse,
+            subject: Radios.Speech.SpeechSubject.RepeaterOffset);
+    }
+
+    /// <summary>
+    /// Leaving the Offset field drops a size typed and not set (#1288), as
+    /// leaving the Frequency field drops a number (see <see cref="FieldLeft"/>).
+    /// </summary>
+    private void OffsetFieldLeft(string fromKey, string? toKey)
+    {
+        if (fromKey != "Offset" || toKey == "Offset" || _offsetSizeBuffer.Length == 0) return;
+        Tracing.TraceLine("FreqOutHandlers: left the Offset field with an offset size typed and not set ("
+            + _offsetSizeBuffer + "); dropped", TraceLevel.Info);
+        _offsetSizeBuffer = "";
     }
 
     #endregion

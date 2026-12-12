@@ -36,9 +36,17 @@ namespace Radios
         /// 14.200; <c>FMRepeaterOffsetFreq</c> and <c>RepeaterOffsetDirection</c>
         /// moved nothing, as FlexLib's own comment says (stored in the radio,
         /// acted on by a client setting <c>TXOffsetFreq</c>), so neither is read
-        /// here. This app never sets the offset today; another client can, and a
-        /// value set earlier survives a simplex memory recall (2026-11-24,
-        /// reading 1), so that is the slice this covers.</para>
+        /// here. Since #1288 this app sets the offset itself, from Home's Offset
+        /// field and after every memory recall (<see cref="SetRepeaterOffset"/>,
+        /// <see cref="RecallMemory"/>); another client can set it too, so the
+        /// judge reads the slice, never what this app last asked for, EXCEPT
+        /// while an offset of ours is on its way (#1288 repair 3, C1): a key is
+        /// judged when it is admitted and then queued behind that write, so the
+        /// radio keys on the written value, and that is the one judged
+        /// (<see cref="PlannedTxOffsetsMhz"/>), as the frequency is judged with
+        /// a tune still on its way. When our value is unanswered and the slice's
+        /// direction and size give another, which a correction will send, both
+        /// are judged (repair 4, F1; repair 5, R4-1).</para>
         /// <para><b>Which modes, from the 2026-11-24 readings at rest</b>
         /// (<see cref="TxOffsetRuleFor"/>): in USB, plus or minus 0.05 left the
         /// transmit frequency on the dial, and the stored value came back into
@@ -60,13 +68,16 @@ namespace Radios
             ulong hz = ValueOf(s);
             if (hz == 0UL) return null;
             string mode = s.DemodMode ?? "";
-            var (judged, also) = TransmittedHz(hz, XitOffsetHz(s.XITOn, s.XITFreq), TxOffsetHz(s.TXOffsetFreq), mode);
+            var (planned, alsoPlanned) = PlannedTxOffsetsMhz(s);
+            var (judged, also, third) = JudgedWithPlanned(hz, XitOffsetHz(s.XITOn, s.XITFreq), TxOffsetHz(planned),
+                alsoPlanned is double second ? TxOffsetHz(second) : null, mode);
             // The radio's transmit filter rides along for the 60 m rule's
             // emission judgement (#1161), and for the lockout's in the four
             // sideband modes (repair round 1).
             return new TransmitSliceReading(judged, mode, s.FilterLow, s.FilterHigh)
             {
                 AlsoJudgeHz = also,
+                ThirdJudgeHz = third,
                 TxFilterLow = TXFilterLow,
                 TxFilterHigh = TXFilterHigh,
             };
@@ -131,6 +142,35 @@ namespace Radios
         }
 
         private static ulong AtLeastOneHz(long hz) => hz <= 0L ? 1UL : (ulong)hz;
+
+        /// <summary>
+        /// <see cref="TransmittedHz"/> with a second planned transmit offset
+        /// (#1288 repair 4, F1): every frequency either offset could put the
+        /// carrier on, distinct, in the reading's three slots. Three is the
+        /// most: in FM each offset gives one; in an unmeasured FM-like mode (or
+        /// a slice with no mode) each gives itself and the dial, which they
+        /// share; in every other mode both give the dial. Repair 4 refused the
+        /// three-frequency case with a 1 Hz sentinel, which the 60 m rule read
+        /// as off 60 m and allowed with the lockout off (repair 5, R4-2). Pure.
+        /// </summary>
+        internal static (ulong Hz, ulong? AlsoHz, ulong? ThirdHz) JudgedWithPlanned(ulong sliceHz, long xitHz, long txOffsetHz,
+            long? secondTxOffsetHz, string? mode)
+        {
+            var first = TransmittedHz(sliceHz, xitHz, txOffsetHz, mode);
+            if (secondTxOffsetHz is not long second || second == txOffsetHz) return (first.Hz, first.AlsoHz, null);
+            // TransmittedHz's sums at or below zero are already 1 Hz, refused by every rule.
+            var other = TransmittedHz(sliceHz, xitHz, second, mode);
+            var all = new System.Collections.Generic.List<ulong> { first.Hz };
+            foreach (ulong? hz in new[] { first.AlsoHz, (ulong?)other.Hz, other.AlsoHz })
+                if (hz is ulong h && !all.Contains(h)) all.Add(h);
+            return all.Count switch
+            {
+                1 => (all[0], null, null),
+                2 => (all[0], all[1], null),
+                3 => (all[0], all[1], all[2]),
+                _ => throw new InvalidOperationException("more than three transmitted frequencies"),
+            };
+        }
 
         /// <summary>The offset XIT puts on the transmitted frequency: the slice's
         /// XIT frequency when XIT is on, otherwise none (#1194). Pure.</summary>

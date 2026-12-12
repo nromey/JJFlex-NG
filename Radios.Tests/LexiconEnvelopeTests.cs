@@ -145,7 +145,10 @@ namespace Radios.Tests
             // power limit above the radio's power, Noel's own Chatty and Terse
             // sentences (2026-11-19). Both sides moved 42 to 43, so the merge
             // took one line and the count was one short.
-            Assert.Equal(44, ladders);
+            // Forty-seven with junk box batch 32 (#1288): the repeater offset
+            // said with its size and unit, and Terse shorter (Noel's ruling of
+            // 2026-11-24, decision 3), and the size not set or stored. DRAFT.
+            Assert.Equal(47, ladders);
             Assert.True(tiers >= 27, "only " + tiers + " ladder tiers were seen");
         }
 
@@ -3361,6 +3364,27 @@ namespace Radios.Tests
                 "connect.selector.switch_landed_one",
                 "connect.selector.switch_landed_many",
                 "connect.smartlink.account.cancel_back_to_connect_name",
+                // Junk box batch 32 (2026-12-11), #1288: Home's Offset field
+                // sets the transmit offset; it says the direction and the size.
+                // WORDING PLACEHOLDER: DRAFT.
+                "settings.offset.off",
+                "settings.offset.set",
+                "settings.offset.size_cancelled",
+                "settings.offset.size_not_set",
+                "settings.offset.size_refused",
+                "settings.offset.size_set_simplex",
+                "settings.offset.word_minus",
+                "settings.offset.word_plus",
+                "settings.offset.speak_in_label",
+                "settings.offset.speak_in_kilohertz",
+                "settings.offset.speak_in_megahertz",
+                "settings.offset.unit_kilohertz",
+                "settings.offset.unit_megahertz",
+                // ...and repair 7: a sixth digit, Enter with nothing typed, and a
+                // write the app could not hand to the radio. DRAFT (Codex's).
+                "settings.offset.size_digit_limit",
+                "settings.offset.size_entry_required",
+                "settings.offset.write_unavailable",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3431,7 +3455,10 @@ namespace Radios.Tests
             // Three fewer (3023 to 3020): junk box batch 29 (#990) removed
             // audio.check.line_transmitting, audio.fields.atu_mode_none and
             // settings.atu.mode, which nothing called.
-            Assert.Equal(3020, unclassified);
+            // Three fewer (3020 to 3017): junk box batch 32 (#1288) replaced
+            // settings.offset.direction, minus and plus with classified
+            // settings.offset entries that say the direction and the size.
+            Assert.Equal(3017, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

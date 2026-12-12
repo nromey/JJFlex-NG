@@ -25,6 +25,17 @@ namespace Radios
         public ulong? AlsoJudgeHz { get; init; }
 
         /// <summary>
+        /// A third frequency, judged like <see cref="AlsoJudgeHz"/>; null when
+        /// there are fewer (#1288 repair 5). Only an FM-like mode nobody has read
+        /// needs it, with our transmit offset unanswered and another value the
+        /// slice may yet send: each offset, and the dial. Three is the most there
+        /// can be (<see cref="FlexBase.JudgedWithPlanned"/>), so every frequency
+        /// is judged by every rule, each with its own reason, rather than one
+        /// sentinel that some rule would read as lawful.
+        /// </summary>
+        public ulong? ThirdJudgeHz { get; init; }
+
+        /// <summary>
         /// The radio's transmit filter, low edge, in hertz, as FlexLib reports it
         /// (at or above 0, so it carries no side; the mode says which side). Read
         /// for the 60 m rule's emission judgement (#1161), and by the lockout for
@@ -87,8 +98,10 @@ namespace Radios
             {
                 judgedSelected = false;
                 if (!Allows(t.Hz, t.Mode, t.FilterLow, t.FilterHigh, license)) return false;
-                // Not established which of two frequencies the radio uses: both must pass (#1207).
-                return t.AlsoJudgeHz is not { } also || Allows(also, t.Mode, t.FilterLow, t.FilterHigh, license);
+                // Not established which of two frequencies the radio uses: both must pass (#1207),
+                // and a third (#1288 repair 5).
+                return (t.AlsoJudgeHz is not { } also || Allows(also, t.Mode, t.FilterLow, t.FilterHigh, license))
+                    && (t.ThirdJudgeHz is not { } third || Allows(third, t.Mode, t.FilterLow, t.FilterHigh, license));
             }
             judgedSelected = true;
             // Exactly as before #1173: no mode, so today's arithmetic.
@@ -248,9 +261,13 @@ namespace Radios
                 var (low, high) = JudgedEdges(t);
                 var first = AllowsReason(t.Hz, t.Mode, low, high, license, out modeUnrecognised);
                 if (first != LockoutReason.None) return first;
-                // Not established which of two frequencies the radio uses: both must pass (#1207).
-                return t.AlsoJudgeHz is not { } also ? LockoutReason.None
+                // Not established which of two frequencies the radio uses: both must pass (#1207),
+                // and a third (#1288 repair 5).
+                var second = t.AlsoJudgeHz is not { } also ? LockoutReason.None
                     : AllowsReason(also, t.Mode, low, high, license, out _);
+                if (second != LockoutReason.None) return second;
+                return t.ThirdJudgeHz is not { } third ? LockoutReason.None
+                    : AllowsReason(third, t.Mode, low, high, license, out _);
             }
             judgedSelected = true;
             return Allows(selectedHz, null, selectedLow, selectedHigh, license) ? LockoutReason.None : LockoutReason.Frequency;

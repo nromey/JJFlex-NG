@@ -104,6 +104,19 @@ namespace JJFlexWpf
         }
 
         /// <summary>
+        /// The frequency as brailled: megahertz to three places, five on a wide
+        /// display, and the repeater offset's "+" or "-" straight after it while
+        /// one is in force (#1288, decision 7 and Noel's note of 2026-11-24
+        /// 06:00: "147.135+"). The frequency stays the slice's. Pure.
+        /// </summary>
+        internal static string FrequencyCells(ulong freq, bool wide, string? offsetMark)
+        {
+            double mhz = freq / 1_000_000.0;
+            // Wide displays get 2 extra decimal places
+            return (wide ? mhz.ToString("F5") : mhz.ToString("F3")) + (offsetMark ?? "");
+        }
+
+        /// <summary>
         /// Build a display-size-aware braille status string.
         /// Content and formatting adapt to CellCount:
         ///   20 cells: freq + mode (critical minimum)
@@ -123,11 +136,7 @@ namespace JJFlexWpf
             // --- Mandatory: Frequency + Mode (all profiles) ---
             ulong freq = tx ? _rig.TXFrequency : _rig.VirtualRXFrequency;
             if (freq > 0)
-            {
-                double mhz = freq / 1_000_000.0;
-                // Wide displays get 2 extra decimal places
-                parts.Add(wide ? mhz.ToString("F5") : mhz.ToString("F3"));
-            }
+                parts.Add(FrequencyCells(freq, wide, _rig.ShownFrequencyOffsetMark));
 
             string mode = _rig.Mode ?? "";
             if (!string.IsNullOrEmpty(mode))

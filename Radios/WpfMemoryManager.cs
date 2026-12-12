@@ -76,9 +76,11 @@ namespace Radios
             Tracing.TraceLine("WpfMemoryManager.SelectMemory:" + rv, TraceLevel.Info);
             if (rv)
             {
+                // #1288 (decision 5): the recall also sets the transmit offset.
+                Memory memory = SelectedMemory;
                 rig.q.Enqueue((FlexBase.FunctionDel)(() =>
                 {
-                    SelectedMemory.Select();
+                    rig.RecallMemory(memory);
                 }));
             }
             return rv;
