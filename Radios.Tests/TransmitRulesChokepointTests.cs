@@ -384,13 +384,18 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         // round 5 (J3), changed on purpose: the public raise delegates to the one that carries
         // the operator's Yes, which asks silently with it and refuses without it; and its key
         // is still rig.Transmit = true, inside a marker set and cleared around that one write.
+        // Junk box batch 32 (#1376), changed on purpose: the silent ask also reads the power
+        // setting with its verdict, for the audit line's "at the raise".
+        const string silentAsk = "if (carrier == Carrier.Mox && rulesYes != null)\n"
+            + "                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true),\n"
+            + "                                        ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false));";
         string kill = Src("Radios/TransmitKillSwitch.cs");
         Assert.Contains("public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)\n            => RaiseCarrier(rig, carrier, admission, rulesYes: null);", kill, StringComparison.Ordinal);
         int raise = kill.IndexOf("internal static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission,\n                                          TransmitRulesAdmission rulesYes)", StringComparison.Ordinal);
-        int silent = kill.IndexOf("if (carrier == Carrier.Mox && rulesYes != null)\n                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true));", raise, StringComparison.Ordinal);
+        int silent = kill.IndexOf(silentAsk, raise, StringComparison.Ordinal);
         int ask = kill.IndexOf("else if (carrier == Carrier.Mox)\n            {\n                string rules = RefusedByTransmitRules(rig,", raise, StringComparison.Ordinal);
         int gate = kill.IndexOf("lock (Gate)", raise, StringComparison.Ordinal);
-        Assert.True(raise > 0 && silent > raise && ask == silent + "if (carrier == Carrier.Mox && rulesYes != null)\n                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true));\n            ".Length
+        Assert.True(raise > 0 && silent > raise && ask == silent + (silentAsk + "\n            ").Length
                     && gate > ask, "RaiseCarrier asks the rules for MOX, silently only with a Yes, before its lock block");
         Assert.Contains("FlexBase.KeyAdmittedPastTransmitRules = rulesYes;\n                    try { rig.Transmit = true; }\n                    finally { FlexBase.KeyAdmittedPastTransmitRules = null; }", kill, StringComparison.Ordinal);
         string helper = kill.Substring(kill.IndexOf("public static string RefusedForNoCallsign(FlexBase rig, string what)", StringComparison.Ordinal));

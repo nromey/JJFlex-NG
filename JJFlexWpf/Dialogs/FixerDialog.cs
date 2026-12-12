@@ -53,10 +53,22 @@ public sealed class FixerDialog : JJFlexDialog
     /// </summary>
     private const int StageTimeoutMs = 120_000;
 
+    /// <summary>The notice for a run asked for while one is already running or its
+    /// transmit rules question is on screen.</summary>
+    private const string AlreadyRunningNotice =
+        "Something is already running. Wait for it to finish, or press Stop everything.";
+
     private readonly WebView2 _web = new();
     private readonly FixerTransmitGate _gate;
     private readonly FixerRun _run;
     private readonly FixerPageState _state = new();
+
+    /// <summary>
+    /// Which render of the page is on screen, and whether it has started its run
+    /// (#1376): a Run or Run this test again request runs only from the render on
+    /// screen, once.
+    /// </summary>
+    private readonly FixerPageRenders _renders = new();
     private readonly Func<FlexBase?> _radio;
 
     /// <summary>
@@ -1188,16 +1200,32 @@ document.addEventListener('keydown', function (e) {
                 return;
 
             case FixerPageMessage.Kind.RunStage:
-                RunStage(m.StageId, again: false);
-                return;
-
             case FixerPageMessage.Kind.RunStageAgain:
-                // The operator asked, deliberately and separately, so the gate's
-                // once-per-stage flag is cleared. A double-fire never arrives
-                // this way — that is the entire point of it being its own kind.
-                _gate.AllowReRun(m.StageId);
-                RunStage(m.StageId, again: true);
+            {
+                // Something already running answers as it always has, and takes
+                // nothing from the page's render: the request is simply not run.
+                if (RunInProgress || _askingRules)
+                {
+                    Notice(m.StageId, AlreadyRunningNotice);
+                    return;
+                }
+                // ONE RUN PER RENDER, FROM THE RENDER ON SCREEN (#1376). WebView2
+                // hands us the page's messages one at a time, so a second press
+                // of the same control, posted before the first one's run began,
+                // arrives only after that run has finished and every guard that
+                // stands while a run is up has dropped; once, after a declined
+                // transmit rules question and a verdict that changed while it was
+                // open, that second press ran a fresh check and keyed. Each render
+                // carries a stamp the page sends back: a request from a render
+                // since replaced, or a second one from a render whose run already
+                // started, is refused (and traced, by TakeRun). Run this test
+                // again's clearance of the gate's once-per-stage charge is part of
+                // the admission (TakeRun clears it, and only for a request it
+                // admits), so a refused request never opens the gate for nothing.
+                if (_renders.TakeRun(m, _gate.AllowReRun) != FixerPageRenders.Admission.Admitted) return;
+                RunStage(m.StageId, again: m.What == FixerPageMessage.Kind.RunStageAgain);
                 return;
+            }
 
             case FixerPageMessage.Kind.SkipStage:
                 // The engine refuses a skip over a completed measurement
@@ -1339,8 +1367,7 @@ document.addEventListener('keydown', function (e) {
     {
         if (RunInProgress || _askingRules)
         {
-            Notice(stageId, "Something is already running. Wait for it to finish, or press "
-                          + "Stop everything.");
+            Notice(stageId, AlreadyRunningNotice);
             return;
         }
 
@@ -1899,9 +1926,16 @@ document.addEventListener('keydown', function (e) {
         // later" while something is really writing the run to disk.
         _state.RunIsSaved = _evidence.Record != null;
 
+        // The render's stamp (#1376). Counted as on screen only once the page was
+        // handed to the browser, so a render that failed leaves the page still
+        // showing able to run what it offers.
+        long stamp = _renders.Upcoming;
+        _state.RenderStamp = stamp;
+
         try
         {
             _web.CoreWebView2.NavigateToString(FixerPage.Render(_run, _state));
+            _renders.Showing(stamp);
         }
         catch (Exception ex)
         {

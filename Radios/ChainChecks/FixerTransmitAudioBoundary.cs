@@ -556,12 +556,12 @@ namespace Radios.ChainChecks
                         facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                      ?? "Nothing was transmitted, because no way to stop the "
                                       + "transmission was in place.";
-                        AuditRulesYesAtTheKey(answer, rig, "the raise refused it, so nothing was transmitted: "
+                        AuditRulesYesAtTheKey(answer, "the raise refused it, so nothing was transmitted: "
                                                            + facts.Detail);
                         return facts;
                     }
                     everKeyed = WaitForMox(rig, wantKeyed: true);
-                    AuditRulesYesAtTheKey(answer, rig, everKeyed
+                    AuditRulesYesAtTheKey(answer, everKeyed
                         ? "the key was made and the radio confirmed transmitting"
                         : "the key was asked for and the radio never reported transmitting");
 
@@ -838,12 +838,12 @@ namespace Radios.ChainChecks
                     facts.Detail = TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
                                  ?? "Nothing was transmitted, because no way to stop the "
                                   + "transmission was in place.";
-                    AuditRulesYesAtTheKey(answer, rig, "the raise refused it, so nothing was transmitted: "
+                    AuditRulesYesAtTheKey(answer, "the raise refused it, so nothing was transmitted: "
                                                        + facts.Detail);
                     return facts;
                 }
                 everKeyed = WaitForMox(rig, wantKeyed: true);
-                AuditRulesYesAtTheKey(answer, rig, everKeyed
+                AuditRulesYesAtTheKey(answer, everKeyed
                     ? "the key was made and the radio confirmed transmitting"
                     : "the key was asked for and the radio never reported transmitting");
 
@@ -1282,11 +1282,12 @@ namespace Radios.ChainChecks
         /// said at the last place they were asked, NAMED (the key, the raise, or the
         /// stage; repair round 6, never "at the key" for a verdict read anywhere
         /// else), the question's verdict beside it when they differ, the declared
-        /// load, the power setting read at the question and, at the key, the one
-        /// read there (repair round 6), how many times the judge was asked under the
+        /// load, the power setting read at the question and the one read with the
+        /// last verdict, at the key or the raise (repair round 6; #1376, captured
+        /// there rather than read here), how many times the judge was asked under the
         /// Yes, and whether the key happened. Nothing for a No.
         /// </summary>
-        private static void AuditRulesYesAtTheKey(RulesAnswer answer, FlexBase rig, string outcome)
+        private static void AuditRulesYesAtTheKey(RulesAnswer answer, string outcome)
         {
             if (answer == null || answer.Declined || answer.Audited) return;
             answer.Audited = true;
@@ -1295,19 +1296,24 @@ namespace Radios.ChainChecks
             TransmitRulesAdmission a = answer.Admission;
             string where;
             TransmitVerdict? last;
-            if (a.AtTheKey.HasValue) { where = "at the key"; last = a.AtTheKey; }
-            else if (a.AtTheRaise.HasValue) { where = "at the raise"; last = a.AtTheRaise; }
-            else if (a.AtTheCheck.HasValue) { where = "at the stage"; last = a.AtTheCheck; }
-            else { where = null; last = null; }
+            // The power setting beside the verdict is the one read WITH it (#1376): at
+            // the key, before the wait for the radio to confirm; at the raise, when the
+            // raise refused after asking; and none for a verdict read only at the stage,
+            // where no key or raise read a setting. Read here, at the end, it reported a
+            // setting changed during the wait as the key's, and called a refused raise's
+            // reading "at the key".
+            int? power;
+            if (a.AtTheKey.HasValue) { where = "at the key"; last = a.AtTheKey; power = a.PowerAtTheKey; }
+            else if (a.AtTheRaise.HasValue) { where = "at the raise"; last = a.AtTheRaise; power = a.PowerAtTheRaise; }
+            else if (a.AtTheCheck.HasValue) { where = "at the stage"; last = a.AtTheCheck; power = null; }
+            else { where = null; last = null; power = null; }
 
             var line = new StringBuilder("FixerTransmitAudioBoundary: TRANSMIT RULES, THE OPERATOR'S YES: ");
             line.Append(a.What).Append(" into ").Append(DescribeLoad(q))
                 .Append(", transmit power setting ").Append(DescribePower(q.PowerSettingWatts))
                 .Append(" at the question");
-            if (rig != null)
-                line.Append(" and ")
-                    .Append(DescribePower(FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false)))
-                    .Append(" at the key");
+            if (power.HasValue)
+                line.Append(" and ").Append(DescribePower(power.Value)).Append(' ').Append(where);
             line.Append(where != null
                 ? "; " + where + " the rules " + DescribeVerdict(last.Value)
                 : "; the rules were never asked under the Yes");
@@ -1324,7 +1330,7 @@ namespace Radios.ChainChecks
         /// is read here: there was no key.
         /// </summary>
         private static void AuditUnusedRulesYes(RulesAnswer answer) =>
-            AuditRulesYesAtTheKey(answer, null, "the check ended before its key, so the Yes was not used and nothing "
+            AuditRulesYesAtTheKey(answer, "the check ended before its key, so the Yes was not used and nothing "
                                                 + "was transmitted under it");
 
         private static string DescribeLoad(RulesQuestion q) =>

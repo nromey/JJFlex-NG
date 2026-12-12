@@ -179,7 +179,11 @@ namespace Radios
         {
             TransmitRulesAdmission? yes = t_keyAdmittedPastTransmitRules;
             if (yes == null) return false;
-            yes.NoteAtTheKey(rig.TransmitRulesVerdict(sixtyMeterRule: true));
+            // The power setting is read here, with the verdict, because this is the
+            // key (#1376): the audit line says "at the key", and the check's wait
+            // for the radio to confirm comes after.
+            yes.NoteAtTheKey(rig.TransmitRulesVerdict(sixtyMeterRule: true),
+                             ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false));
             return true;
         }
 

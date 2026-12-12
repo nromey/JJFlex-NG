@@ -32,7 +32,7 @@ namespace Radios.Tests;
 /// the key itself is read from the commands the radio was sent.
 /// </remarks>
 [Collection(RadioConfigStaticsCollection.Name)]
-public sealed class FixerTransmitRulesQuestionTests : IDisposable
+public sealed partial class FixerTransmitRulesQuestionTests : IDisposable
 {
     private const string Run = "TX-RULES-QUESTION";
     private const string Load = "50 ohm dummy load on ANT1";

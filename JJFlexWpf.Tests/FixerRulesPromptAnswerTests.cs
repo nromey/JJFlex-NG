@@ -136,10 +136,16 @@ public sealed class FixerRulesPromptAnswerTests
         string dialog = Src("JJFlexWpf/Dialogs/FixerDialog.cs");
         int again = dialog.IndexOf("case FixerPageMessage.Kind.RunStageAgain:", StringComparison.Ordinal);
         Assert.True(again > 0);
-        int ret = dialog.IndexOf("return;", again, StringComparison.Ordinal);
-        string arm = dialog.Substring(again, ret - again);
-        Assert.Contains("_gate.AllowReRun(m.StageId);", arm, StringComparison.Ordinal);
-        Assert.Contains("RunStage(m.StageId, again: true);", arm, StringComparison.Ordinal);
+        int end = dialog.IndexOf("case FixerPageMessage.Kind.SkipStage:", again, StringComparison.Ordinal);
+        string arm = dialog.Substring(again, end - again);
+        // Junk box batch 32 (#1376), changed on purpose: this pin held the arm's own
+        // "_gate.AllowReRun(m.StageId);" and "RunStage(m.StageId, again: true);". The
+        // gate's clearance is now part of the render's admission (TakeRun clears it,
+        // only for a request it admits), and Run shares the arm; the order is pinned
+        // in FixerRunRequestRenderTests.
+        Assert.Contains("_renders.TakeRun(m, _gate.AllowReRun)", arm, StringComparison.Ordinal);
+        Assert.Contains("RunStage(m.StageId, again: m.What == FixerPageMessage.Kind.RunStageAgain);", arm,
+                        StringComparison.Ordinal);
         // RunStage asks every time; nothing in it skips the question on a re-run.
         int start = dialog.IndexOf("private void RunStage(string stageId, bool again)", StringComparison.Ordinal);
         int ask = dialog.IndexOf("bool answered = AskTransmitRulesQuestion(stageId);", start, StringComparison.Ordinal);
