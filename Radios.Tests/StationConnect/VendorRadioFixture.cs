@@ -74,6 +74,8 @@ namespace Radios.Tests.StationConnect
             if (connection != null) PublishData(connection, line);
         }
 
+        /// <summary>The command link drops: FlexLib sends nothing from here, whatever the app's own connected flag still says.</summary>
+        public void Drop() => PublishDisconnected(CurrentConnection!);
         public Action<string>? CommandWritten;
 
         /// <summary>

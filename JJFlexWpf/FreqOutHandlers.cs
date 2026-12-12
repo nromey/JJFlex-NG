@@ -1203,8 +1203,10 @@ public class FreqOutHandlers
         CheckBandBoundary(freqHz);
         var outcome = QuickTypeCommitOutcome(License?.Country ?? "US", freqHz, rig?.Mode, display);
         if (rig != null && outcome.Correction != null)
-            SixtyMeterModeDelivery.Deliver(rig, outcome.Arrival, outcome.Correction,
-                Radios.Speech.SpeechIntent.Interrupt);
+        {
+            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(rig, outcome.Arrival, outcome.Correction,
+                Radios.Speech.SpeechIntent.Interrupt));
+        }
         else
             Radios.ScreenReaderOutput.Speak(outcome.Arrival, VerbosityLevel.Terse, true,
                 subject: Radios.Speech.SpeechSubject.TypedTuneAnswer);
@@ -4328,6 +4330,12 @@ public class FreqOutHandlers
         // jump refused (a locked slice, the radio transmitting, no slice)
         // changed nothing, and used to say a band the operator was not on.
         // The current frequency saved above stays saved; it is true.
+        // Every band jump counts as a mode choice before its write: the radio's
+        // band memory can answer it with another mode, and a late reply about an
+        // older mode choice must not follow it (#1117, repair round 3, the
+        // harness's R3-5 and Codex). Counted before TuneTo, so a refused jump
+        // also retires a pending menu reply, which is harmless (merge note).
+        _window.NoteModeChoice();
         if (!TuneTo(targetFreq))
         {
             SayTuneRefused("band jump to " + targetBand);
@@ -4349,7 +4357,9 @@ public class FreqOutHandlers
         var jump = BandJumpOutcome(bandName, freqStr,
             targetBand == Bands.BandNames.m60 && Rig != null, License?.Country ?? "US", targetFreq, mode);
         if (jump.Correction != null && Rig != null)
-            SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt);
+        {
+            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt));
+        }
         else
             Radios.ScreenReaderOutput.Speak(jump.Arrival, VerbosityLevel.Terse, interrupt: true);
         EarconPlayer.BandBoundaryBeep();

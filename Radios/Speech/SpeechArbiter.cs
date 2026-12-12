@@ -739,6 +739,46 @@ namespace Radios.Speech
             public long QuietGeneration;
 
             /// <summary>
+            /// <see cref="_interruptsReached"/> as it stood when the reader
+            /// last reported this entry cut by something that is not us, at any
+            /// word: part-way (<see cref="Owed.PausedUnknownCause"/>) or given
+            /// back unspoken at word 0 (<see cref="Owed.NeverStarted"/>). A
+            /// record only: it changes nothing about the entry, and is read by
+            /// <see cref="RecoveredSinceForeignCut"/> (Sprint 49 Track L2
+            /// repair 2, which asks it only of a part-way cut) and by
+            /// <see cref="LastCut"/> (Sprint 49 Track SL, #1228, which also
+            /// needs the word-0 cut).
+            /// </summary>
+            public long ForeignCutAtInterrupt;
+
+            /// <summary>
+            /// <see cref="_ordinaryDiscards"/> as it stood at the same report
+            /// as <see cref="ForeignCutAtInterrupt"/>. A record only, read by
+            /// <see cref="LastCut"/> (Sprint 49 Track SL, #1228).
+            /// </summary>
+            public long ForeignCutAtDiscard;
+
+            /// <summary>
+            /// True when the reader's last report on this entry was a cut made
+            /// by something that is not us, at any word, word 0 included. A
+            /// zero-word cut is recorded as <see cref="Owed.NeverStarted"/>
+            /// whoever made it, so <see cref="State"/> alone cannot say who; this
+            /// keeps the one fact the state drops. Read only through
+            /// <see cref="LastOutcome"/> (a later hand-over clears that), by
+            /// <see cref="LastCut"/>. A record only (Sprint 49 Track SL, #1228).
+            /// </summary>
+            public bool LastCutFromOutside;
+
+            /// <summary>
+            /// A line of a <see cref="SpokenSeries"/>, handed over through
+            /// <see cref="EmitSeriesLine"/>. The series owns it until it is
+            /// said, so a held copy is not released into a silence a cut from
+            /// outside asked for (<see cref="ReleaseHeld"/>; Sprint 49 Track SL
+            /// repair 1). Nothing else reads it.
+            /// </summary>
+            public bool SeriesOwned;
+
+            /// <summary>
             /// The producer's own answer to "is the state this sentence claims
             /// still the state", or null where the producer declared none. A
             /// PROTECTED sentence that claims a PRESENT state — "you are no
@@ -749,6 +789,12 @@ namespace Radios.Speech
             /// Only the producer can answer it, because only the producer
             /// knows what "the same transmission" means; the arbiter asks and
             /// does not guess.
+            /// <para>An ORDINARY queued sentence may carry one too (Sprint 49
+            /// Track N2): a status sentence such as "Listening on 10.125
+            /// megahertz, USB, 30 meter band" is asked before every salvage
+            /// replay and dropped, with the drop traced, once the radio no
+            /// longer matches it. Asked at a replay only, never before the
+            /// first hand-over, exactly as for a protected one.</para>
             /// </summary>
             public Func<bool>? StillValid;
 
@@ -881,6 +927,47 @@ namespace Radios.Speech
         /// only that a hold happened and how long, but what went ahead.
         /// </summary>
         private readonly List<string> _wentFirst = new List<string>();
+
+        /// <summary>
+        /// How many ordinary interrupts of ours have reached the reader: each is
+        /// the occasion every owed entry is judged for its put-back, which is
+        /// what the lines a cut made outside the app gave back unspoken wait
+        /// for. A counter only, read by <see cref="RecoveredSinceForeignCut"/>
+        /// and <see cref="Interrupts"/>; no rule here reads it (Sprint 49 Track
+        /// L2 repair 2; Track SL).
+        /// </summary>
+        private long _interruptsReached;
+
+        /// <summary>
+        /// When the newest of <see cref="_interruptsReached"/> reached the
+        /// reader. A record only, read by <see cref="Interrupts"/> to say
+        /// whether that interrupt's settle window has passed (Sprint 49 Track
+        /// SL, #1228).
+        /// </summary>
+        private DateTime _lastInterruptReachedUtc = DateTime.MinValue;
+
+        /// <summary>
+        /// How many discards of ordinary speech an urgent warning or an alarm
+        /// has made (<see cref="DiscardOrdinaryLocked"/>). A counter only, read
+        /// by <see cref="Interrupts"/>; no rule here reads it (Sprint 49 Track
+        /// SL, #1228).
+        /// </summary>
+        private long _ordinaryDiscards;
+
+        /// <summary>
+        /// How many cuts from outside the reader has reported, of anything:
+        /// an entry, or an interrupter that was never ledgered. With the
+        /// interrupt and discard counts as they stood at the newest one. A
+        /// counter only, read by <see cref="Interrupts"/> and by
+        /// <see cref="ReleaseHeld"/>'s rule for held series lines (Sprint 49
+        /// Track SL repair 1).
+        /// </summary>
+        private long _foreignCuts;
+        private long _lastForeignCutAtInterrupt;
+        private long _lastForeignCutAtDiscard;
+
+        /// <summary><see cref="_foreignCuts"/> as it stood when the open hold began.</summary>
+        private long _foreignCutsAtHoldStart;
 
         private readonly object _lock = new object();
 
@@ -1082,6 +1169,33 @@ namespace Radios.Speech
             lock (_lock)
             {
                 EmitLocked(message, interrupt, intent, level, origin, subject, additive, stillValid);
+            }
+        }
+
+        /// <summary>
+        /// A QUEUED utterance that claims a present state, with its producer's
+        /// answer to whether that state still holds (Sprint 49 Track N2). It is
+        /// asked before every salvage replay, never before the first hand-over;
+        /// a salvage it says no to, or cannot answer for, is dropped and traced
+        /// rather than replayed. Otherwise exactly a queued <see cref="Emit"/>.
+        /// </summary>
+        /// <remarks>
+        /// A method of its own rather than a parameter on <see cref="Emit"/>:
+        /// tests reach <see cref="Emit"/> by reflection with a fixed argument
+        /// count, and a new parameter, or an overload, breaks them at run time
+        /// with no compile error.
+        /// </remarks>
+        public void EmitQueuedWhileTrue(string message, SpeechIntent? intent, VerbosityLevel? level,
+            string? origin, string? subject, bool additive, Func<bool> stillValid)
+        {
+            lock (_lock)
+            {
+                // Sprint 49's own road, kept apart from main's three-valued one at
+                // the trial merge (2026-12-12): the answer goes on the entry's
+                // StillValid as it is made, exactly as before the merge.
+                var now = _clock.UtcNow;
+                PruneLedgerLocked(now);
+                EmitQueuedLocked(message, intent, level, origin, subject, additive, now, stillValid);
             }
         }
 
@@ -1334,27 +1448,24 @@ namespace Radios.Speech
             }
         }
 
+
         /// <summary>
-        /// Take back ONE followed piece, and only that one (#863, repair round
-        /// 3, Codex's second re-check F1): a cancelled check's own notice must
-        /// not stay queued, and a newer attempt's notice on the same subject
-        /// must not go with it, which a supersession by subject would do. A
-        /// piece already finished, or no longer owed, is left alone, so a
-        /// sentence that was heard is never turned into one that was not.
+        /// Hand over one line of a <see cref="SpokenSeries"/>: exactly
+        /// <see cref="EmitQueued"/> with <c>additive</c>, and the entry marked
+        /// as the series' own, so a held copy is never released into a silence
+        /// a cut from outside asked for (<see cref="ReleaseHeld"/>). Added by
+        /// Sprint 49 Track SL repair 1; the series is its only caller.
         /// </summary>
-        internal void Withdraw(FollowedPiece piece, string by, string? origin)
+        internal FollowedPiece? EmitSeriesLine(string message, VerbosityLevel level, string origin, string subject)
         {
-            if (piece == null) return;
             lock (_lock)
             {
-                var e = (BelievedQueued)piece.Entry;
-                if (e.SupersededBy != null) return;
-                if (!_believedQueued.Contains(e) && !_held.Contains(e)) return;
                 var now = _clock.UtcNow;
-                e.SupersededBy = by;
-                e.SupersededByOrigin = origin;
-                e.SupersededAtUtc = now;
-                WithdrawSupersededFromPumpLocked(now);
+                PruneLedgerLocked(now);
+                var made = EmitQueuedLocked(message, SpeechIntent.Queue, level, origin, subject, additive: true, now);
+                if (made == null) return null;
+                made.SeriesOwned = true;
+                return new FollowedPiece(made);
             }
         }
 
@@ -1368,6 +1479,236 @@ namespace Radios.Speech
                 return new FollowedView(inLedger, e.Ticket != 0, e.Ticket, e.State, e.SupersededBy != null,
                     e.EstStartUtc, e.EstFinishUtc, _clock.UtcNow);
             }
+        }
+
+        /// <summary>
+        /// For a followed piece: whether the reader has reported it COMPLETED
+        /// (not cut, not withdrawn, not let go), and whether it was ever cut
+        /// part-way, by us or by anything else, at any attempt. Read-only.
+        /// </summary>
+        /// <remarks>
+        /// Added for the audition's "Recording" (Sprint 49 Track Q3 repair 1;
+        /// Codex's check of 83932446, C2), which must be heard IN FULL before
+        /// the microphone opens. <see cref="Inspect"/> answers what the
+        /// countdown needs, and the countdown deliberately counts a one-word
+        /// number cut part-way as heard; that policy is unchanged, and this
+        /// answers the stricter question beside it. A cut is remembered across
+        /// a put-back (<c>MarksReachedEver</c>, which only a cut part-way
+        /// raises), so a word cut and then said again whole is still reported
+        /// as having been cut.
+        /// </remarks>
+        internal (bool Completed, bool EverCut) Completion(FollowedPiece piece)
+        {
+            lock (_lock)
+            {
+                var e = (BelievedQueued)piece.Entry;
+                bool everCut = e.MarksReachedEver > 0 || e.State == Owed.CutByUs || e.State == Owed.PausedUnknownCause;
+                return (e.LastOutcome == SpeechOutcomeKind.Completed, everCut);
+            }
+        }
+
+        /// <summary>
+        /// Whether a followed piece is waiting in the held set for its put-back
+        /// after an interrupt, rather than in the reader's queue. Read-only.
+        /// </summary>
+        /// <remarks>
+        /// Added for <see cref="SpokenSeries"/> (Sprint 49 Track L2 repair 1):
+        /// anything handed to the reader while a piece is held is said BEFORE
+        /// it, so a series that must stay in order hands nothing new until its
+        /// held pieces are back in the queue. <see cref="Inspect"/>'s
+        /// <c>InLedger</c> answers "owed", which a held piece and a queued one
+        /// both are; on the estimate path a held piece's old estimate can even
+        /// run out while it waits.
+        /// </remarks>
+        internal bool IsHeld(FollowedPiece piece)
+        {
+            lock (_lock) return _held.Contains((BelievedQueued)piece.Entry);
+        }
+
+        /// <summary>
+        /// For a followed piece the reader last reported cut part-way by
+        /// something that is not us (<see cref="Owed.PausedUnknownCause"/>):
+        /// whether an ordinary interrupt of ours has reached the reader since.
+        /// False for a piece in any other state. Read-only.
+        /// </summary>
+        /// <remarks>
+        /// Added for <see cref="SpokenSeries"/> (Sprint 49 Track L2 repair 2;
+        /// Codex's re-check of 03280742, C1). A cut made outside the app gives
+        /// the pump's queued lines back unspoken, and they wait in the ledger
+        /// until our next interrupt puts them back; a series must wait for the
+        /// same event when its cut line was the only one, rather than hand its
+        /// next lines over into the silence. This answers only "has that event
+        /// happened since the cut". It does not say the cut line was heard,
+        /// and it changes no outcome, state or recovery rule: the cut line
+        /// itself is still not put back by an unrelated interrupt
+        /// (<see cref="RecoveryPermitted"/>). A discard of ordinary speech (an
+        /// urgent warning, an alarm) is not counted: it takes the cut entry out
+        /// of the ledger, which a caller sees through <see cref="Inspect"/>.
+        /// </remarks>
+        internal bool RecoveredSinceForeignCut(FollowedPiece piece)
+        {
+            lock (_lock)
+            {
+                var e = (BelievedQueued)piece.Entry;
+                return e.State == Owed.PausedUnknownCause && _interruptsReached > e.ForeignCutAtInterrupt;
+            }
+        }
+
+        /// <summary>What the reader last reported about a followed piece's cut, if anything.</summary>
+        /// <param name="FromOutside">The reader's LAST report on it was a cut made by something that is not us
+        /// (NVDA's own Ctrl, a focus change, another program), at any word, word 0 included. False once it has
+        /// been handed over again, said, or never cut.</param>
+        /// <param name="NeverBegun">No attempt on it ever said a word, by the transport's own report: the
+        /// arbiter's own test for "a later hand-over is a first hearing" (<see cref="Owed.NeverStarted"/> at
+        /// <c>MarksReachedEver</c> 0).</param>
+        /// <param name="AtInterrupt">How many ordinary interrupts of ours had reached the reader at that cut
+        /// from outside; meaningful only when <paramref name="FromOutside"/>.</param>
+        /// <param name="AtDiscard">How many discards of ordinary speech had been made at that cut from
+        /// outside; meaningful only when <paramref name="FromOutside"/>.</param>
+        /// <param name="Resumable">It is owed and not with the reader: cut by us (any word), or never
+        /// started in its last attempt (given back at word 0, or refused), whatever an earlier attempt reached.
+        /// Exactly what the arbiter's own put-back would say again in full (<see cref="RecoveryPermitted"/>
+        /// for an ordinary line); a line cut part-way by something that is not us is not resumable, by the
+        /// arbiter's rule for a cut nobody can name (Track SL repair 1, finding 1).</param>
+        internal readonly record struct CutView(bool FromOutside, bool NeverBegun, bool Resumable, long AtInterrupt, long AtDiscard);
+
+        /// <summary>
+        /// For a followed piece: whether the reader's last report was a cut
+        /// from outside, and whether any attempt on it ever said a word.
+        /// Read-only, allocates nothing, and reads the piece itself rather than
+        /// the ledger, so the answer survives the ledger letting the piece go.
+        /// </summary>
+        /// <remarks>
+        /// Added for <see cref="SpokenSeries"/> (Sprint 49 Track SL, #1228,
+        /// ruled 2026-11-20 and 2026-11-23): the series keeps its own place
+        /// after NVDA's Ctrl, however long the pause, and needs to see BOTH
+        /// shapes of that cut. Its sounding line cut part-way reads as
+        /// <see cref="Owed.PausedUnknownCause"/>; but when Ctrl lands while some
+        /// OTHER utterance is sounding, the series' lines are only given back
+        /// at word 0 and read as <see cref="Owed.NeverStarted"/>, the same state
+        /// our own interrupt's flush gives them. Who cut them is the one fact
+        /// that tells the two apart.
+        /// </remarks>
+        internal CutView LastCut(FollowedPiece piece)
+        {
+            lock (_lock)
+            {
+                var e = (BelievedQueued)piece.Entry;
+                bool fromOutside = e.LastOutcome == SpeechOutcomeKind.Cancelled && e.LastCutFromOutside;
+                bool neverBegun = e.State == Owed.NeverStarted && e.MarksReachedEver == 0;
+                bool resumable = e.State == Owed.NeverStarted || e.State == Owed.CutByUs;
+                return new CutView(fromOutside, neverBegun, resumable, e.ForeignCutAtInterrupt, e.ForeignCutAtDiscard);
+            }
+        }
+
+        /// <summary>The arbiter's ordinary interrupts and discards, as counts, and whether the newest has settled.</summary>
+        /// <param name="Reached">How many ordinary interrupts of ours have reached the reader.</param>
+        /// <param name="Discards">How many discards of ordinary speech an urgent warning or an alarm has made.</param>
+        /// <param name="Settled">Whether an owed line handed to the reader now would go BEHIND the newest
+        /// interrupt's own follow-ups: no held train is waiting for its release, at least
+        /// <see cref="SalvageSettleMs"/> has passed since that interrupt reached the reader, and no value is
+        /// still sweeping toward an interrupt of its own (bounded, as the release is, by
+        /// <see cref="SalvageCeilingMs"/>). The same three things <see cref="ReleaseHeld"/> waits for.</param>
+        /// <param name="ForeignCuts">How many cuts from outside the reader has reported, of anything, an
+        /// interrupter included (Track SL repair 1).</param>
+        /// <param name="LastForeignCutAtInterrupt"><paramref name="Reached"/> as it stood at the newest of them.</param>
+        /// <param name="LastForeignCutAtDiscard"><paramref name="Discards"/> as it stood at the newest of them.</param>
+        internal readonly record struct InterruptView(long Reached, long Discards, bool Settled,
+            long ForeignCuts, long LastForeignCutAtInterrupt, long LastForeignCutAtDiscard);
+
+        /// <summary>
+        /// Read the interrupt and discard counts, and whether the newest
+        /// interrupt has settled. Read-only and allocates nothing, so a caller
+        /// may poll it for as long as it waits.
+        /// </summary>
+        /// <remarks>
+        /// Added for <see cref="SpokenSeries"/> (Sprint 49 Track SL, #1228). A
+        /// series paused by a cut from outside holds its own lines rather than
+        /// leaving them to the arbiter's 15-second salvage lifetime, so nothing
+        /// is held here for the next interrupt, no settle window opens for its
+        /// lines, and the series must wait out the same settle itself so the
+        /// interrupt's own follow-ups are heard first (#507). This answers that,
+        /// and changes nothing about any rule.
+        /// </remarks>
+        internal InterruptView Interrupts()
+        {
+            lock (_lock)
+            {
+                var now = _clock.UtcNow;
+                double sinceMs = (now - _lastInterruptReachedUtc).TotalMilliseconds;
+                bool settled = _holdTimer == null
+                    && sinceMs >= SalvageSettleMs
+                    && !(_pending.Count > 0 && sinceMs < SalvageCeilingMs);
+                return new InterruptView(_interruptsReached, _ordinaryDiscards, settled,
+                    _foreignCuts, _lastForeignCutAtInterrupt, _lastForeignCutAtDiscard);
+            }
+        }
+
+        /// <summary>
+        /// Take back ONE followed piece: mark it superseded, so no interrupt
+        /// puts it back and a held copy is dropped at its release, and take it
+        /// out of the delivery pump if the pump still holds it unsent.
+        /// </summary>
+        /// <remarks>
+        /// <para>Added for <see cref="SpokenSeries"/> (Sprint 49 Track L2
+        /// repair 1; Codex's check of 979bfa1f, B2). <see cref="Supersede"/>
+        /// reaches only what the ledger still lists, and the ledger forgets its
+        /// oldest ordinary entry at <see cref="LedgerCap"/> WITHOUT taking it
+        /// out of the pump (<see cref="LedgerInsertLocked"/>), so a piece pushed
+        /// out by other speech could not be taken back by its subject. The
+        /// caller holds the piece itself, so this asks the pump by the piece's
+        /// own ticket whether or not the ledger still lists it. The cap is not
+        /// changed.</para>
+        /// <para>A pump that has already given the piece to the reader answers
+        /// no, and nothing is cut: what the reader is saying is not taken from
+        /// it.</para>
+        /// </remarks>
+        /// <param name="by">Plain prose for the trace, after "superseded by".</param>
+        /// <returns>True when it will now not be said: taken out of the pump, or held and so dropped at its release.</returns>
+        internal bool Withdraw(FollowedPiece piece, string by, string? origin)
+        {
+            if (piece == null) return false;
+            lock (_lock)
+            {
+                var e = (BelievedQueued)piece.Entry;
+                var now = _clock.UtcNow;
+                // Main's #863 guarantee (repair round 3, Codex's second re-check
+                // F1), kept at the trial merge of Sprint 49 (2026-12-12), where
+                // main's own Withdraw and this one met: a sentence that was heard
+                // is never turned into one that was not. A piece the ledger no
+                // longer lists is either finished or one it let go of at its cap
+                // while the pump still holds it (this method's own reach), and
+                // from here the two look alike. So such a piece is marked only if
+                // the pump really hands it back; a finished one is left as it was.
+                bool held = _held.Contains(e), listed = _believedQueued.Contains(e);
+                bool canAskPump = _withdrawUnsent != null && e.Ticket != 0 && e.State == Owed.Pending;
+                if (!held && !listed && !canAskPump) return false;
+                if (held || listed) MarkSuperseded(e, by, origin, now);
+                if (held) return true;   // not in the pump; its release drops it, superseded
+                if (!canAskPump)
+                {
+                    // The pump's own sweep of superseded entries (main's road).
+                    WithdrawSupersededFromPumpLocked(now);
+                    return false;
+                }
+                bool taken;
+                try { taken = _withdrawUnsent!(e.Ticket, $"superseded by {by}"); }
+                catch { taken = false; }
+                if (!taken) return false;
+                if (!listed) MarkSuperseded(e, by, origin, now);
+                bool stillListed = _believedQueued.Remove(e);
+                TraceDropLocked(e, "taken back from the delivery queue before it was said, "
+                    + $"superseded by {by}" + (stillListed ? string.Empty : " (the ledger had already let go of it at its cap)"), now);
+                return true;
+            }
+        }
+
+        private static void MarkSuperseded(BelievedQueued e, string by, string? origin, DateTime now)
+        {
+            if (e.SupersededBy != null) return;
+            e.SupersededBy = by;
+            e.SupersededByOrigin = origin;
+            e.SupersededAtUtc = now;
         }
 
         /// <summary>
@@ -2455,7 +2796,7 @@ namespace Radios.Speech
         /// now also hands back the ledger entry it made, or null when the
         /// reader was not reached, for <see cref="EmitQueued"/>.</summary>
         private BelievedQueued? EmitQueuedLocked(string message, SpeechIntent? intent, VerbosityLevel? level,
-            string? origin, string? subject, bool additive, DateTime now)
+            string? origin, string? subject, bool additive, DateTime now, Func<bool>? stillValid = null)
         {
                 BelievedQueued? made = null;
                 var handoff = _sink(message, false, intent, level, origin, salvaged: false);
@@ -2470,7 +2811,7 @@ namespace Radios.Speech
                     // marks nothing — it extends its subject, it does not
                     // restate it.
                     if (!additive) MarkSupersededLocked(subject, $"'{message}'", origin, now);
-                    made = LedgerAddLocked(message, intent, level, origin, subject, now, handoff.Ticket);
+                    made = LedgerAddLocked(message, intent, level, origin, subject, now, handoff.Ticket, stillValid);
 
                     // Given to the reader while a train is held: this is one
                     // of the follow-ups the hold exists to let through first,
@@ -2517,6 +2858,8 @@ namespace Radios.Speech
             // protected retry that waits for the turn must not wait on an
             // attempt that is no longer sounding).
             _safety.NoteOrdinaryInterruptCutTheReader(now);
+            _interruptsReached++;
+            _lastInterruptReachedUtc = now;
 
             // The interrupt flushed the reader. Everything believed unspoken
             // is gone from its queue and must be re-queued, in order, behind
@@ -2735,8 +3078,9 @@ namespace Radios.Speech
             catch (Exception ex)
             {
                 Tracing.TraceLine(
-                    $"SpeechArbiter: {(e.Protected ? "a SAFETY obligation's" : "a sentence's")} producer could not say whether it is still true ({ex.Message}); "
-                    + $"it is not replayed: '{Clip(e.Message)}'", TraceLevel.Error);
+                    $"SpeechArbiter: {(e.Protected ? "a SAFETY obligation's" : "a status sentence's")} producer could not say "
+                    + $"whether it is still true ({ex.Message}); it is not replayed: '{Clip(e.Message)}'",
+                    e.Protected ? TraceLevel.Error : TraceLevel.Warning);
                 return false;
             }
         }
@@ -2883,6 +3227,7 @@ namespace Radios.Speech
                 _holdStartedUtc = now;
                 _holdInterrupts = 0;
                 _wentFirst.Clear();
+                _foreignCutsAtHoldStart = _foreignCuts;
             }
             _holdInterrupts++;
             _holdBehind = behind;
@@ -2979,6 +3324,29 @@ namespace Radios.Speech
                     // Its producer could not say yet (round five, B3a): held for
                     // the next window, not handed over and not dropped.
                     if (s.ConditionBusy) { askAgain.Add(s); continue; }
+
+                    // **A held line of a spoken series is not released into a
+                    // silence a cut from outside asked for (Sprint 49 Track SL
+                    // repair 1, authorised narrowly by its brief).** The train
+                    // waits behind the interrupt's own speech; if NVDA's Ctrl
+                    // (or anything that is not us) cut that speech while the
+                    // train waited, releasing it now would start the list
+                    // talking again a moment after the operator silenced the
+                    // reader (bench 2026-11-23, runs 3b and 3d). The line goes
+                    // back to the ledger still owed, and its series, which
+                    // owns it until it is said, takes it back and says it after
+                    // the operator's next key. Every other held line, ordinary
+                    // or protected, is released exactly as before.
+                    if (!s.Protected && s.SeriesOwned && _foreignCuts > _foreignCutsAtHoldStart)
+                    {
+                        LedgerInsertLocked(s);
+                        Tracing.TraceLine(
+                            "SpeechArbiter: a held line of a spoken series was not released: something that is not us "
+                            + "cut the speech it was waiting behind, so it goes back to its series, which says it after "
+                            + $"the next key: '{Clip(s.Message)}'" + (s.Subject != null ? $" [subject '{s.Subject}']" : string.Empty),
+                            TraceLevel.Info);
+                        continue;
+                    }
 
                     // A protected obligation that has come back saying nothing
                     // at all, over and over, stops chasing interrupts — and is
@@ -3380,6 +3748,14 @@ namespace Radios.Speech
                 else entry.ConditionBusySinceUtc = null;
             }
 
+            // An ordinary sentence that described a present state is asked the
+            // same question (Sprint 49 Track N2): "Listening on 10.125
+            // megahertz, 30 meter band" replayed after the operator has moved to
+            // 20 meters is false, however recent.
+            if (!entry.Protected && entry.StillValid != null && !StillTrue(entry))
+                return "no longer true: its producer says the state it described has changed since, and a replay "
+                    + "would tell the operator something false";
+
             // A safety obligation is exempt from every bound below. Ordinary
             // verbosity, navigation, a timer expiring, queue overflow and a
             // rescue count running out may not retire it; only its owner's own
@@ -3495,7 +3871,7 @@ namespace Radios.Speech
         /// </summary>
         private BelievedQueued LedgerAddLocked(string message,
             SpeechIntent? intent, VerbosityLevel? level, string? origin, string? subject, DateTime now,
-            long ticket)
+            long ticket, Func<bool>? stillValid = null)
         {
             var entry = new BelievedQueued
             {
@@ -3509,6 +3885,7 @@ namespace Radios.Speech
                 Ticket = ticket,
                 Protected = false,
                 QuietGeneration = _safety.QuietGeneration,
+                StillValid = stillValid,
             };
             LedgerEnterLocked(entry, now);
             return entry;
@@ -3645,6 +4022,19 @@ namespace Radios.Speech
                 int ageMs = (int)(now - e.FirstEmittedUtc).TotalMilliseconds;
                 if (ageMs <= SalvageCeilingMs) continue;
                 _believedQueued.RemoveAt(i);
+                if (e.SupersededBy != null)
+                {
+                    // Not a loss: something newer covered it, or its owner took
+                    // it back (a spoken series that says it in its own turn,
+                    // Track SL repair 1, finding 3). Saying "expired unheard"
+                    // here read as a dropped line when it was not.
+                    Tracing.TraceLine(
+                        $"SpeechArbiter: a ledger copy left at its {SalvageCeilingMs} ms lifetime ({ageMs} ms); it is not "
+                        + $"lost, it was taken back or covered earlier, superseded by {e.SupersededBy}: '{Clip(e.Message)}'"
+                        + (e.Subject != null ? $" [subject '{e.Subject}']" : string.Empty),
+                        TraceLevel.Verbose);
+                    continue;
+                }
                 Tracing.TraceLine(
                     $"SpeechArbiter: an owed utterance expired unheard at {ageMs} ms against the "
                     + $"{SalvageCeilingMs} ms lifetime, {DescribeState(e)}: '{Clip(e.Message)}'"
@@ -3765,6 +4155,20 @@ namespace Radios.Speech
                     }
                 }
 
+                // Every cut from outside is counted, whatever it cut: an entry
+                // of ours, or an interrupter, which is never ledgered and so
+                // otherwise leaves no record at all. A record only, read by
+                // Interrupts() and by ReleaseHeld's one rule for held SERIES
+                // lines (Sprint 49 Track SL repair 1: NVDA's Ctrl on the key's
+                // own speech, inside its settle window, must not have the list
+                // released into the silence it asked for).
+                if (outcome.Kind == SpeechOutcomeKind.Cancelled && !outcome.CancelledByUs)
+                {
+                    _foreignCuts++;
+                    _lastForeignCutAtInterrupt = _interruptsReached;
+                    _lastForeignCutAtDiscard = _ordinaryDiscards;
+                }
+
                 var inLedger = true;
                 var entry = _believedQueued.Find(e => e.Ticket == ticket && ticket != 0);
                 if (entry == null)
@@ -3819,6 +4223,16 @@ namespace Radios.Speech
                             outcome.MarksReached == 0 ? Owed.NeverStarted
                             : outcome.CancelledByUs ? Owed.CutByUs
                             : Owed.PausedUnknownCause;
+                        // A record of who and when, for RecoveredSinceForeignCut
+                        // and LastCut; it changes nothing above. A cut at word
+                        // 0 is NeverStarted whoever made it, so who made it is
+                        // kept beside the state (Track SL, #1228).
+                        entry.LastCutFromOutside = !outcome.CancelledByUs;
+                        if (!outcome.CancelledByUs)
+                        {
+                            entry.ForeignCutAtInterrupt = _interruptsReached;
+                            entry.ForeignCutAtDiscard = _ordinaryDiscards;
+                        }
 
                         Tracing.TraceLine(
                             $"SpeechArbiter: delivery #{ticket} {outcome} — '{message}' is "
@@ -4145,6 +4559,7 @@ namespace Radios.Speech
         /// </summary>
         private void DiscardOrdinaryLocked(string reason)
         {
+            _ordinaryDiscards++;
             ClearTransientLocked();
             KeepProtectedLocked(reason);
             _readerBusyUntilUtc = DateTime.MinValue;

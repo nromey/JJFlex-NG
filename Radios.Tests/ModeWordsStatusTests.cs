@@ -165,7 +165,7 @@ namespace Radios.Tests
             string main = Read("JJFlexWpf", "MainWindow.xaml.cs");
             Assert.Contains("censusFull = Radios.RadioStatusBuilder.BuildConnectCensusForDisplay(RigControl, model, connType);", main);
             Assert.DoesNotContain("Radios.RadioStatusBuilder.BuildFullSliceStatus(RigControl)", main);
-            Assert.Contains("string status = Radios.RadioStatusBuilder.BuildSpokenStatus(rig);", main);
+            Assert.Contains("var status = Radios.RadioStatusBuilder.CaptureSpokenStatus(rig, asked);", main);   // Sprint 49's one capture, spoken in mode words (SpokenText), since the trial merge
 
             string dialog = Read("JJFlexWpf", "Dialogs", "StatusDialog.xaml.cs");
             Assert.Contains("RadioStatusBuilder.BuildFullSliceStatusForDisplay(Rig)", dialog);

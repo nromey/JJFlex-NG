@@ -1,10 +1,12 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
+using JJTrace;
 
 namespace JJFlexWpf
 {
     /// <summary>
-    /// Runs one mono <see cref="INeuralDenoiseEngine"/> per channel over an
+    /// Runs one mono <see cref="IDenoiseEngine"/> per channel over an
     /// interleaved buffer: de-interleave, denoise each channel on its own,
     /// blend wet and dry, re-interleave.
     /// </summary>
@@ -26,7 +28,7 @@ namespace JJFlexWpf
     /// with a seam at every buffer boundary.
     /// </para>
     /// <para>
-    /// <b>Latency: none while the input is frame-aligned, and that is the live
+    /// <b>Frame carry adds no delay while input is frame-aligned, the live
     /// path.</b> The receive decoder hands over one Opus packet per call, and
     /// the radio sends 10 ms packets, so every buffer is exactly 480 frames
     /// (see the comment on <c>OpenOpus</c> in <c>FlexBase</c>). While every
@@ -45,21 +47,14 @@ namespace JJFlexWpf
     /// never shrinks on its own.
     /// </para>
     /// <para>
-    /// <b>Strength</b> is the same wet/dry mix the provider always applied,
-    /// computed with the same expression; the dry signal is delayed with the
-    /// wet so the two stay sample-aligned.
+    /// <b>Strength</b> blends wet and dry with the same arithmetic as before.
+    /// Dry is delayed by each channel's engine latency, to the sample, so
+    /// mixing it with wet does not create a comb filter.
     /// </para>
     /// <para>
-    /// <b>A failing engine costs that channel its processing, never its audio.</b>
-    /// Availability is read per frame, because an engine can stop working
-    /// mid-stream (one running in another process can die). A frame whose
-    /// engine is unavailable, or throws, goes out exactly as it came in, for
-    /// that channel only, and the bank asks again on the next frame. Ruled by
-    /// Noel 2026-10-17 for the out-of-process engine (#737): never silence,
-    /// never stall the audio thread, never pass the exception on. Note that a
-    /// passed-through frame does not carry the engine's own delay, so the
-    /// moment of failure, and of recovery, is a jump of
-    /// <see cref="EngineLatencySamples"/> in the timeline.
+    /// A failed or late frame uses that same delayed dry frame. The last
+    /// adopted delay is held until the engine produces again: ruling 2
+    /// (2026-10-18), no timeline jump during failure or recovery.
     /// </para>
     /// <para>
     /// Not thread-safe: <see cref="Process"/> belongs to one audio thread.
@@ -67,25 +62,49 @@ namespace JJFlexWpf
     /// </remarks>
     public sealed class PerChannelDenoiserBank : IDisposable
     {
-        private readonly INeuralDenoiseEngine[] _engines;
+        private readonly IDenoiseEngine[] _engines;
         private readonly float[][] _in;   // pending partial frame, per channel
         private float[][] _wet;            // processed, waiting to go out
         private float[][] _dry;            // the same samples unprocessed, for the blend
         private int _inCount;              // identical across channels by construction
         private int _outCount;
         private bool _carrying;
+        private readonly float[][] _delay;
+        private readonly int[] _delayAt;
+        internal bool HasProcessedSinceGap { get; private set; }
         private readonly bool[] _failing; // per channel: currently in a fallback stretch
+        private readonly float[] _lastWet;   // per channel: the last wet sample of the last frame, for the latch's fade
+        private readonly float[] _lastDry;   // the same frame's last delayed dry sample
+        private readonly int[] _fadeAt;      // per channel: samples of the latch fade already applied; -1 none running
+        private readonly float[] _fadeFrom;  // per channel: the residual the fade starts from
+        private readonly int[] _quiet;       // per channel: samples still to come out of the engine from before the last ClearCarry (#1169)
 
         /// <param name="engineFactory">Called once per channel. Every instance must report the same frame length.</param>
         /// <param name="channels">Interleaved channel count, at least 1.</param>
-        public PerChannelDenoiserBank(Func<INeuralDenoiseEngine> engineFactory, int channels)
+        public PerChannelDenoiserBank(Func<IDenoiseEngine> engineFactory, int channels)
+            : this(engineFactory, channels, null) { }
+
+        /// <param name="engineFactory">Called once per channel. Every instance must report the same frame length.</param>
+        /// <param name="channels">Interleaved channel count, at least 1.</param>
+        /// <param name="scheduler">
+        /// Where this bank's two trace lines are written from (Track RT,
+        /// #1232): the shared off-audio writer when null. A slot passes its own.
+        /// </param>
+        public PerChannelDenoiserBank(Func<IDenoiseEngine> engineFactory, int channels, IOffAudioScheduler? scheduler)
         {
             if (engineFactory == null) throw new ArgumentNullException(nameof(engineFactory));
             if (channels < 1) throw new ArgumentOutOfRangeException(nameof(channels));
 
-            _engines = new INeuralDenoiseEngine[channels];
-            for (int c = 0; c < channels; c++)
-                _engines[c] = engineFactory();
+            _engines = new IDenoiseEngine[channels];
+            try
+            {
+                for (int c = 0; c < channels; c++) _engines[c] = engineFactory();
+            }
+            catch
+            {
+                foreach (var engine in _engines) engine?.Dispose();
+                throw;
+            }
 
             FrameLength = _engines[0].FrameLength;
             for (int c = 1; c < channels; c++)
@@ -95,16 +114,109 @@ namespace JJFlexWpf
                 throw new InvalidOperationException("An engine reported a frame length below one sample.");
 
             _failing = new bool[channels];
+            _lastWet = new float[channels];
+            _lastDry = new float[channels];
+            _fadeAt = new int[channels];
+            _fadeFrom = new float[channels];
+            _quiet = new int[channels];
+            Array.Fill(_fadeAt, -1);
+            _delay = new float[channels][];
+            _delayAt = new int[channels];
             _in = new float[channels][];
             _wet = new float[channels][];
             _dry = new float[channels][];
             for (int c = 0; c < channels; c++)
             {
+                _delay[c] = new float[Math.Max(0, _engines[c].LatencySamples)];
                 _in[c] = new float[FrameLength];
                 _wet[c] = new float[FrameLength * 2];
                 _dry[c] = new float[FrameLength * 2];
             }
+            _lines = new BankLines(this);
+            _scheduler = scheduler ?? OffAudioDrainer.Shared;
+            _scheduler.Register(_lines);
         }
+
+        // ── This bank's trace lines, recorded on the audio thread and written off it (Track RT, #1232) ──
+        //
+        // Process runs on the receive loop (inside RxAudioPipeline.Process) or on
+        // the transmit capture's callback, so it traces nothing itself: a
+        // channel's first failure and a delay change are copied into a ring and
+        // written by the off-audio writer, in the same words as before.
+
+        private enum LineKind : byte { Failed, DelayChanged }
+
+        private struct LineRecord
+        {
+            public LineKind Kind;
+            public int Channel, Before, After;
+            public string EngineId;
+            public Exception? Failure;   // null with Failed: "not available"
+        }
+
+        private readonly RecordRing<LineRecord> _ring = new(16);
+        private readonly BankLines _lines;
+        private readonly IOffAudioScheduler _scheduler;
+
+        /// <summary>Tests only: this bank's off-audio work.</summary>
+        internal OffAudioWork LinesForTest => _lines;
+
+        private sealed class BankLines : OffAudioWork
+        {
+            private readonly PerChannelDenoiserBank _bank;
+            public BankLines(PerChannelDenoiserBank bank) => _bank = bank;
+            public override bool Pending => base.Pending || _bank._ring.Pending;
+            protected override void DrainCore() => _bank.WriteLines();
+        }
+
+        private void WriteLines()
+        {
+            _ring.TakePending();
+            long lost = _ring.TakeLost();
+            if (lost > 0) Trace.WriteLine($"PerChannelDenoiserBank: {lost} trace line(s) lost: the ring filled before they were written.");
+            for (int n = _ring.Count; n > 0 && _ring.TryTake(out var r); n--)
+            {
+                if (r.Kind == LineKind.DelayChanged)
+                    Trace.WriteLine($"PerChannelDenoiserBank: channel {r.Channel} delay changed from {r.Before} to {r.After} samples.");
+                else
+                {
+                    string failure = r.Failure == null ? "not available" : r.Failure.GetType().Name + ": " + r.Failure.Message;
+                    Trace.WriteLine($"PerChannelDenoiserBank: {r.EngineId} on channel {r.Channel} failed ({failure}); " +
+                                    "passing that channel through unprocessed until it recovers.");
+                }
+            }
+        }
+
+        private void RecordLine(in LineRecord r)
+        {
+            _ring.TryRecord(in r);
+            _lines.Signal();
+        }
+
+        // ── Retirement, for the slot (Track RT, #1232) ──
+        //
+        // A slot hands a bank it no longer runs to the off-audio writer to
+        // dispose, never disposing it on the audio thread. The hand-over is an
+        // intrusive stack through this field, so it allocates nothing and can
+        // never be full: no bank is lost or kept waiting for room.
+        internal PerChannelDenoiserBank? RetiredNext;
+        private int _retireClaimed;
+
+        /// <summary>True the first time only: a bank is handed over for disposal once, however many paths retire it.</summary>
+        internal bool ClaimRetirement() => Interlocked.Exchange(ref _retireClaimed, 1) == 0;
+
+        /// <summary>
+        /// When true, <see cref="Process"/> writes what the engine REMOVED —
+        /// the dry signal, already delayed by the engine's own latency to the
+        /// sample, minus the wet one — instead of the blend (Sprint 49 Track
+        /// E, E13). One mechanism for every engine, computed where the
+        /// aligned dry history already exists for the Strength blend, rather
+        /// than one engine's native residual and something else for the rest.
+        /// A frame that fell back to the dry signal has removed nothing, so
+        /// it is silence here. Set by the slot from the audio thread; no
+        /// allocation, no lock.
+        /// </summary>
+        public bool ListenToRemoved { get; set; }
 
         /// <summary>Interleaved channel count this bank was built for.</summary>
         public int Channels => _engines.Length;
@@ -141,13 +253,13 @@ namespace JJFlexWpf
         /// </summary>
         public int CarryLatencySamples => _carrying ? FrameLength - 1 : 0;
 
-        /// <summary>The engines' own delay (the largest across channels), in samples.</summary>
+        /// <summary>Last adopted engine delay (the largest across channels), in samples.</summary>
         public int EngineLatencySamples
         {
             get
             {
                 int max = 0;
-                foreach (var e in _engines) max = Math.Max(max, e.LatencySamples);
+                for (int ch = 0; ch < _delay.Length; ch++) max = Math.Max(max, _delay[ch].Length);
                 return max;
             }
         }
@@ -161,8 +273,77 @@ namespace JJFlexWpf
         /// </summary>
         public long FallbackFrames { get; private set; }
 
+        public long LateFrames { get; private set; }
+
+        // ── The transmit latch (Sprint 49 Track H, item C) ──
+
+        /// <summary>
+        /// Transmit, while keyed: the first late or failed frame LATCHES the
+        /// bank dry for the rest of the over, instead of falling back frame by
+        /// frame. Per-frame fallback is right for receive and wrong on the air:
+        /// an engine that misses intermittently would alternate processed and
+        /// unprocessed 10 ms frames, which is the stutter #737 forbids. While
+        /// latched the engine is not called; every frame is the dry signal at
+        /// the delay the bank already held (ruling 2: no jump in the timeline,
+        /// never silence), and the switch into it is faded over
+        /// <see cref="LatchFadeSamples"/>. Set by the transmit slot each buffer;
+        /// false (receive, or unkeyed) keeps the per-frame behaviour.
+        /// </summary>
+        public bool LatchFallback { get; set; }
+
+        /// <summary>True from the first late or failed frame of a latching over until <see cref="ReleaseLatch"/>.</summary>
+        public bool Latched { get; private set; }
+
+        /// <summary>Times the bank has latched since it was built.</summary>
+        public long Latches { get; private set; }
+
+        /// <summary>Frames, summed over channels, sent dry because the bank was latched (the engine was not asked).</summary>
+        public long LatchedFrames { get; private set; }
+
+        /// <summary>
+        /// How long the switch into the latched dry signal is faded, in samples
+        /// per channel. Defaults to <see cref="DefaultLatchFadeSamples"/>, the
+        /// shortest that measured click-free (see there).
+        /// </summary>
+        public int LatchFadeSamples { get; set; } = DefaultLatchFadeSamples;
+
+        /// <summary>
+        /// The latch fade: 10 samples at 48 kHz, about 0.21 ms, half a raised
+        /// cosine. Ruled "the smallest fade possible" (Noel 2026-11-18 08:18),
+        /// so this is the SHORTEST length that measured click-free on the test
+        /// fixture, not a comfortable one, and not a universal claim: the bench
+        /// checks it on real audio. <c>TxLatchFadeMeasurementTests</c> has
+        /// RNNoise clean the reference voice over a fan's rumble and mains hum,
+        /// latches at thirty different frames, and measures the high-band energy
+        /// (second difference) in the 2 ms around each switch against the louder
+        /// of the two signals unswitched, at EVERY length from 0 to 24 samples
+        /// and some longer. Measured 2026-11-18, worst of thirty: a hard cut
+        /// +7.31 dB; 2 samples +2.68; 6 samples +0.43; 9 samples +0.11;
+        /// 10 samples +0.07; 16 samples and every longer fade +0.01, the floor.
+        /// Ten is the first within 0.1 dB of the floor. (It was 12 until repair
+        /// round 1: the first search tried only 0, 6, 12 and 24.)
+        /// </summary>
+        public const int DefaultLatchFadeSamples = 10;
+
+        /// <summary>Clear the latch (the transmit slot calls it at the unkey). The engine is asked again from the next frame.</summary>
+        public void ReleaseLatch()
+        {
+            Latched = false;
+            Array.Fill(_fadeAt, -1);
+        }
+
+        /// <summary>
+        /// Frames, summed over channels, the engine itself took: processed, or
+        /// accepted and not yet answered (late). A buffer too short to complete a
+        /// frame adds nothing here and nothing to <see cref="FallbackFrames"/>, so
+        /// it proves nothing either way about whether the engine is working
+        /// (Sprint 49 Track E follow-up 2, repair round 2: such a buffer made a
+        /// dead engine read as processing).
+        /// </summary>
+        public long EngineFrames { get; private set; }
+
         /// <summary>The engine serving one channel, for the offline bench's per-engine figures.</summary>
-        public INeuralDenoiseEngine EngineFor(int channel) => _engines[channel];
+        public IDenoiseEngine EngineFor(int channel) => _engines[channel];
 
         /// <summary>
         /// Denoise an interleaved buffer in place. Whole sample frames only:
@@ -218,23 +399,48 @@ namespace JJFlexWpf
 
                     if (inCount == f)
                     {
-                        if (!RunEngine(ch, engine, inBuf, wet.AsSpan(outCount, f)))
+                        bool latchedBefore = Latched;
+                        bool produced = !latchedBefore && RunEngine(ch, engine, inBuf, wet.AsSpan(outCount, f));
+                        if (produced) AdoptDelay(ch, engine.LatencySamples);
+                        DelayFrame(ch, inBuf, dry.AsSpan(outCount, f));
+                        if (!produced)
                         {
-                            // Unavailable or threw: this frame goes out as it
-                            // came in, for this channel only. Never silence,
-                            // never a stall, never the exception.
-                            Array.Copy(inBuf, 0, wet, outCount, f);
-                            FallbackFrames++;
+                            Array.Copy(dry, outCount, wet, outCount, f);
+                            if (latchedBefore) LatchedFrames++;
+                            else if (LatchFallback) { Latched = true; Latches++; }
+                            if (Latched && _fadeAt[ch] < 0)
+                            {
+                                // The switch into dry for this channel: start
+                                // from what the engine was removing at the end
+                                // of the last frame, and fade that to nothing.
+                                _fadeAt[ch] = 0;
+                                _fadeFrom[ch] = _lastWet[ch] - _lastDry[ch];
+                            }
+                            if (_fadeAt[ch] >= 0) Fade(ch, wet.AsSpan(outCount, f), dry.AsSpan(outCount, f));
                         }
-                        Array.Copy(inBuf, 0, dry, outCount, f);
+                        if (_quiet[ch] > 0)
+                        {
+                            // #1169: the engine is still emitting what it was given
+                            // before the stop. Its place takes the dry signal, which
+                            // the stop cleared, so nothing from before plays after.
+                            int n2 = Math.Min(_quiet[ch], f);
+                            Array.Copy(dry, outCount, wet, outCount, n2);
+                            _quiet[ch] -= n2;
+                        }
+                        _lastWet[ch] = wet[outCount + f - 1];
+                        _lastDry[ch] = dry[outCount + f - 1];
                         outCount += f;
                         inCount = 0;
                     }
                 }
 
                 // Proved in the class remarks: there are always n ready here.
-                for (int i = 0; i < n; i++)
-                    interleaved[i * channels + ch] = dry[i] * dryMix + wet[i] * strength;
+                if (ListenToRemoved)
+                    for (int i = 0; i < n; i++)
+                        interleaved[i * channels + ch] = dry[i] - wet[i];
+                else
+                    for (int i = 0; i < n; i++)
+                        interleaved[i * channels + ch] = dry[i] * dryMix + wet[i] * strength;
 
                 int remaining = outCount - n;
                 if (remaining > 0)
@@ -250,31 +456,78 @@ namespace JJFlexWpf
             _inCount = inEnd;
             _outCount = outEnd;
             if (switchNow) _carrying = true;
+            HasProcessedSinceGap = true;
         }
 
         /// <summary>
-        /// Drop any audio waiting in the carry and return to zero delay. The
-        /// engines keep what they have learned. Call when the stream has been
-        /// interrupted (processing switched off and on again), so stale audio
-        /// from before the gap is not played after it.
+        /// Drop any audio waiting in the carry and return to zero delay. Call
+        /// when the stream has been interrupted (processing switched off and on
+        /// again), so stale audio from before the gap is not played after it.
         /// </summary>
+        /// <remarks>
+        /// #1169, fixed in Sprint 49 Track P: until then this kept the dry delay
+        /// lines, so a resumed bank played its whole delay of audio from before
+        /// the stop (measured: 960 of 960 samples, <c>ClearCarryMarkerTests</c>),
+        /// against this very comment. Now the dry lines are cleared, and for the
+        /// engine's own delay after the stop its output is replaced by that
+        /// cleared dry signal: the engines keep what they have LEARNED (their
+        /// noise estimates), but nothing they were GIVEN before the stop is
+        /// heard after it. The resumed stream starts with silence for the
+        /// bank's delay, then the processed audio, on the same timeline.
+        /// No allocation: called from the audio thread.
+        /// </remarks>
         public void ClearCarry()
         {
             _inCount = 0;
             _outCount = 0;
             _carrying = false;
+            HasProcessedSinceGap = false;
+            for (int ch = 0; ch < _delay.Length; ch++)
+            {
+                Array.Clear(_delay[ch]);
+                _delayAt[ch] = 0;
+                _quiet[ch] = _delay[ch].Length;
+            }
         }
 
         /// <summary><see cref="ClearCarry"/>, and reset every engine as if new.</summary>
         public void Reset()
         {
             ClearCarry();
-            foreach (var e in _engines) e.Reset();
+            for (int ch = 0; ch < _engines.Length; ch++)
+            {
+                _engines[ch].Reset();
+                AdoptDelay(ch, _engines[ch].LatencySamples);
+                Array.Clear(_delay[ch]);
+                _delayAt[ch] = 0;
+            }
         }
 
         public void Dispose()
         {
             foreach (var e in _engines) e.Dispose();
+            // Its last lines written, and it is no longer drained (Track RT).
+            _lines.Drain();
+            _scheduler.Unregister(_lines);
+        }
+
+        /// <summary>
+        /// One frame of the latch fade: wet is dry plus the residual the engine
+        /// was removing when it stopped, faded out on a half raised cosine. So
+        /// the output carries on from the last processed sample instead of
+        /// stepping by the removed noise, and lands on the dry signal (aligned
+        /// to the same delay) after <see cref="LatchFadeSamples"/>. The wet side
+        /// of a true cross-fade does not exist once the engine has stopped,
+        /// which is why the residual is continued rather than the engine.
+        /// </summary>
+        private void Fade(int ch, Span<float> wet, ReadOnlySpan<float> dry)
+        {
+            int length = Math.Max(0, LatchFadeSamples);
+            int at = _fadeAt[ch];
+            float from = _fadeFrom[ch];
+            for (int i = 0; i < wet.Length && at < length; i++, at++)
+                wet[i] = dry[i] + from * (float)(0.5 * (1 + Math.Cos(Math.PI * at / length)));
+            _fadeAt[ch] = at;
         }
 
         /// <summary>
@@ -284,34 +537,62 @@ namespace JJFlexWpf
         /// stretch, not once per frame, so a dead engine cannot flood the
         /// trace from the audio thread.
         /// </summary>
-        private bool RunEngine(int ch, INeuralDenoiseEngine engine, float[] input, Span<float> output)
+        private bool RunEngine(int ch, IDenoiseEngine engine, float[] input, Span<float> output)
         {
-            string? failure = null;
+            Exception? failure = null;
             if (engine.IsAvailable)
             {
                 try
                 {
-                    engine.ProcessFrame(input, output);
+                    bool processed = engine.ProcessFrame(input, output);
+                    EngineFrames++;
                     _failing[ch] = false;
-                    return true;
+                    if (!processed) LateFrames++;
+                    return processed;
                 }
                 catch (Exception ex)
                 {
-                    failure = ex.GetType().Name + ": " + ex.Message;
+                    failure = ex;
                 }
             }
-            else
-            {
-                failure = "not available";
-            }
 
+            FallbackFrames++;
             if (!_failing[ch])
             {
                 _failing[ch] = true;
-                Trace.WriteLine($"PerChannelDenoiserBank: {engine.Id} on channel {ch} failed ({failure}); " +
-                                "passing that channel through unprocessed until it recovers.");
+                // Recorded; written off the audio thread in the same words (Track RT).
+                RecordLine(new LineRecord { Kind = LineKind.Failed, Channel = ch, EngineId = engine.Id, Failure = failure });
             }
             return false;
+        }
+
+        private void AdoptDelay(int channel, int samples)
+        {
+            samples = Math.Max(0, samples);
+            if (_delay[channel].Length == samples) return;
+            int before = _delay[channel].Length;
+            // A deliberate latency change starts zeroed, like a new engine.
+            // ClearCarry zeroes it too, since #1169.
+            // Track RT: this allocation is still on the audio thread when a
+            // running engine changes its delay (reported, not fixed here); the
+            // line is recorded and written off it.
+            _delay[channel] = new float[samples];
+            _delayAt[channel] = 0;
+            RecordLine(new LineRecord { Kind = LineKind.DelayChanged, Channel = channel, Before = before, After = samples });
+        }
+
+        private void DelayFrame(int channel, float[] input, Span<float> output)
+        {
+            float[] line = _delay[channel];
+            if (line.Length == 0) { input.AsSpan().CopyTo(output); return; }
+            int at = _delayAt[channel];
+            for (int i = 0; i < input.Length; i++)
+            {
+                output[i] = line[at];
+                line[at] = input[i];
+                if (++at == line.Length) at = 0;
+            }
+            _delayAt[channel] = at;
         }
 
         private void EnsureOutCapacity(int needed)

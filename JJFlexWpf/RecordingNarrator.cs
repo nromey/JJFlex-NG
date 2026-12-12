@@ -130,6 +130,131 @@ public static class RecordingNarrator
             ? Lexicon.Get("audio.recording.default_purpose")
             : purpose.Trim();
 
+        if (!Open(path, quiet: false)) return;
+
+        EarconPlayer.ConfirmTone();
+        Speak(Lexicon.Get("audio.recording.started", ("purpose", _purpose)), interrupt: true);
+    }
+
+    /// <summary>
+    /// Begin a recording for a Check your audio method, which has ALREADY
+    /// announced it: its countdown has been said in full before this is
+    /// called, and the caller sounds the check's start tone the moment this
+    /// returns (Sprint 49 Track Q2, Noel 2026-11-19 12:22: <i>"start recording
+    /// after speech is done, start it with a beep or count it down like we've
+    /// done in all the other stuff"</i>).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Nothing is spoken while this records.</b> The take is the operator's
+    /// voice, and on speakers the microphone hears the screen reader: a
+    /// sentence said as capture opens, or the elapsed time said half a minute
+    /// in, would be in the take. So there is no start sentence and no confirm
+    /// tone here (the check's countdown and its start tone are the
+    /// announcement, as for the computer microphone check), and neither the
+    /// elapsed time nor the length-cap warning is spoken while it runs. The
+    /// window it is started from shows that it is recording and stops it on
+    /// Start, Ctrl+Enter or Escape, so it cannot run on unnoticed.
+    /// </para>
+    /// <para>
+    /// <b>Everything else is <see cref="Start"/>'s, unchanged:</b> the same
+    /// refusals, said aloud (no capture has opened, so they cannot be in a
+    /// take), and the same stop, with its tone and its sentence, said once the
+    /// file is closed. The record key's recording is untouched by this.
+    /// </para>
+    /// </remarks>
+    /// <param name="path">Where to write it.</param>
+    /// <param name="holdFileStart">
+    /// True when a start tone follows: the FILE then waits for
+    /// <see cref="BeginCheckFileAt"/>, which the caller gives once the tone is
+    /// audibly over (Sprint 49 Track Q3, Noel 2026-11-19 20:29: <i>"the
+    /// microphone may open while the tone plays, but the file begins once the
+    /// tone has finished"</i>; repair 1). False begins the file as the
+    /// microphone opens.
+    /// </param>
+    /// <param name="stoppedTooSoon">
+    /// What to say, given the seconds kept, when the recording is stopped with
+    /// the microphone working but nothing, or too little, kept to make a file:
+    /// the check's own words for a take that is too short (repair 1). Null
+    /// says the general "nothing was captured, check the microphone", which is
+    /// true only when the microphone delivered nothing.
+    /// </param>
+    /// <returns>True when the microphone is open and recording to <paramref name="path"/>.</returns>
+    public static bool StartForCheck(string path, bool holdFileStart, Func<double, string>? stoppedTooSoon = null)
+    {
+        if (IsRunning || string.IsNullOrWhiteSpace(path)) return false;
+        _purpose = "";
+        if (!Open(path, quiet: true, holdFileStart)) return false;
+        _stoppedTooSoon = stoppedTooSoon;
+        return true;
+    }
+
+    /// <summary>
+    /// For the check recording to <paramref name="path"/>, started with a held
+    /// file start: the file begins at the frame the microphone captured at
+    /// <paramref name="stopwatchTimestamp"/>, or, when null, at the first
+    /// frame captured. Any thread; ignored for any other recording.
+    /// </summary>
+    public static void BeginCheckFileAt(string path, long? stopwatchTimestamp)
+    {
+        var recorder = _recorder;
+        if (recorder == null || !recorder.IsRunning || !_quiet) return;
+        if (!string.Equals(_path, path, StringComparison.OrdinalIgnoreCase)) return;
+        recorder.BeginFileAt(stopwatchTimestamp);
+    }
+
+    /// <summary>True while the recording in flight was started for a check, so nothing is spoken until it stops.</summary>
+    private static bool _quiet;
+
+    /// <summary>The check's words for a recording stopped too soon to keep a file; null for the record key.</summary>
+    private static Func<double, string>? _stoppedTooSoon;
+
+    /// <summary>What a stop says, chosen by <see cref="StopKind"/>.</summary>
+    internal enum StopSaying
+    {
+        /// <summary>The recorder faulted: say why.</summary>
+        Faulted,
+        /// <summary>The microphone delivered nothing: check it.</summary>
+        NothingCaptured,
+        /// <summary>The microphone worked, but the recording was stopped before enough of it was kept: the check's own words.</summary>
+        StoppedTooSoon,
+        /// <summary>A file was kept: say its length and name.</summary>
+        Saved,
+    }
+
+    /// <summary>
+    /// Which sentence a stop says (Track Q3 repair 1). "Nothing was captured,
+    /// check the microphone" is said only for a genuine capture fault; a check
+    /// recording stopped before its file began, or with too little kept, says
+    /// the check's own words instead, because the operator stopped it, not the
+    /// microphone.
+    /// </summary>
+    /// <remarks>
+    /// <b>A stop during the held lead (repair 2, Codex's re-check of ca39306c,
+    /// item 3).</b> The microphone reports itself open before its first block
+    /// is read, so a stop pressed at once can come before anything was
+    /// delivered. When the file was still held for a start that had not come
+    /// (<paramref name="stoppedDuringLead"/>), that stop is the operator's
+    /// even with nothing captured. A microphone that delivered nothing past
+    /// the moment the file was to begin, or with no lead at all, is still a
+    /// capture fault and still says so.
+    /// </remarks>
+    internal static StopSaying StopKind(bool faulted, bool fileSaved, double capturedSeconds, bool checkHasWords,
+        bool stoppedDuringLead)
+    {
+        if (faulted) return StopSaying.Faulted;
+        if (fileSaved) return StopSaying.Saved;
+        return checkHasWords && (capturedSeconds > 0 || stoppedDuringLead) ? StopSaying.StoppedTooSoon : StopSaying.NothingCaptured;
+    }
+
+    /// <summary>
+    /// Resolve the microphone, refuse aloud if it cannot record, and open the
+    /// recorder. Says nothing on success; the caller announces. With
+    /// <paramref name="holdFileStart"/> the file waits for
+    /// <see cref="BeginCheckFileAt"/> (never for the record key: everything is kept).
+    /// </summary>
+    private static bool Open(string? path, bool quiet, bool holdFileStart = false)
+    {
         // The microphone the operator already chose. Asking again here would
         // be a second place to configure the same thing, and the two would
         // drift apart the first time somebody changed one of them.
@@ -137,7 +262,7 @@ public static class RecordingNarrator
         if (device == null)
         {
             Refuse(trouble);
-            return;
+            return false;
         }
 
         // Windows can be handing desktop applications silence while its own
@@ -148,7 +273,7 @@ public static class RecordingNarrator
         if (MicrophonePrivacy.IsBlocked(access))
         {
             Refuse(privacyExplanation);
-            return;
+            return false;
         }
 
         _startedLocal = DateTime.Now;
@@ -164,19 +289,21 @@ public static class RecordingNarrator
         {
             Trace.WriteLine($"RecordingNarrator: cannot create the recordings folder: {ex.Message}");
             Refuse(Lexicon.Get("audio.recording.folder_not_created", ("reason", ex.Message)));
-            return;
+            return false;
         }
 
         var recorder = new MicRecorder();
-        MicRecorder.StartOutcome outcome = recorder.Start(device, _path, out string failure);
+        MicRecorder.StartOutcome outcome = recorder.Start(device, _path, holdFileStart, out string failure);
         if (outcome != MicRecorder.StartOutcome.Started)
         {
             recorder.Dispose();
             Refuse(failure);
-            return;
+            return false;
         }
 
         _recorder = recorder;
+        _quiet = quiet;
+        _stoppedTooSoon = null;
         _lastSpokenInterval = 0;
         _capWarned = false;
 
@@ -184,9 +311,7 @@ public static class RecordingNarrator
         _timer.Tick += OnTick;
         _timer.Start();
         StateChanged?.Invoke();
-
-        EarconPlayer.ConfirmTone();
-        Speak(Lexicon.Get("audio.recording.started", ("purpose", _purpose)), interrupt: true);
+        return true;
     }
 
     /// <summary>
@@ -201,26 +326,38 @@ public static class RecordingNarrator
         StopTimer();
         string saved = recorder.Stop();
         double seconds = recorder.Seconds;
+        double captured = recorder.CapturedSeconds;
+        bool duringLead = recorder.StoppedDuringLead;
         MicRecorder.StopReason reason = recorder.LastStopReason;
         string fault = recorder.FaultMessage;
+        var stoppedTooSoon = _stoppedTooSoon;
         recorder.Dispose();
         _recorder = null;
+        _quiet = false;
+        _stoppedTooSoon = null;
         StateChanged?.Invoke();
 
-        if (reason == MicRecorder.StopReason.Faulted)
+        switch (StopKind(reason == MicRecorder.StopReason.Faulted, !string.IsNullOrEmpty(saved), captured, stoppedTooSoon != null, duringLead))
         {
-            EarconPlayer.LeaderInvalidTone();
-            Speak(Lexicon.Get("audio.recording.stopped_faulted", ("reason", fault)), interrupt: true);
-            return;
-        }
-
-        if (string.IsNullOrEmpty(saved))
-        {
-            // Nothing was captured. Say which of the two reasons it was,
-            // because they need completely different remedies.
-            EarconPlayer.LeaderCancelTone();
-            Speak(Lexicon.Get("audio.recording.stopped_nothing_captured"), interrupt: true);
-            return;
+            case StopSaying.Faulted:
+                EarconPlayer.LeaderInvalidTone();
+                Speak(Lexicon.Get("audio.recording.stopped_faulted", ("reason", fault)), interrupt: true);
+                return;
+            case StopSaying.NothingCaptured:
+                // Nothing was captured. Say which of the two reasons it was,
+                // because they need completely different remedies.
+                EarconPlayer.LeaderCancelTone();
+                Speak(Lexicon.Get("audio.recording.stopped_nothing_captured"), interrupt: true);
+                return;
+            case StopSaying.StoppedTooSoon:
+                // The microphone worked; the check was stopped before enough of
+                // its take was kept (Track Q3 repair 1). Its own words, not
+                // "check the microphone".
+                EarconPlayer.LeaderCancelTone();
+                Trace.WriteLine($"RecordingNarrator: check recording stopped too soon, {captured:F2} s captured and {seconds:F2} s kept"
+                    + (duringLead ? ", stopped during the lead before its file's start" : ""));
+                Speak(stoppedTooSoon!(seconds), interrupt: true);
+                return;
         }
 
         EarconPlayer.ConfirmTone();
@@ -305,6 +442,9 @@ public static class RecordingNarrator
             Stop();
             return;
         }
+
+        // A check's recording speaks nothing while it runs: it would be in the take.
+        if (_quiet) return;
 
         double seconds = recorder.Seconds;
 

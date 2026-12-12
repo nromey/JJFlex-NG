@@ -50,6 +50,17 @@ Public Module NativeLoader
             ' WHERE it lives, the same way it does for every other native
             ' library; the engine asks through this locator.
             WireDeepFilterLocator()
+            WireRnnoiseLocator()
+
+            ' libspecbleach (NR4, Sprint 49 Track C) is loaded the same way and
+            ' for the same reason: by absolute path, bound by name, so the
+            ' search order can never hand the engine a stray copy.
+            WireSpecbleachLocator()
+
+            ' The WDSP helper (#737, Sprint 49 Track B) is a separate program,
+            ' started by the engine's host rather than loaded, but it is a
+            ' native file of ours all the same, so this module says where it is.
+            WireWdspHelperLocator()
 
             _initialized = True
         Catch ex As Exception
@@ -66,6 +77,38 @@ Public Module NativeLoader
     <System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>
     Private Sub WireDeepFilterLocator()
         JJFlexWpf.DeepFilterNet3Engine.LibraryLocator = AddressOf LocateDeepFilter
+    End Sub
+
+    <System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>
+    Private Sub WireRnnoiseLocator()
+        JJFlexWpf.RnnoiseEngine.LibraryLocator = AddressOf LocateRnnoise
+    End Sub
+
+    ''' <summary>
+    ''' Where an RNNoise model's library is, by its file name: rnnoise.dll (the
+    ''' newest model), rnnoise_v02.dll (the v0.2 tag) or rnnoise_vad011.dll
+    ''' (v0.1.1, shared with its voice detector). #1019, Sprint 49 Track S.
+    ''' </summary>
+    Private Function LocateRnnoise(fileName As String) As String
+        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
+        Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
+                                       MappedFileName(fileName))
+        Return If(File.Exists(p), p, Nothing)
+    End Function
+
+    ''' <summary>
+    ''' The libspecbleach locator, kept out of Initialize's body for the same
+    ''' reason as <see cref="WireDeepFilterLocator"/>.
+    ''' </summary>
+    <System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>
+    Private Sub WireSpecbleachLocator()
+        JJFlexWpf.SpecbleachEngine.LibraryLocator = AddressOf LocateSpecbleach
+    End Sub
+
+    ''' <summary>Same reason as WireDeepFilterLocator: resolved inside Initialize's Try.</summary>
+    <System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>
+    Private Sub WireWdspHelperLocator()
+        JJFlexWpf.WdspHelperEngine.HelperLocator = AddressOf LocateWdspHelper
     End Sub
 
     Private Function ResolveNativeLibrary(
@@ -131,10 +174,22 @@ Public Module NativeLoader
                 ' Screen-reader and braille output (ethindp/prism). Talks to
                 ' NVDA, JAWS and SAPI itself - one file, no per-reader clients.
                 Return "prism.dll"
+            Case "rnnoise.dll", "rnnoise"
+                Return "rnnoise.dll"
+            Case "rnnoise_v02.dll", "rnnoise_v02"
+                ' RNNoise's April 2024 v0.2 model, exporting rnv02_* only (#1019).
+                Return "rnnoise_v02.dll"
+            Case "rnnoise_vad011.dll", "rnnoise_vad011"
+                ' RNNoise v0.1.1: its voice detector and its whole frame, rnvad011_* only.
+                Return "rnnoise_vad011.dll"
             Case "deepfilter.dll", "deepfilter", "df.dll", "df"
                 ' DeepFilterNet3's C API, built from upstream as df.dll and
                 ' shipped renamed (see runtimes\win-x64\native\README.md).
                 Return "deepfilter.dll"
+            Case "specbleach.dll", "specbleach", "libspecbleach"
+                ' libspecbleach, NR4 (LGPL 2.1), built from the source vendored
+                ' in third_party\libspecbleach (see runtimes\win-x64\native\README.md).
+                Return "specbleach.dll"
             Case Else
                 Return libraryName
         End Select
@@ -150,6 +205,32 @@ Public Module NativeLoader
         Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
         Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
                                        MappedFileName("deepfilter.dll"))
+        Return If(File.Exists(p), p, Nothing)
+    End Function
+
+    ''' <summary>
+    ''' Absolute path of this architecture's specbleach.dll, or Nothing when it
+    ''' is not there. No app-directory fallback, for the reason on
+    ''' <see cref="LocateDeepFilter"/>: the library is new, and a stray copy
+    ''' elsewhere (an older build linking a GPL FFT, say) is exactly what must
+    ''' not be loaded.
+    ''' </summary>
+    Private Function LocateSpecbleach() As String
+        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
+        Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
+                                       MappedFileName("specbleach.dll"))
+        Return If(File.Exists(p), p, Nothing)
+    End Function
+
+    ''' <summary>
+    ''' Absolute path of this architecture's WDSP helper, or Nothing when it is
+    ''' not there. No app-directory fallback, for the same reason as
+    ''' LocateDeepFilter: a stray copy elsewhere is exactly what must not run.
+    ''' </summary>
+    Private Function LocateWdspHelper() As String
+        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
+        Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
+                                       JJFlexWpf.WdspHelperEngine.HelperFileName)
         Return If(File.Exists(p), p, Nothing)
     End Function
 End Module

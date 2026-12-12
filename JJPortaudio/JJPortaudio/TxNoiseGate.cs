@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 
 namespace JJPortaudio
 {
@@ -24,40 +25,99 @@ namespace JJPortaudio
     ///    most 40) — a natural floor that reads as "still here, not talking."
     ///
     /// The threshold is DERIVED, not a constant: the app measures the room's
-    /// noise floor (LufsMeter.Profile.NoiseFloorLufs, the same figure the
-    /// Microphone Check reports) and sets <see cref="ThresholdDb"/> to
-    /// floor + 6..10 dB. Until a floor has been measured the default
-    /// threshold is deliberately LOW (-60 dB): an unmeasured gate that does
-    /// nothing is a far better failure than one that eats speech.
+    /// noise floor and sets <see cref="ThresholdDb"/> to floor + margin (8 dB
+    /// by default). Until a floor has been measured the default threshold is
+    /// deliberately LOW (-60 dB): an unmeasured gate that does nothing is a
+    /// far better failure than one that eats speech. Since Sprint 49 Track I
+    /// (#1252) the floor is measured at THIS stage's input, after noise
+    /// reduction, by <see cref="TxRoomFloor"/>; before that it was measured
+    /// after the gate, which measured the gate's own effect and flipped from
+    /// over to over. Since #1349 that meter reads the room with this stage's
+    /// own detector (<see cref="ExpanderDetector"/>), taking a high
+    /// percentile, so the margin is a margin over what the detector really
+    /// reads on the room: measured as a mean, the floor sat several dB under
+    /// the detector's reading of the same noise, and at the default margin
+    /// the stage never closed.
     ///
-    /// Level model: the detector is an RMS-style envelope of the per-frame
-    /// channel-power sum, the same accounting BS.1770 uses — a -10 dBFS sine
-    /// duplicated on both channels reads -10 dB here and -10 LUFS on the
-    /// meter — so a threshold derived from a LUFS floor lands in the right
-    /// place without unit conversion. (K-weighting makes the two scales
-    /// differ by a couple of dB on real signals; the 6-10 dB margin absorbs
-    /// that.)
+    /// Level model: the detector (<see cref="ExpanderDetector"/>) is an
+    /// envelope of the per-frame channel-power sum, the same accounting
+    /// BS.1770 uses (a -10 dBFS sine duplicated on both channels has a power
+    /// sum of -10 dB). It rises in half a millisecond and falls in fifty, so
+    /// it rides a signal's peaks: about 2.8 dB over a steady tone's level, and
+    /// on steady noise several dB over its average.
     ///
     /// Thread model: Process runs on the PortAudio callback thread; property
     /// setters run on UI threads. All tunables are volatile floats read once
     /// per buffer. No locks, no allocation on the audio path — the same
     /// contract as TxToneGenerator and LufsMeter, and this file is
     /// System-only on purpose so the numerical harness can link it directly.
+    ///
+    /// <para><b>A DOWNWARD EXPANDER since Sprint 49 Track I (#432, ruled by
+    /// Noel 2026-08-31: "we need to change the gate to a downward
+    /// expander").</b> The class keeps its name on purpose: the settings that
+    /// drive it are saved under the gate's names, and the operator meets ONE
+    /// stage whose strongest setting is a gate (2026-11-23 11:32).</para>
+    /// <list type="bullet">
+    /// <item><b>The ratio</b> (<see cref="RatioToOne"/>), while the decision
+    /// is closed: the attenuation is (ratio - 1) times the distance below a
+    /// knee, capped at <see cref="RangeDb"/>. Since #1349 the knee is placed
+    /// from the room (<see cref="RoomBelowThresholdDb"/>, the margin the
+    /// threshold was set with): depth / ratio over the room, so the room
+    /// itself is turned down by depth times (1 - 1/ratio), half the depth at
+    /// 2:1, and anything quieter by more, up to the depth. Before, the knee
+    /// was the close point, so the room (about 5 dB under it at the default
+    /// margin) could come down by at most 5 dB at 2:1 and the depth did
+    /// nothing: the amount was an accident of the margin. The knee can sit
+    /// above the close point, so the target can step when the decision
+    /// closes; the release fades it in, as it always has at the gate setting.
+    /// ABOVE the room the attenuation eases off one dB per dB at every ratio
+    /// (2:1's own slope), never (ratio - 1): the detector rides the room's
+    /// peaks and the gain rises fast and falls slowly, so the stage follows
+    /// the room's loudest moments, and at (ratio - 1) dB per dB a strong ratio
+    /// gave back most of its depth on every peak. Measured on pink noise at
+    /// depth 25 before this: 6:1 took the room down about 16.6 dB and 10:1
+    /// only 12.8, a stronger setting turning it down less. With one dB per dB
+    /// the attenuation at any reading rises with the ratio, so every stronger
+    /// stop turns the room down at least as much as a weaker one, and 2:1 is
+    /// exactly as it was. With no room known (the stage driven directly) the
+    /// knee is the close point, as before. 1:1 is no attenuation at all.</item>
+    /// <item><b>The gate setting</b> (<see cref="GateSetting"/>): the fixed
+    /// <see cref="RangeDb"/> attenuation whenever the decision is closed,
+    /// which is the gate as it was before the conversion, sample for sample.
+    /// It is a flag, not a large ratio, because no finite ratio reproduces
+    /// the old output exactly, and that exactness is what lets a saved gate
+    /// keep its sound (S7).</item>
+    /// <item><b>The side-chain filter</b> (ruled 2026-11-23 11:35): a band-pass
+    /// on what the DETECTOR hears, never on the audio passed, so rumble below
+    /// the voice and hiss above it do not open the stage. Zero delay on the
+    /// audio path; its state lives with the detector.</item>
+    /// <item><b>Look-ahead</b> (ruled 11:35, adjustable 20:56): the audio
+    /// path is delayed by up to <see cref="MaxLookAheadMs"/> while the
+    /// detector reads the undelayed signal, so the stage has opened before
+    /// the word arrives. It is the stage's only delay
+    /// (<see cref="AppliedLookAheadFrames"/>). At 0 ms the audio path is the
+    /// old one exactly.</item>
+    /// </list>
+    /// <para>The open, hold and close decision, its hysteresis, the reset
+    /// OPEN at key-down and the never-silence cap all survive. What does not
+    /// survive is reading the stage as "open" or "closed": #432, "do not leave
+    /// IsOpen returning something plausible". The reading is
+    /// <see cref="AttenuationDb"/>, the attenuation applied now.</para>
     /// </summary>
     public class TxNoiseGate
     {
         private const int Channels = 2;
         // Re-open faster than we close: hysteresis keeps a level hovering at
-        // the threshold from toggling the gate on every syllable tail.
+        // the threshold from toggling the gate on every syllable tail. The
+        // expander keeps it for its open/hold/close decision; its ratio law is
+        // measured from the close point this sets.
         private const float HysteresisDb = 3f;
         // A gap in Process calls longer than this means the input stream was
         // stopped (unkey) and restarted — reset, and reset OPEN.
         private const long StreamGapMs = 100;
-        // Detector time constants: fast rise so the gate can open on a word
-        // onset, moderate fall so it tracks speech level rather than the
-        // waveform inside a syllable.
-        private const float DetectorAttackSec = 0.0005f;
-        private const float DetectorReleaseSec = 0.050f;
+
+        /// <summary>How far below the threshold the decision closes, dB. With no room known (<see cref="RoomBelowThresholdDb"/>), the ratio's knee is the threshold minus this.</summary>
+        public const float CloseBelowThresholdDb = HysteresisDb;
 
         private volatile bool _enabled;
         private volatile float _thresholdDb = DefaultThresholdDb;
@@ -65,17 +125,63 @@ namespace JJPortaudio
         private volatile float _holdMs = 150f;
         private volatile float _releaseMs = 200f;
         private volatile float _rangeDb = 25f;
+        // The expander (Sprint 49 Track I). The DSP's own defaults are the
+        // gate as it was (gate setting, no side-chain filter, no look-ahead),
+        // so a TxNoiseGate made and used directly behaves exactly as before;
+        // the setup record carries the new expander's defaults (2:1, filter
+        // on, 3 ms) and the conditioner puts them here.
+        private volatile float _ratio = DefaultRatioToOne;
+        private volatile bool _gateSetting = true;
+        private volatile bool _sideChainEnabled;
+        private volatile float _sideChainLowHz = DefaultSideChainLowHz;
+        private volatile float _sideChainHighHz = DefaultSideChainHighHz;
+        private volatile float _lookAheadMs;
 
         /// <summary>The do-nothing threshold shipped before any floor has been
         /// measured. See class remarks: unmeasured means inert, never hungry.</summary>
         public const float DefaultThresholdDb = -60f;
 
+        /// <summary>The ratio a newly switched-on expander starts at (S7, ruled 2026-11-23 11:29).</summary>
+        public const float DefaultRatioToOne = 2f;
+
+        /// <summary>The ratio's range. 1:1 is no expansion.</summary>
+        public const float MinRatioToOne = 1f, MaxRatioToOne = 20f;
+
+        /// <summary>
+        /// The side-chain filter's default corners: 150 Hz to 4 kHz. Inside
+        /// what an SSB transmit filter passes, so the detector hears the voice
+        /// band the radio will send and none of what it throws away (fan
+        /// rumble below, hiss above). Sprint 49 Track I's judgement; see its report.
+        /// </summary>
+        public const float DefaultSideChainLowHz = 150f, DefaultSideChainHighHz = 4000f;
+
+        /// <summary>The look-ahead's default when the expander is new (ruled 2026-11-23 20:56: adjustable, with a default starting point).</summary>
+        public const float DefaultLookAheadMs = 3f;
+
+        /// <summary>The longest look-ahead, ms.</summary>
+        public const float MaxLookAheadMs = 10f;
+
+        // 10 ms at 192 kHz: the look-ahead line is allocated once, here, and
+        // never on the audio thread.
+        private const int MaxLookAheadFrames = 1920;
+        private readonly float[] _lookAhead = new float[MaxLookAheadFrames * Channels];
+        private int _lookAheadAt;
+        private int _lookAheadFrames;
+        private int _appliedLookAheadFrames;
+        private bool _wasEnabled;
+
+        // The detector's side-chain filter: a high-pass at the low corner and a
+        // low-pass at the high corner, per channel. Designed on the audio thread
+        // when a corner or the rate changes (no allocation: a few trig calls).
+        private readonly SideChainFilter _sideChainFilter = new SideChainFilter();
+
         // --- Audio-thread state ---
-        private double _envPower;      // smoothed channel-power sum
+        private ExpanderDetector _detector;   // the smoothed channel-power sum
         private float _gain = 1f;      // current applied gain (linear)
         private int _holdRemaining;    // frames of hold left once below threshold
         private bool _open = true;
         private long _lastProcessMs;
+        private volatile float _attenuationDb;
 
         /// <summary>Master switch. Off means Process returns without touching
         /// a sample — bypassed produces silence in the residual monitor,
@@ -126,6 +232,7 @@ namespace JJPortaudio
         /// How far the gate attenuates when closed, dB (6-40). Deliberately
         /// capped well short of silence: a fully-muted SSB signal reads as a
         /// dropped contact, an attenuated one reads as "quiet between words."
+        /// For the expander it is the DEPTH: the most the ratio law may take.
         /// </summary>
         public float RangeDb
         {
@@ -133,14 +240,118 @@ namespace JJPortaudio
             set { _rangeDb = Math.Clamp(value, 6f, 40f); }
         }
 
-        /// <summary>True while the gate is passing speech at unity (including
-        /// the hold time). For UI/announcement use.</summary>
-        public bool IsOpen => _open;
+        /// <summary>
+        /// The expander's ratio, n:1 (1 to 20). Used whenever
+        /// <see cref="GateSetting"/> is off. See class remarks for the law.
+        /// </summary>
+        public float RatioToOne
+        {
+            get { return _ratio; }
+            set { _ratio = float.IsFinite(value) ? Math.Clamp(value, MinRatioToOne, MaxRatioToOne) : DefaultRatioToOne; }
+        }
 
-        /// <summary>The gain currently applied, dB (0 when open, approaching
-        /// -RangeDb when closed). For UI/announcement use.</summary>
-        public float CurrentGainDb =>
-            (float)(20.0 * Math.Log10(Math.Max(_gain, 1e-6f)));
+        private volatile float _roomBelowThresholdDb = float.NaN;
+
+        /// <summary>
+        /// How far under the threshold the room sits, dB: the margin the
+        /// threshold was set with (#1349). The conditioner sets it from the
+        /// margin in force. It places the ratio's knee depth / ratio over the
+        /// room, so a ratio turns the room down by depth times (1 - 1/ratio)
+        /// (see class remarks). NaN, the default for this class used directly,
+        /// keeps the knee at the close point. Not used at the gate setting.
+        /// </summary>
+        public float RoomBelowThresholdDb
+        {
+            get { return _roomBelowThresholdDb; }
+            set { _roomBelowThresholdDb = float.IsFinite(value) ? Math.Clamp(value, 0f, 60f) : float.NaN; }
+        }
+
+        /// <summary>
+        /// The top setting, the gate: a fixed <see cref="RangeDb"/> attenuation
+        /// whenever the decision is closed, exactly as before the conversion.
+        /// True by default on this class, so the DSP used directly is the old gate.
+        /// </summary>
+        public bool GateSetting
+        {
+            get { return _gateSetting; }
+            set { _gateSetting = value; }
+        }
+
+        /// <summary>Whether the detector hears the voice band only (see class remarks). Off by default on this class.</summary>
+        public bool SideChainEnabled
+        {
+            get { return _sideChainEnabled; }
+            set { _sideChainEnabled = value; }
+        }
+
+        /// <summary>The side-chain filter's low corner, Hz (40 to 1000).</summary>
+        public float SideChainLowHz
+        {
+            get { return _sideChainLowHz; }
+            set { _sideChainLowHz = float.IsFinite(value) ? Math.Clamp(value, 40f, 1000f) : DefaultSideChainLowHz; }
+        }
+
+        /// <summary>The side-chain filter's high corner, Hz (1500 to 10000).</summary>
+        public float SideChainHighHz
+        {
+            get { return _sideChainHighHz; }
+            set { _sideChainHighHz = float.IsFinite(value) ? Math.Clamp(value, 1500f, 10000f) : DefaultSideChainHighHz; }
+        }
+
+        /// <summary>
+        /// Look-ahead, ms (0 to <see cref="MaxLookAheadMs"/>): how far the audio
+        /// path is delayed behind the detector. A change of length moves the
+        /// stream in time, so the conditioner treats it as a switch that waits
+        /// for the unkey; the line restarts from silence when the length changes.
+        /// </summary>
+        public float LookAheadMs
+        {
+            get { return _lookAheadMs; }
+            set { _lookAheadMs = float.IsFinite(value) ? Math.Clamp(value, 0f, MaxLookAheadMs) : 0f; }
+        }
+
+        /// <summary>The look-ahead delay the last processed buffer went out with, frames. Zero when the stage is off: the stage's only delay.</summary>
+        public int AppliedLookAheadFrames => Volatile.Read(ref _appliedLookAheadFrames);
+
+        /// <summary>The look-ahead in frames at a rate, as <see cref="Process"/> applies it.</summary>
+        public static int LookAheadFramesFor(float ms, uint sampleRate)
+        {
+            if (sampleRate == 0) sampleRate = 48000;
+            if (!float.IsFinite(ms)) ms = 0f;
+            return Math.Clamp((int)Math.Round(Math.Clamp(ms, 0f, MaxLookAheadMs) * 0.001 * sampleRate), 0, MaxLookAheadFrames);
+        }
+
+        private volatile bool _resetPending;
+
+        /// <summary>
+        /// Whether a gap of more than 100 ms between buffers resets the gate
+        /// open. True when nothing better is known; the transmit conditioner
+        /// turns it off whenever it has a real key state (Sprint 49 Track H,
+        /// item E, #1075). Since #565 the microphone streams continuously, so a
+        /// key-down no longer makes a gap; meanwhile ten-frame bursts arriving
+        /// 100 ms apart, timed on a clock with about 15.6 ms resolution, could
+        /// read as a gap and reset the gate open in the middle of an over.
+        /// </summary>
+        public bool ResetsOnStreamGap { get; set; } = true;
+
+        /// <summary>
+        /// Reset OPEN at the next buffer: the key went down (item E, #1075).
+        /// The first syllable of an over must never meet a gate that woke up
+        /// closed. Safe from any thread; the audio thread applies it.
+        /// </summary>
+        public void ResetOpen() => _resetPending = true;
+
+        /// <summary>Times the gate has reset open since it was made: key-downs, or stream gaps where those still count. A test and trace counter.</summary>
+        public long Resets { get; private set; }
+
+        /// <summary>
+        /// The attenuation applied at the end of the last buffer, dB: 0 while
+        /// passing, up to <see cref="RangeDb"/> (never more than 40) below the
+        /// threshold. The one reading the stage gives (#432): a number, not
+        /// "open" or "closed", which stopped being true things to say when the
+        /// gate became an expander.
+        /// </summary>
+        public float AttenuationDb => _attenuationDb;
 
         /// <summary>
         /// Process one buffer of interleaved stereo float samples in place.
@@ -159,19 +370,45 @@ namespace JJPortaudio
             long last = _lastProcessMs;
             _lastProcessMs = now;
 
-            if (!_enabled) return;
+            bool reset = _resetPending;
+            if (reset) _resetPending = false;
+            if (!_enabled)
+            {
+                _wasEnabled = false;
+                Volatile.Write(ref _appliedLookAheadFrames, 0);
+                _attenuationDb = 0f;
+                return;
+            }
 
             if (sampleRate == 0) sampleRate = 48000;
 
-            // Cold start (key-down after an unkey): reset OPEN. The gate must
-            // never eat the first syllable of a transmission while its
-            // detector warms up.
-            if (last == 0 || now - last > StreamGapMs)
+            // Look-ahead line: a stage switched on, or a new length, starts from
+            // silence, never from audio left over from before (Track I, 1b).
+            int laFrames = LookAheadFramesFor(_lookAheadMs, sampleRate);
+            if (!_wasEnabled || laFrames != _lookAheadFrames)
             {
-                _envPower = 0.0;
+                Array.Clear(_lookAhead, 0, _lookAhead.Length);
+                _lookAheadAt = 0;
+                _lookAheadFrames = laFrames;
+                _wasEnabled = true;
+            }
+
+            // Cold start (key-down): reset OPEN. The gate must never eat the
+            // first syllable of a transmission while its detector warms up.
+            // The key-down is told by ResetOpen; a stream gap still counts
+            // only where nothing knows the key state.
+            bool gap = ResetsOnStreamGap && (last == 0 || now - last > StreamGapMs);
+            if (reset || gap)
+            {
+                Resets++;
+                _detector.Power = 0.0;
                 _gain = 1f;
                 _open = true;
                 _holdRemaining = int.MaxValue; // re-armed below on first frame
+                // A restarted stream's look-ahead holds dead audio; a key-down
+                // on a continuous stream (#565) does not, so only a gap clears it.
+                if (gap) { Array.Clear(_lookAhead, 0, _lookAhead.Length); _lookAheadAt = 0; }
+                _sideChainFilter.Clear();
             }
 
             // Read tunables once per buffer.
@@ -181,22 +418,43 @@ namespace JJPortaudio
             int holdFrames = (int)(_holdMs * 0.001f * sampleRate);
             float attackCoeff = CoeffForMs(_attackMs, sampleRate);
             float releaseCoeff = CoeffForMs(_releaseMs, sampleRate);
-            float detAttack = CoeffForSec(DetectorAttackSec, sampleRate);
-            float detRelease = CoeffForSec(DetectorReleaseSec, sampleRate);
+            _detector.Design(sampleRate);
+            bool gateSetting = _gateSetting;
+            double ratio = _ratio;
+            double ratioLess1 = ratio - 1.0;
+            double rangeDb = _rangeDb;
+            // The ratio's knee (#1349): depth / ratio over the room, which sits
+            // the margin under the threshold; the close point when no room is known.
+            float roomBelow = _roomBelowThresholdDb;
+            bool roomKnown = float.IsFinite(roomBelow);
+            double kneeDb = roomKnown ? thresholdDb - roomBelow + rangeDb / Math.Max(1.0, ratio) : closeDb;
+            double roomDb = roomKnown ? thresholdDb - roomBelow : double.NaN;
+            double ratioLess2 = ratio - 2.0;
+            bool sideChain = _sideChainEnabled;
+            if (sideChain) _sideChainFilter.Design(_sideChainLowHz, _sideChainHighHz, sampleRate);
+            int la = _lookAheadFrames;
+            int laLen = la * Channels;
+            int laAt = _lookAheadAt;
 
             int frames = count / Channels;
             int i = 0;
             for (int f = 0; f < frames; f++)
             {
                 // Detector: smoothed sum of channel powers (BS.1770-style
-                // accounting — see class remarks on comparability to LUFS).
+                // accounting — see class remarks on comparability to LUFS),
+                // through the side-chain filter when it is on. The audio itself
+                // never goes through that filter.
                 float l = buffer[i];
                 float r = buffer[i + 1];
-                double power = (double)l * l + (double)r * r;
-                double coeff = power > _envPower ? detAttack : detRelease;
-                _envPower += (power - _envPower) * coeff;
-
-                double envDb = 10.0 * Math.Log10(_envPower + 1e-12);
+                double power;
+                if (sideChain)
+                {
+                    double dl = _sideChainFilter.Step(0, l);
+                    double dr = _sideChainFilter.Step(1, r);
+                    power = dl * dl + dr * dr;
+                }
+                else power = (double)l * l + (double)r * r;
+                double envDb = 10.0 * Math.Log10(_detector.Step(power) + 1e-12);
 
                 // Open/hold/close decision with hysteresis.
                 if (envDb > (_open ? closeDb : thresholdDb))
@@ -215,7 +473,22 @@ namespace JJPortaudio
                 }
 
                 bool passing = _open || _holdRemaining > 0;
-                float target = passing ? 1f : rangeGain;
+                float target;
+                if (passing) target = 1f;
+                else if (gateSetting) target = rangeGain;
+                else
+                {
+                    // The expander's law: (ratio - 1) dB per dB below the knee,
+                    // never past the depth (see class remarks for the knee).
+                    // Above the room it eases off ONE dB per dB at every ratio
+                    // (#1349 repair, see class remarks): the ratio's own slope,
+                    // (ratio - 1), less (ratio - 2). That correction is exactly
+                    // zero at 2:1, so 2:1 is unchanged sample for sample.
+                    double attDb = ratioLess1 * (kneeDb - envDb);
+                    if (roomKnown && envDb > roomDb) attDb += ratioLess2 * (envDb - roomDb);
+                    attDb = Math.Min(rangeDb, attDb);
+                    target = attDb <= 0.0 ? 1f : (float)Math.Exp(-attDb * DbToNeper);
+                }
 
                 // Gain smoothing: fast toward open (attack), slow toward
                 // closed (release).
@@ -223,11 +496,34 @@ namespace JJPortaudio
                 g += (target - g) * (target > g ? attackCoeff : releaseCoeff);
                 _gain = g;
 
-                buffer[i] = l * g;
-                buffer[i + 1] = r * g;
+                if (la == 0)
+                {
+                    buffer[i] = l * g;
+                    buffer[i + 1] = r * g;
+                }
+                else
+                {
+                    // Look-ahead: the gain decided on THIS sample is applied to
+                    // the sample from la frames ago, so the gain has already
+                    // risen when a word's first sample reaches the output.
+                    float dl = _lookAhead[laAt];
+                    float dr = _lookAhead[laAt + 1];
+                    _lookAhead[laAt] = l;
+                    _lookAhead[laAt + 1] = r;
+                    laAt += Channels;
+                    if (laAt >= laLen) laAt = 0;
+                    buffer[i] = dl * g;
+                    buffer[i + 1] = dr * g;
+                }
                 i += Channels;
             }
+            _lookAheadAt = laAt;
+            if (sideChain) _sideChainFilter.FlushTiny();
+            Volatile.Write(ref _appliedLookAheadFrames, la);
+            _attenuationDb = (float)(-20.0 * Math.Log10(Math.Max(_gain, 1e-6f)));
         }
+
+        private static readonly double DbToNeper = Math.Log(10.0) / 20.0;
 
         private static float CoeffForMs(float ms, uint sampleRate)
         {
@@ -236,10 +532,50 @@ namespace JJPortaudio
 
         /// <summary>One-pole coefficient reaching ~63% of a step in the given
         /// time at the given rate.</summary>
-        private static float CoeffForSec(float sec, uint sampleRate)
+        internal static float CoeffForSec(float sec, uint sampleRate)
         {
             if (sec <= 0f) return 1f;
             return 1f - (float)Math.Exp(-1.0 / (sec * sampleRate));
+        }
+    }
+
+    /// <summary>
+    /// The expander's detector: a power envelope of the per-frame
+    /// channel-power sum that rises in half a millisecond and falls in fifty
+    /// (fast rise so the stage can open on a word onset, moderate fall so it
+    /// tracks speech level rather than the waveform inside a syllable). ONE
+    /// definition, used by <see cref="TxNoiseGate"/> and by the room's meter
+    /// (<see cref="TxRoomFloor"/>, #1349), so the floor the threshold is set
+    /// from is read on exactly what the stage compares with the threshold.
+    /// The coefficients are floats, as the gate always had them, so the gate
+    /// setting stays the old gate sample for sample (S7).
+    /// </summary>
+    internal struct ExpanderDetector
+    {
+        /// <summary>The rise and fall time constants, seconds.</summary>
+        internal const float AttackSec = 0.0005f, ReleaseSec = 0.050f;
+
+        private float _attack, _release;
+        private uint _rate;
+
+        /// <summary>The smoothed channel-power sum.</summary>
+        public double Power;
+
+        /// <summary>Set the coefficients for a rate (two exponentials when it changes; nothing otherwise).</summary>
+        public void Design(uint sampleRate)
+        {
+            if (sampleRate == _rate) return;
+            _rate = sampleRate;
+            _attack = TxNoiseGate.CoeffForSec(AttackSec, sampleRate);
+            _release = TxNoiseGate.CoeffForSec(ReleaseSec, sampleRate);
+        }
+
+        /// <summary>One frame's channel-power sum in; the smoothed power out.</summary>
+        public double Step(double power)
+        {
+            double coeff = power > Power ? _attack : _release;
+            Power += (power - Power) * coeff;
+            return Power;
         }
     }
 }

@@ -91,7 +91,8 @@ public partial class CheckYourAudioDialog
             inst != null && (inst._checkStarts.IsBusy || inst._session?.Active == true),
             inst != null && (inst._iqBusy || inst._iqRun != null),
             AudioWorkshopDialog.ABenchTakeIsRunning,
-            inst?.ComputerMicCheckRunning == true);
+            // The audition's recording holds the same microphone (#262).
+            inst?.ComputerMicCheckRunning == true || inst?.AuditionRecording == true);
         JJTrace.Tracing.TraceLine("Fix tool from " + door + ": " + decision, System.Diagnostics.TraceLevel.Info);
         if (decision == FixToolHandoff.RefuseCheckRunning)
         {
@@ -99,7 +100,11 @@ public partial class CheckYourAudioDialog
             ScreenReaderOutput.Speak(Lexicon.Get("audio.fix_tool.wait_for_check"), VerbosityLevel.Critical, interrupt: true);
             return false;
         }
-        if (decision == FixToolHandoff.StopComputerMicThenOpen) inst!.StopComputerMicCheck(speak: false);
+        if (decision == FixToolHandoff.StopComputerMicThenOpen)
+        {
+            inst!.StopComputerMicCheck(speak: false);
+            if (inst.AuditionRecording) inst._audition!.StopRecording();
+        }
         return true;
     }
 
@@ -293,6 +298,9 @@ public partial class CheckYourAudioDialog
         _sections.Add(CheckContent, _playTakeButton);
         AddPlayTakesDoor();
 
+        // The audition's three play buttons and Keep (#262), in the same section.
+        BuildAuditionResults();
+
         BuildOffAirResults();
 
         // The Fix tool, for when a check fails spectacularly or the transmit
@@ -355,6 +363,8 @@ public partial class CheckYourAudioDialog
         AudioCheckListenMethods.RecordPlayback => Lexicon.Get("audio.check.method.record"),
         AudioCheckListenMethods.OffAir => Lexicon.Get("audio.check.method.off_air"),
         AudioCheckListenMethods.Loopback => Lexicon.Get("audio.check.method.loopback"),
+        // #262, X7 ruled 2026-11-19 07:03. WORDING PLACEHOLDER for Codex.
+        AudioCheckListenMethods.Audition => Lexicon.Get("audio.check.method.audition"),
         _ => method.ToString()
     };
 
@@ -383,6 +393,14 @@ public partial class CheckYourAudioDialog
         if (ComputerMicCheckRunning)
         {
             SetMethodSilently(AudioCheckListenMethods.ComputerMic);
+            return;
+        }
+        // An audition take that is recording keeps its method the same way: it
+        // is offered with or without a radio (Noel 2026-11-19 12:23), so a
+        // radio coming or going never takes it out from under the take.
+        if (AuditionRecording)
+        {
+            SetMethodSilently(AudioCheckListenMethods.Audition);
             return;
         }
         // Every choice the operator makes is saved at once, so the saved
@@ -436,6 +454,7 @@ public partial class CheckYourAudioDialog
         }
         ApplyOffAirLayout(method);
         ApplySavePlaybackTakesLayout(method);
+        ApplyAuditionLayout(method);
         SyncPlayTakeLabel();
         UpdateMethodStatus();
         UpdateMethodHelp(method);
@@ -483,8 +502,9 @@ public partial class CheckYourAudioDialog
         // path says, never the departed radio's method (#1043 F1).
         var rig = LiveRig;
         string text;
-        // This computer's microphone needs no radio, so its sentence comes first.
-        if (SelectedMethod == AudioCheckListenMethods.ComputerMic) text = AudioCheckMethods.About(SelectedMethod);
+        // This computer's microphone and the audition need no radio, so their
+        // sentence comes first (the audition with no radio: Noel 2026-11-19 12:23).
+        if (!AudioCheckMethods.NeedsARadio(SelectedMethod)) text = AudioCheckMethods.About(SelectedMethod);
         // An off-air take's own sentence (preparing, recording, its result)
         // takes the line while Off the air is chosen; after a Disconnect, only
         // a take still finishing on the departed radio keeps it.
@@ -545,7 +565,9 @@ public partial class CheckYourAudioDialog
             rig.OffAirListenbackRefusalReason, rig.LoopbackSupported));
         // A computer microphone check already listening keeps its method: a
         // radio arriving does not stop it out from under the operator.
-        SetMethodSilently(ComputerMicCheckRunning ? AudioCheckListenMethods.ComputerMic : ResolvedSavedMethod());
+        // An audition take recording keeps its method too (Track Q2).
+        SetMethodSilently(ComputerMicCheckRunning ? AudioCheckListenMethods.ComputerMic
+            : AuditionRecording ? AudioCheckListenMethods.Audition : ResolvedSavedMethod());
 
         if (_checkPowerControl != null)
         {
@@ -792,6 +814,15 @@ public partial class CheckYourAudioDialog
         if (ComputerMicCheckRunning || SelectedMethod == AudioCheckListenMethods.ComputerMic)
         {
             ToggleComputerMicCheck();
+            return;
+        }
+
+        // The audition records this computer's microphone and keys nothing
+        // (#262): decided here, before anything below asks for the push-to-talk
+        // controller.
+        if (AuditionRecording || SelectedMethod == AudioCheckListenMethods.Audition)
+        {
+            ToggleAudition();
             return;
         }
 
@@ -1158,12 +1189,29 @@ public partial class CheckYourAudioDialog
     /// Play the radio's take through the one recorder surface (#787), which
     /// checks the radio's reply and pauses VOX for local playback.
     /// </summary>
+    /// <remarks>
+    /// <b>The request is the window's from the press, not from the radio's
+    /// reply</b> (Track Q2 repair 4, Codex's second re-check of <c>b9afa71f</c>).
+    /// It joins <see cref="RadioPlayRequests"/> before it waits for the radio,
+    /// so the audition's gate can see it and keep the microphone shut until it
+    /// has been answered; it used to become visible only once the radio had
+    /// said yes, so a take started inside that wait opened capture first and
+    /// the playback, and its sentence, then started inside the take. A start
+    /// admitted while it waits makes it void (the same count the renders'
+    /// requests use): a void request says nothing, whether the radio played or
+    /// refused it, and a playback the radio did start is stopped again, saying
+    /// only a stop the radio refuses, before the gate lets the take open.
+    /// </remarks>
     private async Task PlayRadioTakeAsync()
     {
         if (_rig == null) return;
         var rig = _rig;
         var target = FixedRecorderTarget(rig, RadioTakeTarget);
         if (_closing || !ReferenceEquals(rig, _rig)) return;
+        // The audition's gate (#262): a request made before a take start voids it.
+        int asked = Volatile.Read(ref _auditionPlaybackGeneration);
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (RadioPlayRequests) RadioPlayRequests.Add(answered.Task);
         var start = BeginTakeStart();
         try
         {
@@ -1171,14 +1219,25 @@ public partial class CheckYourAudioDialog
             RecorderControls.PlayStartClick();
             bool underTune = TuneDoors.Up(rig);
             var outcome = await rig.StartSlicePlayAsync(target);
+            // A Stop press while it was on its way (#913) stops it, quietly.
+            if (outcome.Success && (_closing || !ReferenceEquals(rig, _rig) || start.Cancelled))
+            {
+                await RecorderControls.ReportStopFailureAsync(rig.StopSlicePlayAsync(target));
+                return;
+            }
+            if (asked != Volatile.Read(ref _auditionPlaybackGeneration))
+            {
+                // Void: a take start was admitted while the radio answered.
+                if (outcome.Success)
+                    await RecorderControls.ReportStopFailureAsync(rig.StopSlicePlayAsync(target));
+                // One the radio would not stop stays on the list, so the gate
+                // asks again and the take stays shut while it plays.
+                if (rig.IsSlicePlaying(target)) _checkPlayTargets.Add(target);
+                else _checkPlayTargets.Remove(target);
+                return;
+            }
             if (outcome.Success)
             {
-                // A Stop press while it was on its way (#913) stops it, quietly.
-                if (_closing || !ReferenceEquals(rig, _rig) || start.Cancelled)
-                {
-                    await RecorderControls.ReportStopFailureAsync(rig.StopSlicePlayAsync(target));
-                    return;
-                }
                 _checkPlayTargets.Add(target);
                 // Said only of a playback still running as it is said (#913).
                 if (rig.IsSlicePlaying(target))
@@ -1187,7 +1246,45 @@ public partial class CheckYourAudioDialog
             }
             else RecorderControls.Speak(outcome);
         }
-        finally { EndTakeStart(start); }
+        finally
+        {
+            EndTakeStart(start);   // relabels Play last take
+            lock (RadioPlayRequests) RadioPlayRequests.Remove(answered.Task);
+            answered.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Radio playback requests this window has sent and the radio has not yet
+    /// answered, each until <see cref="PlayRadioTakeAsync"/> has finished with
+    /// it. Created on first use, so a dialog built without its constructor (the
+    /// windowless tests) has one too.
+    /// </summary>
+    private HashSet<Task> RadioPlayRequests => _radioPlayRequests ??= new();
+    private HashSet<Task>? _radioPlayRequests;
+
+    /// <summary>True while a radio playback request of this window's is still waiting for the radio's answer.</summary>
+    private bool RadioPlayRequested
+    {
+        get { lock (RadioPlayRequests) return RadioPlayRequests.Count > 0; }
+    }
+
+    /// <summary>
+    /// Every radio playback request still waiting is made void and waited for,
+    /// until none is left: each then either said no, saying nothing, or was
+    /// stopped again, or is on <see cref="_checkPlayTargets"/> as one that
+    /// would not stop. The audition's gate, before the microphone opens.
+    /// </summary>
+    private async Task RadioPlayRequestsAnsweredAsync()
+    {
+        while (true)
+        {
+            Task[] waiting;
+            lock (RadioPlayRequests) waiting = RadioPlayRequests.ToArray();
+            if (waiting.Length == 0) return;
+            VoidAuditionPlaybackRequests();
+            await Task.WhenAll(waiting);
+        }
     }
 
     /// <summary>
@@ -1422,6 +1519,7 @@ public partial class CheckYourAudioDialog
         // The computer microphone method's reading is its own words, not the
         // radio's mic meter, which knows nothing about a check that keyed nothing.
         if (ShowingComputerMicReading()) return;
+        if (ShowingAuditionReading()) return;
         // The live radio (#1043 F1): a departed radio's meter is not read.
         var rig = LiveRig;
         string text;

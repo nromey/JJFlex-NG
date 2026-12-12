@@ -46,7 +46,27 @@
   <ItemGroup>
     <ProjectReference Include="..\JJFlexWpf\JJFlexWpf.csproj" />
     <ProjectReference Include="..\Radios\Radios.csproj" />
+    <!-- The MIT stub that plays the WDSP helper. Built for these tests only,
+         never referenced as an assembly (it links two JJFlexWpf source files,
+         whose public types would collide); CopyHelperStub below puts its
+         files in a HelperStub folder beside this assembly. -->
+    <ProjectReference Include="..\JJFlexWpf.HelperStub.Tests\JJFlexWpf.HelperStub.Tests.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
+
+  <Target Name="CopyHelperStub" AfterTargets="Build">
+    <MSBuild Projects="..\JJFlexWpf.HelperStub.Tests\JJFlexWpf.HelperStub.Tests.csproj" Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" ItemName="_HelperStubTarget" />
+    </MSBuild>
+    <PropertyGroup>
+      <_HelperStubDir>@(_HelperStubTarget->'%(RootDir)%(Directory)')</_HelperStubDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_HelperStubFiles Include="$(_HelperStubDir)JJFlexWpf.HelperStub.Tests.*" />
+    </ItemGroup>
+    <Error Condition="'@(_HelperStubFiles)' == ''" Text="The helper stub was not found in $(_HelperStubDir)." />
+    <Copy SourceFiles="@(_HelperStubFiles)" DestinationFolder="$(OutDir)HelperStub" SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <!-- The measured JAWS Shift+Space streams (#800), one source file compiled
@@ -56,6 +76,25 @@
          and what environment its child gets. Linked, not referenced, so the
          tests read the very source tools/deskrun runs. -->
     <Compile Include="..\tools\deskrun\DeskRunRules.cs" Link="Infrastructure\DeskRunRules.cs" />
+    <!-- The stub's model of the helper's writer queue, compiled here too so the
+         tests can hold it to the helper's numbers directly. -->
+    <Compile Include="..\JJFlexWpf.HelperStub.Tests\WriterQueueModel.cs" Link="HelperStub\WriterQueueModel.cs" />
+    <!-- Sprint 49 Track RT: the watch that counts pool work queued from one
+         thread, compiled into both test projects so both audio sides are held
+         to the same instrument. -->
+    <Compile Include="..\Radios.Tests\PoolQueueWatch.cs" Link="Infrastructure\PoolQueueWatch.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\runtimes\win-x64\native\rnnoise.dll;..\runtimes\win-x64\native\rnnoise.COPYING.txt;..\runtimes\win-x64\native\rnnoise_vad011.dll;..\runtimes\win-x64\native\rnnoise_vad011.COPYING.txt;..\runtimes\win-x64\native\rnnoise_v02.dll;..\runtimes\win-x64\native\rnnoise_v02.COPYING.txt" Link="runtimes\win-x64\native\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\runtimes\win-x86\native\rnnoise.dll;..\runtimes\win-x86\native\rnnoise.COPYING.txt;..\runtimes\win-x86\native\rnnoise_vad011.dll;..\runtimes\win-x86\native\rnnoise_vad011.COPYING.txt;..\runtimes\win-x86\native\rnnoise_v02.dll;..\runtimes\win-x86\native\rnnoise_v02.COPYING.txt" Link="runtimes\win-x86\native\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Contract 2 (the WDSP helper's pipe protocol) fixtures, byte for byte
+         the copy the helper's own repository holds. Copied whole; the
+         manifest test refuses a drifted or partial copy. -->
+    <None Update="Fixtures\Contract2\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

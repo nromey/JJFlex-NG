@@ -54,6 +54,7 @@ namespace Radios.Speech
     /// </summary>
     public static class SpeechSubject
     {
+        public const string NoiseCaptureFinished = "noise.capture.finished";
         /// <summary>
         /// The narration of a slow operation — "Searching for radios", "Still
         /// searching", "Connected to X. Waiting for slice...". Only the newest
@@ -707,6 +708,17 @@ namespace Radios.Speech
         /// unheard older one.
         /// </summary>
         public const string ReferenceAudio = "reference-audio";
+
+        /// <summary>
+        /// Check your audio's audition (#262, Sprint 49 Track Q phase B): its
+        /// verdict on a take, and the line saying the take is still being
+        /// processed. One subject, because the verdict makes an unheard
+        /// "processing" line worthless, and a newer take's verdict makes an
+        /// unheard older one worthless. Not <see cref="ComputerRecorder"/>: the
+        /// recorder's own start and stop are said before the verdict and stay
+        /// true beside it.
+        /// </summary>
+        public const string AuditionVerdict = "audition-verdict";
         /// A global-profile write refused because the radio is not declared
         /// the operator's, or its ownership is not yet answered (junkbox
         /// #777). Spoken from the funnel every global save passes through,
@@ -876,5 +888,207 @@ namespace Radios.Speech
         /// the offset covers an unheard older one.
         /// </summary>
         public const string RepeaterOffset = "repeater-offset";
+
+        // ── The noise surface, receive (Sprint 49 Track E). Every road into
+        //    noise reduction — the Audio menu, the Home expander, the JJ key's
+        //    noise layer — speaks through NoiseController, under these. ──
+
+        /// <summary>
+        /// One noise engine turned on or off, or replacing another in its
+        /// slot ("NR4 on, replacing NR2"). The newest switch sentence covers
+        /// an unheard older one: only the latest state of the noise chain is
+        /// worth hearing.
+        /// </summary>
+        public const string NoiseEngineSwitch = "noise-engine-switch";
+
+        /// <summary>
+        /// A noise lever's value: a radio level, a strength, a depth, a model,
+        /// the Advanced switch, Listen to what was removed. Each value covers
+        /// an unheard older one, as an arrowed value does.
+        /// </summary>
+        public const string NoiseLevel = "noise-level";
+
+        /// <summary>
+        /// Why a noise engine cannot run here, or why a choice is refused
+        /// (hardware first, then what is missing, then what to do). The next
+        /// such answer covers an unheard older one.
+        /// </summary>
+        public const string NoiseUnavailable = "noise-unavailable";
+
+        /// <summary>
+        /// The noise reduction helper's state, or a computer engine that could
+        /// not start: could not start, stopped, back. Not asked for, so it is
+        /// its own subject: a switch sentence must not retire the news that
+        /// the audio is now unprocessed. The newest helper state covers an
+        /// unheard older one.
+        /// </summary>
+        public const string NoiseHelperState = "noise-helper-state";
+
+        /// <summary>
+        /// A receive computer noise engine cannot keep up on this computer: it
+        /// has been falling behind the audio (Sprint 49 Track L). Not asked
+        /// for, so queued, and its own subject: a switch sentence or the
+        /// helper's state must not retire the news that the engine is too slow.
+        /// The newest such warning covers an unheard older one. Receive only;
+        /// the transmit twin is <see cref="TransmitNoiseFallback"/>.
+        /// </summary>
+        public const string NoiseKeepUp = "noise-keep-up";
+
+        /// <summary>
+        /// The Audio Workshop's engine speed test: that it started, each engine's
+        /// or pairing's line as it finishes, and that it ended (Sprint 49 Track
+        /// L). The engine lines, "busy" and "finished" are ADDITIVE on it, so
+        /// no line retires another and every one is said in turn; only
+        /// "started" restates it. That said "a newer line covering an unheard
+        /// older one loses nothing" until Track L2: on the 2026-11-19 bench
+        /// each line withdrew the one before it and NVDA said 3 of 19.
+        /// </summary>
+        public const string EngineSpeedTest = "engine-speed-test";
+
+        /// <summary>
+        /// The radio turned one of its own noise engines off after another went
+        /// on ("The radio turned Standard NR off."), seen by the check that runs
+        /// after a radio switch. Not asked for, so it is queued, and on its own
+        /// subject so that retiring it, once the radio's noise state it describes
+        /// changes (a preset, Escape, an engine switch, a slice change), never
+        /// discards an ordinary switch answer (Sprint 49 Track E follow-up 2,
+        /// repair round 2: a preset turned the engine back on and the old "off"
+        /// sentence was rescued after the preset's own summary).
+        /// </summary>
+        public const string NoiseRadioSibling = "noise-radio-sibling";
+
+        /// <summary>The answer to "say what noise reduction is active". A newer answer covers an unheard older one.</summary>
+        public const string NoiseActiveSummary = "noise-active-summary";
+
+        /// <summary>
+        /// Something JJ Flexible did on its own on a mode change: a mode
+        /// group's starting point the first time, a remembered state coming
+        /// back, NNR's CW model swap. The next such saying covers an unheard
+        /// older one.
+        /// </summary>
+        public const string NoiseModeStart = "noise-mode-start";
+
+        /// <summary>
+        /// The Slice menu's mode sentence ("Mode CW selected", or Next Mode's
+        /// "CW"), said once the menu has closed, with the noise controller's
+        /// answer to that mode change joined to it. Owned twice: any newer mode
+        /// choice, by any road, retires it (MainWindow.NoteModeChoice), and the
+        /// noise controller retires it once what its noise part states is no
+        /// longer true (#1117, repair round 2: queued with no subject, an older
+        /// "Mode CW" could be rescued after a newer "USB").
+        /// </summary>
+        public const string ModeChoice = "mode-choice";
+
+        /// <summary>A noise preset applied, saved, renamed or deleted. The newest covers an unheard older one.</summary>
+        public const string NoisePreset = "noise-preset";
+
+        /// <summary>A noise favourite added or removed. The newest covers an unheard older one.</summary>
+        public const string NoiseFavourite = "noise-favourite";
+
+        /// <summary>An engine returned to its defaults, or told there is no default to return to. The newest covers an unheard older one.</summary>
+        public const string NoiseDefaults = "noise-defaults";
+
+        /// <summary>
+        /// A transmit noise change made while keyed, said to wait for the unkey
+        /// (Sprint 49 Track H, item B). Its own subject, never a receive noise
+        /// subject's, so a transmit sentence and a receive one never expire each
+        /// other (design part seven). The newest covers an unheard older one.
+        /// </summary>
+        public const string TransmitNoiseChange = "transmit-noise-change";
+
+        /// <summary>
+        /// A transmit noise setup moved from a microphone's old settings, or
+        /// found missing on this radio (Sprint 49 Track H, item F). The newest
+        /// covers an unheard older one.
+        /// </summary>
+        public const string TransmitNoiseSetup = "transmit-noise-setup";
+
+        /// <summary>
+        /// A transmit noise engine failed mid-over and the microphone went out
+        /// unprocessed (Sprint 49 Track H, item C). Said once until it recovers;
+        /// nothing newer on another subject makes it untrue.
+        /// </summary>
+        public const string TransmitNoiseFallback = "transmit-noise-fallback";
+
+        // ── The noise surface, transmit (Sprint 49 Track H2). The twins of the
+        //    receive subjects above, so a transmit sentence and a receive one
+        //    never expire each other (design part seven). ──
+
+        /// <summary>A transmit noise engine turned on or off, or replacing another in its slot. The receive twin is <see cref="NoiseEngineSwitch"/>; the newest covers an unheard older one.</summary>
+        public const string TransmitNoiseEngineSwitch = "transmit-noise-engine-switch";
+
+        /// <summary>A transmit noise lever's value: a floor, a limit, a depth, a model, the Advanced switch. The receive twin is <see cref="NoiseLevel"/>; each value covers an unheard older one.</summary>
+        public const string TransmitNoiseLevel = "transmit-noise-level";
+
+        /// <summary>Why a transmit noise engine cannot run, or why a key does nothing on transmit (a radio letter, a blanker). The receive twin is <see cref="NoiseUnavailable"/>; the next such answer covers an unheard older one.</summary>
+        public const string TransmitNoiseUnavailable = "transmit-noise-unavailable";
+
+        /// <summary>The answer to "say what transmit cleanup is active". The receive twin is <see cref="NoiseActiveSummary"/>; a newer answer covers an unheard older one.</summary>
+        public const string TransmitNoiseActiveSummary = "transmit-noise-active-summary";
+
+        /// <summary>A transmit engine returned to its defaults. The receive twin is <see cref="NoiseDefaults"/>; the newest covers an unheard older one.</summary>
+        public const string TransmitNoiseDefaults = "transmit-noise-defaults";
+
+        /// <summary>The transmit noise gate or the cleanup monitor: on or off, a lever's value, its defaults, what the monitor plays. No receive twin; the newest covers an unheard older one.</summary>
+        public const string TransmitNoiseGate = "transmit-noise-gate";
+
+        /// <summary>"Learn the room" (Sprint 49 Track I, #1252): started, waiting for the unkey, refused, and what it found. No receive twin; the newest covers an unheard older one.</summary>
+        public const string TransmitRoomLearn = "transmit-room-learn";
+
+        /// <summary>The transmit de-esser (Sprint 49 Track I): on or off, a lever's value, its band clamped to the transmit filter. No receive twin; the newest covers an unheard older one.</summary>
+        public const string TransmitDeEsser = "transmit-deesser";
+
+        /// <summary>The transmit compressor stage (Sprint 49 Track CL, #1278): on or off, a preset loaded, its mode, a lever's value, and the "gain reduction now" reading. No receive twin; the newest covers an unheard older one.</summary>
+        public const string TransmitCompressor = "transmit-compressor";
+
+        /// <summary>The transmit limiter (Sprint 49 Track CL, #1278): on or off and a lever's value. No receive twin; the newest covers an unheard older one.</summary>
+        public const string TransmitLimiter = "transmit-limiter";
+
+        /// <summary>JJ Clarity, the transmit exciter (Sprint 49 Track J, #736): on or off, a band's switch, its harmonics, a preset loaded, a lever's value, and the "what it is adding now" reading. Never the radio's Enhanced Signal Clarity. No receive twin; the newest covers an unheard older one.</summary>
+        public const string TransmitClarity = "transmit-clarity";
+
+        /// <summary>JJ Clarity's suggest pass (Sprint 49 Track J, #736): what it measured and proposes, why it cannot, its progress, and what Keep did. One pass at a time; the newest covers an unheard older one, because only the newest state of the pass is true.</summary>
+        public const string ClaritySuggest = "clarity-suggest";
+
+        /// <summary>The handoff between our compressor and the radio's speech processor (Sprint 49 Track CL, #1278): the processor turned off for the compressor, put back, kept off at a connect, or left alone on a radio that is not the operator's. Never silent; a later notice covers an unheard earlier one, because only the newest state is true.</summary>
+        public const string ProcessorHandoff = "processor-handoff";
+
+        /// <summary>The transmit parametric equaliser (Sprint 49 Track I, #1240): on or off, a preset, a band or field, the summary. The receive twin is <see cref="ReceiveEqualizer"/>; the newest covers an unheard older one.</summary>
+        public const string TransmitEqualizer = "transmit-equalizer";
+
+        /// <summary>The receive parametric equaliser (Sprint 49 Track I, #1240, ruled S2). The transmit twin is <see cref="TransmitEqualizer"/>; the newest covers an unheard older one.</summary>
+        public const string ReceiveEqualizer = "receive-equalizer";
+
+        /// <summary>The RADIO's own transmit graphic equaliser from the noise layer's Ctrl+E (Sprint 49 noise keys, #490 ruled 2026-11-26): on or off, a band and its level, the fixed-bands answer, not reported yet. Never our parametric equaliser, which is <see cref="TransmitEqualizer"/>. The receive twin is <see cref="ReceiveRadioEqualizer"/>; the newest covers an unheard older one.</summary>
+        public const string TransmitRadioEqualizer = "transmit-radio-equalizer";
+
+        /// <summary>The RADIO's own receive graphic equaliser from the noise layer's Ctrl+E (Sprint 49 noise keys). The transmit twin is <see cref="TransmitRadioEqualizer"/>; the newest covers an unheard older one.</summary>
+        public const string ReceiveRadioEqualizer = "receive-radio-equalizer";
+
+        /// <summary>A preset applied from a transmit road, a transmit-only preset saved, or no transmit presets (Track H2 repair round 1). The receive twin is <see cref="NoisePreset"/>; the newest covers an unheard older one.</summary>
+        public const string TransmitNoisePreset = "transmit-noise-preset";
+
+        /// <summary>The noise layer's T: the keys now act on transmit, or on receive again. The newest covers an unheard older one.</summary>
+        public const string NoiseLayerDirection = "noise-layer-direction";
+
+        // ── PC-audio streams that died on their own (#1145) ──
+
+        /// <summary>
+        /// The computer microphone's stream ended on its own and was restarted
+        /// (said only while keyed) or could not be restarted (said once). The
+        /// newest statement about the microphone stream covers an unheard
+        /// older one, so a "restarted" still queued never plays after "could
+        /// not be restarted". Separate from <see cref="PcAudio"/>, which says
+        /// whether PC audio is on at all, and that has not changed.
+        /// </summary>
+        public const string PcMicStream = "pc-mic-stream";
+
+        /// <summary>
+        /// The computer receive playback's stream ended on its own and was
+        /// restarted (said only while keyed) or could not be restarted (said
+        /// once). The receive twin of <see cref="PcMicStream"/>; neither covers
+        /// the other.
+        /// </summary>
+        public const string PcSpeakerStream = "pc-speaker-stream";
     }
 }

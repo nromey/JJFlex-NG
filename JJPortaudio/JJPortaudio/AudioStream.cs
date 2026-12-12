@@ -38,11 +38,31 @@ namespace JJPortaudio
         public static bool IsOpusRate(uint rate) => AudioAnchor.isOpusRate(rate);
 
         /// <summary>
+        /// The receive tail every decoded buffer passes through, real packet,
+        /// concealed frame or FEC-recovered frame alike (#1155). The three
+        /// properties below are forwards to it, so their callers are
+        /// unchanged.
+        /// </summary>
+        private readonly RxOpusChain _rx;
+
+        public JJAudioStream()
+        {
+            // Track P2: each buffer's class and seam mark go to the playback queue
+            // just before the buffer itself, so its catch-up keeps them together.
+            _rx = new RxOpusChain(buf => aud.TheQ.Enqueue(buf), () => SampleRate,
+                (buf, cls, seamAt) => aud.Playback?.NoteEnqueued(buf, cls, seamAt));
+        }
+
+        /// <summary>
         /// Output gain scalar applied to decoded audio samples.
         /// 1.0 = unity (no change), 2.0 = +6dB boost, etc.
         /// Default is 1.0 (no gain applied).
         /// </summary>
-        public float OutputGain { get; set; } = 1.0f;
+        public float OutputGain
+        {
+            get { return _rx.OutputGain; }
+            set { _rx.OutputGain = value; }
+        }
 
         /// <summary>
         /// Optional audio processing delegate invoked on decoded PCM samples
@@ -51,10 +71,18 @@ namespace JJPortaudio
         /// The delegate receives the float[] buffer to process in-place.
         /// Called from the remoteAudioProc thread.
         /// </summary>
-        public Action<float[]>? PostDecodeProcessor { get; set; }
+        public Action<float[]>? PostDecodeProcessor
+        {
+            get { return _rx.PostDecodeProcessor; }
+            set { _rx.PostDecodeProcessor = value; }
+        }
 
         /// <summary>Observer of the final receive samples; it must return without blocking.</summary>
-        public Action<float[]>? PostOutputObserver { get; set; }
+        public Action<float[]>? PostOutputObserver
+        {
+            get { return _rx.PostOutputObserver; }
+            set { _rx.PostOutputObserver = value; }
+        }
 
         /// <summary>
         /// Audio Track C: optional TX injection source for input streams.
@@ -116,6 +144,8 @@ namespace JJPortaudio
         /// </summary>
         public uint SampleRate { get { return (aud != null) ? aud.SampleRate : 0; } }
         public double InputDrainMilliseconds => aud?.InputDrainMilliseconds ?? 0;
+        /// <summary>Callbacks so far and the input overflows and underflows PortAudio flagged among them (Sprint 49 Track H, item D's dropout check).</summary>
+        public (long Callbacks, long Overflows, long Underflows) InputDropouts => aud?.InputDropouts ?? (0, 0, 0);
         /// <summary>
         /// Channels this stream opened with: 1 on a genuinely mono device, 2
         /// otherwise. The audio itself is stereo either way — a mono capture is
@@ -133,6 +163,36 @@ namespace JJPortaudio
         /// not change with the rate.
         /// </summary>
         public static readonly uint[] OpusTxRates = { 48000, 24000, 16000, 12000, 8000 };
+        /// <summary>
+        /// True while the stream is open in PortAudio. False before
+        /// <see cref="OpenOpus"/>, after a failed open, and after the stream was
+        /// closed, which a failed <see cref="StartAudio"/> does (#1145). Ask
+        /// this rather than finding out by exception.
+        /// </summary>
+        public bool IsOpen => aud != null && aud.IsOpen;
+
+        /// <summary>
+        /// True when the stream ended on its own since it last started: its
+        /// callback aborted, or the device or driver failed under it (#1145).
+        /// Cleared when it starts again.
+        /// </summary>
+        public bool StreamDied => aud != null && aud.Died;
+
+        private Action? _diedHook;
+        /// <summary>
+        /// Called on PortAudio's thread when the stream dies. It must only
+        /// signal (the remote-audio loop's wake): it must not block, and must
+        /// not call back into this stream. Kept across an open.
+        /// </summary>
+        public Action? StreamDiedHook
+        {
+            get { return _diedHook; }
+            set { _diedHook = value; if (aud != null) aud.DiedHook = value; }
+        }
+
+        /// <summary>What is known about how the stream ended, for a trace line.</summary>
+        public string StreamEndDetail => aud?.EndDetail ?? "the stream was never opened";
+
         /// <summary>
         /// true if stream is active.
         /// </summary>
@@ -159,6 +219,7 @@ namespace JJPortaudio
         {
             Tracing.TraceLine("audioStream.open:" + inOut.ToString() + ' ' + rate, TraceLevel.Info);
             aud = new Audio();
+            aud.DiedHook = _diedHook;
             aud.WavInputHandler = inCallback;
             bool rv = aud.Open(inOut, rate, false, audioCallback, cbPerSec, null, streamName);
             if (!rv)
@@ -195,6 +256,7 @@ namespace JJPortaudio
 
             // Open the device.
             aud = new Audio();
+            aud.DiedHook = _diedHook;
             aud.OpusInputHandler = inCallback;
             if (!aud.Open(inOut, sampleRate, true, audioCallback, cbPerSec, profile, streamName))
             {
@@ -208,16 +270,72 @@ namespace JJPortaudio
         /// Start an open audio device.
         /// </summary>
         /// <returns>True on success</returns>
-        public bool StartAudio()
+        public virtual bool StartAudio()
         {
             Tracing.TraceLine("audioStream.Start", TraceLevel.Info);
             bool rv = aud.Start();
-            if (!rv)
+            // A start that timed out on an open stream closes it, as it always
+            // did. One REFUSED because the stream is already closed has
+            // nothing to close (#1145).
+            if (!rv && aud.IsOpen)
             {
                 aud.Finished();
             }
             return rv;
         }
+
+        // ── Make before break for a transmit capture swap (Sprint 49 Track H2
+        // split, repair 1). Virtual, like the start and stop, so the windowless
+        // tests can stand in for a device. ──
+
+        /// <summary>
+        /// Start this opened stream as the replacement of <paramref name="running"/>:
+        /// it runs, but feeds nothing, until it takes over, while
+        /// <paramref name="running"/> carries on feeding the transmit chain. False
+        /// (and, as <see cref="StartAudio"/>, closed) when it will not start.
+        /// </summary>
+        public virtual bool StartAudioBeside(JJAudioStream running)
+        {
+            // Repair 2: a running stream not on a guarded transmit chain cannot
+            // be stood beside (Audio.StandBeside), so this one is not started.
+            if (aud != null && !aud.StandBeside(running?.aud)) return false;
+            return StartAudio();
+        }
+
+        /// <summary>True once the device has delivered a buffer to this started stream, within <paramref name="timeoutMs"/>.</summary>
+        public virtual bool WaitUntilProducing(int timeoutMs)
+        {
+            var a = aud;
+            if (a == null) return false;
+            long until = Environment.TickCount64 + Math.Max(0, timeoutMs);
+            while (a.InputDropouts.Callbacks == 0)
+            {
+                if (StreamDied || Environment.TickCount64 >= until) return false;
+                Thread.Sleep(2);
+            }
+            return !StreamDied;
+        }
+
+        /// <summary>Ask the running stream to hand over to this one at the end of its next buffer.</summary>
+        public virtual void RequestTakeOver() => aud?.RequestTakeOver();
+
+        /// <summary>True once this stream is the one feeding the transmit chain.</summary>
+        public virtual bool HasTakenOver => aud != null && aud.TakenOver;
+
+        /// <summary>Take over without the running stream's hand-over (it has stopped producing). Never two in the chain at once. A withdrawn take-over is not forced.</summary>
+        public virtual void ForceTakeOver() => aud?.ForceTakeOver();
+
+        /// <summary>
+        /// Withdraw this stream's take-over before it completes (repair 2: a
+        /// key-down was admitted, so the running stream carries on). True when
+        /// it will now never take over; false when it already had. Never waits.
+        /// A stream with no audio block has no hand-over to race, so it answers
+        /// from <see cref="HasTakenOver"/>.
+        /// </summary>
+        public virtual bool WithdrawTakeOver() => aud != null ? aud.WithdrawTakeOver() : !HasTakenOver;
+
+        /// <summary>True once this stream's take-over was withdrawn: it will never feed the transmit chain.</summary>
+        public virtual bool TakeOverWithdrawn => aud != null && aud.TakeOverWithdrawn;
 
         /// <summary>
         /// Produce transmit frames from elapsed time instead of from the
@@ -267,7 +385,7 @@ namespace JJPortaudio
         /// Stop an open audio device.
         /// </summary>
         /// <returns>True on success</returns>
-        public bool StopAudio()
+        public virtual bool StopAudio()
         {
             Tracing.TraceLine("audioStream.Stop", TraceLevel.Info);
             aud.Stop();
@@ -287,7 +405,9 @@ namespace JJPortaudio
             //
             // Nothing is lost by moving it: workItems.start clears the queue
             // again on the way in, so a restart still cannot play stale audio.
-            aud.TheQ.Clear();
+            aud.TheQ?.Clear(); // null once the stream is closed (#1145)
+            // Track P2: the catch-up's ring and marks too, so a restart plays nothing stale.
+            aud.Playback?.ClearAfterStop();
             return true;
         }
 
@@ -304,130 +424,48 @@ namespace JJPortaudio
         }
 
         /// <summary>
-        /// Write opus data
+        /// Decode one receive packet and play it, through the shared receive
+        /// tail (<see cref="RxOpusChain"/>): gain, clamp, processing, the heard
+        /// tap, the meters, the queue.
         /// </summary>
-        /// <param name="data">byte array</param>
-        private int _peakLogCounter = 0;
-        private float _peakSinceLastLog = 0f;
-        private float _postPeakSinceLastLog = 0f;
-        // Track B, 2026-08-18 (#17): RMS alongside the peaks. A peak says how
-        // hot the loudest instant was; RMS says how loud the stream actually
-        // IS, which is the number an operator's "it sounds quiet" can be
-        // compared against. Accumulated across the same ~5 s window the peak
-        // log uses, raw (pre-gain) and measured output (post-gain,
-        // post-processing) separately, so the two RMS figures bracket the
-        // gain stage exactly as the two peaks do.
-        private double _rawSquaresSinceLastLog;
-        private double _postSquaresSinceLastLog;
-        private long _meterSamplesSinceLastLog;
-        // Short-term LUFS of what is actually playing (post-gain,
-        // post-processing) — the perceptual companion to the RMS figure,
-        // read from the 3-second window so it is meaningful at the 5-second
-        // log cadence. ShortTermLufs is a lock-free read; the gated
-        // IntegratedLufs (which locks and copies) is deliberately not used
-        // here — this runs on the remote-audio thread every 10 ms packet.
-        private readonly LufsMeter _outputLufs = new LufsMeter();
+        /// <param name="data">one Opus packet from the radio</param>
         public void WriteOpus(byte[] data)
         {
-            float[] buf = aud.Decoder.DecodePacketFloat(data);
+            _rx.WritePacket(aud.Decoder, data);
+            // Track RT (#1232): nothing is handed on from here any more. The
+            // playback callback's recorded lines are written by the stream's
+            // own off-audio work on the writer's period, so they are written
+            // while no packet arrives too (a muted receive).
+        }
 
-            // Track peak and RMS level before gain for diagnostics
-            float prePeak = 0f;
-            double preSquares = 0;
-            for (int i = 0; i < buf.Length; i++)
-            {
-                float s = buf[i];
-                float abs = Math.Abs(s);
-                if (abs > prePeak) prePeak = abs;
-                preSquares += (double)s * s;
-            }
+        /// <summary>
+        /// The next packet written follows lost audio that was not made up (a gap
+        /// over the concealment cap): the playback queue joins across it with a
+        /// matched fade instead of a splice (#1155, Track P2). See
+        /// <see cref="RxOpusChain.MarkSeam"/>.
+        /// </summary>
+        public void MarkSeam() => _rx.MarkSeam();
 
-            if (OutputGain != 1.0f)
-            {
-                // Hard limit at full scale. The gain used to be a bare multiply
-                // with no bounds check — safe at the historical fixed 4x on
-                // observed material (raw peaks ~0.02-0.10), but the gain is
-                // operator-adjustable now (Audio Arc Track A, up to +24 dB),
-                // and an unclamped boost on a hot source would wrap into harsh
-                // digital garbage. Clamping turns overdrive into ordinary
-                // clipping instead.
-                for (int i = 0; i < buf.Length; i++)
-                {
-                    float s = buf[i] * OutputGain;
-                    if (s > 1.0f) s = 1.0f;
-                    else if (s < -1.0f) s = -1.0f;
-                    buf[i] = s;
-                }
-            }
+        /// <summary>
+        /// Nothing more will be written to this receive stream: the loop that
+        /// feeds it has ended, ahead of the stream being stopped (#1229). The
+        /// playback queue then counts the silence it plays until the stop as
+        /// the stream's end, not as a gap in the audio.
+        /// </summary>
+        public void NoteFeedEnded()
+        {
+            aud?.NoteFeedEnded();
+        }
 
-            if (prePeak > _peakSinceLastLog) _peakSinceLastLog = prePeak;
-
-            // PC-side audio processing (NR, spectral subtraction, etc.)
-            PostDecodeProcessor?.Invoke(buf);
-            PostOutputObserver?.Invoke(buf);
-
-            // Measure what is actually going to the speakers, AFTER the gain,
-            // the limiter and any noise reduction — rather than computing it
-            // from the raw peak, which is what this used to do.
-            //
-            // Track E, 2026-08-16. This line is the instrument for the standing
-            // "decoded PC audio arrives too quiet" report, so it has to be
-            // trustworthy before anyone re-measures with it. Computing
-            // raw x gain silently omitted PostDecodeProcessor, which is where
-            // JJ Neural NR and Spectral NR run and which can move the level by
-            // a great deal — so on a machine with either of those turned on,
-            // the "output peak" in the trace was a number that never existed.
-            // Chasing a quiet-audio report with an instrument that reports a
-            // level nothing produced is worse than having no instrument.
-            float postPeak = 0f;
-            double postSquares = 0;
-            for (int i = 0; i < buf.Length; i++)
-            {
-                float s = buf[i];
-                float abs = Math.Abs(s);
-                if (abs > postPeak) postPeak = abs;
-                postSquares += (double)s * s;
-            }
-            if (postPeak > _postPeakSinceLastLog) _postPeakSinceLastLog = postPeak;
-            _rawSquaresSinceLastLog += preSquares;
-            _postSquaresSinceLastLog += postSquares;
-            _meterSamplesSinceLastLog += buf.Length;
-
-            // Perceptual loudness of the same post-everything audio. The
-            // meter wants the stream's real rate; before the stream reports
-            // one (0), skip rather than feed a lie.
-            uint meterRate = aud.SampleRate;
-            if (meterRate > 0) _outputLufs.Process(buf, buf.Length, meterRate);
-
-            // Every ~5 seconds, at ~100 packets/sec.
-            if (++_peakLogCounter >= 500)
-            {
-                // The limiter caps at full scale, so a raw peak that would have
-                // exceeded it is the clipping test — the measured peak cannot
-                // report clipping on its own, because the clamp is exactly what
-                // stops it going above 1.0.
-                bool clipped = (_peakSinceLastLog * OutputGain) > 1.0f;
-                long n = Math.Max(_meterSamplesSinceLastLog, 1);
-                double rawRmsDb = 10 * Math.Log10(_rawSquaresSinceLastLog / n + 1e-20);
-                double postRmsDb = 10 * Math.Log10(_postSquaresSinceLastLog / n + 1e-20);
-                float lufs = _outputLufs.ShortTermLufs;
-                Tracing.TraceLine($"OpusAudio: raw peak={_peakSinceLastLog:F4} "
-                    + $"({20 * Math.Log10(_peakSinceLastLog + 1e-10):F1} dBFS), raw RMS={rawRmsDb:F1} dBFS, "
-                    + $"gain={OutputGain:F1}x, "
-                    + $"measured output peak={_postPeakSinceLastLog:F4} "
-                    + $"({20 * Math.Log10(_postPeakSinceLastLog + 1e-10):F1} dBFS), "
-                    + $"output RMS={postRmsDb:F1} dBFS, output loudness={lufs:F1} LUFS"
-                    + $"{(PostDecodeProcessor != null ? ", post-decode processing ON" : "")}"
-                    + $"{(clipped ? " CLIPPED" : "")}", TraceLevel.Info);
-                _peakLogCounter = 0;
-                _peakSinceLastLog = 0f;
-                _postPeakSinceLastLog = 0f;
-                _rawSquaresSinceLastLog = 0;
-                _postSquaresSinceLastLog = 0;
-                _meterSamplesSinceLastLog = 0;
-            }
-
-            aud.TheQ.Enqueue(buf);
+        /// <summary>
+        /// Fill a short gap of lost receive frames that ended at
+        /// <paramref name="next"/>, before the caller plays <paramref name="next"/>
+        /// itself (#1155). See <see cref="RxOpusChain.FillGap"/>.
+        /// </summary>
+        public (int Concealed, int Recovered) FillGap(byte[] next, int missingFrames,
+            Action<int>? beforeEachFrame = null)
+        {
+            return _rx.FillGap(aud.Decoder, next, missingFrames, beforeEachFrame);
         }
 
         public float[] OpusDecode(byte[] buf)
@@ -446,9 +484,11 @@ namespace JJPortaudio
         /// <summary>
         /// Cleanup
         /// </summary>
-        public void Close()
+        public virtual void Close()
         {
             if (aud != null) aud.Finished();
+            // Track RT: the receive chain's last lines written, and it is no longer drained.
+            _rx.Detach();
         }
 
 #if zero

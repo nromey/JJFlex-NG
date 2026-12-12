@@ -455,6 +455,9 @@ public sealed class SettingsChoicesKeptTests
                 new Radios.CountdownSettings { Seconds = Radios.CountdownSettings.DefaultSeconds + 3, PipHz = 800 },
             Type t when t == typeof(List<AudioOutputConfig.EarconLevelTrim>) =>
                 new List<AudioOutputConfig.EarconLevelTrim> { new() { Id = "kept-" + name, Db = -3f } },
+            // Sprint 49's noise favourites (Track E), met at the trial merge, 2026-12-12.
+            Type t when t == typeof(List<JJFlexWpf.NoiseFavourite>) =>
+                new List<JJFlexWpf.NoiseFavourite> { new() { EngineId = "kept-" + name, Name = "kept-" + name } },
             _ => throw new Xunit.Sdk.XunitException(
                 "Settings writes '" + name + "' of type " + p.PropertyType.Name
                 + ", and this guard has no test value for that type: add one to SetSentinel"),

@@ -149,6 +149,10 @@ public partial class MainWindow : UserControl
         // the first connect. Every lambda resolves at call time, because both
         // of the values they read are set later, during startup.
         Dialogs.AudioWorkshopDialog.OpenAudioDevices = () => AudioSetupCallback?.Invoke();
+        // The Workshop's PC Cleanup door (Sprint 49 Track H2): the controls live on Home now.
+        Dialogs.AudioWorkshopDialog.OpenTransmitNoiseOnHome = () => OpenTransmitNoiseOnHome(null, advanced: false);
+        // The Workshop's preset buttons carry the noise sections (Track H2 repair round 1, item 6).
+        Dialogs.AudioWorkshopDialog.NoiseSource = () => Noise;
         Dialogs.AudioWorkshopDialog.AudioDevicesPath = () => AudioDevicesFilePath;
         // #835: where Check your audio finds the radio when a door has none
         // to hand (the Workshop opened from Settings carries no radio).
@@ -202,6 +206,10 @@ public partial class MainWindow : UserControl
             // stay on offer there (#680, defect 3, repair two). The rebuild is
             // queued and coalesced, and speaks nothing.
             if (landed) RebuildMenuCallback?.Invoke();
+            // The Workshop's writes reach the same store the noise menus list
+            // from, so the menus follow them as they follow the noise
+            // controller's own (Sprint 49 Track N2).
+            if (landed) Noise.PresetsChangedElsewhere();
             return landed;
         };
 
@@ -424,12 +432,20 @@ public partial class MainWindow : UserControl
                 // until the first connect, Settings opened before it showed
                 // the defaults, and its OK saved them over the operator's.
                 userConfig.ApplyValuesEditedLive();
+                // S17 (Sprint 49 Track H2, rulings round): the transmit noise
+                // choices are back from the last session, here at launch and
+                // not at connect, because the transmit chain lives for the whole
+                // session with or without a radio (#1077).
+                TransmitNoiseConfig.Restore(userConfig);
             }
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"MainWindow ctor: user-scope CW config load failed: {ex.Message}");
         }
+        // S17: every transmit noise choice is saved as it is made, as receive's
+        // are (PersistDspSettings). Subscribed after the restore above.
+        TxAudioConditioning.IntentChanged += OnTransmitNoiseIntentChanged;
 
         // Sprint 26 Phase 3: announce SmartLink session status transitions via screen
         // reader. The coordinator lives behind SmartLinkServices; we subscribe to its
@@ -1083,6 +1099,74 @@ public partial class MainWindow : UserControl
     /// </summary>
     public AudioOutputConfig? CurrentAudioConfig { get; set; }
 
+    private NoiseController? _noise;
+    private FlexNoiseRadio? _noiseRadio;
+    private FlexBase? _noiseRadioRig;
+
+    /// <summary>
+    /// The one noise reduction controller (Sprint 49 Track E, E4): the Audio
+    /// menu, the Home expander and the JJ key's noise layer all call this,
+    /// so the four roads agree. Created once and kept for the app's life; it
+    /// reaches the radio, the pipeline and the config through these lambdas,
+    /// so it never holds a stale one.
+    /// </summary>
+    public NoiseController Noise => _noise ??= CreateNoiseController();
+
+    private NoiseController CreateNoiseController()
+    {
+        var noise = new NoiseController(new DenoiseEngineCatalog(),
+            () =>
+            {
+                var rig = RigControl;
+                if (rig == null) return null;
+                if (!ReferenceEquals(rig, _noiseRadioRig)) { _noiseRadio = new FlexNoiseRadio(rig); _noiseRadioRig = rig; }
+                return _noiseRadio;
+            },
+            () => FieldsPanel?.AudioPipeline,
+            () => CurrentAudioConfig,
+            PersistDspSettings,
+            new ScreenReaderNoiseSpeaker(),
+            new RadioConfigNoiseIntents(),
+            new TimerNoiseScheduler(a => Dispatcher.BeginInvoke(a)),
+            new MeasuredNnrCwCost());
+        noise.PresetStore = new FilePresetStore(() => OpenParms == null ? null : (OpenParms.ConfigDirectory, OpenParms.GetOperatorName()));
+        noise.TransmitChain = new RigTransmitChain(() => RigControl);
+        // A dialog's answer as it closes is said once focus has landed (Sprint 49
+        // Track H2 bench round, item 2).
+        noise.AfterWindowSettles = say => WindowSettledSpeech.After(Dispatcher, say);
+        // A renamed transmit noise setup: every microphone that named it follows
+        // (Track H's contract, Sprint 49 Track H2's Manage setups).
+        noise.RepointMicrophones = (radioId, from, to) =>
+        {
+            if (OpenParms == null) return 0;
+            string dir = OpenParms.ConfigDirectory, op = OpenParms.GetOperatorName();
+            var store = Radios.MicrophoneProfileStore.Load(dir, op);
+            int changed = store.RepointNoiseSetup(radioId, from, to);
+            // The save's answer matters (repair round 1, item 10): a microphone
+            // store that did not land leaves the old pointer on disk, so the
+            // controller puts the rename back.
+            if (changed > 0 && !store.Save(dir, op)) return NoiseController.RepointNotSaved;
+            return changed;
+        };
+        WdspHost.Default.StateChanged += (s, e) =>
+            Dispatcher.BeginInvoke(() => noise.OnHelperStateChanged(e.Change, e.Engines));
+        // This machine's model costs remembered: a CW model chosen before the
+        // first measurement is looked at once more (Sprint 49 Track K2, X1).
+        WdspHost.Default.ModelCostsRemembered += (s, e) =>
+            Dispatcher.BeginInvoke(() => noise.OnModelCostsRemembered());
+        return noise;
+    }
+
+    /// <summary>The transmit chain's half of a preset, through the live radio.</summary>
+    private sealed class RigTransmitChain : ITransmitChainAccess
+    {
+        private readonly Func<FlexBase?> _rig;
+        public RigTransmitChain(Func<FlexBase?> rig) => _rig = rig;
+        public void Apply(Radios.AudioChainPreset preset) { if (_rig() is { } rig) preset.ApplyTo(rig); }
+        public Radios.AudioChainPreset Capture(string name) =>
+            _rig() is { } rig ? Radios.AudioChainPreset.CaptureFrom(rig, name) : new Radios.AudioChainPreset(name);
+    }
+
     /// <summary>
     /// Persist the current PC output volume (Audio Arc Track A). Called by the
     /// menu handler and the leader volume mode after an adjustment so the
@@ -1105,6 +1189,25 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
+    /// S17 (ruled 2026-11-18 21:35): a transmit noise choice changed; save the
+    /// live choices the way <see cref="PersistDspSettings"/> saves receive's,
+    /// immediately, into the same app-wide file. Works with no radio: before
+    /// the first connect the root file itself is updated.
+    /// </summary>
+    private void OnTransmitNoiseIntentChanged()
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(OnTransmitNoiseIntentChanged)); return; }
+        PersistTransmitNoiseSettings();
+    }
+
+    /// <summary>Save the live transmit noise choices (S17). Nothing is written when they are unchanged.</summary>
+    public void PersistTransmitNoiseSettings()
+    {
+        try { TransmitNoiseConfig.Persist(CurrentAudioConfig, Radios.RadioConfig.AppDataRoot); }
+        catch (Exception ex) { Trace.WriteLine("PersistTransmitNoiseSettings failed: " + ex.Message); }
+    }
+
+    /// <summary>
     /// DSP controls track (2026-08-11): capture the PC-side noise reduction
     /// state (toggles, strengths, floor, voice-only) from the live pipeline
     /// into the audio config and save it, so the settings survive a restart —
@@ -1119,12 +1222,7 @@ public partial class MainWindow : UserControl
         if (CurrentAudioConfig == null || OpenParms == null) return;
         var pipeline = FieldsPanel?.AudioPipeline;
         if (pipeline == null) return;
-        CurrentAudioConfig.RNNoiseEnabled = pipeline.RnnEnabled;
-        CurrentAudioConfig.RNNoiseStrength = pipeline.RnnStrength;
-        CurrentAudioConfig.RNNoiseAutoDisableNonVoice = pipeline.RnnAutoDisableNonVoice;
-        CurrentAudioConfig.SpectralSubEnabled = pipeline.SpectralEnabled;
-        CurrentAudioConfig.SpectralSubStrength = pipeline.SpectralStrength;
-        CurrentAudioConfig.SpectralSubFloor = pipeline.SpectralFloor;
+        ReceiveDenoiseConfig.Map(CurrentAudioConfig, pipeline, save: true);
         CurrentAudioConfig.Save(OpenParms.ConfigDirectory);
     }
 
@@ -1465,6 +1563,11 @@ public partial class MainWindow : UserControl
                 {
                     RigControl.RigFields.RigUpdate?.Invoke();
                 }
+
+                // #1123 (Sprint 49 Track H2): receive noise reduction follows the
+                // active slice's mode even when Home's fields are hidden, so it
+                // cannot wait for the fields' own poll below.
+                _noise?.FollowReceiveMode("the main window's poll");
 
                 // Update screen fields panel (Sprint 14)
                 if (FieldsPanel.Visibility == Visibility.Visible)
@@ -2386,6 +2489,41 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
+    /// What a memory recall from the Memories window asked the radio for
+    /// (#1131), bound to the operator's action that made it (Sprint 49 Track N2
+    /// repair 2, Codex's R1): the frequency and mode, what the radio reported
+    /// at that action, when, and the marks right after its own request. The
+    /// landing after the window closes speaks the asked values rather than the
+    /// radio's pre-answer state, but only while the recall still owns the radio.
+    /// </summary>
+    private Radios.PendingRecall? _pendingRecall;
+
+    /// <summary>
+    /// The marks a pending recall is compared against (<see cref="Radios.RecallMarks"/>):
+    /// this radio, its receive slice (the slice itself, not its position), the
+    /// mode choices, the frequency requests and the slice changes so far. A tune, a mode choice, a slice change (even
+    /// one that comes back) or a disconnect since the recall moves one of them
+    /// and retires it.
+    /// </summary>
+    private Radios.RecallMarks RecallMarksNow()
+    {
+        var rig = RigControl;
+        return new Radios.RecallMarks(rig, rig?.RXSliceIdentity, ModeChoices, rig?.RXFrequencyRequests ?? -1, rig?.RXSliceChoices ?? -1);
+    }
+
+    /// <summary>
+    /// The recall's ask, once, and only while that recall still owns the radio
+    /// (inside its lifetime, no choice made since its action); otherwise null.
+    /// Its pending answer asks the same question again before any replay.
+    /// </summary>
+    private Radios.StatusAsk? TakeRecallAskedFor()
+    {
+        var recall = _pendingRecall;
+        _pendingRecall = null;
+        return recall?.AskIfStillOwned(RecallMarksNow, () => Environment.TickCount64);
+    }
+
+    /// <summary>
     /// The standard "a dialog closed back into the app" landing — focus
     /// repair plus compact orientation speech. Extracted verbatim from the
     /// <see cref="JJFlexDialog.FocusReturnCallback"/> lambda (Sprint 42
@@ -2395,6 +2533,9 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void RunReturnToAppLanding(string? rescueLead = null)
     {
+        // Taken first, before any guard below can return, so a recall's values
+        // are used by the landing it belongs to or by none (#1131).
+        var asked = TakeRecallAskedFor();
         try
         {
             // A dialog can close in the MIDDLE of a flow that still owns
@@ -2489,10 +2630,20 @@ public partial class MainWindow : UserControl
             // and the arbiter asks it before any replay. Its own subject still
             // lets the rig retire it outright (rulings round three).
             Func<bool?> stillTrue = rig.BindReturnStatus();
-            string status = Radios.RadioStatusBuilder.BuildSpokenStatus(rig);
-            Radios.ScreenReaderOutput.Speak(status, Radios.VerbosityLevel.Chatty, subject: Radios.Speech.SpeechSubject.ReturnStatus,
-                stillValid: stillTrue);
-            rig.NoteReturnStatusSpoken();
+            // The text and Sprint 49's own answer come from one reading of the
+            // radio (Track N2 repair 1). A memory recall's landing names what the
+            // recall asked for before the radio has answered (#1131), so main's
+            // binding, which would call the radio's answer a change, is not used
+            // for it and it is not marked live for retiring on a frequency
+            // change; its own answer allows the radio's way there. (Trial merge
+            // of Sprint 49 into main, 2026-12-12.)
+            var status = Radios.RadioStatusBuilder.CaptureSpokenStatus(rig, asked);
+            Func<bool?> holds = asked == null
+                ? () => status.StillValid() ? stillTrue() : false
+                : () => status.StillValid();
+            Radios.ScreenReaderOutput.Speak(status.Text, Radios.VerbosityLevel.Chatty, subject: Radios.Speech.SpeechSubject.ReturnStatus,
+                stillValid: holds);
+            if (asked == null) rig.NoteReturnStatusSpoken();
         }
         else if (rig == null)
         {
@@ -2964,6 +3115,8 @@ public partial class MainWindow : UserControl
         // ExecuteActionToolbarItem code retained in this file for the future
         // redesign to build on.
         var rawKey = e.Key == Key.System ? e.SystemKey : e.Key;
+        // Any key outlives a pending late reply (#1117, repair round 3).
+        NoteOperatorKey();
         if (rawKey == Key.Tab && (Keyboard.Modifiers == ModifierKeys.Control ||
             Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin))
@@ -3086,6 +3239,18 @@ public partial class MainWindow : UserControl
             }
             if (rawKey == Key.OemOpenBrackets || rawKey == Key.OemCloseBrackets)
             {
+                // A live value layer gets first refusal on its own keys
+                // (Sprint 49 Track E repair round 1, B2; "a layer's own key
+                // always wins", Noel 2026-10-21 14:36): the noise layer's
+                // brackets step favourites. A layer that binds no bracket
+                // passes it straight back, and with no layer live nothing
+                // is asked, so the filter keys are exactly as they were.
+                if (KeyCommands.AValueLayerIsLive &&
+                    KeyCommands.LiveLayerTakesKeyFirst(WpfKeyConverter.ToWinFormsKeys(e)))
+                {
+                    e.Handled = true;
+                    return;
+                }
                 _freqOutHandlers.HandleFilterHotkey(e);
                 if (e.Handled) return;
             }
@@ -4711,6 +4876,12 @@ public partial class MainWindow : UserControl
         // has to reach the radio before CloseTheRadio disposes it.
         Dialogs.CheckYourAudioDialog.EndCheckBeforeTeardown(RigControl);
 
+        // Then the radio's speech processor, if our compressor turned it off
+        // (#1278, Track CL repair 1, B2): put back now, written at once, for
+        // the same reason. This is the road Disconnect and Exit both take;
+        // the transmit chain's own Detach is never reached while the link is up.
+        TxAudioConditioning.LeaveRadioBeforeTeardown(RigControl);
+
         PollTimerEnabled = false;
         _radioPowerOn = false;
         TuneAnswers.Ended("the radio's events were unwired");   // #1127, repair round 2
@@ -4861,7 +5032,7 @@ public partial class MainWindow : UserControl
                 Tracing.TraceLine("mode: no power", TraceLevel.Error);
                 return;
             }
-            RigControl.Mode = v?.ToString();
+            AskRadioForMode(() => RigControl.Mode = v?.ToString());
         };
         _comboControls.Add(ModeControl);
         _enableDisableControls.Add(ModeControl);
@@ -6547,6 +6718,11 @@ public partial class MainWindow : UserControl
             // the last noise profile back. This is what makes "PC Spectral
             // NR on, no noise profile loaded" stop greeting every session.
             FieldsPanel.ApplyDspConfig(CurrentAudioConfig);
+            // The noise controller enters the current mode's group (a starting
+            // point the first time, per-mode memory after) and writes the held
+            // level the radio never reports back, NR Filter's (Sprint 49 Track E;
+            // the other three follow the radio since the Track E follow-up, #1012).
+            Noise.Attach(RigControl?.Mode ?? "");
 
             // Apply braille config
             _brailleEngine.Enabled = CurrentAudioConfig.BrailleEnabled;
@@ -6975,6 +7151,7 @@ public partial class MainWindow : UserControl
 
         // Detach screen fields panel (Sprint 14)
         FieldsPanel.Detach();
+        _noise?.Detach();
 
         // Sprint 28 Phase 3.6 — unsubscribe from mode changes to avoid leaking
         // handler references across radio reconnects.
@@ -7218,9 +7395,29 @@ public partial class MainWindow : UserControl
         {
             if (memRef is Flex.Smoothlake.FlexLib.Memory mem)
             {
+                // The landing after this window closes says what was asked for,
+                // not what the radio reports before it has answered (#1131).
+                // The recall is bound to THIS action (Sprint 49 Track N2 repair
+                // 2, Codex's R1): its "before" is the radio's reading now, ahead
+                // of the request, never whatever the radio reports when the
+                // deferred landing runs.
+                _pendingRecall = null;
+                var rig = RigControl;
+                var before = rig == null ? null : Radios.RadioStatusBuilder.BuildDetailedStatus(rig);
+                long at = Environment.TickCount64;
+                // A memory carries its mode: a mode request like any other (#1117).
+                // The radio write stays here, at the operator's action.
                 // #1288 (decision 5): recall, then the memory's own transmit offset.
-                if (RigControl != null) RigControl.RecallMemory(mem);
-                else mem.Select();
+                AskRadioForMode(() =>
+                {
+                    if (RigControl != null) RigControl.RecallMemory(mem);
+                    else mem.Select();
+                });
+                // Its marks are taken after its own request, so the mode choice
+                // that request counted is the recall's own, and anything later
+                // is somebody else's.
+                if (before != null)
+                    _pendingRecall = new Radios.PendingRecall((ulong)Math.Round(mem.Freq * 1e6), mem.Mode ?? "", before, at, RecallMarksNow());
             }
         };
 
@@ -7563,7 +7760,10 @@ public partial class MainWindow : UserControl
             },
             GetCurrentDisplayMode = () => rig.FrontPanelDisplayMode,
             SetDisplayMode = mode => rig.FrontPanelDisplayMode = mode?.ToString() ?? "",
-            GetFeatureAvailabilityText = () => rig.BuildFeatureAvailabilityText(),
+            // The computer's engines follow the radio's rows (Sprint 49 Track E,
+            // E12): Radios cannot see the catalog, so the app appends them.
+            GetFeatureAvailabilityText = () => rig.BuildFeatureAvailabilityText() + Environment.NewLine
+                + string.Join(Environment.NewLine, Noise.ComputerAvailabilityLines()),
             RefreshLicense = () => rig.RefreshLicenseState(),
         };
 
@@ -8675,7 +8875,7 @@ public partial class MainWindow : UserControl
         {
             // A channel stop, or the segment on a mode already permitted
             // there. Unchanged from before #312.
-            if (stop.ChannelMode != null) RigControl.Mode = stop.ChannelMode;
+            if (stop.ChannelMode != null) AskRadioForMode(() => RigControl.Mode = stop.ChannelMode);
             // Queue, not interrupt, exactly as before; keyed so a newer stop
             // retires an unheard older one rather than both being rescued
             // after an interrupt.
@@ -8688,8 +8888,8 @@ public partial class MainWindow : UserControl
         // is "switching"; a refusal (transmitting, no slice of ours) says the
         // mode was not changed. "Mode set" is never claimed, because nothing
         // here hears the radio agree.
-        Radios.SixtyMeterModeDelivery.Deliver(RigControl, stop.Arrival, stop.Correction,
-            Radios.Speech.SpeechIntent.Queue);
+        AskRadioForMode(() => Radios.SixtyMeterModeDelivery.Deliver(RigControl, stop.Arrival, stop.Correction,
+            Radios.Speech.SpeechIntent.Queue));
     }
 
     #endregion
@@ -8709,7 +8909,21 @@ public partial class MainWindow : UserControl
     /// </remarks>
     public void CycleMode(int direction)
     {
-        if (RigControl == null || !_radioPowerOn) return;
+        if (CycleModeQuietly(direction) is not { } newMode) return;
+        Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(newMode), VerbosityLevel.Terse, true);
+    }
+
+    /// <summary>
+    /// <see cref="CycleMode"/>'s write without its word: the next mode is asked
+    /// for now, and returned so the caller can say it when it should. The Slice
+    /// menu's Next and Previous Mode rows say it once the menu has closed, so
+    /// the menu's own close announcements do not cut it (#1117, repair round 1).
+    /// Null when there is no radio to ask, or when the cycle has nowhere to
+    /// go (that refusal is said here, as main's cycle always said it).
+    /// </summary>
+    public string? CycleModeQuietly(int direction)
+    {
+        if (RigControl == null || !_radioPowerOn) return null;
 
         var saved = Radios.ModeCycle.FromSaved(Radios.AccessibilityConfig.Current.ModeCycleModes);
         var radioModes = RigControl.RadioModeList;
@@ -8730,7 +8944,7 @@ public partial class MainWindow : UserControl
                     : "settings.mode_cycle.empty_press"),
                 Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
-            return;
+            return null;
         }
         if (string.Equals(newMode, currentMode, StringComparison.OrdinalIgnoreCase))
         {
@@ -8739,12 +8953,68 @@ public partial class MainWindow : UserControl
                 Radios.Lexicon.Get(Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle), ("mode", Radios.ModeWords.Spoken(newMode))),
                 Radios.Speech.SpeechIntent.Latest, VerbosityLevel.Terse,
                 subject: Radios.Speech.SpeechSubject.ValueField("Mode"));
-            return;
+            return null;
         }
 
-        RigControl.Mode = newMode;
-        Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(newMode), VerbosityLevel.Terse, true);
+        AskRadioForMode(() => RigControl.Mode = newMode);
+        return newMode;
     }
+
+    // Created on first use, so a window built without its constructor (the
+    // windowless tests, SetModeRefusalTests among them) has one too.
+    private ModeChoiceLedger _modeChoices => _modeChoiceLedger ??= new();
+    private ModeChoiceLedger? _modeChoiceLedger;
+
+    /// <summary>
+    /// How many times the operator has chosen a mode this session, by any road
+    /// that asks the radio for one: the mode keys, Next and Previous Mode,
+    /// Home's Mode field and combo, the Slice menu, a 60 m stop, the typed and
+    /// band-jump 60 m corrections, a memory recalled or scanned. A sentence a
+    /// surface says late about one choice (the Slice menu's, after the menu has
+    /// closed) is dropped if this has moved on, and retired if it was already
+    /// said (<see cref="ModeChoiceLedger"/>), so it never names a mode a newer
+    /// choice replaced (#1117, repair rounds 1 and 2).
+    /// </summary>
+    public int ModeChoices => _modeChoices.Count;
+
+    /// <summary>
+    /// Count a mode choice (<see cref="ModeChoices"/>) with no request of its
+    /// own: a band jump, whose band memory on the radio may answer with another
+    /// mode (repair round 3). Every request goes through
+    /// <see cref="AskRadioForMode"/>, which counts it. Returns the new count.
+    /// </summary>
+    public int NoteModeChoice()
+    {
+        // The noise layer holds a report that contradicts the radio's answer to
+        // this request for a moment, so a stale status repeated when another
+        // client connects does not bounce its mode group (#1124).
+        _noise?.NoteModeRequested();
+        return _modeChoices.Note();
+    }
+
+    /// <summary>
+    /// THE road every mode request takes (#1117, repair round 3): count the
+    /// choice, then ask. Counting at each road separately let one road forget
+    /// (Codex, round 2: the band jump's 60 m correction), and a text search for
+    /// roads could be evaded. A structural test (Radios.Tests'
+    /// ModeRequestFunnelTests) finds every mode write, 60 m correction and
+    /// memory recall in the WPF project and the app's VB files and fails on one
+    /// made outside this call.
+    /// </summary>
+    /// <param name="ask">The request itself, run at once, on the operator's action: a write of the mode, a 60 m correction, a memory recalled.</param>
+    public void AskRadioForMode(Action ask)
+    {
+        NoteModeChoice();
+        ask();
+    }
+
+    /// <summary>
+    /// Every key the operator presses, from the shell or from WPF: a late reply
+    /// still pending from an older action (the Slice menu's mode sentence) is
+    /// outlived and will not interrupt this newer one's answer (#1117, repair
+    /// round 3).
+    /// </summary>
+    public void NoteOperatorKey() => _noise?.NoteOperatorAction("a key was pressed");
 
     /// <summary>
     /// Jump directly to a specific mode.
@@ -8780,7 +9050,7 @@ public partial class MainWindow : UserControl
                 VerbosityLevel.Terse, true);
             return;
         }
-        RigControl.Mode = mode;
+        AskRadioForMode(() => RigControl.Mode = mode);
         Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(mode), VerbosityLevel.Terse, true);
     }
 

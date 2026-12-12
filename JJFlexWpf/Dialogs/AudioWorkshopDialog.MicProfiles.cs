@@ -398,7 +398,7 @@ public partial class AudioWorkshopDialog
             return;
         }
 
-        var capture = ApplyCaptureHalf(profile.Capture);
+        var capture = ApplyCaptureHalf(profile.Capture, profile);
         var radioResult = profile.ApplyRadioHalf(LiveRig, LiveRig?.SelectedRadioSerial ?? "");
         if (radioResult.RadioHalfApplied) PollTxAudio();
 
@@ -631,6 +631,11 @@ public partial class AudioWorkshopDialog
 
             string radioHalfSpoken = "";
             string radioId = LiveRig?.SelectedRadioSerial ?? "";
+            // The transmit cleanup goes into this radio's named setup (Sprint
+            // 49 Track H, item F): the one this microphone already names here,
+            // or a new one named after the microphone. Conditioning above is
+            // still written, for an older build reading the same file.
+            if (LiveRig != null) SaveTransmitNoiseSetup(profile, radioId);
             if (LiveRig != null && !string.IsNullOrEmpty(radioId))
             {
                 if (referenceOption?.IsChecked == true)
@@ -829,18 +834,36 @@ public partial class AudioWorkshopDialog
     /// driven: the gate engine is transmit-conditioning work and reads them
     /// from the profile when it arrives.
     /// </summary>
-    private CaptureHalfResult ApplyCaptureHalf(MicCaptureSettings capture)
+    private CaptureHalfResult ApplyCaptureHalf(MicCaptureSettings capture, MicrophoneProfile? profile = null)
     {
         var (currentName, hostApi) = ReadSavedPcInput();
+        // Since Sprint 49 Track H the transmit cleanup lives in a named
+        // transmit noise setup per radio, which this microphone points at
+        // (item F): with a radio connected, move the old per-microphone
+        // settings into a setup once, then apply the setup the microphone
+        // names on this radio. With no radio, "not now", said out loud.
+        string radioId = LiveRig?.SelectedRadioSerial ?? "";
+        bool namesSetup = !string.IsNullOrEmpty(profile?.NoiseSetupNameFor(radioId));
         return ApplyCaptureHalfTo(capture, currentName,
             conditioning =>
             {
+                // Sprint 49 Track H2: old settings apply as the whole setup they
+                // are; the Workshop's PC Cleanup section is a door to Home now,
+                // so there is no section of its own to poll.
                 if (TxAudioConditioning.Conditioner == null) return false;
-                TxAudioConditioning.ApplySettings(conditioning);
-                PollTxCleanup();
+                ApplyOldCleanup(conditioning);
                 return true;
             },
-            (target, percent, boostRecorded, boostDb) => SetWindowsLevel(target, hostApi, percent, boostRecorded, boostDb));
+            (target, percent, boostRecorded, boostDb) => SetWindowsLevel(target, hostApi, percent, boostRecorded, boostDb),
+            namesSetup,
+            () =>
+            {
+                if (TxAudioConditioning.Conditioner == null) return (false, null);
+                string? said = profile != null
+                    ? ApplyTransmitNoiseSetup(profile, radioId)
+                    : ApplyOldCleanup(capture.Conditioning!);
+                return (true, said);
+            });
     }
 
     /// <summary>
@@ -880,7 +903,9 @@ public partial class AudioWorkshopDialog
     /// </summary>
     internal static CaptureHalfResult ApplyCaptureHalfTo(MicCaptureSettings? capture, string currentName,
         Func<TxConditioningSettings, bool> applyConditioning,
-        Func<string, int, bool, float, (bool Changed, string? WhyNot)> setLevel)
+        Func<string, int, bool, float, (bool Changed, string? WhyNot)> setLevel,
+        bool namesSetup = false,
+        Func<(bool Applied, string? Said)>? applyCleanup = null)
     {
         var notes = new List<string>();
         if (capture == null) return CaptureHalfResult.From(false, notes);
@@ -917,9 +942,24 @@ public partial class AudioWorkshopDialog
         // swallow writes when detached, which is exactly the kind of
         // confident silence this dialog exists to end.
         // (Track B, 2026-08-18, #44.)
-        if (capture.Conditioning != null)
+        // Sprint 49 Track H, item F: a microphone that names a transmit noise
+        // setup on this radio has a cleanup half even with no old settings,
+        // and applyCleanup applies the setup (or the old settings) as a whole,
+        // with what it says about the timing.
+        if (capture.Conditioning != null || namesSetup)
         {
-            if (applyConditioning(capture.Conditioning))
+            if (applyCleanup != null)
+            {
+                var (applied, said) = applyCleanup();
+                if (applied)
+                {
+                    changed = true;
+                    if (!string.IsNullOrEmpty(said)) notes.Add(said);
+                }
+                else
+                    notes.Add(Lexicon.Get("audio.micprofile.cleanup_needs_a_radio"));
+            }
+            else if (capture.Conditioning != null && applyConditioning(capture.Conditioning))
                 changed = true;
             else
                 notes.Add(Lexicon.Get("audio.micprofile.cleanup_needs_a_radio"));
@@ -939,4 +979,71 @@ public partial class AudioWorkshopDialog
     }
 
     #endregion
+
+    /// <summary>
+    /// The transmit noise half of applying a microphone on the connected radio
+    /// (Sprint 49 Track H, item F): move its old settings into a named setup
+    /// once (and save the microphone store), then apply the setup it names
+    /// here. Returns what to say, or "" for nothing.
+    /// </summary>
+    /// <summary>
+    /// A microphone's old cleanup settings, applied as the whole setup they are
+    /// (Sprint 49 Track H2 repair round 1, item 4: the fallback roads speak the
+    /// timing too). Returns the at-unkey sentence when it waits, else "".
+    /// </summary>
+    private static string ApplyOldCleanup(TxConditioningSettings conditioning) =>
+        TxAudioConditioning.ApplySetup(TxNoiseSetupMigration.FromConditioning("", conditioning)).Timing == TxChangeTiming.AtUnkey
+            ? Lexicon.Get("audio.denoise.tx.at_unkey") : "";
+
+    private string ApplyTransmitNoiseSetup(MicrophoneProfile profile, string radioId)
+    {
+        var store = TxNoiseSetupStore.Default();
+        if (store == null || store.PathFor(radioId) == null)
+        {
+            return profile.Capture?.Conditioning != null ? ApplyOldCleanup(profile.Capture.Conditioning) : "";
+        }
+        var said = new List<string>();
+        var moved = TxNoiseSetupMigration.Migrate(profile, radioId, LiveRig?.RadioModel ?? "", store);
+        if (moved.ProfileChanged)
+        {
+            var mics = GetMicProfilesCallback?.Invoke();
+            if (mics != null && ReferenceEquals(mics.FindByName(profile.Name), profile)) SaveMicProfilesCallback?.Invoke(mics);
+            if (moved.Outcome == TxNoiseMigrationOutcome.Created)
+                said.Add(Lexicon.Get("audio.denoise.tx.setup_moved", ("setup", moved.SetupName)));
+        }
+        else if (moved.Outcome == TxNoiseMigrationOutcome.NotSaved && profile.Capture?.Conditioning != null)
+        {
+            // The setup could not be written: the old settings still apply, as they did before.
+            return ApplyOldCleanup(profile.Capture.Conditioning);
+        }
+        string name = profile.NoiseSetupNameFor(radioId);
+        var applied = TxAudioConditioning.ApplyNamedSetup(radioId, name, store);
+        if (applied.Outcome == TxSetupApplyOutcome.Missing && applied.FirstTime)
+            said.Add(Lexicon.Get("audio.denoise.tx.setup_missing", ("setup", name)));
+        if (applied.Timing == TxChangeTiming.AtUnkey)
+            said.Add(Lexicon.Get("audio.denoise.tx.at_unkey"));
+        return string.Join(" ", said);
+    }
+
+    /// <summary>
+    /// Save the live transmit noise state into the setup this microphone names
+    /// on the connected radio, or into a new one named after the microphone,
+    /// and point the microphone at it (Sprint 49 Track H, item F). The caller
+    /// saves the microphone store afterwards, as it does for every other half.
+    /// </summary>
+    private void SaveTransmitNoiseSetup(MicrophoneProfile profile, string radioId)
+    {
+        var store = TxNoiseSetupStore.Default();
+        if (store == null || store.PathFor(radioId) == null) return;
+        string name = profile.NoiseSetupNameFor(radioId);
+        if (string.IsNullOrEmpty(name)) name = profile.Name;
+        if (!store.Save(radioId, TxAudioConditioning.CaptureSetup(name)).Succeeded) return;
+        var binding = profile.FindSetupFor(radioId);
+        if (binding == null)
+        {
+            binding = new RadioProfileReference { RadioId = radioId, RadioModel = LiveRig?.RadioModel ?? "" };
+            profile.RadioSetups.Add(binding);
+        }
+        binding.NoiseSetupName = name;
+    }
 }

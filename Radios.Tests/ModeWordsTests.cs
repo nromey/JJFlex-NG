@@ -75,7 +75,7 @@ namespace Radios.Tests
             string setMode = main.Substring(at, end - at);
             Assert.Contains("!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(RigControl.RadioModeList), mode)", setMode);
             Assert.Contains("\"settings.mode.not_on_radio\"", setMode);
-            Assert.Contains("RigControl.Mode = mode;", setMode);
+            Assert.Contains("AskRadioForMode(() => RigControl.Mode = mode);", setMode);   // through Sprint 49's one mode funnel (#1117), since the trial merge
             Assert.Contains("Speak(Radios.ModeWords.Spoken(mode)", setMode);
             Assert.DoesNotContain("Speak(mode,", setMode);
 

@@ -6,11 +6,22 @@ This folder holds the x64 native libraries: `libopus.dll` and `portaudio.dll`
 ask NVDA whether an utterance was spoken to the end — see #521), and
 `deepfilter.dll` with its model archive (DeepFilterNet3 noise reduction, built
 and benched but not yet selectable — see #731).
+`rnnoise.dll` is RNNoise noise reduction (its newest model, the default),
+`rnnoise_v02.dll` is RNNoise's April 2024 `v0.2` model, and
+`rnnoise_vad011.dll` is RNNoise v0.1.1: its voice detector on its own (#873;
+nothing calls the detector yet) and, since #1019, the old model's whole frame,
+which the engine runs when that model is chosen. Each has its `.COPYING.txt`
+beside it. The three models are an Advanced choice of RNNoise (#1019).
+`specbleach.dll` is libspecbleach, NR4 (LGPL 2.1, built from the source vendored
+in `third_party/libspecbleach/`, not yet selectable).
 The same recipes build the x86 set — substitute `Win32` for `x64` and target
 `runtimes/win-x86/native/`.
 
 ## What is currently shipped — verify, do not trust this heading
 
+- **RNNoise, upstream pinned at commit `70f1d256acd4b34a572f999a05c87bf00b67730d`** (the 0.2 line; no release is newer than `v0.2`, and the tag is a different model), with the model tarball its `model_version` names (both architectures built here; no version string)
+- **RNNoise at the `v0.2` tag, `rnnoise_v02.dll`**, from commit `904a876dce1f9ab8860c0a5000ed151f9f6eef58` with the model `rnnoise_data-0b50c45.tar.gz`, plus our `native/rnv02/rnv02.c` (both architectures built here; exports `rnv02_*` only)
+- **RNNoise v0.1.1's voice detector and old model, `rnnoise_vad011.dll`**, from tag `v0.1.1` at `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6` plus our `native/rnvad011/rnvad011.c` (both architectures built here)
 - **Opus 1.6.1**
 - **PortAudio: master pinned at `a880212` (commit date 2026-08-07)**
 - **Prism v0.18.1, pinned at tag commit `d2998e9281806fe1efd3394971c6e44ac11b9e75`**
@@ -19,6 +30,10 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
 - **DeepFilterNet v0.5.6, pinned at tag commit `978576aa8400552a4ce9730838c635aa30db5e61`**,
   C API only, plus the upstream `DeepFilterNet3_onnx.tar.gz` model from the
   same commit. No version string of its own; see its section for the hashes
+- **libspecbleach v0.4.1, pinned at tag commit `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`**
+  (`specbleach.dll`, NR4), built here from the vendored source in
+  `third_party/libspecbleach/`. Its string says `libspecbleach 0.4.1`; trust
+  the SHA, not the string (see its section)
 
 **Both DLLs embed a readable version string, so the binary is the authority.**
 `opus_get_version_string()` returns `libopus 1.6.1`, and `Pa_GetVersionText()`
@@ -190,6 +205,559 @@ you want, record the archive hash, copy `x64/` and `x86/nvdaControllerClient.dll
 here and into `win-x86`, run the recipe above on both, and update the three
 lines that name what should be present and absent.
 
+### RNNoise (rnnoise.dll) — built here from upstream
+
+RNNoise is Xiph's BSD-style speech denoiser. We build both architectures
+because the retired package shipped the same x64 binary in its x86 folder
+(#739).
+
+**What ships, and why a commit rather than a tag.** Noel ruled on 2026-11-08
+(#873) to take "the latest" RNNoise. The newest release tag is still `v0.2`
+(April 2024), but `v0.2` and current upstream are **different models**: after
+the tag, upstream added skip connections (the voice output reads every layer,
+not the last GRU), a new training label and new weights (model of 2025-01-29).
+So the engine is the **PortAudio precedent**: no newer release, so a pinned
+commit with its SHA recorded here.
+
+- Repository `https://github.com/xiph/rnnoise`, commit
+  `70f1d256acd4b34a572f999a05c87bf00b67730d` (2025-02-22, "Remove outdated
+  TRAINING-README"), 22 commits past `v0.2`. Verified 2026-11-08 that Xiph's
+  canonical GitLab has `main` and `HEAD` at this same SHA:
+  `git ls-remote https://gitlab.xiph.org/xiph/rnnoise.git`.
+- **The weights are not in git.** The pin's `model_version` file holds
+  `0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37`, and its
+  `download_model.sh` fetches
+  `https://media.xiph.org/rnnoise/models/rnnoise_data-<model_version>.tar.gz`
+  and checks the tarball's SHA-256 against that same value. Ours matched:
+  `rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz`,
+  58,603,099 bytes, SHA-256 `0A8755F8E2D834EFF6A54714ECC7D75F9932E845DF35F8B59BC52A7CFE6E8B37`.
+  Only `src/rnnoise_data.c` and `src/rnnoise_data.h` are used (the default
+  model; the tarball also holds a "little" model and two PyTorch checkpoints).
+- **The recipe extracts the weights OUTSIDE the clone**, into
+  `build-native/rnnoise-70f1d256-model/`, so the source tree stays clean and the
+  clean-tree check stays meaningful.
+
+Exact build run 2026-11-08, from the repository root, with the upstream clone
+at `build-native/rnnoise-70f1d256` and the tarball at `build-native/models/`:
+
+```powershell
+$nativeRoot = 'C:\dev\jjflex-49r\build-native'
+$sourceRoot = Join-Path $nativeRoot 'rnnoise-70f1d256'
+$modelTar = Join-Path $nativeRoot 'models\rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz'
+if ((git -C $sourceRoot rev-parse HEAD) -ne '70f1d256acd4b34a572f999a05c87bf00b67730d') { throw 'Wrong RNNoise pin' }
+if (git -C $sourceRoot status --porcelain --ignored) { throw 'Dirty RNNoise source' }
+if ((Get-FileHash $modelTar -Algorithm SHA256).Hash -ne '0A8755F8E2D834EFF6A54714ECC7D75F9932E845DF35F8B59BC52A7CFE6E8B37') { throw 'Wrong RNNoise model' }
+$modelRoot = Join-Path $nativeRoot 'rnnoise-70f1d256-model'
+Remove-Item -Recurse -Force $modelRoot -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $modelRoot | Out-Null
+tar -xzf $modelTar -C $modelRoot src/rnnoise_data.c src/rnnoise_data.h
+$modelSrc = Join-Path $modelRoot 'src'
+$compiler = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\Llvm\x64\bin\clang-cl.exe'
+$msvcRoot = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231'
+$sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
+$includes = @('/imsvc' + $msvcRoot + '\include', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\ucrt', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\shared', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\um')
+$sources = @('denoise','rnn','pitch','kiss_fft','celt_lpc','nnet','nnet_default','parse_lpcnet_weights','rnnoise_tables') | ForEach-Object { Join-Path $sourceRoot "src\$_.c" }
+$sources += Join-Path $modelSrc 'rnnoise_data.c'
+$common = @('/nologo','/O2','/MT','/fp:precise','/DWIN32','/DRNNOISE_BUILD','/DDLL_EXPORT','/D_USE_MATH_DEFINES','/DDISABLE_DEBUG_FLOAT',"/I$sourceRoot\include","/I$sourceRoot\src","/I$modelSrc")
+foreach ($nativeArch in @('x64','x86')) {
+    $outputRoot = Join-Path $nativeRoot "rnnoise-70f1d256-$nativeArch"
+    Remove-Item -Recurse -Force $outputRoot -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
+    Push-Location $outputRoot
+    try {
+        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        & $compiler "--target=$target" /LD @common @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO /Brepro "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise.dll
+        if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
+    } finally { Pop-Location }
+}
+```
+
+Toolchain as for v0.1.1 below: clang 22.1.3 (LLVM
+`e9846648fd6183ee6d8cbdb4502213fcf902a211`), MSVC libraries 14.51.36231,
+Windows SDK 10.0.26100.0. What differs from the v0.1.1 recipe, and why:
+
+- **Sources** are `RNNOISE_SOURCES` from the pin's `Makefile.am` (unchanged
+  from `v0.2`): the 0.2 line adds the Opus DNN code (`nnet`, `nnet_default`,
+  `parse_lpcnet_weights`, `rnnoise_tables`), and `rnnoise_data.c` comes from
+  the model tarball. `rnn_reader.c` is gone.
+- **`DISABLE_DEBUG_FLOAT`** is what upstream's `configure.ac` defines by
+  default (`--enable-dnn-debug-float` is off): the GRUs use their 8-bit weights.
+- **No run-time CPU dispatch; the generic path.** Upstream's x86 dispatch
+  (`src/x86/`, enabled by `--enable-x86-rtcd`) is **off by default** upstream,
+  and we leave it off, so no RNNoise or detector code uses an instruction
+  beyond SSE2. (The x64 DLLs do contain AVX, FMA and AVX-512 instructions, all
+  inside the statically linked Microsoft C runtime's math and memory routines.
+  The runtime picks them only after checking CPUID, OSXSAVE and XGETBV, so
+  they are safe. Codex disassembled them and traced each one to its runtime
+  object, 2026-11-08. The x86 DLLs contain none.)
+  Without `-mavx2` the SIMD header `vec_avx.h` compiles its SSE2 branch; clang
+  predefines `__SSE2__` for both targets, and SSE2 is the floor of x64 and of
+  every Windows that runs .NET 10. The compiler's own pragma message says so:
+  "Only SSE and SSE2 are available". Three reasons:
+  - Upstream's dispatcher (`src/x86/x86cpu.c` at the pin) tests the CPUID bits
+    for AVX, FMA and AVX2 but **never checks that the operating system has
+    enabled the AVX register state** (OSXSAVE and XGETBV). A machine with AVX
+    turned off in the OS (some virtual machines, `bcdedit` with XSAVE disabled)
+    would be dispatched to AVX code and crash. That is the "assumes AVX2
+    without checking" case, even with detection on.
+  - One RNNoise code path means the same arithmetic on every machine, which
+    the tests and any support conversation can rely on. Not proven: identical
+    output bit for bit, because the runtime's math routines still choose a
+    path by CPU.
+  - The cost is affordable. Measured 2026-11-08 on this machine (Intel Core
+    Ultra 9 285HX), median of nine runs of 3,000 frames, one thread pinned:
+    generic **133 µs per 10 ms frame on a performance core, 145 on an
+    efficiency core, x64; 136 and 153, x86**, about 1.5 percent of one core per
+    channel. A scratch build WITH upstream's dispatch measured 81 to 90 µs on
+    both architectures, so dispatch would save about 40 percent if it is ever
+    wanted; adding the missing XGETBV check would be the condition.
+- **`/Brepro`** makes the link reproducible: the PE header timestamp is a hash
+  of the output, not the time. Two clean rebuilds gave byte-identical DLLs on
+  both architectures. (The v0.1.1 note below, "a linker timestamp can change
+  hashes", is why it was added.)
+
+Copy `build-native/rnnoise-70f1d256-x64/rnnoise.dll` to this folder and the
+x86 counterpart to `runtimes/win-x86/native/`. Write the pin's `COPYING` beside
+each as `rnnoise.COPYING.txt` **from git's blob, not from the working tree**
+(`git -C build-native/rnnoise-70f1d256 cat-file blob 70f1d256acd4b34a572f999a05c87bf00b67730d:COPYING`),
+because this machine's `core.autocrlf` rewrites checkouts.
+
+Shipped SHA-256 and sizes:
+
+- x64 DLL: `827DD730DDDD0076C0034066B0297595383924A156D90373014B42A716B90F35`, 3,741,184 bytes, machine `0x8664`.
+- x86 DLL: `B47148D17EF3518B2433C69C9481C49F82F5D71204E69F165606D12EBC2D9CE9`, 3,705,344 bytes, machine `0x14C`.
+- `rnnoise.COPYING.txt` (both): `45D37CA1CDB278C088E1AA85E0E65CA3A534ED86A28DCC96CA16810248A61D35`,
+  1,612 bytes with LF endings, byte-identical to upstream's blob `59d7d09c`.
+  Read in full 2026-11-08: the three-clause BSD licence, the same terms as
+  v0.1.1's. Only the copyright lines differ: it adds "2024" to Jean-Marc
+  Valin's years and adds "Copyright (c) 2023 Amazon".
+- Both DLLs depend only on `KERNEL32.dll` (`dumpbin /dependents`), and contain
+  no `.pdb` reference or builder path.
+
+The complete undecorated export list, both architectures: `rnnoise_create`,
+`rnnoise_destroy`, `rnnoise_get_frame_size`, `rnnoise_get_size`,
+`rnnoise_init`, `rnnoise_model_free`, `rnnoise_model_from_buffer`,
+`rnnoise_model_from_file`, `rnnoise_model_from_filename`,
+`rnnoise_process_frame`. Positive control: the four `RnnoiseEngine.cs` binds
+(`rnnoise_create`, `rnnoise_destroy`, `rnnoise_get_frame_size`,
+`rnnoise_process_frame`) are present; `rnnoise_get_frame_size` still compiles
+to `mov eax,480; ret`, which `RnnoiseBindingTests` patches. Since #1019 the
+engine also binds `rnnoise_model_from_buffer` and `rnnoise_model_free`, to run
+a model FILE of this network's shape (a future ham-trained model), and **never
+`rnnoise_model_from_filename` or `rnnoise_model_from_file`**: the first ends the
+process when the path does not exist (measured 2026-11-08, 0xC0000409), and the
+second takes a `FILE*` from a C runtime this DLL does not share. Our code reads
+the file and hands over the bytes.
+
+**An upstream defect the model-file path works around (found 2026-11-09).** At
+this pin, `rnnoise_model_from_buffer` (`src/denoise.c` lines 235-242) mallocs an
+`RNNModel` and sets `const_blob`, `blob` and `blob_len` but never `file`, and
+`rnnoise_model_free` calls `fclose(model->file)` whenever it is non-null. So
+freeing a model made from a buffer closes a garbage pointer; the test host died
+of it (an internal CLR error) the first time a refused file was freed.
+`RnnoiseEngine` checks the three fields it can know and then writes null into
+`file` before any free, and uses no model file at all if those fields do not
+read back as expected. Upstream source is not edited. A real model file
+(3,544,320 bytes, SHA-256 `1AD07B42...`, written by upstream's
+`write_weights.c` built with `/DDISABLE_DEBUG_FLOAT` and opened `"wb"`) runs
+bit for bit as the built-in model over 2,000 frames, then resets and frees
+cleanly. The binding is
+unchanged: cdecl, output pointer before input, 480 samples at 48 kHz,
+16-bit-range floats, return value the voice probability.
+
+**What an operator can notice.**
+
+- **The delay doubles, 480 to 960 samples (10 to 20 ms).** The 0.2 line adds
+  one frame of look-ahead (upstream `84fe83b`, "Adding one extra frame of
+  delay", before the tag): the gains for a frame are applied to the previous
+  one. `RnnoiseEngine.LatencySamples` now says 960 and `EngineLatencyTests`
+  measures it on real speech. The bank and the transmit stage align their dry
+  signal by that figure, so the blend stays aligned; the delay the app reports
+  for RNNoise doubles with it.
+- **The voice probability for frame n describes frame n minus 1**, for the
+  same reason. Compare it against v0.1.1's only after shifting it.
+- Frame size is unchanged (480). CPU per frame about 1.4 to 1.6 times v0.1.1's.
+
+**Model comparison before adopting it.** The same inputs through v0.1.1, the
+`v0.2` tag and `70f1d256`, each DLL in its own process, fully wet: 12
+speech-in-noise mixes, 3 SSB-shaped mixes, 4 off-air SSB minutes, a band-noise
+sample and 2 CW takes. The figures are in
+`JJFlex-private/planning/for-claude/2026-11-08-sprint49-track-r-report.md` and
+the renders in `JJFlex-private/planning/for-noel/2026-11-08-rnnoise-02-listen/`
+(never in the repository). **One result to know before relying on it: on CW the
+new model nearly erases the keyed signal**, where v0.1.1 cost it about 10 dB.
+
+**The `v0.2` tag now ships as its own library, `rnnoise_v02.dll`** (#1019,
+section below), rather than replacing this one. What follows is Track R's record
+of the comparison build. **Swapping to the `v0.2` tag instead is one DLL and this section.** The same
+recipe with `$sourceRoot` at a clean checkout of commit
+`904a876dce1f9ab8860c0a5000ed151f9f6eef58` (tag `v0.2`) and the model
+`rnnoise_data-0b50c45.tar.gz`, 22,270,507 bytes, SHA-256
+`4AC81C5C0884EC4BD5907026AAAE16209B7B76CD9D7F71AF582094A2F98F4B43`. **The tag
+names no hash for its model**: its `download_model.sh` only downloads and
+untars (the checksum arrived after the tag, in `2e3c812`), and its
+`model_version` reads `0b50c45`, which is not a hash of the tarball. The figure
+above was checked against an independent record instead, the Nixpkgs pin for
+that model (`sha256-SsgcXAiE7EvVkHAmqq4WIJt7ds2df3GvWCCUovmPS0M=`, the same
+digest in base64). Built 2026-11-08 for the comparison only, not shipped: x64
+`E9884CB7E33E5897C7FB95495ED137419CB515B038AE3B28338ED3AF2095B249`
+(1,597,440 bytes), x86
+`BE387A960A14D5E5E627424B780FE65FD7C728FD0EF3E7A4A4A78B57C8D2C2C4`
+(1,561,600 bytes). Same exports, same licence text, same 960-sample delay.
+
+To bump: place a clean checkout at the new full pin, read `Makefile.am`,
+`configure.ac` (its defaults) and `include/rnnoise.h` again, take the model the
+pin's own `model_version` names and check its hash, rebuild both architectures,
+replace both DLLs and licences, update pin, recipe and hashes here, measure the
+delay (`EngineLatencyTests`), and run the RNNoise tests on both architectures.
+Compare model output deliberately before adopting a new model, on real
+material as well as mixes, and on CW.
+
+### The v0.1.1 voice detector (rnnoise_vad011.dll) — built here from upstream plus one file of ours
+
+**Why it exists.** Ruled by Noel 2026-11-08 13:41 (#873): keep v0.1.1's
+voice-activity branch as its own detector, whatever the engine becomes and
+whether or not anything uses it yet. **Since #1019 (Sprint 49 Track S) it is
+also how RNNoise's old model runs** when an operator chooses it: the engine
+binds `rnvad011_create`, `rnvad011_destroy`, `rnvad011_frame_size` and
+`rnvad011_reference_frame` (the whole v0.1.1 frame), and no second v0.1.1
+library was built. The detector and the engine share one handle on this file
+(`NativeEngineLibrary`), each with its own binding and its own state. In v0.1.1 the voice probability has a
+private branch (`input_dense`, then `vad_gru`, then `vad_output`) that
+`compute_rnn` runs before, and that never reads, the noise and denoise GRUs
+(`src/rnn.c` lines 165 to 167 at the pin), so it can run alone on the same
+weights. **Nothing in the app calls it yet**; `RnnoiseVoiceDetectorTests` holds
+that.
+
+**What is built.** Upstream at the v0.1.1 pin, unmodified, plus our
+`native/rnvad011/rnvad011.c`. That file `#include`s upstream's `denoise.c` and
+`rnn.c` (their feature analysis and layer kernels are `static`), and exports
+four functions of its own: `rnvad011_create`, `rnvad011_destroy`,
+`rnvad011_frame_size` and `rnvad011_process_frame` (the high-pass, the feature
+analysis and the three voice layers; it returns the probability and skips the
+noise and denoise GRUs, the gains, the pitch filter and the synthesis). A fifth,
+`rnvad011_reference_frame`, is upstream's whole `rnnoise_process_frame` under
+our name: the old model's denoiser (#1019) and the tests' positive control for
+the detector. (The source comment said "for the tests' positive control" only
+until 2026-11-09; correcting it changed no byte: rebuilt from that commit by the
+recipe below, both architectures hash exactly as listed.) `RNNOISE_BUILD` and `DLL_EXPORT` are
+left undefined, so **none of upstream's `rnnoise_*` functions is exported**.
+
+Exact build run 2026-11-08, with a clean checkout at
+`build-native/rnnoise-v011`:
+
+```powershell
+$nativeRoot = 'C:\dev\jjflex-49r\build-native'
+$sourceRoot = Join-Path $nativeRoot 'rnnoise-v011'
+if ((git -C $sourceRoot rev-parse HEAD) -ne '6cbfd53eb348a8d394e0757b4025c6ded34eb2b6') { throw 'Wrong RNNoise pin' }
+if (git -C $sourceRoot status --porcelain --ignored) { throw 'Dirty RNNoise source' }
+$compiler = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\Llvm\x64\bin\clang-cl.exe'
+$msvcRoot = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231'
+$sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
+$includes = @('/imsvc' + $msvcRoot + '\include', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\ucrt', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\shared', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\um')
+$sources = @('C:\dev\jjflex-49r\native\rnvad011\rnvad011.c', (Join-Path $sourceRoot 'src\rnn_data.c')) + (@('pitch','kiss_fft','celt_lpc') | ForEach-Object { Join-Path $sourceRoot "src\$_.c" })
+foreach ($nativeArch in @('x64','x86')) {
+    $outputRoot = Join-Path $nativeRoot "rnnoise-vad011-$nativeArch"
+    Remove-Item -Recurse -Force $outputRoot -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
+    Push-Location $outputRoot
+    try {
+        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        & $compiler "--target=$target" /nologo /LD /O2 /MT /fp:precise /DWIN32 /D_USE_MATH_DEFINES "/I$sourceRoot\include" "/I$sourceRoot\src" @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO /Brepro "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise_vad011.dll
+        if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
+    } finally { Pop-Location }
+}
+```
+
+Copy `build-native/rnnoise-vad011-x64/rnnoise_vad011.dll` here and the x86
+counterpart to `runtimes/win-x86/native/`. Its licence is the **v0.1.1**
+`COPYING`, from git's blob
+(`git -C build-native/rnnoise-v011 cat-file blob 6cbfd53eb348a8d394e0757b4025c6ded34eb2b6:COPYING`),
+beside each as `rnnoise_vad011.COPYING.txt`.
+
+Shipped SHA-256 and sizes:
+
+- x64 DLL: `3DF015C8385286E135CF128A6B4757F6688AE484AF0BEE058D9022829A469637`, 260,096 bytes, machine `0x8664`.
+- x86 DLL: `47617A180A54AA07D4378FE7C2091F44952553BC1257DC0016DD1B197D098BCF`, 224,256 bytes, machine `0x14C`.
+- `rnnoise_vad011.COPYING.txt` (both): `E2F59FF41D9D03ADC3DCF3DEFF170F8C8CF4A6EB4A9B174762A7656D23200FFA`,
+  1,581 bytes, LF; byte-identical to upstream's blob `01ea4b1a` and to the
+  `rnnoise.COPYING.txt` that shipped with v0.1.1. Three-clause BSD.
+- Depends only on `KERNEL32.dll`; no `.pdb` reference or builder path. Two
+  clean rebuilds were byte-identical.
+
+**The two libraries' exports, side by side** as Track R recorded them
+(`dumpbin /exports`, both architectures alike; `RnnoiseVoiceDetectorTests`
+reads both tables and fails on any shared name). With `rnnoise_v02.dll` there
+are three; the three lists are in its section below:
+
+- `rnnoise.dll` (the engine): `rnnoise_create`, `rnnoise_destroy`,
+  `rnnoise_get_frame_size`, `rnnoise_get_size`, `rnnoise_init`,
+  `rnnoise_model_free`, `rnnoise_model_from_buffer`, `rnnoise_model_from_file`,
+  `rnnoise_model_from_filename`, `rnnoise_process_frame`.
+- `rnnoise_vad011.dll` (the detector): `rnvad011_create`, `rnvad011_destroy`,
+  `rnvad011_frame_size`, `rnvad011_process_frame`, `rnvad011_reference_frame`.
+- **No name in common, and none of the detector's begins with `rnnoise_`.**
+
+**Positive control.** On 20 s of noisy speech (the reference voice with seeded
+noise), the detector's probability equals the full v0.1.1 frame's return value
+**bit for bit on all 2,000 frames**, 1,362 of them above 0.5, on x64 and x86.
+The full frame in turn reproduces, by SHA-256 of its probabilities and of its
+audio, the v0.1.1 `rnnoise.dll` this folder shipped until 2026-11-08
+(`97C0940D...` and `48EF2397...`, digests recorded from that DLL in a separate
+run; both architectures gave the same digests). Each half is shown able to
+fail: one input sample changed by one 16-bit step on the detector's side
+breaks the first; one `vad_output` weight patched in a temporary copy breaks
+the second. A scratch build of `rnvad011.c` with one feature nudged by 1e-4
+made the committed tests fail, and the shipped build passes. Over the 22
+comparison files (104,728 frames) the detector also matched v0.1.1's full
+frame on every frame.
+
+**Cost**, same machine and method as above: the detector **23 µs per frame on
+a performance core and 26 on an efficiency core, x64; 24 and 27, x86**, against
+96 and 75 (x64), 98 and 79 (x86) for the full v0.1.1 frame. About a quarter to
+a third of the full frame, because the feature analysis (FFTs and the pitch
+search) still runs; under 0.3 percent of one core.
+
+The C# wrapper is `JJFlexWpf/RnnoiseVoiceDetector.cs`. It loads this file by
+absolute path through the shared loader (`JJFlexWpf/NativeEngineLibrary.cs`);
+there is no `NativeLoader.vb` locator for the detector, because nothing in the
+app constructs one. The engine finds this same file through its own locator
+(`RnnoiseEngine.LibraryLocator`, given the file name; `NativeLoader.vb` maps
+`rnnoise_vad011.dll`).
+
+### RNNoise at the v0.2 tag (rnnoise_v02.dll) — built here from upstream plus one file of ours
+
+**Why it exists.** Noel, 2026-11-08 17:42 (#1019): *"add direction to allow, on
+advanced, ability to select tag and old as a model."* RNNoise's Advanced settings
+offer three models: the newest (`rnnoise.dll`, above), the April 2024 `v0.2` tag
+(this library), and v0.1.1 (run through `rnnoise_vad011.dll`, below). Each model
+needs its own library: measured 2026-11-08, the 70f1d256 library refuses the tag's
+model when it is handed over as a file (`rnnoise_create` returns NULL), and the
+tag library refuses 70f1d256's, because the tag's output layers take 384 inputs
+and 70f1d256's take 1,536.
+
+**What is built.** Upstream at the tag, unmodified, the model tarball the tag's
+`model_version` names, and our `native/rnv02/rnv02.c`. That file exports four
+functions of its own, each calling exactly one upstream function:
+`rnv02_create` (`rnnoise_create(NULL)`), `rnv02_destroy`, `rnv02_frame_size`
+and `rnv02_process_frame`. `DLL_EXPORT` is left undefined, so **none of
+upstream's `rnnoise_*` functions is exported** (Track R's rule: two RNNoise
+builds in one process must never be bound by the same name). A wrapper rather
+than a module-definition file: it is the shape `rnvad011.c` already uses, and
+every export is visible in one short C file. No model-buffer entry point is
+exported; loading a model file is the newest library's job.
+
+- Repository `https://github.com/xiph/rnnoise`, tag `v0.2`, which peels to commit
+  `904a876dce1f9ab8860c0a5000ed151f9f6eef58` (the tag object is
+  `c9137adac37fe21ede831f8a0aa31c17560c01e7`). Verified 2026-11-09 with
+  `git ls-remote` against both GitHub and Xiph's GitLab
+  (`https://gitlab.xiph.org/xiph/rnnoise.git`); they agree.
+- **The model**: `https://media.xiph.org/rnnoise/models/rnnoise_data-0b50c45.tar.gz`,
+  22,270,507 bytes, SHA-256
+  `4AC81C5C0884EC4BD5907026AAAE16209B7B76CD9D7F71AF582094A2F98F4B43`. Only
+  `src/rnnoise_data.c` and `src/rnnoise_data.h` are used, extracted OUTSIDE the
+  clone (`build-native/rnnoise-v0.2-model/`) so the clean-tree check stays
+  meaningful.
+- **The only external check of that hash is a third-party record, not Xiph's.**
+  The tag names no hash for its model: its `download_model.sh` downloads and
+  untars without checking (upstream added the checksum later, in `2e3c812`), and
+  its `model_version` reads `0b50c45`, which is not a hash of the tarball. Track R
+  checked the figure against the Nixpkgs pin for that model
+  (`sha256-SsgcXAiE7EvVkHAmqq4WIJt7ds2df3GvWCCUovmPS0M=`, the same digest in
+  base64) and took nothing else from it. Do not read the hash above as one
+  upstream signed.
+
+Exact build run 2026-11-09, from the worktree, with a clean checkout of the tag at
+`build-native/rnnoise-v0.2` and the tarball at `build-native/models/`:
+
+```powershell
+$repoRoot = 'C:\dev\jjflex-49s'
+$nativeRoot = Join-Path $repoRoot 'build-native'
+$sourceRoot = Join-Path $nativeRoot 'rnnoise-v0.2'
+if ((git -C $sourceRoot rev-parse HEAD) -ne '904a876dce1f9ab8860c0a5000ed151f9f6eef58') { throw 'Wrong RNNoise pin' }
+if (git -C $sourceRoot status --porcelain --ignored) { throw 'Dirty RNNoise source' }
+$modelTar = Join-Path $nativeRoot 'models\rnnoise_data-0b50c45.tar.gz'
+if ((Get-FileHash $modelTar -Algorithm SHA256).Hash -ne '4AC81C5C0884EC4BD5907026AAAE16209B7B76CD9D7F71AF582094A2F98F4B43') { throw 'Wrong RNNoise model tarball' }
+if ((Get-Item $modelTar).Length -ne 22270507) { throw 'Wrong RNNoise model tarball size' }
+$modelRoot = Join-Path $nativeRoot 'rnnoise-v0.2-model'
+Remove-Item -Recurse -Force $modelRoot -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $modelRoot | Out-Null
+tar -xzf $modelTar -C $modelRoot src/rnnoise_data.c src/rnnoise_data.h
+$modelSrc = Join-Path $modelRoot 'src'
+$compiler = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\Llvm\x64\bin\clang-cl.exe'
+$msvcRoot = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231'
+$sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
+$includes = @('/imsvc' + $msvcRoot + '\include', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\ucrt', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\shared', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\um')
+$sources = @('denoise','rnn','pitch','kiss_fft','celt_lpc','nnet','nnet_default','parse_lpcnet_weights','rnnoise_tables') | ForEach-Object { Join-Path $sourceRoot "src\$_.c" }
+$sources += Join-Path $modelSrc 'rnnoise_data.c'
+$sources += Join-Path $repoRoot 'native\rnv02\rnv02.c'
+# DLL_EXPORT deliberately NOT defined: upstream's rnnoise_* functions are compiled but not exported.
+$common = @('/nologo','/O2','/MT','/fp:precise','/DWIN32','/DRNNOISE_BUILD','/D_USE_MATH_DEFINES','/DDISABLE_DEBUG_FLOAT',"/I$sourceRoot\include","/I$sourceRoot\src","/I$modelSrc")
+foreach ($nativeArch in @('x64','x86')) {
+    $outputRoot = Join-Path $nativeRoot "rnnoise-v02-$nativeArch"
+    Remove-Item -Recurse -Force $outputRoot -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
+    Push-Location $outputRoot
+    try {
+        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        & $compiler "--target=$target" /LD @common @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO /Brepro "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise_v02.dll
+        if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
+    } finally { Pop-Location }
+}
+```
+
+Run it in a child `pwsh -File`, not dot-sourced into a shell with
+`$ErrorActionPreference = 'Stop'` and `2>&1`: clang's warnings arrive on stderr and
+PowerShell then stops after the first architecture with no error printed.
+
+Toolchain and flags as for the newest model above (clang 22.1.3, MSVC libraries
+14.51.36231, Windows SDK 10.0.26100.0; `/O2 /MT /fp:precise`, `/DDISABLE_DEBUG_FLOAT`,
+the generic path with no run-time CPU dispatch, `/Brepro`), for the same reasons.
+The only differences are the pin, the model, the wrapper and the missing
+`DLL_EXPORT`.
+
+Copy `build-native/rnnoise-v02-x64/rnnoise_v02.dll` here and the x86 counterpart to
+`runtimes/win-x86/native/`. Its licence is the tag's `COPYING`, from git's blob
+(`git -C build-native/rnnoise-v0.2 cat-file blob 904a876dce1f9ab8860c0a5000ed151f9f6eef58:COPYING`),
+beside each as `rnnoise_v02.COPYING.txt`.
+
+Shipped SHA-256 and sizes:
+
+- x64 DLL: `730D06AF957A2DD22B0E47FB01BB24E5744C34584BFFB0199BD192660D1382DE`, 1,581,056 bytes, machine `0x8664`.
+- x86 DLL: `CA4023F3E102032A09C2D69DA300741B7D4BF96DD24B414833CA4B70DAAFB156`, 1,548,288 bytes, machine `0x14C`.
+- `rnnoise_v02.COPYING.txt` (both): `45D37CA1CDB278C088E1AA85E0E65CA3A534ED86A28DCC96CA16810248A61D35`,
+  1,612 bytes, LF; byte-identical to upstream's blob `59d7d09c` at the tag, and to
+  `rnnoise.COPYING.txt` above (the licence did not change between the tag and
+  70f1d256). Read in full 2026-11-09: the three-clause BSD licence.
+- Depends only on `KERNEL32.dll` (`dumpbin /dependents`); no `.pdb` reference,
+  user name or worktree path inside. Two clean rebuilds were byte-identical on
+  both architectures.
+- **Same arithmetic as the comparison build.** Track R built the tag for the
+  comparison only, exporting `rnnoise_*` names, never shipped (x64
+  `E9884CB7...`, x86 `BE387A96...`, its hashes are in the newest model's section above). On 6,000 frames of a seeded test signal, this library's audio and voice
+  probability equal that build's bit for bit, on both architectures.
+- **Cost**, one thread pinned to core 0, median of nine runs of 3,000 frames,
+  measured 2026-11-09 while other builds were running on the machine: about 191
+  µs per frame on x64 and 198 on x86. Treat these as upper figures; Track R's
+  quiet-machine method measured the newest model at 133 µs.
+
+Delay: 960 samples, as the newest model (`RnnoiseModels.LatencySamples`;
+`RnnoiseModelTests` measures it on real speech).
+
+**The three RNNoise-family libraries' exports, side by side** (`dumpbin
+/exports`, both architectures alike; `RnnoiseModelTests` reads all six files and
+fails on any `rnnoise_` name outside `rnnoise.dll`):
+
+- `rnnoise.dll` (the newest model): `rnnoise_create`, `rnnoise_destroy`,
+  `rnnoise_get_frame_size`, `rnnoise_get_size`, `rnnoise_init`,
+  `rnnoise_model_free`, `rnnoise_model_from_buffer`, `rnnoise_model_from_file`,
+  `rnnoise_model_from_filename`, `rnnoise_process_frame`.
+- `rnnoise_v02.dll` (the tag): `rnv02_create`, `rnv02_destroy`,
+  `rnv02_frame_size`, `rnv02_process_frame`.
+- `rnnoise_vad011.dll` (v0.1.1, the detector and the old model): `rnvad011_create`,
+  `rnvad011_destroy`, `rnvad011_frame_size`, `rnvad011_process_frame`,
+  `rnvad011_reference_frame`.
+- **No name in common, and no `rnnoise_` name outside `rnnoise.dll`.** The
+  engine binds, per model: `rnnoise_create`, `rnnoise_destroy`,
+  `rnnoise_get_frame_size`, `rnnoise_process_frame`, `rnnoise_model_from_buffer`
+  and `rnnoise_model_free` from `rnnoise.dll` (never the filename or `FILE*`
+  loaders); the four `rnv02_*` from this library; and `rnvad011_create`,
+  `rnvad011_destroy`, `rnvad011_frame_size` and `rnvad011_reference_frame` from
+  the detector's library.
+
+### RNNoise v0.1.1 (rnnoise.dll until 2026-11-08) — history
+
+**Not shipped as `rnnoise.dll` since 2026-11-08.** Kept as the record of the build that
+shipped from 2026-11-02 (Sprint 49 Track D) until Track R moved the engine to the 0.2
+line. The v0.1.1 model still ships, inside `rnnoise_vad011.dll` above, and the tests
+hold that library's full frame to this build's output by digest.
+
+RNNoise is Xiph's BSD-style speech denoiser. We build both architectures
+because the retired package shipped the same x64 binary in its x86 folder
+(#739). The model was the classic one: repository
+`https://github.com/xiph/rnnoise`, tag `v0.1.1`, full commit
+`6cbfd53eb348a8d394e0757b4025c6ded34eb2b6`. Its weights are `src/rnn_data.c`
+in git; no model download is needed. Build only at that SHA, with a clean
+tree. Sources below are `librnnoise_la_SOURCES` from its `Makefile.am`.
+
+Exact build run 2026-11-02, from the repository root, after placing the
+upstream checkout at `build-native/rnnoise`:
+
+```powershell
+$nativeRoot = 'C:\dev\jjflex-49d\build-native'
+$sourceRoot = Join-Path $nativeRoot 'rnnoise'
+if ((git -C $sourceRoot rev-parse HEAD) -ne '6cbfd53eb348a8d394e0757b4025c6ded34eb2b6') { throw 'Wrong RNNoise pin' }
+if (git -C $sourceRoot status --porcelain) { throw 'Dirty RNNoise source' }
+$compiler = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\Llvm\x64\bin\clang-cl.exe'
+$msvcRoot = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC\14.51.36231'
+$sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
+$includes = @('/imsvc' + $msvcRoot + '\include', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\ucrt', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\shared', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\um')
+$sources = @('denoise','rnn','rnn_data','rnn_reader','pitch','kiss_fft','celt_lpc') | ForEach-Object { Join-Path $sourceRoot "src\$_.c" }
+foreach ($nativeArch in @('x64','x86')) {
+    $outputRoot = Join-Path $nativeRoot "rnnoise-$nativeArch"
+    New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
+    Push-Location $outputRoot
+    try {
+        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        & $compiler "--target=$target" /nologo /LD /O2 /MT /fp:precise /DWIN32 /DRNNOISE_BUILD /DDLL_EXPORT /D_USE_MATH_DEFINES "/I$sourceRoot\include" "/I$sourceRoot\src" @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise.dll
+        if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
+    } finally { Pop-Location }
+}
+```
+
+Compiler: clang 22.1.3, LLVM commit
+`e9846648fd6183ee6d8cbdb4502213fcf902a211`, MSVC libraries 14.51.36231,
+Windows SDK 10.0.26100.0. The MSBuild ClangCL toolset is not required.
+
+- `--target` selects genuine x64 or x86 code; `/LD` makes a DLL.
+- `/O2 /fp:precise` optimizes without fast-math changes. clang-cl accepts
+  the upstream variable-length arrays that Microsoft's C compiler rejects.
+- `/MT` links the C runtime statically. Both binaries depend only on
+  `KERNEL32.dll`, verified with `dumpbin /dependents`.
+- `WIN32`, `RNNOISE_BUILD`, and `DLL_EXPORT` enable the exports in the pinned
+  header; `_WIN32` alone does not. `_USE_MATH_DEFINES` exposes `M_PI`.
+- Include and library paths explicitly select the installed toolchain.
+- `/DEBUG:NONE /INCREMENTAL:NO` avoids a PDB path and incremental link state.
+  Neither DLL contains a `.pdb` reference or the builder's user-profile path.
+
+Copy `build-native/rnnoise-x64/rnnoise.dll` to this folder and the x86
+counterpart to `runtimes/win-x86/native/`. Copy upstream's unmodified
+`COPYING` beside each as `rnnoise.COPYING.txt`.
+
+SHA-256 and sizes as shipped then:
+
+- x64 DLL: `97C0940D963B549D5DC97F1A165AAD8A6EA4815BEA9774FF8004DFE265DE57F6`, 293,888 bytes.
+- x86 DLL: `48EF23974BDD824A805CEB6E55DAF4C8DB7D12C37C121C5793EC3F71FD527F82`, 254,976 bytes.
+- `rnnoise.COPYING.txt` (both): `E2F59FF41D9D03ADC3DCF3DEFF170F8C8CF4A6EB4A9B174762A7656D23200FFA`, 1,581 bytes, as git stores and checks it out (`.gitattributes` sets `eol=lf`); byte-identical to upstream's own `COPYING` blob `01ea4b1a`. A Windows checkout that converts it to CRLF reads 1,612 bytes and a different hash.
+
+There is no version function or embedded version string. The full source
+SHA is the record; machine field, DLL hash and exports identify a copy.
+Read the PE offset at byte 0x3c, then the two-byte machine field at that
+offset plus 4: x86 is `0x14C`, x64 is `0x8664`. Positive control: the retired
+package's **x86** DLL reads `0x8664` (SHA-256
+`12E19BF7A18D13E092A5FBE5A7C5B2081F5E7B56F6D77AEAB5837335F44CEEDF`).
+
+Run `dumpbin /exports` on both files. Positive control:
+`rnnoise_process_frame` must be present, along with `rnnoise_create`.
+The complete undecorated export list is `rnnoise_create`, `rnnoise_destroy`,
+`rnnoise_get_frame_size`, `rnnoise_get_size`, `rnnoise_init`,
+`rnnoise_model_free`, `rnnoise_model_from_file`, `rnnoise_process_frame`.
+The binding is cdecl, output pointer before input, 480 samples at 48 kHz,
+16-bit-range floats. The process return value is voice probability.
+The export list alone cannot distinguish our pin from the old package.
+
+Model comparison before retiring the package: 300 identical 480-sample
+frames through each x64 DLL in **separate processes**, at equal 16-bit
+input level, gave largest absolute sample difference **0.0** over 144,000
+samples. This confirms the classic model is unchanged for that input.
+
+To bump: place a clean checkout at the new full pin, read `Makefile.am`
+and `include/rnnoise.h` again, check whether weights now need a separate
+download (v0.2 and later do), rebuild both architectures, replace both DLLs
+and licences, update pin, recipe and hashes here, and run the RNNoise tests
+on both architectures. Compare model output deliberately before adopting a
+new model. A linker timestamp can change hashes on an otherwise equal rebuild.
+
 ### DeepFilterNet3 (deepfilter.dll, DeepFilterNet3_onnx.tar.gz) — built here from upstream
 
 **What is shipped, and why it exists.** DeepFilterNet3 is a full-band 48 kHz
@@ -341,6 +909,143 @@ between this tag and `main`), rebuild both targets with the recipe, replace all
 four files in BOTH folders, update every hash in this section and
 `DeepFilterNet3Engine.ModelSha256`, and run `DeepFilterNet3EngineTests`.
 
+### libspecbleach (specbleach.dll) — NR4, built here from vendored source
+
+**What it is.** libspecbleach is Luciano Dato's single-channel spectral
+denoiser, from `https://github.com/lucianodato/libspecbleach`, licensed **LGPL
+2.1**. It is JJ Flexible's **NR4**: an adaptive spectral subtractor that keeps
+estimating the noise continuously, with no capture step. As of Sprint 49 Track C
+it is built, tested and wrapped as an engine (`JJFlexWpf/SpecbleachEngine.cs`),
+but **nothing an operator can reach selects it**, and the release installer
+still leaves it out (`install template.nsi`, the `specbleach.*` exclusion) until
+the operator surface lands.
+
+**Loaded by absolute path, and replaceable.** The engine loads
+`runtimes\win-{arch}\native\specbleach.dll` by its full path (located by
+`NativeLoader.vb`) and binds its functions by name; it is never a `DllImport`
+and never found through the Windows search order. As the LGPL intends, an
+operator may replace this file with their own build of the library: the engine
+traces the version it finds and does not refuse a different one, and the
+parameter block carries a size check (below) that makes an incompatible layout
+fail safely rather than read the wrong memory.
+
+Three files, identical layout in both architecture folders:
+
+- `specbleach.dll`, the library. CMake's `OUTPUT_NAME` is `specbleach`, so MSVC
+  produces this name; it is not renamed.
+- `LICENSE-libspecbleach.txt`, the tag's `LICENSE` (LGPL 2.1), unchanged.
+- `LICENSE-libspecbleach-pffft.txt`, the tag's `thirdparty/pffft/LICENSE.txt`,
+  unchanged. PFFFT is the FFT library compiled into the DLL, under its own
+  BSD-style notice.
+
+The licence files are named `LICENSE-...` so that the installer's
+`specbleach.*` exclusion does not catch them when it is lifted.
+
+**Pinned at tag `v0.4.1`, commit `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`.**
+**The source offer: the exact tree of that tag is in this repository**, at
+`third_party/libspecbleach/`, and the DLLs are built from it. Its git tree hash
+equals the tag's (`f3875ef9dce587672da31dcd3fb660ecce01a44e`); how it was taken
+and how to check it is in `third_party/VENDORED-libspecbleach.md`. Nothing in
+that folder is ever edited: an edited LGPL library is a modified work with
+publishing obligations of its own.
+
+**Why 0.4.0 or later, and never an older copy.** Up to 0.3.1 libspecbleach
+links FFTW, which is GPL; 0.4.0 replaced it with the vendored PFFFT
+(`CHANGELOG.md`, "PFFFT Migration"). At this tag nothing compiled includes
+`fftw3.h` or calls an `fftw_` function: a case-insensitive search of the tree
+for `fftw` finds only two places, the changelog and a comment in
+`src/shared/spectral_processor.h`. **An older copy that links FFTW exists on
+the machine that built this, and must never be used, copied or built from**:
+it would put GPL code into JJ Flexible's process. It also has the old API
+(`specbleach_initialize` and friends), which this binding does not speak.
+
+**Exact build, as run 2026-11-02** with Visual Studio 2026 Community, MSVC
+19.51.36256 (toolset 14.51.36231), using the CMake that ships inside Visual
+Studio (4.3.1-msvc1), from PowerShell:
+
+```powershell
+$cm  = 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+$src = '<repo>\third_party\libspecbleach'          # the vendored tree; build OUT of it
+foreach ($pair in @(@('x64','x64'), @('Win32','x86'))) {
+  $bld = "<a folder outside the repo>\build-jjflex-$($pair[1])"
+  & $cm --fresh -S $src -B $bld -G "Visual Studio 18 2026" -A $pair[0] `
+     -DBUILD_SHARED_LIBS=ON -DENABLE_AVX=OFF -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF `
+     -DENABLE_SANITIZERS=OFF -DENABLE_COVERAGE=OFF -DSPECBLEACH_BUILD_EXTRAS=OFF -DSPECBLEACH_INSTALL=OFF `
+     "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" "-DCMAKE_C_FLAGS_INIT=/experimental:c11atomics"
+  & $cm --build $bld --config Release
+}
+# Copy build-jjflex-x64\Release\specbleach.dll here, and build-jjflex-x86\Release\specbleach.dll
+# to ..\..\win-x86\native\. Copy LICENSE and thirdparty\pffft\LICENSE.txt from the vendored
+# tree beside each, as LICENSE-libspecbleach.txt and LICENSE-libspecbleach-pffft.txt.
+```
+
+No source file was changed; every adjustment is a flag on the command line.
+Why each one:
+
+- **MSVC, not clang-cl.** Upstream builds only on Linux in CI, so MSVC was
+  unproven; it builds this tag cleanly with the two flags below. clang-cl would
+  NOT have: it defines `__x86_64__`, which makes `nlm_filter.c` reference the
+  AVX kernel that `-DENABLE_AVX=OFF` leaves out of the build.
+- **`/experimental:c11atomics`.** Three files include `<stdatomic.h>`, which
+  MSVC rejects with "C atomic support is not enabled" unless this flag is given.
+  `CMAKE_C_FLAGS_INIT` adds it to CMake's defaults rather than replacing them.
+- **`-DENABLE_AVX=OFF`, on both architectures.** Only the 2D smoother uses the
+  AVX kernel, and the low-latency mode NR4 runs (with temporal smoothing) never
+  reaches that smoother, so AVX buys nothing; and an AVX instruction on a
+  processor without AVX ends the whole process. With the option off the AVX
+  source file is not compiled, and under MSVC the run-time switch to it is
+  compiled out as well (its guard tests GCC and clang macros).
+  **Checked in the binary:** the x86 DLL contains no `ymm` register at all
+  (`dumpbin /disasm`). The x64 DLL contains 101, and a link map
+  (`/MAP`, on an otherwise identical scratch build) puts every one of them in
+  the Visual C++ runtime's own `memcpy` and `memset`, which choose their AVX
+  paths only after a processor check at start-up. None is libspecbleach's.
+- **`CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`** links the C runtime in
+  statically, as `portaudio.dll` is built, so the DLL needs no Visual C++
+  redistributable. Its only import is `KERNEL32.dll` on both architectures
+  (`dumpbin /dependents`), which also proves no FFTW is linked.
+- **Tests, examples, sanitizers, coverage, the extras layer and the install
+  step are all off**; only the library is built.
+
+**Record of what is shipped:**
+
+- `specbleach.dll` x64: machine `8664`, SHA-256
+  `E8D4831D667D27C358B70437258FEB5DCD115C2D97A34052BD1D37E9723BFB68`, 267,264 bytes
+- `specbleach.dll` x86: machine `14C`, SHA-256
+  `4409D2C1FA0E8F69F707F52425CBF2BFB33DAC8B60D2E01BA342EBFFE2E3CC86`, 222,208 bytes
+- `LICENSE-libspecbleach.txt` (both folders):
+  `20C17D8B8C48A600800DFD14F95D5CB9FF47066A9641DDEAB48DC54AEC96E331`, LF line endings
+- `LICENSE-libspecbleach-pffft.txt` (both folders):
+  `6C99FCE38C991FF104307ECEBE20FF014B5E1F5D9E3426DA292DA8417C7A78CD`, LF line endings
+
+Both DLLs export the 25 functions of `include/specbleach_denoiser.h` and
+`include/specbleach_version.h` under their plain C names
+(`dumpbin /exports`), on x86 as well as x64. A rebuild will not reproduce the
+DLL hashes bit for bit (the linker stamps a time).
+
+**The version string is the Prism trap again.**
+`specbleach_get_version_string()` returns `libspecbleach 0.4.1`, but that text
+is a macro in a header (`SPECBLEACH_VERSION_STRING`), so any build made from a
+tree past the tag still says `0.4.1`. **The commit SHA above is the record**;
+the string is honest only because this DLL is built from the vendored tree
+exactly at the tag.
+
+**The parameter block is the dangerous part of the binding, and it is
+guarded.** `SpecbleachDenoiserParameters` mixes four-byte enums, floats,
+one-byte C `bool`s and a pointer, so its size differs by architecture: 88 bytes
+on x64 (the pointer at offset 64) and 76 on x86 (the pointer at 60).
+`specbleach_denoiser_load_parameters` takes the caller's size and refuses any
+other with `false`; the engine treats that `false` as a hard failure.
+`SpecbleachEngineTests` pins the layout field by field, by value, on both
+architectures.
+
+**To bump it:** take the new tag into `third_party/libspecbleach/` as
+`VENDORED-libspecbleach.md` describes, re-read `include/specbleach_denoiser.h`
+against the binding (field order of the parameter block above all), rebuild
+both architectures with the recipe, replace all three files in BOTH folders,
+update every hash and the SHA here, and run `SpecbleachEngineTests` on x64 and
+x86.
+
 ## Where the build trees live
 
 `build-native/` at the repo root holds working clones of both projects.
@@ -348,7 +1053,10 @@ DeepFilterNet's clone is kept outside the repo entirely
 (`C:\dev\deepfilternet-build` on the machine that built it); like
 `build-native/`, it is a convenience and not a record. **That
 directory is gitignored**, so nothing in it is part of the repository — it is a
-local convenience, not a record. **This file is the record.** Anything future
+local convenience, not a record. libspecbleach is the exception that proves
+the rule: its source IS kept, in `third_party/libspecbleach/`, because the LGPL
+asks for it, and it builds out of that tree into a folder outside the repo.
+**This file is the record.** Anything future
 rebuilds need to know belongs here, not in a note inside `build-native/`.
 
 Deliberately not a git submodule: we ship binaries rather than source, rebuilds

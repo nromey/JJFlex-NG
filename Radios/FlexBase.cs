@@ -2269,6 +2269,15 @@ namespace Radios
             }
         }
 
+        /// <summary>
+        /// Optional: called once when a PC-audio run's receive loop ends, on that
+        /// loop's own thread (the one that called <see cref="AudioPostProcessor"/>),
+        /// before the streams are stopped (#1229). The UI layer's pipeline writes
+        /// its closing tallies here. Never called by a run that a newer one has
+        /// replaced.
+        /// </summary>
+        public Action? AudioFeedEnded { get; set; }
+
         public bool DiversityLicenseReported => theRadio?.FeatureLicense?.LicenseFeatDivEsc != null;
         public bool DiversityLicensed => theRadio?.FeatureLicense?.LicenseFeatDivEsc?.FeatureEnabled == true;
         public bool DiversityHardwareSupported => theRadio?.DiversityIsAllowed == true;
@@ -5157,10 +5166,20 @@ namespace Radios
                                     _RXVFO = SliceToVFO(s);
                                 }))
                                 break;
+                            // The radio's own report moves the selection as surely
+                            // as the app's setter (Sprint 49 Track N2 repair 4); a
+                            // repeat of the current slice is not counted.
+                            NoteReceiveSliceSelection("radio report");
                             RaiseActiveSliceChanged();   // #960, batch 14 repair round 3
                             s.Panadapter.GetRFGainInfo();
                             FilterObj.RXFreqChange(s);
                             EscStateChanged?.Invoke();
+                            // The slice's own Active notice comes BEFORE the radio
+                            // records the new active slice (FlexLib's
+                            // Slice._UpdateActive, then Radio.UpdateActiveSlice), so
+                            // the transmit policy's active-slice fallback is told
+                            // again here, once it is true (slice-mode round 2).
+                            TransmitModeMayHaveChanged?.Invoke();
 #if CWMonitor
                             if (useCWMon && (s == VFOToSlice(TXVFO)) && (s.DemodMode == "CW"))
                             {
@@ -5591,6 +5610,7 @@ namespace Radios
                     case "Active":
                         {
                             Tracing.TraceLine("Active:slice " + s.Index.ToString() + " " + s.Active.ToString(), TraceLevel.Info);
+                            TransmitModeMayHaveChanged?.Invoke();
                             // "or on moving to another slice" — the second half
                             // of Noel's spec. The radio confirming a slice as
                             // Active is the honest moment the operator arrived
@@ -5621,6 +5641,9 @@ namespace Radios
                                     _TXMode = s.DemodMode;
                                 }
                             });
+                            // Sprint 49: the transmit policy hears of a possible
+                            // transmit mode change, outside the commit.
+                            TransmitModeMayHaveChanged?.Invoke();
                             if (modeOurs && s.Active)
                             {
                                 FilterObj.RXFreqChange(s);
@@ -5777,6 +5800,7 @@ namespace Radios
                                 // A forgetting is never a revival: no membership needed.
                                 CommitSliceFacts(null, () => ForgetTransmitCaches(s));
                             }
+                            TransmitModeMayHaveChanged?.Invoke();
                         }
                         break;
                     case "Mute":
@@ -6652,6 +6676,21 @@ namespace Radios
         public event Action<string> ModeChanged;
 
         /// <summary>
+        /// Fired when the TRANSMIT slice's mode may have changed (Sprint 49 Track
+        /// H2, slice-mode round): any slice's mode changing, a slice becoming or
+        /// ceasing to be the transmit slice, the active slice changing, or a
+        /// slice going. <see cref="ModeChanged"/> covers only the active slice's
+        /// mode, so transmit noise reduction, which must follow the slice that
+        /// transmits, read the wrong slice: a second slice set to CW bypassed it
+        /// on a USB transmit slice. Read <see cref="DesignatedTransmitMode"/> when
+        /// it fires, and <see cref="ActiveSliceModeAsReported"/> when no slice of
+        /// ours is designated; never <see cref="TXModeAsReported"/>, which follows
+        /// the TXVFO position even after the designation has gone. It may fire
+        /// when nothing changed.
+        /// </summary>
+        public event Action TransmitModeMayHaveChanged;
+
+        /// <summary>
         /// Fired when what the Enhanced Signal Clarity dialog shows may have
         /// changed under it: the active slice moved, or the radio reported
         /// ESC on or off, phase or gain for one of our slices.
@@ -6800,6 +6839,8 @@ namespace Radios
                     // Re-derive VFO positions from slice identity.
                     if (rxSlice != null) _RXVFO = mySlices.IndexOf(rxSlice);
                     if (txSlice != null) _TXVFO = mySlices.IndexOf(txSlice);
+                    // A reindex of the same slice is not a change (repair 4).
+                    NoteReceiveSliceSelection("slice arrived");
                 }
                 // #1288: queued only when the slice arrives disagreeing, so an
                 // ordinary arrival adds nothing to the queue; and only once the
@@ -6840,12 +6881,17 @@ namespace Radios
                 if (slc.Active)
                 {
                     Tracing.TraceLine("sliceAdded:activeSlice", TraceLevel.Info);
-                    CommitSliceFacts(slc, () =>
+                    if (CommitSliceFacts(slc, () =>
                     {
                         _RXVFO = SliceToVFO(slc);
                         NoteActiveSliceAsFound(slc);
-                    });
+                    }))
+                        NoteReceiveSliceSelection("slice arrived active");   // Sprint 49 Track N2
                 }
+                // A slice arrives ready, its status already parsed, so no property
+                // change will tell the transmit policy what it brought (slice-mode
+                // round 2, Codex): told here, once the caches above are in place.
+                TransmitModeMayHaveChanged?.Invoke();
             }
             else Tracing.TraceLine("sliceAdded:not mine " + slc.ToString(), TraceLevel.Info);
         }
@@ -7079,12 +7125,17 @@ namespace Radios
 
                             if (_RXVFO != oldRX || _TXVFO != oldTX)
                                 Tracing.TraceLine($"sliceRemoved:VFO re-derive RXVFO {oldRX}→{_RXVFO} TXVFO {oldTX}→{_TXVFO}", TraceLevel.Info);
+                            // By identity (repair 4): the selected slice removed is a
+                            // change even when its replacement takes the same
+                            // position; a lower slice removed only reindexes it.
+                            NoteReceiveSliceSelection("slice removed");
                         }
                     }
                     mySliceRemoved = true;
                     Tracing.TraceLine("sliceRemoved:mine, new count:" + ct.ToString() + ':' + slc.ToString(), TraceLevel.Info);
                     ObserveOwnSliceRemoved(binding, slc);
                     SliceCountChanged?.Invoke();
+                    TransmitModeMayHaveChanged?.Invoke();
                     // #58 and #117: one census after the set settles, and — when
                     // the operator asked for it — the receipt saying the change
                     // is provisional. Releasing three slices in a burst still
@@ -8360,6 +8411,10 @@ namespace Radios
             }
             if (_Transmit != oldTransmit)
             {
+                // #1156: wake the remote-audio loop so the transmit gate sees
+                // the key edge at once. Signalled directly, before the event,
+                // so a subscriber that throws cannot stop it being delivered.
+                SignalRemoteAudioWake();
                 raiseTransmitChange(_Transmit);
             }
         }
@@ -8839,6 +8894,10 @@ namespace Radios
                     EnqueueKeyOn(keyedOn, keyedOn?.CurrentCommandConnection, "a key-on");
                     return;
                 }
+                // Sprint 49 Track H2 (S13): an unkey request is recorded for the
+                // transmit capture swap; the key-down is recorded in EnqueueKeyOn,
+                // after every refusal. Bookkeeping only (FlexBase.TxCaptureTry.cs).
+                NoteTxKeyUpRequested();
                 CancelSlicePlayback();
                 // The key this OFF ends (round 12, Codex's #596 F5): the one
                 // current when it was asked, not whichever is latest when it runs.
@@ -8882,6 +8941,11 @@ namespace Radios
             // and for the one Fix tool key the operator said Yes to (J3, repair 5)
             // asked silently, never refused.
             if (!t_tunerKeySkipsTransmitRules && !AskedSilentlyForAdmittedKey(this) && RefusedByTransmitRules("transmit")) return;
+            // Sprint 49 Track H2 (S13): our key-down is recorded, never held, once
+            // every refusal above has passed, so a transmit capture swap that has
+            // not yet begun its stop is refused rather than stopping the microphone
+            // under a new over. Bookkeeping only (FlexBase.TxCaptureTry.cs).
+            NoteTxKeyDownAdmitted();
             if (TxReferenceArmed) txFilePlayer.RestartOnNextBuffer();
             // A new transmission, counted under the falling cue's gate before
             // it is queued (repair round 6, #863 S1): a falling cue being
@@ -9104,6 +9168,16 @@ namespace Radios
             // assume a live radio (same teardown crash class as FilterLow).
             get { return (theRadio?.ActiveSlice != null); }
         }
+
+        /// <summary>
+        /// The slice the active-slice properties read and write right now, as
+        /// an opaque identity to compare by reference; null with none. Not
+        /// <see cref="RXVFO"/>: setting RXVFO changes the number at once but
+        /// only QUEUES the slice's activation, so for a moment the number names
+        /// the new slice while every read still reaches the old one (Sprint 49
+        /// Track E repair round 2, B1).
+        /// </summary>
+        public object? ActiveSliceIdentity => theRadio?.ActiveSlice;
 
         /// <summary>
         /// Letter of the active (RX) slice, e.g. "A". Empty if no active slice.
@@ -9541,6 +9615,72 @@ namespace Radios
             return ((vfo >= 0) & (vfo < MyNumSlices));
         }
 
+        private int _rxSliceChoices;
+        // The receive slice OBJECT the count last saw selected (guarded by
+        // mySlices). Compared by reference: a slice is its object, not its
+        // position, which a roster change shifts (QB Track J).
+        private Slice _rxSliceSeen;
+
+        /// <summary>
+        /// How many times the selected receive slice has CHANGED, by identity
+        /// (Sprint 49 Track N2 repair 4, Codex's third re-check): every effective
+        /// change, whoever made it: the app's <see cref="RXVFO"/> setter (which
+        /// JumpToSlice, <see cref="CurVFO"/> and the operator switch reach), the
+        /// radio's own ActiveSlice report, a slice arriving active, the selected
+        /// slice removed, or the slice identity restored after an allocation.
+        /// A pending memory recall is retired by any of them: the slice alone
+        /// cannot see a move away and back, because the round trip restores it.
+        /// A duplicate report of the current slice, or the same slice merely
+        /// moving to another position when a lower one comes or goes, is not a
+        /// change and is not counted. Reading it first catches up with any
+        /// writer that did not say so (a safety net; every known writer does).
+        /// </summary>
+        public int RXSliceChoices
+        {
+            get
+            {
+                NoteReceiveSliceSelection("read");
+                return System.Threading.Volatile.Read(ref _rxSliceChoices);
+            }
+        }
+
+        /// <summary>
+        /// The selected receive slice's identity: the slice object itself, or
+        /// null when none is selected. Stable across roster changes that only
+        /// reindex it, unlike <see cref="RXVFO"/>, which is a list position
+        /// (repair 4: a position confused a replacement at the same position
+        /// with the same slice, and a reindex of the same slice with a move).
+        /// </summary>
+        public object RXSliceIdentity
+        {
+            get
+            {
+                lock (mySlices)
+                    return ((_RXVFO >= 0) && (_RXVFO < mySlices.Count)) ? mySlices[_RXVFO] : null;
+            }
+        }
+
+        /// <summary>
+        /// Count a change of the selected receive slice, when the slice now
+        /// selected is a different object from the one last seen. Called by
+        /// every writer of the receive slice position and of the roster, after
+        /// its write.
+        /// </summary>
+        internal void NoteReceiveSliceSelection(string why)
+        {
+            Slice was, now;
+            int choices;
+            lock (mySlices)
+            {
+                now = ((_RXVFO >= 0) && (_RXVFO < mySlices.Count)) ? mySlices[_RXVFO] : null;
+                if (ReferenceEquals(now, _rxSliceSeen)) return;
+                was = _rxSliceSeen;
+                _rxSliceSeen = now;
+                choices = System.Threading.Interlocked.Increment(ref _rxSliceChoices);
+            }
+            Tracing.TraceLine($"RXSlice:selection {was?.Letter ?? "none"}→{now?.Letter ?? "none"} ({why}) choices={choices}", TraceLevel.Info);
+        }
+
         // Note that VFOToSlice(RXVFO) is the ActiveSlice.
         internal int _RXVFO = noVFO;
         public int RXVFO
@@ -9552,6 +9692,8 @@ namespace Radios
                 {
                     int old = _RXVFO;
                     _RXVFO = value;
+                    // Counted before anything is sent (repair 3), by identity (repair 4).
+                    NoteReceiveSliceSelection("setter");
                     Tracing.TraceLine($"RXVFO:{old}→{value} valid={ValidVFO(value)} slices={MyNumSlices}", TraceLevel.Info);
                     // A spoken tuning correction was about the slice left behind (R3),
                     // and so was Home's return status (round three).
@@ -9828,6 +9970,19 @@ namespace Radios
         // per SLICE since repair round 3 (EchoGuardFor), armed against that
         // slice's own value.
 
+        private int _rxFrequencyRequests;
+
+        /// <summary>
+        /// How many times the app has asked for a receive frequency (every write
+        /// of <see cref="RXFrequency"/>, which <see cref="Frequency"/> and, while
+        /// it shows receive, <see cref="VirtualRXFrequency"/> reach), counted before anything
+        /// is sent. A pending memory recall is retired by any of them (Sprint 49
+        /// Track N2 repair 2, Codex's R1): a tune can leave no mark in the
+        /// radio's reported state, because the radio's later report of the
+        /// recall's own frequency overwrites the tune's cached value.
+        /// </summary>
+        public int RXFrequencyRequests => System.Threading.Volatile.Read(ref _rxFrequencyRequests);
+
         public ulong RXFrequency
         {
             get
@@ -9843,6 +9998,7 @@ namespace Radios
             }
             set
             {
+                System.Threading.Interlocked.Increment(ref _rxFrequencyRequests);   // Sprint 49 Track N2 repair 2
                 // The slice is taken HERE, at the key (repair round 3): the
                 // queued write goes to this slice whatever is selected by the
                 // time it runs.
@@ -10113,6 +10269,56 @@ namespace Radios
                 return ModeRequestOutcome.RefusedNotRunning;
             }
             return ModeRequestOutcome.Sent;
+        }
+
+        /// <summary>
+        /// The mode of the slice the radio has DESIGNATED to transmit, read live
+        /// from that slice; empty when no slice of ours is designated (Sprint 49
+        /// Track H2, slice-mode round 2). Unlike <see cref="TXModeAsReported"/>,
+        /// which follows the position <see cref="TXVFO"/> even after the radio
+        /// has taken the designation away, this checks the designation itself.
+        /// </summary>
+        public string DesignatedTransmitMode
+        {
+            get
+            {
+                try { return DesignatedTransmitSlice()?.DemodMode ?? ""; }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLine("DesignatedTransmitMode: " + ex.Message, TraceLevel.Warning);
+                    return "";
+                }
+            }
+        }
+
+        /// <summary>
+        /// The ACTIVE slice's mode, read live (slice-mode round 2): the radio's
+        /// active slice when it is ours, else the slice of ours marked active,
+        /// else the last active mode reported. Never the transmit mode, which
+        /// <see cref="Mode"/> reads while transmitting.
+        /// </summary>
+        public string ActiveSliceModeAsReported
+        {
+            get
+            {
+                try
+                {
+                    Slice s = theRadio?.ActiveSlice;
+                    if (s == null || !myClient(s.ClientHandle))
+                    {
+                        s = null;
+                        lock (mySlices)
+                            foreach (Slice candidate in mySlices)
+                                if (candidate.Active) { s = candidate; break; }
+                    }
+                    return s?.DemodMode ?? _RXMode ?? "";
+                }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLine("ActiveSliceModeAsReported: " + ex.Message, TraceLevel.Warning);
+                    return _RXMode ?? "";
+                }
+            }
         }
 
         /// <summary>
@@ -10724,6 +10930,13 @@ namespace Radios
             return active;
         }
 
+        // Sprint 49 Track E (E12): the radio rows carry the names every noise
+        // surface uses (ruled 2026-11-07, question 1), so the window, the menu
+        // and the noise layer call one engine by one name. The computer's
+        // engines follow, appended by the app (Radios cannot see the catalog).
+        // The Noise Blanker, Wideband NB and the Audio Peak Filter get no line:
+        // every model has them and they need no licence, so a line could only
+        // say "available" (the rule stated above the dummy-load line).
         private List<string> BuildNoiseReductionStatuses(Radio radio)
         {
             var lines = new List<string>();
@@ -10737,7 +10950,7 @@ namespace Radios
             bool cwOrFm = mode.StartsWith("cw") || mode.Contains("fm");
             bool nrModeAllowed = !cwOrFm;
 
-            lines.Add(BuildBaseNoiseStatus("Noise Reduction (Basic NR)",
+            lines.Add(BuildBaseNoiseStatus("Standard NR",
                 NoiseReduction == OffOnValues.on,
                 hasSlice, nrModeAllowed, "not available in CW or FM modes"));
 
@@ -10752,19 +10965,19 @@ namespace Radios
             bool advancedNrSupported = NeuralNRHardwareSupported;
             string advancedNrReason = advancedNrSupported ? "" : "requires 8000-series radio";
 
-            lines.Add(BuildAdvancedNoiseStatus("Noise Reduction (RNN)",
+            lines.Add(BuildAdvancedNoiseStatus("Neural NR",
                 NeuralNoiseReduction == OffOnValues.on,
                 advancedNrSupported, advancedNrReason,
                 hasSlice, nrModeAllowed, "not available in CW or FM modes",
                 licenseFeature, licenseReported, licenseEnabled));
 
-            lines.Add(BuildAdvancedNoiseStatus("Noise Reduction (NRF)",
+            lines.Add(BuildAdvancedNoiseStatus("NR Filter",
                 NoiseReductionFilter == OffOnValues.on,
                 advancedNrSupported, advancedNrReason,
                 hasSlice, nrModeAllowed, "not available in CW or FM modes",
                 licenseFeature, licenseReported, licenseEnabled));
 
-            lines.Add(BuildAdvancedNoiseStatus("Noise Reduction (NRS)",
+            lines.Add(BuildAdvancedNoiseStatus("Spectral NR",
                 SpectralNoiseReduction == OffOnValues.on,
                 advancedNrSupported, advancedNrReason,
                 hasSlice, nrModeAllowed, "not available in CW or FM modes",
@@ -10772,7 +10985,7 @@ namespace Radios
 
             // Not licence-gated (#746): reported like the basic NR above, so
             // this tab stops calling it unsubscribed on a radio that runs it.
-            lines.Add(BuildBaseNoiseStatus("Noise Reduction (NRL)",
+            lines.Add(BuildBaseNoiseStatus("Legacy NR",
                 NoiseReductionLegacy == OffOnValues.on,
                 hasSlice, nrModeAllowed, "not available in CW or FM modes"));
 
@@ -10792,11 +11005,11 @@ namespace Radios
             bool fmMode = mode.Contains("fm");
             bool anfModeAllowed = !fmMode;
 
-            lines.Add(BuildBaseNoiseStatus("Auto Notch (Basic ANF)",
+            lines.Add(BuildBaseNoiseStatus("Standard Auto-Notch",
                 ANF == OffOnValues.on,
                 hasSlice, anfModeAllowed, "not available in FM mode"));
 
-            lines.Add(BuildAdvancedNoiseStatus("Auto Notch (ANFT)",
+            lines.Add(BuildAdvancedNoiseStatus("FFT Auto-Notch",
                 AutoNotchFFT == OffOnValues.on,
                 true, "",
                 hasSlice, anfModeAllowed, "not available in FM mode",
@@ -10805,7 +11018,7 @@ namespace Radios
             // ANFL is not licence-gated: an unlicensed 8600 accepted lms_anf
             // and applied it (measured 2026-10-27, #746). ANFT above is, and
             // keeps its licence line.
-            lines.Add(BuildBaseNoiseStatus("Auto Notch (ANFL)",
+            lines.Add(BuildBaseNoiseStatus("Legacy Auto-Notch",
                 AutoNotchLegacy == OffOnValues.on,
                 hasSlice, anfModeAllowed, "not available in FM mode"));
 
@@ -11365,8 +11578,8 @@ namespace Radios
         }
 
         // The values are the same for the wide band NB.
-        internal const int NoiseBlankerValueMin = 0;
-        internal const int NoiseBlankerValueMax = 100;
+        public const int NoiseBlankerValueMin = 0;
+        public const int NoiseBlankerValueMax = 100;
         internal const int NoiseBlankerValueIncrement = 5;
         public int NoiseBlankerLevel
         {
@@ -11412,10 +11625,10 @@ namespace Radios
             }
         }
 
-        internal const int NoiseReductionValueMin = 0;
-        internal const int NoiseReductionValueMax = 100;
+        public const int NoiseReductionValueMin = 0;
+        public const int NoiseReductionValueMax = 100;
         internal const int NoiseReductionValueIncrement = 5;
-        internal int NoiseReductionLevel
+        public int NoiseReductionLevel
         {
             get { return theRadio?.ActiveSlice?.NRLevel ?? 0; }
             set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("NoiseReductionLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRLevel = value; })); } }
@@ -11448,8 +11661,8 @@ namespace Radios
         }
 
         // Spectral Subtraction Noise Reduction (NRS)
-        internal const int SpectralNoiseReductionValueMin = 0;
-        internal const int SpectralNoiseReductionValueMax = 100;
+        public const int SpectralNoiseReductionValueMin = 0;
+        public const int SpectralNoiseReductionValueMax = 100;
         internal const int SpectralNoiseReductionValueIncrement = 5;
         public OffOnValues SpectralNoiseReduction
         {
@@ -11467,15 +11680,19 @@ namespace Radios
                 }
             }
         }
-        internal int SpectralNoiseReductionLevel
+        // Sprint 49 Track E: public, and gated the way its switch is gated, so a
+        // level row on a radio that cannot run Spectral NR refuses with the same
+        // ladder (hardware first, then the licence) instead of sending a write
+        // the radio ignores (#725, #752).
+        public int SpectralNoiseReductionLevel
         {
             get { return theRadio?.ActiveSlice?.NRSLevel ?? 0; }
-            set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("SpectralNoiseReductionLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRSLevel = value; }), "NRSLevel"); } }
+            set { if (RefuseCapabilityWrite(RadioCapability.NoiseReductionSpectral)) return; if (HasActiveSlice) { NoteOperatorChangedRadioSetting("SpectralNoiseReductionLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRSLevel = value; }), "NRSLevel"); } }
         }
 
         // Noise Reduction with Filter (NRF)
-        internal const int NoiseReductionFilterValueMin = 0;
-        internal const int NoiseReductionFilterValueMax = 100;
+        public const int NoiseReductionFilterValueMin = 0;
+        public const int NoiseReductionFilterValueMax = 100;
         internal const int NoiseReductionFilterValueIncrement = 5;
         public OffOnValues NoiseReductionFilter
         {
@@ -11493,10 +11710,11 @@ namespace Radios
                 }
             }
         }
-        internal int NoiseReductionFilterLevel
+        // Sprint 49 Track E: public and gated like its switch (see SpectralNoiseReductionLevel).
+        public int NoiseReductionFilterLevel
         {
             get { return theRadio?.ActiveSlice?.NRFLevel ?? 0; }
-            set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("NoiseReductionFilterLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRFLevel = value; }), "NRFLevel"); } }
+            set { if (RefuseCapabilityWrite(RadioCapability.NoiseReductionFilter)) return; if (HasActiveSlice) { NoteOperatorChangedRadioSetting("NoiseReductionFilterLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRFLevel = value; }), "NRFLevel"); } }
         }
 
         // Neural noise reduction (RNN) - toggle only
@@ -11536,8 +11754,8 @@ namespace Radios
         }
 
         // Legacy LMS Auto-Notch Filter (ANFL)
-        internal const int AutoNotchLegacyLevelMin = 0;
-        internal const int AutoNotchLegacyLevelMax = 100;
+        public const int AutoNotchLegacyLevelMin = 0;
+        public const int AutoNotchLegacyLevelMax = 100;
         internal const int AutoNotchLegacyLevelIncrement = 10;
         public OffOnValues AutoNotchLegacy
         {
@@ -11554,7 +11772,7 @@ namespace Radios
                 }
             }
         }
-        internal int AutoNotchLegacyLevel
+        public int AutoNotchLegacyLevel
         {
             get { return theRadio?.ActiveSlice?.ANFL_Level ?? 0; }
             set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("AutoNotchLegacyLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.ANFL_Level = value; }), "ANFL_Level"); } }
@@ -11927,7 +12145,7 @@ namespace Radios
         public OffOnValues ProcessorOn
         {
             get { return (theRadio?.SpeechProcessorEnable == true) ? OffOnValues.on : OffOnValues.off; }
-            set { NoteOperatorChangedRadioSetting("ProcessorOn"); q.Enqueue((FunctionDel)(() => { theRadio.SpeechProcessorEnable = (value == OffOnValues.on) ? true : false; })); }
+            set { NoteOperatorChangedRadioSetting("ProcessorOn"); ProcessorSetThroughTheRigsSetter(value); q.Enqueue((FunctionDel)(() => { theRadio.SpeechProcessorEnable = (value == OffOnValues.on) ? true : false; })); }
         }
 
         public enum ProcessorSettings
@@ -13480,7 +13698,8 @@ namespace Radios
             }
         }
 
-        internal OffOnValues ANF
+        // Sprint 49 Track E: public, the basic auto-notch's first door ("Standard Auto-Notch").
+        public OffOnValues ANF
         {
             get { return (theRadio?.ActiveSlice?.ANFOn == true) ? OffOnValues.on : OffOnValues.off; }
             set
@@ -13494,10 +13713,10 @@ namespace Radios
             }
         }
 
-        internal const int AutoNotchLevelMin = 0;
-        internal const int AutoNotchLevelMax = 100;
+        public const int AutoNotchLevelMin = 0;
+        public const int AutoNotchLevelMax = 100;
         internal const int AutoNotchLevelIncrement = 10;
-        internal int AutoNotchLevel
+        public int AutoNotchLevel
         {
             get { return theRadio?.ActiveSlice?.ANFLevel ?? 0; }
             set
@@ -13525,10 +13744,10 @@ namespace Radios
             }
         }
 
-        internal const int AutoPeakLevelMin = 0;
-        internal const int AutoPeakLevelMax = 100;
+        public const int AutoPeakLevelMin = 0;
+        public const int AutoPeakLevelMax = 100;
         internal const int AutoPeakLevelIncrement = 10;
-        internal int AutoPeakLevel
+        public int AutoPeakLevel
         {
             get { return theRadio?.ActiveSlice?.APFLevel ?? 0; }
             set

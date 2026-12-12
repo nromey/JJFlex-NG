@@ -209,9 +209,126 @@ namespace JJFlexWpf
 
         /// <summary>Whether JJ Neural NR (RNNoise) is enabled.</summary>
         public bool RNNoiseEnabled { get; set; }
+        public int ReceiveDenoiseVersion { get; set; }
+        public bool ReceiveVoiceModesOnly { get; set; } = true;
+        public ReceiveDenoiseSlotConfig ReceiveNeural { get; set; } = new();
+        public ReceiveDenoiseSlotConfig ReceiveSpectral { get; set; } = new();
 
-        /// <summary>RNNoise wet/dry mix strength 0.0-1.0.</summary>
-        public float RNNoiseStrength { get; set; } = 0.8f;
+        /// <summary>
+        /// The live transmit noise choices (S17, ruled 2026-11-18 21:35: "if
+        /// receive does it, it should operate the same way"): both slots' on,
+        /// engine and settings, and the gate, saved here beside the receive
+        /// slots above, in the same app-wide file. Null until the first transmit
+        /// choice is saved, which leaves the chain at its shipped start (both
+        /// slots off). <see cref="TransmitNoiseConfig"/> reads and writes it.
+        /// </summary>
+        public Radios.TxNoiseSetup? TransmitNoise { get; set; }
+
+        /// <summary>
+        /// The receive parametric equaliser (Sprint 49 Track I, #1240): app-wide,
+        /// beside the receive noise choices, as receive noise settings are (Noel
+        /// 2026-10-31). Null until first saved, which means off.
+        /// </summary>
+        public Radios.ParametricEqSetup? ReceiveEq { get; set; }
+
+        private bool _radioProcessorOffWithCompressor = true;
+
+        /// <summary>
+        /// "Turn off the radio's speech processor while the compressor is on"
+        /// (Sprint 49 Track CL, #1278; Noel 2026-11-23 20:42: "if we turn on
+        /// compressor, we turn off speech processing settings either that or
+        /// have a setting"). Default on; an operator who wants both clears it.
+        /// App-wide, here, because it is a policy about this computer's chain,
+        /// not a sound; the record of what was changed on which radio is the
+        /// handoff's own, per radio.
+        /// </summary>
+        /// <remarks>
+        /// Setting it (the serializer reading a file that has it, or the
+        /// operator's switch) also writes
+        /// <see cref="RadioProcessorOffWithCompressorInForce"/>, which is what
+        /// the handoff's tick reads. A file from before the setting existed
+        /// does not carry the element, so it never runs this setter and the
+        /// value in force stays at its default, on.
+        /// </remarks>
+        public bool RadioProcessorOffWithCompressor
+        {
+            get => _radioProcessorOffWithCompressor;
+            set { _radioProcessorOffWithCompressor = value; RadioProcessorOffWithCompressorInForce = value; }
+        }
+
+        private static volatile bool _radioProcessorOffInForce = true;
+
+        /// <summary>The setting as last read from the operator's file or switched by the operator: what the handoff acts on. Every config is read from the one app-wide file, so the last one read is the operator's.</summary>
+        public static bool RadioProcessorOffWithCompressorInForce
+        {
+            get => _radioProcessorOffInForce;
+            internal set => _radioProcessorOffInForce = value;
+        }
+
+        /// <summary>
+        /// Noise favourites (Sprint 49 Track E): ONE ordered list across the
+        /// radio and the computer and both subjects, app-wide. The list order
+        /// is the bracket keys' order (Noel 2026-11-07 21:16: arrangeable); an
+        /// entry may carry a model, so "NNR Premium CW" and "NNR Standard CW"
+        /// are two favourites side by side.
+        /// </summary>
+        public List<NoiseFavourite> NoiseFavourites { get; set; } = new();
+
+        /// <summary>Per-mode memory, replacing the retired "Voice Modes Only" switch (ruled 2026-11-02 and 2026-11-07, question 4).</summary>
+        public NoiseModeMemoryConfig NoiseModeMemory { get; set; } = new();
+
+        /// <summary>"Say delays when choosing an engine" (ruled, departure D3): the receive half, default on.</summary>
+        public bool NoiseSayDelays { get; set; } = true;
+
+        /// <summary>Engines whose Advanced levers the operator last left revealed on Home (remembered per engine).</summary>
+        public List<string> NoiseAdvancedEngines { get; set; } = new();
+
+        /// <summary>
+        /// Whether a computer engine swap cross-fades (#873's switch for slower
+        /// machines; Settings, Advanced). Default on.
+        /// </summary>
+        public bool NoiseCrossFade { get; set; } = true;
+
+        /// <summary>
+        /// The three engine-change switches on receive (#873, ruled by Noel
+        /// 2026-11-08 12:57: "three switches"; Sprint 49 Track P). Independent:
+        /// all off is a silent switch, for comparing engines. Speech (default
+        /// on, today's behaviour) says the sentence for one receive computer
+        /// engine taking over from another; Beep (default off) plays a short
+        /// pitched beep then; Mute (default off) puts a short radio-style gap in
+        /// the receive audio at the switch. Receive only (ruled 12:55).
+        /// </summary>
+        public bool NoiseSwitchSpeech { get; set; } = true;
+
+        /// <summary>The Beep switch; see <see cref="NoiseSwitchSpeech"/>.</summary>
+        public bool NoiseSwitchBeep { get; set; }
+
+        /// <summary>The Mute switch; see <see cref="NoiseSwitchSpeech"/>.</summary>
+        public bool NoiseSwitchMute { get; set; }
+
+        /// <summary>
+        /// The WDSP helper's queue depth for receive engines, in 10 ms frames
+        /// (#873, X6 ruled yes 2026-11-19, after Noel 2026-11-06 11:52): the
+        /// standard models and NR2 (default 2) and the premium models (default
+        /// 3), on Settings, Advanced, behind its guard checkbox. Each frame is
+        /// 10 ms more delay and 10 ms more room before an answer is late. Takes
+        /// effect when an engine is next built. Transmit keeps the ruled defaults.
+        /// </summary>
+        public int HelperQueueDepthStandard { get; set; } = WdspPipelineDepth.NnrStandard;
+
+        /// <summary>The premium models' queue depth; see <see cref="HelperQueueDepthStandard"/>.</summary>
+        public int HelperQueueDepthPremium { get; set; } = WdspPipelineDepth.NnrPremium;
+
+        /// <summary>The Settings Advanced tab's guard checkbox: its fields are enabled only once this is ticked.</summary>
+        public bool AdvancedSettingsUnderstood { get; set; }
+
+        /// <summary>
+        /// RNNoise wet/dry mix strength 0.0-1.0, the legacy field older builds
+        /// read (ReceiveDenoiseConfig dual-writes it). Its initialiser is what a
+        /// brand-new setup gets, through ReceiveDenoiseConfig.Map's legacy branch,
+        /// so it comes from the one source (#1019, floor 10).
+        /// </summary>
+        public float RNNoiseStrength { get; set; } = Radios.NoiseFloor.DefaultStrength("rnnoise", Radios.DenoiseDirection.Receive);
 
         /// <summary>Auto-disable RNNoise in CW/digital modes.</summary>
         public bool RNNoiseAutoDisableNonVoice { get; set; } = true;
@@ -553,6 +670,21 @@ namespace JJFlexWpf
             // This computer's link and speakers (J1, J2): one setting each.
             OpusTxSampleRate = from.OpusTxSampleRate;
             PcOutputVolumeDb = from.PcOutputVolumeDb;
+            // Sprint 49's noise settings on Settings' Noise and Advanced tabs, met
+            // at the trial merge with main (2026-12-12), where this guard found
+            // them lost with no radio connected: all app-wide, the operator's or
+            // this computer's (the queue depths are this computer's helper). The
+            // favourites are NOT here: Home's noise layer changes them too, saving
+            // only the radio's copy, so a connect copying the root's over it would
+            // undo that change. They ride PersistUserScope's own list instead.
+            NoiseSayDelays = from.NoiseSayDelays;
+            NoiseCrossFade = from.NoiseCrossFade;
+            NoiseSwitchSpeech = from.NoiseSwitchSpeech;
+            NoiseSwitchBeep = from.NoiseSwitchBeep;
+            NoiseSwitchMute = from.NoiseSwitchMute;
+            HelperQueueDepthStandard = from.HelperQueueDepthStandard;
+            HelperQueueDepthPremium = from.HelperQueueDepthPremium;
+            AdvancedSettingsUnderstood = from.AdvancedSettingsUnderstood;
         }
 
         /// <summary>Per-slot meter tone configurations. LEGACY: retained so old
@@ -783,6 +915,8 @@ namespace JJFlexWpf
                 // than immortalising the old one.
                 if (loaded != null)
                 {
+                    // Sprint 49 Track I: the live transmit choices' version 1 upgrade (S7, N1).
+                    loaded.TransmitNoise?.AfterLoad();
                     MeterConfigMigration.Migrate(loaded);
                     loaded.UpgradeCountdownDefaults();
                 }
@@ -813,6 +947,13 @@ namespace JJFlexWpf
             // paths below.
             MeterConfigMigration.Migrate(config);
             config.UpgradeCountdownDefaults();
+            // Last, so a config it saves already carries every migration above
+            // (#1019, ruled S3: a saved receive RNNoise 0.8 moves to 0.9 once).
+            string canonical = CanonicalDir(configDir);
+            ReceiveNoiseFloorMove.Apply(config, canonical, c =>
+            {
+                if (!c.WriteTo(canonical)) throw new IOException("the moved config could not be saved");
+            });
             return config;
         }
 
@@ -959,6 +1100,11 @@ namespace JJFlexWpf
             rootConfig.SpeechVerbosity = chosen.SpeechVerbosity;
             // #1339, batch 32: and every other setting Settings edits.
             rootConfig.TakeSettingsChoicesFrom(chosen);
+            // Sprint 49's noise favourites (trial merge, 2026-12-12): kept by this
+            // save only. NOT copied over a radio's at connect (TakeSettingsChoicesFrom
+            // explains why); where they live for good is an open merge question.
+            rootConfig.NoiseFavourites = (chosen.NoiseFavourites ?? new List<NoiseFavourite>())
+                .ConvertAll(f => new NoiseFavourite { EngineId = f.EngineId, Model = f.Model, Name = f.Name });
             rootConfig.Save(rootConfigDir);
         }
 
