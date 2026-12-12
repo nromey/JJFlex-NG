@@ -1170,8 +1170,8 @@ namespace Radios
         }
 
         /// <summary>
-        /// The owner's generic connect-time writes — TNF, MicInput, VOX, CW
-        /// break-in, TX1, and the CW keyer restore — run INSIDE the
+        /// The owner's generic connect-time writes — TNF, MicInput, TX1, and
+        /// the CW keyer restore — run INSIDE the
         /// established-station phase under the full gate (hold, intent,
         /// ownership, roster, station established), before the final profile
         /// choices, DISPATCHED with the orchestrator's recheck immediately
@@ -1182,7 +1182,8 @@ namespace Radios
         /// decisions and the assessment, and TNF was written at Connect
         /// before any fact existed. The keyer values are written to the
         /// radio directly — the i_* setters enqueue through a loop that is
-        /// not up yet and would drop them.
+        /// not up yet and would drop them. Until #1375 (2026-12-11) this also
+        /// wrote VOX off and CW break-in off; it no longer touches either.
         /// </summary>
         private ProfileActionOutcome RunOwnerInitialization(StationOperation operation, Func<string> refusalAtWrite)
         {
@@ -1208,17 +1209,25 @@ namespace Radios
                 // the behaviour, not an oversight. The register's #590 said
                 // the opposite for one day and was corrected; do not "fix"
                 // this from a summary. Loosening the entry test would also
-                // loosen it for MicInput, VOX and the keyer below.
+                // loosen it for MicInput, TX1 and the keyer below.
                 r.TNFEnabled = true;
                 if (!RemoteRig)
                 {
                     // mic_input is station-global and outlives the session (audit 1.7).
                     SetMicInputTracked(r, "mic");   // echoed to its writer; its echo tied to this write (round six)
                 }
-                // Radio-persistent: an owner who deliberately set either gets it
-                // reset every time we connect (audit 1.4).
-                r.SimpleVOXEnable = false;
-                r.CWBreakIn = false;
+                // VOX and CW break-in are NOT written here, on purpose (#1375,
+                // RULED by Noel 2026-12-11 13:56, shape A1: "that way it keeps
+                // what it's set in the mic profile"). Jim's "Turn the Vox off"
+                // wrote both off on every open (2.2.5.7, 2019, no reason
+                // recorded). VOX lives in the radio's MICROPHONE profile, which
+                // autosaves (#678), so that write very likely erased the
+                // owner's stored VOX rather than overriding it for a session,
+                // and it hit exactly the owner who asked us to manage their
+                // profiles. Break-in is the CW half of the same feature and
+                // goes with it. Do not put either back without a new ruling:
+                // writing VOX ON here instead would be a VOX enable edge on
+                // every connect (#819).
                 // TX1 RCA by default for compatibility: an interlock write,
                 // radio-persistent, on every open.
                 r.TX1Enabled = true;
@@ -1235,7 +1244,7 @@ namespace Radios
                 return ProfileActionOutcome.Refused;
             }
             if (!written) return ProfileActionOutcome.Queued;
-            Tracing.TraceLine("StationConnect: owner initialisation written (TNF on, MicInput, VOX off, CW break-in off, TX1 on, keyer restore)",
+            Tracing.TraceLine("StationConnect: owner initialisation written (TNF on, MicInput, TX1 on, keyer restore; VOX and CW break-in left as the radio has them)",
                 TraceLevel.Info);
             return ProfileActionOutcome.Confirmed;
         }
@@ -1700,8 +1709,9 @@ namespace Radios
         // ------------------------------------------------------------------
 
         /// <summary>
-        /// The startup chain's radio-persistent writes — MicInput, VOX,
-        /// CW break-in, TX1, the CW keyer restore — are the OWNER's to make.
+        /// The startup chain's radio-persistent writes — MicInput, TX1, the
+        /// CW keyer restore (and VOX and CW break-in off until #1375 removed
+        /// those two writes) — are the OWNER's to make.
         /// On any other connection they would overwrite the owner's chain
         /// outside anything the live-audio snapshot captures, so they are
         /// suppressed rather than merely moved (design step 8; ruling #590).

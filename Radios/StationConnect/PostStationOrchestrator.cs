@@ -127,8 +127,9 @@ namespace Radios.StationConnect
         /// <summary>The profile-evidence sequence now, for "after the send".</summary>
         long ProfileSequence { get; }
 
-        /// <summary>The owner's generic initialisation: TNF, MicInput, VOX,
-        /// CW break-in, TX1, the keyer restore. Called only under the full
+        /// <summary>The owner's generic initialisation: TNF, MicInput, TX1,
+        /// the keyer restore (VOX and CW break-in are left as the radio has
+        /// them, #1375). Called only under the full
         /// gate; the delegate MUST call <paramref name="refusalAtWrite"/>
         /// immediately before writing and refuse on a non-null answer.
         /// Returns Confirmed (written), Refused, or Queued.</summary>
@@ -177,7 +178,10 @@ namespace Radios.StationConnect
     /// applied-state boundary, kept looping past a refusal, ran the owner's
     /// MicInput/VOX/CWBreakIn/TX1/keyer writes after the whole phase and its
     /// assessment (even after an Unconfirmed station), and its only test was
-    /// a source-order pin (review section 1 step 8; section 6). This is the
+    /// a source-order pin (review section 1 step 8; section 6). The VOX and
+    /// CW break-in writes have since been removed outright (#1375,
+    /// 2026-12-11): the owner initialisation leaves both as the radio's
+    /// microphone profile has them. This is the
     /// algorithm behind a port narrow enough for a fake to drive with the
     /// fake clock, so the ordering is a behavioural test.</para>
     /// <para>A selection is CONFIRMED by two independent things: the radio's
@@ -280,7 +284,7 @@ namespace Radios.StationConnect
             }
             else
             {
-                _port.Trace("owner initialisation (TNF, MicInput, VOX, CW break-in, TX1, keyer) NOT run — "
+                _port.Trace("owner initialisation (TNF, MicInput, TX1, keyer) NOT run — "
                     + (baseSituation.ChangeNothingArmed ? "the hold is armed"
                         : baseSituation.Ownership != RadioOwnership.Mine ? "not the declared owner"
                         : baseSituation.Intent != ProfileGuestIntent.LoadMineAndPutBack ? "intent is " + baseSituation.Intent
