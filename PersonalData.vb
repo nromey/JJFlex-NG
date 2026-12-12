@@ -856,7 +856,7 @@ Public Class PersonalData
     ''' from the licence file the transmit lockout reads, because Settings wins
     ''' where the two disagree (Noel, 2026-11-23). <c>Stored</c> is what that file
     ''' holds (Extra when there is no file, or it does not read, as it always
-    ''' has); <c>Shown</c> is it as one of the four offered classes. A new
+    ''' has); <c>Shown</c> is it as one of the five offered classes. A new
     ''' operator (<paramref name="opName"/> Nothing) opens on General.
     ''' </summary>
     Friend Shared Function LicenseClassAtOpen(configDir As String, legacyDir As String, opName As String) As (Stored As Bands.Licenses, Shown As Bands.Licenses)
@@ -868,8 +868,8 @@ Public Class PersonalData
 
     ''' <summary>
     ''' The class the operator record's own <c>License</c> carries after a form
-    ''' save (#1239), kept in step with the licence file, which the band display
-    ''' (ShowBands) reads: the chosen class when it was chosen (or the operator
+    ''' save (#1239), kept in step with the licence file, which the transmit
+    ''' lockout and the band notices read: the chosen class when it was chosen (or the operator
     ''' is new), otherwise the class the licence file already holds.
     ''' </summary>
     Friend Shared Function RecordLicenseClass(stored As Bands.Licenses, shown As Bands.Licenses, chosen As Bands.Licenses,

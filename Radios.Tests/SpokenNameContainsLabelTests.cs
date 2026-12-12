@@ -79,7 +79,6 @@ namespace Radios.Tests
             [("JJFlexWpf/Dialogs/SettingsDialog.xaml", "Debounce tuning speech (group rapid steps)")] = Fuller, // announced "Debounce tuning speech"
             [("JJFlexWpf/Dialogs/SettingsDialog.xaml", "Band boundary notifications")] = Fuller, // announced "Notify when tuning near band boundaries"
             [("JJFlexWpf/Dialogs/SettingsDialog.xaml", "TX band lockout")] = Fuller, // announced "Prevent transmitting outside licensed bands"
-            [("JJFlexWpf/Dialogs/SettingsDialog.xaml", "Enforce transmit rules (60m channels, power limits)")] = Fuller, // announced "Enforce transmit parameters based on published amateur radio rules"
             [("JJFlexWpf/Dialogs/SettingsDialog.xaml", "Mute the headphone output")] = Fuller, // announced "Mute the radio's headphone output"
             [("JJFlexWpf/Dialogs/SettingsDialog.xaml", "Mute the line out output")] = Fuller, // announced "Mute the radio's line out output"
             [("JJFlexWpf/Dialogs/SettingsDialog.xaml", "Mute the front panel speaker")] = Fuller, // announced "Mute the radio's front panel speaker"
@@ -195,6 +194,38 @@ namespace Radios.Tests
                 "These controls are announced by words that do not contain what they show. "
                 + "Make the spoken name contain the label, or, if the difference is deliberate, "
                 + "add it to ShownNotInName with the reason:\n" + string.Join("\n", unexplained));
+        }
+
+        /// <summary>
+        /// Repair round 1 of junk box batch 31 (the Codex and Opus #1161 checks):
+        /// <see cref="SpokenNameScan"/> follows only controls whose XAML carries a
+        /// spoken name, so a control whose label AND spoken name are both set in
+        /// code is invisible to it, and a future edit could make the two differ
+        /// with every test green. These two are held explicitly: each one's label
+        /// and spoken name come from the same Lexicon key. The scanner's gap
+        /// itself is for the register.
+        /// </summary>
+        [Theory]
+        [InlineData("JJFlexWpf/Dialogs/SettingsDialog.xaml.cs", "EnforceTxRulesCheckbox", "settings.license.enforce_tx_rules_label")]
+        [InlineData("JJFlexWpf/Dialogs/SettingsDialog.CallsignCheck.cs", "RequireCallsignCheckbox", "settings.license.require_callsign_label")]
+        public void A_checkbox_labelled_and_named_in_code_takes_both_from_one_key(string file, string control, string key)
+        {
+            string src = File.ReadAllText(Path.Combine(FieldKeyMapScan.RepoRoot(), file.Replace('/', Path.DirectorySeparatorChar)));
+            string flat = System.Text.RegularExpressions.Regex.Replace(src, @"\s+", " ");
+            // Built in pieces, so the Lexicon's key scan does not read these as keys.
+            string get = "Lexicon" + ".Get(\"" + key + "\")";
+            Assert.Contains(control + ".Content = " + get + ";", flat, StringComparison.Ordinal);
+            Assert.Matches(new System.Text.RegularExpressions.Regex(
+                @"AutomationProperties\.SetName\(" + control + @", " + System.Text.RegularExpressions.Regex.Escape(get) + @"\);"), flat);
+            // And nowhere else is either set to anything different.
+            Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(flat, control + @"\.Content = ").Count);
+            Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(flat, @"SetName\(" + control + ",").Count);
+            // The XAML names it nowhere, which is why the scanner cannot see it.
+            string xaml = File.ReadAllText(Path.Combine(FieldKeyMapScan.RepoRoot(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml"));
+            int at = xaml.IndexOf("x:Name=\"" + control + "\"", StringComparison.Ordinal);
+            Assert.True(at > 0, control + " is not in the XAML");
+            string element = xaml.Substring(at, xaml.IndexOf("/>", at, StringComparison.Ordinal) - at);
+            Assert.DoesNotContain("AutomationProperties.Name", element, StringComparison.Ordinal);
         }
 
         [Fact]

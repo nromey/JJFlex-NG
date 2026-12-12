@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Radios
@@ -26,9 +27,10 @@ namespace Radios
     /// upper sideband data; everything else becomes USB. In the segment: USB,
     /// LSB, CW, DIGU, DIGL and RTTY are kept; AM, SAM, DSB, the FM modes and
     /// FreeDV become USB.</para>
-    /// <para><b>Not here:</b> the 2.8 kHz bandwidth check on the transmit
-    /// filter and any enforcement at transmit time. Nothing in this class
-    /// keys, refuses or limits power.</para>
+    /// <para><b>At transmit time</b> (#1161): <see cref="JudgeTransmission"/>
+    /// judges a transmission against this table, including the 2.8 kHz width of
+    /// the real transmit filter, for the "Enforce transmit rules" box. Nothing in
+    /// this class keys or limits power; the power limits are not enforced.</para>
     /// </remarks>
     public static class SixtyMeterChannels
     {
@@ -401,6 +403,289 @@ namespace Radios
             }
 
             return false;
+        }
+
+        // ---------------- at transmit time (#1161) ----------------
+
+        /// <summary>
+        /// The 60 m rules at transmit time (#1161, ruled by Noel 2026-11-19 and
+        /// 2026-11-26): whether a transmission at <paramref name="carrierHz"/> in
+        /// <paramref name="mode"/> is lawful under this table, and if not, why.
+        /// </summary>
+        /// <param name="txFilterLow">The radio's transmit filter low edge, hertz, as
+        /// FlexLib reports it (unsigned; the mode gives the side). 0 with
+        /// <paramref name="txFilterHigh"/> 0 means not reported.</param>
+        /// <param name="txFilterHigh">Its high edge.</param>
+        /// <param name="rttyLetThrough">True when an RTTY transmission on 60 m was
+        /// let through unjudged (see the remarks); the caller traces it.</param>
+        /// <remarks>
+        /// <para><b>Only a signal on the 60 m band is judged.</b>
+        /// <see cref="IsValidSixtyMeterFrequency"/> answers false for every
+        /// frequency off 60 m, so it is asked only once the signal is found to
+        /// touch the band (5.300 to 5.500 MHz, the table's own 60 m band). A
+        /// signal that straddles the band's edge from below is judged here, and
+        /// refused as outside the channels and segment, which it is.</para>
+        /// <para><b>This judge has its own legality table and emission model</b>
+        /// (repair round 1 of junk box batch 31). It never consults
+        /// <see cref="SegmentFinalMode"/>: that is the conservative ARRIVAL choice of
+        /// #1172 (what a slice is switched to), not a statement of what is lawful,
+        /// and judging by it refused lawful AM and FreeDV in the segment with a
+        /// sentence saying the mode was not allowed.</para>
+        /// <para><b>On a channel</b> (the dial within 100 Hz of the centre or the
+        /// phone dial; for USB, Digital USB and CW also a signal reaching into the
+        /// channel's 2.8 kHz; for any other mode a signal lying wholly inside it):
+        /// USB and Digital USB on the dial 1.5 kHz below the centre (2K80J3E and
+        /// 2K80J2D), CW on the centre (150HA1A), RTTY let through, and the whole
+        /// emission inside the centre plus and minus 1.4 kHz. Every other mode is
+        /// refused with <see cref="SixtyMeterReason.ChannelMode"/>: 97.303(h)(3)
+        /// names those designators for the channels and whether the list is
+        /// exhaustive is not established, so JJ Flexible takes the conservative
+        /// reading (the orchestrator's decision for repair round 1; night question
+        /// J8 asks Noel). <b>In the segment</b> 97.303(h)(3) lists no designators,
+        /// so every phone, data and CW signal is judged by its EXTENT, never refused
+        /// for being its mode: the whole emission inside 5351.5 to 5366.5 kHz and
+        /// never wider than 2.8 kHz (97.303(h)(3), 97.307(f)(14)). The FM modes
+        /// and D-STAR are far wider than 2.8 kHz and are refused as
+        /// <see cref="SixtyMeterReason.TooWideMode"/>. A signal in a gap (between a
+        /// channel and the segment) is outside, whatever its mode.</para>
+        /// <para><b>The emission is the radio's real transmit filter</b>, placed on
+        /// the mode's side of the carrier (USB, Digital USB and FreeDV upper above
+        /// it; LSB, Digital LSB and FreeDV lower below it; AM, SAM and DSB either
+        /// side, the carrier plus and minus the filter's high edge). A filter the
+        /// operator widened is exactly what this rule exists to catch (#1172's
+        /// report: "the transmit-time check must judge the real filter"). CW is
+        /// 150 Hz centred on the carrier, and a filter the radio has not reported
+        /// is taken as the app's default; a refusal resting on either says it was
+        /// estimated (<see cref="SixtyMeterReason.EmissionCwEstimated"/>,
+        /// <see cref="SixtyMeterReason.EmissionFilterAssumed"/>), never that the
+        /// operator's transmit filter caused it.</para>
+        /// <para><b>RTTY is let through, not judged</b>, on a channel and in the
+        /// segment: what a Flex RTTY slice frequency means (mark, centre or
+        /// something else) is not established, so a judgement could refuse a
+        /// lawful signal. The orchestrator's decision for junk box batch 31.</para>
+        /// <para><b>No mode, or one the lockout's mode table does not know</b>, is
+        /// judged on frequency alone: the dial on a channel or in the segment.
+        /// Never refused for its mode alone. A country with no allocation is never
+        /// refused.</para>
+        /// </remarks>
+        public static SixtyMeterReason JudgeTransmission(string countryCode, ulong carrierHz, string? mode,
+            int txFilterLow, int txFilterHigh, out bool rttyLetThrough)
+        {
+            rttyLetThrough = false;
+            var alloc = GetAllocation(countryCode);
+            if (alloc == null) return SixtyMeterReason.None;
+
+            string m = Norm(mode);
+            bool known = TransmitBandLockout.KindOf(m) != null;
+            var placements = TransmittedEmission(carrierHz, known ? m : "", txFilterLow, txFilterHigh);
+
+            // Not on 60 m: never judged here. The signal touches the band when any
+            // placement of it does.
+            var band = HamBands.Bands.Query(HamBands.Bands.BandNames.m60);
+            bool touches = false;
+            foreach (var e in placements)
+                if (band != null && e.High >= (long)band.Low && e.Low <= (long)band.High) touches = true;
+            if (!touches) return SixtyMeterReason.None;
+
+            if (m == "RTTY") { rttyLetThrough = true; return SixtyMeterReason.None; }
+
+            var seg = alloc.Value.Segment;
+            if (!known)
+            {
+                bool onPlace = ChannelAt(alloc.Value, carrierHz) != null || (seg != null && InSegment(seg, carrierHz));
+                return onPlace ? SixtyMeterReason.None : SixtyMeterReason.Outside;
+            }
+
+            // A FreeDV mode whose side is not established is judged both ways,
+            // and refused when either placement is.
+            foreach (var e in placements)
+            {
+                var reason = JudgePlaced(countryCode, alloc.Value, carrierHz, m, e.Low, e.High, e.Estimate);
+                if (reason != SixtyMeterReason.None) return reason;
+            }
+            return SixtyMeterReason.None;
+        }
+
+        /// <summary>
+        /// The 60 m rule for one placement of the emission
+        /// (<paramref name="low"/> to <paramref name="high"/>, hertz) of a known
+        /// mode <paramref name="m"/> (not RTTY) at <paramref name="carrierHz"/>.
+        /// The judge's own legality table: see <see cref="JudgeTransmission"/>.
+        /// </summary>
+        private static SixtyMeterReason JudgePlaced(string countryCode, (Channel[] Channels, Segment? Segment) alloc,
+            ulong carrierHz, string m, long low, long high, Estimate estimate)
+        {
+            var seg = alloc.Segment;
+            bool channelMode = m is "USB" or "DIGU" or "CW";
+            // The emission reason says what was measured: the radio's own filter,
+            // or an estimate (CW's 150 Hz, or the default filter assumed).
+            var emission = estimate switch
+            {
+                Estimate.Cw => SixtyMeterReason.EmissionCwEstimated,
+                Estimate.FilterAssumed => SixtyMeterReason.EmissionFilterAssumed,
+                _ => SixtyMeterReason.Emission,
+            };
+
+            // The dial names its place first: a recognised channel dial, else the
+            // segment when the dial is inside it, else a channel the signal is on.
+            var ch = ChannelAt(alloc, carrierHz);
+            if (ch == null && !(seg != null && InSegment(seg, carrierHz)))
+                ch = channelMode ? ChannelReachedBy(alloc, low, high) : ChannelHolding(alloc, low, high);
+            if (ch != null)
+            {
+                if (!channelMode) return SixtyMeterReason.ChannelMode;
+                if (!IsValidSixtyMeterFrequency(countryCode, carrierHz, m)) return SixtyMeterReason.Dial;
+                if (high - low > MaxWidthHz) return emission;
+                long edgeLow = (long)ch.CentreHz - MaxWidthHz / 2, edgeHigh = (long)ch.CentreHz + MaxWidthHz / 2;
+                return low >= edgeLow && high <= edgeHigh ? SixtyMeterReason.None : emission;
+            }
+
+            if (seg != null && high >= (long)seg.StartHz && low <= (long)seg.EndHz)
+            {
+                if (IsFmFamily(m)) return SixtyMeterReason.TooWideMode;
+                if (high - low > MaxWidthHz) return emission;
+                return low >= (long)seg.StartHz && high <= (long)seg.EndHz ? SixtyMeterReason.None : emission;
+            }
+
+            // Refused, as outside. The REASON only (repair round 2 of junk box batch
+            // 31): a mode the channels do not take, dialled inside a channel's
+            // centre plus and minus 1.4 kHz, is told what JJ Flexible allows on a
+            // channel rather than that it is outside the channels. Placed here, at
+            // the last line, so no verdict changes: reaching it already means the
+            // verdict is Outside. Never by widening ChannelAt, which the snap, the
+            // arrival code and the unknown-mode admission share.
+            if (!channelMode && ChannelSpanning(alloc, carrierHz) != null) return SixtyMeterReason.ChannelMode;
+            return SixtyMeterReason.Outside;
+        }
+
+        /// <summary>The channel whose 2.8 kHz (centre plus and minus 1.4 kHz) holds the dial, for a reason only.</summary>
+        private static Channel? ChannelSpanning((Channel[] Channels, Segment? Segment) alloc, ulong carrierHz)
+        {
+            foreach (var ch in alloc.Channels)
+            {
+                long edgeLow = (long)ch.CentreHz - MaxWidthHz / 2, edgeHigh = (long)ch.CentreHz + MaxWidthHz / 2;
+                if ((long)carrierHz >= edgeLow && (long)carrierHz <= edgeHigh) return ch;
+            }
+            return null;
+        }
+
+        /// <summary>The FM modes and D-STAR: far wider than 2.8 kHz whatever the filter.</summary>
+        private static bool IsFmFamily(string m) => m is "FM" or "NFM" or "DFM" or "DSTR";
+
+        /// <summary>The widest emission allowed on 60 m, and a channel's width (97.303(h)(3), 97.307(f)(14)).</summary>
+        private const long MaxWidthHz = 2_800;
+
+        /// <summary>What an emission's extent rests on.</summary>
+        private enum Estimate
+        {
+            /// <summary>The radio's own reported transmit filter.</summary>
+            Measured,
+            /// <summary>CW, judged as 150 Hz centred on the carrier.</summary>
+            Cw,
+            /// <summary>The transmit filter was not reported, so the app's default was assumed.</summary>
+            FilterAssumed,
+        }
+
+        /// <summary>
+        /// CW's width, centred on the carrier: 150HA1A, the designator 97.303(h)(3)
+        /// gives for CW on the channels. Using it in the segment too is an
+        /// extrapolation, the orchestrator's decision (repair round 1 of junk box
+        /// batch 31). Never the 500 Hz of <see cref="NominalEmission"/>, which is a
+        /// navigation margin and refused lawful CW 100 Hz inside the segment.
+        /// Shared with the TX band lockout, which judges CW at this width on every
+        /// band (<see cref="TransmitBandLockout.JudgedEdges"/>, repair round 2).
+        /// </summary>
+        internal const long CwWidthHz = 150;
+
+        /// <summary>
+        /// Where the transmitted signal sits, the judge's own emission model:
+        /// one placement for every mode but a FreeDV mode whose side is not
+        /// established, which has two.
+        /// </summary>
+        /// <remarks>
+        /// <para>USB, Digital USB, FreeDV and FreeDV upper: the transmit filter
+        /// above the carrier. LSB, Digital LSB and FreeDV lower: below it. AM,
+        /// SAM, DSB and AME: the carrier plus and minus the filter's high edge. With
+        /// the filter not reported (both edges 0), the app's default transmit
+        /// filter, 100 to 2,900 Hz (<see cref="TransmitBandLockout.TransmitFilterOrDefault"/>),
+        /// marked as assumed.</para>
+        /// <para>CW: 150 Hz centred on the carrier, marked as estimated. RTTY
+        /// (let through, never judged): 500 Hz centred, only to ask whether it
+        /// touches 60 m. The FM modes and a mode with no entry: the filter's high
+        /// edge either side, again only to ask whether the signal touches 60 m.</para>
+        /// <para>None of this is <see cref="NominalEmission"/>, which the snap and
+        /// the arrival use and this judge must not change.</para>
+        /// </remarks>
+        private static List<(long Low, long High, Estimate Estimate)> TransmittedEmission(ulong carrierHz, string m, int txLow, int txHigh)
+        {
+            long c = (long)carrierHz;
+            var (lo, hi, assumed) = TransmitBandLockout.TransmitFilterOrDefault(txLow, txHigh);
+            var filter = assumed ? Estimate.FilterAssumed : Estimate.Measured;
+            (long, long, Estimate) upper = (c + lo, c + hi, filter);
+            (long, long, Estimate) lower = (c - hi, c - lo, filter);
+            var list = new List<(long Low, long High, Estimate Estimate)>(2);
+            switch (m)
+            {
+                case "USB":
+                case "DIGU":
+                case "FDV":
+                case "FDVU":
+                    list.Add(upper);
+                    break;
+                case "LSB":
+                case "DIGL":
+                case "FDVL":
+                    list.Add(lower);
+                    break;
+                case "AM":
+                case "SAM":
+                case "DSB":
+                case "AME":   // FlexLib's other AM-family mode (repair round 2), judged like AM
+                    list.Add((c - hi, c + hi, filter));
+                    break;
+                case "CW":
+                    list.Add((c - CwWidthHz / 2, c + CwWidthHz / 2, Estimate.Cw));
+                    break;
+                case "RTTY":
+                    list.Add((c - 250, c + 250, Estimate.Measured));
+                    break;
+                default:
+                    if (m.StartsWith("FDV", StringComparison.Ordinal))
+                    {
+                        list.Add(upper);
+                        list.Add(lower);
+                        break;
+                    }
+                    list.Add((c - hi, c + hi, filter));
+                    break;
+            }
+            return list;
+        }
+
+        /// <summary>The channel whose 2.8 kHz holds the whole signal, for a mode the
+        /// channels do not take: such a signal is on that channel, while one that only
+        /// reaches into it from a gap is outside.</summary>
+        private static Channel? ChannelHolding((Channel[] Channels, Segment? Segment) alloc, long low, long high)
+        {
+            foreach (var ch in alloc.Channels)
+            {
+                long edgeLow = (long)ch.CentreHz - MaxWidthHz / 2, edgeHigh = (long)ch.CentreHz + MaxWidthHz / 2;
+                if (low >= edgeLow && high <= edgeHigh) return ch;
+            }
+            return null;
+        }
+
+        /// <summary>The channel whose 2.8 kHz the signal reaches into, when the dial is
+        /// not one <see cref="ChannelAt"/> recognises: a signal on a channel at the
+        /// wrong dial is a wrong dial, not "outside the channels".</summary>
+        private static Channel? ChannelReachedBy((Channel[] Channels, Segment? Segment) alloc, long low, long high)
+        {
+            foreach (var ch in alloc.Channels)
+            {
+                long edgeLow = (long)ch.CentreHz - MaxWidthHz / 2, edgeHigh = (long)ch.CentreHz + MaxWidthHz / 2;
+                if (high >= edgeLow && low <= edgeHigh) return ch;
+            }
+            return null;
         }
 
         /// <summary>

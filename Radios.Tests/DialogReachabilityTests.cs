@@ -192,7 +192,7 @@ namespace Radios.Tests
         /// <summary>
         /// The dormant WPF operator dialog still puts the licence list's POSITION
         /// in as the licence class and takes it back out the same way, which the
-        /// live form stopped doing (the four classes Settings offers, so position 0
+        /// live form stopped doing (the five classes Settings offers, so position 0
         /// is Extra). While that line is there, its exemption must stay, so wiring
         /// it fails <see cref="No_exemption_outlives_the_absence_it_describes"/>
         /// and whoever wires it meets this first.
@@ -207,7 +207,7 @@ namespace Radios.Tests
             if (rawPosition)
                 Assert.True(Exempt.ContainsKey("PersonalInfoDialog"),
                     "PersonalInfoDialog is no longer exempt (so something constructs it) while its licence list "
-                    + "still reads the list position as the licence class. Give it the four-class mapping first.");
+                    + "still reads the list position as the licence class. Give it the five-class mapping first.");
             else
                 Assert.False(Exempt.ContainsKey("PersonalInfoDialog") && Exempt["PersonalInfoDialog"].Why.Contains("NOT safe to wire", StringComparison.Ordinal),
                     "PersonalInfoDialog no longer reads the raw position; drop the warning from its exemption.");

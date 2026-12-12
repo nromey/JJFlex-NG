@@ -157,9 +157,102 @@ internal static class ZeroPowerDoors
     /// </remarks>
     internal static bool RefuseVoxOn(FlexBase? rig, string door, bool afterMenu = false)
     {
-        if (!NoCallsign(rig)) return false;
+        if (!NoCallsign(rig)) return RefuseVoxOnForTransmitRules(rig, door, afterMenu);
         if (!WouldTurnOnSimpleVox(rig) && !WouldTurnOnBreakIn(rig)) return false;
         return RefuseNoCallsign(rig, door, afterMenu);
+    }
+
+    /// <summary>For tests: stands in for the radio's transmit rules verdict at a door. The
+    /// flag is whether the 60 m rule was asked, so a test can show which question a door
+    /// asked (repair round 1). No door passes false since repair round 4: the antenna
+    /// tuner, which did, is no longer asked the rules.</summary>
+    internal static Func<FlexBase?, bool, TransmitVerdict>? TransmitRulesOverride { get; set; }
+
+    /// <summary>
+    /// The transmit rules' verdict for a door: the override in a test, else the
+    /// radio's own judge (<see cref="FlexBase.TransmitRulesVerdict"/>). Allowed for no
+    /// radio, or a judge that throws (traced): the chokepoint behind the door asks again.
+    /// </summary>
+    private static TransmitVerdict RulesVerdict(FlexBase? rig, bool sixtyMeterRule, string door)
+    {
+        try
+        {
+            return TransmitRulesOverride?.Invoke(rig, sixtyMeterRule)
+                ?? rig?.TransmitRulesVerdict(sixtyMeterRule) ?? TransmitVerdict.Allowed;
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ZeroPowerDoors: transmit rules at " + door + ": " + ex.Message, TraceLevel.Warning);
+            return TransmitVerdict.Allowed;
+        }
+    }
+
+    /// <summary>
+    /// The transmit rules' refusal sentence for a door that has the PTT controller
+    /// in hand, or null when it may go ahead (repair round 1 of junk box batch 31).
+    /// The controller's own answer (<see cref="PttSafetyController.TransmitRulesRefusal"/>)
+    /// when there is one; when there is none, the radio's judge itself, the one the
+    /// controller would ask, so a door never skips the rules because the controller
+    /// is null and then announces a send the radio refuses. Says nothing.
+    /// </summary>
+    internal static string? TransmitRulesRefusalAt(PttSafetyController? ptt, FlexBase? rig)
+        => ptt != null ? ptt.TransmitRulesRefusal() : RulesVerdict(rig, sixtyMeterRule: true, "a door with no controller").RefusalSentence();
+
+    /// <summary>
+    /// An operator's press that would start the ANTENNA TUNER (repair round 1 of
+    /// junk box batch 31, the Opus checker's #1307 B1): an Audio Check teardown,
+    /// then no callsign, then tune power at 0 watts, as
+    /// <see cref="RefuseTunePress"/> asks. The tuner's setter refuses in the same
+    /// order and returns nothing, so without this its door said "ATU tuning" over
+    /// the setter's refusal. The transmit rules are not asked: the tuner has
+    /// tune's treatment (ruled by Noel 2026-12-07, night question J9, repair
+    /// round 4: "Have it go back to tunes treatment").
+    /// </summary>
+    internal static bool RefuseTunerStart(FlexBase? rig, string door, bool afterMenu = false)
+        => RefuseTeardown(rig, door, afterMenu)
+        || RefuseTunePress(rig, door, afterMenu);
+
+    /// <summary>
+    /// An Audio Check teardown is putting things back (#835): a press that would
+    /// start the tuner is refused at its door, with the sentence its setter would
+    /// say (repair round 1: <c>FlexTunerOn</c>'s teardown refusal was said and then
+    /// followed by "ATU tuning"). Only for a start; stopping is never refused.
+    /// </summary>
+    private static bool RefuseTeardown(FlexBase? rig, string door, bool afterMenu)
+    {
+        bool tearingDown;
+        try { tearingDown = TeardownOverride?.Invoke(rig) ?? rig?.TeardownInProgress == true; }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ZeroPowerDoors: teardown: " + ex.Message, TraceLevel.Warning);
+            return false;   // the setter asks again
+        }
+        if (!tearingDown) return false;
+        Answer("teardown: " + door, Lexicon.Get("audio.check.teardown_refuses"), afterMenu,
+            SpeechSubject.TransmitKeyRefused, "refused during an Audio Check teardown: ", VerbosityLevel.Critical);
+        return true;
+    }
+
+    /// <summary>For tests: stands in for the radio's teardown flag at the tuner's door.</summary>
+    internal static Func<FlexBase?, bool>? TeardownOverride { get; set; }
+
+    /// <summary>
+    /// Turning VOX or break-in ON where the transmit rules (the TX band lockout
+    /// and the 60 m rules) refuse (#1307): asked by every VOX door after the
+    /// callsign, so the field does not announce "VOX on" for a setter that then
+    /// refuses. Says that VOX (or break-in) stays off, then the reason's
+    /// sentence. The setter asks again, so a route with no door is refused too.
+    /// </summary>
+    private static bool RefuseVoxOnForTransmitRules(FlexBase? rig, string door, bool afterMenu)
+    {
+        bool breakIn = WouldTurnOnBreakIn(rig);
+        if (!breakIn && !WouldTurnOnSimpleVox(rig)) return false;
+        var verdict = RulesVerdict(rig, sixtyMeterRule: true, door);   // the setter asks again on a failure
+        if (verdict.IsAllowed) return false;
+        string stays = breakIn ? Lexicon.Get("audio.ptt.break_in_stays_off") : Lexicon.Get("audio.ptt.vox_stays_off");
+        Answer("transmit rules: " + door, stays + " " + verdict.RefusalSentence(), afterMenu,
+            SpeechSubject.TransmitKeyRefused, "refused by the transmit rules: ", VerbosityLevel.Critical);
+        return true;
     }
 
     private static bool WouldTurnOnSimpleVox(FlexBase? rig)

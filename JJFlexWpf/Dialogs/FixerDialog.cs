@@ -92,6 +92,22 @@ public sealed class FixerDialog : JJFlexDialog
     private HeardRadio _hearing = HeardRadio.NotAsked;
 
     private CancellationTokenSource? _stageCancel;
+
+    /// <summary>
+    /// The transmit-audio boundary, kept so <see cref="RunStage"/> can ask it
+    /// whether to put the transmit rules question (#1307, J3) before stages 3
+    /// and 4, and hand it the operator's Yes. Null when it could not be built.
+    /// </summary>
+    private readonly FixerTransmitAudioBoundary? _audio;
+
+    /// <summary>
+    /// True while the transmit rules question is on screen (#1307, J3). The
+    /// question is asked BEFORE the stage's cancellation is created, so
+    /// <see cref="RunInProgress"/> is still false while it is up; this keeps a
+    /// second run from starting underneath it, and is read as "already running".
+    /// </summary>
+    private bool _askingRules;
+
     private bool _ready;
     private bool _initFailed;
     private bool _closing;
@@ -185,7 +201,7 @@ public sealed class FixerDialog : JJFlexDialog
         // stage 4 is read against stage 3's meter capture and somebody has to
         // hold it between the two runs. Everything it transmits goes through
         // the same gate as the transmitter probe.
-        FixerTransmitAudioBoundary? audio = FixerTransmitAudioBoundary.Create(
+        FixerTransmitAudioBoundary? audio = _audio = FixerTransmitAudioBoundary.Create(
             _gate,
             () => _radio() ?? null!,
             prepareVoice: PrepareReferenceVoice,
@@ -1321,10 +1337,29 @@ document.addEventListener('keydown', function (e) {
 
     private void RunStage(string stageId, bool again)
     {
-        if (RunInProgress)
+        if (RunInProgress || _askingRules)
         {
             Notice(stageId, "Something is already running. Wait for it to finish, or press "
                           + "Stop everything.");
+            return;
+        }
+
+        // The transmit rules question (#1307, ruled by Noel 2026-12-11, J3),
+        // asked HERE: after the check that nothing is running, and before the
+        // stage's cancellation is created, so the stage's 120-second limit
+        // starts only after the operator has answered (amendment A5). Asked
+        // every run, Run this test again included; nothing is remembered.
+        // Offered only for the two audio checks, only when the rules alone
+        // would stop them, and only into a dummy load declared at the station.
+        // A declined question (No, Escape, the close button, anything but an
+        // explicit Yes) is its own outcome (repair round 6, the orchestrator's
+        // decision): the stage is refused at its first statement with the reason
+        // the question showed, and is never judged again, so a verdict that
+        // changed while the question was open cannot turn the No into a key.
+        bool answered = AskTransmitRulesQuestion(stageId);
+        if (_closing)
+        {
+            if (answered) _audio?.AdmitNextRunPastRules(null);
             return;
         }
 
@@ -1348,6 +1383,8 @@ document.addEventListener('keydown', function (e) {
                 .Run(() => _run.RunStage(stageId, token))
                 .ContinueWith(t =>
                 {
+                    // As the synchronous path: an answer the stage never took is withdrawn.
+                    if (answered) _audio?.AdmitNextRunPastRules(null);
                     if (t.IsFaulted)
                     {
                         Tracing.TraceLine("FixerDialog: stage " + stageId + " faulted — "
@@ -1378,8 +1415,60 @@ document.addEventListener('keydown', function (e) {
         }
         finally
         {
+            // The stage takes the operator's answer as its very first statement;
+            // an answer it never took (the stage was not bound, or the engine did
+            // not reach it) is withdrawn here, so it can never reach a later run.
+            if (answered) _audio?.AdmitNextRunPastRules(null);
             FinishStage(stageId, again, result);
         }
+    }
+
+    /// <summary>
+    /// Put the transmit rules question for <paramref name="stageId"/>, if the
+    /// boundary says to, and hand the answer back to the boundary for the
+    /// stage's next run (#1307, J3). True when an answer was handed back, Yes or
+    /// No; false when nothing was asked. Silent when there is nothing to ask: the
+    /// boundary's preflight speaks nothing, charges nothing and keys nothing.
+    /// </summary>
+    /// <remarks>
+    /// <b>A declined question is its own outcome</b> (repair round 6, the
+    /// orchestrator's decision, after a re-check reproduced a key on "No"): No,
+    /// Escape, the close button, anything <see cref="FixerRulesPrompt.Decide"/>
+    /// maps to No, is handed to the boundary as a No, and the stage then refuses
+    /// at its first statement with the reason the question showed, said once in
+    /// the stage's own refusal words, and finishes through
+    /// <see cref="FinishStage"/> like any refused stage. Until then a No simply
+    /// ran the stage, whose fresh ask could find the radio moved inside the
+    /// rules while the question was open, and key.
+    /// </remarks>
+    private bool AskTransmitRulesQuestion(string stageId)
+    {
+        if (_audio == null) return false;
+        FixerTransmitAudioBoundary.RulesQuestion question = _audio.PreflightRulesQuestion(stageId);
+        if (!question.Offer) return false;
+
+        FixerRulesPrompt.Answer answer;
+        _askingRules = true;
+        try
+        {
+            answer = FixerRulesPrompt.Ask(this, question.Title, question.Text);
+        }
+        finally
+        {
+            _askingRules = false;
+        }
+
+        Tracing.TraceLine("FixerDialog: the transmit rules question for " + stageId + " was answered "
+                          + answer + " (load " + question.LoadKind + ", power setting "
+                          + (question.PowerSettingWatts >= 0 ? question.PowerSettingWatts + " W" : "unreadable")
+                          + ")", TraceLevel.Info);
+        if (answer != FixerRulesPrompt.Answer.Yes)
+        {
+            _audio.DeclineNextRunPastRules(question);
+            return true;
+        }
+        _audio.AdmitNextRunPastRules(question);
+        return true;
     }
 
     /// <summary>

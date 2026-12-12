@@ -52,7 +52,11 @@ namespace Radios.Tests
             // is pinned separately: a forwarder that stopped forwarding would
             // otherwise leave this green while reading the wrong member (#1256).
             Assert.Contains("=> RaiseCarrier(rig, carrier, null);", SourceMember.CSharp(ks, "public static bool RaiseCarrier(FlexBase rig, Carrier carrier)"));
-            string raise = SourceMember.CSharp(ks, "public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)");
+            // Repair round 5 of junk box batch 31 (#1307, J3): the three-argument
+            // overload now only forwards too, to the one that also carries the Fix
+            // tool's rules Yes; the hold is pinned there, and the hand-off here.
+            Assert.Contains("=> RaiseCarrier(rig, carrier, admission, rulesYes: null);", SourceMember.CSharp(ks, "public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)"));
+            string raise = SourceMember.CSharp(ks, "internal static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission,");
             Assert.Contains("HeldAfterCut()", raise);
             Assert.True(raise.IndexOf("HeldAfterCut()", StringComparison.Ordinal) < raise.IndexOf("_carrierRaised = true;", StringComparison.Ordinal),
                 "the hold must be consulted before the carrier is recorded as raised");

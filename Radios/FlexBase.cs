@@ -8751,6 +8751,20 @@ namespace Radios
             Tracing.TraceLine("meterRemoved:" + m.ToString(), TraceLevel.Info);
         }
 
+        /// <summary>
+        /// The fields an <c>sMeterData</c> meter stream line carries after its
+        /// count (#758): the slice's frequency in hertz, its filter edges, and the
+        /// filter's width. Pure.
+        /// </summary>
+        internal static string SMeterTraceContext(double freqMHz, int filterLow, int filterHigh)
+        {
+            long hz = (long)Math.Round(freqMHz * 1_000_000d, MidpointRounding.AwayFromZero);
+            return " freq=" + hz.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " filter=" + filterLow.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + "," + filterHigh.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " width=" + Math.Abs((long)filterHigh - filterLow).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         private class sMeter_t
         {
             private Slice s;
@@ -8762,12 +8776,18 @@ namespace Radios
             // string concatenation per packet would give that back.
             private readonly string traceChannel;
 
+            // The receive frequency and filter beside the reading (#758, ruled
+            // by Noel 2026-11-26: on the opt-in meter stream line, the everyday
+            // log stays clean). Built once here like the key; the stream calls it
+            // only when it writes a line, so a reading still costs one flag check.
+            private readonly Func<string> traceContext;
+
             public void sMeterData(float data)
             {
                 // Only report for the active slice.
                 if (s.Active)
                 {
-                    parent.meterTrace.Report(traceChannel, data);
+                    parent.meterTrace.Report(traceChannel, data, traceContext);
                     parent._SMeter = (int)data;
                 }
             }
@@ -8777,6 +8797,7 @@ namespace Radios
                 parent = p;
                 s = slc;
                 traceChannel = "sMeterData:" + slc.Index;
+                traceContext = () => SMeterTraceContext(s.Freq, s.FilterLow, s.FilterHigh);
             }
         }
 
@@ -8840,6 +8861,11 @@ namespace Radios
             t_keyAskedHere = null;
             if (RefusedForCheckTeardown("transmit")) return;
             if (RefusedForNoCallsign("transmit")) return;   // #335
+            // #1307: the lockout and the 60 m rules; never for the automatic
+            // tuner's own queued key, which has tune's treatment (J9, repair 4);
+            // and for the one Fix tool key the operator said Yes to (J3, repair 5)
+            // asked silently, never refused.
+            if (!t_tunerKeySkipsTransmitRules && !AskedSilentlyForAdmittedKey(this) && RefusedByTransmitRules("transmit")) return;
             if (TxReferenceArmed) txFilePlayer.RestartOnNextBuffer();
             // A new transmission, counted under the falling cue's gate before
             // it is queued (repair round 6, #863 S1): a falling cue being
@@ -10439,6 +10465,9 @@ namespace Radios
                 // runs. Turning it off is never refused.
                 if (value && RefusedForCheckTeardown("antenna tuner")) return;
                 if (value && RefusedForNoCallsign("antenna tuner")) return;   // #335
+                // The transmit rules are not asked: the antenna tuner has tune's
+                // treatment (ruled by Noel 2026-12-07, night question J9; repair
+                // round 4 of junk box batch 31).
                 switch (_FlexTunerType)
                 {
                     case FlexTunerTypes.manual:
@@ -10461,7 +10490,7 @@ namespace Radios
                             long atuGen = NextAtuStartGeneration();
                             if (value)
                             {
-                                q.Enqueue((FunctionDel)(() => WriteAtuStartIfCurrent(atuGen, "the key", () => { _atuKeyQueuedFor = atuGen; Transmit = true; })), "Transmit");
+                                q.Enqueue((FunctionDel)(() => WriteAtuStartIfCurrent(atuGen, "the key", () => { _atuKeyQueuedFor = atuGen; KeyForTheTuner(); })), "Transmit");
                                 q.Enqueue((FunctionDel)(() =>
                                 {
                                     if (TeardownHeldSilently("automatic tuner start"))
@@ -11258,6 +11287,12 @@ namespace Radios
                 // radio's front panel is left alone.
                 if (val && TurnsOnSimpleVox(s) && RefusedForNoCallsign("VOX")) return;
                 if (val && TurnsOnBreakIn(s) && RefusedForNoCallsign("CW break-in")) return;
+                // #1307: the transmit rules, judged at the moment VOX or break-in
+                // is turned on (never while it runs: the radio keys itself then).
+                if (val && TurnsOnSimpleVox(s)
+                    && RefusedByTransmitRules("VOX", spokenPrefix: Lexicon.Get("audio.ptt.vox_stays_off"))) return;
+                if (val && TurnsOnBreakIn(s)
+                    && RefusedByTransmitRules("CW break-in", spokenPrefix: Lexicon.Get("audio.ptt.break_in_stays_off"))) return;
                 if (val && (TxToneEngaged || TxReferenceArmed))
                 {
                     ScreenReaderOutput.Speak(TxReferenceArmed
@@ -14094,6 +14129,7 @@ namespace Radios
             if (CwKeyingRefused("a CW message")) return false;
             if (RefusedForCheckTeardown("a CW message")) return false;   // #835
             if (RefusedForNoCallsign("a CW message")) return false;   // #335
+            if (RefusedByTransmitRules("a CW message")) return false;   // #1307
             lock (cwBuffer)
             {
                 if (CWBuffering)
@@ -14127,6 +14163,7 @@ namespace Radios
             if (CwKeyingRefused("CW typing")) return false;   // #571, as the string form above
             if (RefusedForCheckTeardown("CW typing")) return false;   // #835
             if (RefusedForNoCallsign("CW typing")) return false;   // #335
+            if (RefusedByTransmitRules("CW typing")) return false;   // #1307
             if (CWBuffering)
             {
                 cwBuffer.Text += c;
@@ -14251,6 +14288,15 @@ namespace Radios
             /// field. Left unset, the gate is not installed.
             /// </summary>
             public Func<string> GetOperatorCallsign;
+            /// <summary>
+            /// Ask the application's transmit-rules judge (the TX band lockout,
+            /// #1310, and the 60 m rules, #1161) whether transmitting now is
+            /// allowed, and if not, why; the argument says whether the 60 m rule
+            /// is asked (false for the antenna tuner). Asked at the moment of
+            /// each key and never cached. Left unset, nothing is refused
+            /// (FlexBase.TransmitRules.cs).
+            /// </summary>
+            public Func<bool, TransmitVerdict> JudgeTransmitHere;
             /// <summary>
             /// Station name
             /// </summary>

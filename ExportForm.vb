@@ -174,7 +174,17 @@ checkExit:
             If fld.ADIFTag(0) <> "$"c Then
                 ' Not internal field
                 ' Preprocessing
+                Dim value As String = fld.Data
                 Select Case fld.ADIFTag
+                    Case AdifTags.ADIF_Band
+                        ' The contact's band key, the one duplicate checking uses
+                        ' (repair round 2 of junk box batch 31): the logged band,
+                        ' with a label ADIF does not define (35cm) given ADIF's
+                        ' name, and an empty one derived from the transmit
+                        ' frequency, else the receive one. Never replaced by the
+                        ' receive band, so a cross-band contact keeps its band.
+                        ' Not written back into the entry.
+                        value = LogDupChecking.BandKey(session)
                     Case AdifTags.ADIF_RXFreq, AdifTags.ADIF_TXFreq
                         ' Frequencies' formats are a little different.
                         fld.Data = formatADIFFreq(fld.Data)
@@ -199,7 +209,8 @@ checkExit:
                                 fld.Data = "RTTY"
                         End Select
                 End Select
-                outStr &= BuildADIFTag(fld.ADIFTag, fld.Data)
+                If fld.ADIFTag <> AdifTags.ADIF_Band Then value = fld.Data
+                outStr &= BuildADIFTag(fld.ADIFTag, value)
             End If
         Next
         ' Return nothing if nothing built.

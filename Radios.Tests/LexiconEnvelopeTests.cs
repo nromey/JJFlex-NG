@@ -3296,6 +3296,64 @@ namespace Radios.Tests
                 "connect.startup.no_callsign_reminder_title",
                 "connect.startup.no_callsign_reminder_body",
                 "settings.silenced.no_callsign_reminder",
+                // Junk box batch 31 (2026-11-26), #1282: the band table's
+                // SSB-only division (28.3 to 28.5 MHz, Novice and Technician). DRAFT.
+                "settings.band.mode_ssb",
+                // ...and #1309: Novice and Advanced offered, held but no longer issued. DRAFT.
+                "settings.license.class_advanced_held",
+                "settings.license.class_novice_held",
+                // ...and #1312: every band's spoken name, and two Band Plans mode words. DRAFT.
+                "settings.band.name_2200m",
+                "settings.band.name_630m",
+                "settings.band.name_2m",
+                "settings.band.name_125m",
+                "settings.band.name_70cm",
+                "settings.band.name_33cm",
+                "settings.band.name_23cm",
+                "settings.band.name_13cm",
+                "settings.band.name_9cm",
+                "settings.band.name_5cm",
+                "settings.band.name_3cm",
+                "settings.band.name_1_2cm",
+                "settings.band.name_6mm",
+                "settings.band.name_4mm",
+                "settings.band.name_2_5mm",
+                "settings.band.name_2mm",
+                "settings.band.name_1mm",
+                "settings.band.name_above_275ghz",
+                "settings.band.mode_mcw",
+                "settings.band.mode_60m_data",
+                // ...and #1310: the lockout refusing a mode. DRAFT.
+                "audio.ptt.blocked_by_license_mode",
+                // ...and #1161: the 60 m rules' refusals, and its checkbox. DRAFT.
+                "audio.ptt.blocked_sixty_meter_dial",
+                // repair 1: the channel and too-wide-mode refusals replace the old mode one. DRAFT.
+                "audio.ptt.blocked_sixty_meter_channel_mode",
+                "audio.ptt.blocked_sixty_meter_too_wide_mode",
+                "audio.ptt.blocked_sixty_meter_emission",
+                // repair 1: an emission refusal that rests on an estimate says so. DRAFT.
+                "audio.ptt.blocked_sixty_meter_cw_edge",
+                "audio.ptt.blocked_sixty_meter_filter_assumed",
+                "audio.ptt.blocked_sixty_meter_outside",
+                "audio.ptt.blocked_by_both",
+                "settings.license.enforce_tx_rules_label",
+                "settings.license.enforce_tx_rules_help",
+                // ...and #1307: VOX or break-in refused by the transmit rules. DRAFT.
+                "audio.ptt.vox_stays_off",
+                "audio.ptt.break_in_stays_off",
+                // ...and #1307 repair 5 (J3): the Fix tool's transmit rules
+                // question into a declared dummy load. WORDING PLACEHOLDER: DRAFT.
+                "audio.fixer.rules_question_title",
+                "audio.fixer.rules_question",
+                "audio.fixer.rules_question_power",
+                "audio.fixer.rules_question_power_unread",
+                "audio.fixer.rules_question_yes",
+                "audio.fixer.rules_question_yes_help",
+                "audio.fixer.rules_question_no",
+                "audio.fixer.rules_question_no_help",
+                // ...and #1307 repair 6: a declined question refuses the check.
+                // WORDING PLACEHOLDER: DRAFT.
+                "audio.fixer.rules_question_declined",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

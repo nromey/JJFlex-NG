@@ -401,6 +401,21 @@ namespace Radios
         /// queued. Null is the ordinary key.
         /// </summary>
         public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)
+            => RaiseCarrier(rig, carrier, admission, rulesYes: null);
+
+        /// <summary>
+        /// <see cref="RaiseCarrier(FlexBase, Carrier, object)"/> for the Fix tool's
+        /// one key the operator said Yes to (#1307, ruled by Noel 2026-12-11,
+        /// question J3; repair round 5 of junk box batch 31): the transmit rules are
+        /// still asked here and at <c>EnqueueKeyOn</c>, silently, and refuse at
+        /// neither. Everything else this raise refuses (the hold after a
+        /// reflected-power cut, the callsign, no kill route, a stop already asked)
+        /// it still refuses. <paramref name="rulesYes"/> null is the ordinary raise.
+        /// A send's <paramref name="admission"/> and a rules Yes together never
+        /// happen; if they did, the send's key would be asked the rules as usual.
+        /// </summary>
+        internal static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission,
+                                          TransmitRulesAdmission rulesYes)
         {
             if (rig == null) return false;
 
@@ -430,6 +445,25 @@ namespace Radios
             {
                 _lastRaiseRefusal = noCallsign;
                 return false;
+            }
+
+            // The transmit rules (#1307), for MOX only: a tune carrier is never
+            // asked (ruled 2026-11-18). Here, before the lock block records the
+            // carrier as raised, for the reason the callsign is asked here: a
+            // refusal inside EnqueueKeyOn would come behind a call that returned
+            // true. The Fix tool's admitted key (J3, repair 5) is asked silently
+            // and refused nothing here: the operator has just heard the reason
+            // and answered Yes.
+            if (carrier == Carrier.Mox && rulesYes != null)
+                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true));
+            else if (carrier == Carrier.Mox)
+            {
+                string rules = RefusedByTransmitRules(rig, "the " + carrier + " carrier");
+                if (rules != null)
+                {
+                    _lastRaiseRefusal = rules;
+                    return false;
+                }
             }
 
             lock (Gate)
@@ -465,6 +499,15 @@ namespace Radios
             try
             {
                 if (carrier == Carrier.Mox && admission != null) rig.TransmitAdmitted(admission, true, "a send's key");
+                else if (carrier == Carrier.Mox && rulesYes != null)
+                {
+                    // The leg to EnqueueKeyOn: a thread-static marker around this
+                    // ONE assignment, as the antenna tuner's key is marked, so no
+                    // other key can carry it. The key is still Transmit = true.
+                    FlexBase.KeyAdmittedPastTransmitRules = rulesYes;
+                    try { rig.Transmit = true; }
+                    finally { FlexBase.KeyAdmittedPastTransmitRules = null; }
+                }
                 else if (carrier == Carrier.Mox) rig.Transmit = true;
                 else rig.TxTune = true;
                 return true;
@@ -494,6 +537,24 @@ namespace Radios
         {
             if (rig == null || !rig.RefusedForNoCallsign(what)) return null;
             return FlexBase.NoCallsignRefusal;
+        }
+
+        /// <summary>
+        /// The transmit rules (#1307: the TX band lockout and the 60 m rules) for a
+        /// keying that does not start at one of the operator's doors: the Fix
+        /// tool's injected and spoken transmit checks ask this before their gate
+        /// and countdown, and <see cref="RaiseCarrier(FlexBase, Carrier, object)"/>
+        /// asks it again for MOX. Never for tune: the Fix tool's tune check does
+        /// not ask it. Null when allowed (or the radio was handed no way to ask);
+        /// otherwise the refusal is traced and spoken by the radio's admission
+        /// boundary, and its sentence returned for the caller's detail line.
+        /// </summary>
+        /// <param name="rig">The radio. None reads as not refused.</param>
+        /// <param name="what">What would have keyed, for the trace.</param>
+        public static string RefusedByTransmitRules(FlexBase rig, string what)
+        {
+            if (rig == null) return null;
+            return rig.TransmitRulesRefusal(what);
         }
 
         /// <summary>
@@ -1042,7 +1103,7 @@ namespace Radios
         /// and self-limiting, and a check refused by a broken hook would be the
         /// "cannot transmit because an alarm hasn't cleared" Noel ruled against.
         /// </summary>
-        private static string HeldAfterCut()
+        internal static string HeldAfterCut()
         {
             Func<string, string> ask = TransmitHeld;
             if (ask == null) return null;

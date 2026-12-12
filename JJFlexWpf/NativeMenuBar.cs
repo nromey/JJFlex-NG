@@ -2822,7 +2822,15 @@ public class NativeMenuBar : IDisposable
                 AddSep(antSub);
                 AddWired(antSub, "Start tune\tCtrl+T", () =>
                 {
-                    if (Rig?.FlexTunerOn == false && Rig?.TuneAskedOrUp == false && ZeroPowerDoors.RefuseTunePress(Rig, "the ATU menu", afterMenu: true)) return;
+                    // Repair round 2 of junk box batch 31: on the outcome where the
+                    // press starts the ATU, the tuner's whole door is asked here,
+                    // after the menu closes, so its lockout and teardown refusals
+                    // are not cut by the menu closing; the tune carrier and "no
+                    // tuner" keep RefuseTunePress, never the transmit rules.
+                    if (Rig?.FlexTunerOn == false && Rig?.TuneAskedOrUp == false
+                        && (Radios.TunePress.For(Rig.HasATU, Rig.FlexTunerType) == Radios.TunePressOutcome.AtuTune
+                            ? ZeroPowerDoors.RefuseTunerStart(Rig, "the ATU menu", afterMenu: true)
+                            : ZeroPowerDoors.RefuseTunePress(Rig, "the ATU menu", afterMenu: true))) return;
                     _window.StartATUTuneCycle();
                 });
             }
@@ -4065,6 +4073,17 @@ public class NativeMenuBar : IDisposable
             dialog.ConfigDirectory = _window.OpenParms.ConfigDirectory;
             dialog.OperatorName = _window.OpenParms.GetOperatorName?.Invoke();
         }
+        else if (Radios.OperatorChange.Current is { HasOperator: true, ConfigDirectory: { } root } op)
+        {
+            // #1341: settings are intents, so the operator's filter presets are
+            // edited with no radio too, from the file Home loads them from: the
+            // settings root's Radios folder, under the operator's unique name
+            // (LicenseWithoutRadio.ForCurrentOperator resolves the licence the
+            // same way). With no operator at all the editor still refuses, and
+            // says it needs one.
+            dialog.ConfigDirectory = System.IO.Path.Combine(root, "Radios");
+            dialog.OperatorName = op.OperatorName;
+        }
         dialog.NoRadioLicense = noRadioLicense;
         if (openAtTab != null && dialog.SelectTabByHeader(openAtTab))
         {
@@ -4259,11 +4278,26 @@ public class NativeMenuBar : IDisposable
     {
         // Index 0 of the license/mode lists means "All" (no filter), matching
         // the enums' "none" member — the dialog treats index 0 the same way.
-        var licenseNames = Enum.GetNames(typeof(Bands.Licenses))
-            .Select(n => n == "none" ? "All" : n).ToArray();
-        var modeNames = Enum.GetNames(typeof(Bands.Modes))
-            .Select(n => n == "none" ? "All" : n).ToArray();
-        var bandNames = Bands.TheBands.Select(b => b.Name).ToArray();
+        // Both lists stay in enum order, so a list position IS the enum value;
+        // only the words are the app's own (#1312): the class names Settings
+        // shows (never "technition"), and the mode names the notices say.
+        static string ModeWord(Bands.Modes m) => m switch
+        {
+            Bands.Modes.none => Lexicon.Get("settings.band.license_all"),
+            Bands.Modes.MCW => Lexicon.Get("settings.band.mode_mcw"),
+            Bands.Modes.M60Data => Lexicon.Get("settings.band.mode_60m_data"),
+            _ => FreqOutHandlers.FormatMode(m),
+        };
+        var licenseNames = Enum.GetValues(typeof(Bands.Licenses)).Cast<Bands.Licenses>()
+            .Select(l => l == Bands.Licenses.none ? Lexicon.Get("settings.band.license_all") : LicenseConfig.ClassLabel(l))
+            .ToArray();
+        var modeNames = Enum.GetValues(typeof(Bands.Modes)).Cast<Bands.Modes>()
+            .Select(ModeWord).ToArray();
+        // The band list maps a position to a band through this array rather
+        // than casting the position (#1282): a retired band (9 cm) keeps its
+        // enum slot for band memory but is not listed.
+        var listedBands = Bands.TheBands.Where(b => !b.Retired).Select(b => b.Band).ToArray();
+        var bandNames = Bands.TheBands.Where(b => !b.Retired).Select(b => b.Name).ToArray();
 
         int initialBand = -1;
         int initialMode = -1;
@@ -4271,7 +4305,7 @@ public class NativeMenuBar : IDisposable
         if (rig != null)
         {
             var current = Bands.Query(rig.RXFrequency);
-            if (current != null) initialBand = current.ID;
+            if (current != null) initialBand = Array.IndexOf(listedBands, current.Band);
             string mode = rig.Mode ?? "";
             initialMode = mode.StartsWith("CW", StringComparison.OrdinalIgnoreCase)
                 ? (int)Bands.Modes.CW
@@ -4288,8 +4322,8 @@ public class NativeMenuBar : IDisposable
             InitialModeIndex = initialMode,
             QueryBands = (bandIdx, licenseIdx, modeIdx) =>
             {
-                if (bandIdx < 0) return null;
-                var band = (Bands.BandNames)bandIdx;
+                if (bandIdx < 0 || bandIdx >= listedBands.Length) return null;
+                var band = listedBands[bandIdx];
                 bool haveLicense = licenseIdx > 0;
                 bool haveMode = modeIdx > 0;
                 Bands.BandItem result;
@@ -4314,7 +4348,9 @@ public class NativeMenuBar : IDisposable
     /// </summary>
     private static string FormatBandPlan(Bands.BandItem band)
     {
-        static string KHz(ulong hz) => (hz / 1000).ToString();
+        // Fractional kilohertz exactly (repair round 1 of junk box batch 31):
+        // 135.7 to 137.8, 5330.6 to 5333.4, 5351.5 to 5366.5, never truncated.
+        static string KHz(ulong hz) => (hz / 1000m).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"{band.Name}: {KHz(band.Low)} to {KHz(band.High)} kilohertz");
         if (band.Divisions != null)
@@ -4323,10 +4359,12 @@ public class NativeMenuBar : IDisposable
             {
                 var line = new System.Text.StringBuilder();
                 line.Append($"{KHz(d.Low)} to {KHz(d.High)}");
+                // Proper class and mode names (#1312), never the enum's own
+                // ("technition", "PhoneCW", "RTTYData").
                 if (d.License != null && d.License.Length > 0)
-                    line.Append(": " + string.Join(", ", d.License.Select(l => l.ToString())));
+                    line.Append(": " + string.Join(", ", d.License.Select(FreqOutHandlers.FormatLicense)));
                 if (d.Mode != null && d.Mode.Length > 0)
-                    line.Append(" - " + string.Join(", ", d.Mode.Select(m => m.ToString())));
+                    line.Append(" - " + string.Join(", ", d.Mode.Select(FreqOutHandlers.FormatMode)));
                 sb.AppendLine(line.ToString());
             }
         }

@@ -3936,10 +3936,15 @@ public class FreqOutHandlers
     };
 
     /// <summary>
-    /// Human-readable band names for speech output.
+    /// Human-readable band names for speech output: every band in the table
+    /// (#1312), so a notice never says the raw enum name ("Entering m2190
+    /// band"). Band memory's enum names (m2190 is 2200 m, m560 is 630 m) are
+    /// kept for its sake; only the words are right.
     /// </summary>
-    private static string BandDisplayName(Bands.BandNames band) => band switch
+    internal static string BandDisplayName(Bands.BandNames band) => band switch
     {
+        Bands.BandNames.m2190 => Lexicon.Get("settings.band.name_2200m"),
+        Bands.BandNames.m560 => Lexicon.Get("settings.band.name_630m"),
         Bands.BandNames.m160 => Lexicon.Get("settings.band.name_160m"),
         Bands.BandNames.m80 => Lexicon.Get("settings.band.name_80m"),
         Bands.BandNames.m60 => Lexicon.Get("settings.band.name_60m"),
@@ -3951,6 +3956,22 @@ public class FreqOutHandlers
         Bands.BandNames.m12 => Lexicon.Get("settings.band.name_12m"),
         Bands.BandNames.m10 => Lexicon.Get("settings.band.name_10m"),
         Bands.BandNames.m6 => Lexicon.Get("settings.band.name_6m"),
+        Bands.BandNames.m2 => Lexicon.Get("settings.band.name_2m"),
+        Bands.BandNames.m125 => Lexicon.Get("settings.band.name_125m"),
+        Bands.BandNames.m70 => Lexicon.Get("settings.band.name_70cm"),
+        Bands.BandNames.m35 => Lexicon.Get("settings.band.name_33cm"),
+        Bands.BandNames.m23 => Lexicon.Get("settings.band.name_23cm"),
+        Bands.BandNames.m13 => Lexicon.Get("settings.band.name_13cm"),
+        Bands.BandNames.m9 => Lexicon.Get("settings.band.name_9cm"),
+        Bands.BandNames.m6c => Lexicon.Get("settings.band.name_5cm"),
+        Bands.BandNames.m3c => Lexicon.Get("settings.band.name_3cm"),
+        Bands.BandNames.m125c => Lexicon.Get("settings.band.name_1_2cm"),
+        Bands.BandNames.m6m => Lexicon.Get("settings.band.name_6mm"),
+        Bands.BandNames.m4m => Lexicon.Get("settings.band.name_4mm"),
+        Bands.BandNames.m25m => Lexicon.Get("settings.band.name_2_5mm"),
+        Bands.BandNames.m2m => Lexicon.Get("settings.band.name_2mm"),
+        Bands.BandNames.m1m => Lexicon.Get("settings.band.name_1mm"),
+        Bands.BandNames.mAbove275g => Lexicon.Get("settings.band.name_above_275ghz"),
         _ => band.ToString()
     };
 
@@ -4353,7 +4374,9 @@ public class FreqOutHandlers
     private string? GetSubBandKey(ulong freq, Bands.BandNames band)
     {
         // 60m: detect the segment's boundaries only.
-        // Channels are point frequencies, not zones — they don't need boundary tracking.
+        // The channels get no boundary notice: each is a 2.8 kHz allocation in the
+        // band table now, but a slice sits on a channel's own dial, and the notice
+        // only marks entering and leaving the segment.
         // The segment (5351.5 to 5366.5 kHz) has real edges.
         if (band == Bands.BandNames.m60)
         {
@@ -4363,15 +4386,29 @@ public class FreqOutHandlers
         }
 
         if (License == null) return null;
-        var bandInfo = Bands.Query(band, License.LicenseClass);
+        return SubBandLabel(freq, band, JudgedLicenseClass());
+    }
+
+    /// <summary>
+    /// The sub-band notice's words for <paramref name="freq"/> on
+    /// <paramref name="band"/>, for an operator of class
+    /// <paramref name="operatorClass"/>: the division of that class the
+    /// frequency is in, named with the OPERATOR's class and the division's
+    /// first mode ("Technician CW"), or null when it is in none. Pure.
+    /// </summary>
+    /// <remarks>#1312: it named the division's FIRST listed class, so a
+    /// Technician at 3.525 MHz heard "Novice CW" and an Extra at 7.200 MHz
+    /// "Advanced Phone and CW".</remarks>
+    internal static string? SubBandLabel(ulong freq, Bands.BandNames band, Bands.Licenses operatorClass)
+    {
+        var bandInfo = Bands.Query(band, operatorClass);
         if (bandInfo?.Divisions == null) return null;
 
         foreach (var div in bandInfo.Divisions)
         {
             if (freq >= div.Low && freq <= div.High)
             {
-                string licStr = div.License != null && div.License.Length > 0
-                    ? FormatLicense(div.License[0]) : Lexicon.Get("settings.band.license_all");
+                string licStr = FormatLicense(operatorClass);
                 string modeStr = div.Mode != null && div.Mode.Length > 0
                     ? FormatMode(div.Mode[0]) : "";
                 return string.IsNullOrEmpty(modeStr)
@@ -4382,7 +4419,8 @@ public class FreqOutHandlers
         return null;
     }
 
-    private static string FormatLicense(Bands.Licenses lic) => lic switch
+    /// <summary>A licence class's spoken name, for the notices and the Band Plans result (#1312).</summary>
+    internal static string FormatLicense(Bands.Licenses lic) => lic switch
     {
         Bands.Licenses.novice => Lexicon.Get("settings.band.license_novice"),
         Bands.Licenses.technition => Lexicon.Get("settings.band.license_technician"),
@@ -4392,44 +4430,161 @@ public class FreqOutHandlers
         _ => Lexicon.Get("settings.band.license_all")
     };
 
-    private static string FormatMode(Bands.Modes mode) => mode switch
+    /// <summary>A band division's mode in words, for the notices and the Band Plans result (#1312).</summary>
+    internal static string FormatMode(Bands.Modes mode) => mode switch
     {
         Bands.Modes.CW => Lexicon.Get("settings.band.mode_cw"),
-        Bands.Modes.MCW => Lexicon.Get("settings.band.mode_cw"),
+        Bands.Modes.MCW => Lexicon.Get("settings.band.mode_mcw"),   // repair round 1: never shown as CW
         Bands.Modes.PhoneCW => Lexicon.Get("settings.band.mode_phone_cw"),
         Bands.Modes.USB => Lexicon.Get("settings.band.mode_usb"),
         Bands.Modes.Image => Lexicon.Get("settings.band.mode_image"),
         Bands.Modes.RTTYData => Lexicon.Get("settings.band.mode_rtty_data"),
         Bands.Modes.M60Data => Lexicon.Get("settings.band.mode_data"),
+        Bands.Modes.SSB => Lexicon.Get("settings.band.mode_ssb"),
+        Bands.Modes.Data => Lexicon.Get("settings.band.mode_data"),
         _ => ""
     };
 
     /// <summary>
     /// Check if the transmitted signal is within the operator's licensed band
-    /// segment. Returns true if TX is allowed, false if blocked.
+    /// segment. Returns true if TX is allowed, false if blocked: the yes or no
+    /// of <see cref="JudgeTransmitHere"/>, kept so its existing wiring
+    /// (<c>PttSafetyController.CanTransmitHereCheck</c>) is untouched.
     /// </summary>
-    /// <remarks>
-    /// #1173: the TRANSMIT slice is judged, its frequency with its own filter
-    /// signed per mode (<see cref="TransmitBandLockout"/>), so a split checks
-    /// the signal that goes out rather than the one being listened to. With no
-    /// transmit slice of ours it judges the selected slice as it always did,
-    /// and traces that once.
-    /// </remarks>
-    public bool CanTransmitHere()
-    {
-        if (License == null || !License.TxLockout) return true;
-        if (Rig == null || GetRXFrequency == null) return true;
+    public bool CanTransmitHere() => JudgeTransmitHere().IsAllowed;
 
-        bool allowed = TransmitBandLockout.Judge(Rig.TransmitSliceSignal(),
-            GetRXFrequency(), Rig.FilterLow, Rig.FilterHigh, License.LicenseClass, out bool judgedSelected);
+    /// <summary>
+    /// The one judge of the rules JJ Flexible adds on top of the radio's own,
+    /// returning why a transmission is refused, not only whether (ruled by Noel
+    /// 2026-11-19 for #1161): the TX band lockout's frequency and, since #1310,
+    /// its mode, and the 60 m rules (#1161). Every door and the radio's own
+    /// chokepoints ask this (<see cref="FlexBase.TransmitRulesVerdict"/>). The
+    /// judgement itself is <see cref="TransmitRules.Judge"/>; this gathers its
+    /// inputs and traces.
+    /// </summary>
+    /// <param name="sixtyMeterRule">Whether the 60 m rule is asked as well. No
+    /// product caller passes false since repair round 4 of junk box batch 31 (the
+    /// antenna tuner, which did, is no longer asked the rules).</param>
+    /// <remarks>
+    /// <para>#1173: the TRANSMIT slice is judged, its frequency with its own
+    /// filter signed per mode (<see cref="TransmitBandLockout"/>), so a split
+    /// checks the signal that goes out rather than the one being listened to.
+    /// With no transmit slice of ours it judges the selected slice as it always
+    /// did, on frequency alone, and traces that once.</para>
+    /// <para><b>It fails open, as it always has.</b> No licence, no radio, an
+    /// unwired frequency question or a slice that cannot be read admits and is
+    /// traced; a mode the table does not know is judged on frequency alone and
+    /// traced once, never refused for its mode alone.</para>
+    /// <para><b>Off the UI thread:</b> the radio's chokepoints ask this from a
+    /// send's own thread. Every input is a plain field or property read
+    /// (<see cref="License"/>, the rig, <c>GetRXFrequency</c> reading the rig's
+    /// <c>VirtualRXFrequency</c>, and <see cref="FlexBase.TransmitSliceSignal"/>,
+    /// which takes the slice list's lock); nothing touches a window.</para>
+    /// </remarks>
+    public TransmitVerdict JudgeTransmitHere(bool sixtyMeterRule = true)
+    {
+        var license = License;
+        if (license == null || (!license.TxLockout && !(sixtyMeterRule && license.EnforceTxRules)))
+            return TransmitVerdict.Allowed;
+        var rig = Rig;
+        var getRx = GetRXFrequency;
+        if (rig == null || getRx == null)
+        {
+            TraceAdmittedOnce("the radio or its frequency is not wired");
+            return TransmitVerdict.Allowed;
+        }
+
+        TransmitVerdict verdict;
+        bool judgedSelected, modeUnrecognised, rttyLetThrough;
+        TransmitSliceReading? reading;
+        try
+        {
+            int selectedLow, selectedHigh;
+            if (TransmitReadingForTests is { } supplied)
+                (reading, selectedLow, selectedHigh) = supplied();
+            else
+            {
+                reading = rig.TransmitSliceSignal();
+                selectedLow = rig.FilterLow;
+                selectedHigh = rig.FilterHigh;
+            }
+            if (license.TxLockout) JudgedLicenseClass();   // traces a stored "none" judged as Extra, once
+            verdict = TransmitRules.Judge(license, reading, getRx(), selectedLow, selectedHigh, sixtyMeterRule,
+                out judgedSelected, out modeUnrecognised, out rttyLetThrough);
+        }
+        catch (Exception ex)
+        {
+            TraceAdmittedOnce("the transmit slice could not be read: " + ex.Message);
+            return TransmitVerdict.Allowed;
+        }
         if (judgedSelected != _lockoutJudgedSelected)
         {
             _lockoutJudgedSelected = judgedSelected;
             if (judgedSelected)
                 Tracing.TraceLine("CanTransmitHere: no transmit slice of ours, so the TX band lockout judges the selected slice", TraceLevel.Info);
         }
-        return allowed;
+        string? unknownMode = modeUnrecognised ? reading?.Mode : null;
+        if (unknownMode != _lastUnrecognisedModeTraced)
+        {
+            _lastUnrecognisedModeTraced = unknownMode;
+            if (unknownMode != null)
+                Tracing.TraceLine($"TX band lockout: mode {unknownMode} is not in the mode table, so it is judged on frequency alone", TraceLevel.Info);
+        }
+        if (rttyLetThrough != _rttyLetThroughTraced)
+        {
+            _rttyLetThroughTraced = rttyLetThrough;
+            if (rttyLetThrough)
+                Tracing.TraceLine("60 m rules: an RTTY transmission on 60 m is let through unjudged (what a Flex RTTY slice frequency means is not established)", TraceLevel.Info);
+        }
+        if (!verdict.IsAllowed)
+            Tracing.TraceLine($"Transmit rules refused: lockout {verdict.Lockout}, 60 m {verdict.SixtyMeter}"
+                + (reading is { } r ? $" ({r.Hz} Hz {r.Mode}, transmit filter {r.TxFilterLow} to {r.TxFilterHigh})" : " (the selected slice)"),
+                TraceLevel.Info);
+        return verdict;
     }
+
+    /// <summary>
+    /// TEST-ONLY: supplies the transmit slice's reading and the selected slice's
+    /// filter edges in place of the radio's, so a windowless test can drive
+    /// <see cref="JudgeTransmitHere"/> itself (repair round 1 of junk box batch 31:
+    /// no test reached this gate, and restoring its old lockout-only early return
+    /// switched the 60 m rule off in the app with every test green). A radio object
+    /// built for a test has no slices to read. Set by nothing but tests; null in the
+    /// app, where the radio is read.
+    /// </summary>
+    internal Func<(TransmitSliceReading? Reading, int SelectedLow, int SelectedHigh)>? TransmitReadingForTests { get; set; }
+
+    private bool _rttyLetThroughTraced;
+
+    private string? _lastUnrecognisedModeTraced;
+    private string? _lastAdmittedReason;
+
+    /// <summary>The lockout admitted without judging; traced once per reason.</summary>
+    private void TraceAdmittedOnce(string why)
+    {
+        if (why == _lastAdmittedReason) return;
+        _lastAdmittedReason = why;
+        Tracing.TraceLine("TX band lockout: admitted without a judgement, " + why, TraceLevel.Warning);
+    }
+
+    /// <summary>
+    /// The class the lockout and the band notices judge: the stored class,
+    /// except a stored <c>none</c>, which is judged as the Extra Settings shows
+    /// for it (#1309, <see cref="LicenseConfig.JudgedClass"/>), traced once.
+    /// </summary>
+    private Bands.Licenses JudgedLicenseClass()
+    {
+        var stored = License?.LicenseClass ?? Bands.Licenses.extra;
+        var judged = LicenseConfig.JudgedClass(stored);
+        if (judged != stored && !_storedClassReadAsShownTraced)
+        {
+            _storedClassReadAsShownTraced = true;
+            Tracing.TraceLine($"TX band lockout: the stored licence class {stored} is judged as {judged}, the class Settings shows for it", TraceLevel.Info);
+        }
+        return judged;
+    }
+
+    private bool _storedClassReadAsShownTraced;
 
     /// <summary>Whether the lockout's last judgement had no transmit slice to judge,
     /// so its trace line is written once per change, not on every check.</summary>
