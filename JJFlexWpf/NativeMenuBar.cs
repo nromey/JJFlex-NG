@@ -4122,9 +4122,10 @@ public class NativeMenuBar : IDisposable
 
             // Persist user-scope fields to root so they're available in any
             // subsequent session regardless of which radio is connected. When
-            // connected, the per-radio config also gets the full save at
-            // PowerOff (existing flow). When disconnected, this is the only
-            // persist path for user changes made in Settings.
+            // connected, ApplySettingsChanges above has already captured and
+            // saved the whole config (there is no save at power-off, #1339).
+            // When disconnected, this is the only persist path for user
+            // changes made in Settings.
             //
             // CW fields matter at app startup BEFORE any connect -- the
             // MainWindow constructor loads these from root so CW delegates are
@@ -4770,8 +4771,8 @@ public class NativeMenuBar : IDisposable
         bool? answer = confirm.ShowDialog();
 
         // Before the answer is acted on, so "stop asking" holds whichever
-        // button carried it, and before the disconnect, so a power-off save of
-        // the live config cannot write the old value back.
+        // button carried it, and before the disconnect, so a later whole save
+        // of the live config cannot write the old value back.
         if (confirm.StopAskingChosen)
         {
             try

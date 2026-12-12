@@ -380,10 +380,10 @@ namespace JJFlexWpf.Dialogs
             EnforceTxRulesCheckbox.IsChecked = _licenseConfig.EnforceTxRules;
 
             // Audio tab — master volume
-            MasterVolumeControl.Value = (int)(_audioConfig.MasterVolume * 100);
+            MasterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MasterVolume);
 
             // Alert section
-            EarconVolumeControl.Value = (int)(_audioConfig.AlertVolume * 100);
+            EarconVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.AlertVolume);
 
             var devices = EarconPlayer.GetOutputDevices();
             foreach (var (devNum, name) in devices)
@@ -395,7 +395,7 @@ namespace JJFlexWpf.Dialogs
             if (EarconDeviceCombo.SelectedIndex < 0) EarconDeviceCombo.SelectedIndex = 0;
 
             // Meter section
-            MeterVolumeControl.Value = (int)(_audioConfig.MeterMasterVolume * 100);
+            MeterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MeterMasterVolume);
 
             // Meter device dropdown: first item is "Same as Alerts", then all devices
             MeterDeviceCombo.Items.Add(Lexicon.Get("settings.audio.meter_device_same_as_alerts"));
@@ -1856,15 +1856,13 @@ namespace JJFlexWpf.Dialogs
             // dialog-open straight over the ones the operator just set and
             // auditioned — and the commit's CaptureFromEngine would then
             // persist the wiped state as if it were chosen.
-            _audioConfig.RxDuckEnabled = RxDuck.Enabled;
-            _audioConfig.RxDuckDepthDb = RxDuck.DepthDb;
-            _audioConfig.RxDuckTiming = RxDuck.TimingName(RxDuck.Timing);
-            var liveTrims = new List<AudioOutputConfig.EarconLevelTrim>();
-            foreach (var kv in EarconPlayer.GetAllLevelTrimsDb())
-                liveTrims.Add(new AudioOutputConfig.EarconLevelTrim { Id = kv.Key, Db = kv.Value });
-            // Sorted by id for a stable file, mirroring CaptureFromEngine.
-            liveTrims.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
-            _audioConfig.EarconLevelTrims = liveTrims;
+            // #1369: the PC output volume slider applies live too, and only
+            // live, so it is captured back with them. Missed, Apply() put the
+            // value Settings opened with back at every OK, with a radio or
+            // without, and the save that follows kept the old one. Safe on an
+            // untouched control only because launch applies the saved values
+            // to these statics (AudioOutputConfig.ApplyValuesEditedLive).
+            _audioConfig.CaptureValuesEditedLive();
 
             // Apply audio settings immediately
             _audioConfig.Apply();

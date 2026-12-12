@@ -80,8 +80,9 @@ namespace JJFlexWpf.Dialogs
             LineOutLevelControl.ValueChanged += LineOutLevel_ValueChanged;
 
             // PC output volume (Audio Arc Track A) — app-level, works with or
-            // without a radio, applies live, persisted on OK through
-            // CaptureFromEngine like the rest of the audio config.
+            // without a radio, applies live; the commit captures the live value
+            // back into the audio config before Apply() (#1369), and it is kept
+            // by the connected save or, with no radio, PersistUserScope.
             PcOutputVolumeControl.Setup(Lexicon.Get("settings.audio.pc_output_volume_label"),
                 FlexBase.PcOutputVolumeDbMin, FlexBase.PcOutputVolumeDbMax, 1,
                 FlexBase.PcOutputVolumeDbSetting, unit: Lexicon.Get("settings.audio.decibel_unit"));

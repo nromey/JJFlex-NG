@@ -122,10 +122,13 @@ namespace JJFlexWpf
         /// <remarks>
         /// <para><b>Written only by <see cref="PendingSliceOverwriteWarningStore"/>.</b>
         /// Every other save carries over whatever the file already holds
-        /// (<see cref="WriteTo"/>), because the live config is loaded once and
-        /// saved again much later, at power-off: a value read into it then would
-        /// write a choice the connect has since spent back over the cleared one,
-        /// and the next start would apply it a second time.</para>
+        /// (<see cref="WriteTo"/>), because the live config is loaded once, at
+        /// power-on, and saved whole again later by Settings' OK with a radio,
+        /// the PC output volume and noise reduction saves, the Audio Workshop,
+        /// the meters panel and a noise capture (there is no save at power-off
+        /// or at close): a value read into it at power-on would write a choice
+        /// the connect has since spent back over the cleared one, and the next
+        /// start would apply it a second time.</para>
         /// <para>Absent from an older audioConfig.xml, which reads as no choice
         /// waiting; an older build reading a newer file skips the element.</para>
         /// </remarks>
@@ -340,8 +343,10 @@ namespace JJFlexWpf
         /// <summary>
         /// The operator ticked "don't ask me again" on the disconnect question:
         /// switch the offer off now and on disk. The live config, when there is
-        /// one, is changed as well as the file, because it is saved again at
-        /// power-off and would otherwise write the old "on" back over this.
+        /// one, is changed as well as the file, because it is saved whole again
+        /// later (Settings' OK with a radio, the volume, noise reduction, Audio
+        /// Workshop and meters panel saves; not at power-off, #1339) and would
+        /// otherwise write the old "on" back over this.
         /// There is one audioConfig.xml (see <see cref="CanonicalDir"/>), so
         /// one save covers every radio.
         /// <para><b>Per operator since #1113</b> (ruled 2026-11-12, J3): with
@@ -477,6 +482,77 @@ namespace JJFlexWpf
             // #1339: speech verbosity is the operator's, set in Settings with a
             // radio or without and by the verbosity key, which saves it to root.
             SpeechVerbosity = root.SpeechVerbosity;
+            // #1339, batch 32: the rest of what Settings edits, by the same rule.
+            TakeSettingsChoicesFrom(root);
+        }
+
+        /// <summary>
+        /// Every setting Settings (and its Audio Devices picker) edits that is
+        /// not carried by name in <see cref="PersistUserScope"/>'s own list:
+        /// copied from <paramref name="from"/> onto this config. Called by both
+        /// <see cref="PersistUserScope"/> (the only save a Settings change gets
+        /// before the first connect) and <see cref="TakeOperatorChoicesFrom"/>
+        /// (so a connect cannot load an older copy over a choice).
+        /// </summary>
+        /// <remarks>
+        /// <para>#1339 (J7, read 2026-12-07; J1 and J2 ruled by Noel 2026-12-11):
+        /// every one of these is the operator's or this computer's, none belongs
+        /// to a radio, and none is sent to one. The transmit sample rate and the
+        /// PC output volume are one setting for this computer, as before. Missing
+        /// from this list, a change made in Settings with no radio connected was
+        /// applied live, undone by the first connect's reload, and gone at the
+        /// next start, though Settings said it saved.</para>
+        /// <para><b>A new field Settings writes goes here</b> (or in
+        /// <see cref="PersistUserScope"/>'s own list): <c>SettingsChoicesKeptTests</c>
+        /// reads every field Settings and its picker assign and fails, naming
+        /// the field, when one reaches neither road.</para>
+        /// <para>Left out on purpose: the meter list, the user voices, the meter
+        /// speech timer and interval and the tones-on-tune switch, which Settings
+        /// does not edit and whose own roads save the root file.</para>
+        /// </remarks>
+        private void TakeSettingsChoicesFrom(AudioOutputConfig from)
+        {
+            // Alert sounds: the master switch, the categories and their volume.
+            EarconsEnabled = from.EarconsEnabled;
+            EarconConnectionEnabled = from.EarconConnectionEnabled;
+            EarconTransmitEnabled = from.EarconTransmitEnabled;
+            EarconDialogsEnabled = from.EarconDialogsEnabled;
+            EarconDialogTonesEnabled = from.EarconDialogTonesEnabled;
+            EarconTuningEnabled = from.EarconTuningEnabled;
+            EarconCommandsEnabled = from.EarconCommandsEnabled;
+            EarconWarningsEnabled = from.EarconWarningsEnabled;
+            // The older whole-number copy travels with the alert volume, or an
+            // older build reading the file would disagree with it.
+            MasterEarconVolume = from.MasterEarconVolume;
+            AlertVolume = from.AlertVolume;
+            MasterVolume = from.MasterVolume;
+            // The sound cards, chosen on the Audio tab or in the picker.
+            EarconDeviceNumber = from.EarconDeviceNumber;
+            MeterDeviceNumber = from.MeterDeviceNumber;
+            // Meter tones.
+            MeterTonesEnabled = from.MeterTonesEnabled;
+            MeterMasterVolume = from.MeterMasterVolume;
+            MeterPreset = from.MeterPreset;
+            MeterSpeechEnabled = from.MeterSpeechEnabled;
+            PeakWatcherEnabled = from.PeakWatcherEnabled;
+            // Speech and the recorder.
+            MicVerdictOutput = from.MicVerdictOutput;
+            AnnounceSwrAfterTune = from.AnnounceSwrAfterTune;
+            SpeakConnectionProgress = from.SpeakConnectionProgress;
+            TuneDebounceEnabled = from.TuneDebounceEnabled;
+            TuneDebounceMs = from.TuneDebounceMs;
+            RecorderBeepsEnabled = from.RecorderBeepsEnabled;
+            RecorderSpeechEnabled = from.RecorderSpeechEnabled;
+            RecordingPlaybackRadioLevel = from.RecordingPlaybackRadioLevel;
+            // Braille and the panadapter.
+            BrailleEnabled = from.BrailleEnabled;
+            BrailleCellCount = from.BrailleCellCount;
+            ShowPanadapter = from.ShowPanadapter;
+            // The VOX send box: one operator preference (#835).
+            VoxSendKeysRadio = from.VoxSendKeysRadio;
+            // This computer's link and speakers (J1, J2): one setting each.
+            OpusTxSampleRate = from.OpusTxSampleRate;
+            PcOutputVolumeDb = from.PcOutputVolumeDb;
         }
 
         /// <summary>Per-slot meter tone configurations. LEGACY: retained so old
@@ -881,6 +957,8 @@ namespace JJFlexWpf
             // said it saved. In TakeOperatorChoicesFrom too, or a connect loads the
             // radio's older copy over it.
             rootConfig.SpeechVerbosity = chosen.SpeechVerbosity;
+            // #1339, batch 32: and every other setting Settings edits.
+            rootConfig.TakeSettingsChoicesFrom(chosen);
             rootConfig.Save(rootConfigDir);
         }
 
@@ -1109,22 +1187,10 @@ namespace JJFlexWpf
                     ? JJFlexWpf.EarconVoiceSet.Simple
                     : JJFlexWpf.EarconVoiceSet.Rich;
 
-            // Per-sound level trims. Restored wholesale; the player clamps and
-            // drops anything meaningless, so a hand-edited file cannot leave an
-            // earcon silenced or running at four times its tier.
-            var trims = new List<KeyValuePair<string, float>>();
-            if (EarconLevelTrims != null)
-                foreach (var t in EarconLevelTrims)
-                    if (t != null && !string.IsNullOrEmpty(t.Id))
-                        trims.Add(new KeyValuePair<string, float>(t.Id, t.Db));
-            EarconPlayer.SetAllLevelTrimsDb(trims);
-
-            // #116 — the warning duck. Depth clamps in its setter and the timing
-            // name parses leniently, so a hand-edited file cannot leave the band
-            // permanently attenuated or fail to load.
-            RxDuck.Enabled = RxDuckEnabled;
-            RxDuck.DepthDb = RxDuckDepthDb;
-            RxDuck.Timing = RxDuck.ParseTiming(RxDuckTiming);
+            // The trims, the duck, the PC output volume and the transmit sample
+            // rate: the statics Settings and its picker show and edit live,
+            // applied by the one method launch applies them with too (#1339).
+            ApplyValuesEditedLive();
             RxPlaybackLevel.Level = RxPlaybackLevel.ParseLevel(RecordingPlaybackRadioLevel);
 
             EarconPlayer.MasterVolume = MasterVolume;
@@ -1140,17 +1206,6 @@ namespace JJFlexWpf
             // Verbosity
             Radios.ScreenReaderOutput.CurrentVerbosity =
                 (Radios.VerbosityLevel)Math.Clamp(SpeechVerbosity, 0, 3);
-
-            // PC output volume — static on FlexBase so it is in place before
-            // any radio connects; remote-audio startup reads it from there.
-            Radios.FlexBase.PcOutputVolumeDbSetting = PcOutputVolumeDb;
-
-            // Same reasoning: it has to be in place before a radio connects,
-            // because the transmit encoder is built during connect. The setter
-            // refuses anything Opus cannot encode, so a hand-edited or
-            // corrupted file falls back to the default rather than opening a
-            // stream the codec cannot follow.
-            Radios.FlexBase.OpusTxSampleRateSetting = (uint)OpusTxSampleRate;
 
             // Same shape again: the disconnect offer is decided inside the
             // Radios layer, which cannot see this class, so the preference
@@ -1185,6 +1240,13 @@ namespace JJFlexWpf
             // Radios and reads one static at each key.
             Radios.FlexBase.CallsignCheckOn = RequireCallsignToTransmit;
 
+            // Speak connection progress (#1339), the same way. The connect it
+            // governs speaks before any power-on, so a choice made in Settings
+            // with no radio has to be live at OK, not at the next start: until
+            // batch 32 only MainWindow set it, from the live config, which does
+            // not exist before the first connect.
+            Radios.ScreenReaderOutput.SpeakConnectionProgressEnabled = SpeakConnectionProgress;
+
             // #128: restoring saved state is not a toggle. The engine's
             // operator booleans tone in their setters (so every road answers
             // back); this is the one writer that must not — a launch that
@@ -1214,6 +1276,87 @@ namespace JJFlexWpf
 
             EngineHoldsSavedConfig = true;
         }
+
+        /// <summary>
+        /// Set the statics that Settings and its Audio Devices picker SHOW and
+        /// edit live from this config: the per-sound trims, the warning duck,
+        /// the PC output volume and the transmit sample rate. Called at launch
+        /// (MainWindow's constructor, from the root file) and by
+        /// <see cref="Apply"/>. Opens no device and makes no sound.
+        /// </summary>
+        /// <remarks>
+        /// <para>#1339 repair 1. These four are shown from the live statics, not
+        /// from the config, because the statics are what the operator hears.
+        /// Until this ran at launch they held their start-up defaults until the
+        /// first connect, so Settings opened before it showed 12 dB, 48 kHz, no
+        /// duck and no trims whatever was saved, and its OK (which captures the
+        /// live values back, <see cref="CaptureValuesEditedLive"/>) saved those
+        /// defaults over the operator's choice without a control being
+        /// touched.</para>
+        /// <para>A new setting Settings shows from a static belongs here and in
+        /// <see cref="CaptureValuesEditedLive"/>, both.</para>
+        /// </remarks>
+        internal void ApplyValuesEditedLive()
+        {
+            // Per-sound level trims. Restored wholesale; the player clamps and
+            // drops anything meaningless, so a hand-edited file cannot leave an
+            // earcon silenced or running at four times its tier.
+            var trims = new List<KeyValuePair<string, float>>();
+            if (EarconLevelTrims != null)
+                foreach (var t in EarconLevelTrims)
+                    if (t != null && !string.IsNullOrEmpty(t.Id))
+                        trims.Add(new KeyValuePair<string, float>(t.Id, t.Db));
+            EarconPlayer.SetAllLevelTrimsDb(trims);
+
+            // #116 — the warning duck. Depth clamps in its setter and the timing
+            // name parses leniently, so a hand-edited file cannot leave the band
+            // permanently attenuated or fail to load.
+            RxDuck.Enabled = RxDuckEnabled;
+            RxDuck.DepthDb = RxDuckDepthDb;
+            RxDuck.Timing = RxDuck.ParseTiming(RxDuckTiming);
+
+            // PC output volume — static on FlexBase so it is in place before
+            // any radio connects; remote-audio startup reads it from there.
+            Radios.FlexBase.PcOutputVolumeDbSetting = PcOutputVolumeDb;
+
+            // Same reasoning: it has to be in place before a radio connects,
+            // because the transmit encoder is built during connect. The setter
+            // refuses anything Opus cannot encode, so a hand-edited or
+            // corrupted file falls back to the default rather than opening a
+            // stream the codec cannot follow.
+            Radios.FlexBase.OpusTxSampleRateSetting = (uint)OpusTxSampleRate;
+        }
+
+        /// <summary>
+        /// Copy back the values Settings edits live on statics (the duck, the
+        /// per-sound trims and the PC output volume) into this config, as its
+        /// commit does before <see cref="Apply"/>, which would otherwise put the
+        /// values Settings opened with back over what the operator is hearing.
+        /// The transmit sample rate is not here: its picker writes the config
+        /// itself at its own OK.
+        /// </summary>
+        internal void CaptureValuesEditedLive()
+        {
+            RxDuckEnabled = RxDuck.Enabled;
+            RxDuckDepthDb = RxDuck.DepthDb;
+            RxDuckTiming = RxDuck.TimingName(RxDuck.Timing);
+            var liveTrims = new List<EarconLevelTrim>();
+            foreach (var kv in EarconPlayer.GetAllLevelTrimsDb())
+                liveTrims.Add(new EarconLevelTrim { Id = kv.Key, Db = kv.Value });
+            // Sorted by id for a stable file, mirroring CaptureFromEngine.
+            liveTrims.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
+            EarconLevelTrims = liveTrims;
+            // #1369: the slider applies only live.
+            PcOutputVolumeDb = Radios.FlexBase.PcOutputVolumeDbSetting;
+        }
+
+        /// <summary>
+        /// A saved 0-to-1 volume as the whole percentage Settings shows,
+        /// ROUNDED. Settings commits the percentage divided by 100, and a
+        /// truncating cast read 0.53 as 52, so every OK walked a saved volume
+        /// down a point (#1339 repair 1, found by Codex).
+        /// </summary>
+        internal static int PercentOf(float fraction) => (int)Math.Round(fraction * 100f);
 
         /// <summary>
         /// True once a saved audio config has been applied to the engines this
@@ -1322,7 +1465,7 @@ namespace JJFlexWpf
             Countdown = Radios.CountdownSettings.Current.Clone();
             MasterVolume = EarconPlayer.MasterVolume;
             AlertVolume = EarconPlayer.AlertVolume;
-            MasterEarconVolume = (int)(EarconPlayer.AlertVolume * 100);
+            MasterEarconVolume = PercentOf(EarconPlayer.AlertVolume);
             EarconDeviceNumber = EarconPlayer.GetAlertDeviceNumber();
             (AlertBufferMs, AlertBufferCount) = EarconPlayer.AlertBuffer;
             MeterDeviceNumber = EarconPlayer.GetMeterDeviceNumber();
