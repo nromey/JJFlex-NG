@@ -58,12 +58,23 @@ def check(what, ok):
         FAILURES.append(what)
 
 
-def fixture_env(date=None):
-    """The environment for a fixture's git: every GIT_ variable inherited from whoever
-    started this test is removed (a hook or launcher can export GIT_DIR, GIT_WORK_TREE or
-    GIT_INDEX_FILE, and git -C does not override them, so a fixture commit could land in
-    the real repository), then the commit dates are set."""
+def fixture_env(root, date=None):
+    """The environment for a fixture's git, which reads no configuration but its own.
+
+    Every GIT_ variable inherited from whoever started this test is removed (a hook or
+    launcher can export GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE, and git -C does not
+    override them, so a fixture commit could land in the real repository). Then the
+    user's and the system's configuration are shut out: GIT_CONFIG_GLOBAL names an empty
+    file inside the fixture, which git reads INSTEAD of ~/.gitconfig and the XDG file,
+    and GIT_CONFIG_NOSYSTEM drops the system file. A global setting that runs a program
+    (core.fsmonitor, a credential helper, a hooks path) therefore cannot reach the
+    fixture. What the commits need is passed on the command line in run()."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
+    empty = os.path.join(root, 'fixture-gitconfig')
+    if not os.path.exists(empty):
+        open(empty, 'w').close()
+    env['GIT_CONFIG_GLOBAL'] = empty
+    env['GIT_CONFIG_NOSYSTEM'] = '1'
     if date:
         env['GIT_COMMITTER_DATE'] = date
         env['GIT_AUTHOR_DATE'] = date
@@ -73,12 +84,13 @@ def fixture_env(date=None):
 def run(repo, *args, date=None):
     # Hooks are switched off: core.hooksPath points at an empty folder inside the fixture,
     # so neither a global hooks path nor the fixture's own .git/hooks runs.
-    no_hooks = os.path.join(os.path.dirname(repo), 'no-hooks')
+    root = os.path.dirname(repo)
+    no_hooks = os.path.join(root, 'no-hooks')
     os.makedirs(no_hooks, exist_ok=True)
-    subprocess.run(['git', '-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+    subprocess.run(['git', '-C', repo, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
                     '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false',
                     '-c', 'core.hooksPath=' + no_hooks.replace('\\', '/')] + list(args),
-                   check=True, capture_output=True, env=fixture_env(date))
+                   check=True, capture_output=True, env=fixture_env(root, date))
 
 
 def remove_tree(root):
@@ -112,11 +124,32 @@ def main():
     root = tempfile.mkdtemp(prefix='jjf-1383-seal-')
     decoy = os.path.join(root, 'decoy')
     sentinel = os.path.join(root, 'hook-ran')
-    saved = {k: os.environ.get(k) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
+    monitor_ran = os.path.join(root, 'fsmonitor-ran')
+    saved = {k: os.environ.get(k) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
+                                            'XDG_CONFIG_HOME', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM')}
     # A launcher that exported these must not steer either the fixture's git or the seal's.
     os.environ['GIT_DIR'] = os.path.join(decoy, '.git')
     os.environ['GIT_WORK_TREE'] = decoy
     os.environ['GIT_INDEX_FILE'] = os.path.join(decoy, 'index')
+    # A user configuration that runs a program inside every repository: a core.fsmonitor
+    # hook, planted in a decoy XDG folder (git reads $XDG_CONFIG_HOME/git/config as global
+    # configuration). Never the real one. The fixture's git must not read it.
+    xdg = os.path.join(root, 'xdg')
+    os.makedirs(os.path.join(xdg, 'git'))
+    monitor = os.path.join(xdg, 'fsmonitor-hook')
+    with open(monitor, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('#!/bin/sh\necho ran > "%s"\nexit 1\n' % monitor_ran.replace('\\', '/'))
+    os.chmod(monitor, 0o755)
+    with open(os.path.join(xdg, 'git', 'config'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('[core]\n\tfsmonitor = %s\n' % monitor.replace('\\', '/'))
+    os.environ['XDG_CONFIG_HOME'] = xdg
+    # The seal's own git calls in the fixture are kept off the decoy by this process's
+    # environment (the seal strips repository overrides, not configuration, because on
+    # the real repository the operator's configuration is the right one to read).
+    seal_config = os.path.join(root, 'seal-gitconfig')
+    open(seal_config, 'w').close()
+    os.environ['GIT_CONFIG_GLOBAL'] = seal_config
+    os.environ['GIT_CONFIG_NOSYSTEM'] = '1'
     try:
         reg_path = os.path.join(root, 'tasks.md')
         with open(reg_path, 'w', encoding='utf-8') as f:
@@ -194,6 +227,8 @@ def main():
         check('a piece using every field well is read and listed', 'full.md' in listed and 'full.md' not in unreadable)
         check('every piece is accounted for', r['pieces'] == 16)
         check('the fixture commits ran no hook', not os.path.exists(sentinel))
+        check('the fixture\'s git read no user configuration (a planted core.fsmonitor hook did not run)',
+              not os.path.exists(monitor_ran))
         check('an inherited GIT_DIR steered no git into another repository', not os.path.exists(decoy))
     finally:
         for k, v in saved.items():

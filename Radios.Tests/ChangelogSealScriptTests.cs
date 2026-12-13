@@ -73,7 +73,7 @@ namespace Radios.Tests
             var ok = Regex.Match(output, @"^OK (\d+) checks", RegexOptions.Multiline);
             Assert.True(ok.Success, "the self-test did not report its checks:\n" + output + "\n" + errors);
             // A floor on the number of checks, so a self-test that stops early cannot pass.
-            Assert.True(int.Parse(ok.Groups[1].Value) >= 24, "the self-test ran only " + ok.Groups[1].Value + " checks:\n" + output);
+            Assert.True(int.Parse(ok.Groups[1].Value) >= 25, "the self-test ran only " + ok.Groups[1].Value + " checks:\n" + output);
         }
 
         /// <summary>
