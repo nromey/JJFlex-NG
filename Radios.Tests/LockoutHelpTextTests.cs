@@ -10,6 +10,7 @@ namespace Radios.Tests
     /// words approved 2026-12-11 gives it one; this holds the wiring and the
     /// words together. Source and Lexicon only: no window is built.
     /// </summary>
+    [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class LockoutHelpTextTests
     {
         [Fact]
