@@ -51,7 +51,8 @@ namespace Radios
             string coarseStep,
             string fineStep,
             string? cursorStepName,
-            IReadOnlyList<(string Key, string Description)> liveKeys)
+            IReadOnlyList<(string Key, string Description)> liveKeys,
+            string? anywhereInHome = null)
         {
             var sb = new StringBuilder();
 
@@ -84,6 +85,11 @@ namespace Radios
                 sb.Append(' ').Append(Lexicon.Get("help.tuning.key_row",
                     ("key", key), ("description", description)));
             }
+
+            // The keys every Home field shares, as the '?' key says them, so
+            // Ctrl+F1 here names the same universal keys as on any other field.
+            if (!string.IsNullOrWhiteSpace(anywhereInHome))
+                sb.Append(' ').Append(anywhereInHome);
 
             // The way to the other mode. Named LAST so the map is not
             // interrupted, and named always — the other map being reachable is

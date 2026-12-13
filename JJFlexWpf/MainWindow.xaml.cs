@@ -1171,8 +1171,9 @@ public partial class MainWindow : UserControl
     /// field the cursor is standing in.
     ///
     /// The Frequency field leads with STATE — the live tuning mode, then the
-    /// cursor digit (Classic) or the step values (Modern) — then reads only
-    /// the live key map, then names the way to the other mode. The map rows
+    /// cursor digit (Classic) or the step values (Modern) — then reads the
+    /// live key map and the universal Home keys every other Home help answer
+    /// names, then names the way to the other mode. The map rows
     /// come verbatim from KeyInventory, the same table behind the '?' key,
     /// the per-field help dialog, the Keys dialog, the Command Finder and the
     /// exported manifest, so this is not a new hand-maintained copy (#274 is
@@ -1205,15 +1206,28 @@ public partial class MainWindow : UserControl
         int coarseHz = _freqOutHandlers?.CoarseTuneStep ?? 5000;
         int fineHz = _freqOutHandlers?.FineTuneStep ?? 100;
 
-        return Radios.TuningContextHelp.ComposeFrequencyField(
+        return ComposeFrequencyFieldHelp(modern, chatty, switchDisplay, coarseHz, fineHz,
+            modern ? null : FreqOut.CurrentStepName("Freq"));
+    }
+
+    /// <summary>
+    /// The Frequency field's whole Ctrl+F1 answer from the live values
+    /// <see cref="ComposeFreqOutContextHelp"/> reads: state, the field's own
+    /// map, then the universal Home keys the '?' key and every other field's
+    /// Ctrl+F1 name, then the way to the other mode. Static so it can be heard
+    /// without a window.
+    /// </summary>
+    internal static string ComposeFrequencyFieldHelp(bool modern, bool chatty, string? switchDisplay,
+        int coarseHz, int fineHz, string? cursorStepName)
+        => Radios.TuningContextHelp.ComposeFrequencyField(
             modern,
             chatty,
             switchDisplay,
             FreqOutHandlers.FormatStepForSpeech(coarseHz),
             FreqOutHandlers.FormatStepForSpeech(fineHz),
-            modern ? null : FreqOut.CurrentStepName("Freq"),
-            KeyInventory.FrequencyContextRows(modern));
-    }
+            cursorStepName,
+            KeyInventory.FrequencyContextRows(modern),
+            KeyInventory.AnywhereInHomeText());
 
     /// <summary>
     /// Returns "frequency readout off" if readout is disabled, null otherwise.

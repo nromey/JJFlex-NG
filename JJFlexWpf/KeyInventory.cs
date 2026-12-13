@@ -1659,11 +1659,22 @@ public static class KeyInventory
             sb.Append(string.Join(", ", specific.Select(e => $"{e.SpokenKey} {e.Description}")));
             sb.Append(". ");
         }
-        sb.Append("Anywhere in Home: ");
-        sb.Append(string.Join(", ", UniversalHome.Select(e => $"{e.SpokenKey} {e.Description}")));
-        sb.Append(", Shift+M mute all slices, Shift+Comma release extra slices.");
+        sb.Append(AnywhereInHomeText());
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The universal Home keys as every Home help answer says them: the '?'
+    /// key on any field, Ctrl+F1 on every field but Frequency through
+    /// <see cref="SpeakTextFor"/>, and Ctrl+F1 on Frequency, which composes its
+    /// own answer around the live tuning map and appends this. One
+    /// composition, so a row added to <see cref="UniversalHome"/> reaches all
+    /// three.
+    /// </summary>
+    public static string AnywhereInHomeText()
+        => "Anywhere in Home: "
+           + string.Join(", ", UniversalHome.Select(e => $"{e.SpokenKey} {e.Description}"))
+           + ", Shift+M mute all slices, Shift+Comma release extra slices.";
 
     // ────────────────────────────────────────────────────────────────
     //  Surface 4: Command Finder informational rows
