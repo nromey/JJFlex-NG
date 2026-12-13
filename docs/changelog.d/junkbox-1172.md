@@ -1,3 +1,8 @@
+---
+tasks: [1172]
+keys: [SixtyMeterChannelUp, SixtyMeterChannelDown]
+spoken: [connect.home.sixty_meter_channel, connect.home.sixty_meter_channel_arriving]
+---
 - The US 60 meter channel keys, Alt+Shift+Up and Alt+Shift+Down, now cycle through four channels and a segment stop; the former 5,358.5 kilohertz channel is no longer a channel stop.
 - The channel keys now set the dial to the channel centre in CW and 1.5 kilohertz below the centre in upper sideband or Digital USB. The channel announcement gives the dial frequency and says "switching to" when JJ Flexible requests a mode change. I'm super excited to spend more time on 60 meters now that the channel keys take care of the dial. For now, checking transmit bandwidth and power is still up to you. When you type a frequency, JJ Flexible uses the dial frequency you entered.
 - CW and Digital USB now stay selected when you move to a channel using the channel change keys, instead of both modes switching to the upper sideband by default. Channel navigation changes lower sideband to upper sideband, and Digital LSB or RTTY to Digital USB to match 60 meter band requirements established by the FCC.

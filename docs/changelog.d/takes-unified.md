@@ -1,3 +1,10 @@
+---
+tasks: [864, 999]
+settings: [RadioConfig.AudioCheckSavePlaybackTakes = true]
+keys: ["JJ key, Alt+T"]
+spoken: [audio.takes.kind.radio_recording, audio.takes.kind.off_air, audio.takes.kind.looped_back, audio.takes.save_playback, audio.reference.finished_release_ptt, audio.check.radio_still_transmitting]
+confirmed: 2026-12-12
+---
 - Play takes is a new window that lists every take of your audio on this computer, newest first, whatever radio or method made it. You can play a take, compare it with another one you choose, read its details, add a note, save a copy as WAV or FLAC, or delete it. Ctrl+J then Alt+T opens it, and Check your audio has a Play takes button.
 - A comparison now names more of what changed between two takes: mic gain, the compander, the speech processor and the transmit equalizer. When more than one setting changed, it says so.
 - Check your audio's three methods that make a take now have clearer names: Radio recording, Heard on the air, and Looped back.
