@@ -1,0 +1,1 @@
+- `Ctrl+Shift+Up` and `Ctrl+Shift+Down` now adjust the active slice's volume, and `Ctrl+Shift+Left` and `Ctrl+Shift+Right` adjust its pan. The keys announce the new level or position, even when focus is on another Home field. Text boxes keep these combinations for their own keys.

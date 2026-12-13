@@ -162,13 +162,12 @@ public static class KeyInventory
             new[] { "tune", "tuning", "coarse", "step", "control", "frequency" }),
         new("Home", "Any Home field", "Shift+Up / Shift+Down", "Tune by your fine step",
             new[] { "tune", "tuning", "fine", "step", "shift", "frequency" }),
-        // Pan left the slice row's OTHER fields for the audio layer (#517;
-        // Noel 2026-09-21: "pagedown speaking pan in audio is fine"); there the
-        // keys answer with where it went and pan nothing. On Slice and Slice
-        // operations they pan again (2026-11-09 20:51), and those fields' own
-        // rows say so: this row is appended to their Ctrl+F1 list too, so it
-        // names the fields it covers. DRAFT PROSE: awaiting Noel.
-        new("Home", "Any Home field", "Page Up / Page Down", "On Home fields other than Slice and Slice operations, announces the pan shortcut: press the JJ key, A, then P",
+        new("Home", "Any Home field", "Ctrl+Shift+Up / Ctrl+Shift+Down", "Raises or lowers the active slice's volume in ten-point steps.",
+            new[] { "slice volume", "louder", "quieter", "volume" }),
+        new("Home", "Any Home field", "Ctrl+Shift+Left / Ctrl+Shift+Right", "Pans the active slice left or right in ten-point steps.",
+            new[] { "slice pan", "pan", "balance", "stereo" }),
+        // Slice and Slice operations list their direct pan actions separately.
+        new("Home", "Any Home field", "Page Up / Page Down", "Announces the pan shortcuts on Home slice-row fields other than Slice and Slice operations.",
             new[] { "pan", "stereo", "balance", "audio layer", "page up", "page down" }),
         new("Home", "Any Home field", "M", "Mute or unmute the active slice",
             new[] { "mute", "unmute", "audio", "slice" }),

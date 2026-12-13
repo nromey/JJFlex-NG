@@ -3368,7 +3368,8 @@ namespace Radios.Tests
                 "audio.fixer.rules_question_declined",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
-                // from Connect to Radio. WORDING PLACEHOLDER: DRAFT.
+                // from Connect to Radio. Words approved by Noel 2026-12-11, the
+                // landing line as reworded after his answers (the account first).
                 "connect.selector.switch_landed_none",
                 "connect.selector.switch_landed_one",
                 "connect.selector.switch_landed_many",

@@ -1,0 +1,1 @@
+- **Switch Account** in **Connect to Radio** now opens the accounts in their own window. **Cancel** and `Escape` return focus to the radio list. Choosing another account refreshes its SmartLink radios and tells you how many are online for that account.

@@ -193,7 +193,7 @@ And the keys that work on whatever you've picked:
 
 Three things changed from pan mode, all on purpose. `C` now picks the compander rather than centering. Escape puts back everything you moved in the layer, not only the pan. And **center moved from Home to `0`** — Home and End are the ends now, which is what they mean on every range control you touch outside this app, and there are six other targets in this layer where an end is exactly what you'd want them for. `0` is not a hard reach, and it works on everything.
 
-The Home slice row uses the audio layer for pan. Press the JJ key, then `A`, then `P` to adjust pan; `0` centers the slice. `Page Up` and `Page Down` on every slice-row field, and `Home` on the Slice field, announce this route without changing pan.
+Press the JJ key, then `A`, then `P` to adjust pan in the audio layer. Press `0` in the layer to center the slice. For direct adjustment from Home, see “Notes on the JJ Flexible Home”.
 
 There's deliberately no numpad shortcut for center, and it's worth saying why, because it comes up: with NumLock off the numpad arrows already *are* the arrows, so numpad navigation works in here for free. The one key that would have needed a binding is numpad 5 — and in NVDA's and JAWS's default desktop layouts that key is the screen reader's own, so it never reaches this app at all. A line in a key reference that only works for some of the people reading it is worse than no line.
 
@@ -415,6 +415,13 @@ These keys work when you're in either Classic or Modern tuning mode:
 - **Ctrl+Shift+C** — Clear RIT offset
 - **Alt+Z** — Activate the CW zero beat option (requires an SDR-Plus subscription)
 - **Ctrl+P** — Adjust audio panning
+- **Ctrl+Shift+Up** — Raise the active slice's volume.
+- **Ctrl+Shift+Down** — Lower the active slice's volume.
+- **Ctrl+Shift+Left** — Pan the active slice to the left.
+- **Ctrl+Shift+Right** — Pan the active slice to the right.
+
+These four default shortcuts work in the main window in either tuning mode, including Home's field groups and the meters. They adjust the setting in ten-point steps and announce the new value. Text boxes, including the read-only waterfall, keep these arrow combinations for their own keys. Dialogs and the Logging radio pane keep their own keys. Search for “slice volume” or “slice pan” in the Command Finder to find the four commands.
+
 - **Ctrl+Shift+T** — Toggle the tune carrier on/off
 - **Ctrl+T** — Start an automatic tuning unit (ATU) tune cycle
 - **Ctrl+Alt+M** — Toggle meter tones on or off. The same switch as Ctrl+J then Ctrl+T, and it now says the same thing either way
@@ -463,9 +470,9 @@ Press `F2` to reach JJ Flexible Home. These tuning keys work throughout the main
 
 Lists, grids, trees, combo boxes and text boxes keep their own arrow-key actions, as do Home group controls that adjust a value or cycle through choices. The Frequency field on the Home slice row still uses these pairs for tuning. Dialogs and the Logging radio pane keep their own keys. The Command Finder and Hotkey Editor show these chords beside **Tune up by your coarse step**, **Tune down by your coarse step**, **Tune up by your fine step** and **Tune down by your fine step**.
 
-`Page Up` and `Page Down` on slice-row fields other than Slice and Slice Operations announce "Pan is in the audio layer. Press the JJ key, A, then P." The Slice and Slice Operations fields use those keys to change pan, as described in their sections.
+`Page Up` and `Page Down` on slice-row fields other than Slice and Slice Operations announce "The default pan keys are Ctrl+Shift+Left and Ctrl+Shift+Right. Press the JJ key, A, then P for the audio layer." The Slice and Slice Operations fields use those keys to change pan, as described in their sections.
 
-Unassigned modifier combinations with `Up` or `Down`, such as `Ctrl+Shift+Up`, announce that the key does nothing on the current field, rather than performing the plain arrow's action. Assigned commands, such as the band keys, keep their own meanings. These slice-row keys do not replace the keys inside a JJ key layer, a dialog or the logging pane.
+An unassigned modifier combination with `Up` or `Down` on the slice row announces that the key does nothing on the current field. `Ctrl+Shift+Up` and `Ctrl+Shift+Down` change the active slice's volume, while `Ctrl+Shift+Left` and `Ctrl+Shift+Right` change its pan. The two Slice list arrow settings govern plain `Up` and `Down` on their respective fields. Home value controls still use `Shift+Up` and `Shift+Down` for their own fine steps. The four slice-audio shortcuts follow the exceptions in “Radio Control (Classic and Modern Tuning Modes)”.
 
 The following letter and punctuation keys also work across Home, except where a field has its own meaning for the key:
 
@@ -503,6 +510,8 @@ When focused on the Slice field specifically:
 - **`Home`** — Centers the pan.
 - **`Page Down`** — Pans fully left. These pan keys work regardless of the arrow-tuning checkbox.
 
+`Ctrl+Shift+Up` and `Ctrl+Shift+Down` raise and lower the active slice's volume. `Ctrl+Shift+Left` and `Ctrl+Shift+Right` pan in steps. Use `Home` to center the pan directly from this field.
+
 ## JJ Flexible Home — Slice Operations Field Keys
 
 The Slice Operations field provides tuning, slice selection and mute controls:
@@ -513,7 +522,7 @@ The Slice Operations field provides tuning, slice selection and mute controls:
 - **T** — Set the currently selected slice to transmit (TX)
 - **=** — Transceive the currently selected slice
 
-`Page Up` and `Page Down` move pan right or left in steps, regardless of the arrow-tuning checkbox. **Slice arrow direction** affects only the Slice field when its arrows switch slices. The Volume field also adjusts slice volume; the audio layer offers slice volume on `V` and pan on `P` after the JJ key, then `A`.
+`Page Up` and `Page Down` move pan right or left in steps. `Ctrl+Shift+Right` and `Ctrl+Shift+Left` make the same pan adjustments, and `Ctrl+Shift+Up` and `Ctrl+Shift+Down` raise and lower slice volume. These pan and volume keys work regardless of the arrow-tuning checkbox. **Slice arrow direction** applies to plain arrows when they switch slices on the Slice field.
 
 There is deliberately no explicit "unmute" key here any more — the old S for "sound" mostly announced a state the slice was already in, so it read as a dead key and it's gone. M silences a slice fast without you having to know its current state, and Space toggles, which covers unmuting.
 
@@ -546,7 +555,7 @@ On the Split field:
 - **S** — Turn split on
 - **T** — Show the transmit frequency
 
-The VOX field's `Space`, `Up`, `Down` and `V` toggle VOX, or CW break-in in CW mode. Turning either on requires an operator callsign entered through the **Radio** menu's **Operators** item. Turning either off always works. The radio's own controls are unaffected.
+The VOX field's `Space`, `Up`, `Down` and `V` toggle VOX, or CW break-in in CW mode. The app checks for an operator callsign when turning either one on if **Require a callsign to transmit** is checked in **Tools**, **Settings**, **License**. Enter the callsign under **Operators** on the **Radio** menu. The callsign check allows either one to be turned off. The radio's own controls work independently of this check.
 
 Heads-up for long-time users: V used to cycle slices on the VOX field, like it does everywhere else in Home. It doesn't any more — standing on VOX and pressing V now toggles VOX, which is what your fingers meant. V still cycles slices from every other field, and the Slice field is always there for moving between slices.
 
@@ -637,6 +646,8 @@ On a receive-only connection these keys speak a refusal instead of acting silent
 
 On the Mute field, Space or M toggles mute. It sits after XIT in both Classic and Modern tuning, so you can arrow to it and hear whether the slice is muted without changing anything. The Volume field sits right after Mute, in both Classic and Modern tuning: arrow to it to hear the slice's volume, and press Up or Down to change it.
 
+`Ctrl+Shift+Up` and `Ctrl+Shift+Down` also change the active slice's volume on this field. `Ctrl+Shift+Left` and `Ctrl+Shift+Right` adjust pan from here.
+
 ## Mode Switching
 
 - **Alt+M** — Next mode (cycles through available modes)
@@ -652,6 +663,8 @@ On the Mute field, Space or M toggles mute. It sits after XIT in both Classic an
 ## Audio Controls
 
 Volume, headphone level, and line-out level live in the Audio expander. Press `Ctrl+Shift+U` to open the Audio expander, then arrow to the level you want and use Up / Down (or Page Up / Page Down for big jumps, Home / End for minimum / maximum, and Enter to type an exact value).
+
+`Ctrl+Shift+Up` and `Ctrl+Shift+Down` adjust the active slice's volume in ten-point steps. `Ctrl+Shift+Left` and `Ctrl+Shift+Right` adjust its pan by the same amount. Use the Audio expander or **PC Audio Levels** for the computer's output level.
 
 The Audio menu's **PC Audio Levels** and **On-Radio Levels** items each open a dialog with the same riding keys — Up / Down to nudge, Shift + Up / Down for steps of one, Page Up / Page Down for big jumps, Home / End for the ends, Escape to close. The dialog stays open while you adjust, which is the point.
 
@@ -778,7 +791,7 @@ These keys are active in the Select Radio dialog — the window that opens at st
 - **Alt+N** — Connect
 - **Alt+L** — Low bandwidth for the selected radio
 - **Alt+P** — Connection path for the selected radio — Automatic, Local network first, or SmartLink first. Saved with the radio; Connect tries the chosen path first and falls back to the other, saying so
-- **Alt+S** — SmartLink account. The label follows what you have saved: Sign in to SmartLink, SmartLink Account, or Switch Account
+- **Alt+S** — Opens the SmartLink account choice. The label follows the saved accounts: **Sign in to SmartLink**, **SmartLink Account**, or **Switch Account**. **Switch Account** opens the **SmartLink Accounts** dialog. Select **Cancel** or press `Escape` to return to the radio list.
 - **Alt+T** — Test the connection to the selected radio
 - **Alt+A** — Auto-connect settings for the selected radio
 - **Delete** — Take the selected radio off your list. It always asks first, and the choice it offers you starts on the one that deletes nothing — see below

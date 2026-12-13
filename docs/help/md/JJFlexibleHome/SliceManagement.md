@@ -67,7 +67,7 @@ The Slice Operations field's `Up` and `Down` tune by the coarse step by default.
 
 Every field on the Home slice row, including Frequency, accepts `Ctrl+Up` and `Ctrl+Down` for coarse tuning and `Shift+Up` and `Shift+Down` for fine tuning in both tuning modes. These pairs also tune elsewhere in the main window, except where a control keeps the arrows for its own value or selection. See [Tuning and Frequency](TuningAndFrequency.md) for those exceptions. Plain `Up` and `Down` on the Classic Frequency field continue to tune by the digit under the cursor.
 
-Pan keys work regardless of either arrow-tuning checkbox. The Slice field's `Page Up` pans fully right, `Home` centers the pan, and `Page Down` pans fully left. The Slice Operations field's `Page Up` and `Page Down` move pan right or left in steps. Those page keys on other slice-row fields announce the audio-layer shortcut instead.
+The Slice field's `Page Up` pans fully right, `Home` centers the pan, and `Page Down` pans fully left. The Slice Operations field's page keys move pan in steps. The page keys on other slice-row fields give the pan shortcuts. Press `Ctrl+Shift+Left` or `Ctrl+Shift+Right` to pan, or `Ctrl+Shift+Up` or `Ctrl+Shift+Down` to change the active slice's volume. These four shortcuts work on the slice row regardless of either arrow-tuning checkbox.
 
 The Volume field also adjusts slice volume. The audio layer offers both controls: press the JJ key, then `A`, then `V` for slice volume or `P` for pan.
 

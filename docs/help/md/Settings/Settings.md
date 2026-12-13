@@ -26,6 +26,8 @@ Every screen in Settings uses the same three buttons, and they always mean the s
 
 There are no per-screen variants — no separate "save this" or "apply that" buttons to hunt for. If you changed it, OK or Apply keeps it.
 
+Select **OK** or **Apply** to save preferences such as speech verbosity, alert levels and braille settings even when no radio is connected. The saved preferences are available when JJ Flexible Radio Access starts again and when a radio connects. A change to **Speak connection progress** applies to the next connection attempt.
+
 Some settings describe a radio that is disconnected. Under **Per-radio settings**, you can save a radio name or a REM ON power jack choice for the next connection. JJ Flexible tells you when it has saved a change to apply at that connection.
 
 ## Key Settings Tabs

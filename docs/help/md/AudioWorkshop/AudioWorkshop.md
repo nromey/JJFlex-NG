@@ -106,7 +106,7 @@ The **Close** button at the end of the window closes it the way its title bar do
 
 The first method listens to the computer microphone. The methods that key the radio use the transmit timeout warnings, hard kill and any enabled TX band lockout or 60 meter rule. When a check that keys starts, focus moves to your gain, and the live reading is the very next `Tab`.
 
-The **Start Audio Check** button requires an operator callsign for every method that keys the radio, including the Test your microphone audio check method at zero power. Enter the callsign under **Operators** in the **Radio** menu. A missing callsign or another station transmitting makes the Check your audio tool say why the check cannot start before any countdown or question about replacing a recording. The computer microphone audio check method, **Is Windows hearing my microphone? No radio involved**, needs neither an operator callsign nor an idle transmitter.
+The **Start Audio Check** button checks for an operator callsign when **Require a callsign to transmit** is checked and the method keys the radio. This includes the Test your microphone audio check method at zero power. Enter the callsign under **Operators** in the **Radio** menu. The Check your audio tool gives the reason before starting if the callsign check refuses the method or another station is transmitting. The computer microphone audio check method, **Is Windows hearing my microphone? No radio involved**, works independently of the callsign check and the radio's transmit state.
 
 ### The countdown before it keys
 

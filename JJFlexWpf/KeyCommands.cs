@@ -316,11 +316,11 @@ public class KeyCommands
 
             // ── Audio volume ──
             new(CommandValues.AudioGainUp, KeyTypes.Command, AudioGainUpHandler,
-                "Raise RF gain or Flex slice gain.", string.Empty, true, FunctionGroups.Audio, KeyScope.Radio)
-                { Keywords = new[] { "volume", "gain", "audio", "louder", "up", "slice" }, ShortActionLabel = "raise audio gain" },
+                "Raise the active slice's audio gain by five points without a spoken reading.", string.Empty, true, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "volume", "audio gain", "five points" }, ShortActionLabel = "raise slice gain" },
             new(CommandValues.AudioGainDown, KeyTypes.Command, AudioGainDownHandler,
-                "Lower RF gain or Flex slice gain.", string.Empty, true, FunctionGroups.Audio, KeyScope.Radio)
-                { Keywords = new[] { "volume", "gain", "audio", "quieter", "down", "slice" }, ShortActionLabel = "lower audio gain" },
+                "Lower the active slice's audio gain by five points without a spoken reading.", string.Empty, true, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "volume", "audio gain", "five points" }, ShortActionLabel = "lower slice gain" },
             // "On-radio" in these four is deliberate (Audio Arc Track A): they
             // move the radio's own jacks, which a PC-audio operator cannot
             // hear — the label is the fix for a very real confusion.
@@ -498,19 +498,18 @@ public class KeyCommands
             // taken. RunsWithoutRadio for the same reason as the tuning four:
             // with no radio they say the slice row's own sentence. The audio
             // layer's V and P (Ctrl+J, A) stay the JJ key's road to both.
-            // Descriptions and labels are DRAFT.
             new(CommandValues.SliceVolumeUp, KeyTypes.Command, () => SliceAudioFromCommand(volume: true, direction: 1),
-                "Raise the active slice's volume", "Slice volume up", false, FunctionGroups.Audio, KeyScope.Radio)
-                { Keywords = new[] { "volume", "slice volume", "louder", "up", "audio", "gain", "level", "slice" }, ShortActionLabel = "change slice volume", RunsWithoutRadio = true },
+                "Raise the active slice's volume by ten points.", "Slice volume up", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "volume", "slice volume", "louder", "up", "audio", "gain", "level", "slice", "ctrl shift up" }, ShortActionLabel = "raise slice volume", RunsWithoutRadio = true },
             new(CommandValues.SliceVolumeDown, KeyTypes.Command, () => SliceAudioFromCommand(volume: true, direction: -1),
-                "Lower the active slice's volume", "Slice volume down", false, FunctionGroups.Audio, KeyScope.Radio)
-                { Keywords = new[] { "volume", "slice volume", "quieter", "softer", "down", "audio", "gain", "level", "slice" }, ShortActionLabel = "change slice volume", RunsWithoutRadio = true },
+                "Lower the active slice's volume by ten points.", "Slice volume down", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "volume", "slice volume", "quieter", "softer", "down", "audio", "gain", "level", "slice", "ctrl shift down" }, ShortActionLabel = "lower slice volume", RunsWithoutRadio = true },
             new(CommandValues.SlicePanLeft, KeyTypes.Command, () => SliceAudioFromCommand(volume: false, direction: -1),
-                "Pan the active slice to the left", "Slice pan left", false, FunctionGroups.Audio, KeyScope.Radio)
-                { Keywords = new[] { "pan", "balance", "left", "slice pan", "stereo", "audio", "slice" }, ShortActionLabel = "pan the slice", RunsWithoutRadio = true },
+                "Pan the active slice ten points to the left.", "Slice pan left", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "pan", "balance", "left", "slice pan", "stereo", "audio", "slice", "pan left", "ctrl shift left" }, ShortActionLabel = "pan the slice left", RunsWithoutRadio = true },
             new(CommandValues.SlicePanRight, KeyTypes.Command, () => SliceAudioFromCommand(volume: false, direction: 1),
-                "Pan the active slice to the right", "Slice pan right", false, FunctionGroups.Audio, KeyScope.Radio)
-                { Keywords = new[] { "pan", "balance", "right", "slice pan", "stereo", "audio", "slice" }, ShortActionLabel = "pan the slice", RunsWithoutRadio = true },
+                "Pan the active slice ten points to the right.", "Slice pan right", false, FunctionGroups.Audio, KeyScope.Radio)
+                { Keywords = new[] { "pan", "balance", "right", "slice pan", "stereo", "audio", "slice", "pan right", "ctrl shift right" }, ShortActionLabel = "pan the slice right", RunsWithoutRadio = true },
 
             // ── Mode switching ──
             new(CommandValues.ModeNext, KeyTypes.Command, () => _context.GetMainWindow()?.CycleMode(1),
@@ -2174,13 +2173,11 @@ public class KeyCommands
 
         // ── Reserved. The empty slot IS the decision. ──
         [CommandValues.AudioGainUp] = new(UnboundReason.Reserved,
-            "One of six audio-gain slots freed in Sprint 29 Track F when levels moved into the "
-            + "Audio expander (Ctrl+Shift+U) and volume mode (Ctrl+J, V). Left unbound and "
-            + "RESERVED per the 2026-05-02 ACK, option 2, so a later sprint cannot claim the "
-            + "chord without meeting the argument: audio levels are not real-time controls "
-            + "during a QSO, and values belong in fields, not on toggle keys."),
+            "The former modified Page Up audio shortcut is reserved. "
+            + "Ctrl+Shift+Up raises the active slice's volume and announces the new level."),
         [CommandValues.AudioGainDown] = new(UnboundReason.Reserved,
-            "Reserved with AudioGainUp — see that note."),
+            "The former modified Page Down audio shortcut is reserved. "
+            + "Ctrl+Shift+Down lowers the active slice's volume and announces the new level."),
         [CommandValues.HeadphonesUp] = new(UnboundReason.Reserved,
             "Reserved with AudioGainUp. The level itself rides on Ctrl+J, V, H."),
         [CommandValues.HeadphonesDown] = new(UnboundReason.Reserved,

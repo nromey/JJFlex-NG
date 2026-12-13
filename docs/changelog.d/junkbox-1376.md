@@ -1,0 +1,1 @@
+- The Fix tool now accepts one press of **Run** or **Run this test again** for the page on screen. A second press made before the page changes can no longer start a fresh check after you decline the transmit question.

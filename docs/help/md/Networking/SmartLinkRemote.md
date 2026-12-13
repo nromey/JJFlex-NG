@@ -21,6 +21,8 @@ SmartLink lets you control your Flex radio over the internet from anywhere. JJ F
 4. After you sign in, your remote radios appear in the same radio list you just saw.
 5. Use the arrow keys to select the radio you want, then press **Connect** (`Alt+N`, or `Enter`).
 
+Select **Switch Account** in **Select Radio** to use a different saved SmartLink account. The accounts open in their own dialog. Select **Cancel** or press `Escape` to return to the radio list. See [SmartLink Accounts](SmartLinkAccounts.md) for the account choices and what the refresh announces.
+
 **Reaching a radio that is always remote:** set its Connection path (`Alt+P` in the Select Radio dialog, or Default Connection Path in the radio's right-click menu) to "SmartLink first." Connect then goes straight to SmartLink every time. And if you ever need to force the SmartLink path for one connect — testing your remote setup from inside your own shack, for instance — the right-click menu's **Connect over SmartLink** does exactly that, and never quietly falls back to the local network.
 
 ## Checking a Radio's Network Identity
