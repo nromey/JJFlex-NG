@@ -1,72 +1,82 @@
+WHAT IS IN THIS FOLDER
+
+This is the new JJ Flexible Radio Access build.
+
 WHAT IS NEW SINCE THE LAST BUILD
 
-The last build was November 2, so this one carries three weeks of
-work. The full list is long; these are the ones you are most likely
-to notice.
+The last build was November 2. Here's what you're most likely to notice.
 
-Please note: This build does not include any noise reduction or audio processing fixes or additions. i am finalizing the additions, testing various parts of the new systems we've added, and just making sure that all of it works. The changes you'll experience with this build are fixes and additions that are outside the pervue of any audio processing. I also plan on doing some other upgrades and efficiency saving measures. Stay tuned for a rediculous raft of additions to be released in a week or less.
+Please note: This build does not include any noise reduction or audio
+processing fixes or additions. I am finalizing the additions, testing
+various parts of the new systems we've added, and just making sure
+that all of it works ... there's a lot that's going on with audio
+processing, and I want to make sure that it's correctly implemented.
+Rest assured, the changes you'll experience with this build are fixes
+and additions that are not related to audio processing. I also plan on
+doing some other upgrades and efficiency saving measures.
 
-Before You START
+BEFORE YOU START
 
-- JJ Flexible Radio Access now needs your callsign before it keys the radio, for
-  push to talk, the transmit lock, tune, a send or a check. Enter
-  yours under Radio, Operators.
-- Your update choices (channel, checks on launch, skipped version)
-  were never actually saved before. They are now, so please set them
-  once more in Settings.
+- I added an optional callsign check. It starts off. To turn it on,
+  check "Require a callsign to transmit" under Tools, Settings,
+  License.
+- Your update choices now survive a restart. If you changed the update
+  channel or when to check, please set those choices again under
+  Update channel and auto-check preferences in Settings. If you use
+  the defaults, you can skip this.
 
 SMARTLINK
 
-- SmartLink tries your forwarded ports and UPnP ports in order, and
-  says when the connection method changes. A connection only counts
-  as made once radio setup completes and audio or data arrives.
-- A hole-punch port saved for the whole account by an older version
-  is no longer used. Set a fixed port for one radio under Per-radio
-  settings, or leave it blank and JJ Flexible picks one each time.
-- Connecting to a radio on one of your other saved SmartLink accounts
-  goes straight through that account, with no ten-second wait.
-- Cancelling the SmartLink sign-in, or closing the browser sign-in
-  page, now just says "Login cancelled", with no failure message
-  after it. Escape closes the sign-in page.
-- Radios on your own network sit at the top of the radio list.
+- Switch Account in Connect to Radio now opens the accounts in their
+  own window. Cancel or Escape puts you back in the radio list.
+- If you cancel the sign-in or close the browser sign-in page, you'll
+  just hear "Login cancelled".
 
-CHECKING HOW YOU SOUND
+TAKES FOR YOUR MIC CHECKS
 
-- Play takes is a new window listing every take of your audio on
-  this computer, newest first. Play, compare, add a note, save a
-  copy or delete. Ctrl+J then Alt+T opens it, and Check your audio
-  has a Play takes button.
-- Check your audio's methods that make a take are now called Radio
-  recording, Heard on the air, and Looped back.
-- The reference recording now ends the transmission when it ends,
-  and fits inside the radio's two-minute recorder.
-- F11 warns before replacing a recording on the radio, and offers
-  to back it up first.
+Play takes is a new window that lists every take of your audio on this
+computer, newest first, whatever radio or method made it. Open it with
+Alt+Shift+T, with Ctrl+J then Alt+T, or with the Play takes button in
+Check your audio. You can listen, compare two takes, add notes, or save
+a WAV or FLAC copy.
 
-TUNING, FILTERS AND THE RADIO
+In Check your audio, "Save each playback as a take" starts checked for
+Radio recording and Looped back. The setting is remembered for each
+radio. Use "Rename test" in Play takes to give a set of checks a name.
 
-- On a radio with RF gain of just 0 and 20, like the 6300, Home has
-  an RF preamp switch instead of a two-stop number field.
-- With AGC off you can now set the gain: the AGC field becomes "AGC
-  Off Gain".
-- Filter widths say exactly what they are, and filter changes tell
-  you the filter you actually got.
-- Heads up: filter edge mode has new keys. Alt+Shift+Left Bracket
-  grabs the low edge, Alt+Shift+Right Bracket the high edge. Two
-  quick bracket presses no longer grab an edge.
-- Heads up: Up and Down on the Slice fields now tune by your coarse
-  step. Ctrl+Up and Down tune coarse, and Shift+Up and Down tune
-  fine, from every field on Home's slice row.
-- You can add and remove your own coarse and fine tuning steps in
-  the list S opens.
-- You can choose which modes Alt+M steps through, under Settings,
-  Notifications, Mode Cycle.
-- Ctrl+T sends a tune carrier when the tuner isn't on automatic, and
-  the ATU switch no longer turns itself off after a tune.
-- When the radio reports another station transmitting, push to talk
-  and the transmit lock refuse and tell you why.
+F11 can now warn before replacing a slice recording on the radio and
+offer to back it up first.
 
-KNOWN ISSUES
+HOME AND TUNING
 
-- The noise reduction work in progress is not in this build yet.
-- JJ Flexible does not yet enforce the US 60 meter power limits.
+- The default for Up and Down is to switch slices on the Slice field
+  and tune by the coarse step in Slice operations. Both checkboxes
+  are in Settings, Accessibility timing and input preferences, Slice
+  list.
+- On the Home slice row, Ctrl with Up or Down tunes by your coarse
+  step, and Shift with Up or Down tunes by your fine step. You can
+  edit both step lists by pressing S on the Modern Frequency field.
+- Ctrl+Shift+Up and Ctrl+Shift+Down adjust the active slice's volume.
+  Ctrl+Shift+Left and Ctrl+Shift+Right adjust its pan. These work in
+  Classic and Modern tuning, and the app reads the new value. Text
+  boxes keep their own keys.
+- The filter edge keys have changed. Alt+Shift+Left Bracket grabs the
+  low edge and Alt+Shift+Right Bracket grabs the high edge. Press the
+  same key again or press Escape to let go.
+- You can choose the modes Alt+M and Alt+Shift+M visit and put them in
+  your own order. Open Settings, then Verbosity and notifications
+  settings, then Mode Cycle.
+- Your FM transmit frequency now follows the repeater offset you set
+  on Home or recall from a memory. You can type the size in kilohertz,
+  choose how you hear it under Speak offset in, and read a plus or
+  minus after the frequency on Home and in braille.
+
+60 METERS AND THE FIX TOOL
+
+- "Enforce 60 meter transmit rules" checks the dial, mode and signal
+  fit where applicable. It starts checked and is separate from TX band
+  lockout. You still set the power yourself.
+- The Fix tool can ask before an audio check runs past an enabled
+  transmit rule when you've declared a dummy load at the station. No
+  ends that check. A quick second press of Run on the same page can't
+  start it again after you've answered No.
