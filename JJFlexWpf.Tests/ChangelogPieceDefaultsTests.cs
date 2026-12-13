@@ -56,14 +56,20 @@ public sealed class ChangelogPieceDefaultsTests
         }
     }
 
+    /// <summary>The corpus check itself, for any folder: the real one, or a fixture.</summary>
+    private static List<string> CorpusProblems(string folder) =>
+        ChangelogPieces.LoadFolder(folder).SelectMany(Problems).ToList();
+
     [Fact]
     public void Every_setting_a_piece_names_keeps_the_default_it_recorded()
     {
         AssertWindowless();
-        var pieces = ChangelogPieces.LoadAll(RepoRoot());
-        Assert.True(pieces.Count >= 20, "only " + pieces.Count + " changelog pieces were found; this check would be vacuous");
-        Assert.True(pieces.Any(p => p.Settings.Count > 0), "no piece records a setting; this check would be vacuous");
-        var problems = pieces.SelectMany(Problems).ToList();
+        // No count floor and no "some piece records a setting": after a fold the
+        // corpus may be small, empty or absent, and all of those are valid. That
+        // the reader sees every piece git knows is held by Radios.Tests'
+        // ChangelogPieceFrontMatterTests; the controls below prove this check
+        // still reads a default and refuses a stale one.
+        var problems = CorpusProblems(ChangelogPieces.Folder(RepoRoot()));
         Assert.True(problems.Count == 0,
             problems.Count + " changelog piece setting problem(s):\n" + string.Join("\n", problems) + "\n" + ChangelogPieces.WhatAPieceNeeds);
     }
@@ -82,6 +88,33 @@ public sealed class ChangelogPieceDefaultsTests
         var reconfirmed = ChangelogPieces.Parse("control.md",
             "---\ntasks: [1306]\nsettings: [AudioOutputConfig.RequireCallsignToTransmit = false]\nconfirmed: 2026-12-12\n---\n- Text.\n");
         Assert.Empty(Problems(reconfirmed));
+    }
+
+    [Fact]
+    public void An_absent_or_settings_free_corpus_passes()
+    {
+        AssertWindowless();
+        string absent = Path.Combine(Path.GetTempPath(), "jjf-1383-absent-" + Guid.NewGuid().ToString("N"));
+        Assert.Empty(CorpusProblems(absent));
+
+        string dir = Path.Combine(Path.GetTempPath(), "jjf-1383-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "a.md"), "---\ntasks: [1306]\n---\n- Text.\n");
+            Assert.Single(ChangelogPieces.LoadFolder(dir));
+            Assert.Empty(CorpusProblems(dir));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void The_example_header_in_the_failure_hint_records_a_real_default()
+    {
+        AssertWindowless();
+        var piece = ChangelogPieces.Parse("example.md", ChangelogPieces.ExampleHeader + "- Text.\n");
+        Assert.NotEmpty(piece.Settings);
+        Assert.Empty(Problems(piece));
     }
 
     [Fact]

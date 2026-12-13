@@ -69,6 +69,21 @@ namespace Radios.Tests
         public const string JjKeyPrefix = "JJ key, ";
 
         /// <summary>
+        /// A header that passes every check, built from real names, so the hint
+        /// below can be copied as it stands. A test parses it and checks every
+        /// name in it; if one of these names is renamed, that test says so.
+        /// </summary>
+        public const string ExampleHeader =
+            "---\n" +
+            "tasks: [1306]\n" +
+            "settings: [AudioOutputConfig.RequireCallsignToTransmit = false]\n" +
+            "keys: [ATUTune, \"JJ key, Alt+O\"]\n" +
+            "spoken: [settings.license.require_callsign_label]\n" +
+            "menus: [\"Radio, Operators\"]\n" +
+            "confirmed: 2026-12-12\n" +
+            "---\n";
+
+        /// <summary>
         /// What a piece needs, said in every failure so whoever adds or edits a
         /// piece (an agent at a merge, the words pass) can act on the message
         /// alone without finding this file.
@@ -76,27 +91,74 @@ namespace Radios.Tests
         public const string WhatAPieceNeeds =
             "\nEvery docs/changelog.d/*.md piece opens with front matter between two lines of three dashes, " +
             "then its ham-facing text unchanged (no task numbers in the text). One 'name: value' per line; " +
-            "lists in flow style only, in square brackets, comma separated, an item double-quoted if it holds a comma:\n" +
-            "---\n" +
-            "tasks: [1297, 1306]                        (required: the register numbers the piece describes)\n" +
-            "settings: [AudioOutputConfig.RequireCallsignToTransmit = false]   (Type.Property = its default in code)\n" +
-            "keys: [StartTune, \"JJ key, Alt+O\"]          (CommandValues names; a JJ key chord as 'JJ key, <letters>')\n" +
-            "spoken: [settings.license.callsign_check]  (Lexicon keys)\n" +
-            "menus: [\"Radio, Operators\"]                (menu paths; recorded, not checked)\n" +
-            "confirmed: 2026-12-12                      (required with settings: the day the recorded defaults were checked against the text)\n" +
-            "---\n" +
+            "lists in flow style only, in square brackets, comma separated, an item double-quoted if it holds a comma. " +
+            "For example:\n" + ExampleHeader +
+            "tasks: the register numbers the piece describes; required, at least one, written bare. " +
+            "settings: Type.Property = its default in code, the owner a class in Radios or JJFlexWpf. " +
+            "keys: CommandValues names, or a JJ key chord written 'JJ key, <letters>' as KeyInventory lists it. " +
+            "spoken: Lexicon keys. menus: menu paths, recorded and not checked. " +
+            "confirmed: required with settings, the day the recorded defaults were checked against the text. " +
             "Omit a field that does not apply; never write an empty list. When a recorded default no longer matches " +
             "the code, read the piece's text against the new default, send any wrong sentence to the words pass, " +
             "then record the new default and set confirmed: to that day.";
 
         public static string Folder(string repoRoot) => Path.Combine(repoRoot, "docs", "changelog.d");
 
-        /// <summary>Every piece in the folder, in file-name order.</summary>
-        public static List<ChangelogPiece> LoadAll(string repoRoot)
+        /// <summary>Every piece in the repository's folder, in file-name order.</summary>
+        public static List<ChangelogPiece> LoadAll(string repoRoot) => LoadFolder(Folder(repoRoot));
+
+        /// <summary>
+        /// Every piece in a folder, in file-name order. A fold can consume every
+        /// piece, and git does not keep an empty folder, so an absent folder is
+        /// an empty corpus, not an error.
+        /// </summary>
+        public static List<ChangelogPiece> LoadFolder(string folder)
         {
-            return Directory.GetFiles(Folder(repoRoot), "*.md")
+            if (!Directory.Exists(folder)) return new List<ChangelogPiece>();
+            return Directory.GetFiles(folder, "*.md")
                 .OrderBy(p => Path.GetFileName(p), StringComparer.Ordinal)
                 .Select(p => Parse(Path.GetFileName(p), File.ReadAllText(p)))
+                .ToList();
+        }
+
+        /// <summary>
+        /// The pieces git says the folder holds: tracked or new and not ignored,
+        /// less any deleted in the working tree. The reader must find exactly
+        /// these, so a misread corpus fails whatever its size, and a fold that
+        /// leaves few pieces or none still passes.
+        /// </summary>
+        public static List<string> PieceNamesGitKnows(string repoRoot)
+        {
+            static List<string> Git(string repoRoot, params string[] args)
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("git")
+                {
+                    WorkingDirectory = repoRoot,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                psi.ArgumentList.Add("-c");
+                psi.ArgumentList.Add("core.quotepath=off");
+                foreach (string a in args) psi.ArgumentList.Add(a);
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                string output = p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                p.WaitForExit();
+                if (p.ExitCode != 0) throw new InvalidOperationException("git " + string.Join(" ", args) + " failed with exit code " + p.ExitCode);
+                return output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToList();
+            }
+
+            const string folder = "docs/changelog.d/";
+            var listed = Git(repoRoot, "ls-files", "--cached", "--others", "--exclude-standard", "--", folder);
+            var deleted = new HashSet<string>(Git(repoRoot, "ls-files", "--deleted", "--", folder), StringComparer.Ordinal);
+            return listed
+                .Where(l => !deleted.Contains(l))
+                .Where(l => l.StartsWith(folder, StringComparison.Ordinal) && l.IndexOf('/', folder.Length) < 0 && l.EndsWith(".md", StringComparison.Ordinal))
+                .Select(l => l.Substring(folder.Length))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(n => n, StringComparer.Ordinal)
                 .ToList();
         }
 

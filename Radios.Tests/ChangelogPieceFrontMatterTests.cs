@@ -49,13 +49,15 @@ namespace Radios.Tests
         // ── The corpus ─────────────────────────────────────────────────
 
         [Fact]
-        public void There_are_pieces_to_check()
+        public void The_reader_finds_exactly_the_pieces_git_knows()
         {
-            // A floor, so a moved folder or a broken glob cannot pass by
-            // checking nothing. 159 pieces at 78152f59; folds remove pieces in
-            // bulk, so the floor is low on purpose.
-            Assert.True(Corpus.Value.Count >= 20,
-                "only " + Corpus.Value.Count + " changelog pieces were found in docs/changelog.d; this check would be vacuous");
+            // Not a count floor: a fold may leave a few pieces or none, and git
+            // drops an empty folder. What must hold is that the reader sees every
+            // piece git sees and nothing else, so a moved folder, a broken glob or
+            // a reader that stops early fails whatever the corpus's size.
+            var known = ChangelogPieces.PieceNamesGitKnows(FlexBasePartials.RepoRoot());
+            var read = Corpus.Value.Select(p => p.Name).ToList();
+            Assert.Equal(known, read);
         }
 
         [Fact]
@@ -89,6 +91,60 @@ namespace Radios.Tests
             // must not plant a phrase that guard refuses.
             string text = File.ReadAllText(Path.Combine(ChangelogPieces.Folder(FlexBasePartials.RepoRoot()), "junkbox-625.md"));
             Assert.True(ChangelogPieces.Parse("junkbox-625.md", text).HasFrontMatter);
+        }
+
+        // ── After a fold: empty, sparse and absent corpora are valid ──
+
+        [Fact]
+        public void An_absent_folder_is_an_empty_corpus_with_no_problems()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "jjf-1383-absent-" + Guid.NewGuid().ToString("N"));
+            Assert.False(Directory.Exists(dir));
+            Assert.Empty(ChangelogPieces.LoadFolder(dir));
+        }
+
+        [Fact]
+        public void An_empty_folder_is_an_empty_corpus_with_no_problems()
+        {
+            string dir = TempFolder();
+            try { Assert.Empty(ChangelogPieces.LoadFolder(dir)); }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        [Fact]
+        public void A_sparse_folder_with_no_settings_has_no_problems()
+        {
+            string dir = TempFolder();
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, "a.md"), "---\ntasks: [1306]\n---\n- Text.\n");
+                File.WriteAllText(Path.Combine(dir, "b.md"), "---\ntasks: [1020]\nspoken: [audio.ptt.hold_limit_soon]\n---\n- Text.\n");
+                var pieces = ChangelogPieces.LoadFolder(dir);
+                Assert.Equal(new[] { "a.md", "b.md" }, pieces.Select(p => p.Name));
+                Assert.Empty(AllProblems(pieces));
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        [Fact]
+        public void The_example_header_in_the_failure_hint_passes_every_check()
+        {
+            Assert.Contains(ChangelogPieces.ExampleHeader, ChangelogPieces.WhatAPieceNeeds, StringComparison.Ordinal);
+            var piece = ChangelogPieces.Parse("example.md", ChangelogPieces.ExampleHeader + "- Text.\n");
+            Assert.True(piece.HasFrontMatter);
+            Assert.NotEmpty(piece.Tasks);
+            Assert.NotEmpty(piece.Settings);
+            Assert.NotEmpty(piece.Keys);
+            Assert.NotEmpty(piece.Spoken);
+            Assert.Empty(AllProblems(new[] { piece }));
+        }
+
+        [Fact]
+        public void A_trailing_space_after_a_field_value_is_the_same_field()
+        {
+            var piece = ChangelogPieces.Parse("control.md", "---\ntasks: [1307] \n---\n- Text.\n");
+            Assert.Empty(piece.FormatProblems);
+            Assert.Equal(new[] { 1307 }, piece.Tasks);
         }
 
         // ── Positive controls: each kind of fault fails ───────────────
@@ -199,6 +255,17 @@ namespace Radios.Tests
         }
 
         // ── The checks ─────────────────────────────────────────────────
+
+        private static string TempFolder()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "jjf-1383-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private static IEnumerable<string> AllProblems(IEnumerable<ChangelogPiece> pieces) =>
+            pieces.SelectMany(p => p.FormatProblems.Select(x => p.Name + ": " + x)
+                .Concat(SpokenProblems(p)).Concat(KeyProblems(p)).Concat(SettingProblems(p)));
 
         private static IEnumerable<string> SpokenProblems(ChangelogPiece piece) =>
             piece.Spoken.Where(k => !LexiconKeys.Value.Contains(k))
