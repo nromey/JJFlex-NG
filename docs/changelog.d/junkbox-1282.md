@@ -1,2 +1,2 @@
-<!-- DRAFT: for Codex to word. Not approved copy. -->
-- With the TX band lockout on, 2 meters and every band above it now follow the US privileges for your license class, so VHF, UHF and microwave transmissions inside your privileges are no longer refused. The 2200 meter and 630 meter bands now have their correct edges, and the lockout on 60 meters now allows only the four channels and the segment.
+- The US band plan now has the corrected 2200 and 630 meter edges, the four 60 meter channels and segment, and class privileges from 2 meters through the microwave bands. With **TX band lockout** on, the app uses those privileges when you transmit.
+- The logbook now uses ADIF band names such as 33cm. A cross-band export keeps the logged band, or uses the transmit frequency if the band is blank and the transmit frequency is available. An older 35cm entry can still match a new 33cm contact in duplicate checking.

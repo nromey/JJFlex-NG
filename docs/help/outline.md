@@ -399,7 +399,7 @@ Settings/FilterPresets.md
 > MOVED. Editing filter presets from the Tuning tab.
 
 ## License Tab
-Planned: Settings/License.md
+Settings/License.md
 > NEW. The License tab.
 
 ## Audio Tab

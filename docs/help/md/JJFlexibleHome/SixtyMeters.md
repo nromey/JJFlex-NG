@@ -6,45 +6,40 @@ keywords:
 
 # 60 Meter Operation
 
-The 60 meter band (5 MHz) is a special case on the amateur bands. In the US, it is not a continuous band the way 40 meters or 20 meters are — it is a set of specific channelised frequencies, plus a digital segment, each with its own power and mode restrictions. JJ Flexible Radio Access handles all of this for you.
+JJ Flexible Radio Access models four US channels and one segment on 60 meters. The channel shortcuts step through the four channels and one stop inside the segment.
 
-## The Channels
+## The channels and segment
 
-The FCC allocates five Upper Side Band voice channels on 60 meters, each with a maximum of 100 watts PEP:
+These are the channel center frequencies. The app uses the center for CW and puts the upper sideband and digital upper sideband dial 1.5 kHz below it.
 
-- **Channel 1** — 5.3320 MHz, Upper Side Band
-- **Channel 2** — 5.3480 MHz, Upper Side Band
-- **Channel 3** — 5.3585 MHz, Upper Side Band
-- **Channel 4** — 5.3730 MHz, Upper Side Band
-- **Channel 5** — 5.4050 MHz, Upper Side Band
+- **Channel 1** centers on 5.3320 MHz.
+- **Channel 2** centers on 5.3480 MHz.
+- **Channel 3** centers on 5.3730 MHz.
+- **Channel 4** centers on 5.4050 MHz.
 
-There is also a digital segment from 5.3515 MHz to 5.3665 MHz for CW and digital modes.
+The segment runs from 5.3515 to 5.3665 MHz. The app uses 5.3570 MHz as its navigation stop, with room for the signal on either side of the dial.
 
 ## Navigating the Channels
 
-Press `Alt+Shift+Up` or `Alt+Shift+Down` to step through the 60 meter channels. JJ Flexible Radio Access speaks each channel as you land on it — for example, "Channel 1, 5.332 megahertz, Upper Side Band."
+Press `Alt+Shift+Up` or `Alt+Shift+Down` to move through the 60 meter stops. JJ Flexible tells you the channel and dial frequency. If you were already in upper sideband on the way to Channel 1, you will hear “Channel 1, 5.3305 megahertz, upper sideband.”
 
-The digital segment is included in the rotation, and it is announced as: "60 meter digital segment, 5.3515 megahertz."
-
-The channels wrap around — pressing Up from Channel 5 takes you to the digital segment, and then back to Channel 1. You can also use the band menu to find "60m Channel Up" and "60m Channel Down" menu items if you prefer.
+After Channel 4 you will hear “60 meter segment, 5.3570 megahertz.” The next press takes you back to Channel 1. The band menu also has **60m Channel Up** and **60m Channel Down**.
 
 ## Transmit Rule Enforcement
 
-Open **Tools > Settings > License** to configure country-specific rules:
+Open **Tools > Settings > License** for **Enforce 60 meter transmit rules**. It starts checked for each operator and works independently of **TX band lockout**. The switch applies when JJ Flexible checks a transmission. Channel navigation and its mode changes use the same arrivals either way.
 
-- **Country selection** — defaults to US. Your country determines which 60 meter allocations apply.
-- **Enforce transmit rules** — when this is enabled, the application forces USB mode on the channelised frequencies and caps your power at 100 watts. The enforcement setting helps you stay legal without having to remember every rule yourself.
+On a channel the app checks the exact dial for upper sideband, digital upper sideband and CW. In the segment it checks whether an estimated signal fits within the edges and is at most 2.8 kHz wide. That can include AM and FreeDV in the segment. On a channel, FreeDV receives the mode refusal. The app uses the radio’s transmit filter where applicable, with a 100 to 2,900 Hz estimate if it can’t read the filter. It estimates CW at 150 Hz and lets RTTY through this check without judging its dial or width.
 
-## Automatic Mode Switching
+You set the power yourself. Tune and the antenna tuner run outside the 60 meter check.
 
-When you step to a 60 meter channel using the channel navigation keys, JJ Flexible Radio Access switches the radio's mode for you:
+## How the app chooses a mode on arrival
 
-- Landing on one of the five voice channels forces Upper Side Band mode — this matches the FCC allocation, which allows USB only on the voice channels.
-- Landing on the digital segment switches to CW mode as a sensible default. If you actually want to run RTTY, FT8, or another digital mode on that segment, switch modes manually after you land — JJ Flexible Radio Access only sets CW as the "not USB" default.
-
-The mode switch is announced alongside the frequency, so you hear "Channel 1, 5.332 megahertz, Upper Side Band" even if you were in Lower Side Band before stepping onto the channel. No accidental LSB-on-60-meters misadventures.
+- At a channel stop, the app keeps USB, Digital USB or CW. It asks for Digital USB if you arrive in Digital LSB or RTTY, and for USB if you arrive in another mode.
+- At the segment stop, the app keeps USB, LSB, CW, Digital USB, Digital LSB or RTTY. It asks for USB if you arrive in another mode.
+- If a change is needed, the announcement names the requested mode, for example, “Channel 1, 5.3305 megahertz, switching to upper sideband.” If JJ Flexible can’t send the mode change, you will hear why.
 
 ## Tips
 
 - The 60 meter channels are popular for near-vertical-incidence-skywave (NVIS) propagation, which is excellent for regional contacts during the day.
-- If you operate outside the US, the 60 meter allocation is probably different from the US channelisation. Check your country's regulations and update the country setting in **Tools > Settings > License** accordingly.
+- **Country** on the **License** tab currently offers United States. If you operate under a different plan, you can clear **Enforce 60 meter transmit rules** to turn off the app’s US 60 meter check. The channel shortcuts still use the US stops.

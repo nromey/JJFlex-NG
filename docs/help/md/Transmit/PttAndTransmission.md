@@ -102,7 +102,7 @@ You can also find the Tune Carrier command in the menu, under **Classic > Operat
 
 If your radio has a built-in Antenna Tuning Unit (ATU), press `Ctrl+T` to start an ATU tune cycle. While the tuner is working, you will hear a pulsing tone. When the tune cycle finishes, you will hear either a rising arpeggio (the tuner found a good match) or a falling arpeggio (the tuner failed to find a match), followed by a speech announcement of the resulting SWR value.
 
-You can also start an ATU tune from the menu, under **Classic > Antenna > ATU Tune**.
+To start from the menu, open **Antenna** on the active **Slice** menu and choose **Start tune**. The antenna tuner follows the app’s tune checks. **TX band lockout** and **Enforce 60 meter transmit rules** apply to ordinary sending and leave both ATU tuning and the tune carrier exempt.
 
 **Tip:** If the ATU cannot find a match, your antenna may be too far off resonance for that band. Try a manual tuner, or check your antenna system for other problems.
 

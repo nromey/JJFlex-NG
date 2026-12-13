@@ -26,23 +26,23 @@ Every screen in Settings uses the same three buttons, and they always mean the s
 
 There are no per-screen variants — no separate "save this" or "apply that" buttons to hunt for. If you changed it, OK or Apply keeps it.
 
-Some settings describe a radio that is not connected right now — a radio name, or the REM ON power jack setting on the Radios tab. Those are saved immediately and applied the next time you connect, and JJ Flexible Radio Access tells you so in plain words when you press OK, in a small dialog you can re-read at your own pace. If it did not say anything is waiting, nothing is.
+Some settings describe a radio that is disconnected. Under **Per-radio settings**, you can save a radio name or a REM ON power jack choice for the next connection. JJ Flexible tells you when it has saved a change to apply at that connection.
 
 ## Key Settings Tabs
 
 - **PTT** — transmit-lock timeout and warning timing.
 - **Tuning** — coarse and fine steps, band memory, frequency speech units, spoken filter-width units, keyer speed, filter presets and tuning speech debounce (see below).
-- **License** — license class, country selection, and transmit rule enforcement (see below).
+- **License** gives you the US license class list, band boundary announcements and the two transmit-rule switches.
 - **Audio** — the radio's own outputs, radio audio through this computer, alert sounds, meter tones, the recorder, the countdown before a check keys, and the braille status line.
 - **Network** — SmartLink port forwarding, connection tiers, and network diagnostics.
-- **Radios** — per-radio settings remembered by serial number: how to reach each radio, its name, whether its S-meter reads in S-units or dBm, remote administration allowances, the REM ON power jack, and whether the radio is somewhere you can physically get to. Works with no radio connected — that is the point.
+- **Per-radio settings** keeps each radio’s connection preferences, name, S-meter units, remote administration allowances, REM ON setting and physical access choice with that radio. You can open these settings while the radio is disconnected.
 - **Radio Setup** provides an ordered checklist for setting up a radio so that it can be reached through the network from anywhere.
-- **Notifications** — speech verbosity, alert sounds, and connection progress announcements.
-- **Accessibility** — the Double-Tap Tolerance setting and other accessibility controls live here.
+- **Verbosity and notifications settings** includes speech verbosity, alert sounds and connection progress announcements.
+- **Accessibility timing and input preferences** — includes Double-Tap Tolerance and **Speak offset in**. Choose **Kilohertz** or **Megahertz** for the offset announcements on Home. Kilohertz is the default. At Terse verbosity, you hear the number without the unit. Always type the offset size in whole kilohertz.
 - **Updates** — update channel and automatic update checking.
 - **Diagnostics** — the diagnostic log, detailed captures, saved sessions, problem report bundles, and disk space controls. The **Diagnostic Log** item on the **Tools** menu opens this tab. Press the JJ key, `Ctrl+J`, then `Ctrl+D`, to start or stop a detailed capture from anywhere in JJ Flexible. Starting a capture announces how to stop it. See [The Diagnostic Log](DiagnosticLog.md).
 
-## The Radios Tab — Reaching This Radio From Away
+## Per-radio settings for reaching a radio from away
 
 Each radio you own gets its own per-radio settings, remembered by serial number, and one of them settles a question the app used to keep asking: do you ever want to reach this radio over the internet?
 
@@ -92,13 +92,9 @@ change is **Save Station Setup to Radio** on the **Radio** menu. The command sav
 whichever global profile the radio currently has loaded. The explanation names
 that profile and asks before saving. Selecting **Don't show this explanation again** and
 confirming the save hides the explanation for later saves; restore the explanation
-through [Messages You Have Silenced](SilencedMessages.md) on the **Notifications** tab.
+through [Messages You Have Silenced](SilencedMessages.md) under **Verbosity and notifications settings**.
 
-You can also have JJ Flexible Radio ask you on the way out. Turn on **Offer to save my
-setup to the radio when I disconnect** on the Notifications tab. It only ever
-asks — it never saves by itself, it stays quiet when you have changed nothing or
-when another operator is connected, and it does not raise the subject at all on
-a radio you have not marked as yours on the Radios tab.
+You can also have JJ Flexible Radio ask you on the way out. Turn on **Offer to save my setup to the radio when I disconnect** under **Verbosity and notifications settings**. The app asks before saving. It skips the question when you changed nothing, another operator is connected to the same radio, or you haven’t marked the radio as yours under **Per-radio settings**.
 
 There is more about all of this on the Slice Management help page.
 
@@ -111,16 +107,18 @@ The **Tuning** tab brings together tuning steps, frequency and filter announceme
 - The **Frequency speech units** combo box chooses dotted digits, kilohertz or megahertz for frequency announcements.
 - The **Say hertz when reading filter widths** checkbox adds the word hertz to spoken filter widths. The checkbox starts checked and is saved for the Windows user, across operators and radios. Clearing the checkbox leaves the number format unchanged, including the shortened kilohertz form.
 - The **Keyer speed, words per minute** box accepts a whole number from 5 to 100 for the radio's CW keyer. **Apply** or **OK** saves a changed speed for the operator and sends the change to a connected radio marked as that operator's own. A disconnected, borrowed or unclassified radio is left unchanged; the saved speed is applied at a later connection only when the operator's settings are loaded onto their own radio. The **CW notification speed** control on the Audio tab sets the application's Morse announcements instead.
-- The **Edit Filter Presets** button opens the [Filter Presets](FilterPresets.md) editor.
+- **Edit filter presets** opens your operator’s [Filter Presets](FilterPresets.md), even with the radio disconnected.
 - The **Debounce tuning speech (group rapid steps)** checkbox groups rapid tuning steps into one frequency announcement, spoken after tuning stops. Press the JJ key, `Ctrl+J`, then `D`, to toggle the same setting during operation.
 - The **Debounce delay (ms)** box sets that wait from 50 to 1,000 milliseconds and is available while debounce is checked. A shorter delay gives faster feedback; a longer delay leaves more time between tuning steps before the announcement.
 
 ## The License Tab
 
-The **License** tab controls country-specific transmit rules:
+The **License** tab holds your class, band boundary announcements and two independent transmit checks.
 
-- **Country** — select your country (the default is US). Your choice determines which band plans and channelisation rules apply.
-- **Enforce transmit rules** — when this is checked, the application restricts tuning and transmission to legal frequencies and channels for your country. For example, on 60 meters in the US this setting limits you to the 5 authorised channels plus the digital segment.
+- **FCC license class** offers Extra, General, Technician, Advanced and Novice. Advanced and Novice are marked as held but no longer issued. The app uses the class you select for the TX band lockout and sub-band announcements.
+- **Country** currently offers United States. JJ Flexible has a US band plan and a US 60 meter plan.
+- **TX band lockout** starts off. Your screen reader calls it **Prevent transmitting outside licensed bands**. When you turn it on, it checks where your signal falls and which modes the app’s US band plan allows for your class. See [License and transmit rules](License.md).
+- **Enforce 60 meter transmit rules** starts checked for each operator. It checks frequency, mode and signal fit on the four channels and the segment. It runs independently of **TX band lockout**. Tune and the antenna tuner have their own checks, and you set the power yourself. See [60 Meter Operation](../JJFlexibleHome/SixtyMeters.md).
 
 ## Configuration Files
 

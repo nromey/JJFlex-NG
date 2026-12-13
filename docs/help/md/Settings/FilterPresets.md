@@ -8,7 +8,7 @@ Filter widths on every mode are preset to reasonable defaults out of the box —
 
 ## Where to Edit Them
 
-Open **Tools > Settings > Tuning > Edit Filter Presets**. A dialog appears, listing each mode (CW, USB, LSB, AM, FM, DIG, and others) along with its current preset widths. Each mode has its own list of preset widths, which you can cycle through using the filter hotkeys during operation.
+Open **Tools > Settings > Tuning** and choose **Edit filter presets**. You can open the editor while the radio is disconnected, as long as you have an operator profile. Each mode has its own list of widths, which you can cycle through with the filter hotkeys during operation.
 
 From the Edit Filter Presets dialog, you can:
 
