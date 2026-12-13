@@ -5,10 +5,13 @@ reads each named task's entry in the task register and lists every piece whose t
 has a dated RULED line later than the piece's own date, so the piece can be read
 against the ruling before any tester list or release is drafted from it.
 
-The front matter is read with the SAME grammar as Radios.Tests/ChangelogPieces.cs: a
-first line of three dashes, a closing line of three dashes, one "name: value" per line
-with the value trimmed, lists in flow style. A piece whose header cannot be read, or
-names no task, is REPORTED, never skipped: its rulings could not be checked.
+The front matter is read with the same FORMAT rules as Radios.Tests/ChangelogPieces.cs
+(a port of its Parse): a first line of three dashes, a closing line of three dashes, one
+"name: value" per line with the value trimmed, known fields once each, lists in flow style
+and never empty, each item's shape, a valid confirmed: date wherever settings are recorded,
+some text below the header and no task number in it. Whether a named setting, key or
+spoken line exists in the code is the tests' job, not this script's. A piece with any
+format problem is REPORTED with the problems, never skipped: its rulings were not checked.
 
 The piece's date is when the last COMMITTED change to the piece's TEXT (the lines below
 the front matter) was made. A commit that changed only the front matter does not count,
@@ -60,9 +63,22 @@ RULED = re.compile(r'\bRULED\b')
 DATE_WINDOW = 40
 
 
+def clean_git_env():
+    """This process's environment without the GIT_ variables that point git at another
+    repository, index or object store. A hook or launcher can export GIT_DIR and
+    GIT_WORK_TREE, and git -C does not override them, so a survey run from one would
+    read the wrong repository."""
+    env = dict(os.environ)
+    for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+                 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_COMMON_DIR', 'GIT_NAMESPACE',
+                 'GIT_CEILING_DIRECTORIES', 'GIT_DISCOVERY_ACROSS_FILESYSTEM', 'GIT_PREFIX'):
+        env.pop(name, None)
+    return env
+
+
 def git(repo, *args):
     r = subprocess.run(['git', '-C', repo] + list(args), capture_output=True,
-                       text=True, encoding='utf-8', errors='replace')
+                       text=True, encoding='utf-8', errors='replace', env=clean_git_env())
     return r.stdout if r.returncode == 0 else None
 
 
@@ -127,40 +143,76 @@ def flow_list(value):
     return items
 
 
-def read_header(text):
-    """(tasks, confirmed, problem). problem is None when the header is readable and
-    names at least one task, else a sentence saying why it is not."""
-    header, _ = split_front_matter(text)
+def header_problems(text):
+    """(tasks, confirmed, problems): every problem ChangelogPieces.Parse would report
+    about the header's FORMAT and the text below it (the shape of each item, empty lists,
+    a setting without confirmed:, an impossible date, an empty text, a task number in
+    the text). Whether a named setting, key or spoken line EXISTS is the tests' job; this
+    reads no code. A piece with any problem is reported and its rulings are not checked."""
+    header, body = split_front_matter(text)
     if header is None:
         lines = normalise(text).split('\n')
         if lines and lines[0] == '---':
-            return [], None, 'its front matter has no closing line of three dashes'
-        return [], None, 'it has no front matter: the first line must be three dashes'
-    tasks, confirmed, seen = [], None, set()
+            return [], None, ['its front matter has no closing line of three dashes']
+        return [], None, ['it has no front matter: the first line must be three dashes']
+    problems, tasks, confirmed, seen, settings = [], [], None, set(), 0
     for n, line in enumerate(header, 1):
         m = re.match(r'^([a-z]+): (.+)$', line)
         if not m:
-            return [], None, 'front matter line %d is not "name: value": "%s"' % (n, line)
+            problems.append('front matter line %d is not "name: value": "%s"' % (n, line))
+            continue
         field, value = m.group(1), m.group(2).strip()
         if field not in FIELDS:
-            return [], None, "unknown field '%s'" % field
+            problems.append("unknown field '%s'" % field)
+            continue
         if field in seen:
-            return [], None, "field '%s' appears twice" % field
+            problems.append("field '%s' appears twice" % field)
+            continue
         seen.add(field)
         if field == 'confirmed':
-            confirmed = value
+            try:
+                if not re.match(r'^\d{4}-\d{2}-\d{2}$', value):
+                    raise ValueError(value)
+                datetime.datetime.strptime(value, '%Y-%m-%d')
+                confirmed = value
+            except ValueError:
+                problems.append('confirmed: must be a date written yyyy-MM-dd, not "%s"' % value)
             continue
         items = flow_list(value)
         if items is None:
-            return [], None, '%s: is not a flow-style list in square brackets' % field
-        if field == 'tasks':
-            for item in items:
-                if not re.match(r'^[1-9][0-9]*$', item):
-                    return [], None, 'tasks: "%s" is not a register number' % item
-                tasks.append(int(item))
-    if not tasks:
-        return [], confirmed, 'it names no task'
-    return tasks, confirmed, None
+            problems.append('%s: is not a flow-style list in square brackets' % field)
+            continue
+        if not items:
+            problems.append('%s: is an empty list; leave the field out instead' % field)
+            continue
+        for item in items:
+            if field == 'tasks':
+                if re.match(r'^[1-9][0-9]*$', item):
+                    tasks.append(int(item))
+                else:
+                    problems.append('tasks: "%s" is not a register number' % item)
+            elif field == 'settings':
+                if re.match(r'^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]* = .+$', item):
+                    settings += 1
+                else:
+                    problems.append('settings: "%s" is not "Type.Property = default"' % item)
+            elif field == 'keys':
+                if not (re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', item) or
+                        (item.startswith('JJ key, ') and len(item) > len('JJ key, '))):
+                    problems.append('keys: "%s" is neither a CommandValues name nor "JJ key, <letters>"' % item)
+            elif field == 'spoken':
+                if not re.match(r'^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$', item):
+                    problems.append('spoken: "%s" is not a Lexicon key' % item)
+    if 'tasks' not in seen:
+        problems.append('it names no task')
+    if settings and confirmed is None and not any(p.startswith('confirmed:') for p in problems):
+        problems.append('it records settings but has no confirmed: date')
+    if body.strip() == '':
+        problems.append('it has front matter but no text below it')
+    number = re.search(r'(?<![\w&])#[0-9]+', body)
+    if number:
+        problems.append('its text names a task number (%s)' % number.group(0))
+    return tasks, confirmed, problems
 
 
 def committed_body_date(repo, rel):
@@ -235,9 +287,9 @@ def survey(repo, register):
     for name in names:
         rel = PIECES + '/' + name
         with open(os.path.join(repo, rel), encoding='utf-8', newline='') as f:
-            tasks, confirmed, problem = read_header(f.read())
-        if problem:
-            r['unreadable'].append((name, problem))
+            tasks, confirmed, problems = header_problems(f.read())
+        if problems:
+            r['unreadable'].append((name, '; '.join(problems)))
             continue
         written, sha, pending = committed_body_date(repo, rel)
         if pending:

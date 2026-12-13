@@ -9,11 +9,25 @@ Prints one line per check and "OK <n> checks" at the end; exit code 1 on any fai
 import importlib.util
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CACHE = os.path.join(HERE, '__pycache__')
+
+
+def cache_state():
+    """Every file in the seal script's __pycache__ with its modification time."""
+    if not os.path.isdir(CACHE):
+        return {}
+    return {n: os.path.getmtime(os.path.join(CACHE, n)) for n in os.listdir(CACHE)}
+
+
+# The import must not write a compiled copy beside the seal script.
+CACHE_BEFORE = cache_state()
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location('seal', os.path.join(HERE, 'rulings-after-pieces.py'))
 seal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(seal)
@@ -44,14 +58,43 @@ def check(what, ok):
         FAILURES.append(what)
 
 
-def run(repo, *args, date=None):
-    env = dict(os.environ)
+def fixture_env(date=None):
+    """The environment for a fixture's git: every GIT_ variable inherited from whoever
+    started this test is removed (a hook or launcher can export GIT_DIR, GIT_WORK_TREE or
+    GIT_INDEX_FILE, and git -C does not override them, so a fixture commit could land in
+    the real repository), then the commit dates are set."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
     if date:
         env['GIT_COMMITTER_DATE'] = date
         env['GIT_AUTHOR_DATE'] = date
+    return env
+
+
+def run(repo, *args, date=None):
+    # Hooks are switched off: core.hooksPath points at an empty folder inside the fixture,
+    # so neither a global hooks path nor the fixture's own .git/hooks runs.
+    no_hooks = os.path.join(os.path.dirname(repo), 'no-hooks')
+    os.makedirs(no_hooks, exist_ok=True)
     subprocess.run(['git', '-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
-                    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false'] + list(args),
-                   check=True, capture_output=True, env=env)
+                    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false',
+                    '-c', 'core.hooksPath=' + no_hooks.replace('\\', '/')] + list(args),
+                   check=True, capture_output=True, env=fixture_env(date))
+
+
+def remove_tree(root):
+    """Removes the fixture, clearing the read-only bit git puts on its object files
+    (on Windows a read-only file cannot be deleted). Returns the error, or None."""
+    def clear_and_retry(func, path, *_):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(root, onexc=clear_and_retry)
+        else:
+            shutil.rmtree(root, onerror=clear_and_retry)
+    except OSError as e:
+        return e
+    return None
 
 
 def write(repo, name, text):
@@ -67,6 +110,13 @@ def later_names(r):
 
 def main():
     root = tempfile.mkdtemp(prefix='jjf-1383-seal-')
+    decoy = os.path.join(root, 'decoy')
+    sentinel = os.path.join(root, 'hook-ran')
+    saved = {k: os.environ.get(k) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')}
+    # A launcher that exported these must not steer either the fixture's git or the seal's.
+    os.environ['GIT_DIR'] = os.path.join(decoy, '.git')
+    os.environ['GIT_WORK_TREE'] = decoy
+    os.environ['GIT_INDEX_FILE'] = os.path.join(decoy, 'index')
     try:
         reg_path = os.path.join(root, 'tasks.md')
         with open(reg_path, 'w', encoding='utf-8') as f:
@@ -77,6 +127,11 @@ def main():
 
         # An absent folder (a fold consumed every piece) is an empty survey, not a crash.
         run(repo, 'init', '-q')
+        # A hook that would leave a mark if fixture commits ran hooks.
+        hook = os.path.join(repo, '.git', 'hooks', 'post-commit')
+        with open(hook, 'w', encoding='utf-8', newline='\n') as f:
+            f.write('#!/bin/sh\necho ran > "%s"\n' % sentinel.replace('\\', '/'))
+        os.chmod(hook, 0o755)
         r = seal.survey(repo, register)
         check('an absent folder reads as no pieces', r['pieces'] == 0 and not r['unreadable'])
 
@@ -90,6 +145,16 @@ def main():
         write(repo, 'notask.md', '---\nmenus: ["Radio, Operators"]\n---\n- Text.\n')
         write(repo, 'blocklist.md', '---\ntasks:\n  - 100\n---\n- Text.\n')
         write(repo, 'bom.md', '﻿---\ntasks: [100]\n---\n- Old sentence.\n')
+        # Optional metadata the C# parser refuses: the seal must refuse it too.
+        write(repo, 'emptykeys.md', '---\ntasks: [100]\nkeys: []\n---\n- Old sentence.\n')
+        write(repo, 'noconfirmed.md', '---\ntasks: [100]\nsettings: [PttConfig.TimeoutSeconds = 180]\n---\n- Old sentence.\n')
+        write(repo, 'baddate.md', '---\ntasks: [100]\nsettings: [PttConfig.TimeoutSeconds = 180]\nconfirmed: 2026-13-45\n---\n- Old sentence.\n')
+        write(repo, 'badsetting.md', '---\ntasks: [100]\nsettings: [TimeoutSeconds is 180]\nconfirmed: 2026-01-15\n---\n- Old sentence.\n')
+        write(repo, 'nobody.md', '---\ntasks: [100]\n---\n\n')
+        # Every optional field, well formed: read and listed like any other piece.
+        write(repo, 'full.md', '---\ntasks: [100]\nsettings: [PttConfig.TimeoutSeconds = 180]\n'
+              'keys: [ATUTune, "JJ key, Alt+O"]\nspoken: [audio.ptt.hold_limit_soon]\n'
+              'menus: ["Radio, Operators"]\nconfirmed: 2026-01-15\n---\n- Old sentence.\n')
         run(repo, 'add', '-A')
         run(repo, 'commit', '-q', '-m', 'pieces', date='2026-01-15T10:00:00')
 
@@ -121,9 +186,28 @@ def main():
         check('a piece with no header is reported, not skipped', 'noheader.md' in unreadable)
         check('a piece whose header names no task is reported, not skipped', 'notask.md' in unreadable)
         check('a block-style list is reported, not skipped', 'blocklist.md' in unreadable)
-        check('every piece is accounted for', r['pieces'] == 10)
+        check('an empty keys list is reported, as the C# check refuses it', 'emptykeys.md' in unreadable)
+        check('a setting with no confirmed: date is reported', 'noconfirmed.md' in unreadable)
+        check('an impossible confirmed: date is reported', 'baddate.md' in unreadable)
+        check('a setting not written Type.Property = default is reported', 'badsetting.md' in unreadable)
+        check('front matter with no text below it is reported', 'nobody.md' in unreadable)
+        check('a piece using every field well is read and listed', 'full.md' in listed and 'full.md' not in unreadable)
+        check('every piece is accounted for', r['pieces'] == 16)
+        check('the fixture commits ran no hook', not os.path.exists(sentinel))
+        check('an inherited GIT_DIR steered no git into another repository', not os.path.exists(decoy))
     finally:
-        shutil.rmtree(root, ignore_errors=True)
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        error = remove_tree(root)
+
+    check('the fixture folder is gone afterwards%s' % ('' if error is None else ' (%s)' % error),
+          not os.path.exists(root))
+    after = cache_state()
+    check('the import wrote nothing into the seal script\'s __pycache__',
+          all(n in CACHE_BEFORE and CACHE_BEFORE[n] == t for n, t in after.items()))
 
     if FAILURES:
         print('FAILED %d of %d checks' % (len(FAILURES), CHECKS[0]))

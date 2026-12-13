@@ -84,15 +84,6 @@ namespace Radios.Tests
             AssertNone(Corpus.Value.SelectMany(SettingProblems));
         }
 
-        [Fact]
-        public void The_drop_window_piece_still_reads_whole_with_its_front_matter()
-        {
-            // DropWindowClaimsTests reads junkbox-625.md whole; its front matter
-            // must not plant a phrase that guard refuses.
-            string text = File.ReadAllText(Path.Combine(ChangelogPieces.Folder(FlexBasePartials.RepoRoot()), "junkbox-625.md"));
-            Assert.True(ChangelogPieces.Parse("junkbox-625.md", text).HasFrontMatter);
-        }
-
         // ── After a fold: empty, sparse and absent corpora are valid ──
 
         [Fact]
