@@ -147,8 +147,10 @@ namespace Radios.Tests
             // took one line and the count was one short.
             // Forty-seven with junk box batch 32 (#1288): the repeater offset
             // said with its size and unit, and Terse shorter (Noel's ruling of
-            // 2026-11-24, decision 3), and the size not set or stored. DRAFT.
-            Assert.Equal(47, ladders);
+            // 2026-11-24, decision 3), and the size not set or stored.
+            // Forty-eight with the approved words of 2026-12-11: Offset off
+            // says "simplex" at Chatty, so it became a ladder too.
+            Assert.Equal(48, ladders);
             Assert.True(tiers >= 27, "only " + tiers + " ladder tiers were seen");
         }
 
@@ -3376,7 +3378,7 @@ namespace Radios.Tests
                 "connect.smartlink.account.cancel_back_to_connect_name",
                 // Junk box batch 32 (2026-12-11), #1288: Home's Offset field
                 // sets the transmit offset; it says the direction and the size.
-                // WORDING PLACEHOLDER: DRAFT.
+                // Words approved by Noel 2026-12-11.
                 "settings.offset.off",
                 "settings.offset.set",
                 "settings.offset.size_cancelled",
@@ -3391,7 +3393,8 @@ namespace Radios.Tests
                 "settings.offset.unit_kilohertz",
                 "settings.offset.unit_megahertz",
                 // ...and repair 7: a sixth digit, Enter with nothing typed, and a
-                // write the app could not hand to the radio. DRAFT (Codex's).
+                // write the app could not hand to the radio. Codex's words,
+                // approved by Noel 2026-12-11.
                 "settings.offset.size_digit_limit",
                 "settings.offset.size_entry_required",
                 "settings.offset.write_unavailable",

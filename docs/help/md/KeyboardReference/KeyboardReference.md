@@ -610,7 +610,14 @@ Press Ctrl+F1 on the Frequency field for the live picture: it confirms Modern mo
 
 ## JJ Flexible Home — Offset Field Keys
 
-On the Offset field, **Space**, **Up**, and **Down** each cycle the direction through off, plus, and minus. Press **Plus** or **Minus** to set that direction directly.
+In FM, the Offset field changes your transmit frequency by the offset you set.
+
+- **Space**, **Up**, or **Down** cycles through simplex, positive, and negative.
+- **Plus** selects a positive offset. **Minus** selects a negative offset.
+- **Digits** enter a whole number of kilohertz, from 1 to 99,999. Press **Enter** to set the size with the current direction. Press **Plus**, **Minus**, **Space**, **Up**, or **Down** to set the size and select a direction in the same press.
+- **Escape** cancels the size you are typing. Moving to another field also cancels it.
+
+If the slice has no offset size, the default is 100 kilohertz on 10 meters, 600 kilohertz on 2 meters, and 5 megahertz on 70 centimeters. On 6 meters, set the size yourself. With no size set, a direction request on 6 meters leaves the slice simplex.
 
 ## JJ Flexible Home — RIT and XIT Field Keys
 

@@ -10,9 +10,9 @@ namespace Radios.Tests;
 /// #1288, decision 3 (Noel, 2026-11-24): setting the offset says the direction
 /// and the size, never the transmit frequency; "Offset positive, 600
 /// kilohertz", or "0.6 megahertz" when the "Speak offset in" setting says so;
-/// Terse says only "Offset positive 600". The words are DRAFT, so these pin
-/// the shape (which pieces, in which unit, at which verbosity), assembled
-/// from the Lexicon's own pieces, never the wording itself.
+/// Terse says only "Offset positive 600". These pin the shape (which pieces,
+/// in which unit, at which verbosity), assembled from the Lexicon's own
+/// pieces, never the wording itself.
 /// </summary>
 [Collection(RadioConfigStaticsCollection.Name)]
 public sealed class RepeaterOffsetWordsTests

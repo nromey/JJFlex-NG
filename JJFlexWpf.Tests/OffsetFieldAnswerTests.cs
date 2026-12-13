@@ -166,7 +166,7 @@ public sealed class OffsetFieldAnswerTests : IDisposable
         Assert.Equal(FlexBase.RepeaterOffsetWords(outcome, AccessibilityConfig.Current.RepeaterOffsetSpokenIn,
             ScreenReaderOutput.CurrentVerbosity), said);
         Assert.NotEqual(Lexicon.Get("settings.offset.write_unavailable"), said);
-        if (key == "settings.offset.off") Assert.Equal(Lexicon.Get(key), said);
+        if (key == "settings.offset.off") Assert.Equal(Lexicon.Get(key, ScreenReaderOutput.CurrentVerbosity), said);
         Assert.Equal(Lexicon.Get("settings.offset.write_unavailable"), FreqOutHandlers.OffsetOutcomeSentence(null));   // control
     }
 
