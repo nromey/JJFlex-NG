@@ -50,6 +50,18 @@ namespace Radios.Tests
         internal const string DispatchFile = "JJFlexWpf/MainWindow.xaml.cs";
         internal const string InventoryFile = "JJFlexWpf/KeyInventory.cs";
 
+        /// <summary>
+        /// The command registry, read for its DEFAULT bindings. A key that
+        /// works on every Home field can be handled by the registry rather
+        /// than by any field handler — the active slice's volume and pan on
+        /// Ctrl+Shift with the arrows are — and the inventory declares it all
+        /// the same, so Ctrl+F1 and the '?' key list it.
+        /// </summary>
+        internal const string RegistryFile = "JJFlexWpf/KeyCommands.cs";
+
+        /// <summary>The registry's table of default bindings.</summary>
+        internal const string RegistryTable = "_defaultKeys";
+
         /// <summary>The inventory tables that describe a Home FIELD.</summary>
         internal const string FieldTable = "FieldKeys";
 
@@ -154,7 +166,17 @@ namespace Radios.Tests
 
             /// <summary>Anything the scan met and could not read. Never silent.</summary>
             internal List<string> Notes { get; } = new();
+
+            /// <summary>
+            /// The registry's default bindings that a Home key row can name:
+            /// those whose key this scan has a name for. Empty when the scan
+            /// was given no registry source.
+            /// </summary>
+            internal List<RegistryBinding> RegistryBindings { get; } = new();
         }
+
+        /// <summary>One default binding of the command registry, with its scope.</summary>
+        internal readonly record struct RegistryBinding(Binding Binding, string Scope, string Command);
 
         /// <summary>A discrepancy, in the direction that names who is wrong.</summary>
         internal sealed record Finding(string Context, string Direction, string Key, string Detail)
@@ -167,11 +189,18 @@ namespace Radios.Tests
         // ────────────────────────────────────────────────────────────────
 
         internal static Result ScanRepository()
-            => Scan(ReadSource(HandlersFile), ReadSource(DispatchFile), ReadSource(InventoryFile));
+            => Scan(ReadSource(HandlersFile), ReadSource(DispatchFile), ReadSource(InventoryFile),
+                ReadSource(RegistryFile));
 
         internal static Result Scan(string handlersSource, string dispatchSource, string inventorySource)
+            => Scan(handlersSource, dispatchSource, inventorySource, null);
+
+        internal static Result Scan(string handlersSource, string dispatchSource, string inventorySource,
+            string? registrySource)
         {
             var result = new Result();
+            if (registrySource != null)
+                result.RegistryBindings.AddRange(ReadRegistryDefaults(registrySource, result.Notes));
 
             var declared = ReadInventory(inventorySource, result.Notes);
             var byContext = declared
@@ -329,6 +358,11 @@ namespace Radios.Tests
                                  .OrderBy(b => b.Display, StringComparer.Ordinal))
                     {
                         if (field.Claims.Any(c => Matches(c, binding))) continue;
+                        // A key declared for EVERY Home field may be the
+                        // registry's rather than a field handler's: it is
+                        // handled when a default binding in a scope live on
+                        // this field's tuning modes names it.
+                        if (row.Table == UniversalTable && RegistryHandles(result, field, binding)) continue;
                         findings.Add(new Finding(field.Context, "DECLARED-NOT-HANDLED",
                             binding.Display,
                             "declared by \"" + row.KeyDisplay + "\" in " + row.Table
@@ -338,6 +372,16 @@ namespace Radios.Tests
             }
             return findings;
         }
+
+        /// <summary>
+        /// The registry binds <paramref name="binding"/> by default in a scope
+        /// that is live on <paramref name="field"/>: Global and Radio on every
+        /// field, Classic or Modern only on a field dispatched in that mode.
+        /// </summary>
+        internal static bool RegistryHandles(Result result, FieldMap field, Binding binding)
+            => result.RegistryBindings.Any(r => r.Binding == binding
+                && (r.Scope == "Global" || r.Scope == "Radio"
+                    || field.Modes.Contains(r.Scope, StringComparer.Ordinal)));
 
         private static bool Satisfies(HashSet<Binding> declared, Claim claim)
         {
@@ -724,6 +768,103 @@ namespace Radios.Tests
 
             if (rows.Count == 0) notes.Add("no inventory rows found in " + InventoryFile);
             return rows;
+        }
+
+        /// <summary>
+        /// The registry's default bindings, read from the
+        /// <see cref="RegistryTable"/> initializer: each row's
+        /// <c>Keys.X | Keys.Control | ...</c>, its command and its
+        /// <c>KeyScope</c>. Only keys this scan has a NAME for are kept, because
+        /// only those can match a Home key row; F-keys and the like are not
+        /// Home field keys. A table that is missing, or yields nothing, is
+        /// noted, never silently empty.
+        /// </summary>
+        internal static List<RegistryBinding> ReadRegistryDefaults(string source, List<string> notes)
+        {
+            var bindings = new List<RegistryBinding>();
+            var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+            var table = root.DescendantNodes().OfType<VariableDeclaratorSyntax>()
+                .FirstOrDefault(v => v.Identifier.ValueText == RegistryTable);
+            if (table?.Initializer?.Value is not InitializerExpressionSyntax array)
+            {
+                notes.Add("the registry table " + RegistryTable + " was not found as an array initializer in " + RegistryFile);
+                return bindings;
+            }
+
+            int rows = 0;
+            foreach (var element in array.Expressions)
+            {
+                var args = ConstructorArgs(element);
+                if (args == null || args.Count < 3) continue;
+                rows++;
+                var keys = new List<string>();
+                CollectKeysMembers(args[0].Expression, keys);
+                string scope = args[2].Expression is MemberAccessExpressionSyntax s
+                               && s.Expression.ToString() == "KeyScope" ? s.Name.Identifier.ValueText : "";
+                string command = args[1].Expression is MemberAccessExpressionSyntax c ? c.Name.Identifier.ValueText : "";
+                var mods = new List<string>();
+                string? token = null;
+                bool unnamed = false;
+                foreach (string k in keys)
+                {
+                    switch (k)
+                    {
+                        case "Control": mods.Add("Ctrl"); break;
+                        case "Shift": mods.Add("Shift"); break;
+                        case "Alt": mods.Add("Alt"); break;
+                        default:
+                            if (token != null) unnamed = true;
+                            token = RegistryKeyToken(k);
+                            if (token == null) unnamed = true;
+                            break;
+                    }
+                }
+                if (unnamed || token == null || scope.Length == 0) continue;
+                bindings.Add(new RegistryBinding(new Binding(NormaliseMods(mods), token), scope, command));
+            }
+            if (rows == 0) notes.Add("the registry table " + RegistryTable + " yielded no rows in " + RegistryFile);
+            return bindings;
+        }
+
+        private static void CollectKeysMembers(ExpressionSyntax e, List<string> keys)
+        {
+            switch (e)
+            {
+                case BinaryExpressionSyntax b when b.IsKind(SyntaxKind.BitwiseOrExpression):
+                    CollectKeysMembers(b.Left, keys);
+                    CollectKeysMembers(b.Right, keys);
+                    break;
+                case ParenthesizedExpressionSyntax p:
+                    CollectKeysMembers(p.Expression, keys);
+                    break;
+                case MemberAccessExpressionSyntax m when m.Expression.ToString() == "Keys":
+                    keys.Add(m.Name.Identifier.ValueText);
+                    break;
+                default:
+                    keys.Add("?" + e);
+                    break;
+            }
+        }
+
+        /// <summary>A WinForms <c>Keys</c> member as this scan names the key, or null.</summary>
+        private static string? RegistryKeyToken(string member)
+        {
+            switch (member)
+            {
+                case "Up": case "Down": case "Left": case "Right": case "Home": case "End":
+                case "Space": case "Escape": case "Tab": case "Delete": case "Insert":
+                    return member;
+                case "PageUp": case "Prior": return "Page Up";
+                case "PageDown": case "Next": return "Page Down";
+                case "Return": case "Enter": return "Enter";
+                case "Back": return "Backspace";
+                // The Oem keys are left unnamed on purpose: which character
+                // they give depends on Shift and the keyboard layout, and a
+                // guessed name could satisfy a row the registry never binds.
+            }
+            if (member.Length == 1 && member[0] >= 'A' && member[0] <= 'Z') return member;
+            if (member.Length == 2 && member[0] == 'D' && char.IsDigit(member[1])) return member[1].ToString();
+            return null;
         }
 
         private static List<ArgumentSyntax>? ConstructorArgs(ExpressionSyntax element) => element switch
