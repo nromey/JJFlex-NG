@@ -526,7 +526,7 @@ public sealed class CapturedNoiseWolaTests
 
     private static float[] ReferenceSpeech(double startSeconds, double seconds)
     {
-        string path = TestReferenceVoice.Path;
+        string path = Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "Resources", "ReferenceVoice", "jjflex-reference-voice.wav");
         using var reader = new WaveFileReader(path);
         var sp = reader.ToSampleProvider();
         var all = new float[(int)reader.SampleCount];

@@ -68,14 +68,18 @@ public sealed class TxLatchFadeMeasurementTests
 
     private static float[] VoiceInRoomNoise()
     {
-        string path = TestReferenceVoice.Path;
+        string path = Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "Resources", "ReferenceVoice", "jjflex-reference-voice.wav");
         using var reader = new WaveFileReader(path);
         var source = reader.ToSampleProvider();
         Assert.Equal(48000, source.WaveFormat.SampleRate);
         var all = new float[(int)reader.SampleCount];
         int at = 0, got;
         while (at < all.Length && (got = source.Read(all.AsSpan(at))) > 0) at += got;
-        var voice = all.AsSpan(12 * 48000, 2 * 48000).ToArray();
+        // 2 s from 18 s; it was from 12 s until main re-rendered the voice a little
+        // faster (08e9b375). In the new recording 12 to 15 s is a stretch RNNoise removes
+        // entirely, so a switch there is between near-silence and the dry voice, not the
+        // cleaned voice this measures. 18 to 20 s is ordinary speech (2026-12-12).
+        var voice = all.AsSpan(18 * 48000, 2 * 48000).ToArray();
         // A shack: a fan's rumble (brown noise, which is where a fan's energy
         // sits) and mains hum, under the voice. Low-frequency noise is the hard
         // case: what the engine removes is a smooth waveform whose value at the

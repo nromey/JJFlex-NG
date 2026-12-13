@@ -185,7 +185,7 @@ public sealed class RnnoiseBindingTests
 
     private static float[] Speech()
     {
-        string path = TestReferenceVoice.Path;
+        string path = Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "Resources", "ReferenceVoice", "jjflex-reference-voice.wav");
         using var reader = new WaveFileReader(path);
         var source = reader.ToSampleProvider();
         Assert.Equal(48000, source.WaveFormat.SampleRate);
@@ -193,7 +193,12 @@ public sealed class RnnoiseBindingTests
         var all = new float[(int)reader.SampleCount];
         int at = 0, got;
         while (at < all.Length && (got = source.Read(all.AsSpan(at))) > 0) at += got;
-        return all.AsSpan(12 * 48000, 2 * 48000).ToArray();
+        // 2 s from 18 s. It was from 12 s until main re-rendered the voice a little faster
+        // (08e9b375): both recordings hold a 2 to 3 s stretch RNNoise removes entirely
+        // (14 to 16 s in the old one, 12 to 15 s in the new), and 12 s now lands on it, so
+        // the output had no energy. 18 to 20 s is ordinary speech in the new recording
+        // (measured 2026-12-12: output about -28 dBFS, voice probability 0.8 to 1.0).
+        return all.AsSpan(18 * 48000, 2 * 48000).ToArray();
     }
 
     [Fact]

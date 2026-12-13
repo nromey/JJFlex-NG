@@ -677,7 +677,7 @@ public sealed class SpecbleachEngineTests
 
     private static float[] ReferenceSpeech(double startSeconds, double seconds)
     {
-        string path = TestReferenceVoice.Path;
+        string path = Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "Resources", "ReferenceVoice", "jjflex-reference-voice.wav");
         using var reader = new WaveFileReader(path);
         var sp = reader.ToSampleProvider();
         Assert.Equal(48000, sp.WaveFormat.SampleRate);

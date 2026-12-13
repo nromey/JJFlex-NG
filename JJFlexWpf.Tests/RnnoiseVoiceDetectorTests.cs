@@ -36,8 +36,12 @@ public sealed class RnnoiseVoiceDetectorTests
     // for NoisySpeech() through the Corrected scaling. Recorded 2026-11-08 by Track R
     // from that DLL in a separate test run on each architecture; x64 (97C0940D...) and
     // x86 (48EF2397...) gave the same two digests, so one pair serves both.
-    internal const string OldProbabilities = "FDFD832DF0B9C0DA14C8D7C6A37DBC25CE0DEF25CA659EC4457D738B4644084D";
-    internal const string OldAudio = "330753EADA5F71AB51F4F6109482BBC6EFC521F71486C915C92827F4FCC76342";
+    // Re-recorded 2026-12-12 for main's re-rendered reference voice (08e9b375, 113.0 s),
+    // from the same DLL (recovered from f309fbea, SHA-256 97C0940D...) by an offline
+    // replica of NoisySpeech() and the Corrected scaling, which first reproduced Track R's
+    // 2026-11-08 digests exactly from the old voice (FDFD832D..., 330753EA...).
+    internal const string OldProbabilities = "839512700409301D0A801FCD903A185FF1D95EB5BE761E6F986538AC2D844A62";
+    internal const string OldAudio = "054AB5AEEBF2C2FF2F569627FDBB5CA17099B2FD4F0BEE448BC2AD70AA27A1B9";
 
     public RnnoiseVoiceDetectorTests() => NoiseReductionPerChannelTests.AssertWindowless();
 
@@ -47,7 +51,7 @@ public sealed class RnnoiseVoiceDetectorTests
     /// <summary>20 s of the reference voice from 12 s, with seeded white noise about 10 dB under its active level.</summary>
     internal static float[] NoisySpeech()
     {
-        string path = TestReferenceVoice.Path;
+        string path = Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "Resources", "ReferenceVoice", "jjflex-reference-voice.wav");
         using var reader = new WaveFileReader(path);
         var source = reader.ToSampleProvider();
         Assert.Equal(48000, source.WaveFormat.SampleRate);
