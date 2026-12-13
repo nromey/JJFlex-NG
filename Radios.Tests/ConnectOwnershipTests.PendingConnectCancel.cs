@@ -131,7 +131,8 @@ public sealed partial class ConnectOwnershipTests
     /// The glue that cannot run without a window or the app: both VB
     /// callbacks hand the rig's outcome (never the session Boolean) to the
     /// picker, and the picker's completion hands that outcome, whole, to the
-    /// pending connect and marks the list live only on Live.
+    /// pending connect and marks the list live only when the list arrived
+    /// (Live or LiveEmpty, #1387).
     /// </summary>
     [Fact]
     public void The_pickers_discovery_and_refresh_hand_the_outcome_through_to_the_pending_connect()
@@ -158,7 +159,7 @@ public sealed partial class ConnectOwnershipTests
         int flowEnd = selector.IndexOf("internal static string AccountPassLine(", flow, StringComparison.Ordinal);
         string completion = selector.Substring(flow, flowEnd - flow);
         Assert.Contains("start((outcome) =>", completion, StringComparison.Ordinal);
-        Assert.Contains("bool success = outcome == RemotePassOutcome.Live;", completion, StringComparison.Ordinal);
+        Assert.Contains("bool success = RemotePassOutcomes.ListIsLive(outcome);", completion, StringComparison.Ordinal);
         Assert.Contains("if (hadPending) ResumePendingConnect(outcome);", completion, StringComparison.Ordinal);
         Assert.Single(completion.Split("ResumePendingConnect(").Skip(1));
         Assert.Contains("public required Action<Action<RemotePassOutcome>> StartRemoteDiscovery", selector, StringComparison.Ordinal);

@@ -355,6 +355,13 @@ namespace Radios.Speech
         public const string AccountSwitch = "account-switch";
 
         /// <summary>
+        /// What a SmartLink list pass in Connect to Radio found when it was not
+        /// a switch's: the account's list arrived empty, or never came (#1387).
+        /// Only the newest pass's result is worth hearing.
+        /// </summary>
+        public const string RemoteListResult = "remote-list-result";
+
+        /// <summary>
         /// Where the operator is — the Home arrival ("JJ Flexible Home,
         /// Modern tuning mode") and the Home landing prefix ("JJ Flexible
         /// Home, slice, 14.100.000"). Only the newest is true: an arrival

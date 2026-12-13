@@ -43,7 +43,7 @@ namespace JJFlexWpf.Tests;
 /// keep an owned modal over the picker, and where NVDA's focus lands when it
 /// closes. That is a press for the operator.</para>
 /// </remarks>
-public sealed class AccountWindowOverPickerTests
+public sealed partial class AccountWindowOverPickerTests
 {
     private const string Bench = "1234-5678-8600-1233";
     private const string OldRow = "1234-5678-6300-1233";
