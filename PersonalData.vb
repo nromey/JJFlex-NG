@@ -514,14 +514,18 @@ Public Class PersonalData
         End Get
         Set(value As Integer)
             curID = value
+            ' The operator changed, so the callsign the transmit gate reads may
+            ' have: the microphone hold works itself out again (#1385). HERE,
+            ' the moment curID is committed and before the migration below,
+            ' whose save can stop on a read-only warning: told after it, the
+            ' audio thread kept the previous operator's answer for as long as
+            ' that warning stayed open (Codex's check, repair round 1).
+            Radios.FlexBase.NoteTransmitRefusalMayHaveChanged()
             If curID <> -1 Then
                 CWText = New CWMessages(ops(curID).CWText)
                 ' One-time migration: F5-F11 → Ctrl+1..Ctrl+7
                 CWText.MigrateFKeysToCtrlNumber()
             End If
-            ' The operator changed, so the callsign the transmit gate reads may
-            ' have: the microphone hold works itself out again (#1385).
-            Radios.FlexBase.NoteTransmitRefusalMayHaveChanged()
         End Set
     End Property
     ''' <summary>
@@ -1065,6 +1069,14 @@ Public Class PersonalData
                                                  oldPath As String, newPath As String, save As Func(Of Boolean)) As Boolean
         If Not SaveThenRetireOld(oldPath, newPath, save) Then Return False
         entries(id) = edited
+        ' The edited operator is now the one in the list, so if it is the
+        ' current one its callsign may have changed: the microphone hold
+        ' works itself out again (#1385). HERE, at the swap, before Update goes
+        ' on to the licence and to resetting the old default, whose write can
+        ' stop on a read-only warning with the old answer still in force
+        ' (Codex's check, repair round 1). Told for any entry: a notice only
+        ' asks the question again.
+        Radios.FlexBase.NoteTransmitRefusalMayHaveChanged()
         Return True
     End Function
 
@@ -1441,6 +1453,12 @@ Public Class PersonalData
             End Try
         End If
         ops.RemoveAt(id)
+        ' The new default's flag is written only AFTER the current operator is
+        ' settled below (#1385, repair round 1): that write can stop on a
+        ' read-only warning, and while it was open the current index still
+        ' pointed into the shortened list and the microphone hold still had
+        ' the removed operator's answer.
+        Dim newDefaultToWrite As personal_v1 = Nothing
         If ops.Count = 0 Then
             dfltID = -1
             CurrentID = -1
@@ -1448,22 +1466,24 @@ Public Class PersonalData
             ' We removed the default; use the first one.
             dfltID = 0
             ops(0).DefaultFlag = True
-            write(ops(0))
+            newDefaultToWrite = ops(0)
         ElseIf dfltID > id Then
             ' Allow for the deletion.
             dfltID = dfltID - 1
         End If
         ' Set current id, if must be -1, that's already done.
-        If id = CurrentID Then
+        Dim currentRemoved As Boolean = (id = CurrentID)
+        If currentRemoved Then
             ' removing the current, set it to the default.
             CurrentID = DefaultID
-            ' Report the change, current is changed.
-            reportEvent()
         ElseIf id < CurrentID Then
             ' Allow for deletion
             CurrentID -= 1
             ' No report since the current item itself didn't change.
         End If
+        If newDefaultToWrite IsNot Nothing Then write(newDefaultToWrite)
+        ' Report the change, current is changed.
+        If currentRemoved Then reportEvent()
         Return True
     End Function
 
@@ -1623,11 +1643,11 @@ Public Class PersonalData
     Friend Event ConfigEvent As EventHandler(Of ConfigArgs)
     Friend Sub reportEvent()
         RaiseEvent ConfigEvent(Me, New ConfigArgs(ConfigEvents.OperatorChanged, CurrentItem))
-        ' Every report is the current operator changing or being edited, which
-        ' can change its callsign: the microphone hold works itself out again
-        ' (#1385). After the event, which stays first (AccessibilityChoicesHomeTests
-        ' pins it); its one handler, operatorChanged, announces through
-        ' OperatorChange, which catches every follower's failure.
+        ' A second notice, belt and braces (#1385). The ones that count come
+        ' earlier, at the commit itself: CurrentID's setter and
+        ' SaveThenReplace, before any follower, migration or warning runs.
+        ' After the event, which stays first (AccessibilityChoicesHomeTests
+        ' pins it).
         Radios.FlexBase.NoteTransmitRefusalMayHaveChanged()
     End Sub
 End Class

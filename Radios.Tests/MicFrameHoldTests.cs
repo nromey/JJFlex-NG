@@ -38,45 +38,22 @@ public sealed class MicFrameHoldTests : IDisposable
     }
 
     private const string FakeCall = "N0CALL";
-    private static readonly byte[] Frame = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+    private static readonly byte[] Frame = MicHoldStation.Frame;
 
-    private sealed class Station : IDisposable
+    /// <summary>A rig whose callsign is <see cref="Call"/>, counting its reads.</summary>
+    private sealed class Station : MicHoldStation
     {
-        internal readonly FlexBase Rig;
-        internal readonly TXRemoteAudioStream Tx = new TXRemoteAudioStream(null);
         internal string Call = "";
         internal int CallsignReads;
-        private readonly Action<byte[]> _send;
+        internal Func<int, string>? OnRead;
 
-        internal Station(bool provider = true)
+        internal Station(bool provider = true) : base(null, provider) { }
+
+        protected override string ReadCallsign()
         {
-            var parms = new FlexBase.OpenParms { ProgramName = "JJFlexTests", StationName = "MicFrameHold" };
-            if (provider) parms.GetOperatorCallsign = () => { CallsignReads++; return Call; };
-            Rig = new FlexBase(parms);
-            typeof(FlexBase).GetField("opusInputChannel", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(Rig, new FlexBase.audioChannelData(Tx, "MicFrameHoldTests"));
-            var m = typeof(FlexBase).GetMethod("sendOpusInput", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            _send = (Action<byte[]>)Delegate.CreateDelegate(typeof(Action<byte[]>), Rig, m);
+            CallsignReads++;
+            return OnRead != null ? OnRead(CallsignReads) : Call;
         }
-
-        /// <summary>The production send, as the audio callback calls it.</summary>
-        internal void Send(int frames = 5)
-        {
-            for (int i = 0; i < frames; i++) _send(Frame);
-        }
-
-        internal Audio.OpusCallback SendAsHandler => d => _send(d);
-
-        /// <summary>Bytes handed to the radio's transmit stream so far.</summary>
-        internal int BytesToRadio =>
-            (int)typeof(TXRemoteAudioStream).GetField("_byteSumTX", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(Tx)!;
-
-        internal TxToneGenerator Tone =>
-            (TxToneGenerator)typeof(FlexBase).GetField("txToneGen", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(Rig)!;
-
-        public void Dispose() => Rig.Dispose();
     }
 
     // ── The hold ────────────────────────────────────────────────────────
@@ -171,6 +148,27 @@ public sealed class MicFrameHoldTests : IDisposable
         Assert.Equal(2, s.CallsignReads);
     }
 
+    [Fact]
+    public void A_notice_that_lands_while_the_hold_is_worked_out_makes_the_next_frame_work_it_out_again()
+    {
+        // The lost-notice race (the Opus check's N1): the operator saves a
+        // callsign at the very moment the audio thread is reading the old,
+        // blank one. That read must not swallow the notice, or the stale
+        // answer would stand until some later, unrelated notice.
+        using var s = new Station();
+        s.OnRead = n =>
+        {
+            if (n != 1) return s.Call;
+            s.Call = FakeCall;                          // the save lands...
+            FlexBase.NoteTransmitRefusalMayHaveChanged(); // ...and says so
+            return "";                                  // but this read saw the old value
+        };
+
+        Assert.Equal(0, s.SendAndCount(1));             // worked out on the stale read: held
+        Assert.Equal(5 * Frame.Length, s.SendAndCount(5)); // the next frame works it out again
+        Assert.Equal(2, s.CallsignReads);
+    }
+
     // ── Only the microphone's frames ────────────────────────────────────
 
     [Fact]
@@ -203,6 +201,7 @@ public sealed class MicFrameHoldTests : IDisposable
         };
         pipeline.BeforeEncode += (b, n, r) => tapped++;
 
+        Assert.False(meter.HasRecentData, "positive control: the meter has measured nothing yet");
         var buffer = new float[480];
         for (int i = 0; i < 20; i++)
         {
@@ -210,6 +209,7 @@ public sealed class MicFrameHoldTests : IDisposable
             pipeline.Emit(buffer, buffer.Length, 24000);
         }
 
+        Assert.True(meter.HasRecentData, "the loudness meter stopped measuring during the hold");
         Assert.Equal(20, tapped);
         Assert.Equal(20, encoded);
         Assert.Equal(0, s.BytesToRadio);
@@ -258,4 +258,71 @@ public sealed class MicFrameHoldTests : IDisposable
         Assert.True(report.Success);
         Assert.Contains("Radios.FlexBase.NoteTransmitRefusalMayHaveChanged()", report.Groups["body"].Value, StringComparison.Ordinal);
     }
+}
+
+/// <summary>
+/// A real <see cref="FlexBase"/> holding a real FlexLib
+/// <see cref="TXRemoteAudioStream"/>, with the production <c>sendOpusInput</c>
+/// bound for a test to call as the audio callback does (#1385). The stream
+/// counts every byte it is handed before it tries the network (there is none
+/// here, and FlexLib catches the failure), so its count is "bytes sent to the
+/// radio".
+/// </summary>
+internal class MicHoldStation : IDisposable
+{
+    internal static readonly byte[] Frame = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+
+    internal readonly FlexBase Rig;
+    internal readonly TXRemoteAudioStream Tx = new TXRemoteAudioStream(null);
+    private readonly Func<string>? _callsign;
+    private readonly Action<byte[]> _send;
+
+    /// <param name="callsign">Where the operator's callsign is read, or null to
+    /// use <see cref="ReadCallsign"/>.</param>
+    /// <param name="provider">False: no callsign provider installed at all.</param>
+    internal MicHoldStation(Func<string>? callsign, bool provider = true)
+    {
+        _callsign = callsign;
+        var parms = new FlexBase.OpenParms { ProgramName = "JJFlexTests", StationName = "MicFrameHold" };
+        if (provider) parms.GetOperatorCallsign = () => _callsign != null ? _callsign() : ReadCallsign();
+        Rig = new FlexBase(parms);
+        typeof(FlexBase).GetField("opusInputChannel", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(Rig, new FlexBase.audioChannelData(Tx, "MicHoldStation"));
+        var m = typeof(FlexBase).GetMethod("sendOpusInput", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        _send = (Action<byte[]>)Delegate.CreateDelegate(typeof(Action<byte[]>), Rig, m);
+    }
+
+    protected virtual string ReadCallsign() => "";
+
+    /// <summary>The production send, as the audio callback calls it.</summary>
+    internal void Send(int frames = 5)
+    {
+        for (int i = 0; i < frames; i++) _send(Frame);
+    }
+
+    /// <summary>Send <paramref name="frames"/> and return how many bytes reached the radio's stream.</summary>
+    internal int SendAndCount(int frames = 5)
+    {
+        int before = BytesToRadio;
+        Send(frames);
+        return BytesToRadio - before;
+    }
+
+    internal Audio.OpusCallback SendAsHandler => d => _send(d);
+
+    /// <summary>Bytes handed to the radio's transmit stream so far.</summary>
+    internal int BytesToRadio =>
+        (int)typeof(TXRemoteAudioStream).GetField("_byteSumTX", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(Tx)!;
+
+    internal TxToneGenerator Tone =>
+        (TxToneGenerator)typeof(FlexBase).GetField("txToneGen", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(Rig)!;
+
+    /// <summary>The process-wide notice counter, read for positive controls.</summary>
+    internal static int Notices =>
+        (int)typeof(FlexBase).GetField("_transmitRefusalNotices", BindingFlags.Static | BindingFlags.NonPublic)!
+            .GetValue(null)!;
+
+    public void Dispose() => Rig.Dispose();
 }
