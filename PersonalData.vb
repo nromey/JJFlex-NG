@@ -519,6 +519,9 @@ Public Class PersonalData
                 ' One-time migration: F5-F11 → Ctrl+1..Ctrl+7
                 CWText.MigrateFKeysToCtrlNumber()
             End If
+            ' The operator changed, so the callsign the transmit gate reads may
+            ' have: the microphone hold works itself out again (#1385).
+            Radios.FlexBase.NoteTransmitRefusalMayHaveChanged()
         End Set
     End Property
     ''' <summary>
@@ -1620,5 +1623,11 @@ Public Class PersonalData
     Friend Event ConfigEvent As EventHandler(Of ConfigArgs)
     Friend Sub reportEvent()
         RaiseEvent ConfigEvent(Me, New ConfigArgs(ConfigEvents.OperatorChanged, CurrentItem))
+        ' Every report is the current operator changing or being edited, which
+        ' can change its callsign: the microphone hold works itself out again
+        ' (#1385). After the event, which stays first (AccessibilityChoicesHomeTests
+        ' pins it); its one handler, operatorChanged, announces through
+        ' OperatorChange, which catches every follower's failure.
+        Radios.FlexBase.NoteTransmitRefusalMayHaveChanged()
     End Sub
 End Class
