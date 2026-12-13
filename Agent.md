@@ -9,6 +9,34 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-13 (COVERS 2026-12-08 22:10 TO 2026-12-13 07:21, MEASURED FROM `8a919f5d`) — BATCHES 28 TO 32 AND #1377 MERGED TO MAIN (UNPUSHED); SPRINT 49'S THREE BRANCHES ON INTEGRATION AND A TRIAL MERGE INTO MAIN; JUNK BOX BATCH 33 BUILT AND CHECKED; THE WORDS FOR THE TESTER BUILD; THE FIFTEENTH NIGHT MODE
+
+*2026-12-09 and 2026-12-10 were idle (no commits anywhere). Noel worked 2026-12-11 and 2026-12-12 at the desk, ran a net on the morning of 2026-12-12, and started night mode at about 22:14 that evening. Two windows ran: junk box and sound processing. He said "Morning." at 07:14 on 2026-12-13; both windows replied wrapped up and the junk box window ran this seal.*
+
+**Main, now `78152f59`, NOT pushed (origin/main is still `8a919f5d`):**
+- 2026-12-11: junk box batches 28 to 30 merged with Noel's final words (`3350ebde`); Codex moves to the 6.2 models and eight windowless classes join the merge filter (`8685141b`); two changelog lines rewritten (`8d528c32`, `106d7007`).
+- 2026-12-12 08:51 to 08:52, on Noel's word: batch 31 (`6429f7da`, #1307 including the Fix tool's yes-or-no past the transmit rules, where a declined answer now ends the run refused), batch 32 lanes A to E (#1339 no-radio settings, #1233 the accounts window, #1376 the Fix tool's second Run press, #1288 the repeater offset, #1375 VOX at connect), and #1377, the active slice's volume and pan chords (`6c5dc04e`). Eleven more windowless classes join the filter (`78152f59`). A harness check at rest on main passed what could run without keying (the 2026-12-12 harness checks report in for-claude).
+- The merged entries stay OPEN in the register until their supervised keyed checks pass; each carries a seal note saying so.
+
+**Junk box, ready for Noel's word, not merged:**
+- The words branch `junkbox/2026-12-12-words` (`993fcced`, #1363): Noel's approved words for the tester build, the rewritten `debug-notes.txt`, and Ctrl+F1 on Frequency listing the four new chords (Codex FIX FIRST, repaired, diff read by the orchestrator).
+- Repair 9, `junkbox/2026-12-12-offset-r9` (`e4c38fbf`): a held Enter sent as pairs answers once, and the digit limit is heard. Waits on night question J2.
+- Batch 33: lane A `99d6df6e` (#1297, the dialog sweep was wrong about tab items; harness only), lane C `101ea0bb` (#1383, changelog pieces carry front matter checked against the code; three repair rounds; the main test project will need Python 3 on PATH), lane D `62d2e294` (#1387, Connect to Radio knows whether the SmartLink list arrived), lane E `91560215` (#1385, the microphone is held from the radio while the callsign check is on and no callsign is saved; Codex and Opus both MERGE AFTER CHECKS). Lane B was a proposal only (#797: a Windows message box presses its focused button on Ctrl+Space; six questions, J6). #1386, the Fix tool pausing VOX, is not built; it waits on J7.
+- At the merge, add `FrequencyHelpUniversalKeysTests` and `ChangelogPieceDefaultsTests` to the WPF filter, and note the Python requirement and the self-test `python -I tools/changelog-pieces/test_rulings_after_pieces.py` (25 checks).
+
+**Sprint 49 (sound window), not pushed:** noise keys, the expander floor and JJ Clarity level 2 merged into `sprint49/integration` (`4d76779b`, 2026-12-11 10:15; origin still `41dafef0`). A trial merge into main sits on `sprint49/main-trial` (`b9868ae1`, with the #1394 allocation-test fix; three full Radios.Tests runs 11,969 of 11,969) and its alternative on `sprint49/main-trial-newvoice` (`e0b173ce`). The real merge waits on Noel's answers to S1 (the words sheet), S3 and S4.
+
+**The tester build** waits on Noel's read of the notes and the full list, the supervised keyed checks (the VOX hold, the Fix tool decline, the offset reconcile), his word to merge, and `build-debug.bat --publish`.
+
+**Seal checks:** the nightly promote is SKIPPED: main's batch 31 and 32 transmit-path changes have not had their supervised keyed checks. No vulnerable packages (33 projects). Memory drift: new entries flag only names that live on unmerged branches (`MicFrameHeld` and friends on batch 33 lane E) or private files this seal commits. Codex instruction tests 5 of 5, the prompt check positive, the sandbox healthy. Register intake: 35 entries opened since the last seal, all targeted, every junk box one prioritized; 0 junk box entries unprioritized (333 junk box, 758 open). No for-claude entries old enough to archive (125 recent, 472 cited by open tasks). NVDA logs archived. Backups: memory (exit 0), Claude state (exit 0), AppData (exit 0) and the private tree (exit 0, re-run after the AAR); the dev mirror is reported in the seal report. MEMORY.md is 12.9 KB, just over the 12 KB seal threshold; the banner sweep found nothing to archive.
+
+**Next:** Noel's night questions (J2 to J7, S1 to S4; J2 and S1 unblock the most); his read of the tester notes; the merges on his word; the supervised keyed session; the presses (About live, Ctrl+F1 on Frequency under NVDA and JAWS, the SmartLink refresh-then-Enter); the leftovers listed on #1383 (temp folders, a 250 MB test dump, two Python caches) wait for his word to delete; the push.
+
+### Rigmeter snapshot — end of 2026-12-13
+- **Main only, since 2026-12-09:** 38 authored commits, +23,034 / -2,124 summed across commits (net +20,910), 199 files touched, almost all C# (+22,532 / -1,941 across 153 files). The repository size change over the span is the same net +20,910, since nothing was reverted.
+- Batch 33, the words branch, repair 9 and the Sprint 49 trial are on unmerged branches and not counted.
+- Snapshot: `historical\stats\2026-12-12-78152f59.json` on the NAS.
+
 ## END-OF-DAY SEAL — 2026-12-08 (COVERS 2026-12-07 01:00 TO 2026-12-08 22:10, MEASURED FROM `a7f29567`) — BATCHES 28 TO 30 GET NOEL'S FINAL WORDS; BATCH 31'S TUNER REPAIR CHECKED CLEAN; THREE SPRINT 49 BRANCHES CODEX MERGE; THE BENCH KEYING HARNESS GIVEN A LASTING HOME AND HELD FOR SUPERVISION; THE FOURTEENTH NIGHT MODE
 
 *Noel came back after Covid on 2026-12-07, answered the 26 November night questions and the edits sheet, and started night mode at 02:51 in the junk box window. Two windows ran: junk box and sound processing. He returned the evening of 2026-12-08 and asked for the seal; the restarted sound window sent its wrap-up (`for-claude/2026-12-08-sound-window-wrapped-up.md`).*
