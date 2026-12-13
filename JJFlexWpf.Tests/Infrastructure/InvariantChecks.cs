@@ -210,7 +210,7 @@ public static class InvariantChecks
             catch { continue; }
             if (string.IsNullOrEmpty(id)) continue;
 
-            var identity = node.Owner != null ? TreeWalk.Identify(node.Owner) : node.Path;
+            var identity = IdentityFor(node);
             if (!byId.TryGetValue(id, out var list)) byId[id] = list = new List<string>();
             if (!list.Contains(identity, StringComparer.Ordinal)) list.Add(identity);
         }
@@ -223,6 +223,25 @@ public static class InvariantChecks
                 "Used by more than one control in the same window: " + string.Join(" ; ", owners) +
                 ". An automation id that names two things cannot be used to tell them apart.");
         }
+    }
+
+    /// <summary>
+    /// What invariant 5 counts as one control. Keyed by description, so a
+    /// template's parts (every ScrollViewer's "VerticalScrollBar", every slider's
+    /// "Thumb") collapse into one: measured 2026-12-12, keying by object instead
+    /// raises 91 such findings across 31 dialogs, none authored.
+    ///
+    /// <para>Task #1297: an item peer now resolves to its container, and two rows
+    /// with no name and no text describe alike ("ListBoxItem"), so by description
+    /// alone they would merge and hide a shared id. Before #1297 an item peer had
+    /// no owner and was keyed by its path; it still is, with the container named
+    /// in front, so this check sees exactly what it saw before.</para>
+    /// </summary>
+    private static string IdentityFor(PeerNode node)
+    {
+        if (node.Owner == null) return node.Path;
+        var description = TreeWalk.Identify(node.Owner);
+        return node.Peer is ItemAutomationPeer ? description + " at " + node.Path : description;
     }
 
     // ---------------------------------------------------------------- 6 -----
