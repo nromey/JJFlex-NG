@@ -1057,7 +1057,7 @@ namespace Radios.ChainChecks
 
             /// <summary>The power setting as the question says it.</summary>
             public string PowerPhrase => PowerSettingWatts >= 0
-                ? Lexicon.Get("audio.fixer.rules_question_power", ("watts", PowerSettingWatts))
+                ? Lexicon.Get("audio.fixer.rules_question_power", ("setting", TxPowerPhrasing.Setting(PowerSettingWatts)))
                 : Lexicon.Get("audio.fixer.rules_question_power_unread");
 
             /// <summary>The question's window title.</summary>

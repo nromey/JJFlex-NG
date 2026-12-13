@@ -3302,10 +3302,10 @@ namespace Radios.Tests
                 // Junk box batch 31 (2026-11-26), #1282: the band table's
                 // SSB-only division (28.3 to 28.5 MHz, Novice and Technician). DRAFT.
                 "settings.band.mode_ssb",
-                // ...and #1309: Novice and Advanced offered, held but no longer issued. DRAFT.
+                // ...and #1309: Novice and Advanced offered, held but no longer issued. Words approved by Noel 2026-12-11.
                 "settings.license.class_advanced_held",
                 "settings.license.class_novice_held",
-                // ...and #1312: every band's spoken name, and two Band Plans mode words. DRAFT.
+                // ...and #1312: every band's spoken name, and two Band Plans mode words. Words approved by Noel 2026-12-11.
                 "settings.band.name_2200m",
                 "settings.band.name_630m",
                 "settings.band.name_2m",
@@ -3326,26 +3326,35 @@ namespace Radios.Tests
                 "settings.band.name_above_275ghz",
                 "settings.band.mode_mcw",
                 "settings.band.mode_60m_data",
-                // ...and #1310: the lockout refusing a mode. DRAFT.
+                // ...and the two templates that put "band" before the band above
+                // 275 gigahertz's name (item 23 of the words approved 2026-12-11).
+                "settings.band.entering_band_first",
+                "settings.band.jump_band_first",
+                // ...and #1310: the lockout refusing a mode. Words approved by Noel 2026-12-11.
                 "audio.ptt.blocked_by_license_mode",
-                // ...and #1161: the 60 m rules' refusals, and its checkbox. DRAFT.
+                // ...and #1161: the 60 m rules' refusals, and its checkbox. Words approved by
+                // Noel 2026-12-11, the refusals as reworded after his answers of that night.
                 "audio.ptt.blocked_sixty_meter_dial",
-                // repair 1: the channel and too-wide-mode refusals replace the old mode one. DRAFT.
+                // repair 1: the channel and too-wide-mode refusals replace the old mode one.
                 "audio.ptt.blocked_sixty_meter_channel_mode",
                 "audio.ptt.blocked_sixty_meter_too_wide_mode",
                 "audio.ptt.blocked_sixty_meter_emission",
-                // repair 1: an emission refusal that rests on an estimate says so. DRAFT.
+                // repair 1: an emission refusal that rests on an estimate says so.
                 "audio.ptt.blocked_sixty_meter_cw_edge",
                 "audio.ptt.blocked_sixty_meter_filter_assumed",
                 "audio.ptt.blocked_sixty_meter_outside",
                 "audio.ptt.blocked_by_both",
                 "settings.license.enforce_tx_rules_label",
                 "settings.license.enforce_tx_rules_help",
-                // ...and #1307: VOX or break-in refused by the transmit rules. DRAFT.
+                // ...and TX band lockout's Ctrl+F1 text, which it never had
+                // (#1358; item 22 of the words approved 2026-12-11).
+                "settings.license.tx_lockout_help",
+                // ...and #1307: VOX or break-in refused by the transmit rules. Words approved by Noel 2026-12-11.
                 "audio.ptt.vox_stays_off",
                 "audio.ptt.break_in_stays_off",
                 // ...and #1307 repair 5 (J3): the Fix tool's transmit rules
-                // question into a declared dummy load. WORDING PLACEHOLDER: DRAFT.
+                // question into a declared dummy load. Words approved by Noel
+                // 2026-12-11, the title and power line as reworded after his answers.
                 "audio.fixer.rules_question_title",
                 "audio.fixer.rules_question",
                 "audio.fixer.rules_question_power",
@@ -3355,7 +3364,7 @@ namespace Radios.Tests
                 "audio.fixer.rules_question_no",
                 "audio.fixer.rules_question_no_help",
                 // ...and #1307 repair 6: a declined question refuses the check.
-                // WORDING PLACEHOLDER: DRAFT.
+                // Words approved by Noel 2026-12-11.
                 "audio.fixer.rules_question_declined",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened

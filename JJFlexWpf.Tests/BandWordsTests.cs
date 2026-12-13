@@ -136,6 +136,49 @@ public sealed class BandWordsTests
         Assert.Equal(expected, NoiseProfileStore.BandLabelForFrequency(hz));
     }
 
+    // ---- the words approved 2026-12-11, items 23 and 24 ----
+
+    [Fact]
+    public void The_band_above_275_gigahertz_is_entered_and_jumped_to_with_band_first()
+    {
+        AssertWindowless();
+        string name = FreqOutHandlers.BandDisplayName(Bands.BandNames.mAbove275g);
+        string entering = FreqOutHandlers.BandEnteringSentence(Bands.BandNames.mAbove275g);
+        Assert.Equal(Lexicon.Get("settings.band.entering_band_first", ("band", name)), entering);
+        Assert.DoesNotContain(name + " band", entering, StringComparison.Ordinal);
+
+        string jump = FreqOutHandlers.BandJumpOutcome(name, "300000 megahertz", false, "US", 300_000_000_000, "CW",
+            bandWordFirst: FreqOutHandlers.BandWordComesFirst(Bands.BandNames.mAbove275g)).Arrival;
+        Assert.Equal(Lexicon.Get("settings.band.jump_band_first", ("band", name), ("freq", "300000 megahertz"), ("advisory", "")), jump);
+        Assert.DoesNotContain(name + " band", jump, StringComparison.Ordinal);
+
+        // Every other band keeps the ordinary templates.
+        string twenty = FreqOutHandlers.BandDisplayName(Bands.BandNames.m20);
+        Assert.Equal(Lexicon.Get("settings.band.entering", ("band", twenty)),
+            FreqOutHandlers.BandEnteringSentence(Bands.BandNames.m20));
+        Assert.False(FreqOutHandlers.BandWordComesFirst(Bands.BandNames.m20));
+    }
+
+    [Fact]
+    public void The_band_entry_notice_and_the_band_jump_both_use_the_band_first_choice()
+    {
+        AssertWindowless();
+        string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "FreqOutHandlers.cs")).Replace("\r\n", "\n");
+        Assert.Contains("Radios.ScreenReaderOutput.Speak(BandEnteringSentence(newBand.Value), VerbosityLevel.Terse);", src, StringComparison.Ordinal);
+        Assert.Contains("BandWordComesFirst(targetBand));", src, StringComparison.Ordinal);
+        // The old call's tail, which only the plain template ever carried.
+        Assert.DoesNotContain("(\"band\", bandName)), VerbosityLevel.Terse", src, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Band_Plans_results_say_Data_on_60_meters_as_the_picker_does()
+    {
+        AssertWindowless();
+        Assert.Equal(Lexicon.Get("settings.band.mode_60m_data"), FreqOutHandlers.FormatMode(Bands.Modes.M60Data));
+        Assert.NotEqual(Lexicon.Get("settings.band.mode_data"), FreqOutHandlers.FormatMode(Bands.Modes.M60Data));
+        Assert.Equal(Lexicon.Get("settings.band.mode_data"), FreqOutHandlers.FormatMode(Bands.Modes.Data));
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

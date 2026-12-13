@@ -357,6 +357,8 @@ namespace JJFlexWpf.Dialogs
 
             BandBoundaryCheckbox.IsChecked = _licenseConfig.BoundaryNotifications;
             TxLockoutCheckbox.IsChecked = _licenseConfig.TxLockout;
+            // Its Ctrl+F1 text (item 22 of the words approved 2026-12-11; it had none).
+            JJFlexHelp.SetText(TxLockoutCheckbox, Lexicon.Get("settings.license.tx_lockout_help"));
             // #1306: the callsign check sits with the licence choices but is
             // kept in the computer-wide audio settings, not the operator's file.
             // See SettingsDialog.CallsignCheck.cs.
@@ -371,8 +373,9 @@ namespace JJFlexWpf.Dialogs
             int countryIdx = Array.FindIndex(_countryMap, c => c.Item1 == currentCode);
             CountryCombo.SelectedIndex = countryIdx >= 0 ? countryIdx : 0;
 
-            // #1161: the box governs the 60 m rules at transmit time now. DRAFT
-            // words (Lexicon), with Ctrl+F1 text, as the callsign check's are.
+            // #1161: the box governs the 60 m rules at transmit time now. Its
+            // words (Lexicon, approved 2026-12-11), with Ctrl+F1 text, as the
+            // callsign check's are.
             EnforceTxRulesCheckbox.Content = Lexicon.Get("settings.license.enforce_tx_rules_label");
             System.Windows.Automation.AutomationProperties.SetName(EnforceTxRulesCheckbox,
                 Lexicon.Get("settings.license.enforce_tx_rules_label"));
