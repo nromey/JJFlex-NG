@@ -56,6 +56,10 @@
          and what environment its child gets. Linked, not referenced, so the
          tests read the very source tools/deskrun runs. -->
     <Compile Include="..\tools\deskrun\DeskRunRules.cs" Link="Infrastructure\DeskRunRules.cs" />
+    <!-- The changelog pieces' front matter parser (#1383), one source file in
+         both test projects: Radios.Tests checks the names it can reach, this
+         project reads the defaults of settings owned by JJFlexWpf types. -->
+    <Compile Include="..\Radios.Tests\ChangelogPieces.cs" Link="Infrastructure\ChangelogPieces.cs" />
   </ItemGroup>
 
 </Project>
