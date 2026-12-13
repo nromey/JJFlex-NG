@@ -3480,6 +3480,35 @@ namespace JJFlexWpf.Dialogs
         /// claims SmartLink could not be reached. Only the operator's own close
         /// of a sign-in window is a cancel; every other failure still reports.
         /// </remarks>
+        /// <summary>
+        /// Whether the landing says the pass's result itself. Not when a
+        /// pending connect will resume and say its own sentence about the
+        /// radio, except on a list that came with radios, where the loaded
+        /// line comes before the connect's "Trying..." as it always has
+        /// (#1387 repair round 1). Pure.
+        /// </summary>
+        internal static bool LandingSaysResult(RemotePassOutcome outcome, bool pendingConnectWillResume)
+            => !pendingConnectWillResume || outcome == RemotePassOutcome.Live;
+
+        /// <summary>
+        /// Whether <see cref="ResumePendingConnect"/> would get as far as
+        /// speaking for <paramref name="outcome"/>: the same guards, read
+        /// before it runs. A cancelled sign-in, a closed window, or a row the
+        /// list no longer holds end it quietly.
+        /// </summary>
+        private bool PendingConnectWillResume(RemotePassOutcome outcome)
+        {
+            var serial = _pendingConnectSerial;
+            if (string.IsNullOrEmpty(serial)) return false;
+            if (outcome == RemotePassOutcome.SignInCancelled) return false;
+            if (!IsLoaded) return false;
+            lock (_radiosLock)
+            {
+                return _radiosList.Any(r =>
+                    string.Equals(r.Serial, serial, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
         private void ResumePendingConnect(RemotePassOutcome outcome)
         {
             var serial = _pendingConnectSerial;
@@ -4576,8 +4605,12 @@ namespace JJFlexWpf.Dialogs
             }
 
             // The remote list is a state, not an event: the context menu's
-            // list item reads this to retitle itself.
-            if (success) _remoteListLive = true;
+            // list item reads this to retitle itself. EVERY landing sets it
+            // from its own outcome (#1387 repair round 1, Codex's blocker): a
+            // refresh whose list never came after an earlier good one must
+            // not leave the old answer standing, or Enter on a retained
+            // SmartLink row trusts a list that is no longer there.
+            _remoteListLive = success;
             MarkCachedRowsRefreshing(false);
             UpdateAccountAffordances();
 
@@ -4608,17 +4641,25 @@ namespace JJFlexWpf.Dialogs
             // list, so a confirmed empty list is said here once, and a list
             // that never came is said here too unless a pending connect is
             // about to say so in its own words.
+            //
+            // A pending connect that WILL resume ends the pass with its own
+            // sentence about the radio (the walk's verdict, or "Could not
+            // reach SmartLink to look for..."), so an empty or missing list
+            // is not said over it as well (#1387 repair round 1). One that
+            // will not resume (its row is gone, or the window closed) says
+            // nothing, so the landing still does.
             bool hadPending = _pendingConnectSerial != null;
-            if (outcome == RemotePassOutcome.ListNotArrived)
+            if (LandingSaysResult(outcome, hadPending && PendingConnectWillResume(outcome)))
             {
-                if (!hadPending) AnnounceListNotArrived();
+                if (outcome == RemotePassOutcome.ListNotArrived)
+                    AnnounceListNotArrived();
+                else if (switchedTo.Length > 0)
+                    AnnounceAccountSwitchLanded(switchedTo, outcome);
+                else if (outcome == RemotePassOutcome.LiveEmpty)
+                    AnnounceConfirmedEmptyList();
+                else
+                    AnnounceRemotePassResult(liveBefore, success);
             }
-            else if (switchedTo.Length > 0)
-                AnnounceAccountSwitchLanded(switchedTo, outcome);
-            else if (outcome == RemotePassOutcome.LiveEmpty)
-                AnnounceConfirmedEmptyList();
-            else
-                AnnounceRemotePassResult(liveBefore, success);
 
             // A connect intention that started this pass resumes
             // here — the double-Enter fix: the walk continues into

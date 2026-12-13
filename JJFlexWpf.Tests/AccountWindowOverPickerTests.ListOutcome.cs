@@ -133,4 +133,82 @@ public sealed partial class AccountWindowOverPickerTests
             Assert.True(Get<bool>(rig.Dialog, "_remoteListLive"));
         });
     }
+    /// <summary>
+    /// Codex's blocker (#1387 repair round 1): a good list, then a refresh
+    /// whose list never comes, then Enter on the account's retained SmartLink
+    /// row. The failed refresh must take the list's live state with it, so
+    /// Enter looks again. It used to keep the earlier success: Enter trusted
+    /// the absent list, started no pass, and could call the radio missing.
+    /// </summary>
+    [Fact]
+    public void A_failed_refresh_after_a_good_list_is_not_live_and_Enter_looks_again()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            rig.Account(AccountA, 1);
+            rig.AddWanRow(Shack, AccountA);
+            Invoke(rig.Dialog, "RefreshRadiosList", true);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, true);
+            Said(() => { rig.Passes[0](RemotePassOutcome.Live); Pump(); });
+            Assert.True(Get<bool>(rig.Dialog, "_remoteListLive"));   // control: the good list is live
+
+            // The refresh: the radio drops off SmartLink and the list never comes.
+            Invoke(rig.Dialog, "StartRemoteFlow", false, true);
+            Assert.Equal(2, rig.Passes.Count);
+            Get<System.Collections.Generic.HashSet<string>>(rig, "_wanLive").Remove(Shack);
+            var said = Said(() => { rig.Passes[1](RemotePassOutcome.ListNotArrived); Pump(); });
+
+            Assert.Equal(new[] { Lexicon.Get("connect.selector.remote_list_not_arrived") }, said);
+            Assert.False(Get<bool>(rig.Dialog, "_remoteListLive"));
+
+            var row = rig.List.Items.OfType<RadioListItem>().First(r => r.Serial == Shack);
+            Assert.False(row.WanAvailable);   // the walk reaches the look-again rung only for an unavailable row
+            bool looked = (bool)Call(rig.Dialog, "TryStartRemoteLookFor", row, null!, "Shack")!;
+            Assert.True(looked, "Enter trusted the earlier list after a refresh whose list never came.");
+            Assert.Equal(3, rig.Passes.Count);
+        });
+    }
+
+    /// <summary>
+    /// A pending connect that cannot resume (here the window is not loaded,
+    /// as when it closed; the same holds for a row the list dropped) says
+    /// nothing, so the landing says the list never came. The first cut of
+    /// #1387 let the pending connect own the sentence unconditionally, and
+    /// this pass ended in silence.
+    /// </summary>
+    [Fact]
+    public void A_pending_connect_that_cannot_resume_leaves_the_landing_its_sentence()
+    {
+        OnStaThread(() =>
+        {
+            var rig = new Rig();
+            rig.Account(AccountA, 1);
+            Invoke(rig.Dialog, "StartRemoteFlow", false, true);
+            Put(rig.Dialog, "_pendingConnectSerial", Bench);
+
+            var said = Said(() => { rig.Passes[0](RemotePassOutcome.ListNotArrived); Pump(); });
+
+            Assert.Equal(new[] { Lexicon.Get("connect.selector.remote_list_not_arrived") }, said);
+            Assert.Null(Get<string?>(rig.Dialog, "_pendingConnectSerial"));   // control: the pending connect was consumed
+        });
+    }
+
+    /// <summary>
+    /// One terminal sentence when a pending connect will resume: on an empty
+    /// list, or one that never came, the connect's own sentence about the
+    /// radio ends the pass and the landing says nothing over it. A list that
+    /// came with radios keeps its loaded line before the connect's
+    /// "Trying...", as before (#1387 repair round 1).
+    /// </summary>
+    [Fact]
+    public void A_resuming_pending_connect_owns_the_sentence_unless_the_list_came_with_radios()
+    {
+        Assert.False(RigSelectorDialog.LandingSaysResult(RemotePassOutcome.LiveEmpty, pendingConnectWillResume: true));
+        Assert.False(RigSelectorDialog.LandingSaysResult(RemotePassOutcome.ListNotArrived, pendingConnectWillResume: true));
+        Assert.False(RigSelectorDialog.LandingSaysResult(RemotePassOutcome.NotLive, pendingConnectWillResume: true));
+        Assert.True(RigSelectorDialog.LandingSaysResult(RemotePassOutcome.Live, pendingConnectWillResume: true));
+        foreach (RemotePassOutcome outcome in System.Enum.GetValues<RemotePassOutcome>())
+            Assert.True(RigSelectorDialog.LandingSaysResult(outcome, pendingConnectWillResume: false));
+    }
 }

@@ -166,6 +166,40 @@ namespace Radios.Tests
         }
 
         /// <summary>
+        /// #1387 repair round 1 (Codex): a session that was already connected
+        /// but NOT yet registered is registered by this call, so its first
+        /// list is this call's answer and gets the full wait. A list that
+        /// takes longer than the short wait answers the pass on that same
+        /// session, with no cycle. The registered-and-quiet case above still
+        /// cycles at the short wait.
+        /// </summary>
+        [Fact]
+        public async Task A_connected_session_this_call_registers_waits_the_full_time()
+        {
+            var (_, wan) = ConnectedNotYetListed(Operator);
+            Assert.Equal(0, wan.SendRegisterCallCount);   // control: nobody has registered it yet
+            var (rig, account) = PassRig(Operator);
+            const int slowListMs = FlexBase.ReusedSessionListWaitMs + 1000;
+            var server = Task.Run(() =>
+            {
+                WaitUntil(() => wan.SendRegisterCallCount > 0, "the pass never registered the held session", 30000);
+                Thread.Sleep(slowListMs);
+                wan.RaiseWanRadioRadioListReceived(new[] { WanRadio(Radio6300) });
+            });
+
+            var sw = Stopwatch.StartNew();
+            bool listed = RunPass(rig, account);
+            sw.Stop();
+            await server;
+
+            Assert.True(listed, "the first list of a session this call registered did not answer the pass");
+            Assert.True(ReferenceEquals(wan, NewestWan(Operator)), "the session this call registered was cycled before its first list could come");
+            Assert.Equal(0, wan.DisconnectCallCount);
+            Assert.True(sw.ElapsedMilliseconds >= slowListMs, "the list cannot have arrived before it was sent");
+            Assert.Equal(RemotePassOutcome.Live, rig.RemotePassOutcome);
+        }
+
+        /// <summary>
         /// #1387: the reused session sends nothing, and the cycled fresh one
         /// connects and stays quiet too. The transport is up, and the pass is
         /// still not live: <see cref="RemotePassOutcome.ListNotArrived"/>, so

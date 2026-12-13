@@ -2505,11 +2505,12 @@ namespace Radios
 
         /// <summary>
         /// The list wait for one connect call: the caller's short wait for a
-        /// session that was connected before the call, the full wait for one
-        /// the call dialled (#1388). Pure.
+        /// session that was connected AND registered before the call, the
+        /// full wait for one the call dialled or registered itself (#1388;
+        /// #1387 repair round 1). Pure.
         /// </summary>
-        internal static int ListWaitFor(bool sessionWasAlreadyConnected, int reusedSessionListWaitMs)
-            => sessionWasAlreadyConnected ? reusedSessionListWaitMs : FreshSessionListWaitMs;
+        internal static int ListWaitFor(bool reusedAndAlreadyRegistered, int reusedSessionListWaitMs)
+            => reusedAndAlreadyRegistered ? reusedSessionListWaitMs : FreshSessionListWaitMs;
 
         /// <summary>
         /// Connects to SmartLink server with the given JWT.
@@ -2637,7 +2638,14 @@ namespace Radios
                 // sent it, and a second registration is at best a pointless
                 // server poke. TryClaimRegistration is the atomic answer to
                 // who sends it; the claim resets when the connection drops.
-                if (session.TryClaimRegistration())
+                //
+                // Whether THIS call sent it decides the list wait below
+                // (#1387 repair round 1, Codex): a session that was connected
+                // but not yet registered is answered for the first time by
+                // this call's registration, so its list gets the full wait,
+                // the same as a session this call dialled.
+                bool thisCallRegistered = session.TryClaimRegistration();
+                if (thisCallRegistered)
                 {
                     Tracing.TraceLine($"ConnectToSmartLink: session connected; ReRegister {API.ProgramName} Win10 jwt={jwt.Substring(0, Math.Min(20, jwt.Length))}... ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                     session.ReRegister(API.ProgramName, "Win10", jwt);
@@ -2715,12 +2723,16 @@ namespace Radios
                 }
                 else
                 {
-                // A reused session (connected before this call) gets the
-                // caller's short wait; one this call dialled gets the full
-                // wait (#1388, Noel's ruling of 2026-12-11).
-                int listWaitMs = ListWaitFor(sessionWasAlreadyConnected, reusedSessionListWaitMs);
+                // A reused session, connected AND registered before this
+                // call, gets the caller's short wait; a session this call
+                // dialled, or registered itself, gets the full wait (#1388,
+                // Noel's ruling of 2026-12-11; #1387 repair round 1).
+                bool reusedRegistered = sessionWasAlreadyConnected && !thisCallRegistered;
+                int listWaitMs = ListWaitFor(reusedRegistered, reusedSessionListWaitMs);
+                string sessionKind = reusedRegistered ? "reused, already registered"
+                    : sessionWasAlreadyConnected ? "reused, registered by this call" : "fresh";
 
-                Tracing.TraceLine($"ConnectToSmartLink: registration sent, waiting up to {listWaitMs / 1000.0:0.#}s for radio list on a {(sessionWasAlreadyConnected ? "reused" : "fresh")} session (cached={myRadioList.Count}) ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                Tracing.TraceLine($"ConnectToSmartLink: {(thisCallRegistered ? "registration sent by this call" : "registration was already sent on this connection")}, waiting up to {listWaitMs / 1000.0:0.#}s for radio list on a {sessionKind} session (cached={myRadioList.Count}) ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                 // The latch is read through LatchReceived, which never
                 // looks inside an intake: the intake writes the latch and
                 // re-validates it as one step, and may take it back (#619).
@@ -2740,7 +2752,7 @@ namespace Radios
                     // apparent hanging on 2026-08-05, trace 20260805-171637),
                     // is the held list the call FOUND at its start, answered
                     // above without waiting.
-                    Tracing.TraceLine($"ConnectToSmartLink: TIMED OUT waiting for radio list after {listWaitMs / 1000.0:0.#}s on a {(sessionWasAlreadyConnected ? "reused" : "fresh")} session ({sw.ElapsedMilliseconds}ms)", TraceLevel.Error);
+                    Tracing.TraceLine($"ConnectToSmartLink: TIMED OUT waiting for radio list after {listWaitMs / 1000.0:0.#}s on a {sessionKind} session ({sw.ElapsedMilliseconds}ms)", TraceLevel.Error);
                     return SmartLinkConnectResult.ConnectFailed;
                 }
                 } // end fresh-session wait path
