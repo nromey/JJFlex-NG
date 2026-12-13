@@ -39,7 +39,13 @@ namespace Radios.Tests
     /// <c>SaveThenReplace</c> then <c>DefaultID</c>, in Update's order.</para>
     /// <para>The callsigns are conventional placeholders.</para>
     /// </remarks>
-    [Collection(BuiltAppAssemblyCollection.Name)]
+    // Its collection is the settings statics', not the built app assembly's:
+    // it takes the settings statics and the callsign check, and
+    // RadioConfigStaticsIsolationTests requires that collection; a class
+    // belongs to one. The app-assembly pairing changes no ordering today,
+    // because the suite runs sequentially (TestParallelism.cs), and this class
+    // forces its load context to unload before it returns, as the others do.
+    [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class MicHoldAtTheCommitTests : IDisposable
     {
         private readonly RadioConfigStaticsScope _scope = new(nameof(MicHoldAtTheCommitTests));
