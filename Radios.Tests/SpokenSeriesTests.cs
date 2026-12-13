@@ -642,40 +642,10 @@ namespace Radios.Tests
             for (int round = 0; round < 3; round++)
             {
                 bench.Clock.Advance(StallBoundPlus(round));
-                Assert.Equal(0, CountedWithoutCollections(() => { for (int i = 0; i < 10_000; i++) series.Pump(); }));
+                Assert.Equal(0, AllocationCount.CountedWithoutCollections(() => { for (int i = 0; i < 10_000; i++) series.Pump(); }));
             }
             Assert.True(series.Owes);
             Assert.Empty(bench.Queue);
-        }
-
-        /// <summary>
-        /// Bytes this thread allocated running <paramref name="work"/>, counted
-        /// inside a no-collection region. A background collection that starts
-        /// mid-count, set off by another test's allocations, makes the per-thread
-        /// counter report up to 8 KB this thread never allocated (measured by
-        /// Sprint 49 Track P2 repair 3, <c>RxContentClassifierTests</c>, whose
-        /// pattern this follows); with no collection able to start the count is
-        /// exact. A region the runtime refuses or a collection forced anyway is
-        /// counted again, up to three tries.
-        /// </summary>
-        private static long CountedWithoutCollections(Action work)
-        {
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                bool region = false;
-                for (long size = 16L * 1024 * 1024; size >= 1024 * 1024 && !region; size /= 2)
-                {
-                    try { region = GC.TryStartNoGCRegion(size); break; }
-                    catch (ArgumentOutOfRangeException) { }
-                }
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                work();
-                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-                bool held = System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion;
-                if (held) GC.EndNoGCRegion();
-                if (region && held) return bytes;
-            }
-            throw new InvalidOperationException("no count was held free of collections in three tries");
         }
 
         private static int StallBoundPlus(int round) => SpokenSeries.StallMs * (round + 1) + 1000;

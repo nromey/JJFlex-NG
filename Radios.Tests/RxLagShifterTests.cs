@@ -1171,19 +1171,27 @@ namespace Radios.Tests
         [Fact]
         public void Writing_rendering_and_splicing_allocate_nothing()
         {
-            var input = Noise(Rate * 6, 61, 0.2);
+            var input = Noise(Rate * 9, 61, 0.2); // 9 s, room for three tries of the counted loop (was 6 s; the first 6 s are unchanged)
             var s = new RxLagShifter(2, Rate * 2) { DryFades = true };
             var buf = new float[Block * 2];
             s.Write(input.AsSpan(0, Rate), RxContentClass.Classified | RxContentClass.NotVoiceRun);
             s.Request(9600, LagPolicy.CatchUp, LagCause.LateAudio);
             for (int k = 0; k < 50; k++) { s.Write(input.AsSpan(Rate + k * Block * 2, Block * 2), RxContentClass.Classified | RxContentClass.NotVoiceRun); s.Render(buf); }
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int k = 50; k < 300; k++)
+            // Counted with no collection able to start (AllocationCount): one full
+            // run on 2026-12-12 counted 3,384 bytes here from another thread's
+            // background collection, and the test passed on its own every time.
+            // A retry re-runs the loop from where it stopped; the input
+            // reaches block 849, so three tries (to block 799) stay inside it.
+            int next = 50;
+            long allocated = AllocationCount.CountedWithoutCollections(() =>
             {
-                s.Write(input.AsSpan(Rate + k * Block * 2, Block * 2), RxContentClass.Classified | RxContentClass.NotVoiceRun, seamBefore: k % 40 == 0);
-                s.Render(buf);
-            }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                for (int k = next; k < next + 250; k++)
+                {
+                    s.Write(input.AsSpan(Rate + k * Block * 2, Block * 2), RxContentClass.Classified | RxContentClass.NotVoiceRun, seamBefore: k % 40 == 0);
+                    s.Render(buf);
+                }
+                next += 250;
+            });
             long removed = s.TotalRemoved;
             Assert.Equal(0, allocated);
             Assert.True(removed > 0, "nothing was spliced while counting");
