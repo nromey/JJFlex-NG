@@ -66,7 +66,18 @@ public sealed class TxLatchFadeMeasurementTests
         public void Dispose() => _inner.Dispose();
     }
 
-    private static float[] VoiceInRoomNoise()
+    /// <summary>
+    /// Where each two-second stretch starts, in seconds into the reference voice.
+    /// One stretch was measured until 2026-12-13, and the shortest click-free fade
+    /// moved with the stretch: on main's re-rendered voice, these ten gave 10, 13,
+    /// 13, 10, 11, 12, 9, 13, 9 and 12 samples. Ruled by Noel 2026-12-13 (S4 of the
+    /// 2026-12-12 night questions): measure across several stretches and take the
+    /// worst. 12 to 15 s is left out: RNNoise removes that stretch entirely, so a
+    /// switch there is between near-silence and the dry voice.
+    /// </summary>
+    internal static readonly int[] StretchStarts = { 4, 18, 24, 30, 40, 50, 60, 75, 90, 100 };
+
+    private static float[] VoiceInRoomNoise(int startSeconds)
     {
         string path = Path.Combine(RepoPaths.RequireRoot(), "JJFlexWpf", "Resources", "ReferenceVoice", "jjflex-reference-voice.wav");
         using var reader = new WaveFileReader(path);
@@ -75,11 +86,9 @@ public sealed class TxLatchFadeMeasurementTests
         var all = new float[(int)reader.SampleCount];
         int at = 0, got;
         while (at < all.Length && (got = source.Read(all.AsSpan(at))) > 0) at += got;
-        // 2 s from 18 s; it was from 12 s until main re-rendered the voice a little
-        // faster (08e9b375). In the new recording 12 to 15 s is a stretch RNNoise removes
-        // entirely, so a switch there is between near-silence and the dry voice, not the
-        // cleaned voice this measures. 18 to 20 s is ordinary speech (2026-12-12).
-        var voice = all.AsSpan(18 * 48000, 2 * 48000).ToArray();
+        // 2 s from each of StretchStarts. Until main re-rendered the voice a little
+        // faster (08e9b375) this was one stretch, from 12 s.
+        var voice = all.AsSpan(startSeconds * 48000, 2 * 48000).ToArray();
         // A shack: a fan's rumble (brown noise, which is where a fan's energy
         // sits) and mains hum, under the voice. Low-frequency noise is the hard
         // case: what the engine removes is a smooth waveform whose value at the
@@ -127,10 +136,10 @@ public sealed class TxLatchFadeMeasurementTests
         return sum;
     }
 
-    /// <summary>The worst excess, in dB, over thirty switch positions, for each candidate fade length.</summary>
-    internal static IReadOnlyDictionary<int, double> Measure(Action<string>? log = null)
+    /// <summary>The worst excess, in dB, over thirty switch positions in one stretch, for each candidate fade length.</summary>
+    internal static IReadOnlyDictionary<int, double> Measure(int startSeconds, Action<string>? log = null)
     {
-        var input = VoiceInRoomNoise();
+        var input = VoiceInRoomNoise(startSeconds);
         var wet = Render(input, -1, 0, out int latency);
         var dry = new float[input.Length];
         Array.Copy(input, 0, dry, latency, input.Length - latency);
@@ -170,12 +179,20 @@ public sealed class TxLatchFadeMeasurementTests
             return;
         }
         Assert.True(available, detail);
-        var worst = Measure(_output.WriteLine);
-        double floor = worst[Candidates[^1]];
-        int shortest = Candidates.First(c => worst[c] <= floor + AboveFloorDb);
-        _output.WriteLine($"Floor {floor:0.00} dB. Shortest click-free: {shortest} samples. Default: {PerChannelDenoiserBank.DefaultLatchFadeSamples}.");
-        // The positive control: the instrument must see the hard cut's click.
-        Assert.True(worst[0] > floor + 3, "a hard cut measured click-free, so the instrument cannot see a click");
-        Assert.Equal(shortest, PerChannelDenoiserBank.DefaultLatchFadeSamples);
+        var shortestPerStretch = new List<int>();
+        foreach (int start in StretchStarts)
+        {
+            _output.WriteLine($"Stretch from {start} s:");
+            var worst = Measure(start, _output.WriteLine);
+            double floor = worst[Candidates[^1]];
+            int shortest = Candidates.First(c => worst[c] <= floor + AboveFloorDb);
+            _output.WriteLine($"Floor {floor:0.00} dB. Shortest click-free: {shortest} samples.");
+            // The positive control, in every stretch: the instrument must see the hard cut's click.
+            Assert.True(worst[0] > floor + 3, $"a hard cut measured click-free in the stretch from {start} s, so the instrument cannot see a click there");
+            shortestPerStretch.Add(shortest);
+        }
+        int needed = shortestPerStretch.Max();
+        _output.WriteLine($"Shortest click-free in every stretch: {needed} samples. Default: {PerChannelDenoiserBank.DefaultLatchFadeSamples}.");
+        Assert.Equal(needed, PerChannelDenoiserBank.DefaultLatchFadeSamples);
     }
 }
