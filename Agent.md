@@ -9,6 +9,49 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-14 (COVERS 2026-12-13 07:26 TO 2026-12-14 04:40, MEASURED FROM `085528c2`) — THE TESTER BUILD'S WORDS FINISHED AND REHEARSED GREEN; SPRINT 49 RULED AS 4.3 AND ITS PLACEHOLDER WORDS INVENTORIED; THE SIXTEENTH NIGHT MODE
+
+*Noel worked at the desk from 07:14 on 2026-12-13 and started night mode at 22:25. Two windows ran overnight: junk box and sound processing. He said "Morning." at 04:34 on 2026-12-14. Both windows replied wrapped up, and the junk box window ran this seal.*
+
+**Main, `858d3afa`:** one commit past the last seal, CLAUDE.md moving Codex's Astra profile to gpt-6.3-astra (Sol stays at 6.2). The previous seal's push took main to `085528c2`; this seal pushes `858d3afa`.
+
+**Rulings of 2026-12-13:**
+- Sprint 49 is 4.3, and nothing reaches users until 4.3 works end to end (#1261). The 4.3 work starts after Sprint 49 merges. There are four update channels.
+- The prose rules for every user-facing word: describe a new feature briefly first; keys and control names are never the subject; arrow keys in full words; `[` and `]` as characters; tool names in title case; no continuation indent; "on unless you turn it off".
+- #1411: a full history file in SecureCRT's style, every version kept, names removed.
+- New register entries: #1408 to #1411.
+
+**The words branch, `junkbox/2026-12-12-words` at `e37f9eab` (#1363), ready for Noel's word (J1):**
+- The final tester notes (`7728e750`).
+- 75 changelog pieces reworded by Codex (`75e8fd88`).
+- Nine stale facts corrected against the code (`c570cfe7`, `e37f9eab`).
+- The 221-item full feature list for Noel's read (J2) is in for-noel; it fills `<<BUILD>>` at publish.
+- Rehearsal merge with main on `rehearse/words-2026-12-13` (`206575ac`): Radios.Tests 10,789 of 10,789; the windowless WPF filter 2,005 of 2,005.
+- At the real merge:
+  - add `FrequencyHelpUniversalKeysTests` and `ChangelogPieceDefaultsTests` to the filter;
+  - add the CHANGELOG Conventions bullet on describing a new feature briefly first;
+  - reconcile "drop tester-named entries at the cut" with the names-removed full history.
+
+**Sprint 49 (sound window), `sprint49/main-trial-newvoice` at `2a1817c6`:** builds clean with a fresh exe. Radios.Tests 11,969 of 11,969; the WPF filter with Sprint 49's classes (233) 3,664 of 3,664. Containment: 44 of 51 Sprint 49 branches are in it, and the other seven are trials or records. Codex's placeholder inventory found 586 operator-reachable placeholder lines and drafted words for 283; the apply brief corrects 25 rows where round four wins. The apply agent waits on S1, S2 and S4; the expander trial waits on Noel's ears (S3).
+
+**Codex:** the words pass took five Sol high runs, about 816,000 tokens. The sound window ran Codex word rounds two to four and the inventory. Every run is logged in `codex-evaluation.md`; all commits carry the Codex trailer.
+
+**Seal checks:**
+- The nightly promote is SKIPPED: there is no new build of main, and the batch 31 and 32 transmit-path changes still await their supervised keyed checks.
+- No vulnerable packages. Memory drift: 100 path and 66 symbol candidates, and no new entry flagged.
+- Codex instruction tests 5 of 5, the prompt check positive, the sandbox healthy.
+- Register intake: four entries opened since the last seal, all targeted and prioritized. 761 open; 335 junk box entries, 0 unprioritized.
+- One for-claude entry (week 50) moved to the NAS. NVDA logs archived.
+- Backups: memory, Claude state and AppData exited 0. The dev mirror is reported in the seal report, and the private tree is backed up after the AAR.
+- MEMORY.md is 12.9 KB; the banner sweep found nothing new to archive.
+
+**Next:** Noel's nine questions (J1 to J5, S1 to S4); the words merge on his word; the supervised keyed checks; `--publish`; repair 9 and batch 33; the Sprint 49 merge as 4.3.0, then the 4.3 briefs. Removing the worktrees (the rehearsal one and `jjflex-cx1213w` among them) waits on his word.
+
+### Rigmeter snapshot — end of 2026-12-14
+- **Main only, since 2026-12-13:** 2 commits, +29 / -1 summed across commits, all markdown. The repository size change is the same net +28.
+- The words branch (+912 / -371 across 126 files against main over its life, mostly docs) and Sprint 49 are unmerged and not counted.
+- Snapshot: `historical\stats\2026-12-13-858d3afa.json` on the NAS.
+
 ## END-OF-DAY SEAL — 2026-12-13 (COVERS 2026-12-08 22:10 TO 2026-12-13 07:21, MEASURED FROM `8a919f5d`) — BATCHES 28 TO 32 AND #1377 MERGED TO MAIN (UNPUSHED); SPRINT 49'S THREE BRANCHES ON INTEGRATION AND A TRIAL MERGE INTO MAIN; JUNK BOX BATCH 33 BUILT AND CHECKED; THE WORDS FOR THE TESTER BUILD; THE FIFTEENTH NIGHT MODE
 
 *2026-12-09 and 2026-12-10 were idle (no commits anywhere). Noel worked 2026-12-11 and 2026-12-12 at the desk, ran a net on the morning of 2026-12-12, and started night mode at about 22:14 that evening. Two windows ran: junk box and sound processing. He said "Morning." at 07:14 on 2026-12-13; both windows replied wrapped up and the junk box window ran this seal.*
