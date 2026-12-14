@@ -1,1 +1,1 @@
-- Radios on your own network now sit at the top of the radio list, above radios you can reach only over SmartLink. A radio that answers both ways counts as one of yours on the local network.
+- The radio list puts favorites first. Within each group, currently reachable radios come before offline radios. Among reachable radios with the same favorite status, those on your local network now come before SmartLink-only radios. A radio you can reach both ways appears once and sorts with the local radios.
