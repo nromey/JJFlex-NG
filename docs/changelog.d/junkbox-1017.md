@@ -1,3 +1,3 @@
-- You can now protect the radio's port forwarding, front panel display, network address and private connections from changes. Turn on “Protect this radio's setup” on the Per-radio settings tab in Settings. JJ Flexible checks that setting right up to the moment it would send each change to the radio.
+- On the Per-radio settings tab in Settings, the “Protect this radio's setup” checkbox now also covers changes to port forwarding, the front panel display, the network address and private connections. JJ Flexible checks the setting just before sending each change to the radio.
 - The full duplex refusal now says that full duplex did not change.
 - The Slice menu now refuses a mode your radio does not support, even if the radio's mode list arrived after the menu was built.
