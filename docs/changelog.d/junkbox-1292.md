@@ -1,1 +1,1 @@
-- The Tools menu's "Full restore capture, loads every profile" and "Profile comparison report, loads each one" menu items now request your original transmit and microphone profiles when the radio's lists include them to apply the profile change.
+- On the Tools menu, “Full restore capture, loads every profile” and “Profile comparison report, loads each one” now ask the radio to restore your original transmit and microphone profiles when those profiles are in its lists.

@@ -1,1 +1,1 @@
-- You can now read a highlighted SmartLink radio's advertised connection details in the picker's Network identity card before connecting.
+- In the Select Radio window, highlight a SmartLink radio. Its “Network identity” card now shows the connection details that SmartLink reports before you connect.

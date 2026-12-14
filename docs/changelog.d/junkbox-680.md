@@ -1,3 +1,3 @@
 - The four choices under Radio, Profiles on This Radio, now use a check mark to identify the choice in effect. If the profile question has never been answered for that radio, all four choices are unchecked.
-- The profile names under Which Transmit Audio now use a check mark for the chosen profile, without calling each profile on or off.
-- Profiles on This Radio now includes "Ask Me at the Next Connect". Choose it to undo an earlier answer and be asked again next time; radio setup protection still takes priority.
+- Under “Which Transmit Audio”, you'll now find a check mark on the selected profile. Your screen reader no longer calls each profile on or off.
+- In the Radio menu, open “Profiles on This Radio” to change an earlier answer and get the profile question again. Choose “Ask Me at the Next Connect”. Radio setup protection still takes priority.

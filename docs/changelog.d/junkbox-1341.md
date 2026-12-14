@@ -1,1 +1,1 @@
-- **Edit filter presets** on the **Tuning** tab now opens your operator’s presets with the radio disconnected. If you’re sharing a computer, each operator can work on their own list before connecting.
+- You can now work on your operator's filter presets before connecting to a radio. On the **Tuning** tab in Settings, choose **Edit filter presets**. Each operator sharing the computer can edit their own list.

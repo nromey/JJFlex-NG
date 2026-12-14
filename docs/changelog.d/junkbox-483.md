@@ -1,1 +1,1 @@
-Every sound in Per-Sound Loudness now plays at the loudness you set for it. The filter edge sounds, the plain beep, the rising and falling chirps, the transmit test-tone monitor, the tuner-working tone and the connect sound auditions used to ignore their setting.
+The volume you set for a sound now takes effect for every sound under “Per-Sound Loudness”. That includes the filter edge sounds, the plain beep, the rising and falling chirps, the transmit test tone you monitor, the tuner tone and the connection sound previews.

@@ -1,2 +1,2 @@
-- The Ant Tune button now starts and stops a plain tune carrier when the radio's tuner is bypassed. With automatic tuning selected, it starts the ATU cycle, and another press stops it.
-- The Ant Tune button now keeps its normal label during a plain carrier and shows the result when an automatic tune ends. A plain carrier no longer triggers ATU progress sounds or an ATU timeout warning.
+- When the tuner is bypassed, use “Ant Tune” to start or stop a plain tune carrier. With automatic tuning selected, press it to start the ATU cycle and press again to stop.
+- During a plain carrier, “Ant Tune” keeps its usual label and you won't hear ATU progress sounds or a timeout warning. When an automatic tune ends, the button shows the result.

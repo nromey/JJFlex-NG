@@ -1,1 +1,1 @@
-- **PC Output Volume** now keeps the level you set when you select **OK** in Settings. The saved **Transmit audio quality** choice in **Audio Devices** takes effect the first time you connect with computer audio after starting JJ Flexible.
+- When you choose **OK** in Settings, JJ Flexible now keeps the level you chose for **PC Output Volume**. Your **Transmit audio quality** choice in **Audio Devices** takes effect the first time you connect with computer audio after starting JJ Flexible.

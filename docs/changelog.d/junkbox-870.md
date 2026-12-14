@@ -1,1 +1,1 @@
-- The Heard on the air audio check method in the Check your audio tool no longer refuses a check because the radio has already connected the check's own listening panadapter to its recording channel. The cleanup phase of the audio check process now disconnects and removes the panadapter created for that check.
+- In the Check Your Audio tool, you can now run a “Heard on the air” check if the radio has already connected the check's panadapter to its recording channel. When the check ends, JJ Flexible disconnects and removes the panadapter it created.

@@ -1,1 +1,1 @@
-- Licence changes saved from the operator form now apply to the transmit lockout as well as JJ Flexible Radio Access settings. New operators start on General.
+- When you save a license change in your operator profile, it now applies to the transmit lockout as well as your JJ Flexible Radio Access settings. A new operator uses General privileges unless you select another class.

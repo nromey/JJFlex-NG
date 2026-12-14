@@ -1,1 +1,1 @@
-- A 60 meter channel that has to change your mode now says "switching to" the new mode, the way the 60 meter segment does, instead of naming the mode as if it were already set.
+- If you move to a 60 meter channel that needs a different mode, you'll now hear “switching to” and the new mode, just as you do at the segment.

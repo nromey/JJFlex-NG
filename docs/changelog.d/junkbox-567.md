@@ -1,1 +1,1 @@
-- Check your audio now names its power limit clearly and explains why a higher limit does not raise your radio's power.
+- In the Check Your Audio tool, you'll now hear which power limit you're setting and why raising it leaves the radio's power unchanged.

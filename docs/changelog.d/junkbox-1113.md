@@ -1,1 +1,1 @@
-- The offer to save your setup to the radio when you disconnect is now a separate choice for each operator. I've kept the previous choice for existing operators; new or renamed operators start with the offer turned off.
+- Each operator can now choose whether to be offered a chance to save their setup to the radio when disconnecting. New or renamed operators get the offer only if they turn it on. Existing operators keep their previous choice.

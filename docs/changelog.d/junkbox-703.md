@@ -1,1 +1,1 @@
-- Ctrl+Up and Ctrl+Down now tune by your coarse step, and Shift+Up and Shift+Down by your fine step, from every field on Home's slice row in Classic and Modern tuning. Coarse and fine tuning commands are also available to assign in the Hotkey Editor.
+- On any field in Home's slice row in Classic or Modern tuning mode, press Ctrl+Up Arrow or Ctrl+Down Arrow to tune by your coarse step. Press Shift+Up Arrow or Shift+Down Arrow to tune by your fine step. You can assign the coarse and fine tuning commands in the Hotkey Editor.

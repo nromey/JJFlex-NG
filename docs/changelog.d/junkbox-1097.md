@@ -1,1 +1,1 @@
-- In the Save Station Setup question, Alt+D now presses Don't save. The Don't show this explanation again box uses Alt+E.
+- In the Save Station Setup question, press Alt+D to choose “Don't save” and Alt+E to toggle “Don't show this explanation again”.

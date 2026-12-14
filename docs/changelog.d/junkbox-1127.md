@@ -1,1 +1,1 @@
-- When the tuner is not set to automatic, or your radio has no built-in tuner, Ctrl+T now requests a tune carrier and says so. Press Ctrl+T again to turn the carrier off.
+- If the tuner is in bypass or your radio has no built-in tuner, press Ctrl+T to request a tune carrier and hear what was requested. Press Ctrl+T again to turn the carrier off.

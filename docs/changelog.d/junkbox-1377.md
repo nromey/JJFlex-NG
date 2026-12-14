@@ -1,1 +1,1 @@
-- `Ctrl+Shift+Up` and `Ctrl+Shift+Down` now adjust the active slice's volume, and `Ctrl+Shift+Left` and `Ctrl+Shift+Right` adjust its pan. The keys announce the new level or position, even when focus is on another Home field. Text boxes keep these combinations for their own keys.
+- On JJ Flexible Home, press `Ctrl+Shift+Up Arrow` or `Ctrl+Shift+Down Arrow` to change the active slice's volume. To change its pan, press `Ctrl+Shift+Left Arrow` or `Ctrl+Shift+Right Arrow`. You'll hear the new value even from another Home field. Text boxes keep those shortcuts for editing.

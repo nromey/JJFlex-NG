@@ -1,1 +1,1 @@
-- Check your audio now follows the current radio connection when opened from Play takes or another window left open during a reconnect. Disconnecting also makes its radio controls unavailable without having to reopen the tool.
+- After you reconnect, the Check Your Audio tool uses the current radio even when you open it from the Play Takes window or another window that was already open. If you disconnect, the radio controls become unavailable right away.

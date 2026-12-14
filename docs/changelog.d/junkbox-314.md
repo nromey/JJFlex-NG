@@ -1,2 +1,2 @@
-- Filter presets are now shareable through Export and Import in Settings, Tuning, Edit filter presets. Export saves the selected preset to a file.
-- Import adds a copy, using a numbered name when the name is already taken. Select OK to keep the import or Cancel to discard the import; the source file stays unchanged.
+- You can now share a filter preset by saving it to a file. In Settings, open the Tuning tab, choose “Edit filter presets” and use “Export” on the selected preset.
+- To add a preset from a file, choose “Import”. If the name is already taken, the copy gets a numbered name. Choose “OK” to keep the copy or “Cancel” to discard it. Your source file stays unchanged.

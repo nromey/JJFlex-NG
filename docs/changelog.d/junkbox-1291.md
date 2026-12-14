@@ -1,1 +1,1 @@
-- The Slice menu's RF Gain Up and RF Gain Down commands now leave the gain unchanged and ask you to try again when the radio's RF gain steps are not yet available.
+- If your radio hasn't reported its RF gain steps, choosing “RF Gain Up” or “RF Gain Down” from the Slice menu leaves the gain alone and asks you to try again.

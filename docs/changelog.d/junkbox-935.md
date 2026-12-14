@@ -1,1 +1,1 @@
-Opening the Command Finder now says how many commands it found once instead of twice, and you start in the search box, ready to type.
+When you open the Command Finder, you now hear the number of commands once. You'll start in the search box, ready to type.
