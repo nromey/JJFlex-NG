@@ -1,1 +1,1 @@
-- In Settings, Accessibility, your screen reader now reads the slice arrow direction choices in the same words the screen shows.
+- When you review the slice arrow direction choices in Settings, your screen reader now uses the same words shown on screen. You’ll find these choices under Slice list on the Accessibility timing and input preferences tab.

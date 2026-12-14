@@ -4155,6 +4155,20 @@ public class FreqOutHandlers
     };
 
     /// <summary>
+    /// The band whose spoken name reads after the word "band" rather than
+    /// before it (#1312, the words approved 2026-12-11, item 23): "above 275
+    /// gigahertz" in "Entering {band} band" would say "Entering above 275
+    /// gigahertz band", so that one band takes the templates that put "band"
+    /// first. Every other band keeps the ordinary templates.
+    /// </summary>
+    internal static bool BandWordComesFirst(Bands.BandNames band) => band == Bands.BandNames.mAbove275g;
+
+    /// <summary>The band-entry notice for <paramref name="band"/>, in its spoken name.</summary>
+    internal static string BandEnteringSentence(Bands.BandNames band) =>
+        Lexicon.Get(BandWordComesFirst(band) ? "settings.band.entering_band_first" : "settings.band.entering",
+            ("band", BandDisplayName(band)));
+
+    /// <summary>
     /// Band memory — remembers last frequency per band per mode.
     /// Loaded when radio connects, saved when band changes.
     /// </summary>
@@ -4270,9 +4284,11 @@ public class FreqOutHandlers
     /// window. A correction is only asked for on 60 m with a rig.
     /// </summary>
     internal static (SixtyMeterChannels.ModeCorrection? Correction, string Arrival) BandJumpOutcome(
-        string bandName, string freqStr, bool sixtyMetersWithRig, string country, ulong targetFreq, string mode)
+        string bandName, string freqStr, bool sixtyMetersWithRig, string country, ulong targetFreq, string mode,
+        bool bandWordFirst = false)
     {
-        string arrival = Lexicon.Get("settings.band.jump",
+        // bandWordFirst: see BandWordComesFirst (the band above 275 gigahertz).
+        string arrival = Lexicon.Get(bandWordFirst ? "settings.band.jump_band_first" : "settings.band.jump",
             ("band", bandName), ("freq", freqStr), ("advisory", ""));
         return sixtyMetersWithRig
             ? (SixtyMeterChannels.GetModeCorrection(country, targetFreq, mode), arrival)
@@ -4347,7 +4363,8 @@ public class FreqOutHandlers
         // radio agree. Until then this path assigned Rig.Mode and claimed the
         // change on the next line, which Mode's silent refusals made false.
         var jump = BandJumpOutcome(bandName, freqStr,
-            targetBand == Bands.BandNames.m60 && Rig != null, License?.Country ?? "US", targetFreq, mode);
+            targetBand == Bands.BandNames.m60 && Rig != null, License?.Country ?? "US", targetFreq, mode,
+            BandWordComesFirst(targetBand));
         if (jump.Correction != null && Rig != null)
             SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt);
         else
@@ -4512,9 +4529,7 @@ public class FreqOutHandlers
 
         if (SaysBandEntry(_lastBand, newBand))
         {
-            string bandName = BandDisplayName(newBand.Value);
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.band.entering", ("band", bandName)), VerbosityLevel.Terse);
+            Radios.ScreenReaderOutput.Speak(BandEnteringSentence(newBand.Value), VerbosityLevel.Terse);
             EarconPlayer.BandBoundaryBeep();
 
             // Save band memory on band change
@@ -4618,7 +4633,9 @@ public class FreqOutHandlers
         Bands.Modes.USB => Lexicon.Get("settings.band.mode_usb"),
         Bands.Modes.Image => Lexicon.Get("settings.band.mode_image"),
         Bands.Modes.RTTYData => Lexicon.Get("settings.band.mode_rtty_data"),
-        Bands.Modes.M60Data => Lexicon.Get("settings.band.mode_data"),
+        // Item 24 of the words approved 2026-12-11: the same words as the Band
+        // Plans picker's choice, so the result and the picker agree.
+        Bands.Modes.M60Data => Lexicon.Get("settings.band.mode_60m_data"),
         Bands.Modes.SSB => Lexicon.Get("settings.band.mode_ssb"),
         Bands.Modes.Data => Lexicon.Get("settings.band.mode_data"),
         _ => ""

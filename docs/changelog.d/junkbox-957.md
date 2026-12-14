@@ -1,1 +1,1 @@
-- The transmit reference recording no longer gets an extra restart from a brief transmit-state blip as the radio returns to receive.
+- When your radio returns to receive, a brief return to transmit no longer restarts the reference recording.

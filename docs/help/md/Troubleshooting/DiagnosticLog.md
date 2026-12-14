@@ -26,7 +26,7 @@ If you've used earlier versions of JJ Flexible Radio, you may remember a Tracing
 
 ## The meter stream — a bench-session switch
 
-Your radio streams meter readings continuously — mic level, SWR, forward and reflected power, ALC, the S-meter — many times a second, whether you're transmitting or just listening. **"Record the meter stream"** on the Diagnostics tab writes those readings into the log, summarized once a second per meter with the lowest, highest, and latest value in that second. Peaks survive the summary, which matters: a one-instant spike is exactly what transmit troubleshooting wants to see.
+Your radio streams meter readings continuously, including mic level, SWR, forward and reflected power, ALC and the S-meter. **Record the meter stream** on the **Diagnostics** tab writes a once-a-second summary with the lowest, highest and latest value. An S-meter summary can also give the slice’s receive frequency, filter edges and filter width as read when the line is written.
 
 Leave it off day to day — it's off by default. Turn it on when you're at the bench working a transmit-audio or SWR question, where those numbers are the whole point, and turn it off when you're done. (Earlier versions poured the raw stream into every Detailed log and capture, which is a big part of why those files grew so alarmingly fast. Now the meters are recorded only when you ask, and far more compactly.)
 

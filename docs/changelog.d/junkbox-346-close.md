@@ -1,1 +1,1 @@
-- The Tuning Steps window now asks before discarding list edits when you press Cancel or Escape or close the window. Enter in an empty new-step box presses OK, and each Remove button names its selected step.
+- In the Tuning Steps window, you'll now be asked before your list edits are discarded when you choose “Cancel”, press Escape or close the window. From an empty new-step box, press Enter to choose “OK”. Each “Remove” button now names the step you've selected.

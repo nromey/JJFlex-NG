@@ -12,7 +12,7 @@ namespace JJFlexWpf.Dialogs
     /// offset in (khz, mhz)'."</i> Kept in the operator's accessibility file
     /// beside the slice field settings, and committed with them, so the tab
     /// saves or does not save together. The size is always typed in kilohertz;
-    /// this governs only what is said. DRAFT words in the Lexicon.
+    /// this governs only what is said. The words are in the Lexicon, approved 2026-12-11.
     /// </remarks>
     public partial class SettingsDialog
     {

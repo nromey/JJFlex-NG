@@ -27,7 +27,7 @@ The JJ Flexible Home presents a sequence of fields that you move between by pres
 - **Transmit slice** — the slice selected for transmission
 - **Record** — press Space or Enter to start or stop recording this slice
 - **Recording length** — the recorded duration, when known; an older recording with no reported length has no duration shown
-- **Offset** — the repeater offset direction
+- **Offset** — sets the direction and size of your FM repeater offset. This moves your transmit frequency by the offset you set. Type the size in whole kilohertz and press `Enter`, or finish with a direction key to set both at once. Press `Escape` to cancel the size you are typing. While the offset is in use, a plus or minus sign follows the frequency on Home and in braille. See [Offset Field Keys](../KeyboardReference/KeyboardReference.md#jj-flexible-home-offset-field-keys).
 - **RIT** — Receiver Incremental Tuning
 - **XIT** — Transmitter Incremental Tuning
 
@@ -49,7 +49,7 @@ Every field on the Home slice row accepts `Ctrl+Up` and `Ctrl+Down` to tune by t
 
 Plain `Up` and `Down` switch slices on the Slice field and tune by the coarse step on the Slice Operations field by default. Settings, **Accessibility**, **Slice list** offers **Tune with Up and Down on the Slice field** and **Tune with Up and Down in Slice operations** to choose each field's behavior. Clearing the Slice Operations checkbox makes those arrows adjust slice volume. The Classic Frequency field uses the digit under the cursor for plain arrows.
 
-The Slice field's `Page Up` pans fully right, `Home` centers the pan, and `Page Down` pans fully left. The Slice Operations field's `Page Up` and `Page Down` move pan right or left in steps. Those page keys on other slice-row fields announce the audio-layer shortcut instead. Press the JJ key, then `A`, then `P` to adjust pan in the audio layer, or choose `V` for slice volume. The Volume field also adjusts slice volume.
+`Ctrl+Shift+Up` and `Ctrl+Shift+Down` change the active slice's volume from every field on the Home slice row. `Ctrl+Shift+Left` and `Ctrl+Shift+Right` change its pan. The Slice field's `Page Up` pans fully right, `Home` centers the pan, and `Page Down` pans fully left. The Slice Operations field's page keys adjust pan in steps. The page keys on other slice-row fields give the pan shortcuts. The Volume field also adjusts slice volume. The audio layer offers both controls: press the JJ key, then `A`, then `V` for volume or `P` for pan.
 
 A small set of letter keys works the same way from most fields inside JJ Flexible Home:
 

@@ -1,1 +1,1 @@
-- A held push to talk now warns you 30, 15 and 5 seconds before its fifteen-minute limit, counted from the first press, then releases the transmit key.
+- When you hold push to talk, you now hear warnings 30, 15 and 5 seconds before the fifteen-minute limit. JJ Flexible counts from your first press and releases the transmit key at the limit.

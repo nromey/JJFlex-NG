@@ -1,1 +1,1 @@
-- The other operators now load in JJ Flexible Radio Access even when an operator file cannot be loaded. One plain notice lists the affected files. Read-only operator files now load normally. A notice explains when a read-only file prevents changes from being saved.
+- If JJ Flexible Radio Access can't load an operator file, the other operators are still available. You'll get one notice listing the affected files. Read-only operator files now load normally. If a read-only file prevents a save, a notice explains why.

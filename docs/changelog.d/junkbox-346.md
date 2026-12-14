@@ -1,1 +1,1 @@
-- You can now add and remove coarse and fine tuning steps in the list S opens, or restore the starting lists. Press OK to save your lists with your operator settings; the tuning keys and Settings will use them too.
+- You can add or remove coarse and fine tuning steps or restore the starting lists. On the Frequency field in Modern tuning mode, press S to open Tuning Steps. Choose “OK” to save the lists with your operator settings. The tuning keys and Settings both use them.

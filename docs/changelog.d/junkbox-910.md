@@ -1,1 +1,1 @@
-- Check your audio now says why it cannot start when another station is transmitting, before any countdown. The check also gives a reason if another station takes the transmitter during the count.
+- If another station is transmitting, the Check Your Audio tool now tells you why your check can't start before the countdown begins. You'll also hear why if another station takes the transmitter during the countdown.

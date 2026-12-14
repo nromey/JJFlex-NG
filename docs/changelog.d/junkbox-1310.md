@@ -1,2 +1,1 @@
-<!-- DRAFT: for Codex to word. Not approved copy. -->
-- With the TX band lockout on, your mode now counts as well as your frequency: phone in a CW or data segment, AM or FM where only sideband voice is allowed, and the like are refused, and the refusal tells you it was the mode. CW is now allowed anywhere inside your privileges, so a CW signal that crosses from one segment into the next is no longer refused.
+- If your mode is why **TX band lockout** stops a transmission, JJ Flexible now tells you. For upper and lower sideband, including the digital modes, the lockout uses the transmit filter. It estimates CW at 150 hertz. A CW signal can cross a segment boundary as long as it stays within your privileges. The lockout treats AME as AM.

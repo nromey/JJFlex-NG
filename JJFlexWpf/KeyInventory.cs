@@ -162,13 +162,12 @@ public static class KeyInventory
             new[] { "tune", "tuning", "coarse", "step", "control", "frequency" }),
         new("Home", "Any Home field", "Shift+Up / Shift+Down", "Tune by your fine step",
             new[] { "tune", "tuning", "fine", "step", "shift", "frequency" }),
-        // Pan left the slice row's OTHER fields for the audio layer (#517;
-        // Noel 2026-09-21: "pagedown speaking pan in audio is fine"); there the
-        // keys answer with where it went and pan nothing. On Slice and Slice
-        // operations they pan again (2026-11-09 20:51), and those fields' own
-        // rows say so: this row is appended to their Ctrl+F1 list too, so it
-        // names the fields it covers. DRAFT PROSE: awaiting Noel.
-        new("Home", "Any Home field", "Page Up / Page Down", "On Home fields other than Slice and Slice operations, announces the pan shortcut: press the JJ key, A, then P",
+        new("Home", "Any Home field", "Ctrl+Shift+Up / Ctrl+Shift+Down", "Raises or lowers the active slice's volume in ten-point steps.",
+            new[] { "slice volume", "louder", "quieter", "volume" }),
+        new("Home", "Any Home field", "Ctrl+Shift+Left / Ctrl+Shift+Right", "Pans the active slice left or right in ten-point steps.",
+            new[] { "slice pan", "pan", "balance", "stereo" }),
+        // Slice and Slice operations list their direct pan actions separately.
+        new("Home", "Any Home field", "Page Up / Page Down", "Announces the pan shortcuts on Home slice-row fields other than Slice and Slice operations.",
             new[] { "pan", "stereo", "balance", "audio layer", "page up", "page down" }),
         new("Home", "Any Home field", "M", "Mute or unmute the active slice",
             new[] { "mute", "unmute", "audio", "slice" }),
@@ -366,10 +365,9 @@ public static class KeyInventory
             new[] { "offset", "repeater", "direction" }),
         new("Offset", "Offset field", "Plus / Minus", "Set offset direction directly",
             new[] { "offset", "plus", "minus" }),
-        // #1288, decision 1. DRAFT wording for the words pass.
-        new("Offset", "Offset field", "Digits", "Type the offset size in kilohertz, then Enter to set it",
-            new[] { "offset", "size", "repeater", "kilohertz", "digits" }),
-        new("Offset", "Offset field", "Escape", "Drop an offset size typed and not set",
+        new("Offset", "Offset field", "Digits", "Type the offset size in kilohertz, then press Enter to set it or a direction key to set both",
+            new[] { "offset", "size", "repeater", "kilohertz", "digits", "enter" }),
+        new("Offset", "Offset field", "Escape", "Cancel the offset size you are typing",
             new[] { "offset", "size", "cancel" }),
 
         // ── RIT and XIT fields ──
@@ -1661,11 +1659,22 @@ public static class KeyInventory
             sb.Append(string.Join(", ", specific.Select(e => $"{e.SpokenKey} {e.Description}")));
             sb.Append(". ");
         }
-        sb.Append("Anywhere in Home: ");
-        sb.Append(string.Join(", ", UniversalHome.Select(e => $"{e.SpokenKey} {e.Description}")));
-        sb.Append(", Shift+M mute all slices, Shift+Comma release extra slices.");
+        sb.Append(AnywhereInHomeText());
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The universal Home keys as every Home help answer says them: the '?'
+    /// key on any field, Ctrl+F1 on every field but Frequency through
+    /// <see cref="SpeakTextFor"/>, and Ctrl+F1 on Frequency, which composes its
+    /// own answer around the live tuning map and appends this. One
+    /// composition, so a row added to <see cref="UniversalHome"/> reaches all
+    /// three.
+    /// </summary>
+    public static string AnywhereInHomeText()
+        => "Anywhere in Home: "
+           + string.Join(", ", UniversalHome.Select(e => $"{e.SpokenKey} {e.Description}"))
+           + ", Shift+M mute all slices, Shift+Comma release extra slices.";
 
     // ────────────────────────────────────────────────────────────────
     //  Surface 4: Command Finder informational rows

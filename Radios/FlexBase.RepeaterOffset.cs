@@ -198,7 +198,7 @@ namespace Radios
         /// What Home says for a repeater offset change (#1288, decision 3):
         /// the direction and the size, never the transmit frequency, the size
         /// in the operator's unit; Terse drops the comma and the unit ("Offset
-        /// positive 600"). DRAFT words in the Lexicon (<c>settings.offset.*</c>).
+        /// positive 600"). The words are in the Lexicon (<c>settings.offset.*</c>), approved 2026-12-11.
         /// Pure.
         /// </summary>
         public static string RepeaterOffsetWords(RepeaterOffsetOutcome outcome, RepeaterOffsetUnit unit, VerbosityLevel level)

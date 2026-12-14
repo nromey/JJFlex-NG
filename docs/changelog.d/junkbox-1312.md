@@ -1,2 +1,2 @@
-<!-- DRAFT: for Codex to word. Not approved copy. -->
-- The sub-band announcement now names your own license class: a Technician entering 3.525 megahertz hears Technician CW, not Novice CW. Every band from 2200 meters to above 275 gigahertz now has a spoken name in the band announcement, and Tools, Band Plans now shows license classes and modes in plain words.
+- When JJ Flexible announces a band, it uses the band name as you'd say it aloud. For sub-bands, the announcement follows your selected license class. On the Tools menu, open **Band Plans** to see license and mode names written out. Frequencies in kilohertz keep their decimal places, and MCW has its own entry.
+- New noise profiles use the corrected band name, such as 630 meters.

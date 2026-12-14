@@ -375,6 +375,105 @@ public static class KeyInventory
         }
 
         // ────────────────────────────────────────────────────────────────
+        //  Keys the registry handles on every Home field
+        // ────────────────────────────────────────────────────────────────
+
+        private const string RegistryHandlers = @"
+using System.Windows.Input;
+class FreqOutHandlers
+{
+    public void AdjustAlpha(DisplayField field, KeyEventArgs e)
+    {
+        char ch = KeyToChar(e);
+        if (ch == 'A') { Jump(ch); }
+    }
+}";
+
+        private const string RegistryDispatch = @"
+class MainWindow
+{
+    private void FreqOut_FieldKeyDown(DisplayField field, KeyEventArgs e)
+    {
+        switch (field.Key)
+        {
+            case ""Alpha"": _h.AdjustAlpha(field, e); break;
+        }
+    }
+}";
+
+        private const string RegistryInventory = @"
+public static class KeyInventory
+{
+    private static readonly FixedKeyEntry[] UniversalHome =
+    {
+        new(""Home"", ""Any Home field"", ""Ctrl+Shift+Up / Ctrl+Shift+Down"", ""Volume"", new[] { ""volume"" }),
+    };
+    private static readonly FixedKeyEntry[] FieldKeys =
+    {
+        new(""Alpha"", ""Alpha"", ""A"", ""Jump"", new[] { ""jump"" }),
+    };
+}";
+
+        private static string Registry(string scope) => @"
+class KeyCommands
+{
+    private readonly KeyDefType[] _defaultKeys =
+    {
+        new(Keys.F1, CommandValues.ShowContextHelp, KeyScope.Global),
+        new(Keys.Up | Keys.Control | Keys.Shift, CommandValues.SliceVolumeUp, KeyScope." + scope + @"),
+        new(Keys.Down | Keys.Control | Keys.Shift, CommandValues.SliceVolumeDown, KeyScope." + scope + @"),
+    };
+}";
+
+        /// <summary>
+        /// A key every Home field offers can be the command registry's rather
+        /// than a field handler's: the active slice's volume and pan chords
+        /// are. The scan accepts such a row when the registry binds the key by
+        /// default in a scope live on the field, and reports it when nothing
+        /// handles it at all.
+        /// </summary>
+        [Fact]
+        public void A_universal_key_the_registry_binds_is_handled_and_one_nobody_binds_is_not()
+        {
+            var bound = FieldKeyMapScan.Scan(RegistryHandlers, RegistryDispatch, RegistryInventory, Registry("Radio"));
+            Assert.Empty(bound.Notes);
+            Assert.Contains(bound.RegistryBindings, r => r.Binding.Display == "Ctrl+Shift+Up" && r.Command == "SliceVolumeUp");
+            Assert.Empty(FieldKeyMapScan.DeclaredNotHandled(bound));
+
+            var unbound = FieldKeyMapScan.Scan(RegistryHandlers, RegistryDispatch, RegistryInventory);
+            var missing = FieldKeyMapScan.DeclaredNotHandled(unbound);
+            Assert.Equal(new[] { "Ctrl+Shift+Down", "Ctrl+Shift+Up" }, missing.Select(f => f.Key).OrderBy(k => k, StringComparer.Ordinal));
+
+            // A Logging-scope binding is not live on a Home field.
+            var elsewhere = FieldKeyMapScan.Scan(RegistryHandlers, RegistryDispatch, RegistryInventory, Registry("Logging"));
+            Assert.Equal(2, FieldKeyMapScan.DeclaredNotHandled(elsewhere).Count);
+        }
+
+        /// <summary>
+        /// The active slice's volume and pan chords are on every Home field's
+        /// Ctrl+F1 and '?' list, and the registry binds each by default. Red if
+        /// the inventory rows go, or if the registry stops binding the keys.
+        /// </summary>
+        [Fact]
+        public void The_slice_audio_chords_are_declared_on_every_Home_field_and_bound_by_the_registry()
+        {
+            var result = Real;
+            Assert.NotEmpty(result.Fields);
+            string[] chords = { "Ctrl+Shift+Up", "Ctrl+Shift+Down", "Ctrl+Shift+Left", "Ctrl+Shift+Right" };
+            foreach (var field in result.Fields)
+            {
+                var declared = field.UniversalRows.SelectMany(r => r.Bindings).Select(b => b.Display).ToHashSet(StringComparer.Ordinal);
+                foreach (string chord in chords)
+                {
+                    Assert.True(declared.Contains(chord), chord + " is not declared on " + field.Where);
+                    var binding = field.UniversalRows.SelectMany(r => r.Bindings).First(b => b.Display == chord);
+                    Assert.True(FieldKeyMapScan.RegistryHandles(result, field, binding),
+                        chord + " is declared on " + field.Where + " and the registry does not bind it there");
+                }
+            }
+        }
+
+        // ────────────────────────────────────────────────────────────────
         //  Baseline
         // ────────────────────────────────────────────────────────────────
 

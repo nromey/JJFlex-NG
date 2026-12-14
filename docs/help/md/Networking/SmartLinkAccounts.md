@@ -14,7 +14,11 @@ You can give each saved account a friendly name, so you do not have to remember 
 
 ## Switching Between Accounts
 
-From the **Radio** menu, open **Manage SmartLink Accounts**. The account manager dialog shows every account you have saved, along with each account's friendly name and its email address underneath. Pick the account you want to use, confirm the switch, and JJ Flexible Radio Access logs you in to that account and fetches its radio list.
+Open **Manage SmartLink Accounts** from the **Radio** menu, or select **Switch Account** in the **Select Radio** dialog. Both open the **SmartLink Accounts** dialog, which lists the friendly name and email address for each saved account.
+
+Choose an account and select **Use Now** to use the account for this session, or **Set Default** to make the account the default. A switch made from **Select Radio** returns focus to the radio list and refreshes the chosen account's SmartLink radios. The refresh announcement names that account and counts its online SmartLink radios. The radio list may also show local radios and radios from other accounts.
+
+Select **Cancel** or press `Escape` to return to the radio list without switching accounts when the dialog was opened with **Switch Account**.
 
 There is no password re-entry as long as the refresh token is still valid, which typically means several months. If the refresh token has expired, JJ Flexible Radio Access will prompt you through the Auth0 sign-in again and replace the stored credentials with the new ones.
 

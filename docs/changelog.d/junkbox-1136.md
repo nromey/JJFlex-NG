@@ -1,1 +1,1 @@
-- The ATU On/Off switch now works in both directions. On selects automatic tuning; off bypasses the radio's tuner.
+- You can now use the “ATU On/Off” switch to select automatic tuning or bypass the radio's tuner.

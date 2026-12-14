@@ -210,7 +210,7 @@ public sealed partial class FixerTransmitRulesQuestionTests : IDisposable
         Assert.Equal(TransmitVerdict.LockoutFrequency.RefusalSentence(), q.Reason);
         Assert.Contains(q.Reason, q.Text, StringComparison.Ordinal);
         Assert.Contains(Load, q.Text, StringComparison.Ordinal);
-        Assert.Contains(Lexicon.Get("audio.fixer.rules_question_power", ("watts", 37)), q.Text, StringComparison.Ordinal);
+        Assert.Contains(Lexicon.Get("audio.fixer.rules_question_power", ("setting", "37 watts")), q.Text, StringComparison.Ordinal);
         Assert.Contains("37", q.Text, StringComparison.Ordinal);
         Assert.Equal(Lexicon.Get("audio.fixer.rules_question_title"), q.Title);
         Assert.DoesNotContain("{", q.Text, StringComparison.Ordinal);

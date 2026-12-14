@@ -1,72 +1,131 @@
+WHAT IS IN THIS FOLDER
+
+This is the new JJ Flexible Radio Access debug build.
+
 WHAT IS NEW SINCE THE LAST BUILD
 
-The last build was November 2, so this one carries three weeks of
-work. The full list is long; these are the ones you are most likely
-to notice.
+The last tester build was on November 2. A lot has changed since then.
+Here's what you're most likely to notice firsthand.
 
-Please note: This build does not include any noise reduction or audio processing fixes or additions. i am finalizing the additions, testing various parts of the new systems we've added, and just making sure that all of it works. The changes you'll experience with this build are fixes and additions that are outside the pervue of any audio processing. I also plan on doing some other upgrades and efficiency saving measures. Stay tuned for a rediculous raft of additions to be released in a week or less.
+This build doesn't include any noise reduction or audio processing
+fixes or additions. I'm finishing the new audio work and testing the
+pieces. There's a lot going on with audio processing, and I want to
+make sure it all works as it should. The fixes and additions you'll
+use in this build are in other parts of the app. I also plan to make
+some other upgrades and improve efficiency as we go, including after
+the big noise reduction and sound processing update. The noise
+reduction algorithms are working now, and I still need to test them
+before release. A fully accessible parametric EQ will be available
+when I release the sound processing changes.
 
-Before You START
+BEFORE YOU START
 
-- JJ Flexible Radio Access now needs your callsign before it keys the radio, for
-  push to talk, the transmit lock, tune, a send or a check. Enter
-  yours under Radio, Operators.
-- Your update choices (channel, checks on launch, skipped version)
-  were never actually saved before. They are now, so please set them
-  once more in Settings.
+- You can require a callsign before JJ Flexible starts a transmission,
+enables VOX, or enables CW break-in. The check is off unless you turn
+it on. From the Tools menu, open Settings and select the License tab.
+Select the "Require a callsign to transmit" checkbox. To enter your
+callsign, choose Operators from the Radio menu.
 
 SMARTLINK
 
-- SmartLink tries your forwarded ports and UPnP ports in order, and
-  says when the connection method changes. A connection only counts
-  as made once radio setup completes and audio or data arrives.
-- A hole-punch port saved for the whole account by an older version
-  is no longer used. Set a fixed port for one radio under Per-radio
-  settings, or leave it blank and JJ Flexible picks one each time.
-- Connecting to a radio on one of your other saved SmartLink accounts
-  goes straight through that account, with no ten-second wait.
-- Cancelling the SmartLink sign-in, or closing the browser sign-in
-  page, now just says "Login cancelled", with no failure message
-  after it. Escape closes the sign-in page.
-- Radios on your own network sit at the top of the radio list.
+- From the Radio menu, choose Connect to Radio to open the Select
+Radio window. To see the radios on another SmartLink account, choose
+Switch Account. You'll now pick the account in its own SmartLink
+Accounts window. Choose Cancel or press Escape to return to the radio
+list.
+- If you cancel the SmartLink sign-in process or close the browser
+sign-in page, you'll hear "Login cancelled" once.
 
-CHECKING HOW YOU SOUND
+TAKES FOR YOUR MIC CHECKS
 
-- Play takes is a new window listing every take of your audio on
-  this computer, newest first. Play, compare, add a note, save a
-  copy or delete. Ctrl+J then Alt+T opens it, and Check your audio
-  has a Play takes button.
-- Check your audio's methods that make a take are now called Radio
-  recording, Heard on the air, and Looped back.
-- The reference recording now ends the transmission when it ends,
-  and fits inside the radio's two-minute recorder.
-- F11 warns before replacing a recording on the radio, and offers
-  to back it up first.
+A take is a recording from a mic check that JJ Flexible saves on this
+computer so you can hear how you sounded. In the Play Takes window,
+you'll find takes from all the radios you've checked, newest first. To
+hear what helps you sound your best on the air, listen to takes you
+make before and after you adjust the equalizer, change another mic
+setting, or try noise reduction once it's available. When JJ Flexible
+can compare the takes, you can read its summary of differences in the
+saved settings and the recorded sound. You can add notes and save a
+copy as WAV or FLAC. To open the window, press Alt+Shift+T or press
+Ctrl+J, then Alt+T. You can also choose the "Play takes" button in the
+Check Your Audio tool.
 
-TUNING, FILTERS AND THE RADIO
+When you open the Check Your Audio tool, you'll start on the Method
+field. Use the Up Arrow or Down Arrow key to find "Radio recording" or
+"Looped back" when your radio offers it. With either method, JJ
+Flexible now saves each playback as a take unless you clear the "Save
+each playback as a take" checkbox. The app remembers your choice for
+each radio. In the Play Takes window, you can give a set of checks a
+name you'll recognize. Select one of its takes, type a name in "Test
+name" and choose "Rename test".
 
-- On a radio with RF gain of just 0 and 20, like the 6300, Home has
-  an RF preamp switch instead of a two-stop number field.
-- With AGC off you can now set the gain: the AGC field becomes "AGC
-  Off Gain".
-- Filter widths say exactly what they are, and filter changes tell
-  you the filter you actually got.
-- Heads up: filter edge mode has new keys. Alt+Shift+Left Bracket
-  grabs the low edge, Alt+Shift+Right Bracket the high edge. Two
-  quick bracket presses no longer grab an edge.
-- Heads up: Up and Down on the Slice fields now tune by your coarse
-  step. Ctrl+Up and Down tune coarse, and Shift+Up and Down tune
-  fine, from every field on Home's slice row.
-- You can add and remove your own coarse and fine tuning steps in
-  the list S opens.
-- You can choose which modes Alt+M steps through, under Settings,
-  Notifications, Mode Cycle.
-- Ctrl+T sends a tune carrier when the tuner isn't on automatic, and
-  the ATU switch no longer turns itself off after a tune.
-- When the radio reports another station transmitting, push to talk
-  and the transmit lock refuse and tell you why.
+When you press F11 to record the active slice, JJ Flexible can warn
+you before replacing a recording stored on your radio. If the
+recording has no current backup, choose "Back up first" to save it on
+this computer before making the new recording.
 
-KNOWN ISSUES
+HOME AND TUNING
 
-- The noise reduction work in progress is not in this build yet.
-- JJ Flexible does not yet enforce the US 60 meter power limits.
+- On JJ Flexible Home, press the Up Arrow or Down Arrow key on the
+Slice field to switch slices. On the Slice operations field, use those
+keys to tune by your current coarse tuning step. You can change either
+default in JJ Flexible's Settings window. Open the "Accessibility
+timing and input preferences" tab and look in the "Slice list" group.
+- On the Home slice row, press Ctrl+Up Arrow or Ctrl+Down Arrow to
+tune by your currently selected coarse step. Press Shift+Up Arrow or
+Shift+Down Arrow to tune by your fine step. To edit either step list,
+press S on the Frequency field in Modern tuning mode to open the
+Tuning Steps dialog.
+- On JJ Flexible Home, you can adjust the active slice's volume and
+pan in Classic and Modern tuning modes. To change the volume, press
+Ctrl+Shift+Up Arrow or Ctrl+Shift+Down Arrow. To change the pan, press
+Ctrl+Shift+Left Arrow or Ctrl+Shift+Right Arrow. The app reads back
+the new value after each change.
+- You can now grab either edge of your receive filter without a
+repeated press. For the low edge, hold Alt+Shift and press [. For the
+high edge, hold Alt+Shift and press ]. Once you're holding an edge,
+press [ by itself to lower it. Press ] by itself to raise it. You'll
+hear the filter's range and width when the edge moves. With Chatty
+verbosity, you'll also hear which edge you're holding. To let go,
+press Escape or repeat the shortcut for the edge you're holding. The
+app also lets go after 10 seconds of inactivity. You'll hear "Filter
+edge mode off". Your filter keeps its new setting. You used to grab an
+edge by pressing a bracket key twice. We found that holding a bracket
+key to widen the filter could grab an edge by accident as the key
+repeated.
+- You can now choose which of the modes available on your radio you
+cycle through, and in what order. Press Alt+M for the next mode or
+Alt+Shift+M for the previous one. To add the modes you use, leave out
+the ones you rarely use or change their order, open the "Verbosity and
+notifications settings" tab in Settings and find the "Mode Cycle"
+group.
+- Your FM transmit frequency now follows the repeater offset you set
+on JJ Flexible Home or recall from a memory. Type the offset size in
+kilohertz on Home's Offset field. To have the size spoken in kilohertz
+or megahertz, use "Speak offset in" on the "Accessibility timing and
+input preferences" tab in Settings. When an offset is on, you'll find
+a plus or minus sign right after the frequency on Home's Frequency
+field and on your braille display.
+
+60 METERS AND THE FIX TOOL
+
+- When you try to transmit on 60 meters, JJ Flexible can stop you if
+your signal would be too wide or spill past the edge of a channel or
+segment. On a channel, the app can also stop you if your mode isn't
+allowed there or the dial is set wrong for that mode. The check is on
+unless you clear the "Enforce 60 meter transmit rules" checkbox on the
+License tab in Settings. You can set it separately from TX band
+lockout, which your screen reader calls "Prevent transmitting outside
+licensed bands". You still set the power yourself.
+- If the transmit rules are the only thing stopping a transmit audio
+check, you can now give the Fix tool permission to run that check once
+into a dummy load. To open "Transmit tests - JJ Flexible", go to Fix
+in the Tools menu and choose "Transmission problems...". If you're
+connected locally and have a dummy load connected to the antenna port
+that is used for transmission, choose "A dummy load" when the tool
+asks what's connected. Then choose "That is my answer". If the TX band
+lockout or the 60 meter rules would stop "Injected transmit" or
+"Spoken transmit", the tool can ask you before the check starts. The
+question tells you why the check would stop. Choose "Yes, transmit
+this once" to let that check go ahead. Choose "No, do not transmit" to
+end the check before it transmits.

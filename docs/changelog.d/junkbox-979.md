@@ -1,1 +1,1 @@
-- Filter widths now include “hertz” by default: Terse says “500 hertz” where it previously said “500”. The new switch in Settings, under Tuning, turns that word off at every speech level and leaves Terse's “k” alone.
+- You'll now hear “hertz” in filter widths unless you turn it off. At Terse verbosity, you'll hear “500 hertz” where you used to hear “500”. The switch on the Tuning tab in Settings applies at every speech level and leaves Terse's “k” alone.

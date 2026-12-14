@@ -104,9 +104,9 @@ The Check your audio tool follows the current radio connection, even when opened
 
 The **Close** button at the end of the window closes it the way its title bar does, which stops a running check and puts back what it changed.
 
-Every check except the first keys the radio through the same safety system as ordinary transmit: the timeout warnings, the license check, and the hard kill all stay on duty. When a check that keys starts, focus moves to your gain, and the live reading is the very next `Tab`.
+The first method listens to the computer microphone. The methods that key the radio use the transmit timeout warnings, hard kill and any enabled TX band lockout or 60 meter rule. When a check that keys starts, focus moves to your gain, and the live reading is the very next `Tab`.
 
-The **Start Audio Check** button requires an operator callsign for every method that keys the radio, including the Test your microphone audio check method at zero power. Enter the callsign under **Operators** in the **Radio** menu. A missing callsign or another station transmitting makes the Check your audio tool say why the check cannot start before any countdown or question about replacing a recording. The computer microphone audio check method, **Is Windows hearing my microphone? No radio involved**, needs neither an operator callsign nor an idle transmitter.
+The **Start Audio Check** button checks for an operator callsign when **Require a callsign to transmit** is checked and the method keys the radio. This includes the Test your microphone audio check method at zero power. Enter the callsign under **Operators** in the **Radio** menu. The Check your audio tool gives the reason before starting if the callsign check refuses the method or another station is transmitting. The computer microphone audio check method, **Is Windows hearing my microphone? No radio involved**, works independently of the callsign check and the radio's transmit state.
 
 ### The countdown before it keys
 
@@ -114,7 +114,7 @@ Before a check keys the radio, it counts you in: a pip a second, then a long ton
 
 How you hear the count follows your sound and speech settings. With the transmit alert sounds off, the count is spoken: "4, 3, 2, 1, transmitting." With them on and verbosity at Chatty, each number is spoken on its pip. With them on at Terse, you hear the pips alone. The count can open by naming the check, for example "Starting the microphone test in", then the numbers. The count keeps pace with your screen reader. When your screen reader reports when it begins and finishes each number, as NVDA does, each pip waits until the screen reader has begun its number, each number waits for the one before it to finish, and the radio never keys before the last number has been spoken. Other screen readers, such as JAWS, don't report that, so JJ Flexible Radio estimates how long each number takes, and it can't hear anything the screen reader says on its own. With the transmit alert sounds off, each number is allowed that estimate plus a margin before the next one, and before the radio keys. With them on, the pips are the count, and the numbers simply follow the estimate, so with another screen reader the pips are the count to trust. If the numbers can't be spoken at all, the check stops without transmitting and tells you so.
 
-All of it lives in Settings, on the Audio tab, in the **Countdown** group: turn it off with **Countdown before audio transmission or check**, set its length from 2 to 10 seconds (4 to start with), pick the pitch from the list or a custom one from 200 to 2000 hertz, pick its sound from the same six sounds CW notifications offer (Hollow to start with), set how long each pip lasts, and choose whether it names the check. **Play sample** plays it the way you've set it before you keep it. The Fix tool counts down before its tests at the same length, pitch, sound and pip length. Turn the countdown off and nothing counts down, the Fix tool included: each check keys as soon as it is ready, and you hear the usual transmit tone or the test's own word that it is transmitting.
+All of it lives in Settings, on the **Audio** tab, in the **Countdown** group. Use **Countdown before audio transmission or check** to turn it on or off. You can set the length from 2 to 10 seconds, choose the pitch and sound, set the pip length and choose whether it names the check. **Play sample** lets you hear your choices. The Fix tool uses the same countdown settings when its checks are ready to transmit. Its dummy-load question, when offered, comes before that countdown.
 
 ### The methods
 
@@ -191,7 +191,11 @@ Results appear only once there is a take. **Play last take** plays the slice rec
 
 The **Fix tool** button opens the Fix tool when a check fails or something about the transmit audio is plainly broken. The **Transmission problems...** item under **Tools**, then **Fix**, opens the same tool. The Fix tool walks the audio setup, microphone and transmit path a stage at a time. A check that could not start, did not key, made no recording or heard nothing from the microphone says so and names the button. The same button sits at the top of the Audio Workshop's **Diagnostics** category. The button waits while a check is running, because the Fix tool keys the radio for tests of its own.
 
-The Fix tool's transmitter check needs enough forward power to judge the transmitter and the antenna port. A tune power of 0 reported by the radio, together with too little measured forward power, produces a result saying that neither was judged and asking for a higher tune power. That result reports neither a load problem nor a passed check.
+The Fix tool’s **Transmitter test** uses a tune carrier to check the transmitter and antenna port. It needs enough forward power to assess both. If the radio reports zero tune power and the test reads too little forward power, its result tells you it could not judge either.
+
+**Injected transmit** and **Spoken transmit** use any enabled **TX band lockout** and **Enforce 60 meter transmit rules** checks. If a rule would stop the check and you declared a dummy load at the station, the tool asks whether to transmit for this run. The question gives the reason, names the declared load and reads the transmit power setting if it’s available. Choose **Yes, transmit this once** to continue with this run. **No, do not transmit**, Escape or closing the question ends this run before it transmits.
+
+If a rule stops the check into an antenna, an amplifier or a dummy load declared from a remote session, the tool reports the refusal.
 
 ### Escape, and what a check puts back
 

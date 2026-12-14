@@ -1,1 +1,1 @@
-- The radio picker no longer says Local connection list loaded, still listening over a connection you have already started.
+- Once you start connecting to a radio, you no longer hear “Local connection list loaded, still listening” over the connection announcement in the Select Radio window.

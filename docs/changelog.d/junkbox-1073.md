@@ -1,1 +1,1 @@
-- Messages You Have Silenced now lists and restores the selected operator's messages, and choices to silence a message are saved separately for each operator on this computer. Previously silenced messages stay silenced when each operator first uses this version.
+- You can now list and restore the selected operator's silenced messages in “Messages You Have Silenced”. The app saves each operator's choices separately on this computer. When an operator first uses this version, their previously silenced messages stay silenced.

@@ -1,1 +1,1 @@
-- The explanation before Save Station Setup to Radio now has a “Don't show this explanation again” checkbox; after you check it and choose Save to radio, later saves skip the explanation. You can restore it in Settings, under Notifications, from Messages You Have Silenced.
+- Before saving your station setup to the radio, you can now check “Don't show this explanation again”. Choose “Save to radio” and later saves skip the explanation. To restore it, go to “Messages You Have Silenced” on the Verbosity and notifications settings tab in Settings.

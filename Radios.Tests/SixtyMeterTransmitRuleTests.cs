@@ -294,7 +294,9 @@ public sealed class SixtyMeterTransmitRuleTests
         Assert.Contains(lines, l => l.Contains("EnforceTxRulesCheckbox.Content = ") && l.Contains(label));
         Assert.Contains(lines, l => l.Contains("JJFlexHelp.SetText(EnforceTxRulesCheckbox, ") && l.Contains(help));
         Assert.DoesNotContain("power limit", Lexicon.Get("settings.license.enforce_tx_rules_label"), System.StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("does not limit your power", Lexicon.Get("settings.license.enforce_tx_rules_help"));
+        // The words approved 2026-12-11 put it as the operator's to set.
+        Assert.DoesNotContain("power limit", Lexicon.Get("settings.license.enforce_tx_rules_help"), System.StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("You set the power yourself.", Lexicon.Get("settings.license.enforce_tx_rules_help"));
     }
 
     // ---- repair round 1: which check owns what ----

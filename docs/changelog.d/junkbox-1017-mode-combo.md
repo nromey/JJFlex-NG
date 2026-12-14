@@ -1,1 +1,1 @@
-- The main window's Mode list now follows the radio's reported modes, including a list received after connecting. A mode outside the available list is refused.
+- The main window's mouse-operated Mode list now follows the modes your radio reports, even if the list arrives after you connect.

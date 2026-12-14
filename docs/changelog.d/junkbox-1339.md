@@ -1,2 +1,1 @@
-<!-- DRAFT: for Codex to word. Not approved copy. -->
-- Speech verbosity chosen in Settings with no radio connected is now kept when you restart JJ Flexible and when you next connect a radio.
+- Settings such as speech verbosity, alert levels and braille preferences now stay saved when you set them before connecting to a radio. **Speak connection progress** now applies to the very next connection attempt.

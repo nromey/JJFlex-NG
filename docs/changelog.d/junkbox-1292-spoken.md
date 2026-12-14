@@ -1,1 +1,1 @@
-- The Tools menu's "Full restore capture, loads every profile" and "Profile comparison report, loads each one" now name a starting profile that was not put back when the starting name is known.
+- If an original profile couldn't be restored and its name is known, you'll now hear which one. This applies to “Full restore capture, loads every profile” and “Profile comparison report, loads each one” on the Tools menu.

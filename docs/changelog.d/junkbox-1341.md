@@ -1,2 +1,1 @@
-<!-- DRAFT: for Codex to word. Not approved copy. -->
-- Edit filter presets in Settings now works with no radio connected, using your operator's own presets. It still says it needs an operator when none has been set up.
+- You can now work on your operator's filter presets before connecting to a radio. On the **Tuning** tab in Settings, choose **Edit filter presets**. Each operator sharing the computer can edit their own list.

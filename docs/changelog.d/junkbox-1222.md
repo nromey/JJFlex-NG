@@ -1,1 +1,1 @@
-- Escape now closes the SmartLink browser sign-in page. Escape and Alt+F4 also cancel sign-in during the final step.
+- To close the SmartLink sign-in page, press Escape. During the final step of sign-in, press Escape or Alt+F4 to cancel.

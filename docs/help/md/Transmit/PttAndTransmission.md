@@ -12,7 +12,7 @@ JJ Flexible Radio Access includes safety features designed to help you stay in c
 
 ## PTT (Push to Talk)
 
-Enter an operator callsign through the **Radio** menu's **Operators** item before transmitting. JJ Flexible refuses to start a transmission without that callsign, whether the request comes from push to talk, the transmit lock, a voice or CW send, tune, a check, or turning on VOX or CW break-in. The refusal says where to enter the callsign. The radio's own microphone PTT and a footswitch connected to the radio are unaffected.
+**Require a callsign to transmit** is on the **License** tab in **Tools**, **Settings**. The check starts off. When the check is on, enter an operator callsign under **Operators** on the **Radio** menu before starting a transmission through JJ Flexible Radio Access or turning on VOX or CW break-in in the app. The radio's microphone PTT and a footswitch connected to the radio work independently of this check.
 
 Hold `Ctrl+Space` to transmit from JJ Flexible Home, its field groups, or the application's dialogs. Release the key to return to receive. The default push-to-talk key from another program is `Ctrl+Alt+Space`.
 
@@ -30,7 +30,7 @@ Press `Shift+Space` from Home or its field groups to lock the transmitter on, an
 
 JJ Flexible refuses push to talk and the transmit lock when the radio reports that another station is transmitting on the same radio. The refusal is announced once while the key is held, rather than on every repeat.
 
-PTT also works through the radio's standard PTT input — a footswitch, a hand microphone's PTT button, or VOX (voice-operated transmit). The application monitors the PTT state and announces when you key up and when you unkey.
+The radio can also transmit through a connected footswitch, the hand microphone's PTT button, or VOX. JJ Flexible Radio Access follows the transmit state reported by the radio. For push to talk and the transmit lock in JJ Flexible, turn on **Play chirp tones on transmit and receive** on the **PTT** tab in Settings. The chirps also need **Transmit sounds** and alert sounds enabled.
 
 ## Full duplex
 
@@ -43,7 +43,9 @@ VOX keys the radio when it hears you talk and unkeys it when you stop. Whether i
 - **VOX Gain** (0 to 100) is the threshold — how loud your voice has to be before the radio decides it is hearing speech and keys up. Set it too low and the room keys you up: the fan, the dog, your own breathing. Set it too high and it never trips no matter how much audio you have. Start around the middle and walk it down until your normal speaking voice keys the radio reliably and silence does not.
 - **VOX Delay** is the hang time — how long the radio stays keyed after you stop talking, in milliseconds, up to two seconds. Too short and it drops out between your words; too long and the other station is left waiting on you. Up and Down move it 100 ms at a time; Shift moves it 20 ms, which is the finest step the radio can make. Somewhere between 300 and 800 ms suits most voices.
 
-Both settings are there whether VOX is switched on or not, on purpose: you set the threshold first and arm VOX second. They step out of the way in CW, where the VOX checkbox means break-in and these two numbers do not apply. Turning on either VOX or CW break-in through JJ Flexible requires an operator callsign. Turning either off always works; the radio's own controls are unaffected.
+Set VOX Gain and VOX Delay before turning on VOX. In CW, the VOX checkbox controls break-in and those two settings are unavailable. The callsign check applies when either is turned on in JJ Flexible Radio Access and **Require a callsign to transmit** is checked. The callsign check allows either one to be turned off.
+
+Connecting to the radio leaves VOX and CW break-in as set on the radio. The radio's microphone profile supplies the VOX setting.
 
 The same two numbers are in the audio layer as well — `Ctrl+J`, `A`, then `X` for gain and `D` for delay — beside mic level, the compander, and the speech processor, so you can trim VOX from anywhere without leaving what you were doing. See the Keyboard Reference for the whole layer.
 
@@ -102,7 +104,7 @@ You can also find the Tune Carrier command in the menu, under **Classic > Operat
 
 If your radio has a built-in Antenna Tuning Unit (ATU), press `Ctrl+T` to start an ATU tune cycle. While the tuner is working, you will hear a pulsing tone. When the tune cycle finishes, you will hear either a rising arpeggio (the tuner found a good match) or a falling arpeggio (the tuner failed to find a match), followed by a speech announcement of the resulting SWR value.
 
-You can also start an ATU tune from the menu, under **Classic > Antenna > ATU Tune**.
+To start from the menu, open **Antenna** on the active **Slice** menu and choose **Start tune**. The antenna tuner follows the app’s tune checks. **TX band lockout** and **Enforce 60 meter transmit rules** apply to ordinary sending and leave both ATU tuning and the tune carrier exempt.
 
 **Tip:** If the ATU cannot find a match, your antenna may be too far off resonance for that band. Try a manual tuner, or check your antenna system for other problems.
 

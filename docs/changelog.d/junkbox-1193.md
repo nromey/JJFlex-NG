@@ -1,1 +1,1 @@
-- The Ant Tune button no longer keeps reading ‘InProgress’ after a disconnect during an automatic tune or after 15 seconds without a result from the radio. The button returns to its usual label in those cases. The radio then subsequently reports the result of the tune as normal.
+- If you disconnect during automatic tuning, or the radio goes 15 seconds without a tune result, “Ant Tune” now returns to its usual label. The radio still reports the result as usual.

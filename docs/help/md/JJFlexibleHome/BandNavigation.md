@@ -48,20 +48,20 @@ Press `F2` after jumping to hear exactly where you ended up.
 
 ## 60-Meter Channels
 
-60 meters is a special case on the amateur bands. In the US, 60 meters is channelised — you can only transmit on 5 specific Upper Side Band frequencies, plus a digital segment. JJ Flexible Radio Access knows about those channels and makes it easy to navigate between them.
+JJ Flexible Radio Access gives you four channel stops and one segment stop for the US 60 meter plan.
 
 When you are on the 60-meter band (jump there with `Shift+F3`), use these keys:
 
 - `Alt+Shift+Up` — move to the next 60-meter channel.
 - `Alt+Shift+Down` — move to the previous 60-meter channel.
 
-As you navigate, JJ Flexible Radio Access speaks each channel — for example, "Channel 1, 5.332 megahertz, Upper Side Band" or "60 meter digital segment, 5.3515 megahertz." The channels wrap around, so pressing Up from the last channel takes you back to Channel 1.
+You will hear each channel and its dial frequency. For example, in upper sideband, Channel 1 is “Channel 1, 5.3305 megahertz, upper sideband.” After Channel 4 comes “60 meter segment, 5.3570 megahertz,” and the next stop is Channel 1.
 
-A refused 60-meter channel change also leaves the channel sequence unchanged, so repeating the key attempts the same channel or digital segment.
+A refused change keeps your place in the rotation. Press the same key again to retry the same stop.
 
-### Channel Enforcement
+### The 60 meter transmit check
 
-By default, JJ Flexible Radio Access uses US channelisation rules for 60 meters. You can change your country (and you can control whether transmit rules are enforced) under **Tools > Settings > License**. The **Enforce transmit rules** checkbox controls whether the application restricts you to legal channels on 60 meters, or lets you tune freely.
+**Enforce 60 meter transmit rules** under **Tools > Settings > License** checks supported signals when you transmit. It starts checked. The channel shortcuts and their mode changes use the US plan with the box checked or cleared. See [60 Meter Operation](SixtyMeters.md) for the available stops and transmit checks.
 
 ## Related Topics
 
