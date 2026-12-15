@@ -32,7 +32,11 @@ namespace JJPortaudio
     /// the side-chain filter), crossed the close point more often than every
     /// hold time, and at the default margin of 8 dB the stage never closed at
     /// any ratio. The percentile adapts to how peaky the room's noise is,
-    /// which a fixed margin cannot. The mean is still kept, tracked the same
+    /// which a fixed margin cannot. (On the S3 trial branch the detector
+    /// averages over ten milliseconds instead of riding peaks, so its
+    /// reading sits nearer the mean on broadband noise; on a narrow low
+    /// rumble a ten-millisecond average still swings by several dB, and the
+    /// percentile is what keeps the stage closing there.) The mean is still kept, tracked the same
     /// way (<see cref="MeanFloorDb"/>), for a detector that AVERAGES, as
     /// WDSP's expander does: its threshold stays a margin over the room's
     /// average (<see cref="TxAudioConditioner.AveragingDetectorThreshold"/>).</para>
