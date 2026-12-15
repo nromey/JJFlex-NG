@@ -1662,6 +1662,7 @@ namespace Radios
         // Note:  Called from the audio callback.
         private void sendOpusInput(byte[] data)
         {
+            if (MicFrameHeld()) return; // #1385: a transmit refusal holds the microphone here, at the send only (FlexBase.MicFrameHold.cs)
             if (data.Length > 0)
             {
                 opusInputChannel.TXOpusChannel.AddTXData(data);

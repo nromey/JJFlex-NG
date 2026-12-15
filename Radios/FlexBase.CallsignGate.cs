@@ -102,7 +102,14 @@ namespace Radios
         public static bool CallsignCheckOn
         {
             get => _callsignCheckOn;
-            set => _callsignCheckOn = value;
+            set
+            {
+                _callsignCheckOn = value;
+                // Every rig's microphone hold follows the switch (#1385). Told on
+                // every write, not only a change: a write is rare and cheap, and
+                // a missed notice would leave a hold standing.
+                NoteTransmitRefusalMayHaveChanged();
+            }
         }
 
         /// <summary>The decision, pure, so a test can hold it without a radio.</summary>
