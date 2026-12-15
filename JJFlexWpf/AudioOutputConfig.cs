@@ -601,6 +601,49 @@ namespace JJFlexWpf
             SpeechVerbosity = root.SpeechVerbosity;
             // #1339, batch 32: the rest of what Settings edits, by the same rule.
             TakeSettingsChoicesFrom(root);
+            // Sprint 49 words, S2 (Noel 2026-12-13): the noise favourites are shared, the same for every radio,
+            // so the root decides them at every connect, as it decides the rest of this list.
+            TakeNoiseFavourites(this, root);
+        }
+
+        /// <summary>A copy of a favourites list, entry by entry, so two configs never share one entry.</summary>
+        internal static List<NoiseFavourite> CopyNoiseFavourites(IEnumerable<NoiseFavourite>? list) =>
+            (list ?? Enumerable.Empty<NoiseFavourite>()).Where(f => f != null)
+                .Select(f => new NoiseFavourite { EngineId = f.EngineId, Model = f.Model, Name = f.Name }).ToList();
+
+        /// <summary>
+        /// Give <paramref name="to"/> the favourites <paramref name="from"/> holds (S2): a connect takes the root's,
+        /// and Settings' answer with no radio reaches the window's live config, the one the bracket keys read.
+        /// Nothing to do when they are one config.
+        /// </summary>
+        internal static void TakeNoiseFavourites(AudioOutputConfig? to, AudioOutputConfig? from)
+        {
+            if (to == null || from == null || ReferenceEquals(to, from)) return;
+            to.NoiseFavourites = CopyNoiseFavourites(from.NoiseFavourites);
+        }
+
+        /// <summary>
+        /// Write the noise favourites, and nothing else, into the settings root's audioConfig.xml (Sprint 49 words,
+        /// night question S2, Noel 2026-12-13: shared, the same for every radio). The noise controller calls it after
+        /// every change to the list: its own save writes the whole config only while the receive pipeline is up, so
+        /// a change made from Home with no radio, or after one disconnected, was lost at the next connect's load.
+        /// There is one audioConfig.xml (<see cref="CanonicalDir"/> folds a radio's folder onto the root), so
+        /// there was never a second list to migrate. False when there is no root or the write failed.
+        /// </summary>
+        public static bool PersistNoiseFavourites(IReadOnlyList<NoiseFavourite>? favourites, string rootConfigDir)
+        {
+            if (string.IsNullOrWhiteSpace(rootConfigDir)) return false;
+            try
+            {
+                var root = Load(rootConfigDir);
+                root.NoiseFavourites = CopyNoiseFavourites(favourites);
+                return root.WriteTo(CanonicalDir(rootConfigDir));
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("AudioOutputConfig: the noise favourites could not be saved: " + ex.GetType().Name + ": " + ex.Message);
+                return false;
+            }
         }
 
         /// <summary>
@@ -674,9 +717,11 @@ namespace JJFlexWpf
             // at the trial merge with main (2026-12-12), where this guard found
             // them lost with no radio connected: all app-wide, the operator's or
             // this computer's (the queue depths are this computer's helper). The
-            // favourites are NOT here: Home's noise layer changes them too, saving
-            // only the radio's copy, so a connect copying the root's over it would
-            // undo that change. They ride PersistUserScope's own list instead.
+            // favourites are NOT here: Home's noise layer changes them too, and they
+            // have their own road (Sprint 49 words, S2): every change is written to
+            // the root as it is made (PersistNoiseFavourites), a connect takes the
+            // root's list (TakeOperatorChoicesFrom), and PersistUserScope carries
+            // Settings' list.
             NoiseSayDelays = from.NoiseSayDelays;
             NoiseCrossFade = from.NoiseCrossFade;
             NoiseSwitchSpeech = from.NoiseSwitchSpeech;
@@ -1100,11 +1145,10 @@ namespace JJFlexWpf
             rootConfig.SpeechVerbosity = chosen.SpeechVerbosity;
             // #1339, batch 32: and every other setting Settings edits.
             rootConfig.TakeSettingsChoicesFrom(chosen);
-            // Sprint 49's noise favourites (trial merge, 2026-12-12): kept by this
-            // save only. NOT copied over a radio's at connect (TakeSettingsChoicesFrom
-            // explains why); where they live for good is an open merge question.
-            rootConfig.NoiseFavourites = (chosen.NoiseFavourites ?? new List<NoiseFavourite>())
-                .ConvertAll(f => new NoiseFavourite { EngineId = f.EngineId, Model = f.Model, Name = f.Name });
+            // Sprint 49's noise favourites: shared, the same for every radio (Sprint 49
+            // words, night question S2, Noel 2026-12-13). Settings' list lands in the
+            // root here, and a connect takes the root's (TakeOperatorChoicesFrom).
+            rootConfig.NoiseFavourites = CopyNoiseFavourites(chosen.NoiseFavourites);
             rootConfig.Save(rootConfigDir);
         }
 

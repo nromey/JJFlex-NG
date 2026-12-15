@@ -4257,6 +4257,11 @@ public partial class NativeMenuBar : IDisposable
             // so a test can run the same path: AudioOutputConfig.PersistUserScope.
             if (!string.IsNullOrEmpty(rootConfigDir))
                 AudioOutputConfig.PersistUserScope(audioConfig, rootConfigDir);
+            // The noise favourites are shared (Sprint 49 words, S2): with no radio,
+            // Settings edited a copy loaded from the root, while the noise controller
+            // and its bracket keys read the window's config, which a disconnect leaves
+            // in place. Hand that one the new list too.
+            AudioOutputConfig.TakeNoiseFavourites(_window.CurrentAudioConfig, audioConfig);
         };
 
         dialog.ShowDialog();

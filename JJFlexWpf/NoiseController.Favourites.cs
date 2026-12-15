@@ -12,6 +12,21 @@ namespace JJFlexWpf
         //  Favourites (ruled 2026-10-18 17:19, D4, and 2026-11-07 21:12-21:16)
         // ────────────────────────────────────────────────────────────────
 
+        /// <summary>
+        /// Where the favourites are kept for every radio (Sprint 49 words, night question S2, Noel 2026-12-13: the
+        /// favourites are shared, the same for every radio): the app writes the list to the settings root's
+        /// audioConfig.xml. Called after every change to the list, from Home, the layer, Settings or Escape's put-back,
+        /// with or without a radio, because the controller's own save (the whole config) runs only while the receive
+        /// pipeline is up. Null in a test that does not need it.
+        /// </summary>
+        public Action<IReadOnlyList<NoiseFavourite>>? PersistFavourites { get; set; }
+
+        /// <summary>Write the list where every radio reads it.</summary>
+        private void SaveFavourites()
+        {
+            if (_config() is { } config) PersistFavourites?.Invoke(config.NoiseFavourites);
+        }
+
         /// <summary>The favourites in bracket order. Empty when none is marked.</summary>
         public IReadOnlyList<NoiseFavourite> Favourites => _config()?.NoiseFavourites ?? new List<NoiseFavourite>();
 
@@ -67,6 +82,7 @@ namespace JJFlexWpf
             PublishSharedDelays();
             NoiseSettingsJournal.Record(NoiseJournalKind.Favourite, source, id, model ?? "", existing != null ? "favourite" : "", existing != null ? "" : "favourite");
             _persist();
+            SaveFavourites();
             Say(L(existing != null ? "audio.noise_surface.favourite_removed" : "audio.noise_surface.favourite_added", ("name", name)), SpeechSubject.NoiseFavourite);
         }
 
@@ -86,6 +102,7 @@ namespace JJFlexWpf
             int to = Math.Clamp(toPosition - 1, 0, config.NoiseFavourites.Count);
             config.NoiseFavourites.Insert(to, item);
             _persist();
+            SaveFavourites();
         }
 
         /// <summary>Rename a favourite (optional; empty puts back the engine-and-model name).</summary>
@@ -95,6 +112,7 @@ namespace JJFlexWpf
             if (config == null || index < 0 || index >= config.NoiseFavourites.Count) return;
             config.NoiseFavourites[index].Name = (name ?? "").Trim();
             _persist();
+            SaveFavourites();
         }
 
         // ── The bracket keys ──

@@ -771,6 +771,7 @@ namespace JJFlexWpf
                 {
                     c.NoiseFavourites = snap.Favourites.ToList();
                     changed = true;
+                    SaveFavourites();   // shared, so put back where every radio reads it (S2)
                 }
                 if (snap.MemoryXml.Length > 0 && SerializeMemory(c.NoiseModeMemory) != snap.MemoryXml
                     && DeserializeMemory(snap.MemoryXml) is { } memory)
