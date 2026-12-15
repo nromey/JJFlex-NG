@@ -39,6 +39,14 @@ namespace JJFlexWpf
         internal Radios.DenoiseEngineSettings[] SpectralSettings { get; set; } = Array.Empty<Radios.DenoiseEngineSettings>();
         internal Radios.DenoiseEngineSettings[] NeuralSettings { get; set; } = Array.Empty<Radios.DenoiseEngineSettings>();
         internal List<NoiseFavourite> Favourites { get; set; } = new();
+        /// <summary>
+        /// The favourites as the layer's own changes alone would have left them: <see cref="Favourites"/> with only
+        /// what the layer itself changed applied (the words repair, Codex's blocker 1). Null until the layer
+        /// changes the list. The list is shared, so Escape takes back exactly the change from here to
+        /// <see cref="Favourites"/>, applied to the list as it stands, and a change from Home or another running
+        /// instance stays.
+        /// </summary>
+        internal List<NoiseFavourite>? LayerFavourites { get; set; }
         internal string MemoryXml { get; set; } = "";
         /// <summary>
         /// The transmit chain's two slots as the layer found them (Sprint 49
@@ -717,8 +725,10 @@ namespace JJFlexWpf
         /// a slice the operator jumped to without touching, and an unreported
         /// level is never written back unasked. The computer slots, receive and
         /// transmit, only where the layer itself changed them and they still
-        /// read as it left them (#1150 for receive). Favourites and per-mode
-        /// memory are app-wide and put back wherever they differ.
+        /// read as it left them (#1150 for receive). The favourites are shared
+        /// by every radio and every running instance, so only the layer's own
+        /// change to them is taken back, onto the list as it stands (the words
+        /// repair). Per-mode memory is app-wide and put back wherever it differs.
         /// Returns whether anything was put back.
         /// </summary>
         public bool RestoreSnapshot(NoiseSnapshot snap, string source)
@@ -767,12 +777,24 @@ namespace JJFlexWpf
             // are put back is owed back on leaving CW (B4) and not undone.
             if (_config() is { } c)
             {
-                if (!c.NoiseFavourites.Select(f => (f.EngineId, f.Model, f.Name)).SequenceEqual(snap.Favourites.Select(f => (f.EngineId, f.Model, f.Name))))
+                // The favourites are shared (S2), so only the layer's own change is
+                // taken back, onto the list as it stands now, wherever another
+                // instance or Home has changed it since (the words repair, Codex's
+                // blocker 1); that write goes through the one writer, like any other.
+                if (snap.LayerFavourites is { } layerLeft && !NoiseFavouritesMerge.Same(layerLeft, snap.Favourites))
                 {
-                    c.NoiseFavourites = snap.Favourites.ToList();
-                    changed = true;
-                    SaveFavourites();   // shared, so put back where every radio reads it (S2)
+                    var was = AudioOutputConfig.CopyNoiseFavourites(c.NoiseFavourites);
+                    var onDisk = PersistFavourites?.Invoke(layerLeft, snap.Favourites);
+                    c.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(
+                        onDisk ?? NoiseFavouritesMerge.Merge(layerLeft, snap.Favourites, c.NoiseFavourites));
+                    if (!NoiseFavouritesMerge.Same(was, c.NoiseFavourites))
+                    {
+                        changed = true;
+                        PublishSharedDelays();   // the favourites are the shared delay's set (#873)
+                    }
                 }
+                snap.LayerFavourites = null;
+                if (!NoiseFavouritesMerge.Same(c.NoiseFavourites, snap.Favourites)) LastRestoreKeptOutsideChanges = true;
                 if (snap.MemoryXml.Length > 0 && SerializeMemory(c.NoiseModeMemory) != snap.MemoryXml
                     && DeserializeMemory(snap.MemoryXml) is { } memory)
                 {

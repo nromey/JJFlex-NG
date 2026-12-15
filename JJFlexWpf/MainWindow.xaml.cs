@@ -1132,8 +1132,9 @@ public partial class MainWindow : UserControl
         noise.PresetStore = new FilePresetStore(() => OpenParms == null ? null : (OpenParms.ConfigDirectory, OpenParms.GetOperatorName()));
         noise.TransmitChain = new RigTransmitChain(() => RigControl);
         // The favourites are shared, the same for every radio (Sprint 49 words, S2): every change lands in the
-        // settings root's one audioConfig.xml, with a radio or without (PersistDspSettings needs the pipeline).
-        noise.PersistFavourites = list => AudioOutputConfig.PersistNoiseFavourites(list, Radios.RadioConfig.AppDataRoot);
+        // settings root's one audioConfig.xml, with a radio or without (PersistDspSettings needs the pipeline),
+        // through the one writer, which applies only the change and keeps another instance's (the words repair).
+        noise.PersistFavourites = (before, after) => AudioOutputConfig.WriteNoiseFavourites(Radios.RadioConfig.AppDataRoot, before, after);
         // A dialog's answer as it closes is said once focus has landed (Sprint 49
         // Track H2 bench round, item 2).
         noise.AfterWindowSettles = say => WindowSettledSpeech.After(Dispatcher, say);

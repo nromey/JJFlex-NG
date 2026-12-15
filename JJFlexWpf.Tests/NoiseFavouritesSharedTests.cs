@@ -46,7 +46,7 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
     private NoiseFixture WiredFixture()
     {
         var f = new NoiseFixture();
-        f.Noise.PersistFavourites = list => AudioOutputConfig.PersistNoiseFavourites(list, _root);
+        f.Noise.PersistFavourites = (before, after) => AudioOutputConfig.WriteNoiseFavourites(_root, before, after);
         return f;
     }
 
@@ -88,11 +88,14 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
     public void A_change_in_Settings_with_no_radio_survives_the_next_connect()
     {
         NoiseReductionPerChannelTests.AssertWindowless();
-        // Settings with no radio edits a copy loaded from the root, and its OK writes the root (PersistUserScope).
+        // Settings with no radio edits a copy loaded from the root, and its OK writes the root: the rest
+        // through PersistUserScope, the favourites through CommitSettingsFavourites (what NativeMenuBar runs).
         var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
         chosen.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nnr", Model = "premium_cw", Name = "CW" });
         chosen.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nr2" });
         AudioOutputConfig.PersistUserScope(chosen, _root);
+        Assert.NotNull(AudioOutputConfig.CommitSettingsFavourites(chosen, atOpen, _root));
 
         var next = Connect();
         Assert.Equal(new[] { "nnr/premium_cw/CW", "nr2//" }, Ids(next.NoiseFavourites));
@@ -138,12 +141,81 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         var before = AudioOutputConfig.Load(_root);
         before.FilterWidthUnits = !before.FilterWidthUnits;
         before.Save(_root);
-        Assert.True(AudioOutputConfig.PersistNoiseFavourites(new[] { new NoiseFavourite { EngineId = "nr2" } }, _root));
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, before.NoiseFavourites, new[] { new NoiseFavourite { EngineId = "nr2" } }));
         var after = AudioOutputConfig.Load(_root);
         Assert.Equal(before.FilterWidthUnits, after.FilterWidthUnits);
         Assert.Equal(new[] { "nr2//" }, Ids(after.NoiseFavourites));
         // No root, no write, and no throw.
-        Assert.False(AudioOutputConfig.PersistNoiseFavourites(new List<NoiseFavourite>(), ""));
+        Assert.Null(AudioOutputConfig.WriteNoiseFavourites("", new List<NoiseFavourite>(), new[] { new NoiseFavourite { EngineId = "nr4" } }));
+    }
+
+    [Fact]
+    public void A_stale_whole_config_save_from_a_second_instance_keeps_a_newer_favourites_list()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The second instance connected first and still holds that config.
+        var older = Connect();
+        // The first instance adds a favourite, written where every radio reads it.
+        OtherInstanceSets("nr4");
+        // The second instance changes PC output volume: a whole-config save through the radio's folder.
+        older.PcOutputVolumeDb = -6;
+        older.Save(RadioDir);
+        var after = AudioOutputConfig.Load(_root);
+        Assert.Equal(-6, after.PcOutputVolumeDb);
+        Assert.Equal(new[] { "nr4//" }, Ids(after.NoiseFavourites));
+    }
+
+    /// <summary>Another running instance edits the shared list: what is on disk becomes these engines, in this order.</summary>
+    private void OtherInstanceSets(params string[] engines) =>
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, AudioOutputConfig.Load(_root).NoiseFavourites,
+            engines.Select(e => new NoiseFavourite { EngineId = e }).ToList()));
+
+    private string[] OnDisk() => AudioOutputConfig.Load(_root).NoiseFavourites.Select(x => x.EngineId).ToArray();
+
+    [Fact]
+    public void Settings_Apply_that_did_not_edit_the_favourites_keeps_a_newer_list_on_disk()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        // Settings opens with no radio: a copy loaded from the root.
+        var chosen = AudioOutputConfig.Load(_root);
+        // Meanwhile the other instance adds a favourite.
+        OtherInstanceSets("nr2", "nr4");
+        // Settings' Apply changes something else.
+        chosen.FilterWidthUnits = !chosen.FilterWidthUnits;
+        AudioOutputConfig.PersistUserScope(chosen, _root);
+        Assert.Equal(chosen.FilterWidthUnits, AudioOutputConfig.Load(_root).FilterWidthUnits);
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+    }
+
+    [Fact]
+    public void Escape_takes_back_only_the_layers_own_favourite_change_and_keeps_another_instances()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "test");
+        f.PipelinePresent = false;
+        var snap = f.Noise.TakeSnapshot();   // the layer opens
+        OtherInstanceSets("nr2", "nr4");     // another instance adds nr4
+        f.Noise.ToggleFavourite("nnr", NoiseController.LayerSource);   // the layer's own change
+        f.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);    // Escape
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+    }
+
+    [Fact]
+    public void Escape_keeps_a_favourite_changed_from_Home_while_the_layer_was_open()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "test");
+        f.PipelinePresent = false;
+        var snap = f.Noise.TakeSnapshot();   // the layer opens
+        f.Noise.ToggleFavourite("nr4", "home");                       // not the layer's
+        f.Noise.ToggleFavourite("nnr", NoiseController.LayerSource);  // the layer's
+        f.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);   // Escape
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4" }, f.Config.NoiseFavourites.Select(x => x.EngineId));
+        Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
     }
 
     [Fact]
@@ -154,9 +226,89 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         f.Noise.ToggleFavourite("nr2", "test");
         f.PipelinePresent = false;
         var snap = f.Noise.TakeSnapshot();   // the layer opens
-        f.Noise.ToggleFavourite("nr4", "test");
+        f.Noise.ToggleFavourite("nr4", NoiseController.LayerSource);   // the layer's own change
         Assert.Equal(2, Connect().NoiseFavourites.Count);
         f.Noise.RestoreSnapshot(snap, "test");   // Escape
         Assert.Equal(new[] { "nr2" }, Connect().NoiseFavourites.Select(x => x.EngineId));
+    }
+
+    [Fact]
+    public void Settings_Apply_that_edited_the_favourites_writes_only_its_change_onto_a_newer_list()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4");
+        var chosen = AudioOutputConfig.Load(_root);                     // Settings opens
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        OtherInstanceSets("nr2", "nr4", "nnr");                          // another instance adds nnr
+        chosen.NoiseFavourites.RemoveAll(x => x.EngineId == "nr2");      // Settings takes nr2 out
+        chosen.NoiseFavourites[0].Name = "Hiss";                         // and renames nr4
+        AudioOutputConfig.PersistUserScope(chosen, _root);
+        var onDisk = AudioOutputConfig.CommitSettingsFavourites(chosen, atOpen, _root);
+        Assert.Equal(new[] { "nr4//Hiss", "nnr//" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.Equal(new[] { "nr4//Hiss", "nnr//" }, Ids(onDisk!));
+        // A second Apply with nothing more changed writes nothing.
+        Assert.Null(AudioOutputConfig.CommitSettingsFavourites(chosen, AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites), _root));
+    }
+
+    [Fact]
+    public void A_favourite_edit_from_an_instance_holding_an_older_list_keeps_the_newer_entries()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "test");
+        OtherInstanceSets("nr2", "nr4");                 // this instance never read nr4
+        f.Noise.ToggleFavourite("nnr", "test");          // it adds nnr from its older list
+        Assert.Equal(new[] { "nr2", "nr4", "nnr" }, OnDisk());
+        // And it takes the list that resulted as its own, so its bracket keys see nr4 too.
+        Assert.Equal(new[] { "nr2", "nr4", "nnr" }, f.Config.NoiseFavourites.Select(x => x.EngineId));
+    }
+
+    [Fact]
+    public void A_whole_config_save_writes_its_list_where_no_file_exists_yet_and_never_changes_its_own_copy()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // A first save, with no file at all, writes what the config holds.
+        var first = new AudioOutputConfig();
+        first.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nr2" });
+        first.Save(_root);
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        // A later whole save of a config whose list differs keeps the file's list, and leaves the config's own list
+        // as it was: Settings' connected Apply saves the whole config before it commits its favourites edit.
+        var editing = new AudioOutputConfig();
+        editing.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nr4" });
+        editing.Save(_root);
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        Assert.Equal(new[] { "nr4" }, editing.NoiseFavourites.Select(x => x.EngineId));
+    }
+
+    [Theory]
+    // before | after | current | expected
+    [InlineData("a,b", "a,b,c", "a,b", "a,b,c")]            // nothing underneath: the writer's list
+    [InlineData("a,b", "a,b,c", "a,b,x", "a,b,x,c")]        // an add lands at the end, the outside entry kept
+    [InlineData("a,b", "a", "a,b,x", "a,x")]                // a removal takes out only that entry
+    [InlineData("a,b", "a,b", "x", "x")]                    // a writer that changed nothing changes nothing
+    [InlineData("a,b,c", "c,a,b", "a,x,b,c", "c,x,a,b")]    // a move: its entries in its order, x keeps its place
+    [InlineData("a,c", "b,a,c", "a,c,x", "b,a,c,x")]        // Escape putting b back goes back before its neighbour
+    [InlineData("a,b", "a,b", "", "")]                      // and never resurrects what another instance took out
+    [InlineData("a,b,c", "a,b", "a,c", "a")]                // a removal another instance already made is no error
+    public void The_merge_applies_only_the_writers_change(string before, string after, string current, string expected)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        static List<NoiseFavourite> L(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(e => new NoiseFavourite { EngineId = e }).ToList();
+        var result = NoiseFavouritesMerge.Merge(L(before), L(after), L(current));
+        Assert.Equal(expected, string.Join(",", result.Select(x => x.EngineId)));
+    }
+
+    [Fact]
+    public void The_merge_carries_a_rename_and_keys_a_favourite_by_engine_and_model()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var before = new List<NoiseFavourite> { new() { EngineId = "nnr", Model = "a" }, new() { EngineId = "nnr", Model = "b" } };
+        var after = new List<NoiseFavourite> { new() { EngineId = "nnr", Model = "a", Name = "Voice" }, new() { EngineId = "nnr", Model = "b" } };
+        var current = new List<NoiseFavourite> { new() { EngineId = "nr2" }, new() { EngineId = "nnr", Model = "b" }, new() { EngineId = "nnr", Model = "a" } };
+        var result = NoiseFavouritesMerge.Merge(before, after, current);
+        Assert.Equal(new[] { "nr2//", "nnr/b/", "nnr/a/Voice" }, Ids(result));
+        // The inputs are untouched.
+        Assert.Equal("", current[2].Name);
     }
 }

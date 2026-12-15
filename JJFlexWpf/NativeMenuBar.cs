@@ -4172,6 +4172,9 @@ public partial class NativeMenuBar : IDisposable
             audioConfig = new AudioOutputConfig();
         }
 
+        // The shared noise favourites as Settings opens with them: its Apply writes the list only when Settings
+        // itself changed it since, and then only that change (the words repair, Codex's blocker 1).
+        var favouritesAtOpen = AudioOutputConfig.CopyNoiseFavourites(audioConfig.NoiseFavourites);
         var dialog = new Dialogs.SettingsDialog(pttConfig, coarseStep, fineStep, licenseConfig, audioConfig);
         // With no radio the PTT tab edits a throwaway (its settings are saved
         // per operator beside a radio's configuration); the commit says so
@@ -4257,11 +4260,20 @@ public partial class NativeMenuBar : IDisposable
             // so a test can run the same path: AudioOutputConfig.PersistUserScope.
             if (!string.IsNullOrEmpty(rootConfigDir))
                 AudioOutputConfig.PersistUserScope(audioConfig, rootConfigDir);
-            // The noise favourites are shared (Sprint 49 words, S2): with no radio,
+            // The noise favourites are shared (Sprint 49 words, S2), and written only
+            // when Settings changed them, as that change alone, onto the list on disk
+            // (the words repair: an Apply that changed a volume put the list Settings
+            // opened with back over another instance's newer one). With no radio,
             // Settings edited a copy loaded from the root, while the noise controller
             // and its bracket keys read the window's config, which a disconnect leaves
-            // in place. Hand that one the new list too.
-            AudioOutputConfig.TakeNoiseFavourites(_window.CurrentAudioConfig, audioConfig);
+            // in place: that one takes the list now on disk.
+            if (!NoiseFavouritesMerge.Same(favouritesAtOpen, audioConfig.NoiseFavourites))
+            {
+                var onDisk = AudioOutputConfig.CommitSettingsFavourites(audioConfig, favouritesAtOpen, rootConfigDir);
+                favouritesAtOpen = AudioOutputConfig.CopyNoiseFavourites(audioConfig.NoiseFavourites);
+                if (_window.CurrentAudioConfig is { } live && !ReferenceEquals(live, audioConfig))
+                    live.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(onDisk ?? audioConfig.NoiseFavourites);
+            }
         };
 
         dialog.ShowDialog();

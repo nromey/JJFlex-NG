@@ -39,7 +39,7 @@ public sealed class SettingsChoicesKeptTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         var fields = FieldsSettingsWrites();
-        var missing = MissingFromSave(fields, AudioOutputConfig.PersistUserScope);
+        var missing = MissingFromSave(fields, SettingsSave);
         Assert.True(missing.Count == 0,
             "Settings writes these into the audio config, and with no radio connected the save Settings' OK makes "
             + "(AudioOutputConfig.PersistUserScope) does not keep them, so each is lost at the first connect and the "
@@ -75,7 +75,13 @@ public sealed class SettingsChoicesKeptTests
         // a whole-object save keeps every field, and the same save with one
         // field put back must be named, alone.
         NoiseReductionPerChannelTests.AssertWindowless();
-        var fields = FieldsSettingsWrites();
+        var all = FieldsSettingsWrites();
+        // The shared noise favourites have one writer (the words repair): a whole-object save never writes them,
+        // and the guard names them when only a whole save is made. Every other field a whole save keeps.
+        const string favourites = nameof(AudioOutputConfig.NoiseFavourites);
+        Assert.Contains(favourites, all);
+        Assert.Equal(new[] { favourites }, MissingFromSave(new[] { favourites }, (chosen, dir) => chosen.Save(dir)));
+        var fields = all.Where(f => f != favourites).ToList();
         Assert.Empty(MissingFromSave(fields, (chosen, dir) => chosen.Save(dir)));
         var missing = MissingFromSave(fields, (chosen, dir) =>
         {
@@ -396,6 +402,19 @@ public sealed class SettingsChoicesKeptTests
         "BrailleEnabled", "BrailleCellCount", "ShowPanadapter", "AnnounceSwrAfterTune", "SpeakConnectionProgress",
         "TuneDebounceEnabled", "TuneDebounceMs", "VoxSendKeysRadio", "OpusTxSampleRate", "PcOutputVolumeDb",
     };
+
+    /// <summary>
+    /// What Settings' OK or Apply persists with no radio connected, as NativeMenuBar's SettingsApplied runs it:
+    /// <see cref="AudioOutputConfig.PersistUserScope"/>, then the shared noise favourites through their one writer,
+    /// only when Settings changed them since it opened (<see cref="AudioOutputConfig.CommitSettingsFavourites"/>;
+    /// the words repair). Settings opened on the file as it stands, so that is the list it opened with.
+    /// </summary>
+    private static void SettingsSave(AudioOutputConfig chosen, string dir)
+    {
+        var atOpen = AudioOutputConfig.Load(dir).NoiseFavourites;
+        AudioOutputConfig.PersistUserScope(chosen, dir);
+        AudioOutputConfig.CommitSettingsFavourites(chosen, atOpen, dir);
+    }
 
     /// <summary>
     /// Runs every named field through <paramref name="save"/> and a reload,

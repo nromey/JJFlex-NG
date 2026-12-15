@@ -14,18 +14,33 @@ namespace JJFlexWpf
 
         /// <summary>
         /// Where the favourites are kept for every radio (Sprint 49 words, night question S2, Noel 2026-12-13: the
-        /// favourites are shared, the same for every radio): the app writes the list to the settings root's
-        /// audioConfig.xml. Called after every change to the list, from Home, the layer, Settings or Escape's put-back,
-        /// with or without a radio, because the controller's own save (the whole config) runs only while the receive
-        /// pipeline is up. Null in a test that does not need it.
+        /// favourites are shared, the same for every radio): the one writer, which applies the change from the first
+        /// list to the second onto the list in the settings root's audioConfig.xml
+        /// (<see cref="AudioOutputConfig.WriteNoiseFavourites"/>) and returns the list now there, or null when it
+        /// could not write. Called after every change to the list, from Home, the menu, the layer or Escape's
+        /// put-back, with or without a radio, because the controller's own save (the whole config) runs only while
+        /// the receive pipeline is up, and never writes the list. Null in a test that does not need it.
         /// </summary>
-        public Action<IReadOnlyList<NoiseFavourite>>? PersistFavourites { get; set; }
+        public Func<IReadOnlyList<NoiseFavourite>, IReadOnlyList<NoiseFavourite>, IReadOnlyList<NoiseFavourite>?>? PersistFavourites { get; set; }
 
-        /// <summary>Write the list where every radio reads it.</summary>
-        private void SaveFavourites()
+        /// <summary>
+        /// The list changed from <paramref name="before"/> to what the config holds now: write that change where
+        /// every radio reads it, and take the list that results, which also holds any change another running
+        /// instance made since this one last read it (the words repair, Codex's blocker 1). A change the open
+        /// layer made is also noted on its picture, so its Escape takes back that and nothing else.
+        /// </summary>
+        private void SaveFavourites(List<NoiseFavourite> before, string source)
         {
-            if (_config() is { } config) PersistFavourites?.Invoke(config.NoiseFavourites);
+            if (_config() is not { } config) return;
+            var after = AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites);
+            if (source == LayerSource && _live is { } snap)
+                snap.LayerFavourites = NoiseFavouritesMerge.Merge(before, after, snap.LayerFavourites ?? snap.Favourites);
+            if (PersistFavourites?.Invoke(before, after) is { } onDisk && !NoiseFavouritesMerge.Same(onDisk, config.NoiseFavourites))
+                config.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(onDisk);
         }
+
+        /// <summary>A copy of the list as it stands, for <see cref="SaveFavourites"/> to compare against.</summary>
+        private List<NoiseFavourite> FavouritesNow() => AudioOutputConfig.CopyNoiseFavourites(_config()?.NoiseFavourites);
 
         /// <summary>The favourites in bracket order. Empty when none is marked.</summary>
         public IReadOnlyList<NoiseFavourite> Favourites => _config()?.NoiseFavourites ?? new List<NoiseFavourite>();
@@ -73,16 +88,17 @@ namespace JJFlexWpf
             if (config == null || _catalog.Find(id) == null) return;
             Current = id;
             string? model = CurrentModel(id, direction);
+            var before = FavouritesNow();
             var existing = config.NoiseFavourites.FirstOrDefault(f => f.SameAs(id, model));
             var entry = existing ?? new NoiseFavourite { EngineId = id, Model = model };
             string name = FavouriteName(entry);
             if (existing != null) config.NoiseFavourites.Remove(existing);
             else config.NoiseFavourites.Add(entry);
+            SaveFavourites(before, source);
             // The favourites are the shared delay's set (#873).
             PublishSharedDelays();
             NoiseSettingsJournal.Record(NoiseJournalKind.Favourite, source, id, model ?? "", existing != null ? "favourite" : "", existing != null ? "" : "favourite");
             _persist();
-            SaveFavourites();
             Say(L(existing != null ? "audio.noise_surface.favourite_removed" : "audio.noise_surface.favourite_added", ("name", name)), SpeechSubject.NoiseFavourite);
         }
 
@@ -97,12 +113,13 @@ namespace JJFlexWpf
         {
             var config = _config();
             if (config == null || from < 0 || from >= config.NoiseFavourites.Count) return;
+            var before = FavouritesNow();
             var item = config.NoiseFavourites[from];
             config.NoiseFavourites.RemoveAt(from);
             int to = Math.Clamp(toPosition - 1, 0, config.NoiseFavourites.Count);
             config.NoiseFavourites.Insert(to, item);
+            SaveFavourites(before, "");
             _persist();
-            SaveFavourites();
         }
 
         /// <summary>Rename a favourite (optional; empty puts back the engine-and-model name).</summary>
@@ -110,9 +127,10 @@ namespace JJFlexWpf
         {
             var config = _config();
             if (config == null || index < 0 || index >= config.NoiseFavourites.Count) return;
+            var before = FavouritesNow();
             config.NoiseFavourites[index].Name = (name ?? "").Trim();
+            SaveFavourites(before, "");
             _persist();
-            SaveFavourites();
         }
 
         // ── The bracket keys ──

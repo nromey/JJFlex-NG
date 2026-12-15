@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Xml.Linq;
 using System.Xml.Serialization;
 
 namespace JJFlexWpf
@@ -623,27 +624,52 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// Write the noise favourites, and nothing else, into the settings root's audioConfig.xml (Sprint 49 words,
-        /// night question S2, Noel 2026-12-13: shared, the same for every radio). The noise controller calls it after
-        /// every change to the list: its own save writes the whole config only while the receive pipeline is up, so
-        /// a change made from Home with no radio, or after one disconnected, was lost at the next connect's load.
-        /// There is one audioConfig.xml (<see cref="CanonicalDir"/> folds a radio's folder onto the root), so
-        /// there was never a second list to migrate. False when there is no root or the write failed.
+        /// THE writer of the shared noise favourites (Sprint 49 words, night question S2, Noel 2026-12-13: shared,
+        /// the same for every radio; one write path, the words repair after Codex's blocker 1). Every change to the
+        /// list on disk comes through here: the noise controller's own edits (Home, the menu, the layer), Escape's
+        /// put-back, and Settings' Apply (<see cref="CommitSettingsFavourites"/>). A whole-config save never writes
+        /// the list (<see cref="WriteTo"/> keeps what the file holds).
         /// </summary>
-        public static bool PersistNoiseFavourites(IReadOnlyList<NoiseFavourite>? favourites, string rootConfigDir)
+        /// <remarks>
+        /// The caller says what the list was when it started (<paramref name="before"/>) and what it wants
+        /// (<paramref name="after"/>), and only that difference is applied to the list the file holds NOW
+        /// (<see cref="NoiseFavouritesMerge"/>): a copy held by a second running instance, or by Settings since it
+        /// opened, is a view from an earlier moment, and putting it back whole erased favourites added since.
+        /// There is one audioConfig.xml (<see cref="CanonicalDir"/> folds a radio's folder onto the root).
+        /// Returns the list now on disk, which the caller takes as its own; null when there is no root or the
+        /// write failed. Nothing is written when the caller changed nothing.
+        /// </remarks>
+        public static IReadOnlyList<NoiseFavourite>? WriteNoiseFavourites(string rootConfigDir,
+            IReadOnlyList<NoiseFavourite>? before, IReadOnlyList<NoiseFavourite>? after)
         {
-            if (string.IsNullOrWhiteSpace(rootConfigDir)) return false;
+            if (string.IsNullOrWhiteSpace(rootConfigDir)) return null;
             try
             {
                 var root = Load(rootConfigDir);
-                root.NoiseFavourites = CopyNoiseFavourites(favourites);
-                return root.WriteTo(CanonicalDir(rootConfigDir));
+                if (NoiseFavouritesMerge.Same(before, after)) return CopyNoiseFavourites(root.NoiseFavourites);
+                root.NoiseFavourites = NoiseFavouritesMerge.Merge(before, after, root.NoiseFavourites);
+                return root.WriteTo(CanonicalDir(rootConfigDir), writesNoiseFavourites: true)
+                    ? CopyNoiseFavourites(root.NoiseFavourites) : null;
             }
             catch (Exception ex)
             {
                 Trace.WriteLine("AudioOutputConfig: the noise favourites could not be saved: " + ex.GetType().Name + ": " + ex.Message);
-                return false;
+                return null;
             }
+        }
+
+        /// <summary>
+        /// Settings' OK or Apply, for the shared favourites: written only when Settings itself changed the list
+        /// since <paramref name="atOpen"/> (what it showed when it opened, or at its last Apply), and then merged
+        /// onto the list on disk (<see cref="WriteNoiseFavourites"/>). Returns the list now on disk, or null when
+        /// Settings changed nothing or there is no root to write. <see cref="PersistUserScope"/> does not carry the
+        /// favourites: an Apply that only changed a volume must not put back the list Settings opened with.
+        /// </summary>
+        public static IReadOnlyList<NoiseFavourite>? CommitSettingsFavourites(AudioOutputConfig chosen,
+            IReadOnlyList<NoiseFavourite>? atOpen, string? rootConfigDir)
+        {
+            if (chosen == null || NoiseFavouritesMerge.Same(atOpen, chosen.NoiseFavourites)) return null;
+            return string.IsNullOrWhiteSpace(rootConfigDir) ? null : WriteNoiseFavourites(rootConfigDir, atOpen, chosen.NoiseFavourites);
         }
 
         /// <summary>
@@ -718,10 +744,11 @@ namespace JJFlexWpf
             // them lost with no radio connected: all app-wide, the operator's or
             // this computer's (the queue depths are this computer's helper). The
             // favourites are NOT here: Home's noise layer changes them too, and they
-            // have their own road (Sprint 49 words, S2): every change is written to
-            // the root as it is made (PersistNoiseFavourites), a connect takes the
-            // root's list (TakeOperatorChoicesFrom), and PersistUserScope carries
-            // Settings' list.
+            // have their own road (Sprint 49 words, S2, and its repair): every change
+            // is written to the root as it is made, through the one writer
+            // (WriteNoiseFavourites), a connect takes the root's list
+            // (TakeOperatorChoicesFrom), and Settings' Apply writes its list only
+            // when it changed it (CommitSettingsFavourites).
             NoiseSayDelays = from.NoiseSayDelays;
             NoiseCrossFade = from.NoiseCrossFade;
             NoiseSwitchSpeech = from.NoiseSwitchSpeech;
@@ -1145,10 +1172,11 @@ namespace JJFlexWpf
             rootConfig.SpeechVerbosity = chosen.SpeechVerbosity;
             // #1339, batch 32: and every other setting Settings edits.
             rootConfig.TakeSettingsChoicesFrom(chosen);
-            // Sprint 49's noise favourites: shared, the same for every radio (Sprint 49
-            // words, night question S2, Noel 2026-12-13). Settings' list lands in the
-            // root here, and a connect takes the root's (TakeOperatorChoicesFrom).
-            rootConfig.NoiseFavourites = CopyNoiseFavourites(chosen.NoiseFavourites);
+            // Sprint 49's noise favourites are NOT carried here (the words repair,
+            // Codex's blocker 1): this ran on every Apply, so the list Settings opened
+            // with went back over one another instance had changed since. They have
+            // one writer, and Settings reaches it through CommitSettingsFavourites,
+            // only when Settings itself changed the list.
             rootConfig.Save(rootConfigDir);
         }
 
@@ -1161,7 +1189,7 @@ namespace JJFlexWpf
             WriteTo(CanonicalDir(configDir));
         }
 
-        private bool WriteTo(string configDir, bool writesPendingSliceOverwriteWarning = false)
+        private bool WriteTo(string configDir, bool writesPendingSliceOverwriteWarning = false, bool writesNoiseFavourites = false)
         {
             try
             {
@@ -1174,19 +1202,65 @@ namespace JJFlexWpf
                     PendingSliceOverwriteWarning = held;
                     PendingSliceOverwriteWarningTarget = heldFor;
                 }
+                // The shared noise favourites have one writer too
+                // (WriteNoiseFavourites), and every other save keeps the list the
+                // file holds (the words repair, Codex's blocker 1: a second instance's
+                // PC output volume save put its older list over a newer one). Unlike
+                // the choice above, the kept list is not copied into this config: an
+                // edit Settings has made to it in memory and not yet committed must
+                // not be undone by a save of the rest (the connected Apply saves the
+                // whole config first, then commits the favourites).
+                XElement? keptFavourites = null;
+                if (!writesNoiseFavourites && NoiseFavouritesOnDisk(path) is var (diskList, diskElement)
+                    && !NoiseFavouritesMerge.Same(diskList, NoiseFavourites))
+                    keptFavourites = diskElement;
                 // Anything this build writes is past the four-beat move, so a 5
                 // saved now is a choice and must not be "upgraded" on the next
                 // load, whichever path built this config (2026-10-29).
                 CountdownDefaultsVersion = Radios.CountdownSettings.CurrentDefaultsVersion;
                 var serializer = new XmlSerializer(typeof(AudioOutputConfig));
-                using var stream = File.Create(path);
-                serializer.Serialize(stream, this);
+                if (keptFavourites == null)
+                {
+                    using var stream = File.Create(path);
+                    serializer.Serialize(stream, this);
+                    return true;
+                }
+                var doc = new XDocument();
+                using (var writer = doc.CreateWriter()) serializer.Serialize(writer, this);
+                var mine = doc.Root?.Element(nameof(NoiseFavourites));
+                if (mine != null) mine.ReplaceWith(new XElement(keptFavourites));
+                else doc.Root?.Add(new XElement(keptFavourites));
+                doc.Save(path);
                 return true;
             }
             catch (Exception ex)
             {
                 Trace.WriteLine($"AudioOutputConfig.Save({configDir}) failed: {ex.Message}");
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// The noise favourites the file at <paramref name="path"/> holds, as a list and as the element itself, or
+        /// null when there is no readable file to keep them from. A file written before the favourites existed has
+        /// no element, which is an empty list.
+        /// </summary>
+        private static (List<NoiseFavourite> List, XElement Element)? NoiseFavouritesOnDisk(string path)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                var element = XDocument.Load(path).Root?.Element(nameof(NoiseFavourites))
+                              ?? new XElement(nameof(NoiseFavourites));
+                var serializer = new XmlSerializer(typeof(List<NoiseFavourite>), new XmlRootAttribute(nameof(NoiseFavourites)));
+                using var reader = element.CreateReader();
+                var list = (List<NoiseFavourite>?)serializer.Deserialize(reader) ?? new List<NoiseFavourite>();
+                return (list, element);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"AudioOutputConfig: could not read the noise favourites from {path}: {ex.Message}");
+                return null;
             }
         }
 
