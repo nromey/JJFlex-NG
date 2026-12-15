@@ -1,6 +1,8 @@
 // A FROZEN COPY of JJPortaudio/JJPortaudio/TxNoiseGate.cs as it stood at 8953bc2c, before
-// Sprint 49 Track I made it a downward expander. Test code only: the reference the
-// gate-setting equivalence test compares against, sample for sample. Never edit it.
+// Sprint 49 Track I made it a downward expander. Test code only: the old gate the
+// gate-setting comparison test measures the current gate against. That test was an
+// equality, sample for sample, until #1349's S3 changed the detector; it now requires
+// the difference it pins. Never edit it.
 using System;
 
 namespace Radios.Tests.Frozen

@@ -11,8 +11,10 @@ namespace Radios.Tests;
 /// <summary>
 /// Sprint 49 Track I, item 6: the transmit setup record at version 2 (the
 /// expander's settings, the equaliser, the de-esser, the stage order), the
-/// migration of a version 1 record (S7: a saved gate keeps exactly its sound;
-/// a new or off one starts at 2:1), and the round trip through the per-radio
+/// migration of a version 1 record (S7: a saved gate keeps its settings, the
+/// gate setting with no side-chain filter and no look-ahead; its sound follows
+/// the shared detector since #1349's S3, ruled "new" 2026-12-15; a new or off
+/// one starts at 2:1), and the round trip through the per-radio
 /// store and a preset. The live state's home (audioConfig.xml) is
 /// JJFlexWpf's and is tested there. Every file lives in a scratch folder.
 /// </summary>
@@ -115,7 +117,7 @@ public sealed class TxNoiseSetupVersionTwoTests : IDisposable
         return store;
     }
 
-    private static void AssertKeptItsSound(TxNoiseSetup s)
+    private static void AssertKeptItsGateSettings(TxNoiseSetup s)
     {
         Assert.Equal(TxNoiseSetup.CurrentVersion, s.Version);
         Assert.True(s.Gate.Enabled);
@@ -141,7 +143,7 @@ public sealed class TxNoiseSetupVersionTwoTests : IDisposable
     public void A_version_one_file_loads_from_the_store_with_its_gate_kept_and_the_new_stages_off()
     {
         var store = StoreWithVersionOne();
-        AssertKeptItsSound(store.Find(Radio, "Desk mic")!);
+        AssertKeptItsGateSettings(store.Find(Radio, "Desk mic")!);
         var headset = store.Find(Radio, "Headset")!;
         Assert.Equal(TxNoiseSetup.CurrentVersion, headset.Version);
         Assert.False(headset.Gate.Enabled);
@@ -156,7 +158,7 @@ public sealed class TxNoiseSetupVersionTwoTests : IDisposable
         File.WriteAllText(file, "<?xml version=\"1.0\" encoding=\"utf-8\"?><AudioChainPreset><Name>Old</Name>"
             + VersionOneSetupElement("TransmitNoise") + "</AudioChainPreset>");
         Assert.True(AudioChainPreset.TryLoad(file, out var preset, out _));
-        AssertKeptItsSound(preset.TransmitNoise!);
+        AssertKeptItsGateSettings(preset.TransmitNoise!);
     }
 
     // ── Repair 1, N1: the upgrade does not depend on element order (S7, Noel's ruling) ──
@@ -183,7 +185,7 @@ public sealed class TxNoiseSetupVersionTwoTests : IDisposable
         return rest.Insert(v, gate);
     }
 
-    /// <summary>What each shape must load as: the two old shapes keep the gate's sound exactly; a newer record is left exactly as it was read.</summary>
+    /// <summary>What each shape must load as: the two old shapes keep the gate's settings (the gate setting, no filter, no look-ahead); a newer record is left exactly as it was read.</summary>
     internal static void AssertShape(string shape, TxNoiseSetup s)
     {
         if (shape == "newer")
@@ -194,7 +196,7 @@ public sealed class TxNoiseSetupVersionTwoTests : IDisposable
             Assert.Equal(3f, s.Gate.LookAheadMs);
             return;
         }
-        AssertKeptItsSound(s);
+        AssertKeptItsGateSettings(s);
     }
 
     [Theory]
@@ -255,7 +257,7 @@ public sealed class TxNoiseSetupVersionTwoTests : IDisposable
     }
 
     [Fact]
-    public void The_old_per_microphone_gate_keeps_its_sound_and_the_recommended_one_is_new()
+    public void The_old_per_microphone_gate_keeps_its_settings_and_the_recommended_one_is_new()
     {
         var on = TxNoiseSetupMigration.FromConditioning("x", new TxConditioningSettings { GateEnabled = true, GateRangeDb = 22 });
         Assert.True(on.Gate.GateSetting);

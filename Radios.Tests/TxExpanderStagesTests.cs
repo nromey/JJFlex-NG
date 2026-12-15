@@ -131,7 +131,7 @@ namespace Radios.Tests
             Assert.InRange(g.AttenuationDb, 1.0, 2.0); // (4 - 1) x 0.5 dB
         }
 
-        // ── the gate setting is today's gate, sample for sample (S7) ──
+        // ── the gate setting against the old gate: what a migrated gate keeps, and where S3 changed it (#1349) ──
 
         private static float[] HarnessSignal()
         {
@@ -144,17 +144,19 @@ namespace Radios.Tests
         }
 
         /// <summary>
-        /// S7 ("a saved gate keeps its sound") is SET ASIDE on this branch, the S3
-        /// trial (#1349, Noel 2026-12-07: "yes"): the detector averages over ten
-        /// milliseconds, so the gate setting is no longer the old gate sample for
-        /// sample. Until the trial this test asserted exactly that equality on the
-        /// harness signal; it now pins what a migrated gate still keeps and where it
-        /// differs, so the change to saved gates is stated, not silent: audio well
-        /// over the threshold passes untouched, a long quiet stretch comes down by
-        /// the whole depth in both, and the two differ only around the edges.
+        /// S7 ("a saved gate keeps its sound") is SET ASIDE for the detector
+        /// (#1349: the S3 trial, Noel 2026-12-07 "yes"; saved gates take it too,
+        /// Noel 2026-12-15 "new"): the detector averages over ten milliseconds, so
+        /// the gate setting is no longer the old gate sample for sample. Until S3
+        /// this test asserted exactly that equality on the harness signal; it now
+        /// pins what a migrated gate still keeps and one place it differs, so the
+        /// change to saved gates is stated, not silent: audio well over the
+        /// threshold passes untouched in both, and a sustained stretch of quiet
+        /// hiss under the threshold comes down further with the new detector than
+        /// with the old one. It does not claim the two differ nowhere else.
         /// </summary>
         [Fact]
-        public void At_the_migrated_state_the_S3_trial_gate_keeps_the_old_gates_depth_and_passing_and_differs_only_at_the_edges()
+        public void At_the_migrated_state_the_gate_setting_passes_what_the_old_gate_passed_and_takes_quiet_hiss_down_further()
         {
             var oldGate = new FrozenTxNoiseGate { Enabled = true, ThresholdDb = -45f, AttackMs = 3, HoldMs = 150, ReleaseMs = 200, RangeDb = 25 };
             var newGate = new TxNoiseGate { Enabled = true, ThresholdDb = -45f, AttackMs = 3, HoldMs = 150, ReleaseMs = 200, RangeDb = 25,

@@ -78,15 +78,20 @@ namespace JJPortaudio
     /// depth 25 before this: 6:1 took the room down about 16.6 dB and 10:1
     /// only 12.8, a stronger setting turning it down less. With one dB per dB
     /// the attenuation at any reading rises with the ratio, so every stronger
-    /// stop turns the room down at least as much as a weaker one, and 2:1 is
-    /// exactly as it was. With no room known (the stage driven directly) the
+    /// stop turns the room down at least as much as a weaker one, and 2:1's
+    /// law is exactly as it was (this correction's own scope: the detector the
+    /// law reads changed separately, with #1349's S3, see
+    /// <see cref="ExpanderDetector"/>). With no room known (the stage driven directly) the
     /// knee is the close point, as before. 1:1 is no attenuation at all.</item>
     /// <item><b>The gate setting</b> (<see cref="GateSetting"/>): the fixed
     /// <see cref="RangeDb"/> attenuation whenever the decision is closed,
-    /// which is the gate as it was before the conversion, sample for sample.
-    /// It is a flag, not a large ratio, because no finite ratio reproduces
-    /// the old output exactly, and that exactness is what lets a saved gate
-    /// keep its sound (S7).</item>
+    /// which is the old gate's LAW. It is a flag, not a large ratio, because
+    /// no finite ratio reproduces that law, and when it was added that
+    /// exactness let a saved gate keep its sound sample for sample (S7). That
+    /// no longer holds: since #1349's S3 every setting reads the shared
+    /// average detector (<see cref="ExpanderDetector"/>), and Noel ruled on
+    /// 2026-12-15 ("new") that saved gates take it too. A migrated gate keeps
+    /// its settings and this law, not its old output.</item>
     /// <item><b>The side-chain filter</b> (ruled 2026-11-23 11:35): a band-pass
     /// on what the DETECTOR hears, never on the audio passed, so rumble below
     /// the voice and hiss above it do not open the stage. Zero delay on the
@@ -126,8 +131,10 @@ namespace JJPortaudio
         private volatile float _releaseMs = 200f;
         private volatile float _rangeDb = 25f;
         // The expander (Sprint 49 Track I). The DSP's own defaults are the
-        // gate as it was (gate setting, no side-chain filter, no look-ahead),
-        // so a TxNoiseGate made and used directly behaves exactly as before;
+        // old gate's settings (gate setting, no side-chain filter, no
+        // look-ahead), so a TxNoiseGate made and used directly has the old
+        // gate's law and configuration, on the shared detector since #1349's
+        // S3 (so not the old gate's output sample for sample);
         // the setup record carries the new expander's defaults (2:1, filter
         // on, 3 ms) and the conditioner puts them here.
         private volatile float _ratio = DefaultRatioToOne;
@@ -268,8 +275,10 @@ namespace JJPortaudio
 
         /// <summary>
         /// The top setting, the gate: a fixed <see cref="RangeDb"/> attenuation
-        /// whenever the decision is closed, exactly as before the conversion.
-        /// True by default on this class, so the DSP used directly is the old gate.
+        /// whenever the decision is closed, the old gate's law. True by default
+        /// on this class, so the DSP used directly has the old gate's law and
+        /// settings; its detector is the shared average since #1349's S3, so its
+        /// output is not the old gate's sample for sample.
         /// </summary>
         public bool GateSetting
         {
@@ -483,7 +492,8 @@ namespace JJPortaudio
                     // Above the room it eases off ONE dB per dB at every ratio
                     // (#1349 repair, see class remarks): the ratio's own slope,
                     // (ratio - 1), less (ratio - 2). That correction is exactly
-                    // zero at 2:1, so 2:1 is unchanged sample for sample.
+                    // zero at 2:1, so it leaves 2:1's law unchanged (its own
+                    // scope only: the detector changed separately, S3).
                     double attDb = ratioLess1 * (kneeDb - envDb);
                     if (roomKnown && envDb > roomDb) attDb += ratioLess2 * (envDb - roomDb);
                     attDb = Math.Min(rangeDb, attDb);
@@ -544,12 +554,14 @@ namespace JJPortaudio
     /// sum over ten milliseconds (one time constant, rising and falling
     /// alike), the way WDSP's expander averages its level (#1349, the S3
     /// trial on <c>sprint49/expander-trial-s3</c>, ruled by Noel 2026-12-07
-    /// "yes", setting aside the 23 November "saved gates keep their sound"
-    /// ruling for this trial only). ONE definition, used by
+    /// "yes"; then on 2026-12-15 "new": saved gates, hand-set thresholds
+    /// included, take it too, setting aside the 23 November "saved gates keep
+    /// their sound" ruling for this change; merged into 4.3 at
+    /// <c>f8b8cdb8</c>). ONE definition, used by
     /// <see cref="TxNoiseGate"/> and by the room's meter
     /// (<see cref="TxRoomFloor"/>), so the floor the threshold is set from is
     /// read on exactly what the stage compares with the threshold.
-    /// <para>Until this trial it was an envelope that rose in half a
+    /// <para>Before S3 it was an envelope that rose in half a
     /// millisecond and fell in fifty, so it rode the peaks of whatever it
     /// heard: in a pause it took a few hundred milliseconds to fall from a
     /// word to the room, so pauses under a second came down little. An
@@ -559,9 +571,15 @@ namespace JJPortaudio
     /// (<see cref="ToneBiasDb"/>, 2.8 dB over the tone's level, the figure
     /// measured for the old envelope and pinned by the WDSP mapping's tests),
     /// so a threshold set by hand opens on a steady tone exactly where it
-    /// did, and WDSP's mode is sent exactly what it was. The automatic
-    /// threshold does not see the constant at all: the room is read with
-    /// this same detector, so it cancels.</para>
+    /// did, and WDSP's mode is sent exactly what it was. An automatic
+    /// threshold the clamp leaves alone does not see the constant: the room is
+    /// read with this same detector, so it cancels from the gap the decision
+    /// and the ratio law use (up to rounding and the power floor). It does
+    /// NOT cancel against the threshold's fixed limits (-80 and -10 dB, the
+    /// <see cref="TxNoiseGate.ThresholdDb"/> clamp): when the room plus the
+    /// margin falls outside them, the threshold is held at the limit while the
+    /// detector still carries the constant, so the constant moves the
+    /// decision there, as it does for a threshold set by hand.</para>
     /// </summary>
     internal struct ExpanderDetector
     {

@@ -76,10 +76,13 @@ public sealed class TxNoiseGateSetup
     // The gate became a downward expander; these fields carry what it gained.
     // The DEFAULTS here are a newly switched-on expander's (S7, ruled
     // 2026-11-23 11:29: 2:1), with the side-chain filter on and 3 ms of
-    // look-ahead. A version 1 setup whose gate was ON keeps exactly its old
-    // sound: it migrates to the gate setting with the filter off and no
-    // look-ahead (TxNoiseSetup's Gate setter, the one place a loaded record
-    // passes through). Turning the stage off and on never changes these.
+    // look-ahead. A version 1 setup whose gate was ON keeps its old
+    // settings: it migrates to the gate setting with the filter off and no
+    // look-ahead (TxNoiseSetup.AfterLoad, the one place a loaded record
+    // passes through). It does not keep its old sound sample for sample:
+    // since #1349's S3 (Noel, 2026-12-15, "new") every gate reads the
+    // shared average detector, so a hand-set saved gate acts about 4 dB
+    // higher over the room than it did. Turning the stage off and on never changes these.
     // Every field here is a scalar, so the member-wise Clone carries it.
 
     // Each of the expander's fields notes that it was assigned, so a record
@@ -98,7 +101,7 @@ public sealed class TxNoiseGateSetup
     /// <summary>The expander's ratio, n:1. Used when <see cref="GateSetting"/> is off.</summary>
     public float RatioToOne { get => _ratio; set { _ratio = value; ExpanderFieldsRead = true; } }
 
-    /// <summary>The top setting, the gate: today's fixed-depth gate exactly. Explicit, never a large ratio.</summary>
+    /// <summary>The top setting, the gate: the old fixed-depth gate's law (on the shared detector since #1349's S3). Explicit, never a large ratio.</summary>
     public bool GateSetting { get => _gateSetting; set { _gateSetting = value; ExpanderFieldsRead = true; } }
 
     /// <summary>The side-chain filter on what the detector hears (ruled 2026-11-23 11:35).</summary>
@@ -116,8 +119,8 @@ public sealed class TxNoiseGateSetup
     // does not run, and is kept on save. Each mode keeps its own strength:
     // the ratio and gate setting above are the JJ mode's, the depth below is
     // the WDSP mode's, so switching back restores the other's setting. A
-    // record without these (version 2 from phase 1) is in the JJ mode,
-    // today's sound, so they need no version bump and no migration.
+    // record without these (version 2 from phase 1) is in the JJ mode, the
+    // mode it ran in, so they need no version bump and no migration.
 
     /// <summary>"jj" (the default) or "wdsp". See <see cref="ExpanderModes"/>.</summary>
     public string ExpanderMode { get; set; } = ExpanderModes.Jj;
@@ -127,9 +130,11 @@ public sealed class TxNoiseGateSetup
 
     /// <summary>
     /// What a version 1 record's gate becomes (S7): one that was on keeps its
-    /// sound exactly (the gate setting, no side-chain filter, no look-ahead);
-    /// one that was off takes the new expander's defaults, which it already
-    /// holds, so its first switch-on gets them.
+    /// settings and the old gate's law (the gate setting, no side-chain
+    /// filter, no look-ahead), on the shared detector since #1349's S3, so not
+    /// its old sound sample for sample; one that was off takes the new
+    /// expander's defaults, which it already holds, so its first switch-on
+    /// gets them.
     /// </summary>
     public void UpgradeFromVersion1()
     {
@@ -365,8 +370,9 @@ public sealed class TxCompressorSetup
 /// <summary>
 /// The transmit limiter as a setup carries it (Sprint 49 Track CL, #1278).
 /// Off when absent from a file: a setup saved before the limiter existed
-/// loads with it off, so nobody's transmit audio changes on upgrade (the
-/// principle Noel ruled for saved gates, S7, applied by extension). A NEW
+/// loads with it off, so an upgrade never switches a limiter on (the
+/// principle of Noel's saved-gates ruling, S7, applied by extension; S7
+/// itself was set aside for the gate's detector on 2026-12-15, #1349). A NEW
 /// setup starts with it on, at full scale: <see cref="ForNewSetup"/>.
 /// </summary>
 public sealed class TxLimiterSetup
@@ -556,7 +562,9 @@ public sealed class TxNoiseSetup
 
     /// <summary>
     /// Bring a record just READ from a file up to this version (S7, Noel's
-    /// ruling: saved gates keep exactly today's sound). Called by every home
+    /// ruling of 2026-11-23: saved gates keep their settings; their sound
+    /// follows the shared detector since #1349's S3, ruled "new" on
+    /// 2026-12-15). Called by every home
     /// as it loads (the per-radio store, a preset file and the preset store,
     /// and <c>audioConfig.xml</c>), once the whole record has been read, so
     /// the decision does not depend on the order the serializer met the
@@ -566,7 +574,7 @@ public sealed class TxNoiseSetup
     /// one; with none, it is 2 when the gate carries the expander's fields
     /// (only a version 2 build writes them) and 1 when it does not.</item>
     /// <item>Below 2: a gate that was on becomes the gate setting with no
-    /// side-chain filter and no look-ahead, today's sound exactly; one that
+    /// side-chain filter and no look-ahead, the old gate's settings; one that
     /// was off keeps the new defaults. The record is then version 2.</item>
     /// <item>2 or newer: untouched, a newer build's record included.</item>
     /// </list>
@@ -1024,15 +1032,15 @@ public static class TxNoiseSetupMigration
                 ReleaseMs = c.GateReleaseMs,
                 RangeDb = c.GateRangeDb,
             },
-        }.WithOldGateSound();
+        }.WithOldGateSettings();
     }
 
     /// <summary>
     /// The old per-microphone settings knew only the gate, so a gate that was
-    /// on there keeps exactly its sound here too (S7): the same upgrade a
-    /// version 1 setup gets.
+    /// on there keeps its settings here too (S7): the same upgrade a version 1
+    /// setup gets, on the shared detector since #1349's S3.
     /// </summary>
-    private static TxNoiseSetup WithOldGateSound(this TxNoiseSetup s)
+    private static TxNoiseSetup WithOldGateSettings(this TxNoiseSetup s)
     {
         s.Gate.UpgradeFromVersion1();
         return s;
