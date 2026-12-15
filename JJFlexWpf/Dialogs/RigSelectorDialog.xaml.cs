@@ -3480,6 +3480,35 @@ namespace JJFlexWpf.Dialogs
         /// claims SmartLink could not be reached. Only the operator's own close
         /// of a sign-in window is a cancel; every other failure still reports.
         /// </remarks>
+        /// <summary>
+        /// Whether the landing says the pass's result itself. Not when a
+        /// pending connect will resume and say its own sentence about the
+        /// radio, except on a list that came with radios, where the loaded
+        /// line comes before the connect's "Trying..." as it always has
+        /// (#1387 repair round 1). Pure.
+        /// </summary>
+        internal static bool LandingSaysResult(RemotePassOutcome outcome, bool pendingConnectWillResume)
+            => !pendingConnectWillResume || outcome == RemotePassOutcome.Live;
+
+        /// <summary>
+        /// Whether <see cref="ResumePendingConnect"/> would get as far as
+        /// speaking for <paramref name="outcome"/>: the same guards, read
+        /// before it runs. A cancelled sign-in, a closed window, or a row the
+        /// list no longer holds end it quietly.
+        /// </summary>
+        private bool PendingConnectWillResume(RemotePassOutcome outcome)
+        {
+            var serial = _pendingConnectSerial;
+            if (string.IsNullOrEmpty(serial)) return false;
+            if (outcome == RemotePassOutcome.SignInCancelled) return false;
+            if (!IsLoaded) return false;
+            lock (_radiosLock)
+            {
+                return _radiosList.Any(r =>
+                    string.Equals(r.Serial, serial, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
         private void ResumePendingConnect(RemotePassOutcome outcome)
         {
             var serial = _pendingConnectSerial;
@@ -3507,7 +3536,7 @@ namespace JJFlexWpf.Dialogs
             }
             if (row == null) return;
 
-            if (outcome != RemotePassOutcome.Live)
+            if (!RemotePassOutcomes.ListIsLive(outcome))
             {
                 _callbacks.ScreenReaderSpeak?.Invoke(
                     Lexicon.Get("connect.selector.smartlink_unreachable", ("radioName", RowName(row))), true);
@@ -4495,10 +4524,10 @@ namespace JJFlexWpf.Dialogs
                     _closeConnecting = null;
                 }
                 // Activate the selector and put focus on the radio list. On a
-                // zero-radio result the protocol layer (FlexBase.setupRemote)
-                // already speaks "No SmartLink radios available — the remote
-                // radio may be turned off" via ScreenReaderOutput.Speak with
-                // VerbosityLevel.Critical + interrupt:true. The RadiosBox
+                // zero-radio result the landing speaks "No SmartLink radios
+                // available — the remote radio may be turned off" at
+                // VerbosityLevel.Critical + interrupt:true; until #1387 the
+                // protocol layer (FlexBase.setupRemote) said it. The RadiosBox
                 // additionally carries AutomationProperties.Name "Radio list,
                 // empty, no radios found" so focus-landing alone re-confirms
                 // the empty state. We deliberately do NOT pop a modal
@@ -4554,7 +4583,10 @@ namespace JJFlexWpf.Dialogs
                 return;
             }
 
-            bool success = outcome == RemotePassOutcome.Live;
+            // The list's own state, from the operation that fetched it, never
+            // the transport's (#1387): a confirmed empty list is live; a list
+            // that never came is not, so Enter on a radio looks again.
+            bool success = RemotePassOutcomes.ListIsLive(outcome);
 
             if (_switchWaitingAccount != null)
             {
@@ -4573,8 +4605,12 @@ namespace JJFlexWpf.Dialogs
             }
 
             // The remote list is a state, not an event: the context menu's
-            // list item reads this to retitle itself.
-            if (success) _remoteListLive = true;
+            // list item reads this to retitle itself. EVERY landing sets it
+            // from its own outcome (#1387 repair round 1, Codex's blocker): a
+            // refresh whose list never came after an earlier good one must
+            // not leave the old answer standing, or Enter on a retained
+            // SmartLink row trusts a list that is no longer there.
+            _remoteListLive = success;
             MarkCachedRowsRefreshing(false);
             UpdateAccountAffordances();
 
@@ -4599,10 +4635,31 @@ namespace JJFlexWpf.Dialogs
             //
             // A pass an account switch started names the account instead
             // (#1233): the list the operator is reading changed owner.
-            if (switchedTo.Length > 0)
-                AnnounceAccountSwitchLanded(switchedTo, success);
-            else
-                AnnounceRemotePassResult(liveBefore, success);
+            //
+            // ONE sentence for the pass's result, and this is the layer that
+            // owns it (#1387): FlexBase.setupRemote no longer speaks an empty
+            // list, so a confirmed empty list is said here once, and a list
+            // that never came is said here too unless a pending connect is
+            // about to say so in its own words.
+            //
+            // A pending connect that WILL resume ends the pass with its own
+            // sentence about the radio (the walk's verdict, or "Could not
+            // reach SmartLink to look for..."), so an empty or missing list
+            // is not said over it as well (#1387 repair round 1). One that
+            // will not resume (its row is gone, or the window closed) says
+            // nothing, so the landing still does.
+            bool hadPending = _pendingConnectSerial != null;
+            if (LandingSaysResult(outcome, hadPending && PendingConnectWillResume(outcome)))
+            {
+                if (outcome == RemotePassOutcome.ListNotArrived)
+                    AnnounceListNotArrived();
+                else if (switchedTo.Length > 0)
+                    AnnounceAccountSwitchLanded(switchedTo, outcome);
+                else if (outcome == RemotePassOutcome.LiveEmpty)
+                    AnnounceConfirmedEmptyList();
+                else
+                    AnnounceRemotePassResult(liveBefore, success);
+            }
 
             // A connect intention that started this pass resumes
             // here — the double-Enter fix: the walk continues into
@@ -4610,7 +4667,6 @@ namespace JJFlexWpf.Dialogs
             // the dialog, so focus only when it did not. It gets the
             // whole outcome, not success: a sign-in the operator
             // cancelled ends the intention quietly (#1244).
-            bool hadPending = _pendingConnectSerial != null;
             if (hadPending) ResumePendingConnect(outcome);
             if (DialogResult != true) FocusRadioList();
         }
@@ -4630,10 +4686,12 @@ namespace JJFlexWpf.Dialogs
         /// radios it does not have. The list itself is unchanged; every row
         /// stays there to connect to.
         /// </remarks>
-        private void AnnounceAccountSwitchLanded(string email, bool success)
+        private void AnnounceAccountSwitchLanded(string email, RemotePassOutcome outcome)
         {
-            if (!success) return;
-            int live = AccountLiveRadioCount(email);
+            if (!RemotePassOutcomes.ListIsLive(outcome)) return;
+            // A confirmed empty list is the account's own answer (#1387): its
+            // count is none, whatever rows the list still shows.
+            int live = outcome == RemotePassOutcome.LiveEmpty ? 0 : AccountLiveRadioCount(email);
             string text = live == 0
                 ? Lexicon.Get("connect.selector.switch_landed_none", ("email", email))
                 : live == 1
@@ -4756,16 +4814,35 @@ namespace JJFlexWpf.Dialogs
         }
 
         /// <summary>
+        /// The account's SmartLink list arrived and is empty (#1387): said once,
+        /// here. It was said by FlexBase.setupRemote at Critical, interrupting,
+        /// and then this landing said "Remote loaded" over it as well; the
+        /// words and their level are the ones setupRemote used, so the operator
+        /// hears what they heard first, and only that.
+        /// </summary>
+        private void AnnounceConfirmedEmptyList()
+            => Radios.ScreenReaderOutput.Speak(Lexicon.Get("connect.smartlink.no_radios"),
+                Radios.VerbosityLevel.Critical, true, subject: Radios.Speech.SpeechSubject.RemoteListResult);
+
+        /// <summary>
+        /// The list was asked for and never came, a fresh session included
+        /// (#1387). The list is not live, so Enter on a SmartLink radio looks
+        /// again, and this sentence says so. Not said when a pending connect
+        /// is about to report the same failure in its own words.
+        /// </summary>
+        private void AnnounceListNotArrived()
+            => Radios.ScreenReaderOutput.Speak(Lexicon.Get("connect.selector.remote_list_not_arrived"),
+                Radios.VerbosityLevel.Critical, true, subject: Radios.Speech.SpeechSubject.RemoteListResult);
+
+        /// <summary>
         /// The single line a finished SmartLink pass gets: that remote is
         /// loaded, and how many radios are reachable.
         /// </summary>
         /// <remarks>
         /// Queued at Terse — the same gate the loaded-state line used, so an
         /// operator who has turned speech down still hears the answer to the
-        /// question they just asked. A failure says nothing here: the protocol
-        /// layer owns the failure wording (FlexBase.setupRemote speaks it at
-        /// Critical with interrupt), and papering a second sentence over it
-        /// would be the burst again in a worse place.
+        /// question they just asked. A failure says nothing here; a list that never came, and a
+        /// confirmed empty one, have their own lines in the landing (#1387).
         /// </remarks>
         private void AnnounceRemotePassResult(HashSet<string> liveBefore, bool success)
         {

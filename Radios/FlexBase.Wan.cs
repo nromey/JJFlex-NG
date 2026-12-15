@@ -1163,6 +1163,9 @@ namespace Radios
             // This pass's own answer (#1244): a cancel an earlier pass saw
             // (the picker's refresh) must not keep this one's failures quiet.
             SignInCancelledByOperator = false;
+            // And this pass's own list (#1387): nothing asked yet.
+            _passList = SmartLinkPassList.NotAsked;
+            _passAccount = "";
             bool rv = false;
             string jwt = null;
             // Declared up here, not where it is first assigned, because the
@@ -1229,10 +1232,13 @@ namespace Radios
                 goto setupRemoteDone;
             }
 
-            // Connect to SmartLink server
+            // Connect to SmartLink server. A session that was already
+            // connected gets only the short list wait, because the cycle
+            // below is this pass's own medicine for a reused session that
+            // sends no list (#1387, #1388): Noel's ruling of 2026-12-11.
             Tracing.TraceLine($"setupRemote: calling ConnectToSmartLink ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
             ConnectionProfiler.Current?.RecordEvent("smartlink_connect_begin");
-            connectResult = ConnectToSmartLink(jwt);
+            connectResult = ConnectToSmartLink(jwt, null, out _, reusedSessionListWaitMs: ReusedSessionListWaitMs);
             rv = connectResult == SmartLinkConnectResult.Success;
             ConnectionProfiler.Current?.RecordEvent("smartlink_connect_end", new Dictionary<string, object>
             {
@@ -1249,15 +1255,15 @@ namespace Radios
                 // session was already registered, then silently waited the full
                 // 10s timeout per retry. Tag the trace outcome so the Archive
                 // Browser can filter for this pattern and tell the user fast.
+                //
+                // Says nothing (#1387): the caller owns the sentence. The
+                // picker's landing says it, naming the account on a switch;
+                // a connect walk's verdict carries the report filed at the
+                // done label. Speaking here as well was two sentences for
+                // one fact.
                 TraceSessionContext.MarkOutcome(TraceSessionOutcome.NoRadios,
                     "SmartLink registered, server returned empty radio list");
                 TraceSessionContext.AddKeyEvent("smartlink_no_radios");
-                if (!SuppressSpeech)
-                {
-                    ScreenReaderOutput.Speak(
-                        Lexicon.Get("connect.smartlink.no_radios"),
-                        VerbosityLevel.Critical, true);
-                }
                 goto setupRemoteDone;
             }
 
@@ -1287,15 +1293,10 @@ namespace Radios
                 Tracing.TraceLine($"setupRemote: cycled retry returned {connectResult} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                 if (connectResult == SmartLinkConnectResult.NoRadios)
                 {
+                    // Says nothing: the caller owns the sentence (#1387).
                     TraceSessionContext.MarkOutcome(TraceSessionOutcome.NoRadios,
                         "SmartLink registered after session cycle, server returned empty radio list");
                     TraceSessionContext.AddKeyEvent("smartlink_no_radios_after_cycle");
-                    if (!SuppressSpeech)
-                    {
-                        ScreenReaderOutput.Speak(
-                            Lexicon.Get("connect.smartlink.no_radios"),
-                            VerbosityLevel.Critical, true);
-                    }
                     goto setupRemoteDone;
                 }
             }
@@ -1327,15 +1328,10 @@ namespace Radios
                     Tracing.TraceLine($"setupRemote: retry ConnectToSmartLink returned {connectResult} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                     if (connectResult == SmartLinkConnectResult.NoRadios)
                     {
+                        // Says nothing: the caller owns the sentence (#1387).
                         TraceSessionContext.MarkOutcome(TraceSessionOutcome.NoRadios,
                             "SmartLink registered after re-login, server returned empty radio list");
                         TraceSessionContext.AddKeyEvent("smartlink_no_radios_after_relogin");
-                        if (!SuppressSpeech)
-                        {
-                            ScreenReaderOutput.Speak(
-                                Lexicon.Get("connect.smartlink.no_radios"),
-                                VerbosityLevel.Critical, true);
-                        }
                     }
                 }
             }
@@ -1365,13 +1361,17 @@ namespace Radios
                         ("email", _currentAccount?.Email ?? Lexicon.Get("connect.selector.this_account"))),
                 });
             }
+            // #1387: what the list operation found, and for which account,
+            // from the operation itself rather than the transport.
+            _passList = PassListFrom(connectResult);
+            _passAccount = connectResult.HasValue ? (_currentAccount?.Email ?? "") : "";
             // #259: the operator expressed remote intent this session, so from
             // here on hold a presence session per saved account — whatever this
             // particular pass's outcome. A failed pass on ONE account is no
             // reason to keep every other account's radios a guess.
             EngageSmartLinkPresence();
             sw.Stop();
-            Tracing.TraceLine($"setupRemote: END result={rv} (total {sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+            Tracing.TraceLine($"setupRemote: END result={rv} list={_passList} account={(_passAccount.Length > 0 ? _passAccount : "none")} (total {sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
             return rv;
         }
 
@@ -1491,8 +1491,49 @@ namespace Radios
         /// <see cref="RefreshRemoteRadios"/>; <see cref="setupRemote"/> clears
         /// the cancel at the start of every pass.
         /// </summary>
+        /// <remarks>
+        /// <para><b>From the list, not the transport (#1387).</b> A pass that
+        /// asked SmartLink for its list is judged by what that operation
+        /// found: arrived with radios, arrived empty, or never came. A session
+        /// can stay connected while the list it was asked for never comes, so
+        /// "the session is live" is not "the list is live". Only a pass that
+        /// asked for no list (no token, or the account choice cancelled) is
+        /// judged by the session's state, as it was before.</para>
+        /// </remarks>
         public RemotePassOutcome RemotePassOutcome =>
-            RemotePassOutcomes.For(IsSmartLinkSessionLive, SignInCancelledByOperator);
+            RemotePassOutcomes.For(_passList, IsSmartLinkSessionLive, SignInCancelledByOperator);
+
+        /// <summary>
+        /// The account whose radio list the last SmartLink pass asked for, or
+        /// empty when it asked for none (#1387). Read beside
+        /// <see cref="RemotePassOutcome"/>.
+        /// </summary>
+        public string RemotePassAccount => _passAccount;
+
+        /// <summary>What the last <see cref="setupRemote"/> pass's list operation found (#1387).</summary>
+        private SmartLinkPassList _passList = SmartLinkPassList.NotAsked;
+
+        /// <summary>The account that pass asked under; empty when it asked for no list (#1387).</summary>
+        private string _passAccount = "";
+
+        /// <summary>
+        /// What a pass's final SmartLink answer says about its list (#1387).
+        /// Null means no list was asked for. A connect that failed at the
+        /// transport or server, a list that never came included, is
+        /// <see cref="SmartLinkPassList.NotArrived"/>; a refused sign-in is
+        /// <see cref="SmartLinkPassList.SignInRefused"/>. Pure.
+        /// </summary>
+        internal static SmartLinkPassList PassListFrom(SmartLinkConnectResult? result)
+        {
+            switch (result)
+            {
+                case SmartLinkConnectResult.Success: return SmartLinkPassList.Listed;
+                case SmartLinkConnectResult.NoRadios: return SmartLinkPassList.ListedEmpty;
+                case SmartLinkConnectResult.ConnectFailed: return SmartLinkPassList.NotArrived;
+                case SmartLinkConnectResult.AuthFailed: return SmartLinkPassList.SignInRefused;
+                default: return SmartLinkPassList.NotAsked;
+            }
+        }
 
         /// <summary>
         /// For a windowless test: stands in for the two sign-in windows, which
@@ -2431,6 +2472,47 @@ namespace Radios
         }
 
         /// <summary>
+        /// The full wait for a radio list, in milliseconds: for a session the
+        /// connect call dialled itself, and for every caller that has no cycle
+        /// to follow a shorter one (#1388).
+        /// </summary>
+        /// <remarks>
+        /// Unchanged from before #1388. Every list a fresh session was sent in
+        /// the kept traces (2026-12-12) arrived 61 to 245 ms after registration,
+        /// 170 to 449 ms after the call began, the far end of that from a
+        /// tester's SmartLink connections; ten seconds is the ceiling for a
+        /// slow link, not an expectation.
+        /// </remarks>
+        internal const int FreshSessionListWaitMs = 10000;
+
+        /// <summary>
+        /// The short wait for a radio list on a session that was already
+        /// connected before the call (#1388): Noel's ruling of 2026-12-11,
+        /// "about 2 seconds, then cycle", for the caller that cycles.
+        /// </summary>
+        /// <remarks>
+        /// <para>Every list a reused session sent in the kept traces arrived
+        /// within 4 ms of the call; the only two reused waits that failed ran
+        /// the whole ten seconds for nothing, and the cycled session then had
+        /// its list in about 60 ms. A wait too short for a slow link costs one
+        /// needless cycle, and the fresh session that follows has the full
+        /// wait; it can never report an empty list that was not.</para>
+        /// <para>Not yet measured over a slow remote link on a reused session:
+        /// no such sample exists on this machine (2026-12-12). Raise it if one
+        /// arrives near two seconds.</para>
+        /// </remarks>
+        internal const int ReusedSessionListWaitMs = 2000;
+
+        /// <summary>
+        /// The list wait for one connect call: the caller's short wait for a
+        /// session that was connected AND registered before the call, the
+        /// full wait for one the call dialled or registered itself (#1388;
+        /// #1387 repair round 1). Pure.
+        /// </summary>
+        internal static int ListWaitFor(bool reusedAndAlreadyRegistered, int reusedSessionListWaitMs)
+            => reusedAndAlreadyRegistered ? reusedSessionListWaitMs : FreshSessionListWaitMs;
+
+        /// <summary>
         /// Connects to SmartLink server with the given JWT.
         ///
         /// <para>
@@ -2471,8 +2553,17 @@ namespace Radios
         /// session without making it active, so the spoken status, the next
         /// connect's fallback and ReconnectRemote's question stay on the
         /// operator's account (integration pass, finding 1).</param>
+        /// <param name="reusedSessionListWaitMs">How long to wait for the list
+        /// when the session was already connected before this call (#1388):
+        /// <see cref="ReusedSessionListWaitMs"/> for a caller that cycles the
+        /// session when no list comes (setupRemote), so a reused session that
+        /// sends nothing costs about two seconds rather than ten. Every other
+        /// caller keeps <see cref="FreshSessionListWaitMs"/>, because it has no
+        /// cycle to follow a short wait. A session this call dials always gets
+        /// the full wait, so a slow link is never cut short.</param>
         private SmartLinkConnectResult ConnectToSmartLink(string jwt, string accountEmail,
-            out SmartLinkRegistrationEvidence.AccountList? serverPush, bool activateSession = true)
+            out SmartLinkRegistrationEvidence.AccountList? serverPush, bool activateSession = true,
+            int reusedSessionListWaitMs = FreshSessionListWaitMs)
         {
             serverPush = null;
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -2547,7 +2638,14 @@ namespace Radios
                 // sent it, and a second registration is at best a pointless
                 // server poke. TryClaimRegistration is the atomic answer to
                 // who sends it; the claim resets when the connection drops.
-                if (session.TryClaimRegistration())
+                //
+                // Whether THIS call sent it decides the list wait below
+                // (#1387 repair round 1, Codex): a session that was connected
+                // but not yet registered is answered for the first time by
+                // this call's registration, so its list gets the full wait,
+                // the same as a session this call dialled.
+                bool thisCallRegistered = session.TryClaimRegistration();
+                if (thisCallRegistered)
                 {
                     Tracing.TraceLine($"ConnectToSmartLink: session connected; ReRegister {API.ProgramName} Win10 jwt={jwt.Substring(0, Math.Min(20, jwt.Length))}... ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                     session.ReRegister(API.ProgramName, "Win10", jwt);
@@ -2625,9 +2723,16 @@ namespace Radios
                 }
                 else
                 {
-                const int listWaitMs = 10000;
+                // A reused session, connected AND registered before this
+                // call, gets the caller's short wait; a session this call
+                // dialled, or registered itself, gets the full wait (#1388,
+                // Noel's ruling of 2026-12-11; #1387 repair round 1).
+                bool reusedRegistered = sessionWasAlreadyConnected && !thisCallRegistered;
+                int listWaitMs = ListWaitFor(reusedRegistered, reusedSessionListWaitMs);
+                string sessionKind = reusedRegistered ? "reused, already registered"
+                    : sessionWasAlreadyConnected ? "reused, registered by this call" : "fresh";
 
-                Tracing.TraceLine($"ConnectToSmartLink: registration sent, waiting up to {listWaitMs / 1000}s for radio list (cached={myRadioList.Count}) ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                Tracing.TraceLine($"ConnectToSmartLink: {(thisCallRegistered ? "registration sent by this call" : "registration was already sent on this connection")}, waiting up to {listWaitMs / 1000.0:0.#}s for radio list on a {sessionKind} session (cached={myRadioList.Count}) ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                 // The latch is read through LatchReceived, which never
                 // looks inside an intake: the intake writes the latch and
                 // re-validates it as one step, and may take it back (#619).
@@ -2647,7 +2752,7 @@ namespace Radios
                     // apparent hanging on 2026-08-05, trace 20260805-171637),
                     // is the held list the call FOUND at its start, answered
                     // above without waiting.
-                    Tracing.TraceLine($"ConnectToSmartLink: TIMED OUT waiting for radio list after {listWaitMs / 1000}s ({sw.ElapsedMilliseconds}ms)", TraceLevel.Error);
+                    Tracing.TraceLine($"ConnectToSmartLink: TIMED OUT waiting for radio list after {listWaitMs / 1000.0:0.#}s on a {sessionKind} session ({sw.ElapsedMilliseconds}ms)", TraceLevel.Error);
                     return SmartLinkConnectResult.ConnectFailed;
                 }
                 } // end fresh-session wait path

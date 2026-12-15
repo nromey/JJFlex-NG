@@ -561,11 +561,11 @@ public sealed partial class ConnectOwnershipTests : IDisposable
             public void ListRadioOnSmartLink() => _radiosList[0].WanAvailable = true;
             // What StartRemoteFlow's completion does with the outcome its
             // discovery callback hands back, minus the window work: the pass is
-            // over, the list is live only on Live, and a pending connect gets
+            // over, the list is live only when it arrived (#1387), and a pending connect gets
             // the whole outcome.
             public void LandRemotePass(RemotePassOutcome outcome) {
                 _remoteDiscoveryInFlight = false;
-                if (outcome == RemotePassOutcome.Live) _remoteListLive = true;
+                if (RemotePassOutcomes.ListIsLive(outcome)) _remoteListLive = true;
                 if (_pendingConnectSerial != null) ResumePendingConnect(outcome);
             }
             private string RowName(RadioListItem radio) => "Test radio " + radio.Serial;

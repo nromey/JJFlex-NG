@@ -3376,6 +3376,9 @@ namespace Radios.Tests
                 "connect.selector.switch_landed_one",
                 "connect.selector.switch_landed_many",
                 "connect.smartlink.account.cancel_back_to_connect_name",
+                // ...and #1387 (junk box batch 33 lane D): a SmartLink pass
+                // whose radio list never came. WORDING PLACEHOLDER: DRAFT.
+                "connect.selector.remote_list_not_arrived",
                 // Junk box batch 32 (2026-12-11), #1288: Home's Offset field
                 // sets the transmit offset; it says the direction and the size.
                 // Words approved by Noel 2026-12-11.

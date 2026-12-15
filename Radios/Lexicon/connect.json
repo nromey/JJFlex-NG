@@ -513,6 +513,8 @@
   "connect.selector.remote_done_none": "Remote loaded. No radios online.",
   "connect.selector.remote_done_one": "Remote loaded. 1 radio online.",
   "connect.selector.remote_done_unchanged": "Remote loaded. {count} online, unchanged.",
+  "_note_1387_list_not_arrived": "WORDING PLACEHOLDER: DRAFT PROSE: junk box batch 33 lane D, 2026-12-12, #1387 (Noel's ruling of 2026-12-11: a list that never came, a fresh session included, is reported as not live and stays retryable on Enter). connect.selector.remote_list_not_arrived is said in Connect to Radio, at Critical, when a SmartLink pass asked for the account's radio list and it never came: the session was cycled and the fresh one stayed quiet too, or the server could not be reached. The list is NOT live afterwards, so pressing Enter on a SmartLink radio, or Refresh, asks again; the words should say the list did not come and that looking again is one key away, without blaming the operator's sign-in (it is fine). Also said on an account switch whose fetch failed this way. Not said when Enter on a radio started the pass: that connect says 'Could not reach SmartLink to look for {radioName}' instead. Replaces 'Remote loaded. No radios online.', which this case used to hear untruthfully. For Codex to word; not approved copy.",
+  "connect.selector.remote_list_not_arrived": {"text": "The SmartLink radio list did not arrive. Press Enter on a radio, or refresh, to look again.", "delivery": null},
   "connect.selector.remote_loaded_chatty": "Remote connection list loaded",
   "connect.selector.remote_loaded_terse": "Remote loaded",
   "connect.selector.remove_declined": "{rowName} was not removed.",
