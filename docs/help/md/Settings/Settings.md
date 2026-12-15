@@ -120,7 +120,7 @@ The **License** tab holds your class, band boundary announcements and two indepe
 - **FCC license class** offers Extra, General, Technician, Advanced and Novice. Advanced and Novice are marked as held but no longer issued. The app uses the class you select for the TX band lockout and sub-band announcements.
 - **Country** currently offers United States. JJ Flexible has a US band plan and a US 60 meter plan.
 - **TX band lockout** starts off. Your screen reader calls it **Prevent transmitting outside licensed bands**. When you turn it on, it checks where your signal falls and which modes the app’s US band plan allows for your class. See [License and transmit rules](License.md).
-- **Enforce 60 meter transmit rules** starts checked for each operator. It checks frequency, mode and signal fit on the four channels and the segment. It runs independently of **TX band lockout**. Tune and the antenna tuner have their own checks, and you set the power yourself. See [60 Meter Operation](../JJFlexibleHome/SixtyMeters.md).
+- **Enforce 60 meter transmit rules** starts checked for each operator. It checks frequency, mode and signal fit on the four channels and the segment. It runs independently of **TX band lockout**. Tune and the antenna tuner have their own checks, and you set the power yourself. See [60 Meter Operation](SixtyMeters.md).
 
 ## Configuration Files
 

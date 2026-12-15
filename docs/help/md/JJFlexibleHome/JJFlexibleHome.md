@@ -27,7 +27,7 @@ The JJ Flexible Home presents a sequence of fields that you move between by pres
 - **Transmit slice** — the slice selected for transmission
 - **Record** — press Space or Enter to start or stop recording this slice
 - **Recording length** — the recorded duration, when known; an older recording with no reported length has no duration shown
-- **Offset** — sets the direction and size of your FM repeater offset. This moves your transmit frequency by the offset you set. Type the size in whole kilohertz and press `Enter`, or finish with a direction key to set both at once. Press `Escape` to cancel the size you are typing. While the offset is in use, a plus or minus sign follows the frequency on Home and in braille. See [Offset Field Keys](../KeyboardReference/KeyboardReference.md#jj-flexible-home-offset-field-keys).
+- **Offset** — sets the direction and size of your FM repeater offset. This moves your transmit frequency by the offset you set. Type the size in whole kilohertz and press `Enter`, or finish with a direction key to set both at once. Press `Escape` to cancel the size you are typing. While the offset is in use, a plus or minus sign follows the frequency on Home and in braille. See [Offset Field Keys](KeyboardReference.md#jj-flexible-home-offset-field-keys).
 - **RIT** — Receiver Incremental Tuning
 - **XIT** — Transmitter Incremental Tuning
 

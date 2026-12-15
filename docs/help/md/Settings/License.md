@@ -17,6 +17,6 @@ The check applies to push to talk, transmit lock, voice sends, CW messages and t
 
 ## Enforce 60 meter transmit rules
 
-**Enforce 60 meter transmit rules** starts checked and works independently of **TX band lockout**. It checks frequency, mode and the signal’s fit on 60 meters. Power is yours to set. Tune, the antenna tuner and the Fix tool’s **Transmitter test** follow their own checks. See [60 Meter Operation](../JJFlexibleHome/SixtyMeters.md) for the channel stops and what the app checks.
+**Enforce 60 meter transmit rules** starts checked and works independently of **TX band lockout**. It checks frequency, mode and the signal’s fit on 60 meters. Power is yours to set. Tune, the antenna tuner and the Fix tool’s **Transmitter test** follow their own checks. See [60 Meter Operation](SixtyMeters.md) for the channel stops and what the app checks.
 
-If an enabled rule stops the Fix tool’s **Injected transmit** or **Spoken transmit** check, a dummy load declared at the station lets the tool ask whether you want to transmit for that run. See [The Fix tool](../AudioWorkshop/AudioWorkshop.md#the-fix-tool) for the choices.
+If an enabled rule stops the Fix tool’s **Injected transmit** or **Spoken transmit** check, a dummy load declared at the station lets the tool ask whether you want to transmit for that run. See [The Fix tool](AudioWorkshop.md#the-fix-tool) for the choices.
