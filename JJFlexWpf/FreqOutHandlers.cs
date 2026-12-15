@@ -3223,6 +3223,18 @@ public class FreqOutHandlers
     /// digits; empty when no size is being typed (#1288, decision 1).</summary>
     private string _offsetSizeBuffer = "";
 
+    /// <summary>
+    /// Enter on the Offset field, as presses (#1288 repair 9): the answer to
+    /// Enter with nothing typed is said once per press, not once per down/up
+    /// pair a screen reader sends for a held Enter. The project's door gate,
+    /// with its window (<see cref="Radios.FreshPressGate.SameChordWindowMs"/>).
+    /// Null until the first Enter, and again after any other key.
+    /// </summary>
+    private Radios.FreshPressGate? _offsetEnterPress;
+
+    /// <summary>The monotonic clock the Offset field's Enter gate reads; a test sets it.</summary>
+    internal static Func<long> OffsetPressClock { get; set; } = () => Environment.TickCount64;
+
     /// <summary>True while an offset size is typed on the Offset field and not
     /// yet set or dropped (#1288 repair 1, N5: Escape must reach the field).</summary>
     internal bool OffsetSizeBeingTyped => _offsetSizeBuffer.Length > 0;
@@ -3260,6 +3272,10 @@ public class FreqOutHandlers
     /// </summary>
     internal bool OffsetEntryKey(FlexBase rig, Key key, char ch, ModifierKeys mods, bool repeat, Func<bool> registryBound, KeyEventArgs? e)
     {
+        // Any other key ends a run of Enters (repair 9): a reader's down/up
+        // pairs for a held Enter never have another key between them, so an
+        // Enter after a digit, Escape or a direction is a new press.
+        if (key != Key.Enter) _offsetEnterPress = null;
         if (ch >= '0' && ch <= '9')
         {
             // A sixth digit is refused rather than echoed and dropped (#1288
@@ -3267,8 +3283,13 @@ public class FreqOutHandlers
             // Enter still sets them (repair 7; the size refusal said the size
             // was wrong, and it was not).
             string? typed = FlexBase.AppendOffsetSizeDigit(_offsetSizeBuffer, ch);
+            // The limit sentence interrupts (repair 9), as the digit echoes
+            // do: it is the answer to the key just pressed. Queued, it waited
+            // behind the fifth digit's echo, and the reader's own cut of that
+            // echo for this same key withdrew it unspoken (8600 bench,
+            // 2026-12-12: "5" cancelled by key D6, the limit withdrawn behind it).
             if (typed == null)
-                SayRepeaterOffset(Lexicon.Get("settings.offset.size_digit_limit"));
+                SayRepeaterOffset(Lexicon.Get("settings.offset.size_digit_limit"), interrupt: true);
             else
             {
                 _offsetSizeBuffer = typed;
@@ -3284,6 +3305,9 @@ public class FreqOutHandlers
         }
         if (key == Key.Enter && _offsetSizeBuffer.Length > 0)
         {
+            // This press is answered by what the commit says; marked, so the
+            // pairs a reader sends while Enter stays down are more of it.
+            OffsetEnterPress.NewRefusal(OffsetPressClock());
             CommitOffsetSize(rig);
             return true;
         }
@@ -3299,7 +3323,11 @@ public class FreqOutHandlers
             // key-down and clears the entry, and its repeats would then ask
             // for a size right after, sharing the commit line's subject. A
             // screen reader that sends a held key as separate presses (JAWS's
-            // down/up pairs) is not told apart: each is a fresh press.
+            // down/up pairs, about 250 ms apart, none flagged a repeat) is
+            // answered once per press by the door gate (repair 9): an Enter
+            // inside its window of the last one, with no other key between,
+            // is more of that press and says nothing; one after it is asked.
+            if (!OffsetEnterPress.NewRefusal(OffsetPressClock())) return true;
             SayRepeaterOffset(Lexicon.Get("settings.offset.size_entry_required"));
             return true;
         }
@@ -3379,10 +3407,12 @@ public class FreqOutHandlers
                 Radios.ScreenReaderOutput.CurrentVerbosity)
             : "";
 
-    private static void SayRepeaterOffset(string sentence)
+    private Radios.FreshPressGate OffsetEnterPress => _offsetEnterPress ??= new Radios.FreshPressGate();
+
+    private static void SayRepeaterOffset(string sentence, bool interrupt = false)
     {
         if (string.IsNullOrEmpty(sentence)) return;
-        Radios.ScreenReaderOutput.Speak(sentence, VerbosityLevel.Terse,
+        Radios.ScreenReaderOutput.Speak(sentence, VerbosityLevel.Terse, interrupt,
             subject: Radios.Speech.SpeechSubject.RepeaterOffset);
     }
 
