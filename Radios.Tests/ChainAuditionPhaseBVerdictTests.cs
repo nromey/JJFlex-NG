@@ -71,11 +71,27 @@ namespace Radios.Tests
                 ? At(v, key, ("floor", "-50.0")) : At(v, key);
             Assert.True(said > threshold, "the source must come after the threshold sentence");
             // The existing sentences keep their places: the change before the threshold.
-            Assert.True(v.IndexOf("WORDING PLACEHOLDER: the chain changed", StringComparison.Ordinal) is >= 0 and var change && change < threshold);
+            Assert.True(v.IndexOf(Lexicon.Get("audio.audition.verdict.change").Split('{')[0], StringComparison.Ordinal) is >= 0 and var change && change < threshold);
             // And only the one source is said.
             foreach (var other in new[] { "audio.audition.verdict.threshold_from_take", "audio.audition.verdict.threshold_from_live",
                          "audio.audition.verdict.threshold_default", "audio.audition.verdict.threshold_by_hand" })
                 if (other != key) Assert.DoesNotContain(Lexicon.Get(other, ("floor", "-50.0")), v);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(float.NaN)]
+        [InlineData(float.NegativeInfinity)]
+        public void From_this_take_with_no_measured_floor_the_reading_names_no_loudness_figure(float? floor)
+        {
+            // Sprint 49 words (round four): no finite floor has its own row, never a "?" figure.
+            var chain = new Chain { Source = AuditionThresholdSource.FromThisTake, Floor = floor };
+            string v = Verdict(chain);
+            int threshold = At(v, "audio.audition.verdict.threshold", ("threshold", "-42.0"));
+            Assert.True(At(v, "audio.audition.verdict.threshold_from_take_no_loudness") > threshold);
+            Assert.DoesNotContain(Lexicon.Get("audio.audition.verdict.threshold_from_take").Split('{')[0] + "?", v);
+            Assert.DoesNotContain("LUFS on a separate loudness scale", v);
+            Assert.DoesNotContain("WORDING PLACEHOLDER", v);
         }
 
         [Fact]

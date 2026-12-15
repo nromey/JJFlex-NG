@@ -308,7 +308,9 @@ namespace Radios.Tests
             Assert.Contains("EarconPlayer.LeaderInvalidTone();", said);
             Assert.Contains("Lexicon.Get(\"audio.audition.recording_not_heard\"", said);
             Assert.Contains("VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.ComputerRecorder", said);
-            Assert.Contains("\"audio.audition.recording_not_heard\": {\"text\": \"WORDING PLACEHOLDER: DRAFT PROSE:", Source("Radios/Lexicon/audio.json"));
+            // A classified row with its approved words (Sprint 49 words, 2026-12-15), no longer a draft.
+            Assert.Contains("\"audio.audition.recording_not_heard\": {\"text\": \"", Source("Radios/Lexicon/audio.json"));
+            Assert.DoesNotContain("\"audio.audition.recording_not_heard\": {\"text\": \"WORDING PLACEHOLDER", Source("Radios/Lexicon/audio.json"));
             // And only "Said" opens.
             Assert.Contains("public static bool LetsItOpen(Outcome outcome) => outcome == Outcome.Said;", Code(Source("Radios/SaidInFull.cs")));
 

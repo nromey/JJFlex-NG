@@ -891,11 +891,17 @@ namespace Radios
                 ? AuditionLiveClause.Figure : AuditionLiveClause.None;
         }
 
-        /// <summary>The sentence saying where the threshold came from (DRAFT PROSE keys).</summary>
+        /// <summary>
+        /// The sentence saying where the threshold came from. From this take, the
+        /// background's loudness is said only when it was measured: with no finite
+        /// floor the reading says the same without a figure (Sprint 49 words, round
+        /// four), never a placeholder figure.
+        /// </summary>
         private static string ThresholdSourceSentence(AuditionThresholdSource source, float? floor) => source switch
         {
-            AuditionThresholdSource.FromThisTake =>
-                Lexicon.Get("audio.audition.verdict.threshold_from_take", ("floor", floor is float f ? Number(f) : "?")),
+            AuditionThresholdSource.FromThisTake => floor is float f && float.IsFinite(f)
+                ? Lexicon.Get("audio.audition.verdict.threshold_from_take", ("floor", Number(f)))
+                : Lexicon.Get("audio.audition.verdict.threshold_from_take_no_loudness"),
             AuditionThresholdSource.LiveFigure => Lexicon.Get("audio.audition.verdict.threshold_from_live"),
             AuditionThresholdSource.Default => Lexicon.Get("audio.audition.verdict.threshold_default"),
             _ => Lexicon.Get("audio.audition.verdict.threshold_by_hand"),
