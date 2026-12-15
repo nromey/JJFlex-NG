@@ -99,10 +99,12 @@ public sealed class NoiseLayerStageKeysTests
         }
         Assert.Equal(ruled.Length, ruled.Select(r => r.Chord).Distinct().Count());
         Assert.Contains(NoiseLayerKeys.LearnRoomKey, NoiseLayerKeys.ShiftAltChords);
-        // The parametric's row moved with its words; the new rows are drafts for Codex.
-        Assert.Contains("parametric", rows.Single(r => r.KeyDisplay == "Ctrl+Shift+E").Description);
-        foreach (string display in new[] { "Ctrl+E", "Ctrl+K", "Ctrl+L", "Ctrl+P", "Shift+Alt+L" })
-            Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", rows.Single(r => r.KeyDisplay == display).Description);
+        // The parametric's row moved, and every row is worded now (Sprint 49 words): the radio's equaliser on Ctrl+E,
+        // the computer's on Ctrl+Shift+E, never the other way round.
+        Assert.Contains("computer's parametric", rows.Single(r => r.KeyDisplay == "Ctrl+Shift+E").Description);
+        Assert.Contains("radio's own", rows.Single(r => r.KeyDisplay == "Ctrl+E").Description);
+        foreach (string display in new[] { "Ctrl+E", "Ctrl+Shift+E", "Ctrl+K", "Ctrl+L", "Ctrl+P", "Shift+Alt+L" })
+            Assert.DoesNotContain("PLACEHOLDER", rows.Single(r => r.KeyDisplay == display).Description);
     }
 
     // ── Ctrl+E: the radio's own equaliser ──

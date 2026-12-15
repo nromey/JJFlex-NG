@@ -1241,7 +1241,8 @@ public static class KeyInventory
         // Ctrl+E; its row moves to Ctrl+Shift+E with its words unchanged.
         new(NoiseLayerContext, "Noise layer", "Ctrl+E", Radios.Lexicon.Get("audio.noise_layer.row.radio_eq"),
             new[] { "equaliser", "equalizer", "eq", "graphic", "radio", "nine", "bands", "tone", "receive", "transmit", "toggle", "switch" }, "Radio", "DSP"),
-        new(NoiseLayerContext, "Noise layer", "Ctrl+Shift+E", "Switch the parametric equaliser, and put the arrows on its bands",
+        // Worded by Codex (noise keys words, 2026-12-07, item 21), applied in Sprint 49 words.
+        new(NoiseLayerContext, "Noise layer", "Ctrl+Shift+E", "Switch the computer's parametric equaliser on or off for the selected receive or transmit direction. Use the arrows to select bands and adjust their fields.",
             new[] { "equaliser", "equalizer", "eq", "parametric", "bands", "tone", "shape", "computer", "toggle", "switch" }, "Radio", "DSP"),
         new(NoiseLayerContext, "Noise layer", "Ctrl+Y", "Switch the de-esser, transmit only, and put the arrows on its levers",
             new[] { "de-esser", "deesser", "sibilance", "ess", "s sounds", "transmit", "computer", "toggle", "switch" }, "Radio", "DSP"),
