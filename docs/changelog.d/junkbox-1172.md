@@ -1,3 +1,8 @@
+---
+tasks: [1172]
+keys: [SixtyMeterChannelUp, SixtyMeterChannelDown]
+spoken: [connect.home.sixty_meter_channel, connect.home.sixty_meter_channel_arriving]
+---
 - To cycle through the US 60 meter channels and segment, press Alt+Shift+Up Arrow or Alt+Shift+Down Arrow. There are four channel stops now. The former 5,358.5 kilohertz channel is no longer a stop.
 - When you move to a 60 meter channel, JJ Flexible sets the dial to the center in CW. In upper sideband or Digital USB, it sets the dial 1.5 kilohertz below center. You'll hear the dial frequency and, if the app requests a mode change, “switching to” followed by the mode. I'm super excited to spend more time on 60 meters now that the channel keys take care of the dial. With “Enforce 60 meter transmit rules” on, JJ Flexible can block a signal wider than 2.8 kilohertz or one that crosses a channel or segment edge. It lets RTTY through this check without judging its bandwidth. You still set the power yourself. When you type a frequency, JJ Flexible uses the dial frequency you entered.
 - When you move to a channel, CW or Digital USB now stays selected. Lower sideband switches to upper sideband. Digital LSB and RTTY switch to Digital USB to follow the FCC's 60 meter channel requirements.

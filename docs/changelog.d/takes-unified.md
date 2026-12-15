@@ -1,3 +1,10 @@
+---
+tasks: [864, 999]
+settings: [RadioConfig.AudioCheckSavePlaybackTakes = true]
+keys: ["JJ key, Alt+T"]
+spoken: [audio.takes.kind.radio_recording, audio.takes.kind.off_air, audio.takes.kind.looped_back, audio.takes.save_playback, audio.reference.finished_release_ptt, audio.check.radio_still_transmitting]
+confirmed: 2026-12-12
+---
 - A take is a recording JJ Flexible saves on this computer so you can listen back. The Play Takes window lists them newest first, from any radio or method. You can play a take, compare it with another one, read its details, add a note, save a copy as WAV or FLAC, or delete it. To open the window, press Alt+Shift+T or press Ctrl+J, then Alt+T. You can also choose the “Play takes” button in the Check Your Audio tool.
 - When you compare two takes, you can now read whether mic gain, the compander, the speech processor or the transmit equalizer changed. The comparison tells you if more than one setting changed.
 - On the Method field in the Check Your Audio tool, you'll find clearer names for the three methods that make a take. They are “Radio recording”, “Heard on the air” and “Looped back”.
