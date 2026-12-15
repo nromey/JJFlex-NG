@@ -132,9 +132,9 @@ public sealed class TxClaritySurfaceTests
             b.Unkey();
             Assert.Equal(value, b.Noise.DynamicsNumber(lever), 3);
             Assert.Equal(TxDynamicsEditorModel.ValueOf(lever, TxAudioConditioning.CaptureClarity()), b.Noise.DynamicsNumber(lever), 3);
-            // The label and the Ctrl+F1 text are keys that exist (DRAFT PROSE until Codex words them), and name JJ Clarity.
-            Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE: JJ Clarity", Lexicon.Get(lever.LabelKey));
-            Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", Lexicon.Get(lever.HelpKey));
+            // The label and the Ctrl+F1 text are keys that exist, worded (Sprint 49 words).
+            Assert.DoesNotContain("PLACEHOLDER", Lexicon.Get(lever.LabelKey));   // worded (Sprint 49 words)
+            Assert.DoesNotContain("PLACEHOLDER", Lexicon.Get(lever.HelpKey));
         }
         // Each one moved its OWN field: all six differ from a new Clarity's, and from each other's band.
         var s = TxAudioConditioning.ClaritySetup;
@@ -1045,11 +1045,17 @@ public sealed class TxClaritySurfaceTests
             ("when", Lexicon.Get("audio.clarity_suggest.fact_unknown"))), report[1]);
         Assert.Equal(Lexicon.Get("audio.clarity_suggest.radio_was", ("processor", "True"), ("processor_level", "50"),
             ("compander", "False"), ("compander_level", "30"), ("mic_gain", "42")), report[2]);
-        Assert.Contains(report, s => s.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE: Brightness: your voice is", StringComparison.Ordinal) && s.Contains("suggested"));
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.brightness.proposed", ("mix", Fig(o.Offer!.Proposed.High.MixPercent))), report);
         Assert.Contains(Lexicon.Get("audio.clarity_suggest.can_keep_switches_on"), report);
-        Assert.Contains(Lexicon.Get("audio.clarity_suggest.retained_recording", ("file", "take-2026-11-24-230000")), report);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.retained_recording"), report);
         Assert.Equal(Lexicon.Get("audio.clarity_suggest.changes_nothing"), report[^1]);
         Assert.DoesNotContain(report, s => s.Contains("clipping", StringComparison.OrdinalIgnoreCase) || s.Contains("free of", StringComparison.OrdinalIgnoreCase));
+        // More details (round four): the radio's settings with its switches said as on and off, and which recording was used.
+        var details = ClaritySuggestFlow.Details(o);
+        Assert.Equal(Lexicon.Get("audio.clarity_suggest.details.radio_was", ("processor", Lexicon.Get("audio.noise_surface.state.on")), ("processor_level", "50"),
+            ("compander", Lexicon.Get("audio.noise_surface.state.off")), ("compander_level", "30"), ("mic_gain", "42")), details[0]);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.details.retained_recording", ("file", "take-2026-11-24-230000")), details);
+        Assert.DoesNotContain(details, s => s.Contains('{') || s.Contains("PLACEHOLDER", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1076,10 +1082,12 @@ public sealed class TxClaritySurfaceTests
         Assert.InRange(real - e.PredictedLiftDb, -0.1, 0.1);
         // The report says it straight after the brightness suggestion, numbers formatted with their unit.
         var report = ClaritySuggestFlow.Report(o);
-        int brightness = report.ToList().FindIndex(s => s.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE: Brightness: your voice is", StringComparison.Ordinal));
+        int brightness = report.ToList().IndexOf(Lexicon.Get("audio.clarity_suggest.brightness.proposed", ("mix", Fig(o.Offer.Proposed.High.MixPercent))));
         Assert.True(brightness >= 0);
         Assert.Equal(ClaritySuggestFlow.ExpectSentence(e), report[brightness + 1]);
-        Assert.Contains(ClaritySuggestFlow.Decibels(e.PredictedLiftDb), report[brightness + 1]);
+        // The figure itself is in More details (round four), in the brightness estimate's own line.
+        Assert.Contains(ExpectDetail(e), ClaritySuggestFlow.Details(o));
+        Assert.Contains(ClaritySuggestFlow.Decibels(e.PredictedLiftDb), ExpectDetail(e));
     }
 
     [Fact]
@@ -1088,18 +1096,31 @@ public sealed class TxClaritySurfaceTests
         var closes = new ClarityLiftPrediction(4, 4.02, 4.02, 6.9, ClarityLiftLimit.None, 1600, 2500);
         var most = closes with { PredictedLiftDb = 2.3, SolvedLiftDb = 2.3, MostLiftDb = 2.3, Limit = ClarityLiftLimit.Ranges };
         var guard = closes with { PredictedLiftDb = 1.0, Limit = ClarityLiftLimit.PeakGuard };
-        Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", ClaritySuggestFlow.ExpectSentence(closes));
         var three = new[] { closes, most, guard }.Select(ClaritySuggestFlow.ExpectSentence).ToList();
         Assert.Equal(3, three.Distinct().Count());
-        Assert.Equal(Lexicon.Get("audio.clarity_suggest.brightness.expect", ("lift", "4 " + Lexicon.Get("audio.unit.decibels")),
-            ("shortfall", "4 " + Lexicon.Get("audio.unit.decibels")), ("most", "6.9 " + Lexicon.Get("audio.unit.decibels")), ("low", "1600"), ("high", "2500")), three[0]);
+        // The main report says what the estimate means; the figures are in More details (round four).
+        Assert.Equal(Lexicon.Get("audio.clarity_suggest.brightness.expect"), three[0]);
+        Assert.Equal(Lexicon.Get("audio.clarity_suggest.brightness.expect_most"), three[1]);
+        Assert.Equal(Lexicon.Get("audio.clarity_suggest.brightness.expect_guard"), three[2]);
+        Assert.All(three, t => Assert.DoesNotContain("PLACEHOLDER", t, StringComparison.Ordinal));
         // One decibel is singular, and so is a figure that rounds to one; anything else, zero included, is plural; never below zero.
         Assert.Equal("1 " + Lexicon.Get("audio.unit.decibel"), ClaritySuggestFlow.Decibels(1.0));
         Assert.Equal("1 " + Lexicon.Get("audio.unit.decibel"), ClaritySuggestFlow.Decibels(1.04));
         Assert.Equal("1.1 " + Lexicon.Get("audio.unit.decibels"), ClaritySuggestFlow.Decibels(1.06));
         Assert.Equal("0 " + Lexicon.Get("audio.unit.decibels"), ClaritySuggestFlow.Decibels(-0.3));
-        Assert.Contains("1 " + Lexicon.Get("audio.unit.decibel"), ClaritySuggestFlow.ExpectSentence(guard));
         Assert.NotEqual(Lexicon.Get("audio.unit.decibel"), Lexicon.Get("audio.unit.decibels"));
+        Assert.Equal("decibel", Lexicon.Get("audio.unit.decibel"));
+        // A gap is SIGNED (round four): "minus 1 decibel", singular by the rounded size, never minus zero.
+        string minus = Lexicon.Get("audio.field.minus");
+        Assert.Equal(minus + " 1 " + Lexicon.Get("audio.unit.decibel"), ClaritySuggestFlow.SignedDecibels(-1.0));
+        Assert.Equal(minus + " 1 " + Lexicon.Get("audio.unit.decibel"), ClaritySuggestFlow.SignedDecibels(-0.96));
+        Assert.Equal(minus + " 1.2 " + Lexicon.Get("audio.unit.decibels"), ClaritySuggestFlow.SignedDecibels(-1.24));
+        Assert.Equal("6 " + Lexicon.Get("audio.unit.decibels"), ClaritySuggestFlow.SignedDecibels(6.0));
+        Assert.Equal("1 " + Lexicon.Get("audio.unit.decibel"), ClaritySuggestFlow.SignedDecibels(1.04));
+        Assert.Equal("0 " + Lexicon.Get("audio.unit.decibels"), ClaritySuggestFlow.SignedDecibels(-0.04));   // no minus zero
+        Assert.Equal("0 " + Lexicon.Get("audio.unit.decibels"), ClaritySuggestFlow.SignedDecibels(0.0));
+        Assert.Equal(minus + " 1.2", ClaritySuggestFlow.Signed(-1.2));
+        Assert.Equal("0", ClaritySuggestFlow.Signed(-0.01));
     }
 
     [Fact]
@@ -1241,10 +1262,21 @@ public sealed class TxClaritySurfaceTests
         Assert.True(o.Result.Guard.Withdrawn);
         Assert.False(o.CanKeep);                                    // withdrawn: no Keep
         var report = ClaritySuggestFlow.Report(o);
-        Assert.Contains(Lexicon.Get("audio.clarity_suggest.guard_withdrawn"), report);
+        // The band refusals say the withdrawal, so the recap is not said again (round four); with the compressor
+        // off there is no makeup gain to turn down, and the refusal stands alone.
+        Assert.Contains(report, s => s == Lexicon.Get("audio.clarity_suggest.brightness.withdrawn") || s == Lexicon.Get("audio.clarity_suggest.fullness.withdrawn"));
+        Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.guard_withdrawn"), report);
+        Assert.False(o.CompressorOn);
+        Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.peak_retry_compressor"), report);
         // Overs that were there before are said, never called fixed.
         Assert.True(o.Result.Guard.OverFullScaleBefore > 0);
-        Assert.Contains(report, s => s.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE: Your audio already goes past full scale", StringComparison.Ordinal));
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.already_past_full_scale"), report);
+        // Their counts, and the peak figures, are in More details.
+        var details = ClaritySuggestFlow.Details(o);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.details.already_past_full_scale",
+            ("before", o.Result.Guard.OverFullScaleBefore.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            ("after", o.Result.Guard.OverFullScaleAfter.ToString(System.Globalization.CultureInfo.InvariantCulture))), details);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.details.peak_ceiling", ("ceiling", "0")), details);
         // The control: judged at the chain's OUTPUT, the limiter holds every render to the ceiling and the guard sees nothing to refuse.
         var renders = Twin(f.Chain, Ssb).PrepareClarity(Voice(1.3), Rate, CancellationToken.None, null, out _)!;
         var raw = o.Result.Proposal!;
@@ -1394,21 +1426,22 @@ public sealed class TxClaritySurfaceTests
         var offer = o.Offer!.Proposed;
         var report = ClaritySuggestFlow.Report(o);
         _out.WriteLine($"shortfall {e.ShortfallDb:F2}: offer {offer.High}; predicted {e.PredictedLiftDb:F2} ({e.Limit}); lowered from {e.LoweredFromTuneHz}; tried {string.Join(", ", e.TunesTried)}");
-        int brightness = report.ToList().FindIndex(s => s.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE: Brightness: your voice is", StringComparison.Ordinal));
+        int brightness = report.ToList().IndexOf(Lexicon.Get("audio.clarity_suggest.brightness.proposed", ("mix", Fig(offer.High.MixPercent))));
         Assert.True(brightness >= 0);
         string loweredPrefix = Lexicon.Get("audio.clarity_suggest.brightness.tune_lowered").Split('{')[0];
+        var details = ClaritySuggestFlow.Details(o);
         if (lower)
         {
             Assert.Equal(1600f, offer.High.TuneHz);
             Assert.Equal(2000f, e.LoweredFromTuneHz);
             Assert.True(e.ClosesTheShortfall);
-            // Named in the offer, straight after the suggestion (which says the new tune), before what it is expected to do.
-            Assert.Contains("1600", report[brightness]);
+            // Announced straight after the suggestion, before what it is expected to do; its frequencies are in More details (round four).
             Assert.Equal(ClaritySuggestFlow.TuneLoweredSentence(e), report[brightness + 1]);
-            Assert.Contains("2000", report[brightness + 1]);
-            Assert.Contains("1600", report[brightness + 1]);
-            Assert.Contains(ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb!.Value), report[brightness + 1]);
             Assert.Equal(ClaritySuggestFlow.ExpectSentence(e), report[brightness + 2]);
+            Assert.Contains(Lexicon.Get("audio.clarity_suggest.details.brightness.tune_lowered", ("from", "2000"),
+                ("most_from", ClaritySuggestFlow.Decibels(e.MostAtFirstTuneDb!.Value)), ("to", "1600")), details);
+            Assert.Contains(ProposedDetail(true, offer.High), details);
+            Assert.Contains("1600", ProposedDetail(true, offer.High));
         }
         else
         {
@@ -1418,6 +1451,8 @@ public sealed class TxClaritySurfaceTests
             Assert.True(e.ClosesTheShortfall);
             Assert.DoesNotContain(report, s => s.StartsWith(loweredPrefix, StringComparison.Ordinal));
             Assert.Equal(ClaritySuggestFlow.ExpectSentence(e), report[brightness + 1]);
+            Assert.Contains(ProposedDetail(true, offer.High), details);
+            Assert.Contains("2000", ProposedDetail(true, offer.High));
         }
 
         // Before is the setting in force, at the tune in force; after is the guarded offer, at the offered tune:
@@ -1458,10 +1493,11 @@ public sealed class TxClaritySurfaceTests
         Assert.False(e.LowerTuneRefusedByPeakGuard);   // the voice, not the peaks (Codex's B2 is the other case)
         Assert.Equal(ClarityLiftLimit.Ranges, e.Limit);
         var report = ClaritySuggestFlow.Report(o);
-        Assert.Contains(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", ("shortfall", e.ShortfallDb.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)),
-            ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb)), ("lowest", "1600")), report);
-        Assert.DoesNotContain(report, s => s.StartsWith(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift").Split('{')[0], StringComparison.Ordinal)
-            && !s.Contains("1600", StringComparison.Ordinal));
+        // Plain in the report: lower starting frequencies were tried too; how low, and the most predicted, in More details (round four).
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower"), report);
+        Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift"), report);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.details.brightness.cannot_lift_lower", ("lowest", "1600"), ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb))),
+            ClaritySuggestFlow.Details(o));
     }
 
     // ── repair 2 of the solve (2026-12-07, Codex's B2): a useful lower starting frequency the peak guard refused is not "nothing could help" ──
@@ -1582,6 +1618,22 @@ public sealed class TxClaritySurfaceTests
 
     private static string Said(string key, params (string, object?)[] args) => Lexicon.Get(key, args);
 
+    /// <summary>A band's settings line in More details, assembled from the band itself (round four).</summary>
+    private static string ProposedDetail(bool high, ClarityBand band) =>
+        Said(high ? "audio.clarity_suggest.details.brightness.proposed" : "audio.clarity_suggest.details.fullness.proposed",
+            ("mix", Fig(band.MixPercent)), ("tune", Fig(band.TuneHz, "0")), ("drive", ClaritySuggestFlow.Decibels(band.DriveDb)),
+            ("harmonics", Said("audio.clarity_suggest.details.harmonics." + band.Harmonics.ToString().ToLowerInvariant())));
+
+    /// <summary>The brightness estimate's line in More details, its figures from the prediction (round four).</summary>
+    private static string ExpectDetail(ClarityLiftPrediction e) =>
+        Said(e.Limit switch
+        {
+            ClarityLiftLimit.None => "audio.clarity_suggest.details.brightness.expect",
+            ClarityLiftLimit.PeakGuard => "audio.clarity_suggest.details.brightness.expect_guard",
+            _ => "audio.clarity_suggest.details.brightness.expect_most",
+        }, ("low", Fig(e.RegionLowHz, "0")), ("high", Fig(e.RegionHighHz, "0")), ("lift", ClaritySuggestFlow.Decibels(e.PredictedLiftDb)),
+            ("solved", ClaritySuggestFlow.Decibels(e.SolvedLiftDb)), ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb)));
+
     /// <summary>What every measured report opens with, for a take <see cref="ShapedOffAirTake"/> made.</summary>
     private static List<string> Opening(string mode = "USB") => new()
     {
@@ -1594,11 +1646,14 @@ public sealed class TxClaritySurfaceTests
         Said(high ? "audio.clarity_suggest.brightness.proposed" : "audio.clarity_suggest.fullness.proposed", ("shortfall", Fig(shortfallDb)), ("mix", Fig(band.MixPercent)), ("tune", Fig(band.TuneHz, "0")),
             ("drive", Fig(band.DriveDb)), ("harmonics", NoiseController.ClarityHarmonicsName(TxClarityHarmonics.ToWord(band.Harmonics))));
 
-    /// <summary>What the guard did, as the report says it: from the guard's own facts, asserted per row.</summary>
+    /// <summary>What the guard did, as the report says it: from the guard's own facts, asserted per row. The withdrawal
+    /// recap only when no band's own refusal already says it (round four).</summary>
     private static IEnumerable<string> GuardLines(ClaritySuggestFlow.Outcome o)
     {
         if (o.Result.Guard is not { } g) yield break;
-        if (g.Withdrawn) yield return Said("audio.clarity_suggest.guard_withdrawn");
+        var final = o.Offer ?? g.Proposal;
+        bool bandsSayIt = ClaritySuggestFlow.PeakRefusal(true, final.Brightness, o.Result.Prediction) || ClaritySuggestFlow.PeakRefusal(false, final.Fullness, null);
+        if (g.Withdrawn) { if (!bandsSayIt) yield return Said("audio.clarity_suggest.guard_withdrawn"); }
         else if (g.Reduced) yield return Said("audio.clarity_suggest.guard_reduced", ("steps", g.Steps.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         if (g.OverFullScaleBefore > 0) yield return Said("audio.clarity_suggest.already_past_full_scale", ("samples", g.OverFullScaleBefore.ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
@@ -1967,7 +2022,7 @@ public sealed class TxClaritySurfaceTests
                 var p = o.Result.Proposal!;
                 Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, p.Brightness);
                 return new(f, o, fromMost ? noSummary : new[] { nothingNeeded, canKeep, canKeepOn }, () => Build(o,
-                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : ProposedLine(true, p.Proposed.High, Ps(o)), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : Said("audio.clarity_suggest.brightness.unchecked"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
                     fromMost ? Array.Empty<string>() : new[] { recordingNeeded }));
             }
             case "not rendered, the rule proposes":
@@ -1984,7 +2039,7 @@ public sealed class TxClaritySurfaceTests
                 var p = o.Result.Proposal!;
                 Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, p.Brightness);
                 return new(f, o, fromMost ? noSummary : new[] { nothingNeeded, canKeep, canKeepOn, recordingNeeded }, () => Build(o,
-                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : ProposedLine(true, p.Proposed.High, Ps(o)), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : Said("audio.clarity_suggest.brightness.unchecked"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
                     fromMost ? Array.Empty<string>()
                         : new[] { Said("audio.clarity_suggest.cannot_render", ("reason", Lexicon.Get(o.RenderRefusal!.UnavailableKey, o.RenderRefusal.UnavailableArgs.ToArray()))) }));
             }
@@ -2086,6 +2141,17 @@ public sealed class TxClaritySurfaceTests
         foreach (var line in report) _out.WriteLine("  " + line);
         foreach (var never in r.MustNot) Assert.DoesNotContain(never, report);
         Assert.Equal(r.Expected(), report);
+        // More details from the same outcome (round four): every line whole, no placeholder, no "?" figure, and,
+        // when there is a measurement, the radio's settings first.
+        var details = ClaritySuggestFlow.Details(r.Outcome);
+        foreach (var line in details) _out.WriteLine("  | " + line);
+        Assert.NotEmpty(details);
+        Assert.All(report.Concat(details), s => Assert.False(s.Contains('{') || s.Contains('}') || s.Contains("PLACEHOLDER", StringComparison.Ordinal)
+            || s.Contains(" ? ", StringComparison.Ordinal) || s.Contains("-", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.IsMatch(s, @"(^|\s)-\d"), s));
+        if (r.Outcome.Result.Available)
+            Assert.StartsWith(Lexicon.Get("audio.clarity_suggest.details.radio_was").Split('{')[0], details[0], StringComparison.Ordinal);
+        // Never a line of the main report repeated in the details.
+        Assert.Empty(report.Intersect(details));
     }
 
     [Fact]
@@ -2645,14 +2711,16 @@ public sealed class TxClaritySurfaceTests
         using var f = new FlowBench();
         f.Take = OffAirTake(f.Root);
         f.Current = TxAudioConditioning.CaptureClarity();
-        string at48k(string rate) => Lexicon.Get("audio.audition.verdict.rendered_at_48k", ("rate", rate));
+        // Plain in the report (round four); the live rate as a figure in More details.
+        string otherRate = Lexicon.Get("audio.clarity_suggest.other_live_rate");
+        string at48k(string rate) => Lexicon.Get("audio.clarity_suggest.details.other_live_rate", ("rate", rate));
         string aside(string mode) => Lexicon.Get("audio.clarity_suggest.stands_aside", ("mode", mode));
         string none = Lexicon.Get("audio.clarity_suggest.no_live_chain");
-        (ClaritySuggestFlow.Outcome Outcome, IReadOnlyList<string> Report) Run(AuditionLiveState? live)
+        (ClaritySuggestFlow.Outcome Outcome, IReadOnlyList<string> Report, IReadOnlyList<string> Details) Run(AuditionLiveState? live)
         {
             f.Live = live;
             var o = f.Flow().Run(CancellationToken.None, null);
-            return (o, ClaritySuggestFlow.Report(o));
+            return (o, ClaritySuggestFlow.Report(o), ClaritySuggestFlow.Details(o));
         }
 
         // The control: a voice mode at 48 kHz. Nothing to qualify.
@@ -2660,16 +2728,18 @@ public sealed class TxClaritySurfaceTests
         Assert.True(usb.Outcome.CanKeep);
         Assert.True(usb.Outcome.Rendered);
         Assert.Equal(48000u, usb.Outcome.Live!.TransmitRateHz);
-        Assert.DoesNotContain(usb.Report, s => s == at48k("48") || s == aside("USB") || s == none);
+        Assert.DoesNotContain(usb.Report, s => s == otherRate || s == aside("USB") || s == none);
+        Assert.DoesNotContain(usb.Details, s => s == at48k("48"));
 
         // The live stream at 16 kHz: the renders are still 48 kHz, and the report says so. Keep is still offered.
         var slow = Run(Live("USB", 16000));
         Assert.True(slow.Outcome.CanKeep);
         Assert.Equal(16000u, slow.Outcome.Live!.TransmitRateHz);
-        Assert.Contains(at48k("16"), slow.Report);
+        Assert.Contains(otherRate, slow.Report);
+        Assert.Contains(at48k("16"), slow.Details);
         Assert.DoesNotContain(aside("USB"), slow.Report);
         Assert.NotEqual(usb.Report, slow.Report);
-        Assert.True(slow.Report.ToList().IndexOf(at48k("16")) < slow.Report.ToList().IndexOf(Lexicon.Get("audio.clarity_suggest.can_keep_switches_on")));
+        Assert.True(slow.Report.ToList().IndexOf(otherRate) < slow.Report.ToList().IndexOf(Lexicon.Get("audio.clarity_suggest.can_keep_switches_on")));
 
         // CW: the live chain stands aside, so nothing here is what is being sent now. Said; Keep is still offered.
         var cw = Run(Live("CW", 48000));
@@ -2679,7 +2749,8 @@ public sealed class TxClaritySurfaceTests
         Assert.NotEqual(usb.Report, cw.Report);
         // Both at once.
         var both = Run(Live("DIGU", 24000));
-        Assert.Contains(at48k("24"), both.Report);
+        Assert.Contains(otherRate, both.Report);
+        Assert.Contains(at48k("24"), both.Details);
         Assert.Contains(aside("DIGU"), both.Report);
 
         // No radio: no live chain at all. The pass still runs and offers; it says the renders are the saved settings alone.
@@ -2695,12 +2766,14 @@ public sealed class TxClaritySurfaceTests
         var hot = Run(Live("USB", 16000));
         Assert.False(hot.Outcome.CanKeep);
         Assert.True(hot.Outcome.Result.Guard!.Withdrawn);
-        Assert.Contains(at48k("16"), hot.Report);
+        Assert.Contains(otherRate, hot.Report);
+        Assert.Contains(at48k("16"), hot.Details);
         // With no recording of the operator's voice nothing was rendered, so there is nothing to qualify.
         f.Retained = null;
         var unrendered = Run(Live("CW", 16000));
         Assert.False(unrendered.Outcome.Rendered);
-        Assert.DoesNotContain(unrendered.Report, s => s == at48k("16") || s == aside("CW") || s == none);
+        Assert.DoesNotContain(unrendered.Report, s => s == otherRate || s == aside("CW") || s == none);
+        Assert.DoesNotContain(at48k("16"), unrendered.Details);
 
         // Nothing was changed by any of it.
         Assert.False(b.X.Chain.HasDeferredChanges);

@@ -114,6 +114,18 @@ namespace JJFlexWpf
             public string TakeRadio { get; init; } = "";
             /// <summary>When the measured off-air take was made, from its header; null when not recorded.</summary>
             public DateTimeOffset? TakeMade { get; init; }
+            /// <summary>The measured take's transmit filter edges as its header recorded them, hertz; empty when not recorded.</summary>
+            public string TakeFilterLow { get; init; } = "";
+            public string TakeFilterHigh { get; init; } = "";
+            /// <summary>
+            /// Whether the compressor ran in the renders the peak guard judged, and its makeup gain there (Sprint 49
+            /// words, round four): turning makeup gain down is the one direct way to give the peaks room, so the
+            /// report advises it only when the compressor was on with makeup gain to take away.
+            /// </summary>
+            public bool CompressorOn { get; init; }
+            public float? CompressorMakeupDb { get; init; }
+            /// <summary>Whether the rendered compressor's makeup gain is above the least it can be set to.</summary>
+            public bool CompressorMakeupAboveMinimum => CompressorOn && CompressorMakeupDb is float makeup && makeup > TxCompressorSettings.MinMakeupDb;
             /// <summary>Whether Keep would also switch JJ Clarity on (it is off now).</summary>
             public bool KeepSwitchesOn => Offer != null && !Current.Enabled;
             public bool CanKeep => Offer != null;
@@ -164,7 +176,7 @@ namespace JJFlexWpf
         {
             var current = (_sources.Current() ?? new TxClaritySetup()).Clone();
             string? directory = _sources.NewestOffAirTake();
-            string mode = "", takeRadio = "";
+            string mode = "", takeRadio = "", filterLow = "", filterHigh = "";
             DateTimeOffset? takeMade = null;
             if (directory != null)
             {
@@ -176,6 +188,8 @@ namespace JJFlexWpf
                     mode = header.Get("mode") ?? "";
                     takeRadio = FirstSaid(header.Get("nickname"), header.Get("model"), header.Get("serial"));
                     if (DateTimeOffset.TryParse(header.Get("created-utc"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var made)) takeMade = made;
+                    filterLow = Hertz(header.Get("tx-filter-low"));
+                    filterHigh = Hertz(header.Get("tx-filter-high"));
                 }
                 catch (Exception) { mode = ""; }
             }
@@ -239,6 +253,8 @@ namespace JJFlexWpf
                 Retained = retained?.Kind ?? RetainedKind.None,
                 RetainedName = retained == null ? "" : Path.GetFileNameWithoutExtension(retained.Path),
                 RenderRefusal = refusal, Offer = offer, Pair = pair, Rate = rate,
+                TakeFilterLow = filterLow, TakeFilterHigh = filterHigh,
+                CompressorOn = renders?.CompressorOn ?? false, CompressorMakeupDb = renders?.CompressorMakeupDb,
             };
         }
 
@@ -263,26 +279,55 @@ namespace JJFlexWpf
             : FormattableString.Invariant($"; rendered at 48 kHz, live rate {live.TransmitRateHz} Hz, live mode {live.TransmitMode}")
                 + (live.ChainStandsAside ? ", the live chain stands aside" : "");
 
+        /// <summary>A header's hertz figure as the details say it, whole; empty when absent or not a number.</summary>
+        private static string Hertz(string? value) =>
+            double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double hz) && double.IsFinite(hz) ? N(hz, "0") : "";
+
         private static string FirstSaid(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? "";
 
         /// <summary>A take's date and time as the report says it: the operator's own long date and short time.</summary>
         internal static string WhenText(DateTimeOffset made) => made.ToLocalTime().ToString("f", CultureInfo.CurrentCulture);
 
-        // ── The report: assembled sentences, every one a DRAFT PROSE key ──
+        // ── The report: plain first, then More details (round four, 2026-12-13, #736) ──
+        //
+        // The main report says what was found and what is suggested in plain words; the figures, the
+        // settings and the reasons are in More details. Both are read from the SAME final outcome. Every
+        // sentence is a whole lexicon row, worded by Codex (round four) and applied as written.
 
         private static string N(double value, string format = "0.#") => value.ToString(format, CultureInfo.InvariantCulture);
 
         private static string Fact(string? value) => string.IsNullOrWhiteSpace(value) ? Lexicon.Get("audio.clarity_suggest.fact_unknown") : value!;
 
         /// <summary>
-        /// What the pass found, as the sentences an operator hears, in order:
-        /// which recording it measured, what the radio was doing to it, what
-        /// it found and proposes for each band, what the peak guard did, which
-        /// of the operator's own recordings it used, what Keep would do, and
-        /// that nothing has been changed. A refusal says why and what is
-        /// needed. It never says the chain is free of clipping.
+        /// The final outcome every sentence is chosen from: the offer, else what the guard left of the solved
+        /// proposal, else (no recording, or the chain not rendered, so nothing was solved or guarded) the
+        /// rule's proposal. Never the rule's first proposal once the solve and the guard have superseded it
+        /// (repair 3, 2026-12-07, Codex's B3).
         /// </summary>
-        internal static IReadOnlyList<string> Report(Outcome o)
+        private static ClarityProposal? Final(Outcome o) => o.Offer ?? o.Result.Guard?.Proposal ?? o.Result.Proposal;
+
+        /// <summary>
+        /// Whether a band's final judgement is a PEAK refusal: nothing is offered because the preview raised
+        /// the peaks, not because of the voice. Withdrawn by the guard, or (brightness) a useful lower
+        /// starting frequency the guard refused. The compressor advice follows the last of these.
+        /// </summary>
+        internal static bool PeakRefusal(bool high, ClarityJudgement judgement, ClarityLiftPrediction? prediction) => judgement switch
+        {
+            ClarityJudgement.Proposed or ClarityJudgement.AlreadyEnough or ClarityJudgement.RegionOutsidePassband => false,
+            ClarityJudgement.AtTheRulesMost or ClarityJudgement.CannotLiftItMeasurably => high && prediction is { RefusedLowerTuneHz: not null },
+            _ => true,
+        };
+
+        /// <summary>
+        /// What the pass found, as the sentences an operator hears, in order (round four's main report): which
+        /// recording it checked and whose, that the radio's settings are in it, each band's finding and what
+        /// is suggested, what the peak check did, what the preview used, what can be done next, and that
+        /// nothing has been changed. A refusal says why and what is needed. The figures are in
+        /// <see cref="Details"/>.
+        /// </summary>
+        /// <param name="playable">False when the preview files could not be written: the report then never
+        /// directs the operator to Hear Before or Hear After (round four's no-playback rows).</param>
+        internal static IReadOnlyList<string> Report(Outcome o, bool playable = true)
         {
             var parts = new List<string>();
             var r = o.Result;
@@ -292,7 +337,7 @@ namespace JJFlexWpf
                 {
                     ClaritySuggestRefusal.NoTake => Lexicon.Get("audio.clarity_suggest.refused.no_take"),
                     ClaritySuggestRefusal.NotPlayable => Lexicon.Get("audio.clarity_suggest.refused.not_playable"),
-                    ClaritySuggestRefusal.NoSpeechRender => Lexicon.Get("audio.clarity_suggest.refused.no_speech_render", ("mode", Fact(o.TakeMode))),
+                    ClaritySuggestRefusal.NoSpeechRender => Lexicon.Get("audio.clarity_suggest.refused.no_speech_render"),
                     ClaritySuggestRefusal.PassbandHoldsNoBand => Lexicon.Get("audio.clarity_suggest.refused.passband_holds_no_band"),
                     ClaritySuggestRefusal.NoTransmitFilter => Lexicon.Get("audio.clarity_suggest.refused.no_transmit_filter"),
                     _ => Lexicon.Get("audio.clarity_suggest.refused.too_little_speech"),
@@ -303,93 +348,101 @@ namespace JJFlexWpf
 
             parts.Add(Lexicon.Get(r.Source == ClaritySuggestSource.RadioRecorderStandIn
                 ? "audio.clarity_suggest.source_radio_recorder" : "audio.clarity_suggest.source_off_air"));
-            // Which take that was: the newest one may be another radio's, or an
-            // older day's (repair 1, from Codex's note). Its own header's facts.
+            // Which take that was: the newest one may be another radio's, or an older day's (repair 1,
+            // from Codex's note). Its own header's facts; they stay in the main report (round four).
             if (r.Source != ClaritySuggestSource.RadioRecorderStandIn && (o.TakeRadio.Length > 0 || o.TakeMade != null || o.TakeMode.Length > 0))
                 parts.Add(Lexicon.Get("audio.clarity_suggest.measured_take", ("radio", Fact(o.TakeRadio)), ("mode", Fact(o.TakeMode)),
                     ("when", o.TakeMade is { } made ? WhenText(made) : Fact(null))));
-            // What the radio was doing: the measurement is of the whole chain,
-            // not of the voice alone (#262's honesty constraint).
-            var radio = r.Radio ?? RadioProcessingFacts.Unknown;
-            parts.Add(Lexicon.Get("audio.clarity_suggest.radio_was",
-                ("processor", Fact(radio.Processor)), ("processor_level", Fact(radio.ProcessorLevel)),
-                ("compander", Fact(radio.Compander)), ("compander_level", Fact(radio.CompanderLevel)), ("mic_gain", Fact(radio.MicGain))));
+            // The measurement is of the whole chain, not of the voice alone (#262's honesty constraint);
+            // the radio's own settings are in More details.
+            parts.Add(Lexicon.Get("audio.clarity_suggest.radio_was"));
 
-            // Every sentence below is chosen from the FINAL outcome: the offer, else what the guard left of the
-            // solved proposal, else (no recording, or the chain not rendered, so nothing was solved or guarded) the
-            // rule's proposal, which is then the final one. Never from the rule's first proposal once the solve and
-            // the guard have superseded it (repair 3, 2026-12-07, Codex's B3: the closing summary came from it, and
-            // said "needs no more" after a useful lower tune the guard had refused).
-            var final = o.Offer ?? r.Guard?.Proposal ?? r.Proposal;
+            var final = Final(o);
+            // Checked: the proposal was rendered through the chain and judged by the peak guard. Without
+            // that, a proposal is the off-air measurement's alone, and nothing may read as keepable.
+            bool guarded = r.Guard != null;
+            bool peaks = false;
             if (final != null)
             {
-                parts.Add(BandSentence(high: true, final.Brightness, final.PresenceShortfallDb, final.Proposed.High, r.Prediction));
-                // A lower starting frequency than the one first tried is named, so it is heard before it is kept (S7, 2026-12-07).
-                if (final.Brightness == ClarityJudgement.Proposed && r.Prediction is { LoweredFromTuneHz: not null } lowered) parts.Add(TuneLoweredSentence(lowered));
-                // What the brightness offer is predicted to do, from the operator's own recording (2026-11-26).
-                if (final.Brightness == ClarityJudgement.Proposed && r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
-                parts.Add(BandSentence(high: false, final.Fullness, final.FullnessShortfallDb, final.Proposed.Low, null));
+                int lastPeak = -1;
+                parts.Add(MainBand(high: true, final.Brightness, final.Proposed.High, r.Prediction, guarded));
+                if (PeakRefusal(true, final.Brightness, r.Prediction)) lastPeak = parts.Count - 1;
+                if (final.Brightness == ClarityJudgement.Proposed && guarded)
+                {
+                    // A lower starting frequency is announced, its value in More details (S7; round four).
+                    if (r.Prediction is { LoweredFromTuneHz: not null })
+                        parts.Add(Lexicon.Get(playable ? "audio.clarity_suggest.brightness.tune_lowered" : "audio.clarity_suggest.brightness.tune_lowered_without_playback"));
+                    if (r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
+                }
+                parts.Add(MainBand(high: false, final.Fullness, final.Proposed.Low, null, guarded));
+                if (PeakRefusal(false, final.Fullness, null)) lastPeak = parts.Count - 1;
+                // Turning the compressor's makeup gain down is the one direct way to give the peaks room,
+                // so it is said only when the preview ran the compressor with makeup gain to take away;
+                // once, after the last peak refusal (round four; S2).
+                if (lastPeak >= 0)
+                {
+                    peaks = true;
+                    if (o.CompressorOn && o.CompressorMakeupAboveMinimum)
+                        parts.Insert(lastPeak + 1, Lexicon.Get("audio.clarity_suggest.peak_retry_compressor"));
+                }
             }
 
             if (r.Guard is { } guard)
             {
-                if (guard.Withdrawn) parts.Add(Lexicon.Get("audio.clarity_suggest.guard_withdrawn"));
-                else if (guard.Reduced) parts.Add(Lexicon.Get("audio.clarity_suggest.guard_reduced", ("steps", guard.Steps.ToString(CultureInfo.InvariantCulture))));
+                // The withdrawal is said by the band refusals when they account for it (round four).
+                if (guard.Withdrawn) { if (!peaks) parts.Add(Lexicon.Get("audio.clarity_suggest.guard_withdrawn")); }
+                else if (guard.Reduced) parts.Add(Lexicon.Get("audio.clarity_suggest.guard_reduced"));
                 // Overs that were there before stay there: said, never called fixed.
-                if (guard.OverFullScaleBefore > 0)
-                    parts.Add(Lexicon.Get("audio.clarity_suggest.already_past_full_scale",
-                        ("samples", guard.OverFullScaleBefore.ToString(CultureInfo.InvariantCulture))));
+                if (guard.OverFullScaleBefore > 0) parts.Add(Lexicon.Get("audio.clarity_suggest.already_past_full_scale"));
             }
             else if (final is { IsNothing: false })
             {
                 // Something is proposed and the guard could not run: nothing can be heard or kept.
-                parts.Add(o.RenderRefusal is { } refused && refused.UnavailableKey.Length > 0
-                    ? Lexicon.Get("audio.clarity_suggest.cannot_render", ("reason", Lexicon.Get(refused.UnavailableKey, refused.UnavailableArgs.ToArray())))
-                    : Lexicon.Get("audio.clarity_suggest.recording_needed"));
+                parts.Add(Lexicon.Get(o.RenderRefusal is { UnavailableKey.Length: > 0 }
+                    ? "audio.clarity_suggest.cannot_render" : "audio.clarity_suggest.recording_needed"));
             }
 
-            // What the renders are NOT (repair 1, B2): they are the whole chain
-            // at 48 kHz. Said whenever the guard judged on them, so with or
-            // without an offer: the live rate when it differs (the audition's
-            // own sentence), that the live chain stands aside in this mode, or
-            // that there is no live chain at all.
+            // What the preview is NOT (repair 1, B2): the whole chain at 48 kHz. Said whenever the guard
+            // judged on it, with or without an offer.
             if (o.Rendered && r.Guard != null)
             {
                 if (o.Live == null) parts.Add(Lexicon.Get("audio.clarity_suggest.no_live_chain"));
                 else
                 {
-                    if (o.Live is { TransmitRateHz: > 0 and not 48000 } other)
-                        parts.Add(Lexicon.Get("audio.audition.verdict.rendered_at_48k", ("rate", N(other.TransmitRateHz / 1000.0))));
-                    if (o.Live.ChainStandsAside)
-                        parts.Add(Lexicon.Get("audio.clarity_suggest.stands_aside", ("mode", Fact(o.Live.TransmitMode))));
+                    if (OtherLiveRate(o) != null) parts.Add(Lexicon.Get("audio.clarity_suggest.other_live_rate"));
+                    if (o.Live.ChainStandsAside) parts.Add(Lexicon.Get("audio.clarity_suggest.stands_aside", ("mode", Fact(o.Live.TransmitMode))));
                 }
             }
 
             if (o.CanKeep)
             {
-                // Which of the operator's own recordings before and after are made from: said only when there is something to hear.
-                if (o.Retained != RetainedKind.None)
-                    parts.Add(Lexicon.Get(o.Retained == RetainedKind.AuditionTake
-                        ? "audio.clarity_suggest.retained_audition" : "audio.clarity_suggest.retained_recording", ("file", o.RetainedName)));
-                if (o.Pair is { LevelMatched: false }) parts.Add(Lexicon.Get("audio.clarity_suggest.not_level_matched"));
-                parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on" : "audio.clarity_suggest.can_keep"));
+                if (playable)
+                {
+                    // Which recording before and after are made from: said only when there is something to hear.
+                    if (o.Retained != RetainedKind.None)
+                        parts.Add(Lexicon.Get(o.Retained == RetainedKind.AuditionTake
+                            ? "audio.clarity_suggest.retained_audition" : "audio.clarity_suggest.retained_recording"));
+                    if (o.Pair is { LevelMatched: false }) parts.Add(Lexicon.Get("audio.clarity_suggest.not_level_matched"));
+                    parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on" : "audio.clarity_suggest.can_keep"));
+                }
+                else parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on_without_playback" : "audio.clarity_suggest.can_keep_without_playback"));
             }
-            // "Needs no more" only when the final outcome found no band short. A band found short and left as it is
-            // (at the rule's most, withdrawn by the guard, unable to lift, a lower tune refused) ends with no summary:
-            // its own sentence has already said why nothing is offered.
+            // "Suggests keeping your settings" only when the final outcome found no band short (repair 3).
             else if (NoBandShort(final)) parts.Add(Lexicon.Get("audio.clarity_suggest.nothing_needed"));
             parts.Add(Lexicon.Get("audio.clarity_suggest.changes_nothing"));
             return parts;
         }
 
+        /// <summary>The live transmit rate, in kilohertz, when it is not the preview's 48; null otherwise.</summary>
+        private static string? OtherLiveRate(Outcome o) =>
+            o.Live is { TransmitRateHz: > 0 and not 48000 } other ? N(other.TransmitRateHz / 1000.0) : null;
+
         /// <summary>
-        /// Whether the final outcome found no band short, the one outcome the
-        /// report ends with "needs no more JJ Clarity" (repair 3, 2026-12-07):
-        /// each band either has enough already or could not be judged inside
-        /// the transmit filter, and at least one was judged. Any band found
-        /// short (proposed, at the rule's most, withdrawn by the peak guard,
-        /// unable to lift measurably) is not "nothing needed", whether or not
-        /// anything could be offered for it.
+        /// Whether the final outcome found no band short, the one outcome the report closes with "suggests
+        /// keeping your settings" (repair 3, 2026-12-07): each band either has enough already or could not be
+        /// judged inside the transmit filter, and at least one was judged. Any band found short (proposed, at
+        /// the rule's most, withdrawn by the peak guard, unable to lift measurably) is not that, whether or
+        /// not anything could be offered for it.
         /// </summary>
         internal static bool NoBandShort(ClarityProposal? final)
         {
@@ -399,43 +452,39 @@ namespace JJFlexWpf
                 && (final.Brightness == ClarityJudgement.AlreadyEnough || final.Fullness == ClarityJudgement.AlreadyEnough);
         }
 
-        /// <summary>One band's sentence: what was found against the reference, and what is proposed for it. Each a whole key.</summary>
-        private static string BandSentence(bool high, ClarityJudgement judgement, double shortfallDb, ClarityBand proposed, ClarityLiftPrediction? prediction)
+        /// <summary>One band's main sentence: what was found, and what is suggested for it. Each a whole key.</summary>
+        private static string MainBand(bool high, ClarityJudgement judgement, ClarityBand proposed, ClarityLiftPrediction? prediction, bool guarded)
         {
-            (string, object?) shortfall = ("shortfall", N(shortfallDb));
             switch (judgement)
             {
                 case ClarityJudgement.Proposed:
-                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.proposed" : "audio.clarity_suggest.fullness.proposed", shortfall,
-                        ("mix", N(proposed.MixPercent)), ("tune", N(proposed.TuneHz, "0")), ("drive", N(proposed.DriveDb)),
-                        ("harmonics", NoiseController.ClarityHarmonicsName(TxClarityHarmonics.ToWord(proposed.Harmonics))));
+                    // Unchecked: the rule proposed it, and no preview judged it (no recording, or the chain not rendered).
+                    if (!guarded) return Lexicon.Get(high ? "audio.clarity_suggest.brightness.unchecked" : "audio.clarity_suggest.fullness.unchecked");
+                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.proposed" : "audio.clarity_suggest.fullness.proposed", ("mix", N(proposed.MixPercent)));
                 case ClarityJudgement.AlreadyEnough:
-                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.already_enough" : "audio.clarity_suggest.fullness.already_enough", shortfall);
+                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.already_enough" : "audio.clarity_suggest.fullness.already_enough");
                 case ClarityJudgement.RegionOutsidePassband:
                     return Lexicon.Get(high ? "audio.clarity_suggest.brightness.outside_passband" : "audio.clarity_suggest.fullness.outside_passband");
                 case ClarityJudgement.AtTheRulesMost:
-                    // Already at the top from the tune first tried, and a lower one could have lifted it measurably but the
-                    // peak guard refused it (repair 3, from Codex's note on recheck 2): the peaks are named, as in B2.
-                    if (high && prediction is { RefusedLowerTuneHz: not null } refusedFromMost) return AtMostLowerRefusedSentence(refusedFromMost, shortfallDb);
-                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.at_most" : "audio.clarity_suggest.fullness.at_most", shortfall);
-                case ClarityJudgement.CannotLiftItMeasurably:
-                    // A lower starting frequency could lift it measurably, but the peak guard refused it (Codex's B2):
-                    // the peaks stopped it, not the voice, so "cannot help" would be untrue. Nothing is offered either way.
-                    if (high && prediction is { RefusedLowerTuneHz: not null } refused) return LowerRefusedSentence(refused, shortfallDb);
-                    // Lower starting frequencies were tried too (S7): the sentence says how low, and the most any could do (S6).
-                    if (high && prediction is { TunesTried.Count: > 1 } tried)
-                        return Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower", shortfall,
-                            ("most", Decibels(tried.MostLiftDb)), ("lowest", N(tried.TunesTried.Min(), "0")));
-                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.cannot_lift" : "audio.clarity_suggest.fullness.cannot_lift", shortfall,
-                        ("most", Decibels(prediction?.MostLiftDb ?? 0)));
+                    // Already at the top from the tune first tried, and the peak guard refused a lower one that could have lifted it (repair 3).
+                    if (high && prediction is { RefusedLowerTuneHz: not null } refusedFromMost) return AtMostLowerRefusedSentence(refusedFromMost, refusedFromMost.ShortfallDb);
+                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.at_most" : "audio.clarity_suggest.fullness.at_most");
+                case ClarityJudgement.CannotLiftItMeasurably when high:
+                    // The peaks, not the voice, stopped a lower starting frequency that could have lifted it (Codex's B2).
+                    if (prediction is { RefusedLowerTuneHz: not null } refused) return LowerRefusedSentence(refused, refused.ShortfallDb);
+                    // Lower starting frequencies were tried too (S7).
+                    if (prediction is { TunesTried.Count: > 1 }) return Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift_lower");
+                    return Lexicon.Get("audio.clarity_suggest.brightness.cannot_lift");
                 default:
-                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.withdrawn" : "audio.clarity_suggest.fullness.withdrawn", shortfall);
+                    // Withdrawn by the peak guard. (Fullness is never judged unable to lift: the rule never
+                    // solves it from a recording, so its retired row has no branch; round four, item 6.)
+                    return Lexicon.Get(high ? "audio.clarity_suggest.brightness.withdrawn" : "audio.clarity_suggest.fullness.withdrawn");
             }
         }
 
         /// <summary>
-        /// A decibel figure as a sentence takes it: one decimal at most, never
-        /// below zero, and its unit, singular for exactly one (#1342's trap).
+        /// A decibel figure as a sentence takes it: one decimal at most, never below zero, and its unit,
+        /// singular for exactly one (#1342's trap).
         /// </summary>
         internal static string Decibels(double db)
         {
@@ -445,61 +494,253 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// What the brightness offer is predicted to lift the region it measured
-        /// short by (2026-11-26), and, when that falls short of the shortfall,
-        /// why: the most the band can do within its ranges, or the peak guard.
-        /// Each a whole key; the numbers formatted before they reach it.
+        /// A SIGNED decibel figure, for the gaps in More details (round four): a gap can be below zero (that
+        /// part of the voice is above the reference). "minus 1 decibel", "6 decibels", never minus zero, and
+        /// the unit singular when the rounded size is one.
         /// </summary>
-        internal static string ExpectSentence(ClarityLiftPrediction e)
+        internal static string SignedDecibels(double db)
         {
-            var args = new (string, object?)[]
-            {
-                ("lift", Decibels(e.PredictedLiftDb)), ("shortfall", Decibels(e.ShortfallDb)),
-                ("most", Decibels(e.MostLiftDb)),
-                ("low", N(e.RegionLowHz, "0")), ("high", N(e.RegionHighHz, "0")),
-            };
-            return Lexicon.Get(e.Limit switch
-            {
-                ClarityLiftLimit.None => "audio.clarity_suggest.brightness.expect",
-                ClarityLiftLimit.PeakGuard => "audio.clarity_suggest.brightness.expect_guard",
-                _ => "audio.clarity_suggest.brightness.expect_most",
-            }, args);
+            bool one = Math.Abs(Math.Round(db, 1)) == 1;
+            return Signed(db) + " " + Lexicon.Get(one ? "audio.unit.decibel" : "audio.unit.decibels");
         }
 
         /// <summary>
-        /// The offer starts brightness lower than the tune first tried (S7,
-        /// 2026-12-07): from where to where, and the most the first could lift,
-        /// so the operator hears the change named before keeping it. One key;
-        /// the numbers formatted before they reach it.
+        /// A signed figure as a sentence says it: one decimal at most, a negative one with the lexicon's own word
+        /// for its sign ("minus 1.2"), and never minus zero.
         /// </summary>
-        internal static string TuneLoweredSentence(ClarityLiftPrediction e) => Lexicon.Get("audio.clarity_suggest.brightness.tune_lowered",
-            ("from", N(e.LoweredFromTuneHz ?? e.TuneHz, "0")), ("to", N(e.TuneHz, "0")), ("most_from", Decibels(e.MostAtFirstTuneDb ?? 0)));
+        internal static string Signed(double value)
+        {
+            double rounded = Math.Round(value, 1);
+            if (rounded == 0 || !double.IsFinite(rounded)) return N(double.IsFinite(rounded) ? 0 : rounded);
+            return rounded < 0 ? Lexicon.Get("audio.field.minus") + " " + N(-rounded) : N(rounded);
+        }
 
         /// <summary>
-        /// Nothing is offered for brightness although a lower starting
-        /// frequency could have lifted it measurably: the peak guard refused
-        /// that offer (Codex's B2, repaired 2026-12-07). The shortfall, the
-        /// tune first tried and the most it could lift, the lower one and what
-        /// it would have lifted. One key; the numbers formatted before they
-        /// reach it.
+        /// What the brightness offer is predicted to do on the operator's own recording (2026-11-26), as the
+        /// main report says it: enough to close the gap, the most at this starting frequency, or held back
+        /// for the peaks. One whole key each; the figures are in More details.
         /// </summary>
-        internal static string LowerRefusedSentence(ClarityLiftPrediction e, double shortfallDb) => Lexicon.Get("audio.clarity_suggest.brightness.lower_refused_by_guard",
-            ("shortfall", N(shortfallDb)), ("from", N(e.TuneHz, "0")), ("most_from", Decibels(e.MostAtFirstTuneDb ?? 0)),
-            ("lower", N(e.RefusedLowerTuneHz ?? e.TuneHz, "0")), ("lift", Decibels(e.RefusedLowerLiftDb ?? 0)));
+        internal static string ExpectSentence(ClarityLiftPrediction e) => Lexicon.Get(ExpectKey(e, details: false));
+
+        // Whole keys, never built: the lexicon coverage check reads literals only.
+        private static string ExpectKey(ClarityLiftPrediction e, bool details) => e.Limit switch
+        {
+            ClarityLiftLimit.None => details ? "audio.clarity_suggest.details.brightness.expect" : "audio.clarity_suggest.brightness.expect",
+            ClarityLiftLimit.PeakGuard => details ? "audio.clarity_suggest.details.brightness.expect_guard" : "audio.clarity_suggest.brightness.expect_guard",
+            _ => details ? "audio.clarity_suggest.details.brightness.expect_most" : "audio.clarity_suggest.brightness.expect_most",
+        };
+
+        /// <summary>The offer starts brightness lower than the tune first tried (S7): the main sentence. Its frequencies are in More details.</summary>
+        internal static string TuneLoweredSentence(ClarityLiftPrediction e) => Lexicon.Get("audio.clarity_suggest.brightness.tune_lowered");
+
+        /// <summary>Nothing is offered for brightness although a lower starting frequency could have lifted it: the peak guard refused it (Codex's B2). The main sentence.</summary>
+        internal static string LowerRefusedSentence(ClarityLiftPrediction e, double shortfallDb) => Lexicon.Get("audio.clarity_suggest.brightness.lower_refused_by_guard");
+
+        /// <summary>Brightness is already at the rule's most from the tune first tried, and the peak guard refused a lower one (repair 3). The main sentence.</summary>
+        internal static string AtMostLowerRefusedSentence(ClarityLiftPrediction e, double shortfallDb) => Lexicon.Get("audio.clarity_suggest.brightness.at_most_lower_refused_by_guard");
+
+        // ── More details ──
 
         /// <summary>
-        /// Brightness is already at the rule's most from the tune first tried,
-        /// and a lower starting frequency could have lifted the region
-        /// measurably, but the peak guard refused that offer (repair 3,
-        /// 2026-12-07, from Codex's note on recheck 2). The shortfall, the tune
-        /// first tried, the lower one and what it would have lifted. Its own
-        /// key, not <c>lower_refused_by_guard</c>: that one says the first tune
-        /// could lift "too little to hear", which describes a weak tune, not one
-        /// already at its top. One key; the numbers formatted before they reach it.
+        /// The text behind More details (round four): the radio's settings during the take, the reference,
+        /// each band's gap and what was found or suggested with its figures, the peak check's figures, the
+        /// preview's context and which recording it used. From the same final outcome as the main report.
+        /// A null outcome is a pass that failed: its detail is that it ended before a result.
         /// </summary>
-        internal static string AtMostLowerRefusedSentence(ClarityLiftPrediction e, double shortfallDb) => Lexicon.Get("audio.clarity_suggest.brightness.at_most_lower_refused_by_guard",
-            ("shortfall", N(shortfallDb)), ("from", N(e.TuneHz, "0")),
-            ("lower", N(e.RefusedLowerTuneHz ?? e.TuneHz, "0")), ("lift", Decibels(e.RefusedLowerLiftDb ?? 0)));
+        internal static IReadOnlyList<string> Details(Outcome? o, bool playable = true)
+        {
+            var d = new List<string>();
+            if (o == null) { d.Add(Lexicon.Get("audio.clarity_suggest.details.failed")); return d; }
+            var r = o.Result;
+            if (!r.Available)
+            {
+                d.Add(r.Refusal switch
+                {
+                    ClaritySuggestRefusal.NoTake => Lexicon.Get("audio.clarity_suggest.details.refused.no_take"),
+                    ClaritySuggestRefusal.NotPlayable => Lexicon.Get("audio.clarity_suggest.details.refused.not_playable"),
+                    ClaritySuggestRefusal.NoSpeechRender => Lexicon.Get("audio.clarity_suggest.details.refused.no_speech_render", ("mode", Fact(o.TakeMode))),
+                    ClaritySuggestRefusal.PassbandHoldsNoBand => Lexicon.Get("audio.clarity_suggest.details.refused.passband_holds_no_band"),
+                    ClaritySuggestRefusal.NoTransmitFilter => Lexicon.Get("audio.clarity_suggest.details.refused.no_transmit_filter"),
+                    _ => Lexicon.Get("audio.clarity_suggest.details.refused.too_little_speech"),
+                });
+                if (r.Refusal == ClaritySuggestRefusal.PassbandHoldsNoBand && FilterEdges(o) is { } narrow) d.Add(narrow);
+                return d;
+            }
+
+            var radio = r.Radio ?? RadioProcessingFacts.Unknown;
+            d.Add(Lexicon.Get("audio.clarity_suggest.details.radio_was",
+                ("processor", OnOff(radio.Processor)), ("processor_level", Fact(radio.ProcessorLevel)),
+                ("compander", OnOff(radio.Compander)), ("compander_level", Fact(radio.CompanderLevel)), ("mic_gain", Fact(radio.MicGain))));
+
+            var final = Final(o);
+            bool guarded = r.Guard != null;
+            bool peaks = false;
+            if (final != null)
+            {
+                bool Gap(double gap, ClarityJudgement j) => double.IsFinite(gap) && j != ClarityJudgement.RegionOutsidePassband;
+                // The reference, once, when there is a measured gap to read against it.
+                if (Gap(final.PresenceShortfallDb, final.Brightness) || Gap(final.FullnessShortfallDb, final.Fullness))
+                    d.Add(Lexicon.Get("audio.clarity_suggest.details.gap_reference"));
+                BandDetails(d, o, high: true, final, guarded, playable);
+                BandDetails(d, o, high: false, final, guarded, playable);
+                if ((final.Brightness == ClarityJudgement.RegionOutsidePassband || final.Fullness == ClarityJudgement.RegionOutsidePassband)
+                    && FilterEdges(o) is { } edges) d.Add(edges);
+                peaks = PeakRefusal(true, final.Brightness, r.Prediction) || PeakRefusal(false, final.Fullness, null);
+            }
+
+            if (r.Guard is { } g)
+            {
+                string steps = g.Steps.ToString(CultureInfo.InvariantCulture);
+                if (g.Withdrawn) d.Add(Lexicon.Get("audio.clarity_suggest.details.guard_withdrawn", ("steps", steps)));
+                else if (g.Reduced) d.Add(Lexicon.Get("audio.clarity_suggest.details.guard_reduced", ("steps", steps)));
+                // The peak figures, for a peak refusal, a reduction or overs that were there before.
+                if (peaks || g.Reduced || g.Withdrawn || g.OverFullScaleBefore > 0)
+                {
+                    d.Add(Lexicon.Get("audio.clarity_suggest.details.peak_comparison", ("before", Signed(g.PeakBeforeDbfs)), ("after", Signed(g.PeakAfterDbfs))));
+                    d.Add(g.CeilingDbfs is double ceiling
+                        ? Lexicon.Get("audio.clarity_suggest.details.peak_ceiling", ("ceiling", Signed(ceiling)))
+                        : Lexicon.Get("audio.clarity_suggest.details.peak_ceiling_off"));
+                }
+                if (g.OverFullScaleBefore > 0)
+                    d.Add(Lexicon.Get("audio.clarity_suggest.details.already_past_full_scale",
+                        ("before", g.OverFullScaleBefore.ToString(CultureInfo.InvariantCulture)), ("after", g.OverFullScaleAfter.ToString(CultureInfo.InvariantCulture))));
+            }
+            else if (final is { IsNothing: false })
+            {
+                d.Add(o.RenderRefusal is { UnavailableKey.Length: > 0 } refused ? CannotRenderDetail(refused) : Lexicon.Get("audio.clarity_suggest.details.recording_needed"));
+            }
+
+            if (o.Rendered && r.Guard != null)
+            {
+                if (o.Live == null) d.Add(Lexicon.Get("audio.clarity_suggest.details.no_live_chain"));
+                else
+                {
+                    if (OtherLiveRate(o) is { } rate) d.Add(Lexicon.Get("audio.clarity_suggest.details.other_live_rate", ("rate", rate)));
+                    if (o.Live.ChainStandsAside) d.Add(Lexicon.Get("audio.clarity_suggest.details.stands_aside", ("mode", Fact(o.Live.TransmitMode))));
+                }
+            }
+
+            if (o.CanKeep)
+            {
+                if (o.Retained != RetainedKind.None)
+                    d.Add(Lexicon.Get(o.Retained == RetainedKind.AuditionTake
+                        ? "audio.clarity_suggest.details.retained_audition" : "audio.clarity_suggest.details.retained_recording", ("file", o.RetainedName)));
+                if (playable && o.Pair is { LevelMatched: false }) d.Add(Lexicon.Get("audio.clarity_suggest.details.not_level_matched"));
+            }
+            else if (NoBandShort(final)) d.Add(Lexicon.Get("audio.clarity_suggest.details.nothing_needed"));
+            return d;
+        }
+
+        /// <summary>One band's lines in More details: its gap, then what was found or suggested, with the figures.</summary>
+        private static void BandDetails(List<string> d, Outcome o, bool high, ClarityProposal final, bool guarded, bool playable)
+        {
+            var r = o.Result;
+            var judgement = high ? final.Brightness : final.Fullness;
+            double gap = high ? final.PresenceShortfallDb : final.FullnessShortfallDb;
+            var band = high ? final.Proposed.High : final.Proposed.Low;
+            var p = high ? r.Prediction : null;
+            // Whole keys, the brightness row then the fullness row: the lexicon coverage check reads literals only.
+            string Pick(string brightness, string fullness) => high ? brightness : fullness;
+            (string, object?)[] Settings() => new (string, object?)[]
+            {
+                ("mix", N(band.MixPercent)), ("tune", N(band.TuneHz, "0")), ("drive", Decibels(band.DriveDb)), ("harmonics", HarmonicsDetail(band.Harmonics)),
+            };
+
+            if (judgement != ClarityJudgement.RegionOutsidePassband && double.IsFinite(gap))
+                d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.gap", "audio.clarity_suggest.details.fullness.gap"), ("gap", SignedDecibels(gap))));
+            switch (judgement)
+            {
+                case ClarityJudgement.Proposed:
+                    if (!guarded) { d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.unchecked", "audio.clarity_suggest.details.fullness.unchecked"), Settings())); return; }
+                    d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.proposed", "audio.clarity_suggest.details.fullness.proposed"), Settings()));
+                    if (high)
+                    {
+                        if (p is { LoweredFromTuneHz: float from } lowered)
+                            d.Add(Lexicon.Get(playable ? "audio.clarity_suggest.details.brightness.tune_lowered" : "audio.clarity_suggest.details.brightness.tune_lowered_without_playback",
+                                ("from", N(from, "0")), ("most_from", Decibels(lowered.MostAtFirstTuneDb ?? 0)), ("to", N(lowered.TuneHz, "0"))));
+                        if (p is { } e)
+                        {
+                            d.Add(Lexicon.Get(ExpectKey(e, details: true), ("low", N(e.RegionLowHz, "0")), ("high", N(e.RegionHighHz, "0")),
+                                ("lift", Decibels(e.PredictedLiftDb)), ("solved", Decibels(e.SolvedLiftDb)), ("most", Decibels(e.MostLiftDb))));
+                            d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.prediction_scope"));
+                        }
+                        else d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.no_prediction"));
+                    }
+                    // The fullness note invites comparing Hear Before and Hear After: only with a keepable, playable offer.
+                    else if (o.CanKeep && playable) d.Add(Lexicon.Get("audio.clarity_suggest.details.fullness.prediction_scope"));
+                    return;
+                case ClarityJudgement.AlreadyEnough:
+                    d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.already_enough", "audio.clarity_suggest.details.fullness.already_enough")));
+                    return;
+                case ClarityJudgement.RegionOutsidePassband:
+                    d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.outside_passband", "audio.clarity_suggest.details.fullness.outside_passband")));
+                    return;
+                case ClarityJudgement.AtTheRulesMost:
+                    if (high && p is { RefusedLowerTuneHz: float lowerFromMost } q)
+                    {
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.at_most_lower_refused_by_guard", ("from", N(q.TuneHz, "0")), ("lower", N(lowerFromMost, "0")),
+                            ("lift", Decibels(q.RefusedLowerLiftDb ?? 0))));
+                        return;
+                    }
+                    if (high)
+                    {
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.at_most"));
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.at_most_settings", Settings()));
+                    }
+                    else d.Add(Lexicon.Get("audio.clarity_suggest.details.fullness.at_most", ("mix", N(band.MixPercent))));
+                    return;
+                case ClarityJudgement.CannotLiftItMeasurably when high:
+                    if (p is { RefusedLowerTuneHz: float lower } refused)
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.lower_refused_by_guard", ("from", N(refused.TuneHz, "0")), ("most_from", Decibels(refused.MostAtFirstTuneDb ?? 0)),
+                            ("lower", N(lower, "0")), ("lift", Decibels(refused.RefusedLowerLiftDb ?? 0))));
+                    else if (p is { TunesTried.Count: > 1 } tried)
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.cannot_lift_lower", ("lowest", N(tried.TunesTried.Min(), "0")), ("most", Decibels(tried.MostLiftDb))));
+                    else
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.cannot_lift", ("tune", N(p?.TuneHz ?? band.TuneHz, "0")), ("most", Decibels(p?.MostLiftDb ?? 0))));
+                    return;
+                default:
+                    d.Add(Lexicon.Get(Pick("audio.clarity_suggest.details.brightness.withdrawn", "audio.clarity_suggest.details.fullness.withdrawn")));
+                    // The estimate before the peak check, only when there was a real one (round four).
+                    if (high && p is { SolvedLiftDb: > 0 } before)
+                        d.Add(Lexicon.Get("audio.clarity_suggest.details.brightness.withdrawn_prediction", ("solved", Decibels(before.SolvedLiftDb)),
+                            ("low", N(before.RegionLowHz, "0")), ("high", N(before.RegionHighHz, "0"))));
+                    return;
+            }
+        }
+
+        /// <summary>A band's harmonics as More details says them: its own rows, not the shared value words.</summary>
+        private static string HarmonicsDetail(ClarityHarmonics harmonics) => Lexicon.Get(harmonics switch
+        {
+            ClarityHarmonics.Odd => "audio.clarity_suggest.details.harmonics.odd",
+            ClarityHarmonics.Both => "audio.clarity_suggest.details.harmonics.both",
+            _ => "audio.clarity_suggest.details.harmonics.even",
+        });
+
+        /// <summary>A take header's processor or compander switch ("True", "False") as on or off; anything else as recorded, or unavailable.</summary>
+        private static string OnOff(string? value) =>
+            bool.TryParse(value, out bool on) ? Lexicon.Get(on ? "audio.noise_surface.state.on" : "audio.noise_surface.state.off") : Fact(value);
+
+        /// <summary>The measured take's transmit filter, when its header recorded both edges.</summary>
+        private static string? FilterEdges(Outcome o) =>
+            o.TakeFilterLow.Length > 0 && o.TakeFilterHigh.Length > 0
+                ? Lexicon.Get("audio.clarity_suggest.details.filter_edges", ("low", o.TakeFilterLow), ("high", o.TakeFilterHigh))
+                : null;
+
+        /// <summary>Why the preview could not be made, as More details says it: the twin's refusal mapped to this window's own rows (the audition's own mention routes this window has not).</summary>
+        private static string CannotRenderDetail(ChainProcessing refused)
+        {
+            string? engine = refused.UnavailableArgs.FirstOrDefault(a => a.Name == "engine").Value?.ToString();
+            (string, object?) named = ("engine", string.IsNullOrWhiteSpace(engine) ? Fact(null) : engine);
+            return refused.UnavailableKey switch
+            {
+                ChainAuditionTwin.WrongRateKey => Lexicon.Get("audio.clarity_suggest.details.cannot_render.wrong_rate"),
+                ChainAuditionTwin.EngineUnavailableKey => Lexicon.Get("audio.clarity_suggest.details.cannot_render.engine_unavailable", named),
+                ChainAuditionTwin.EngineNotReadyKey => Lexicon.Get("audio.clarity_suggest.details.cannot_render.engine_not_ready", named),
+                ChainAuditionTwin.EngineFailedKey => Lexicon.Get("audio.clarity_suggest.details.cannot_render.engine_failed", named),
+                ChainAuditionTwin.IncompleteKey => Lexicon.Get("audio.clarity_suggest.details.cannot_render.render_incomplete", named),
+                _ => Lexicon.Get("audio.clarity_suggest.details.cannot_render.render_failed"),
+            };
+        }
 
         // ── The two renders, written for playing ──
 

@@ -600,6 +600,15 @@ namespace JJFlexWpf
             /// <summary>Whether the setup's limiter is on.</summary>
             public bool LimiterOn => _setup.Limiter?.Enabled == true;
 
+            /// <summary>
+            /// Whether the compressor ran in these renders: the setup's own switch, the same record every render
+            /// here builds (Sprint 49 words, round four). The suggest pass's peak advice turns on it.
+            /// </summary>
+            public bool CompressorOn => _setup.Compressor?.Enabled == true;
+
+            /// <summary>The compressor's makeup gain in these renders, dB, as its settings clamp it; null with the compressor off.</summary>
+            public float? CompressorMakeupDb => CompressorOn ? _setup.Compressor!.ToSettings().MakeupDb : null;
+
             /// <summary>The limiter's ceiling, dBFS, when it is on: the ceiling the peak guard tests the limiter's input against. Null with the limiter off.</summary>
             public double? LimiterCeilingDbfs => LimiterOn ? _setup.Limiter!.ToSettings().CeilingDb : null;
 

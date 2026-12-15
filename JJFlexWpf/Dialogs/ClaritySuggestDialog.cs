@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using JJPortaudio;
 using Radios;
 using Radios.Speech;
@@ -16,7 +17,9 @@ namespace JJFlexWpf.Dialogs
     /// phase 2, J7, #736): it measures the newest off-air take, says what it
     /// found and proposes, lets the operator hear their own voice before and
     /// after, and changes NOTHING unless Keep is pressed (never auto-apply,
-    /// #262). Every word is a DRAFT PROSE key for Codex. Its logic is the
+    /// #262). Every word is a lexicon row worded by Codex. The report is plain
+    /// first; the figures and the reasons are behind More details (Sprint 49
+    /// words, round four, ruled by Noel 2026-12-13). Its logic is the
     /// windowless <see cref="ClaritySuggestFlow"/>; the window itself is the
     /// harness walk's to press.
     /// </summary>
@@ -44,6 +47,7 @@ namespace JJFlexWpf.Dialogs
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MinHeight = 220,
         };
         private readonly Button _before, _after, _keep, _adjust, _check, _discard;
+        private readonly Details _details;
         private readonly CancellationTokenSource _cancel = new();
         private ClaritySuggestFlow.Outcome? _outcome;
         private (string Before, string After)? _files;
@@ -103,6 +107,10 @@ namespace JJFlexWpf.Dialogs
             var heading = new Label { Content = label, Target = _report, Padding = new Thickness(0, 0, 0, 4) };
             DockPanel.SetDock(heading, Dock.Top);
             reportPanel.Children.Add(heading);
+            // More details, next after the report, and the details text it opens (round four).
+            _details = new Details();
+            DockPanel.SetDock(_details.Panel, Dock.Bottom);
+            reportPanel.Children.Add(_details.Panel);
             reportPanel.Children.Add(_report);
             root.Children.Add(reportPanel);
             Content = root;
@@ -128,6 +136,7 @@ namespace JJFlexWpf.Dialogs
             bool offer = _outcome?.CanKeep == true && _noise != null;
             _before.IsEnabled = _after.IsEnabled = offer && _files != null;
             _keep.IsEnabled = _adjust.IsEnabled = offer;
+            _details.Sync();
         }
 
         /// <summary>The window is up: clear last time's renders and run the pass on a worker.</summary>
@@ -148,6 +157,7 @@ namespace JJFlexWpf.Dialogs
                 {
                     System.Diagnostics.Trace.WriteLine("ClaritySuggestDialog: the pass failed: " + task.Exception?.GetBaseException().GetType().Name
                         + ": " + task.Exception?.GetBaseException().Message);
+                    _details.Lines = ClaritySuggestFlow.Details(null);
                     ShowReport(new[] { Lexicon.Get("audio.clarity_suggest.failed"), Lexicon.Get("audio.clarity_suggest.changes_nothing") });
                     return;
                 }
@@ -161,7 +171,10 @@ namespace JJFlexWpf.Dialogs
                         _files = null;
                     }
                 }
-                ShowReport(ClaritySuggestFlow.Report(_outcome));
+                // With no preview files to play, nothing says to compare Hear Before and Hear After (round four).
+                bool playable = _files != null;
+                _details.Lines = ClaritySuggestFlow.Details(_outcome, playable);
+                ShowReport(ClaritySuggestFlow.Report(_outcome, playable));
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
@@ -213,6 +226,66 @@ namespace JJFlexWpf.Dialogs
             if (string.Equals(playing, files.Before, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(playing, files.After, StringComparison.OrdinalIgnoreCase))
                 RecordingPlayer.StopWithoutSpeaking();
+        }
+
+        /// <summary>
+        /// More details and the text it opens (Sprint 49 words, round four, ruled by Noel 2026-12-13): the
+        /// figures and the reasons behind the plain report, as a read-only text a person can review line by line.
+        /// The button sits next after the report in keyboard order and the text next after the button, so
+        /// Shift+Tab from the text returns to it; the text is hidden, and out of the tab order, until the button
+        /// opens it, and opening it puts focus in it. It is never spoken as it opens: the reader reads what has
+        /// focus, and saying it too would say it twice. Escape still closes the window (Discard is its cancel).
+        /// Built as unhosted controls, so a test can reach it with no window.
+        /// </summary>
+        internal sealed class Details
+        {
+            public StackPanel Panel { get; } = new() { Margin = new Thickness(0, 8, 0, 0) };
+            public Button Button { get; }
+            public Label Heading { get; }
+            public TextBox Text { get; } = new()
+            {
+                IsReadOnly = true, IsReadOnlyCaretVisible = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MinHeight = 140, MaxHeight = 220,
+                TabIndex = 2, Visibility = Visibility.Collapsed,
+            };
+
+            private IReadOnlyList<string> _lines = Array.Empty<string>();
+
+            /// <summary>The details of the pass that ran: set once it ends, a failed pass included. Empty until then.</summary>
+            public IReadOnlyList<string> Lines
+            {
+                get => _lines;
+                set { _lines = value ?? Array.Empty<string>(); Text.Text = string.Join(Environment.NewLine, _lines); Sync(); }
+            }
+
+            public Details()
+            {
+                Button = ClaritySuggestDialog.Button("audio.clarity_suggest.more_details", "audio.clarity_help.suggest.more_details", Open);
+                Button.HorizontalAlignment = HorizontalAlignment.Left;
+                Button.TabIndex = 1;
+                string label = Lexicon.Get("audio.clarity_suggest.details_label");
+                AutomationProperties.SetName(Text, label);
+                Heading = new Label { Content = label, Target = Text, Padding = new Thickness(0, 4, 0, 4), Visibility = Visibility.Collapsed };
+                // Right after the report (TabIndex 0) in its panel, as the button and the text are inside it.
+                KeyboardNavigation.SetTabIndex(Panel, 1);
+                Panel.Children.Add(Button);
+                Panel.Children.Add(Heading);
+                Panel.Children.Add(Text);
+                Sync();
+            }
+
+            /// <summary>The button can act once the pass has ended with something to show.</summary>
+            public void Sync() => Button.IsEnabled = _lines.Count > 0;
+
+            /// <summary>Show the details and put the reader in them, at the top. Says nothing itself.</summary>
+            public void Open()
+            {
+                if (_lines.Count == 0) return;
+                Heading.Visibility = Visibility.Visible;
+                Text.Visibility = Visibility.Visible;
+                Text.Focus();
+                Text.CaretIndex = 0;
+            }
         }
 
         /// <summary>The window is closing, by any road: stop the worker and a render of ours that is playing, and empty the renders' folder. Nothing is put back, because nothing was changed except by Keep.</summary>
