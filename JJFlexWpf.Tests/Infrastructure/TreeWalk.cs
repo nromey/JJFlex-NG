@@ -124,11 +124,47 @@ public static class TreeWalk
         }
     }
 
+    /// <summary>
+    /// The element a peer in the walk stands for, or null when it stands for
+    /// none we can name.
+    ///
+    /// <para>Task #1297. An ItemsControl does not hand out its containers'
+    /// own peers: its children are ITEM peers (<see cref="ItemAutomationPeer"/>
+    /// and its family, <c>TabItemAutomationPeer</c>, <c>ListBoxItemAutomationPeer</c>,
+    /// <c>ListViewItemAutomationPeer</c>, <c>TreeViewDataItemAutomationPeer</c>),
+    /// which are not <see cref="UIElementAutomationPeer"/>s. Until this read
+    /// them, every tab, list row and tree node a screen reader reaches in the
+    /// ordinary way was reported unreachable: 112 of the sweep's invariant 2
+    /// findings on 2026-12-12, About's four tabs among them.</para>
+    /// </summary>
     public static UIElement? OwnerOf(AutomationPeer peer) => peer switch
     {
         UIElementAutomationPeer u => u.Owner,
+        ItemAutomationPeer item => ContainerOf(item),
         _ => null,
     };
+
+    /// <summary>
+    /// The container an item peer stands for, found the way WPF itself finds
+    /// it: the owning ItemsControl's generator, asked for the item. A nested
+    /// tree node's owning ItemsControl is its parent TreeViewItem, whose peer
+    /// is the one <see cref="ItemAutomationPeer.ItemsControlAutomationPeer"/>
+    /// names. An item with no realised container (virtualised away, or a
+    /// closed combo box's list) gets null: it is not counted as reached, and
+    /// nothing here throws.
+    /// </summary>
+    public static UIElement? ContainerOf(ItemAutomationPeer peer)
+    {
+        try
+        {
+            if (peer.ItemsControlAutomationPeer is not { Owner: ItemsControl owner }) return null;
+            return owner.ItemContainerGenerator.ContainerFromItem(peer.Item) as UIElement;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public static string GetNameSafely(AutomationPeer peer)
     {
