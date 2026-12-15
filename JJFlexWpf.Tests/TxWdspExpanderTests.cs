@@ -223,7 +223,7 @@ public sealed class TxWdspExpanderTests
         var wdspWords = f.Noise.GateSteps(strength).Select(s => s.Text).ToArray();
         Assert.Equal(jjWords.Length, wdspWords.Length);                     // one item, the same range
         Assert.Empty(jjWords.Intersect(wdspWords));                         // the words say what it now does
-        Assert.All(wdspWords, w => Assert.Contains("deep", w));
+        Assert.All(wdspWords, w => Assert.EndsWith(Radios.Lexicon.Get("audio.noise_surface.tx.gate.strength_depth").Split('}')[1], w));   // "N decibels of reduction" (Sprint 49 words)
         f.Noise.SetGate(strength, 5, "home");                               // the sixth stop: 30 dB
         Assert.Equal(30f, fake.Depth);
         Assert.Equal(2f, fake.Ratio);                                       // the ratio untouched

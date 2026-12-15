@@ -112,9 +112,9 @@ public sealed class TxDynamicsSurfaceTests
             // The chain holds it too (clamped to the same range, so equal here).
             var (c, l) = TxAudioConditioning.CaptureDynamics();
             Assert.Equal(TxDynamicsEditorModel.ValueOf(lever, c, l), b.Noise.DynamicsNumber(lever), 3);
-            // The label and the Ctrl+F1 text are keys that exist (DRAFT PROSE until Codex words them).
-            Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", Lexicon.Get(lever.LabelKey));
-            Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", Lexicon.Get(lever.HelpKey));
+            // The label and the Ctrl+F1 text are keys that exist, worded (Sprint 49 words).
+            Assert.DoesNotContain("PLACEHOLDER", Lexicon.Get(lever.LabelKey));
+            Assert.DoesNotContain("PLACEHOLDER", Lexicon.Get(lever.HelpKey));
         }
         Assert.Equal(TxChangeTiming.Refused, TxAudioConditioning.SetCompressorLevel("nope", 1).Timing);
         Assert.Equal(TxChangeTiming.Refused, TxAudioConditioning.SetCompressorLevel("low.nope", 1).Timing);
@@ -275,7 +275,7 @@ public sealed class TxDynamicsSurfaceTests
     {
         var keys = Enum.GetValues<ProcessorHandoffNotice>().Select(TxAudioConditioning.ProcessorHandoffKey).ToList();
         Assert.Equal(keys.Count, keys.Distinct().Count());
-        Assert.All(keys, k => Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", Lexicon.Get(k)));
+        Assert.All(keys, k => Assert.DoesNotContain("PLACEHOLDER", Lexicon.Get(k)));   // worded (Sprint 49 words)
 
         var said = new List<(string Key, string Subject)>();
         TxAudioConditioning.ProcessorHandoffSpeechForTest = (key, subject) => said.Add((key, subject));
@@ -376,7 +376,7 @@ public sealed class TxDynamicsSurfaceTests
         Assert.True(r.Available, r.UnavailableKey);
         Assert.False(r.NothingOn);
         Assert.Equal(new[] { stage }, r.Stages);
-        Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", Lexicon.Get(nameKey));
+        Assert.DoesNotContain("PLACEHOLDER", Lexicon.Get(nameKey));   // worded (Sprint 49 words)
         // The control: with both off, nothing is rendered at all.
         Assert.True(Twin(Only(false, false)).Process((float[])take.Clone(), Rate, CancellationToken.None, null).NothingOn);
     }

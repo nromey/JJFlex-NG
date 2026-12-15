@@ -34,7 +34,7 @@ public sealed class RnnoiseModelSettingTests
         Assert.Equal(RnnoiseModels.Newest, f.Noise.ChoiceOf(model));
         // The floor stays the first lever; the model never is.
         Assert.Equal(NoiseLeverKind.Floor, f.Noise.Levers("rnnoise", true)[0].Kind);
-        Assert.All(model.Descriptor.Options!, o => Assert.StartsWith("WORDING PLACEHOLDER:", Radios.Lexicon.Get(o.LabelKey)));
+        Assert.All(model.Descriptor.Options!, o => Assert.DoesNotContain("PLACEHOLDER", Radios.Lexicon.Get(o.LabelKey)));   // worded (Sprint 49 words)
     }
 
     [Fact]

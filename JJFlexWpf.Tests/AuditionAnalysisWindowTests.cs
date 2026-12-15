@@ -74,7 +74,7 @@ public sealed class AuditionAnalysisWindowTests : IDisposable
         }));
         // The verdicts of the two analyses are the same words, so count them:
         // only the current one was said.
-        Assert.Equal(1, Count(said, "WORDING PLACEHOLDER: speech heard at"));
+        Assert.Equal(1, Count(said, Radios.Lexicon.Get("audio.audition.verdict.heard").Split('{')[0]));
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class AuditionAnalysisWindowTests : IDisposable
             Invoke(dialog, "OnAuditionAnalysed", outcome);
             Assert.Equal("before", box.Text);
         }));
-        Assert.Equal(0, Count(said, "WORDING PLACEHOLDER: speech heard at"));
+        Assert.Equal(0, Count(said, Radios.Lexicon.Get("audio.audition.verdict.heard").Split('{')[0]));
     }
 
     [Fact]
@@ -124,7 +124,7 @@ public sealed class AuditionAnalysisWindowTests : IDisposable
             Invoke(dialog, "UpdateMicReading");
             Assert.Equal(ChainAudition.Verdict(outcome.Result!), ((TextBox)Get(dialog, "_micReadingBox")!).Text);
         }));
-        Assert.Equal(0, Count(said, "WORDING PLACEHOLDER: speech heard at"));
+        Assert.Equal(0, Count(said, Radios.Lexicon.Get("audio.audition.verdict.heard").Split('{')[0]));
     }
 
     [Fact]
