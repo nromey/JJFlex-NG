@@ -103,8 +103,11 @@ public sealed class TxSoundStagesTests
         double roomSum = roomDb + 10 * Math.Log10(2); // the detector's channel-power sum of a mono room on both channels
         // #1349: the floor the rule adds the margin to is the expander's detector's
         // reading of that room, over its average; the average is still the room's.
+        // On the S3 trial the detector averages over 10 ms, so on this broadband room it
+        // reads near the average, put ToneBiasDb (2.8 dB) over it by the detector's scale;
+        // it was 3 dB or more over it with the old peak-riding envelope.
         Assert.InRange(live.RoomFloor.MeanFloorDb, roomSum - 1, roomSum + 1);
-        Assert.True(live.RoomFloor.FloorDb > live.RoomFloor.MeanFloorDb + 3);
+        Assert.True(live.RoomFloor.FloorDb > live.RoomFloor.MeanFloorDb + ExpanderDetector.ToneBiasDb - 0.5, $"floor {live.RoomFloor.FloorDb:F2}, average {live.RoomFloor.MeanFloorDb:F2}");
         Assert.Equal(live.RoomFloor.FloorDb + margin, news[^1], 3);
         Assert.NotEqual(TxNoiseGate.DefaultThresholdDb, news[^1]);
     }
@@ -152,7 +155,8 @@ public sealed class TxSoundStagesTests
             // -45 per channel, -42 as a channel-power sum: the room's average. The floor a
             // learn sets is the expander's detector's reading of it, higher (#1349).
             Assert.InRange(x.Cond.RoomFloor.LearnedMeanDb, -42.6, -41.4);
-            Assert.True(floor > x.Cond.RoomFloor.LearnedMeanDb + 3);
+            // On the S3 trial: at least the detector's scale (2.8 dB) over it; it was 3 dB or more with the old envelope.
+            Assert.True(floor > x.Cond.RoomFloor.LearnedMeanDb + ExpanderDetector.ToneBiasDb - 0.5, $"floor {floor:F2}, average {x.Cond.RoomFloor.LearnedMeanDb:F2}");
             Assert.Equal(floor + 9, said!.ThresholdDb, 1);
             Assert.Equal(floor + 9, x.Cond.Gate.ThresholdDb, 1);
             Assert.Equal(auto, said.AutomaticThreshold);
