@@ -326,7 +326,9 @@ namespace JJFlexWpf
         /// <see cref="Details"/>.
         /// </summary>
         /// <param name="playable">False when the preview files could not be written: the report then never
-        /// directs the operator to Hear Before or Hear After (round four's no-playback rows).</param>
+        /// directs the operator to Hear Before or Hear After (round four's no-playback rows), nor says the
+        /// suggestion can be heard. The sentences that send the operator to the previews are also gated on
+        /// <see cref="Outcome.CanKeep"/>, so a caller passing the default with no offer is not sent to them.</param>
         internal static IReadOnlyList<string> Report(Outcome o, bool playable = true)
         {
             var parts = new List<string>();
@@ -371,7 +373,7 @@ namespace JJFlexWpf
                 {
                     // A lower starting frequency is announced, its value in More details (S7; round four).
                     if (r.Prediction is { LoweredFromTuneHz: not null })
-                        parts.Add(Lexicon.Get(playable ? "audio.clarity_suggest.brightness.tune_lowered" : "audio.clarity_suggest.brightness.tune_lowered_without_playback"));
+                        parts.Add(Lexicon.Get(o.CanKeep && playable ? "audio.clarity_suggest.brightness.tune_lowered" : "audio.clarity_suggest.brightness.tune_lowered_without_playback"));
                     if (r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
                 }
                 parts.Add(MainBand(high: false, final.Fullness, final.Proposed.Low, null, guarded));
@@ -410,7 +412,13 @@ namespace JJFlexWpf
                 else
                 {
                     if (OtherLiveRate(o) != null) parts.Add(Lexicon.Get("audio.clarity_suggest.other_live_rate"));
-                    if (o.Live.ChainStandsAside) parts.Add(Lexicon.Get("audio.clarity_suggest.stands_aside", ("mode", Fact(o.Live.TransmitMode))));
+                    // The mode fact always; the sentence that says the suggestion can be heard only when it can be:
+                    // an offer, and its preview files saved (the words repair, 2026-12-15, Codex's blocker 2). With
+                    // nothing to hear, the mode fact alone, in the audition's existing row.
+                    if (o.Live.ChainStandsAside)
+                        parts.Add(o.CanKeep && playable
+                            ? Lexicon.Get("audio.clarity_suggest.stands_aside", ("mode", Fact(o.Live.TransmitMode)))
+                            : Lexicon.Get("audio.audition.verdict.mode_stands_aside", ("mode", Fact(o.Live.TransmitMode))));
                 }
             }
 
@@ -616,7 +624,12 @@ namespace JJFlexWpf
                 else
                 {
                     if (OtherLiveRate(o) is { } rate) d.Add(Lexicon.Get("audio.clarity_suggest.details.other_live_rate", ("rate", rate)));
-                    if (o.Live.ChainStandsAside) d.Add(Lexicon.Get("audio.clarity_suggest.details.stands_aside", ("mode", Fact(o.Live.TransmitMode))));
+                    // What a kept setting does in this mode, only when there is something to keep (the words
+                    // repair, Codex's blocker 2); otherwise the mode fact alone, as the main report says it.
+                    if (o.Live.ChainStandsAside)
+                        d.Add(o.CanKeep
+                            ? Lexicon.Get("audio.clarity_suggest.details.stands_aside", ("mode", Fact(o.Live.TransmitMode)))
+                            : Lexicon.Get("audio.audition.verdict.mode_stands_aside", ("mode", Fact(o.Live.TransmitMode))));
                 }
             }
 
@@ -656,7 +669,7 @@ namespace JJFlexWpf
                     if (high)
                     {
                         if (p is { LoweredFromTuneHz: float from } lowered)
-                            d.Add(Lexicon.Get(playable ? "audio.clarity_suggest.details.brightness.tune_lowered" : "audio.clarity_suggest.details.brightness.tune_lowered_without_playback",
+                            d.Add(Lexicon.Get(o.CanKeep && playable ? "audio.clarity_suggest.details.brightness.tune_lowered" : "audio.clarity_suggest.details.brightness.tune_lowered_without_playback",
                                 ("from", N(from, "0")), ("most_from", Decibels(lowered.MostAtFirstTuneDb ?? 0)), ("to", N(lowered.TuneHz, "0"))));
                         if (p is { } e)
                         {

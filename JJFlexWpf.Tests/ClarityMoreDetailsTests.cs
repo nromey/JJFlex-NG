@@ -223,6 +223,79 @@ public sealed class ClarityMoreDetailsTests
         Assert.Equal("Sunday, December 13, 2026, 9:15 AM", ours.Replace(" 9:15", ", 9:15", StringComparison.Ordinal));
     }
 
+    // ── A bypassed live mode (the words repair, Codex's blocker 2): the mode fact always; the listening clause only
+    //    when there is something to hear, and More details' Keep clause only when there is something to keep ──
+
+    private static AuditionLiveState Bypassed(string mode = "DIGU") =>
+        new(new AuditionLiveGate(true, -40, true), mode, true) { TransmitRateHz = 48000 };
+
+    private static string ListenRow(string mode = "DIGU") => Lexicon.Get("audio.clarity_suggest.stands_aside", ("mode", mode));
+    private static string KeepRow(string mode = "DIGU") => Lexicon.Get("audio.clarity_suggest.details.stands_aside", ("mode", mode));
+    private static string ModeOnly(string mode = "DIGU") => Lexicon.Get("audio.audition.verdict.mode_stands_aside", ("mode", mode));
+
+    /// <summary>A guard that ran and left nothing to offer: both bands already enough (an already-balanced voice).</summary>
+    private static ClaritySuggestFlow.Outcome NothingOffered(AuditionLiveState live)
+    {
+        var nothing = Proposal(ClaritySettings.Default, ClarityJudgement.AlreadyEnough, ClarityJudgement.AlreadyEnough, 1, -1);
+        var guard = new ClarityGuardResult(nothing, false, false, 0, 0, 0, -3, -3, null);
+        var result = new ClaritySuggestResult(true, default, ClaritySuggestSource.OffAirTake, SampleRadio, null!, nothing, guard) { Solved = nothing };
+        return Outcome(result, rendered: true, live: live, retained: true);
+    }
+
+    [Fact]
+    public void A_bypassed_mode_with_no_offer_says_the_mode_and_never_that_the_suggestion_can_be_heard()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var o = NothingOffered(Bypassed());
+        Assert.False(o.CanKeep);
+        // As the window calls it with no offer (no files were written), and with the default.
+        foreach (bool playable in new[] { false, true })
+        {
+            var report = ClaritySuggestFlow.Report(o, playable);
+            Assert.DoesNotContain(ListenRow(), report);
+            Assert.Contains(ModeOnly(), report);
+        }
+    }
+
+    [Fact]
+    public void A_bypassed_mode_with_a_keepable_offer_whose_files_could_not_be_saved_says_the_mode_and_never_that_it_can_be_heard()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var one = SampleOne();
+        var o = Outcome(one.Result, offer: one.Offer, pair: one.Pair, rendered: true, live: Bypassed(), retained: true);
+        Assert.True(o.CanKeep);
+        var report = ClaritySuggestFlow.Report(o, playable: false);
+        Assert.DoesNotContain(ListenRow(), report);
+        Assert.Contains(ModeOnly(), report);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.can_keep_switches_on_without_playback"), report);
+        // Keep is there, so More details keeps its sentence about what a kept setting does in this mode.
+        Assert.Contains(KeepRow(), ClaritySuggestFlow.Details(o, playable: false));
+        // With the files saved, the listening sentence is right, and is said.
+        Assert.Contains(ListenRow(), ClaritySuggestFlow.Report(o, playable: true));
+        Assert.DoesNotContain(ModeOnly(), ClaritySuggestFlow.Report(o, playable: true));
+    }
+
+    [Fact]
+    public void More_details_in_a_bypassed_mode_with_nothing_to_keep_never_speaks_of_a_setting_kept_here()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var o = NothingOffered(Bypassed("CW"));
+        foreach (bool playable in new[] { false, true })
+        {
+            var details = ClaritySuggestFlow.Details(o, playable);
+            Assert.DoesNotContain(KeepRow("CW"), details);
+            Assert.Contains(ModeOnly("CW"), details);
+        }
+        // The peak refusal state too: both bands withdrawn, nothing to keep.
+        var nothing = Proposal(ClaritySettings.Default, ClarityJudgement.WithdrawnByPeakGuard, ClarityJudgement.WithdrawnByPeakGuard, 6, 9);
+        var guard = new ClarityGuardResult(nothing, true, true, 3, 0, 0, -0.5, 0.2, 0);
+        var withdrawn = Outcome(new ClaritySuggestResult(true, default, ClaritySuggestSource.OffAirTake, SampleRadio, null!, nothing, guard) { Solved = nothing },
+            rendered: true, live: Bypassed("CW"), retained: true);
+        Assert.False(withdrawn.CanKeep);
+        Assert.DoesNotContain(KeepRow("CW"), ClaritySuggestFlow.Details(withdrawn));
+        Assert.DoesNotContain(ListenRow("CW"), ClaritySuggestFlow.Report(withdrawn));
+    }
+
     // ── The peak advice (round four, S2): only with the compressor on and makeup gain to take away, once, after the last peak refusal ──
 
     [Theory]

@@ -2780,6 +2780,67 @@ public sealed class TxClaritySurfaceTests
         Assert.False(TxAudioConditioning.ClaritySetup.Enabled);
     }
 
+    /// <summary>
+    /// The words repair (2026-12-15, Codex's blocker 2), on the production pass with generated takes and DIGU live:
+    /// in a mode that bypasses the chain, the report says the suggestion can be heard only when there is an offer and
+    /// its preview files were saved, and More details speaks of a kept setting only when there is one to keep. The
+    /// mode fact is said either way.
+    /// </summary>
+    [Fact]
+    public void In_a_bypassed_mode_the_pass_promises_listening_and_keeping_only_when_the_window_offers_them()
+    {
+        using var b = new Bridge();
+        using var f = new FlowBench();
+        f.Current = TxAudioConditioning.CaptureClarity();
+        f.Live = Live("DIGU", 48000);
+        string listen = Lexicon.Get("audio.clarity_suggest.stands_aside", ("mode", "DIGU"));
+        string keep = Lexicon.Get("audio.clarity_suggest.details.stands_aside", ("mode", "DIGU"));
+        string modeOnly = Lexicon.Get("audio.audition.verdict.mode_stands_aside", ("mode", "DIGU"));
+
+        // (a) A balanced voice: the guard ran, nothing is offered, so the window writes no files and Hear is off.
+        f.Take = OffAirTake(f.Root, presenceDb: 0);
+        var none = f.Flow().Run(CancellationToken.None, null);
+        Assert.True(none.Rendered);
+        Assert.NotNull(none.Result.Guard);
+        Assert.False(none.CanKeep);
+        Assert.True(none.Live!.ChainStandsAside);
+        foreach (bool playable in new[] { false, true })   // false is the window's call; true is the default
+        {
+            var report = ClaritySuggestFlow.Report(none, playable);
+            Assert.DoesNotContain(listen, report);
+            Assert.Contains(modeOnly, report);
+            var details = ClaritySuggestFlow.Details(none, playable);
+            Assert.DoesNotContain(keep, details);
+            Assert.Contains(modeOnly, details);
+        }
+
+        // (b) An offer whose preview files could not be saved: Keep is there, Hear is not.
+        f.Take = OffAirTake(f.Root);
+        var offer = f.Flow().Run(CancellationToken.None, null);
+        Assert.True(offer.CanKeep);
+        var unsaved = ClaritySuggestFlow.Report(offer, playable: false);
+        Assert.DoesNotContain(listen, unsaved);
+        Assert.Contains(modeOnly, unsaved);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.can_keep_switches_on_without_playback"), unsaved);
+        Assert.Contains(keep, ClaritySuggestFlow.Details(offer, playable: false));
+        // Saved, the listening sentence is true, and is the one said.
+        var saved = ClaritySuggestFlow.Report(offer, playable: true);
+        Assert.Contains(listen, saved);
+        Assert.DoesNotContain(modeOnly, saved);
+
+        // (c) A hot voice the peak check refused: nothing to keep, so More details names no kept setting.
+        f.Retained = Voice(1.3);
+        f.Chain = new TxNoiseSetup { Limiter = new TxLimiterSetup { Enabled = true } };
+        var hot = f.Flow().Run(CancellationToken.None, null);
+        Assert.False(hot.CanKeep);
+        Assert.True(hot.Result.Guard!.Withdrawn);
+        Assert.DoesNotContain(keep, ClaritySuggestFlow.Details(hot, playable: false));
+        Assert.Contains(modeOnly, ClaritySuggestFlow.Details(hot, playable: false));
+        Assert.DoesNotContain(listen, ClaritySuggestFlow.Report(hot, playable: false));
+
+        Assert.False(b.X.Chain.HasDeferredChanges);
+    }
+
     [Fact]
     public void The_twins_renders_keep_the_live_side_they_were_prepared_under()
     {
