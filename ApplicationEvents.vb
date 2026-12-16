@@ -307,7 +307,7 @@ Namespace My
                     ' (#1364, repair round 1). The timer is the window's and
                     ' outlives the radio; with none, or another one since, the
                     ' scan stops here instead of tuning it or throwing.
-                    If Not scan.ScanMayTouch(scanRadio, RigControl) Then
+                    If Not ScanMayTouchNow() Then
                         JJTrace.Tracing.TraceLine("scan tick: the radio this scan was started on is gone; the scan stops", TraceLevel.Info)
                         scan.StopScan()
                         Return
@@ -320,6 +320,16 @@ Namespace My
                 End Sub
 
             ' Wire exit callback so RequestShutdown can trigger VB-side shutdown.
+            ' A scan, running or paused, ends when its radio's connection falls
+            ' (#1364, repair round 2), not only on a deliberate disconnect.
+            WpfMainWindow.ConnectionFellCallback =
+                Sub()
+                    If scanstate <> scans.none Then
+                        JJTrace.Tracing.TraceLine("scan: its radio's connection fell; the scan stops", TraceLevel.Info)
+                        scan.StopScan()
+                    End If
+                End Sub
+
             WpfMainWindow.AppExitCallback = AddressOf ExitApplication
             ' The exit questions alone, so an in-app update can ask them before
             ' it launches anything (#1204, repair 1).

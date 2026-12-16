@@ -35,14 +35,47 @@ namespace Radios.Tests
         {
             object started = new object();
             object since = new object();
-            var answers = Ask(new (object?, object?)[]
+            object link = new object();
+            object linkSince = new object();
+            var answers = Ask(new (object?, object?, object?, object?, bool)[]
             {
-                (started, started),   // the same connection: the scan runs
-                (started, since),     // a radio connected since: it must not be tuned
-                (started, null),      // no radio: nothing to write to
-                (null, since),        // a scan with no owner recorded: it stops
+                (started, started, link, link, true),        // the same radio and connection, up: the scan runs
+                (started, since, link, link, true),          // a radio connected since: it must not be tuned
+                (started, null, link, null, false),          // no radio: nothing to write to
+                (null, since, null, linkSince, true),        // a scan with no owner recorded: it stops
+                // Repair round 2 (#1364): the radio object outlives an unexpected drop.
+                (started, started, link, link, false),       // the same radio, its link down: it stops
+                (started, started, link, linkSince, true),   // the same radio, reconnected since: it stops
             });
-            Assert.Equal(new[] { true, false, false, false }, answers);
+            Assert.Equal(new[] { true, false, false, false, false, false }, answers);
+        }
+
+        [Fact]
+        public void A_scan_running_or_paused_ends_when_its_radios_connection_falls()
+        {
+            // Repair round 2 (#1364): not only on a deliberate disconnect.
+            string events = Vb("ApplicationEvents.vb");
+            int hook = events.IndexOf("WpfMainWindow.ConnectionFellCallback =", StringComparison.Ordinal);
+            Assert.True(hook > 0, "the connection-fell hook is not wired");
+            string body = events.Substring(hook, events.IndexOf("End Sub", hook, StringComparison.Ordinal) - hook);
+            Assert.Contains("If scanstate <> scans.none Then", body, StringComparison.Ordinal);
+            Assert.Contains("scan.StopScan()", body, StringComparison.Ordinal);
+
+            string window = File.ReadAllText(Path.Combine(FieldKeyMapScan.RepoRoot(), "JJFlexWpf", "MainWindow.xaml.cs"));
+            int changed = window.IndexOf("private void ConnectionChanged(FlexBase rig)", StringComparison.Ordinal);
+            Assert.True(changed > 0, "ConnectionChanged moved");
+            string changedBody = window.Substring(changed, window.IndexOf("\n    }", changed, StringComparison.Ordinal) - changed);
+            Assert.Contains("if (!rig.IsConnected) ConnectionFell();", changedBody, StringComparison.Ordinal);
+
+            // A paused scan asks before it resumes, and the rule binds the link too.
+            string scan = Vb("scan.vb");
+            string resume = Member(scan, "Friend Sub resumeScan()", "End Sub");
+            int ask = resume.IndexOf("If Not ScanMayTouchNow() Then", StringComparison.Ordinal);
+            int start = resume.IndexOf("scanTimer.Start()", StringComparison.Ordinal);
+            Assert.True(ask > 0 && start > ask, "a paused scan must ask whose connection it is before it resumes");
+            string globals = Vb("globals.vb");
+            Assert.Contains("Return scan.ScanMayTouch(scanRadio, RigControl, scanLink, ScanLinkNow(),\n"
+                + "                                 RigControl IsNot Nothing AndAlso RigControl.IsConnected)", globals, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -63,7 +96,7 @@ namespace Radios.Tests
             int handler = events.IndexOf("AddHandler WpfMainWindow.ScanTimerTick,", StringComparison.Ordinal);
             Assert.True(handler > 0, "the scan tick's dispatcher moved");
             string body = events.Substring(handler, events.IndexOf("End Sub", handler, StringComparison.Ordinal) - handler);
-            int ask = body.IndexOf("If Not scan.ScanMayTouch(scanRadio, RigControl) Then", StringComparison.Ordinal);
+            int ask = body.IndexOf("If Not ScanMayTouchNow() Then", StringComparison.Ordinal);
             int stop = body.IndexOf("scan.StopScan()", StringComparison.Ordinal);
             int ret = body.IndexOf("Return", StringComparison.Ordinal);
             int linear = body.IndexOf("scan.ScanTimer_Tick(s, args)", StringComparison.Ordinal);
@@ -80,17 +113,21 @@ namespace Radios.Tests
             string start = Member(scan, "Friend Sub StartLinearScan(", "End Sub");
             int stopFirst = start.IndexOf("StopScan()", StringComparison.Ordinal);
             int owner = start.IndexOf("scanRadio = RigControl", StringComparison.Ordinal);
+            int link = start.IndexOf("scanLink = ScanLinkNow()", StringComparison.Ordinal);
+            Assert.True(link > stopFirst && link < start.IndexOf("scanTimer.Start()", StringComparison.Ordinal),
+                "a linear scan records its connection before its timer starts (#1364, repair round 2)");
             int timer = start.IndexOf("scanTimer.Start()", StringComparison.Ordinal);
             Assert.True(stopFirst > 0 && owner > stopFirst && timer > owner,
                 "a linear scan records its radio after the old scan stops and before its timer starts");
 
             string stopScan = Member(scan, "Friend Sub StopScan()", "End Sub");
             Assert.Contains("scanRadio = Nothing", stopScan, StringComparison.Ordinal);
+            Assert.Contains("scanLink = Nothing", stopScan, StringComparison.Ordinal);
 
             // The memory scan's dialog starts its timer before it returns, so
             // the owner is recorded before the dialog opens.
             string globals = Vb("globals.vb");
-            int memOwner = globals.IndexOf("scanRadio = RigControl\n                            MemoryScan.ShowDialog()", StringComparison.Ordinal);
+            int memOwner = globals.IndexOf("scanLink = ScanLinkNow()\n                            scanRadio = RigControl\n                            MemoryScan.ShowDialog()", StringComparison.Ordinal);
             Assert.True(memOwner > 0, "the memory scan records its radio before its dialog opens");
         }
 
@@ -104,7 +141,7 @@ namespace Radios.Tests
             return src.Substring(start, src.IndexOf(end, start, StringComparison.Ordinal) - start);
         }
 
-        private static bool[] Ask((object?, object?)[] pairs)
+        private static bool[] Ask((object?, object?, object?, object?, bool)[] pairs)
         {
             string? app = BuiltAppAssembly();
             Assert.True(app != null,
@@ -121,7 +158,7 @@ namespace Radios.Tests
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static WeakReference AskInIsolatedContext(string app, (object?, object?)[] pairs, Action<bool[]> report)
+        private static WeakReference AskInIsolatedContext(string app, (object?, object?, object?, object?, bool)[] pairs, Action<bool[]> report)
         {
             var context = new AssemblyLoadContext("scan-owner", isCollectible: true);
             string folder = Path.GetDirectoryName(app)!;
@@ -136,7 +173,7 @@ namespace Radios.Tests
                 Type scan = assembly.GetTypes().Single(t => t.Name == "scan");
                 MethodInfo? rule = scan.GetMethod("ScanMayTouch", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                 Assert.True(rule != null, "scan.ScanMayTouch is missing");
-                report(pairs.Select(p => (bool)rule!.Invoke(null, new[] { p.Item1, p.Item2 })!).ToArray());
+                report(pairs.Select(p => (bool)rule!.Invoke(null, new[] { p.Item1, p.Item2, p.Item3, p.Item4, (object?)p.Item5 })!).ToArray());
             }
             finally
             {

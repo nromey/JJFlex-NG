@@ -2601,6 +2601,7 @@ Module globals
                             ' The scan belongs to this connection (#1364, repair
                             ' round 1). Set before the dialog, whose Start button
                             ' starts the timer before the dialog returns.
+                            scanLink = ScanLinkNow()
                             scanRadio = RigControl
                             MemoryScan.ShowDialog()
                             If scanstate = scans.none Then scanRadio = Nothing
@@ -3324,6 +3325,23 @@ Module globals
     ''' radio connected since. Set when a scan starts; cleared by scan.StopScan.
     ''' </summary>
     Friend scanRadio As FlexBase = Nothing
+    ''' <summary>
+    ''' The connection a running or paused scan was started on (#1364, repair
+    ''' round 2): the radio object outlives an unexpected drop and can be
+    ''' reconnected, so the scan is bound to the connection, not only the radio.
+    ''' </summary>
+    Friend scanLink As Object = Nothing
+
+    ''' <summary>The connection the radio in hand is on now, or Nothing.</summary>
+    Friend Function ScanLinkNow() As Object
+        Return If(RigControl Is Nothing, Nothing, CType(RigControl.CurrentConnectionBinding, Object))
+    End Function
+
+    ''' <summary>Whether a scan may write to the radio in hand now: its own radio, on its own still-live connection.</summary>
+    Friend Function ScanMayTouchNow() As Boolean
+        Return scan.ScanMayTouch(scanRadio, RigControl, scanLink, ScanLinkNow(),
+                                 RigControl IsNot Nothing AndAlso RigControl.IsConnected)
+    End Function
     Friend ReadOnly Property ScanInProcess As Boolean
         Get
             Return If(WpfMainWindow IsNot Nothing, WpfMainWindow.ScanTimerEnabled, False)

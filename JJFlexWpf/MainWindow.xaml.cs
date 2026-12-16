@@ -4117,7 +4117,23 @@ public partial class MainWindow : UserControl
         if (!ReferenceEquals(rig, RigControl)) return;
         if (!rig.IsConnected) TuneAnswers.Ended("the connection fell");   // #1127, repair round 2
         if (!rig.IsConnected) EndTuneAnswer("the connection fell");
+        if (!rig.IsConnected) ConnectionFell();
         if (_sessionTitle.OwesNoRadioTitle(rig.IsConnected)) ShowNoRadioTitle();
+    }
+
+    /// <summary>
+    /// Set by the VB side: the live radio's connection fell, deliberately or
+    /// not (#1364, repair round 2). A scan, running or paused, ends here.
+    /// </summary>
+    public Action? ConnectionFellCallback { get; set; }
+
+    private void ConnectionFell()
+    {
+        try { ConnectionFellCallback?.Invoke(); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ConnectionChanged: the connection-fell callback failed: " + ex.Message, TraceLevel.Error);
+        }
     }
 
     /// <summary>

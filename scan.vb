@@ -271,6 +271,7 @@ Friend Class scan
         ' LinearScan
         StopScan()
         ' The scan belongs to this connection (#1364, repair round 1).
+        scanLink = ScanLinkNow()
         scanRadio = RigControl
         scanTimer.Interval = TimeSpan.FromMilliseconds(CInt(speed) * 100)
         curScanFreq = low
@@ -336,6 +337,14 @@ Friend Class scan
         If (scanstate = scans.none) OrElse ScanInProcess Then
             Return
         End If
+        ' A paused scan whose connection has gone ends instead (#1364,
+        ' repair round 2): it must not resume onto no radio, or onto a
+        ' connection made since.
+        If Not ScanMayTouchNow() Then
+            Tracing.TraceLine("ResumeScan: the connection this scan was started on is gone; the scan stops", TraceLevel.Info)
+            StopScan()
+            Return
+        End If
         ' Resume
         StatusBox.Write("Scan", Running)
         ' speech off if was on.
@@ -381,6 +390,7 @@ Friend Class scan
             scanstate = scans.none
         End If
         scanRadio = Nothing
+        scanLink = Nothing
     End Sub
 
     ''' <summary>
@@ -389,8 +399,15 @@ Friend Class scan
     ''' or a radio connected since, the tick stops the scan instead. Pure, so it
     ''' is tested from the built assembly.
     ''' </summary>
-    Friend Shared Function ScanMayTouch(ByVal startedOn As Object, ByVal current As Object) As Boolean
-        Return current IsNot Nothing AndAlso startedOn Is current
+    ''' <remarks>
+    ''' Repair round 2 (#1364): also the same connection, and that connection
+    ''' still up. An unexpected drop keeps the same radio object, so the radio
+    ''' alone passed while the link was down, and again after a reconnect.
+    ''' </remarks>
+    Friend Shared Function ScanMayTouch(ByVal startedOn As Object, ByVal current As Object,
+                                        ByVal startedLink As Object, ByVal currentLink As Object,
+                                        ByVal connected As Boolean) As Boolean
+        Return current IsNot Nothing AndAlso startedOn Is current AndAlso startedLink Is currentLink AndAlso connected
     End Function
 #End Region
 End Class

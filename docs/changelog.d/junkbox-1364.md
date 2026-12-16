@@ -2,4 +2,4 @@
 tasks: [1364]
 spoken: [settings.cw.sending, settings.cw.not_sent_break_in_off, settings.cw.not_sent_transmit_slice_not_cw, settings.cw.not_sent_no_transmit_slice, audio.tune.cw_message_wont_go_out, audio.ptt.another_station_transmitting]
 ---
-- A CW message key now says "Sending" and shows the message only when it really goes to the radio. With break-in off, with your transmit slice in a mode other than CW, while tune is on, or while another station is transmitting on your radio, it tells you the message was not sent and why.
+- A CW message key now says "Sending" and shows the message only once JJ Flexible has handed it on to be sent to your radio's keyer. When the keyer would not send it, it tells you the message was not sent and why: with break-in off on a CW transmit slice, with your transmit slice in another mode while VOX is off, while tune is on, or while another station is transmitting on your radio. With VOX on and a transmit slice in another mode, the message still goes to the keyer as before.
