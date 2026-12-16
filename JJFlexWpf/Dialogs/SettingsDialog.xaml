@@ -328,10 +328,11 @@
                               Content="Band boundary notifications"
                               Margin="0,12,0,0"
                               AutomationProperties.Name="Notify when tuning near band boundaries"/>
+                    <!-- No AutomationProperties.Name (#1358, ruled 2026-12-15): the
+                         screen reader says the label shown, one name for one box. -->
                     <CheckBox x:Name="TxLockoutCheckbox"
                               Content="TX band lockout"
-                              Margin="0,8,0,0"
-                              AutomationProperties.Name="Prevent transmitting outside licensed bands"/>
+                              Margin="0,8,0,0"/>
                     <!-- #1306: the callsign check, one switch for the whole
                          computer (its neighbours are per operator). Its label,
                          name and Ctrl+F1 text come from the Lexicon in code. -->
