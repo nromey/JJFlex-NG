@@ -266,6 +266,8 @@ namespace Radios
             if (again is long at) ScheduleTransmitHoldEvaluation(at);
         }
 
+        private const string PowerChangedFirst = "the power changed before the write ran";
+
         private int? ReportedRfOrNull() => TransmitPowerReported ? _XmitPower : null;
         private int? ReportedTuneOrNull() => TunePowerReported ? _TunePower : null;
 
@@ -288,7 +290,7 @@ namespace Radios
             var connection = radio?.CurrentCommandConnection;
             object gate = new();
             string? failure = null;
-            bool done = false;
+            bool done = false, superseded = false;
             System.Threading.Timer? timer = null;
             // Each setting's write is "on its way" until it is answered, for the
             // hold's next reading (PowerHoldReading.RfWriteInFlight).
@@ -322,30 +324,64 @@ namespace Radios
                     Tracing.TraceLine(who + ": power write outcome after the connection changed, not reported: " + (why ?? "accepted"), TraceLevel.Info);
                     return;
                 }
+                if (superseded && why == null)
+                {
+                    // Something else changed the power first; its own report evaluates afresh.
+                    Tracing.TraceLine(who + ": a power write was superseded before its run, so nothing is said", TraceLevel.Info);
+                    return;
+                }
                 if (why != null) Tracing.TraceLine(who + ": power write NOT accepted, so nothing is claimed: " + why, TraceLevel.Warning);
                 try { settled(why); }
                 catch (Exception ex) { Tracing.TraceLine(who + ": power write outcome threw: " + ex.Message, TraceLevel.Error); }
             }
-            void Observe(string command, StationConnect.CommandReply? reply, string? notSent)
+            void Observe(string command, StationConnect.CommandReply? reply, string? notSent) => Answered(command, reply, notSent, false);
+            void Answered(string command, StationConnect.CommandReply? reply, string? notSent, bool overtaken)
             {
-                string? why = notSent != null ? "'" + command + "' was not sent: " + notSent
+                string? why = overtaken ? null : notSent != null ? "'" + command + "' was not sent: " + notSent
                     : reply is { } r && !r.Acknowledged ? WriteRejected(command, r) : null;
                 Landed(command.StartsWith("transmit set rfpower", StringComparison.Ordinal));
                 bool last;
                 lock (gate)
                 {
                     failure ??= why;
+                    superseded |= overtaken;
                     last = --owed == 0;
                 }
                 if (last) Finish(failure);
+            }
+            // Each write asks again when the command loop reaches it (repair round
+            // 1, item 6): the same connection, power changes still allowed, and
+            // the power still what this decision read. Anything else changed the
+            // power meanwhile, and its own report evaluates the hold afresh.
+            int expectRf = _XmitPower, expectTune = _TunePower;
+            Func<string?> AtRun(bool isRf, string command)
+            {
+                bool told = false;
+                return () =>
+                {
+                    string? why = !ReferenceEquals(theRadio, radio) || radio?.Connected != true
+                            || !ReferenceEquals(radio.CurrentCommandConnection, connection) ? "the connection changed"
+                        : !RfPowerChangesAllowedNow() ? "the radio does not allow power changes now"
+                        : (isRf ? _XmitPower != expectRf : _TunePower != expectTune) ? PowerChangedFirst
+                        : null;
+                    if (why != null && !told)
+                    {
+                        told = true;
+                        Tracing.TraceLine(who + ": '" + command + "' withheld at its run: " + why, TraceLevel.Info);
+                        Answered(command, null, why, overtaken: why == PowerChangedFirst);
+                    }
+                    return why;
+                };
             }
             var replies = RestoreWriteReplies.OpenForHold(Observe);
             try
             {
                 using (AppInitiatedSettingChanges())
                 {
-                    if (rf is int r) XmitPower = r;
-                    if (tune is int t) TunePower = t;
+                    if (rf is int r)
+                        using (StationConnect.QueuedWriteGate.Open(AtRun(true, "transmit set rfpower=" + r)!)) XmitPower = r;
+                    if (tune is int t)
+                        using (StationConnect.QueuedWriteGate.Open(AtRun(false, "transmit set tunepower=" + t)!)) TunePower = t;
                 }
             }
             finally { replies.Dispose(); }
@@ -503,6 +539,29 @@ namespace Radios
         /// line there and can fold into a single "transmit slice may have changed"
         /// signal later.
         /// </summary>
+        /// <summary>
+        /// Our transmit slice ARRIVED (repair round 1, item 6). A slice arrives with
+        /// its status already parsed, so no property change says it is ours and
+        /// transmitting: at connect the radio answers <c>sub tx all</c> before
+        /// <c>sub slice all</c>, the power report found no transmit slice, and
+        /// nothing evaluated the holds again until something changed. Called from
+        /// <c>sliceAdded</c> once the slice's caches are in place.
+        /// </summary>
+        private void TransmitHoldSliceArrived(Slice s)
+        {
+            try
+            {
+                if (!s.IsTransmitSlice || !myClient(s.ClientHandle)) return;
+                if (s.MaxInternalPaPowerWatts > 0 && s.MaxInternalPaPowerWatts != _reportedPaMaxWatts)
+                    NoteReportedPaMax(s.MaxInternalPaPowerWatts, "slice " + s.Index + " arrived");
+                else EvaluateTransmitHolds("transmit slice arrived", null);
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("Transmit holds: slice arrival not evaluated: " + ex.Message, TraceLevel.Error);
+            }
+        }
+
         private void TransmitHoldSliceChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (sender is not Slice s) return;

@@ -96,6 +96,30 @@ public sealed class DummyLoadCeilingTests : IDisposable
     }
 
     /// <summary>
+    /// The way to zero closes behind Test your microphone (repair round 1, item
+    /// 6: the mutation leaving it open survived before this test): engaged
+    /// through it, Dummy Load mode is at zero; released and engaged again
+    /// outside it, it is at the 6300's floor of one watt.
+    /// </summary>
+    [Fact]
+    public void The_way_to_zero_closes_behind_Test_your_microphone()
+    {
+        var c = Rig("FLEX-6300");
+        using (c.F.Rig.ZeroWattException(AudioCheckListenMethods.MicTest))
+            c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        c.F.Rig.DummyLoadMode = false;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+    }
+
+    /// <summary>
     /// The operator's own Dummy Load mode at one watt on a 6300, then Test your
     /// microphone: the rule's zero reaches the wire through the ceiling, the
     /// hold does not raise it back to the floor, and the check's put-back

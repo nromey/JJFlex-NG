@@ -189,6 +189,68 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Contains("transmit set rfpower=50", PowerCommands);
     }
 
+    // ---- a transmit slice that arrives (repair round 1, item 6) ----
+
+    /// <summary>
+    /// At connect the radio answers <c>sub tx all</c> before <c>sub slice all</c>:
+    /// the power report finds no transmit slice of ours, and then our transmit
+    /// slice ARRIVES already on 60 m with its status parsed, so no property change
+    /// fires. The arrival itself evaluates the hold.
+    /// </summary>
+    [Theory]
+    [InlineData(5.357, true)]    // arrives in the segment: lowered
+    [InlineData(14.2, false)]    // control: arrives on 20 m, nothing written
+    public void Our_transmit_slice_arriving_on_60_metres_after_the_power_report_is_held(double mhz, bool held)
+    {
+        Field(_c.Tx, "_isTransmitSlice", false);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Empty(PowerCommands);   // no transmit slice yet: nothing to hold
+        Slice arriving = _c.F.Vendor.NewSlice(2, RigOnVendorRadio.OurHandle, mhz, "USB");
+        Field(arriving, "_isTransmitSlice", true);
+        typeof(FlexBase).GetMethod("sliceAdded", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_c.F.Rig, new object[] { arriving, new ObservationBindingFor(_c.F.Vendor.Radio).Binding });
+        Drain();
+        if (held) Assert.Equal(new[] { "transmit set rfpower=9", "transmit set tunepower=9" }, PowerCommands);   // tune was 10
+        else Assert.Empty(PowerCommands);
+    }
+
+    // ---- a queued hold write asks again when it runs (repair round 1, item 6) ----
+
+    [Fact]
+    public void Power_changes_refused_before_the_queue_reaches_the_hold_write_stop_it()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");          // decided: lower to 9, queued
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        Drain();
+        Assert.Empty(PowerCommands);
+        Assert.DoesNotContain(_said, s => s.Contains("lowered", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_power_changed_by_the_radio_before_the_queue_reaches_the_hold_write_stops_it_silently()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");          // decided: lower to 9, queued
+        _c.F.Vendor.Status("transmit rfpower=5");            // something else lowered it first
+        Drain();
+        Assert.DoesNotContain("transmit set rfpower=9", PowerCommands);
+        Assert.DoesNotContain(_said, s => s.Contains("lowered", StringComparison.Ordinal)
+                                       || s.Contains("not being held", StringComparison.Ordinal));
+        Assert.Equal(5, _c.F.Rig.XmitPower);
+    }
+
+    [Fact]
+    public void Control_a_queued_hold_write_with_nothing_changed_goes_out()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=1");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+    }
+
     // ---- only what the radio accepted is claimed (repair round 1, item 4) ----
 
     private void RadioRefuses(string prefix)

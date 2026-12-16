@@ -6850,6 +6850,7 @@ namespace Radios
                         _TXVFO = SliceToVFO(slc);
                         NoteTransmitSliceAsFound(slc);
                     });
+                    TransmitHoldSliceArrived(slc);   // no property change says it arrived (#1161)
                 }
                 if (slc.Active)
                 {
