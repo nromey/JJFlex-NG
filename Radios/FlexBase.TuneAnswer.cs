@@ -291,8 +291,18 @@ namespace Radios
                 TxClient: txClient,
                 OwnClient: clientHandle);
             // #1418 F4: only a refusal needs the reason, so the judge runs only then.
-            return reading.RadioRefuses ? reading with { SixtyMeter = SixtyMeterReasonForRefusal() } : reading;
+            if (reading.RadioRefuses) return reading with { SixtyMeter = SixtyMeterReasonForRefusal() };
+            // Not refused: the next refusal is a new episode, judged and traced afresh.
+            lock (_sixtyJudgeGate) _sixtyJudgeLast = null;
+            return reading;
         }
+
+        private readonly object _sixtyJudgeGate = new();
+        private ((string Country, TransmitSliceReading Reading) Key, SixtyMeterReason Reason)? _sixtyJudgeLast;
+        private int _sixtyJudgeRuns;
+
+        /// <summary>How many times the 60 m judge has run for a refusal. For tests.</summary>
+        internal int SixtyMeterJudgeRuns => System.Threading.Volatile.Read(ref _sixtyJudgeRuns);
 
         /// <summary>
         /// Our 60 m judge on the transmit slice, as the rules judge it
@@ -307,7 +317,17 @@ namespace Radios
             {
                 if (OperatorLicenseNow() is not LicenseConfig license) return SixtyMeterReason.None;
                 if (TransmitSliceSignal() is not TransmitSliceReading t) return SixtyMeterReason.None;
+                // Judged and traced once per change of what it reads (repair round 2,
+                // item 10): this is read on every poll while the radio refuses (the
+                // bench counted 63 lines in one 1.5 s press, then one a second).
+                var key = (license.Country ?? "", t);
+                lock (_sixtyJudgeGate)
+                {
+                    if (_sixtyJudgeLast is { } last && last.Key.Equals(key)) return last.Reason;
+                }
                 var reason = SixtyMeterChannels.JudgeTransmission(license.Country ?? "", t.Hz, t.Mode, t.TxFilterLow, t.TxFilterHigh, out _);
+                lock (_sixtyJudgeGate) _sixtyJudgeLast = (key, reason);
+                System.Threading.Interlocked.Increment(ref _sixtyJudgeRuns);
                 if (reason != SixtyMeterReason.None)
                     JJTrace.Tracing.TraceLine("TuneAnswer: the radio refused; our 60 m judge says " + reason + " at " + t.Hz + " Hz " + t.Mode
                         + ", transmit filter " + t.TxFilterLow + " to " + t.TxFilterHigh, System.Diagnostics.TraceLevel.Info);

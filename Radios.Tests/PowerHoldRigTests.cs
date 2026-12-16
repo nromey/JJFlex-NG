@@ -554,6 +554,27 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Equal(Lexicon.Get("audio.tune.refused_sixty_dial"), TuneAnswer.NotKeyedSentence(reading));
     }
 
+    /// <summary>Repair round 2, item 10: the bench counted the judge's trace line 63
+    /// times in one 1.5 s press, then once a second while refused. Now the judge runs,
+    /// and traces, once per change of what it reads, and once per refusal episode.</summary>
+    [Fact]
+    public void A_refusal_read_on_every_poll_is_judged_once_per_change_of_reading()
+    {
+        TransmitSliceTo(5.3320);
+        _c.F.Vendor.Status("interlock state=NOT_READY reason=");
+        int before = _c.F.Rig.SixtyMeterJudgeRuns;
+        for (int i = 0; i < 50; i++) Assert.Equal(SixtyMeterReason.Dial, _c.F.Rig.ReadTuneStanding().SixtyMeter);
+        Assert.Equal(before + 1, _c.F.Rig.SixtyMeterJudgeRuns);
+        TransmitSliceTo(5.3325);                                   // a new reading
+        for (int i = 0; i < 10; i++) _c.F.Rig.ReadTuneStanding();
+        Assert.Equal(before + 2, _c.F.Rig.SixtyMeterJudgeRuns);
+        _c.F.Vendor.Status("interlock state=READY");
+        _c.F.Rig.ReadTuneStanding();
+        _c.F.Vendor.Status("interlock state=NOT_READY reason=");   // a new refusal, same place
+        for (int i = 0; i < 10; i++) Assert.Equal(SixtyMeterReason.Dial, _c.F.Rig.ReadTuneStanding().SixtyMeter);
+        Assert.Equal(before + 3, _c.F.Rig.SixtyMeterJudgeRuns);
+    }
+
     [Fact]
     public void Control_off_60_meters_or_not_refused_the_reading_carries_no_60_meter_reason()
     {
