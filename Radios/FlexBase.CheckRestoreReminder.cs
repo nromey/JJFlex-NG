@@ -600,15 +600,21 @@ namespace Radios
             Listenback.SavedRadioSetting? echo = null;
             switch (item.Setting)
             {
+                // The power put-backs are raw commands, so they pass the power
+                // ceiling here, at the write's run, as the setters do: a value
+                // above the ceiling that applies now goes out AT the ceiling
+                // (#1161 repair 1; the setter chokepoint never saw these).
                 case CheckPutBack.RfPower when Int(v, out int power):
-                    command = "transmit set rfpower=" + power.ToString(CultureInfo.InvariantCulture);
-                    echo = RadioWrite(item.Setting, command, "transmit", "rfpower", power.ToString(CultureInfo.InvariantCulture));
-                    announce = () => NoteRadioSettingWritten("XmitPower", v);
+                    string rf = ClampToPowerCeiling(power, "check put-back XmitPower").ToString(CultureInfo.InvariantCulture);
+                    command = "transmit set rfpower=" + rf;
+                    echo = RadioWrite(item.Setting, command, "transmit", "rfpower", rf);
+                    announce = () => NoteRadioSettingWritten("XmitPower", rf);
                     break;
                 case CheckPutBack.TunePower when Int(v, out int tune):
-                    command = "transmit set tunepower=" + tune.ToString(CultureInfo.InvariantCulture);
-                    echo = RadioWrite(item.Setting, command, "transmit", "tunepower", tune.ToString(CultureInfo.InvariantCulture));
-                    announce = () => NoteRadioSettingWritten("TunePower", v);
+                    string tp = ClampToPowerCeiling(tune, "check put-back TunePower").ToString(CultureInfo.InvariantCulture);
+                    command = "transmit set tunepower=" + tp;
+                    echo = RadioWrite(item.Setting, command, "transmit", "tunepower", tp);
+                    announce = () => NoteRadioSettingWritten("TunePower", tp);
                     break;
                 case CheckPutBack.Monitor:
                     command = "transmit set mon=" + (v == "1" ? "1" : "0");

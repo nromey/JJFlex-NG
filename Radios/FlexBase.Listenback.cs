@@ -327,7 +327,10 @@ public partial class FlexBase
                     }
                 string priorPower = ListenbackPrior("rf-power", radio.RFPower.ToString(CultureInfo.InvariantCulture));
                 string priorMonitor = ListenbackPrior("monitor", radio.TXMonitor ? "1" : "0");
-                snapshot.Settings.Add(new("rf-power", priorPower, $"transmit set rfpower={priorPower}", "transmit", "rfpower", RequestedValue: "1"));
+                // The take's setup writes 1, or the power ceiling when that is
+                // lower (a 60 m cap below one unit), so the value requested is that one.
+                string requestedPower = ClampToPowerCeiling(1, "off-air take record XmitPower").ToString(CultureInfo.InvariantCulture);
+                snapshot.Settings.Add(new("rf-power", priorPower, $"transmit set rfpower={priorPower}", "transmit", "rfpower", RequestedValue: requestedPower));
                 snapshot.Settings.Add(new("monitor", priorMonitor, "transmit set mon=" + priorMonitor, "transmit", "sb_monitor", RequestedValue: "0"));
                 var band = findAnyValidXvtr();
                 if (band != null)
@@ -925,6 +928,20 @@ public partial class FlexBase
                         && setting.RestoreCommand.StartsWith("slice remove ", StringComparison.Ordinal)
                         ? Current(setting) as Slice : null;
                     long leavingMark = leaving != null ? NoteRemovingSlice(leaving) : 0;
+                    // The power restore is a raw command, so it passes the power
+                    // ceiling here, at the write's run, as the setter does: a
+                    // value above the ceiling that applies now is restored AT
+                    // the ceiling (#1161 repair 1).
+                    if (setting.Name == "rf-power" && int.TryParse(setting.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int priorRf))
+                    {
+                        int cappedRf = ClampToPowerCeiling(priorRf, "off-air restore XmitPower");
+                        if (cappedRf != priorRf)
+                        {
+                            string capped = cappedRf.ToString(CultureInfo.InvariantCulture);
+                            trace.Write("capped", new { setting.Name, From = setting.Value, To = capped });
+                            setting = setting with { Value = capped, RestoreCommand = "transmit set rfpower=" + capped };
+                        }
+                    }
                     trace.Write("sending", new { setting.Name, Command = setting.RestoreCommand });
                     // #835, 2026-10-29 item 1: what FlexLib's cache held just
                     // before this restore, so the reply can tell whether anything

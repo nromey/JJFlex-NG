@@ -12691,8 +12691,13 @@ namespace Radios
                 if (tx == null || !await LoopbackSliceCommandAsync(arrangementRadio, arrangementConnection,
                     tx, $"slice set {tx.Index} txant={xvt}", "tx antenna setup").ConfigureAwait(false))
                     throw new InvalidOperationException("tx-antenna-setup-unconfirmed");
+                // A raw command, so it passes the power ceiling here as the
+                // setter in the branch below does (#1161 repair 1): under a 60 m cap
+                // below one unit (an Aurora with a figure under 5 W) the take is
+                // set up at the cap, not at 1.
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
-                    "transmit set rfpower=1", "RF power setup").ConfigureAwait(false))
+                    "transmit set rfpower=" + ClampToPowerCeiling(1, "off-air take setup XmitPower").ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    "RF power setup").ConfigureAwait(false))
                     throw new InvalidOperationException("rf-power-setup-unconfirmed");
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
                     "transmit set mon=0", "monitor setup").ConfigureAwait(false))
