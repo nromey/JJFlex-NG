@@ -911,6 +911,142 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
     }
 
+    // ── Repair round four, Step 3: a favourite change that failed to save, tried again with the next one ──
+    // Codex's four edges from the third recheck, each as it described it.
+
+    [Fact]
+    public void A_retried_Home_add_beside_the_layers_own_add_is_Homes_and_Escape_keeps_it()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Edge 1: Home's add fails under the lock, the layer's add after it carries it. Escape takes back the
+        // layer's add only.
+        OtherInstanceSets("nr2");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", "home");                  // fails
+        f.Noise.ToggleFavourite("spectral_capture", Layer);          // the layer's add, and Home's tried again
+        Assert.Equal(new[] { "nr2", "nr4", "spectral_capture" }, OnDisk());
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_retried_layer_add_beside_Homes_own_add_is_the_layers_and_Escape_takes_it_back()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Edge 1 reversed: the layer's add fails, Home's add after it carries it. Escape takes back the layer's
+        // add and keeps Home's.
+        OtherInstanceSets("nr2");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", Layer);                   // fails
+        f.Noise.ToggleFavourite("spectral_capture", "home");         // Home's add, and the layer's tried again
+        Assert.Equal(new[] { "nr2", "nr4", "spectral_capture" }, OnDisk());
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "spectral_capture" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_layer_removal_that_failed_and_the_re_add_after_it_go_back_to_the_entry_list_at_Escape()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Edge 2, without the rename: the retry no longer becomes one order-only write that owns nothing. The
+        // removal and the re-add are written as the two changes they were, NR2 is the layer's, and Escape puts it
+        // back first, saying nothing stays changed.
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr2", Layer);                   // NR2 out: fails
+        f.Noise.ToggleFavourite("nr2", Layer);                       // NR2 back in, the removal tried first
+        Assert.Equal(new[] { "nr4", "nr2" }, OnDisk());
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_retried_layer_removal_never_owns_its_neighbour_so_another_copys_rename_leaves_the_order_alone()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Edge 2 as Codex described it: after the failed removal and the re-add, another copy renames NR2. That
+        // ends the layer's claim on NR2, and NR4 was never the layer's, so Escape moves nothing.
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr2", Layer);
+        f.Noise.ToggleFavourite("nr2", Layer);
+        var seen = AudioOutputConfig.Load(_root).NoiseFavourites;
+        var renamed = AudioOutputConfig.CopyNoiseFavourites(seen);
+        renamed.Single(x => x.EngineId == "nr2").Name = "Other";
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, seen, renamed));
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr4//", "nr2//Other" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.Equal("audio.noise_layer.restored_nothing_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_Home_change_after_Settings_adopted_an_identical_list_still_reaches_the_disk()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Edge 3: Home's add fails; another copy saves the same favourite; Settings (with no radio, its own copy)
+        // applies with no favourite edits, which leaves the window's identical list in place. Home's uncheck of
+        // NR4 must take it off the disk.
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "home");
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", "home");                  // fails; this copy shows NR4
+        OtherInstanceSets("nr2", "nr4");                              // another copy saves NR4
+        var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        var listBefore = f.Config.NoiseFavourites;
+        Assert.Null(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, f.Config, _root));
+        Assert.Same(listBefore, f.Config.NoiseFavourites);            // the same list object, as Codex found
+        f.Noise.ToggleFavourite("nr4", "home");                      // Home unchecks NR4
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        Assert.Equal(new[] { "nr2" }, Engines(f.Config.NoiseFavourites));
+    }
+
+    [Fact]
+    public void Home_unchecking_a_connected_Settings_draft_that_failed_to_save_keeps_another_copys_same_favourite()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Edge 4: connected, Settings edits the window's own config. Its add of NR4 fails to save; another copy
+        // then adds NR4; Home unchecks the NR4 it shows from Settings' draft. Nothing this copy saved put NR4 on
+        // the disk, so the uncheck takes back only the draft, and the other copy's NR4 stays.
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "home");                      // the list on disk is NR2, and this copy knows it
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(f.Config.NoiseFavourites);
+        f.Config.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nr4" });   // Settings checks NR4
+        using (HoldForReadingOnly())
+            Assert.Null(AudioOutputConfig.ApplySettingsFavourites(f.Config, ref atOpen, f.Config, _root));
+        OtherInstanceSets("nr2", "nr4");                              // another copy adds NR4
+        f.Noise.ToggleFavourite("nr4", "home");                      // Home unchecks the drafted NR4
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+    }
+
+    [Fact]
+    public void A_connect_and_a_load_know_the_list_on_disk_and_forget_it_when_the_list_is_replaced()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The baseline Edge 4 needs, on the app's real route: a connect's config knows the list on disk from the
+        // root it took it from; an edit in place keeps that knowledge; a list put in from anywhere else is not known.
+        OtherInstanceSets("nr2");
+        var live = Connect();
+        Assert.Equal(new[] { "nr2//" }, Ids(live.NoiseFavouritesKnownOnDisk!));
+        live.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nr4" });
+        Assert.Equal(new[] { "nr2//" }, Ids(live.NoiseFavouritesKnownOnDisk!));
+        live.NoiseFavourites = new List<NoiseFavourite> { new() { EngineId = "nnr" } };
+        Assert.Null(live.NoiseFavouritesKnownOnDisk);
+        Assert.Null(new AudioOutputConfig().NoiseFavouritesKnownOnDisk);
+    }
+
     // ── Repair round four, Step 2: the notice says settings stay changed exactly when another writer's change stands ──
     // Its absence in every one-instance case is the sweep below (341 sequences); these are the controls for its presence.
 

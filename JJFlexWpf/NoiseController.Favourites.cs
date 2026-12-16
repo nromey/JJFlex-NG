@@ -35,44 +35,72 @@ namespace JJFlexWpf
         private void SaveFavourites(List<NoiseFavourite> before, string source)
         {
             if (_config() is not { } config) return;
-            var after = AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites);
-            // A change whose write failed is still in this copy and not on disk (repair round three, the failed-write
-            // class): while this copy still holds it, the next change is measured from the list before it, so it is
-            // tried again and never becomes the baseline. Measured from the copy, it was dropped from the disk
-            // without a word, and taking it back out deleted another instance's later add of the same favourite.
-            if (_unsavedFavourites is { } unsaved && ReferenceEquals(unsaved.Config, config)
-                && ReferenceEquals(unsaved.List, config.NoiseFavourites) && NoiseFavouritesMerge.Same(before, unsaved.After))
-                before = unsaved.Before;
+            // This change, and before it any whose write failed while this copy still holds them (repair round
+            // three, the failed-write class: a failed change is tried again with the next one, and never becomes
+            // the baseline). One that something else has since put on disk, or that Settings' Apply found there
+            // and noted, is already in the list it is applied onto below, so trying it again changes nothing.
+            var queue = new List<FavouriteRequest>();
+            if (_unsavedFavourites is { } unsaved && ReferenceEquals(unsaved.Config, config) && ReferenceEquals(unsaved.List, config.NoiseFavourites))
+                queue.AddRange(unsaved.Requests);
+            queue.Add(new FavouriteRequest(before, AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites), source));
             _unsavedFavourites = null;
-            var write = PersistFavourites == null ? new NoiseFavouritesWrite(before, after) : PersistFavourites(before, after);
-            // A write that failed changed nothing on disk, so nothing is noted; the change stays in this copy, as before,
-            // and waits to be tried again with the next change.
-            if (write == null) { _unsavedFavourites = (config, config.NoiseFavourites, before, after); return; }
+            // The changes are applied, in order, onto the list last known to stand on disk, not onto this copy,
+            // which can also hold Settings' unsaved draft (repair round four, Codex's third recheck: Home unchecking
+            // a favourite it saw only in that draft deleted another copy's same favourite). Unknown, the first
+            // change's own starting list. Their net result is one write, so a failed add that the next change takes
+            // back out writes nothing, and another copy's same favourite stays. Each favourite is the layer's only
+            // when the last change that asked for it was the layer's (repair round four, Codex's third recheck: one
+            // retry gave Home's add to the layer, and the layer's to Home).
+            var known = config.NoiseFavouritesKnownOnDisk;
+            var start = known ?? queue[0].Before;
+            var want = start;
+            var layerAsked = new HashSet<(string Engine, string Model)>();
+            foreach (var request in queue)
+            {
+                want = NoiseFavouritesMerge.Merge(request.Before, request.After, want);
+                foreach (var key in ChangedFavourites(request.Before, request.After))
+                    if (request.Source == LayerSource) layerAsked.Add(key); else layerAsked.Remove(key);
+            }
+            var write = PersistFavourites == null ? new NoiseFavouritesWrite(start, want) : PersistFavourites(start, want);
+            if (write == null)
+            {
+                // Nothing reached the disk: every change stays in this copy, to be tried again with the next one.
+                _unsavedFavourites = (config, config.NoiseFavourites, queue);
+                return;
+            }
             if (!NoiseFavouritesMerge.Same(write.After, config.NoiseFavourites))
                 config.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(write.After);
-            NoteFavouritesWrite(write, layer: source == LayerSource);
+            config.NoteNoiseFavouritesOnDisk(write.After);
+            NoteFavouritesWrite(write, layerAsked);
         }
 
+        /// <summary>One change to the favourites a surface asked for: the list before and after it in this copy, and who asked.</summary>
+        private sealed record FavouriteRequest(List<NoiseFavourite> Before, List<NoiseFavourite> After, string Source);
+
         /// <summary>
-        /// A change to the favourites this copy holds whose write failed (<see cref="SaveFavourites"/>): the config and
-        /// the list object it is in, and the lists before and after it. Forgotten when the copy's list is replaced or
-        /// the controller reads the disk, since the copy then holds what is on disk.
+        /// The changes to the favourites this copy holds whose write failed (<see cref="SaveFavourites"/>), in order:
+        /// the config and the list object they are in, and the changes. Forgotten when the copy's list is replaced
+        /// or the controller reads the disk, since the copy then holds what is on disk.
         /// </summary>
-        private (AudioOutputConfig Config, List<NoiseFavourite> List, List<NoiseFavourite> Before, List<NoiseFavourite> After)? _unsavedFavourites;
+        private (AudioOutputConfig Config, List<NoiseFavourite> List, List<FavouriteRequest> Requests)? _unsavedFavourites;
 
         /// <summary>
         /// A write of the shared favourites this controller did not make, by another route of this instance
         /// (Settings' Apply, <see cref="AudioOutputConfig.CommitSettingsFavourites"/>): an open layer stops owning
         /// any favourite it changed (repair round two).
         /// </summary>
-        public void NoteFavouritesWrittenElsewhere(NoiseFavouritesWrite write) => NoteFavouritesWrite(write, layer: false);
+        public void NoteFavouritesWrittenElsewhere(NoiseFavouritesWrite write) => NoteFavouritesWrite(write, NoLayerRequest);
+
+        private static readonly IReadOnlySet<(string Engine, string Model)> NoLayerRequest = new HashSet<(string Engine, string Model)>();
 
         /// <summary>
         /// Note one write on the open layer's picture (<see cref="NoiseSnapshot.LayerFavourites"/>), from what the
         /// write found and left on disk. First, what the list held before it is a look at the disk: a favourite the
         /// layer owns that no longer stands as the layer left it was changed by someone else since, so it is no
-        /// longer the layer's. Then every favourite the write added, took out or renamed: the layer's own write
-        /// makes it the layer's, with how it left it; anyone else's write ends the layer's claim on it.
+        /// longer the layer's. Then every favourite the write added, took out or renamed: one the layer asked for
+        /// (<paramref name="layerAsked"/>) becomes the layer's, with how the write left it; any other ends the
+        /// layer's claim on it. A favourite the layer asked for that the write only moved is the layer's too: a
+        /// removal that failed and the re-add after it reach the disk as one write that only moves it.
         /// </summary>
         /// <remarks>
         /// Ownership is per favourite and has no history (repair round four; Noel 2026-12-16 16:14): Escape puts
@@ -84,15 +112,31 @@ namespace JJFlexWpf
         /// entry place. The layer itself only ever adds or removes (its one favourite key, the toggle), so its own
         /// writes are judged by presence and name; a layer key that only moved a favourite would need its own rule.
         /// </remarks>
-        private void NoteFavouritesWrite(NoiseFavouritesWrite write, bool layer)
+        private void NoteFavouritesWrite(NoiseFavouritesWrite write, IReadOnlySet<(string Engine, string Model)> layerAsked)
         {
             if (_live is not { } snap) return;
             ForgetOverwrittenFavourites(snap, write.Before);
-            foreach (var key in ChangedFavourites(write.Before, write.After))
+            var changed = ChangedFavourites(write.Before, write.After);
+            foreach (var key in changed)
             {
-                if (layer) snap.LayerFavourites[key] = CopyFavourite(NoiseFavouritesMerge.Find(write.After, key));
+                if (layerAsked.Contains(key)) snap.LayerFavourites[key] = CopyFavourite(NoiseFavouritesMerge.Find(write.After, key));
                 else snap.LayerFavourites.Remove(key);
             }
+            foreach (var key in layerAsked.Except(changed).Where(k => Moved(write.Before, write.After, k)))
+                snap.LayerFavourites[key] = CopyFavourite(NoiseFavouritesMerge.Find(write.After, key));
+        }
+
+        /// <summary>
+        /// Whether a write moved a favourite both lists hold: the favourites ahead of it, of those both lists hold,
+        /// are not the same. Asked only of a favourite the layer asked for, never to end a claim.
+        /// </summary>
+        private static bool Moved(IReadOnlyList<NoiseFavourite> before, IReadOnlyList<NoiseFavourite> after, (string Engine, string Model) key)
+        {
+            var a = before.Where(f => f != null).Select(NoiseFavouritesMerge.Key).ToList();
+            var b = after.Where(f => f != null).Select(NoiseFavouritesMerge.Key).ToList();
+            if (!a.Contains(key) || !b.Contains(key)) return false;
+            var both = a.Intersect(b).ToHashSet();
+            return !a.TakeWhile(k => k != key).Where(both.Contains).ToHashSet().SetEquals(b.TakeWhile(k => k != key).Where(both.Contains));
         }
 
         /// <summary>
@@ -125,15 +169,29 @@ namespace JJFlexWpf
         /// <summary>
         /// The list as it stands where every instance reads it, through the one writer with nothing to change, which
         /// writes nothing; this config's own copy when no store is wired (a test) or the file cannot be read.
+        /// <paramref name="read"/> says which.
         /// </summary>
-        private List<NoiseFavourite> FavouritesOnDisk(AudioOutputConfig config)
+        private List<NoiseFavourite> FavouritesOnDisk(AudioOutputConfig config, out bool read)
         {
-            var read = PersistFavourites?.Invoke(Array.Empty<NoiseFavourite>(), Array.Empty<NoiseFavourite>());
-            if (read == null) return AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites);
+            var found = PersistFavourites?.Invoke(Array.Empty<NoiseFavourite>(), Array.Empty<NoiseFavourite>());
+            read = found != null;
+            if (found == null) return AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites);
             // Every caller makes the copy the list on disk (the layer's entry, Escape), so a change that failed to
             // save is either there by now or gone from the copy too: nothing is left to try again.
             _unsavedFavourites = null;
-            return AudioOutputConfig.CopyNoiseFavourites(read.After);
+            return AudioOutputConfig.CopyNoiseFavourites(found.After);
+        }
+
+        /// <summary>
+        /// This copy takes <paramref name="list"/> (the layer's entry, Escape), and knows it as the list on disk when
+        /// it was read there. Returns whether the copy's list changed.
+        /// </summary>
+        private static bool TakeFavourites(AudioOutputConfig config, List<NoiseFavourite> list, bool onDisk)
+        {
+            bool changed = !NoiseFavouritesMerge.Same(list, config.NoiseFavourites);
+            if (changed) config.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(list);
+            if (onDisk) config.NoteNoiseFavouritesOnDisk(list);
+            return changed;
         }
 
         /// <summary>
@@ -142,13 +200,14 @@ namespace JJFlexWpf
         /// present or absent, with its entry name, in its entry place; everything else stays exactly as it stands on
         /// disk now. Nothing is replayed, so the order the layer's presses came in does not matter. Written through
         /// the one writer. Returns the write, or null when nothing was owned, nothing needed changing, or the write
-        /// failed; <paramref name="standing"/> is the list on disk afterwards, read even when the layer owns nothing.
+        /// failed; <paramref name="standing"/> is the list on disk afterwards, read even when the layer owns nothing
+        /// (<paramref name="onDisk"/>: it was read or written there, not this copy's own when no store answered).
         /// </summary>
-        private NoiseFavouritesWrite? PutBackLayerFavourites(NoiseSnapshot snap, AudioOutputConfig config, out List<NoiseFavourite> standing)
+        private NoiseFavouritesWrite? PutBackLayerFavourites(NoiseSnapshot snap, AudioOutputConfig config, out List<NoiseFavourite> standing, out bool onDisk)
         {
             // Read whether or not the layer owns anything: the closing sentence is chosen from the list that
             // stands after the put-back, and another instance may have changed it (repair round two, Step 2).
-            var start = FavouritesOnDisk(config);
+            var start = FavouritesOnDisk(config, out onDisk);
             standing = start;
             if (snap.LayerFavourites.Count == 0) return null;
             ForgetOverwrittenFavourites(snap, start);
@@ -156,7 +215,7 @@ namespace JJFlexWpf
             snap.LayerFavourites.Clear();
             if (NoiseFavouritesMerge.Same(start, target)) return null;
             var write = PersistFavourites == null ? new NoiseFavouritesWrite(start, target) : PersistFavourites(start, target);
-            if (write != null) standing = AudioOutputConfig.CopyNoiseFavourites(write.After);
+            if (write != null) { standing = AudioOutputConfig.CopyNoiseFavourites(write.After); onDisk = PersistFavourites != null; }
             return write;
         }
 

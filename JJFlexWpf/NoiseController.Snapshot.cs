@@ -221,12 +221,9 @@ namespace JJFlexWpf
                 // The favourites as they stand where every instance reads them, not this copy's view of them
                 // (repair round two, Step 2): Escape compares the list after its put-back with this, and the
                 // layer's own favourite key starts from it. This copy takes it too.
-                var onDisk = FavouritesOnDisk(c);
-                if (!NoiseFavouritesMerge.Same(onDisk, c.NoiseFavourites))
-                {
-                    c.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(onDisk);
+                var onDisk = FavouritesOnDisk(c, out bool read);
+                if (TakeFavourites(c, onDisk, read))
                     PublishSharedDelays();   // the favourites are the shared delay's set (#873)
-                }
                 snap.Favourites = AudioOutputConfig.CopyNoiseFavourites(onDisk);
                 snap.MemoryXml = SerializeMemory(c.NoiseModeMemory);
             }
@@ -802,12 +799,9 @@ namespace JJFlexWpf
                 // it stands now (Noel 2026-12-15 19:43, "I'd only undo what we did in the
                 // noise layer", and 2026-12-16 16:14, repair round four); that write goes
                 // through the one writer.
-                if (PutBackLayerFavourites(snap, c, out var standing) is { Changed: true }) changed = true;
-                if (!NoiseFavouritesMerge.Same(standing, c.NoiseFavourites))
-                {
-                    c.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(standing);
+                if (PutBackLayerFavourites(snap, c, out var standing, out bool standingOnDisk) is { Changed: true }) changed = true;
+                if (TakeFavourites(c, standing, standingOnDisk))
                     PublishSharedDelays();   // the favourites are the shared delay's set (#873)
-                }
                 // Kept elsewhere: the list on disk after the put-back, read whatever the layer
                 // touched, differs from the list at the layer's entry (repair round two, Step 2;
                 // the cached copy could miss another instance's change or report one undone).

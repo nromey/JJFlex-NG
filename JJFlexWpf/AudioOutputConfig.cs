@@ -615,13 +615,38 @@ namespace JJFlexWpf
         /// <summary>
         /// Give <paramref name="to"/> the favourites <paramref name="from"/> holds (S2): a connect takes the root's,
         /// and Settings' answer with no radio reaches the window's live config, the one the bracket keys read.
-        /// Nothing to do when they are one config.
+        /// Nothing to do when they are one config. What <paramref name="from"/> knew of the list on disk goes
+        /// with it (<see cref="NoiseFavouritesKnownOnDisk"/>).
         /// </summary>
         internal static void TakeNoiseFavourites(AudioOutputConfig? to, AudioOutputConfig? from)
         {
             if (to == null || from == null || ReferenceEquals(to, from)) return;
+            var known = from.NoiseFavouritesKnownOnDisk;
             to.NoiseFavourites = CopyNoiseFavourites(from.NoiseFavourites);
+            if (known != null) to.NoteNoiseFavouritesOnDisk(known);
         }
+
+        /// <summary>
+        /// The favourites list as it was last known to stand on disk, for the list object this config holds now
+        /// (repair round four, the failed-write retry): set when the list is read from disk or written, and
+        /// unknown once the list object is replaced from anywhere that did not say. Not saved.
+        /// </summary>
+        private (List<NoiseFavourite> Of, List<NoiseFavourite> OnDisk)? _noiseFavouritesKnownOnDisk;
+
+        /// <summary>
+        /// The favourites as they were last known to stand on disk while this config held the list it holds now,
+        /// or null when that is not known. This config's list can hold more than the disk does: an edit Settings
+        /// made in it that is not yet applied, or whose write failed, or the noise controller's own change whose
+        /// write failed. A favourite edit is applied onto this, so it carries its own change and nothing else
+        /// (Codex's third recheck: Home unchecking a favourite it saw only in Settings' unsaved draft removed
+        /// another copy's same favourite from the disk). A copy.
+        /// </summary>
+        internal List<NoiseFavourite>? NoiseFavouritesKnownOnDisk =>
+            _noiseFavouritesKnownOnDisk is { } k && ReferenceEquals(k.Of, NoiseFavourites) ? CopyNoiseFavourites(k.OnDisk) : null;
+
+        /// <summary>The list on disk is <paramref name="onDisk"/>, just read or just written, for the list object this config holds now.</summary>
+        internal void NoteNoiseFavouritesOnDisk(IEnumerable<NoiseFavourite> onDisk) =>
+            _noiseFavouritesKnownOnDisk = (NoiseFavourites, CopyNoiseFavourites(onDisk));
 
         /// <summary>
         /// THE writer of the shared noise favourites (Sprint 49 words, night question S2, Noel 2026-12-13: shared,
@@ -705,12 +730,14 @@ namespace JJFlexWpf
             bool edited = !NoiseFavouritesMerge.Same(atOpen, chosen.NoiseFavourites);
             var written = edited ? CommitSettingsFavourites(chosen, atOpen, rootConfigDir) : null;
             if (edited && written == null && !string.IsNullOrWhiteSpace(rootConfigDir)) return null;   // the write failed
-            IReadOnlyList<NoiseFavourite> standing = written?.After
-                ?? (edited ? null : ReadNoiseFavourites(rootConfigDir))
-                ?? chosen.NoiseFavourites;
+            var onDisk = written?.After ?? (edited ? null : ReadNoiseFavourites(rootConfigDir));
+            IReadOnlyList<NoiseFavourite> standing = onDisk ?? chosen.NoiseFavourites;
             if (!NoiseFavouritesMerge.Same(standing, chosen.NoiseFavourites)) chosen.NoiseFavourites = CopyNoiseFavourites(standing);
             if (live != null && !ReferenceEquals(live, chosen) && !NoiseFavouritesMerge.Same(standing, live.NoiseFavourites))
                 live.NoiseFavourites = CopyNoiseFavourites(standing);
+            // Both now hold the list on disk, whether or not their list object was replaced (repair round four,
+            // Codex's third recheck: an identical list kept its object and so its stale knowledge of the disk).
+            if (onDisk != null) { chosen.NoteNoiseFavouritesOnDisk(onDisk); live?.NoteNoiseFavouritesOnDisk(onDisk); }
             atOpen = CopyNoiseFavourites(chosen.NoiseFavourites);
             return written;
         }
@@ -1077,6 +1104,8 @@ namespace JJFlexWpf
             {
                 if (!c.WriteTo(canonical)) throw new IOException("the moved config could not be saved");
             });
+            // The favourites it holds are the file's (none when there is no file).
+            config.NoteNoiseFavouritesOnDisk(config.NoiseFavourites);
             return config;
         }
 
