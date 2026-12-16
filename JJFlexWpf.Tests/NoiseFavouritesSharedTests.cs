@@ -649,4 +649,72 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal(new[] { "nr4", "nr2" }, OnDisk());
         Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
     }
+
+    // ── Repair round three: the kept-settings notice, with another instance's change beside the layer's ──
+
+    [Fact]
+    public void Escape_after_the_layer_took_two_favourites_out_never_says_settings_stay_changed()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Step 1's first case, for the notice alone: only the layer changed anything.
+        OtherInstanceSets("nr2", "nr4", "rnnoise");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D4 | Keys.Control);
+        LayerFavourite(keys, Keys.D2 | Keys.Control);
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+        Assert.False(f.Noise.LastRestoreKeptOutsideChanges);
+    }
+
+    [Fact]
+    public void Escape_after_the_layer_took_a_favourite_out_and_put_it_back_never_says_settings_stay_changed()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Step 1's second case, for the notice alone.
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D2 | Keys.Control, presses: 2);
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+        Assert.False(f.Noise.LastRestoreKeptOutsideChanges);
+    }
+
+    [Fact]
+    public void Escape_keeps_another_instances_new_favourite_beside_the_layers_two_put_back_and_says_so()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4", "rnnoise");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D4 | Keys.Control);
+        LayerFavourite(keys, Keys.D2 | Keys.Control);
+        OtherInstanceSets("rnnoise", "nnr");                  // another instance adds NNR: membership
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "nr4", "rnnoise", "nnr" }, OnDisk());
+        Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_keeps_another_instances_move_beside_the_layers_two_put_back_and_says_so()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4", "rnnoise", "nnr");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D4 | Keys.Control);
+        LayerFavourite(keys, Keys.D2 | Keys.Control);
+        OtherInstanceSets("nnr", "rnnoise");                  // another instance moves NNR first: order only
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        // The layer's two go back in their order before RNNoise; the other instance's move stands.
+        Assert.Equal(new[] { "nnr", "nr2", "nr4", "rnnoise" }, OnDisk());
+        Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
 }
