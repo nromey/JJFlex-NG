@@ -4266,16 +4266,18 @@ public partial class NativeMenuBar : IDisposable
             // opened with back over another instance's newer one). With no radio,
             // Settings edited a copy loaded from the root, while the noise controller
             // and its bracket keys read the window's config, which a disconnect leaves
-            // in place: that one takes the list now on disk.
-            if (!NoiseFavouritesMerge.Same(favouritesAtOpen, audioConfig.NoiseFavourites))
-            {
-                var written = AudioOutputConfig.CommitSettingsFavourites(audioConfig, favouritesAtOpen, rootConfigDir);
-                favouritesAtOpen = AudioOutputConfig.CopyNoiseFavourites(audioConfig.NoiseFavourites);
-                if (_window.CurrentAudioConfig is { } live && !ReferenceEquals(live, audioConfig))
-                    live.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(written?.After ?? audioConfig.NoiseFavourites);
-                // A favourite Settings changed is no longer an open noise layer's to take back (repair round two).
-                if (written != null) _window.Noise?.NoteFavouritesWrittenElsewhere(written);
-            }
+            // in place: that one takes the list now on disk. Repair round two: so does
+            // Settings' own config, which with a radio IS the window's, and the window
+            // shows it again when it changed (another instance's change, merged in).
+            var shownBefore = AudioOutputConfig.CopyNoiseFavourites(audioConfig.NoiseFavourites);
+            var liveBefore = _window.CurrentAudioConfig is { } liveNow ? AudioOutputConfig.CopyNoiseFavourites(liveNow.NoiseFavourites) : null;
+            var written = AudioOutputConfig.ApplySettingsFavourites(audioConfig, ref favouritesAtOpen, _window.CurrentAudioConfig, rootConfigDir);
+            // A favourite Settings changed is no longer an open noise layer's to take back (repair round two).
+            if (written != null) _window.Noise?.NoteFavouritesWrittenElsewhere(written);
+            if (!NoiseFavouritesMerge.Same(shownBefore, audioConfig.NoiseFavourites))
+                dialog.ShowNoiseFavouritesAgain();   // refills the list, and hands the slots the shared delay's set (#873)
+            else if (liveBefore != null && _window.CurrentAudioConfig is { } liveAfter && !NoiseFavouritesMerge.Same(liveBefore, liveAfter.NoiseFavourites))
+                _window.Noise?.PublishSharedDelays();
         };
 
         dialog.ShowDialog();

@@ -343,6 +343,12 @@ namespace JJFlexWpf.Dialogs
             FavouritesChanged();
         }
 
+        /// <summary>
+        /// The favourites list changed under the window: Apply took the list on disk, with another instance's change
+        /// merged in (Sprint 49 words, repair round two). Shown again, as after an edit here.
+        /// </summary>
+        internal void ShowNoiseFavouritesAgain() => FavouritesChanged();
+
         /// <summary>The favourites are the shared delay's set (#873): refill, hand the slots their new plans, and refresh the delays list.</summary>
         private void FavouritesChanged()
         {

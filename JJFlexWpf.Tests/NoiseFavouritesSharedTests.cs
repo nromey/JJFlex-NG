@@ -467,9 +467,59 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal(new[] { "nr4//" }, Ids(renameThenRemove));
     }
 
+    // ── Repair round two: Settings' Apply leaves the merged list in memory ──
+
+    [Fact]
+    public void Settings_Apply_on_the_connected_config_leaves_the_list_on_disk_in_memory()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        // Connected: Settings edits the window's own config (NativeMenuBar makes it CurrentAudioConfig).
+        var live = Connect();
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(live.NoiseFavourites);
+        OtherInstanceSets("nr2", "nr4");          // another instance adds nr4 while Settings is open
+        live.NoiseFavourites[0].Name = "Weak";    // Settings renames nr2
+        // Apply, as NativeMenuBar runs it: the whole save (ApplySettingsChanges), the root's choices, the favourites.
+        live.Save(RadioDir);
+        AudioOutputConfig.PersistUserScope(live, _root);
+        AudioOutputConfig.ApplySettingsFavourites(live, ref atOpen, live, _root);
+        var merged = new[] { "nr2//Weak", "nr4//" };
+        Assert.Equal(merged, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.Equal(merged, Ids(live.NoiseFavourites));   // what Settings and Home show, and the next edit starts from
+        Assert.Equal(merged, Ids(atOpen));
+
+        // An Apply that changed no favourite takes another instance's change too.
+        var onDisk = AudioOutputConfig.Load(_root).NoiseFavourites;
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, onDisk,
+            onDisk.Append(new NoiseFavourite { EngineId = "nnr" }).ToList()));   // another instance adds nnr
+        live.Save(RadioDir);
+        AudioOutputConfig.PersistUserScope(live, _root);
+        AudioOutputConfig.ApplySettingsFavourites(live, ref atOpen, live, _root);
+        Assert.Equal(new[] { "nr2//Weak", "nr4//", "nnr//" }, Ids(live.NoiseFavourites));
+        Assert.Equal(new[] { "nr2//Weak", "nr4//", "nnr//" }, Ids(atOpen));
+    }
+
+    [Fact]
+    public void Settings_Apply_with_no_radio_leaves_the_list_on_disk_in_both_configs()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        var live = Connect();                       // the window's config, left from the last connection
+        var chosen = AudioOutputConfig.Load(_root); // Settings with no radio edits a copy from the root
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        OtherInstanceSets("nr2", "nr4");
+        chosen.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nnr" });
+        AudioOutputConfig.PersistUserScope(chosen, _root);
+        AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, live, _root);
+        var merged = new[] { "nr2//", "nr4//", "nnr//" };
+        Assert.Equal(merged, Ids(chosen.NoiseFavourites));
+        Assert.Equal(merged, Ids(live.NoiseFavourites));
+        Assert.Equal(merged, Ids(atOpen));
+    }
+
     [Theory]
     // before | after | current | expected
-    [InlineData("a,b", "a,b,c", "a,b", "a,b,c")]            // nothing underneath: the writer's list
+    [InlineData("a,b", "a,b,c", "a,b", "a,b,c")]           // nothing underneath: the writer's list
     [InlineData("a,b", "a,b,c", "a,b,x", "a,b,x,c")]        // an add lands at the end, the outside entry kept
     [InlineData("a,b", "a", "a,b,x", "a,x")]                // a removal takes out only that entry
     [InlineData("a,b", "a,b", "x", "x")]                    // a writer that changed nothing changes nothing

@@ -680,6 +680,43 @@ namespace JJFlexWpf
         }
 
         /// <summary>
+        /// Settings' OK or Apply for the shared favourites, as <c>NativeMenuBar</c>'s commit runs it:
+        /// <paramref name="chosen"/> is the config Settings edits, <paramref name="atOpen"/> the list it opened with
+        /// (or had at its last Apply), <paramref name="live"/> the window's config, which the noise controller and
+        /// the bracket keys read. Returns what was written, or null when nothing was.
+        /// </summary>
+        /// <remarks>
+        /// Afterwards both configs, and <paramref name="atOpen"/>, hold the list as it stands on disk (repair round
+        /// two, Codex's recheck): with a radio Settings edits the window's own config, so adopting only a
+        /// different config left Settings and Home showing their older list, and the next favourite edit started
+        /// from it. Settings' own change, when it made one, is merged onto the disk first; an Apply that changed
+        /// no favourite reads the disk and takes whatever another instance did. A write that failed leaves
+        /// Settings' edit in memory, as before.
+        /// </remarks>
+        internal static NoiseFavouritesWrite? ApplySettingsFavourites(AudioOutputConfig chosen, ref List<NoiseFavourite> atOpen,
+            AudioOutputConfig? live, string? rootConfigDir)
+        {
+            bool edited = !NoiseFavouritesMerge.Same(atOpen, chosen.NoiseFavourites);
+            var written = edited ? CommitSettingsFavourites(chosen, atOpen, rootConfigDir) : null;
+            IReadOnlyList<NoiseFavourite> standing = written?.After
+                ?? (edited ? null : ReadNoiseFavourites(rootConfigDir))
+                ?? chosen.NoiseFavourites;
+            if (!NoiseFavouritesMerge.Same(standing, chosen.NoiseFavourites)) chosen.NoiseFavourites = CopyNoiseFavourites(standing);
+            if (live != null && !ReferenceEquals(live, chosen) && !NoiseFavouritesMerge.Same(standing, live.NoiseFavourites))
+                live.NoiseFavourites = CopyNoiseFavourites(standing);
+            atOpen = CopyNoiseFavourites(chosen.NoiseFavourites);
+            return written;
+        }
+
+        /// <summary>
+        /// The shared favourites as they stand on disk, read through the one writer with nothing to change (which
+        /// writes nothing); null when there is no root or the file cannot be read.
+        /// </summary>
+        public static IReadOnlyList<NoiseFavourite>? ReadNoiseFavourites(string? rootConfigDir) =>
+            string.IsNullOrWhiteSpace(rootConfigDir) ? null
+                : WriteNoiseFavourites(rootConfigDir, Array.Empty<NoiseFavourite>(), Array.Empty<NoiseFavourite>())?.After;
+
+        /// <summary>
         /// Every setting Settings (and its Audio Devices picker) edits that is
         /// not carried by name in <see cref="PersistUserScope"/>'s own list:
         /// copied from <paramref name="from"/> onto this config. Called by both
