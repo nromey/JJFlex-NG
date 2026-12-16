@@ -146,7 +146,10 @@ namespace Radios
         /// uncapped); <paramref name="raised"/> true when this evaluation was
         /// caused by an unmarked report of this setting.
         /// </summary>
-        public HoldOutcome<T> Evaluate(T? reported, Func<T, T>? fit, bool changesAllowed, bool raised, long nowMs)
+        /// <remarks><paramref name="fit"/> returning null means nothing lawful fits the
+        /// value here (a filter with no part inside the window): nothing is written,
+        /// the stay is kept, and the place is not counted as left.</remarks>
+        public HoldOutcome<T> Evaluate(T? reported, Func<T, T?>? fit, bool changesAllowed, bool raised, long nowMs)
         {
             if (reported is not T v) return Out(HoldStep.None, null, "not reported yet; nothing done");
             return fit == null ? Uncapped(v, changesAllowed, raised, nowMs) : Capped(v, fit, changesAllowed, raised, nowMs);
@@ -159,10 +162,11 @@ namespace Radios
             _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false; _foreignSinceLeft = false;
         }
 
-        private HoldOutcome<T> Capped(T v, Func<T, T> fit, bool changesAllowed, bool raised, long nowMs)
+        private HoldOutcome<T> Capped(T v, Func<T, T?> fit, bool changesAllowed, bool raised, long nowMs)
         {
             _leftAtMs = null;
-            T fitted = fit(v);
+            if (fit(v) is not T fitted)
+                return Out(HoldStep.None, null, "nothing lawful fits " + v + " here; nothing written, the stay kept");
             if (!fitted.Equals(v))
             {
                 // Above the limit.
@@ -223,8 +227,7 @@ namespace Radios
                 ForgetStay();
                 return Out(HoldStep.None, null, "reported " + v + ", not what the hold wrote; record of " + was + " dropped");
             }
-            T relaxed = fit(_displaced.Value);
-            if (relaxed.Equals(v)) return Out(HoldStep.None, null, "held at " + v);
+            if (fit(_displaced.Value) is not T relaxed || relaxed.Equals(v)) return Out(HoldStep.None, null, "held at " + v);
             if (!changesAllowed) return Out(HoldStep.None, null, "the limit rose; the radio allows no changes, so nothing is written");
             _lastWritten = relaxed;
             _lastWriteMs = nowMs;

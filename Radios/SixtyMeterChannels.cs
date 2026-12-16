@@ -616,6 +616,30 @@ namespace Radios
             return new TransmitFilterWindow((int)lowMin, (int)highMax, (int)MaxWidthHz);
         }
 
+        /// <summary>
+        /// True when the transmit slice is on 60 m in a sideband mode that the filter
+        /// hold would keep inside a window, and there is no window it fits: the place
+        /// leaves less than 50 Hz (near a segment edge), or the dial is on 60 m but on
+        /// no channel and outside the segment. That is not leaving 60 m (repair round
+        /// 1, item 8): the hold neither narrows nor puts back there, and the key-down
+        /// judge refuses and explains. A mode with no window at all (CW, AM, FM,
+        /// RTTY, and LSB on a channel) is not this case.
+        /// </summary>
+        public static bool TransmitFilterHasNoRoom(string countryCode, ulong carrierHz, string? mode,
+            int txFilterLow, int txFilterHigh)
+        {
+            if (TransmitFilterWindowFor(countryCode, carrierHz, mode) != null) return false;
+            string m = Norm(mode);
+            bool sideband = m is "USB" or "DIGU" or "FDVU" or "LSB" or "DIGL" or "FDVL";
+            return PlaceOf(countryCode, carrierHz, mode, txFilterLow, txFilterHigh) switch
+            {
+                SixtyMeterPlace.Channel => m is "USB" or "DIGU",
+                SixtyMeterPlace.Segment => sideband,
+                SixtyMeterPlace.Outside => sideband,
+                _ => false,
+            };
+        }
+
         /// <summary>The narrowest transmit filter the radio takes: FlexLib keeps its two
         /// edges at least this far apart (<c>Radio.TXFilterLow</c> and <c>TXFilterHigh</c>).</summary>
         internal const int MinimumFilterGapHz = 50;
@@ -905,20 +929,22 @@ namespace Radios
         /// edge comes down to the window and to the width; the low edge rises
         /// only when it is under the window. In every sideband mode the high edge
         /// is the outer one (RF high in USB, RF low in LSB), so the operator's
-        /// low cut is kept wherever the window allows.
+        /// low cut is kept wherever the window allows. Null when the filter and the
+        /// window share less than the radio's 50 Hz minimum: there is no part of
+        /// the filter to keep, and nothing is chosen in its place.
         /// </summary>
-        public (int Low, int High) Narrow(int low, int high)
+        /// <remarks>
+        /// Until repair round 1 (item 8) a filter with no room fell back to the
+        /// whole window, which could widen it (0 to 100 Hz on a channel became 100
+        /// to 2,900) or open its inner edge. A narrowing never does either; the
+        /// key-down judge explains a filter that does not fit.
+        /// </remarks>
+        public (int Low, int High)? Narrow(int low, int high)
         {
             int l = low < LowMin ? LowMin : low;
             int h = high > HighMax ? HighMax : high;
             if (h - l > MaxWidth) h = l + MaxWidth;
-            // A low edge already past the window's top has nothing left to keep:
-            // start from the window's own low edge rather than an empty filter.
-            if (h - l < SixtyMeterChannels.MinimumFilterGapHz)
-            {
-                l = LowMin;
-                h = Math.Min(HighMax, l + MaxWidth);
-            }
+            if (h - l < SixtyMeterChannels.MinimumFilterGapHz) return null;
             return (l, h);
         }
     }

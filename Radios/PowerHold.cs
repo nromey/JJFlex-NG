@@ -156,7 +156,7 @@ namespace Radios
             if (!r.PlaceKnown)
                 return new PowerHoldDecision { Trace = new[] { "PowerHold: the transmit slice's place is not known; nothing lowered, nothing put back" } };
 
-            Func<int, int>? fit = r.Ceiling.Applies ? (u => Math.Min(u, r.Ceiling.Units)) : null;
+            Func<int, int?>? fit = r.Ceiling.Applies ? (u => Math.Min(u, r.Ceiling.Units)) : null;
             var rf = _rf.Evaluate(r.Rf, fit, r.ChangesAllowed, r.Raised == HeldPower.Transmit, r.NowMs);
             var tune = _tune.Evaluate(r.Tune, fit, r.ChangesAllowed, r.Raised == HeldPower.Tune, r.NowMs);
 

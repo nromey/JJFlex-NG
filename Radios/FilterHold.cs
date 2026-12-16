@@ -39,6 +39,10 @@ namespace Radios
         /// <summary>A positive reading of where our transmit slice is (see the power hold's).</summary>
         public bool PlaceKnown { get; init; }
 
+        /// <summary>On 60 m in a mode the hold keeps inside a window, with no window the
+        /// filter can fit (<see cref="SixtyMeterChannels.TransmitFilterHasNoRoom"/>).</summary>
+        public bool NoRoom { get; init; }
+
         /// <summary>The radio's transmit filter, or null while it is not reported.</summary>
         public (int Low, int High)? Tx { get; init; }
 
@@ -95,7 +99,12 @@ namespace Radios
         {
             if (!r.PlaceKnown)
                 return new FilterHoldDecision { Trace = new[] { "FilterHold: the transmit slice's place is not known; nothing narrowed, nothing put back" } };
-            Func<(int Low, int High), (int Low, int High)>? fit = r.Window is TransmitFilterWindow w ? (e => w.Narrow(e.Low, e.High)) : null;
+            // On 60 m with no window that fits is not leaving 60 m (repair round 1,
+            // item 8): nothing narrowed, nothing put back, and the key-down judge
+            // refuses and explains.
+            if (r.NoRoom)
+                return new FilterHoldDecision { Trace = new[] { "FilterHold: on 60 m with no window the filter can fit; nothing narrowed, nothing put back" } };
+            Func<(int Low, int High), (int Low, int High)?>? fit = r.Window is TransmitFilterWindow w ? (e => w.Narrow(e.Low, e.High)) : null;
             var tx = _tx.Evaluate(r.Tx, fit, r.TxChangesAllowed, r.Raised == HeldFilter.Transmit, r.NowMs);
             // The receive filter has no "changes allowed" of its own.
             var rx = _rx.Evaluate(r.Rx, fit, true, r.Raised == HeldFilter.Receive, r.NowMs);

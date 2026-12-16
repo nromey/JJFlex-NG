@@ -49,8 +49,13 @@ namespace Radios
         private FilterHoldReading FilterHoldReadingNow(LicenseConfig? license, TransmitSliceReading? transmit, HeldFilter? raised)
         {
             TransmitFilterWindow? window = null;
+            bool noRoom = false;
             if (license is { EnforceTxRules: true } && transmit is TransmitSliceReading t && t.Hz > 0UL)
+            {
                 window = SixtyMeterChannels.TransmitFilterWindowFor(license.Country ?? "", t.Hz, t.Mode);
+                noRoom = window == null && SixtyMeterChannels.TransmitFilterHasNoRoom(license.Country ?? "", t.Hz, t.Mode,
+                    t.TxFilterLow, t.TxFilterHigh);
+            }
             (int, int)? tx = null, rx = null;
             if (transmit is TransmitSliceReading r)
             {
@@ -64,6 +69,7 @@ namespace Radios
             return new FilterHoldReading
             {
                 Window = window,
+                NoRoom = noRoom,
                 PlaceKnown = license != null && transmit is TransmitSliceReading k && k.Hz > 0UL,
                 Tx = tx,
                 Rx = rx,

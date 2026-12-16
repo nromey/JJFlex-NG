@@ -115,14 +115,35 @@ public sealed class SixtyMeterFilterWindowTests
         Assert.False(w.Holds(100, 2_950));
     }
 
+    /// <summary>
+    /// No room is not a narrowing (repair round 1, item 8, Codex's blocker): a
+    /// filter that shares less than 50 Hz with the window has nothing to keep,
+    /// and nothing is chosen in its place. The old fallback to the whole window
+    /// widened a 0 to 100 Hz filter to 100 to 2,900 on a channel, and opened the
+    /// inner edge near the top of the segment.
+    /// </summary>
     [Fact]
-    public void A_filter_wholly_past_the_window_starts_again_from_the_window()
+    public void A_filter_with_no_room_in_the_window_is_not_narrowed_and_never_widened()
     {
-        var w = new TransmitFilterWindow(100, 2_900, 2_800);
-        var (low, high) = w.Narrow(3_000, 3_500);
-        Assert.True(w.Holds(low, high));
-        Assert.True(high - low >= 50);
+        Assert.Null(new TransmitFilterWindow(100, 2_900, 2_800).Narrow(3_000, 3_500));   // wholly past
+        var channel = SixtyMeterChannels.TransmitFilterWindowFor("US", 5_330_500, "USB")!.Value;
+        Assert.Null(channel.Narrow(0, 100));                                              // 100 Hz wide stays its own
+        var nearTheTop = SixtyMeterChannels.TransmitFilterWindowFor("US", 5_366_400, "USB")!.Value;
+        Assert.Equal(0, nearTheTop.LowMin);
+        Assert.Equal(100, nearTheTop.HighMax);
+        Assert.Null(nearTheTop.Narrow(100, 3_300));                                       // the inner edge is never opened
+        Assert.Equal((50, 100), nearTheTop.Narrow(50, 3_300));                            // control: 50 Hz shared is kept
     }
+
+    [Theory]
+    [InlineData(5_366_455UL, "USB", true)]    // the segment's top: 45 Hz left
+    [InlineData(5_340_000UL, "USB", true)]    // on 60 m between channels, outside the segment
+    [InlineData(5_357_000UL, "USB", false)]   // a window exists
+    [InlineData(5_357_000UL, "CW", false)]    // a mode with no window is not this case
+    [InlineData(5_330_500UL, "LSB", false)]   // nor is LSB on a channel
+    [InlineData(14_200_000UL, "USB", false)]  // off 60 m
+    public void No_room_on_60_metres_is_told_apart_from_leaving(ulong hz, string mode, bool noRoom) =>
+        Assert.Equal(noRoom, SixtyMeterChannels.TransmitFilterHasNoRoom("US", hz, mode, 100, 2_900));
 
     // ---- the Digital pins the rule had none of (#1418, Noel 16:31) ----
 
@@ -143,7 +164,7 @@ public sealed class SixtyMeterFilterWindowTests
     public void A_digital_filter_narrowed_by_the_window_is_lawful(string mode, ulong hz)
     {
         var w = SixtyMeterChannels.TransmitFilterWindowFor("US", hz, mode)!.Value;
-        var (low, high) = w.Narrow(100, 3_500);
+        var (low, high) = w.Narrow(100, 3_500)!.Value;
         Assert.Equal(SixtyMeterReason.None, SixtyMeterChannels.JudgeTransmission("US", hz, mode, low, high, out _));
     }
 
@@ -153,7 +174,7 @@ public sealed class SixtyMeterFilterWindowTests
         foreach (var (hz, mode) in new[] { (5_330_500UL, "USB"), (5_346_500UL, "DIGU"), (5_371_500UL, "USB"), (5_403_500UL, "DIGU") })
         {
             var w = SixtyMeterChannels.TransmitFilterWindowFor("US", hz, mode)!.Value;
-            var (low, high) = w.Narrow(0, 4_000);
+            var (low, high) = w.Narrow(0, 4_000)!.Value;
             Assert.Equal(SixtyMeterReason.None, SixtyMeterChannels.JudgeTransmission("US", hz, mode, low, high, out _));
         }
     }

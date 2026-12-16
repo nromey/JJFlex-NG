@@ -144,6 +144,49 @@ public sealed class FilterHoldTests : IDisposable
         Assert.False(hold.Holding);
     }
 
+    // ---- no room is not leaving 60 m (repair round 1, item 8) ----
+
+    [Fact]
+    public void A_filter_with_no_room_in_the_window_is_left_alone_and_the_stay_is_kept()
+    {
+        var hold = new FilterHold();
+        var nearTheTop = new TransmitFilterWindow(0, 100, 2800);
+        var d = hold.Evaluate(R(nearTheTop, (100, 3300)));
+        Assert.Null(d.WriteTx);
+        Assert.Equal(FilterHoldSay.None, d.Say);
+        // A held filter: no room later in the visit is not leaving.
+        hold.Evaluate(R(Channel, (100, 3300)));
+        var noRoom = R(null, (100, 2900)) with { NoRoom = true };
+        Assert.Null(hold.Evaluate(noRoom).WriteTx);
+        _now += HoldSlot<(int, int)>.SettleMs * 2;
+        Assert.Null(hold.Evaluate(noRoom with { NowMs = _now }).WriteTx);
+        Assert.True(hold.Holding);
+        // Control: really leaving puts it back after the settle.
+        hold.Evaluate(R(null, (100, 2900)));
+        _now += HoldSlot<(int, int)>.SettleMs;
+        Assert.Equal((100, 3300), hold.Evaluate(R(null, (100, 2900))).WriteTx);
+    }
+
+    [Theory]
+    [InlineData(5.366455, false)]   // the segment's top, 45 Hz left: still on 60 m, nothing put back
+    [InlineData(14.2, true)]        // control: really off 60 m, put back after the settle
+    public void Moving_the_dial_to_where_no_filter_fits_does_not_put_the_wide_filter_back(double mhz, bool putBack)
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        To(c, 5.357);
+        c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        To(c, mhz);
+        c.F.Rig.EvaluateTransmitHolds("test: moved", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(putBack ? 3300 : 2900, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
     // ---- on the vendored radio ----
 
     private RadioCase Rig()
