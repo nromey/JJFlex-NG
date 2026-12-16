@@ -51,6 +51,17 @@ namespace Radios
         /// a reason to refuse (#911).
         /// </summary>
         public bool AnotherStationTransmitting => AnotherClient && (Transmitting || Busy);
+
+        /// <summary>
+        /// JJ Flexible's own 60 m judge on the transmit slice
+        /// (<see cref="SixtyMeterChannels.JudgeTransmission"/>), read when the radio
+        /// refuses; <see cref="SixtyMeterReason.None"/> off 60 m, or when nothing
+        /// was found. The radio sends an EMPTY interlock reason when it refuses a
+        /// signal on 60 m (measured on the 8600, 2026-12-15), so the reason the
+        /// operator hears comes from here and never from <see cref="Reason"/>
+        /// (#1418 F4). Not positional, so every reading built before it still is.
+        /// </summary>
+        public SixtyMeterReason SixtyMeter { get; init; }
     }
 
     /// <summary>
@@ -107,28 +118,61 @@ namespace Radios
 
         /// <summary>The sentence once the radio has not keyed in time, or has
         /// keyed and we cannot say it was this tune.</summary>
-        public static string NotKeyedSentence(TuneReading now)
+        /// <param name="now">The radio's report.</param>
+        /// <param name="tune">True for a tune carrier (today's words, "Tune refused,
+        /// ..."); false for any other transmission, push to talk, the lock and the
+        /// radio's own warning ("Transmit refused, ..."). Optional, so every caller
+        /// written before the transmit form still says the tune words.</param>
+        public static string NotKeyedSentence(TuneReading now, bool tune = true)
         {
             // Never deny what the radio reported: RF is up here, whoever's it is.
-            if (now.Transmitting) return Lexicon.Get("audio.tune.transmitting_unconfirmed");
-            if (!now.RadioRefuses) return Lexicon.Get("audio.tune.unconfirmed");
+            if (now.Transmitting) return Say(tune, "audio.tune.transmitting_unconfirmed", "audio.transmit_answer.transmitting_unconfirmed");
+            if (!now.RadioRefuses) return Say(tune, "audio.tune.unconfirmed", "audio.transmit_answer.unconfirmed");
+
+            // #1418 F4: on 60 m the radio refuses with an empty reason (or calls it
+            // out of band), so our own judge names what is wrong. Only where the
+            // radio's reason says nothing more specific: a range, an inhibit, a
+            // transverter, no transmit slice or an amplifier is still that.
+            if (now.Reason is InterlockReason.None or InterlockReason.OUT_OF_BAND or InterlockReason.BAD_MODE
+                && SixtyMeterSentence(now.SixtyMeter, tune) is string sixty)
+                return sixty;
 
             switch (now.Reason)
             {
-                case InterlockReason.OUT_OF_BAND: return Lexicon.Get("audio.tune.refused_out_of_band");
-                case InterlockReason.BAD_MODE: return Lexicon.Get("audio.tune.refused_bad_mode");
-                case InterlockReason.PA_RANGE: return Lexicon.Get("audio.tune.refused_pa_range");
-                case InterlockReason.CLIENT_TX_INHIBIT: return Lexicon.Get("audio.tune.refused_inhibited");
-                case InterlockReason.XVTR_RX_ONLY: return Lexicon.Get("audio.tune.refused_rx_only");
-                case InterlockReason.NO_TX_ASSIGNED: return Lexicon.Get("audio.tune.refused_no_tx_slice");
-                case InterlockReason.TGXL: return Lexicon.Get("audio.tune.refused_amplifier");
+                case InterlockReason.OUT_OF_BAND: return Say(tune, "audio.tune.refused_out_of_band", "audio.transmit_answer.refused_out_of_band");
+                case InterlockReason.BAD_MODE: return Say(tune, "audio.tune.refused_bad_mode", "audio.transmit_answer.refused_bad_mode");
+                case InterlockReason.PA_RANGE: return Say(tune, "audio.tune.refused_pa_range", "audio.transmit_answer.refused_pa_range");
+                case InterlockReason.CLIENT_TX_INHIBIT: return Say(tune, "audio.tune.refused_inhibited", "audio.transmit_answer.refused_inhibited");
+                case InterlockReason.XVTR_RX_ONLY: return Say(tune, "audio.tune.refused_rx_only", "audio.transmit_answer.refused_rx_only");
+                case InterlockReason.NO_TX_ASSIGNED: return Say(tune, "audio.tune.refused_no_tx_slice", "audio.transmit_answer.refused_no_tx_slice");
+                case InterlockReason.TGXL: return Say(tune, "audio.tune.refused_amplifier", "audio.transmit_answer.refused_amplifier");
                 // The Power Genius XL holding the interlock. FlexLib named it
                 // only after a JJFlex patch (MIGRATION.md item 31); stock
                 // FlexLib reported None here.
-                case InterlockReason.PGXL: return Lexicon.Get("audio.tune.refused_power_amplifier");
-                default: return Lexicon.Get("audio.tune.refused");
+                case InterlockReason.PGXL: return Say(tune, "audio.tune.refused_power_amplifier", "audio.transmit_answer.refused_power_amplifier");
+                default: return Say(tune, "audio.tune.refused", "audio.transmit_answer.refused");
             }
         }
+
+        /// <summary>The 60 m judge's reason in words, or null when it gave none
+        /// (off 60 m, lawful, RTTY let through) or a power reason, which this judge
+        /// never returns. DRAFT words (#1418 F4).</summary>
+        private static string? SixtyMeterSentence(SixtyMeterReason reason, bool tune) => reason switch
+        {
+            SixtyMeterReason.Dial => Say(tune, "audio.tune.refused_sixty_dial", "audio.transmit_answer.refused_sixty_dial"),
+            SixtyMeterReason.ChannelMode => Say(tune, "audio.tune.refused_sixty_channel_mode", "audio.transmit_answer.refused_sixty_channel_mode"),
+            SixtyMeterReason.TooWideMode => Say(tune, "audio.tune.refused_sixty_too_wide_mode", "audio.transmit_answer.refused_sixty_too_wide_mode"),
+            SixtyMeterReason.Emission => Say(tune, "audio.tune.refused_sixty_emission", "audio.transmit_answer.refused_sixty_emission"),
+            SixtyMeterReason.EmissionCwEstimated => Say(tune, "audio.tune.refused_sixty_cw_edge", "audio.transmit_answer.refused_sixty_cw_edge"),
+            SixtyMeterReason.EmissionFilterAssumed => Say(tune, "audio.tune.refused_sixty_filter_assumed", "audio.transmit_answer.refused_sixty_filter_assumed"),
+            SixtyMeterReason.Outside => Say(tune, "audio.tune.refused_sixty_outside", "audio.transmit_answer.refused_sixty_outside"),
+            _ => null,
+        };
+
+        /// <summary>The tune key or the transmit key, each written out in full so the
+        /// Lexicon's key scan sees every one.</summary>
+        private static string Say(bool tune, string tuneKey, string transmitKey) =>
+            Lexicon.Get(tune ? tuneKey : transmitKey);
     }
 
     /// <summary>

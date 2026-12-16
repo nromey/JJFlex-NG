@@ -539,4 +539,29 @@ public sealed class PowerHoldRigTests : IDisposable
         Evaluate("test: Dummy Load mode");
         Assert.Equal(0, AmplifierNotes);
     }
+
+    // ---- the radio's reasonless refusal on 60 m (B2 piece 8a, #1418 F4) ----
+
+    [Fact]
+    public void A_refusal_on_60_meters_carries_our_judges_reason_and_is_said()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        TransmitSliceTo(5.3320);   // on channel 1, but 1.5 kHz above the USB dial
+        _c.F.Vendor.Status("interlock state=NOT_READY reason=");
+        var reading = _c.F.Rig.ReadTuneStanding();
+        Assert.True(reading.RadioRefuses);
+        Assert.Equal(SixtyMeterReason.Dial, reading.SixtyMeter);
+        Assert.Equal(Lexicon.Get("audio.tune.refused_sixty_dial"), TuneAnswer.NotKeyedSentence(reading));
+    }
+
+    [Fact]
+    public void Control_off_60_meters_or_not_refused_the_reading_carries_no_60_meter_reason()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("interlock state=NOT_READY reason=");
+        Assert.Equal(SixtyMeterReason.None, _c.F.Rig.ReadTuneStanding().SixtyMeter);
+        TransmitSliceTo(5.3320);
+        _c.F.Vendor.Status("interlock state=READY");
+        Assert.Equal(SixtyMeterReason.None, _c.F.Rig.ReadTuneStanding().SixtyMeter);
+    }
 }

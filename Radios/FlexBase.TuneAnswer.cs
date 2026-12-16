@@ -279,7 +279,7 @@ namespace Radios
             if (radio == null) return TuneReading.Unknown;
             InterlockState state = radio.InterlockState;
             uint txClient = radio.TXClientHandle;
-            return new TuneReading(
+            var reading = new TuneReading(
                 Transmitting: state == InterlockState.Transmitting,
                 Busy: RadioInterlockReportsTransmit,
                 TxAllowed: _txAllowedReported ? radio.TXAllowed : (bool?)null,
@@ -290,6 +290,34 @@ namespace Radios
                 RawSource: RawPttSource,
                 TxClient: txClient,
                 OwnClient: clientHandle);
+            // #1418 F4: only a refusal needs the reason, so the judge runs only then.
+            return reading.RadioRefuses ? reading with { SixtyMeter = SixtyMeterReasonForRefusal() } : reading;
+        }
+
+        /// <summary>
+        /// Our 60 m judge on the transmit slice, as the rules judge it
+        /// (<see cref="SixtyMeterChannels.JudgeTransmission"/>, with the transmit
+        /// filter and XIT), whatever the rules box says: this explains the radio's
+        /// own refusal, which carries no reason, and refuses nothing. None with no
+        /// licence or transmit slice to read, off 60 m, or when it cannot be read.
+        /// </summary>
+        private SixtyMeterReason SixtyMeterReasonForRefusal()
+        {
+            try
+            {
+                if (OperatorLicenseNow() is not LicenseConfig license) return SixtyMeterReason.None;
+                if (TransmitSliceSignal() is not TransmitSliceReading t) return SixtyMeterReason.None;
+                var reason = SixtyMeterChannels.JudgeTransmission(license.Country ?? "", t.Hz, t.Mode, t.TxFilterLow, t.TxFilterHigh, out _);
+                if (reason != SixtyMeterReason.None)
+                    JJTrace.Tracing.TraceLine("TuneAnswer: the radio refused; our 60 m judge says " + reason + " at " + t.Hz + " Hz " + t.Mode
+                        + ", transmit filter " + t.TxFilterLow + " to " + t.TxFilterHigh, System.Diagnostics.TraceLevel.Info);
+                return reason;
+            }
+            catch (Exception ex)
+            {
+                JJTrace.Tracing.TraceLine("TuneAnswer: 60 m judge unreadable: " + ex.Message, System.Diagnostics.TraceLevel.Warning);
+                return SixtyMeterReason.None;
+            }
         }
     }
 }
