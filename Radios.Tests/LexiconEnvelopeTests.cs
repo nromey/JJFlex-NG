@@ -3390,6 +3390,9 @@ namespace Radios.Tests
                 "audio.transmit_hold.one_watt",
                 "audio.transmit_hold.no_rf",
                 "audio.transmit_hold.dummy_load_floor",
+                "audio.ptt.blocked_sixty_meter_power",
+                "audio.ptt.blocked_thirty_meter_power",
+                "audio.ptt.blocked_by_license_power",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the

@@ -14,6 +14,10 @@ namespace Radios
         /// <summary>The signal is inside the class's privileges, but the mode is not allowed there
         /// (97.305(c), 97.307(f)(9) and (10)).</summary>
         Mode,
+        /// <summary>Transmit power is above the 200 W a Novice or Technician may use in the
+        /// segment the signal is in (97.313(c)), and the power hold could not keep it there
+        /// (<see cref="TransmitPowerBackstop"/>).</summary>
+        PowerAboveClassLimit,
     }
 
     /// <summary>
@@ -49,6 +53,14 @@ namespace Radios
         EmissionFilterAssumed,
         /// <summary>On the 60 m band, but on no channel and outside the segment.</summary>
         Outside,
+        /// <summary>Transmit power is above the radio's 60 m figure for where the signal is (a
+        /// channel, the segment, or the lower of the two elsewhere on the band), and the power
+        /// hold could not keep it there (<see cref="TransmitPowerBackstop"/>).</summary>
+        PowerAboveCap,
+        /// <summary>Transmit power is above the 200 W limit on 30 m (97.313(c)(1)), and the power
+        /// hold could not keep it there. Under the same box as the 60 m rules (the orchestrator's
+        /// reading of Q6).</summary>
+        PowerAboveThirtyMeterLimit,
     }
 
     /// <summary>
@@ -77,6 +89,14 @@ namespace Radios
         /// <summary>True when nothing refused the transmission.</summary>
         public bool IsAllowed => Lockout == LockoutReason.None && SixtyMeter == SixtyMeterReason.None;
 
+        /// <summary>For a power reason: the ceiling the power was above, which the sentence names.</summary>
+        public PowerCeiling PowerCap { get; init; }
+
+        /// <summary>For a power reason: the radio's power scale, so the sentence says watts.</summary>
+        public PowerScale PowerScale { get; init; }
+
+        private string CapWatts() => TransmitHoldSentences.Watts(PowerCap.Units, PowerScale.MaxWatts > 0 ? PowerScale : PowerScale.Standard);
+
         /// <summary>
         /// The sentence a door speaks for this refusal; null when nothing was
         /// refused. When both the lockout and the 60 m rules refused, both are
@@ -89,6 +109,7 @@ namespace Radios
             {
                 LockoutReason.Frequency => Lexicon.Get("audio.ptt.blocked_by_license"),
                 LockoutReason.Mode => Lexicon.Get("audio.ptt.blocked_by_license_mode"),
+                LockoutReason.PowerAboveClassLimit => Lexicon.Get("audio.ptt.blocked_by_license_power", ("watts", CapWatts())),
                 _ => null,
             };
             string? sixty = SixtyMeter switch
@@ -100,6 +121,9 @@ namespace Radios
                 SixtyMeterReason.EmissionCwEstimated => Lexicon.Get("audio.ptt.blocked_sixty_meter_cw_edge"),
                 SixtyMeterReason.EmissionFilterAssumed => Lexicon.Get("audio.ptt.blocked_sixty_meter_filter_assumed"),
                 SixtyMeterReason.Outside => Lexicon.Get("audio.ptt.blocked_sixty_meter_outside"),
+                SixtyMeterReason.PowerAboveCap => Lexicon.Get("audio.ptt.blocked_sixty_meter_power",
+                    ("watts", CapWatts()), ("place", TransmitHoldSentences.PlaceWords(PowerCap))),
+                SixtyMeterReason.PowerAboveThirtyMeterLimit => Lexicon.Get("audio.ptt.blocked_thirty_meter_power", ("watts", CapWatts())),
                 _ => null,
             };
             if (lockout != null && sixty != null)

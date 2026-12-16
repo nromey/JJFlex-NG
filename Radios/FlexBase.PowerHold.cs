@@ -268,6 +268,37 @@ namespace Radios
             SayTransmitHold(sentence, ordinary: false);
         }
 
+        /// <summary>
+        /// The power backstop's verdict for a key now (<see cref="TransmitPowerBackstop"/>):
+        /// asked by the app's one transmit-rules judge, <c>FreqOutHandlers.JudgeTransmitHere</c>,
+        /// with the operator's licence and the transmit slice reading it judged, so every
+        /// door that asks the rules asks this too. Fails open: no licence, no reading, the
+        /// power not yet reported, or Dummy Load mode admit.
+        /// </summary>
+        /// <param name="sixtyMeterRule">Whether the 60 m box's reasons (the 60 m caps and the
+        /// 30 m limit) are asked, as for the rules themselves.</param>
+        public TransmitVerdict TransmitPowerVerdict(LicenseConfig? license, TransmitSliceReading? reading, bool sixtyMeterRule = true)
+        {
+            if (license == null) return TransmitVerdict.Allowed;
+            var scale = CurrentPowerScale();
+            var ceiling = PowerCeiling.For(new PowerCeilingInputs
+            {
+                DummyLoad = _dummyLoadMode,
+                Model = RadioModel,
+                Scale = scale,
+                License = license,
+                Transmit = reading,
+                Figures = CeilingFigures(),
+            });
+            var v = TransmitPowerBackstop.Judge(ceiling, scale, _dummyLoadMode, TransmitPowerReported, _XmitPower);
+            if (!sixtyMeterRule && v.SixtyMeter != SixtyMeterReason.None)
+                v = v.Lockout == LockoutReason.None ? TransmitVerdict.Allowed : v with { SixtyMeter = SixtyMeterReason.None };
+            if (!v.IsAllowed)
+                Tracing.TraceLine("PowerBackstop: transmit power " + _XmitPower + " units is above "
+                    + PowerHold.Describe(ceiling) + "; refused (lockout " + v.Lockout + ", 60 m " + v.SixtyMeter + ")", TraceLevel.Info);
+            return v;
+        }
+
         /// <summary>The connection ended or a new one began: the holds' records are the
         /// session's only, and what the old radio reported no longer counts.</summary>
         private void ForgetTransmitHolds()

@@ -4737,6 +4737,9 @@ public class FreqOutHandlers
             if (license.TxLockout) JudgedLicenseClass();   // traces a stored "none" judged as Extra, once
             verdict = TransmitRules.Judge(license, reading, getRx(), selectedLow, selectedHigh, sixtyMeterRule,
                 out judgedSelected, out modeUnrecognised, out rttyLetThrough);
+            // The power caps' key-down backstop (#1161, #1390): power above the ceiling
+            // where the transmit slice is, which the power hold could not keep down.
+            verdict = TransmitPowerBackstop.Merge(verdict, rig.TransmitPowerVerdict(license, reading, sixtyMeterRule));
         }
         catch (Exception ex)
         {
