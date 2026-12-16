@@ -1906,6 +1906,22 @@ public class KeyCommands
     {
         try
         {
+            // Before the saved config reaches the engine, the verbosity is kept
+            // alone, under the one lock every other choice made before then
+            // takes (#1014): a load, capture and save of our own here could
+            // interleave with the meter tones switch's or the VOX send box's
+            // and write its older copy over theirs. KeepChoiceBeforeLoad loads
+            // this same root (BaseConfigDir, which its own CanonicalDir folds
+            // onto). It does nothing once the config is loaded, and returns
+            // false then, so the ordinary capture below carries the choice.
+            int level = (int)Radios.ScreenReaderOutput.CurrentVerbosity;
+            if (AudioOutputConfig.KeepChoiceBeforeLoad(c => c.SpeechVerbosity = level, configDir))
+            {
+                JJTrace.Tracing.TraceLine(
+                    $"Verbosity saved before the audio config loaded: {(Radios.VerbosityLevel)level}",
+                    System.Diagnostics.TraceLevel.Verbose);
+                return;
+            }
             var config = AudioOutputConfig.Load(configDir);
             config.CaptureFromEngine();
             config.Save(configDir);
