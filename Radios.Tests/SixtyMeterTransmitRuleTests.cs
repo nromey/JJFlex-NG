@@ -279,7 +279,7 @@ public sealed class SixtyMeterTransmitRuleTests
     }
 
     [Fact]
-    public void The_checkbox_no_longer_promises_power_limits_and_has_its_words_from_the_Lexicon()
+    public void The_checkbox_has_its_words_from_the_Lexicon_and_its_help_says_what_it_holds()
     {
         Lexicon.Load(Lexicon.Partitions);
         string root = FieldKeyMapScan.RepoRoot();
@@ -294,9 +294,15 @@ public sealed class SixtyMeterTransmitRuleTests
         Assert.Contains(lines, l => l.Contains("EnforceTxRulesCheckbox.Content = ") && l.Contains(label));
         Assert.Contains(lines, l => l.Contains("JJFlexHelp.SetText(EnforceTxRulesCheckbox, ") && l.Contains(help));
         Assert.DoesNotContain("power limit", Lexicon.Get("settings.license.enforce_tx_rules_label"), System.StringComparison.OrdinalIgnoreCase);
-        // The words approved 2026-12-11 put it as the operator's to set.
-        Assert.DoesNotContain("power limit", Lexicon.Get("settings.license.enforce_tx_rules_help"), System.StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("You set the power yourself.", Lexicon.Get("settings.license.enforce_tx_rules_help"));
+        // The words approved 2026-12-11 put the power as the operator's to set.
+        // Since #1161 the box holds power to each radio's 60 m figures and to
+        // 200 W on 30 m, so its help says so and no longer says "You set the
+        // power yourself." (DRAFT words, lane B of junk box batch 34).
+        string helpText = Lexicon.Get("settings.license.enforce_tx_rules_help");
+        Assert.DoesNotContain("You set the power yourself.", helpText, System.StringComparison.Ordinal);
+        Assert.Contains("power limits", helpText, System.StringComparison.Ordinal);
+        Assert.Contains("Per-radio settings", helpText, System.StringComparison.Ordinal);
+        Assert.Contains("30 meters", helpText, System.StringComparison.Ordinal);
     }
 
     // ---- repair round 1: which check owns what ----

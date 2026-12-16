@@ -57,6 +57,10 @@ namespace JJFlexWpf.Dialogs
             /// (Sprint 38 Track C, #337).</summary>
             public bool SmeterInDbm;
             public string NicknameText = "";
+            /// <summary>The two 60 m power figures as typed, empty for no cap
+            /// (#1161; see SettingsDialog.PowerCaps.cs).</summary>
+            public string SixtyChannelText = "";
+            public string SixtySegmentText = "";
             /// <summary>What the nickname box was loaded with, so "dirty" means
             /// "the user changed it", not "the stored mirror disagrees with the
             /// radio's live name".</summary>
@@ -199,6 +203,8 @@ namespace JJFlexWpf.Dialogs
                 SmeterInDbm = RadioProfileSmeterUnitsCombo.SelectedIndex == 1,
                 NicknameText = RadioProfileNicknameBox.Text?.Trim() ?? "",
                 LoadedNickname = _currentProfileLoadedNickname,
+                SixtyChannelText = SixtyMeterChannelCapBox.Text?.Trim() ?? "",
+                SixtySegmentText = SixtyMeterSegmentCapBox.Text?.Trim() ?? "",
             };
         }
 
@@ -247,6 +253,9 @@ namespace JJFlexWpf.Dialogs
                 // control can never show a unit the meter is not reading in.
                 RadioProfileSmeterUnitsCombo.SelectedIndex =
                     (stashed?.SmeterInDbm ?? cfg.SmeterInDbm) ? 1 : 0;
+
+                // The 60 m power figures (#1161), as saved or as stashed.
+                LoadSixtyMeterFigures(cfg, stashed);
 
                 // No-physical-access: an explicit choice loads as saved (or as
                 // stashed). Before any explicit choice, pre-populate from the
@@ -826,6 +835,7 @@ namespace JJFlexWpf.Dialogs
                     RadioProfilePunchPortBox.Focus();
                     return false;
                 }
+                if (!SixtyMeterFiguresValid(radioId, edit)) return false;   // #1161
             }
 
             bool anySaved = false;
@@ -838,7 +848,8 @@ namespace JJFlexWpf.Dialogs
                     cfg.AllowRemotePortChanges, cfg.AllowRemoteFirmwareUpdates,
                     cfg.NoPhysicalAccess, cfg.NoPhysicalAccessDecided,
                     cfg.SmartLinkIntent, cfg.Ownership, cfg.ChangeNothingOnThisRadio,
-                    cfg.SmeterInDbm, cfg.RemOnOnConnect, cfg.UserNickname, cfg.Nickname);
+                    cfg.SmeterInDbm, cfg.RemOnOnConnect, cfg.UserNickname, cfg.Nickname,
+                    cfg.SixtyMeterChannelCapWatts, cfg.SixtyMeterSegmentCapWatts);
                 bool connected = IsConnectedTo(radioId);
                 string disp = RadioProfilePickerModel.LabelFor(cfg);
                 var notesQueued = new List<string>();
@@ -972,6 +983,10 @@ namespace JJFlexWpf.Dialogs
                             : Lexicon.Get("settings.profile.smeter_unit_s_units"))));
                 }
 
+                // The 60 m power figures (#1161; see SettingsDialog.PowerCaps.cs).
+                if (CommitSixtyMeterFigures(cfg, edit, connected, disp, notesQueued, notesApplied))
+                    changed = true;
+
                 if (cfg.RemOnOnConnect != edit.RemOn)
                 {
                     cfg.RemOnOnConnect = edit.RemOn;
@@ -1098,6 +1113,8 @@ namespace JJFlexWpf.Dialogs
                     if (before.RemOnOnConnect != cfg.RemOnOnConnect) fresh.RemOnOnConnect = cfg.RemOnOnConnect;
                     if (before.UserNickname != cfg.UserNickname) fresh.UserNickname = cfg.UserNickname;
                     if (before.Nickname != cfg.Nickname) fresh.Nickname = cfg.Nickname;
+                    if (before.SixtyMeterChannelCapWatts != cfg.SixtyMeterChannelCapWatts) fresh.SixtyMeterChannelCapWatts = cfg.SixtyMeterChannelCapWatts;
+                    if (before.SixtyMeterSegmentCapWatts != cfg.SixtyMeterSegmentCapWatts) fresh.SixtyMeterSegmentCapWatts = cfg.SixtyMeterSegmentCapWatts;
                 }))
                 {
                     anySaved = true;

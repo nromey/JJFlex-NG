@@ -119,6 +119,30 @@ namespace Radios
         /// <summary>The figures a radio's settings hold.</summary>
         public static PowerCeilingFigures From(RadioConfig config) =>
             new(config.SixtyMeterChannelCapWatts, config.SixtyMeterSegmentCapWatts);
+
+        /// <summary>The largest figure Settings takes, in watts: the largest PA among
+        /// the radios supported, an Aurora's 500 W.</summary>
+        public const int MaxFigureWatts = PowerScale.AuroraPaCeilingWatts;
+
+        /// <summary>
+        /// A figure as typed in Settings: empty is no cap for that place (null), and a
+        /// whole number of watts from 0 to <see cref="MaxFigureWatts"/> is that figure.
+        /// Anything else is refused, so a figure is never guessed at.
+        /// </summary>
+        public static bool TryParseFigure(string? text, out int? watts)
+        {
+            watts = null;
+            string t = (text ?? "").Trim();
+            if (t.Length == 0) return true;
+            if (!int.TryParse(t, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int w)
+                || w > MaxFigureWatts) return false;
+            watts = w;
+            return true;
+        }
+
+        /// <summary>A figure as Settings shows it: empty for no cap.</summary>
+        public static string FigureText(int? watts) =>
+            watts?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
     }
 
     /// <summary>Everything <see cref="PowerCeiling.For"/> judges, as one reading.</summary>

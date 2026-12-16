@@ -45,6 +45,27 @@ namespace Radios
                 ("watts", watts), ("place", place));
         }
 
+        /// <summary>A 60 m figure in words for Settings' receipt: "9 watts", "1 watt",
+        /// or "no limit" when the box is empty.</summary>
+        public static string FigureWords(int? watts) => watts is int w
+            ? TransmitHoldSentences.Watts(w, PowerScale.Standard)
+            : Lexicon.Get("settings.profile.sixty_power_no_limit");
+
+        /// <summary>
+        /// The design's sentence for a figure saved under what the rig can run at
+        /// (a FLEX-6300 cannot run below 1 W): the hold holds the floor there, and
+        /// says so when the figure is saved. Null when no figure is under the floor.
+        /// </summary>
+        public static string? BelowFloorNote(string? model, PowerCeilingFigures figures)
+        {
+            int floor = RadioPowerFloor.Watts(model);
+            if (floor <= 0) return null;
+            bool under = figures.ChannelWatts < floor || figures.SegmentWatts < floor;
+            return under
+                ? Lexicon.Get("settings.profile.sixty_power_below_floor", ("floor", TransmitHoldSentences.Watts(floor, PowerScale.Standard)))
+                : null;
+        }
+
         /// <summary>Why a field stops at its ceiling, as a clause for the field's own
         /// sentence ("the limit for the 60 meter segment"); null with no ceiling.</summary>
         public static string? CeilingReason(PowerCeiling? ceiling)

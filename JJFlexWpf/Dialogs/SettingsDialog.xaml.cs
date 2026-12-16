@@ -381,6 +381,7 @@ namespace JJFlexWpf.Dialogs
                 Lexicon.Get("settings.license.enforce_tx_rules_label"));
             JJFlexHelp.SetText(EnforceTxRulesCheckbox, Lexicon.Get("settings.license.enforce_tx_rules_help"));
             EnforceTxRulesCheckbox.IsChecked = _licenseConfig.EnforceTxRules;
+            LoadTransmitHoldSettings();   // #1161: see SettingsDialog.PowerCaps.cs
 
             // Audio tab — master volume
             MasterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MasterVolume);
@@ -1737,6 +1738,7 @@ namespace JJFlexWpf.Dialogs
             int cIdx = CountryCombo.SelectedIndex;
             _licenseConfig.Country = cIdx >= 0 && cIdx < _countryMap.Length ? _countryMap[cIdx].Item1 : "US";
             _licenseConfig.EnforceTxRules = EnforceTxRulesCheckbox.IsChecked == true;
+            SaveTransmitHoldSwitch();   // #1161: see SettingsDialog.PowerCaps.cs
 
             // Audio tab — master volume
             _audioConfig.MasterVolume = MasterVolumeControl.Value / 100f;
@@ -1954,6 +1956,8 @@ namespace JJFlexWpf.Dialogs
 
         private bool ApplyAllSettings(bool closing)
         {
+            string holdsBefore = TransmitHoldSettingsKey();   // #1161: see SettingsDialog.PowerCaps.cs
+            _sixtyFiguresChangedForConnected = false;
             if (!SaveSettings()) return false;
             // DRAFT PROSE (#496, rulings round two): never "Settings saved." over
             // a PTT change that had nowhere to go.
@@ -1981,6 +1985,7 @@ namespace JJFlexWpf.Dialogs
 
             SettingsApplied?.Invoke();
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
+            ReevaluateTransmitHoldsIfChanged(holdsBefore);   // #1161: after the licence is live
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved
             // change to this radio's connection choice changes "Policy as it

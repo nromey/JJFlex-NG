@@ -3410,6 +3410,27 @@ namespace Radios.Tests
                 "audio.transmit_hold.field_reason_dummy_load",
                 "audio.transmit_hold.field_at_cap",
                 "audio.transmit_hold.field_above_cap",
+                // ...and #1161 B2 piece 6: the off switch on the License tab, and
+                // the 60 m figures on the Per-radio settings tab. DRAFT.
+                "settings.license.say_transmit_hold_label",
+                "settings.license.say_transmit_hold_help",
+                "settings.profile.sixty_power_group",
+                "settings.profile.sixty_power_intro",
+                "settings.profile.sixty_power_channels_label",
+                "settings.profile.sixty_power_channels_name",
+                "settings.profile.sixty_power_channels_help",
+                "settings.profile.sixty_power_segment_label",
+                "settings.profile.sixty_power_segment_name",
+                "settings.profile.sixty_power_segment_help",
+                "settings.profile.sixty_power_part97_button",
+                "settings.profile.sixty_power_part97_help",
+                "settings.profile.sixty_power_part97_done",
+                "settings.profile.sixty_power_invalid",
+                "settings.profile.sixty_power_invalid_spoken",
+                "settings.profile.sixty_power_saved",
+                "settings.profile.sixty_power_saved_queued",
+                "settings.profile.sixty_power_no_limit",
+                "settings.profile.sixty_power_below_floor",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the

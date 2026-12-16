@@ -86,10 +86,10 @@ public sealed class TransmitPowerBackstopTests
     {
         string sixty = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, true, 100).RefusalSentence()!;
         Assert.Contains("9 watts", sixty, StringComparison.Ordinal);
-        Assert.Contains("Enforce 60 meter transmit rules", sixty, StringComparison.Ordinal);
+        Assert.Contains(Lexicon.Get("settings.license.enforce_tx_rules_label"), sixty, StringComparison.Ordinal);
         string thirty = TransmitPowerBackstop.Judge(Thirty, Aurora, false, true, 100).RefusalSentence()!;
         Assert.Contains("200 watts", thirty, StringComparison.Ordinal);
-        Assert.Contains("Enforce 60 meter transmit rules", thirty, StringComparison.Ordinal);
+        Assert.Contains(Lexicon.Get("settings.license.enforce_tx_rules_label"), thirty, StringComparison.Ordinal);
         string cls = TransmitPowerBackstop.Judge(Class, Aurora, false, true, 100).RefusalSentence()!;
         Assert.Contains("200 watts", cls, StringComparison.Ordinal);
         Assert.Contains("TX band lockout", cls, StringComparison.Ordinal);

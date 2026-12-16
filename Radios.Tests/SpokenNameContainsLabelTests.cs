@@ -208,6 +208,7 @@ namespace Radios.Tests
         [Theory]
         [InlineData("JJFlexWpf/Dialogs/SettingsDialog.xaml.cs", "EnforceTxRulesCheckbox", "settings.license.enforce_tx_rules_label")]
         [InlineData("JJFlexWpf/Dialogs/SettingsDialog.CallsignCheck.cs", "RequireCallsignCheckbox", "settings.license.require_callsign_label")]
+        [InlineData("JJFlexWpf/Dialogs/SettingsDialog.PowerCaps.cs", "SayTransmitHoldChangesCheckbox", "settings.license.say_transmit_hold_label")]
         public void A_checkbox_labelled_and_named_in_code_takes_both_from_one_key(string file, string control, string key)
         {
             string src = File.ReadAllText(Path.Combine(FieldKeyMapScan.RepoRoot(), file.Replace('/', Path.DirectorySeparatorChar)));
