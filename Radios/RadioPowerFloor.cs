@@ -163,7 +163,13 @@ namespace Radios
                 // way still never keys at zero.
                 if (floor > 0)
                     return currentPower == floor ? default : new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, floor);
-                return dummyLoadActive ? default : new AudioCheckPowerStep(AudioCheckPowerAct.EngageDummyLoad);
+                // The operator's own Dummy Load mode, held at a radio's floor
+                // (one watt on a 6300): a method allowed zero lowers to zero for
+                // the check, and the check's own put-back returns the floor
+                // afterwards (Noel 2026-12-15 19:38: "Set it to 0 if it can be done.").
+                if (dummyLoadActive)
+                    return currentPower > 0 ? new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 0) : default;
+                return new AudioCheckPowerStep(AudioCheckPowerAct.EngageDummyLoad);
             }
 
             // Below the floor comes first: a dummy load left on reads zero here.

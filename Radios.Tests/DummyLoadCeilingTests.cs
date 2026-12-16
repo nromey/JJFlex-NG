@@ -95,6 +95,35 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.Equal(2, PowerCommands(c).Count);
     }
 
+    /// <summary>
+    /// The operator's own Dummy Load mode at one watt on a 6300, then Test your
+    /// microphone: the rule's zero reaches the wire through the ceiling, the
+    /// hold does not raise it back to the floor, and the check's put-back
+    /// returns the one watt (the dialog's SetPower path, driven here as it runs).
+    /// </summary>
+    [Fact]
+    public void Test_your_microphone_runs_at_zero_under_the_operators_dummy_load_and_puts_the_floor_back()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=1 tunepower=1");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        var step = AudioCheckPowerRule.Plan(c.F.Rig.RadioModel, AudioCheckListenMethods.MicTest,
+            AudioCheckPowerModes.DummyLoad, 10, c.F.Rig.XmitPower, c.F.Rig.DummyLoadMode);
+        Assert.Equal(new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 0), step);
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = step.Watts;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0");
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=0" }, PowerCommands(c));
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = 1;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=0", "transmit set rfpower=1" }, PowerCommands(c));
+        Assert.True(c.F.Rig.DummyLoadMode);
+    }
+
     [Fact]
     public void Every_other_check_method_gets_the_floor_on_a_6300()
     {

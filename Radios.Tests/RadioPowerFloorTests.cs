@@ -60,6 +60,22 @@ public sealed class RadioPowerFloorTests
         Assert.Equal(Leaves, Plan(Six, AudioCheckPowerModes.DummyLoad, 0, true, AudioCheckListenMethods.MicTest));
     }
 
+    /// <summary>
+    /// Dummy Load mode turned on by the operator holds a 6300 at one watt; Test
+    /// your microphone still runs at zero (Noel 2026-12-15 19:38: "Set it to 0 if
+    /// it can be done."). The check writes zero and its own put-back returns the
+    /// one watt afterwards. Every other method keeps the floor.
+    /// </summary>
+    [Fact]
+    public void Test_your_microphone_lowers_the_operators_dummy_load_floor_to_zero()
+    {
+        Assert.Equal(Sets(0), Plan(Six, AudioCheckPowerModes.DummyLoad, 1, true, AudioCheckListenMethods.MicTest));
+        Assert.Equal(Leaves, Plan(Six, AudioCheckPowerModes.DummyLoad, 1, true, AudioCheckListenMethods.RecordPlayback));
+        Assert.Equal(Leaves, Plan(Six, AudioCheckPowerModes.DummyLoad, 1, true, AudioCheckListenMethods.Monitor));
+        // A radio with no floor is already at zero under its dummy load.
+        Assert.Equal(Leaves, Plan(Eight, AudioCheckPowerModes.DummyLoad, 0, true, AudioCheckListenMethods.MicTest));
+    }
+
     [Fact]
     public void Test_your_microphone_is_the_only_exception_there_is()
     {
