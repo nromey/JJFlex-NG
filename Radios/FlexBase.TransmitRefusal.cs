@@ -59,6 +59,26 @@ namespace Radios
         }
 
         /// <summary>
+        /// There is a radio whose interlock can be read: without one, nothing
+        /// will report a key of ours, so nothing waits for that report (#1419).
+        /// </summary>
+        public bool HasRadioToAsk => theRadio != null;
+
+        /// <summary>
+        /// The radio already says it will not transmit, before any key of ours
+        /// (<see cref="TransmitRefusalWatch.RefusesBeforeTheKey"/>): the reading,
+        /// for its reason, when it does; null when it does not, or with no radio
+        /// (#1419, ruled by Noel 2026-12-16 13:59). Read-only.
+        /// </summary>
+        public TuneReading? RadioRefusesBeforeTheKey()
+        {
+            Radio radio = theRadio;
+            if (radio == null) return null;
+            TuneReading now = ReadTuneStanding();
+            return TransmitRefusalWatch.RefusesBeforeTheKey(radio.InterlockState, now) ? now : null;
+        }
+
+        /// <summary>
         /// The radio's own message (<c>messageReceivedHandler</c>). A refusal
         /// warning, one naming the interlock, is spoken when the notice allows
         /// it; anything else stays in the trace only, as before.

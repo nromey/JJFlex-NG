@@ -28,6 +28,65 @@ namespace Radios.Tests
         }
 
         // ------------------------------------------------------------------
+        // Refused at the press, before any key (repair round 2; ruled by Noel
+        // 2026-12-16 13:59). The states and readings are the 8600's, from the
+        // 2026-12-16 08:03 bench trace.
+        // ------------------------------------------------------------------
+
+        [Fact]
+        public void Out_of_band_the_radio_already_refuses_before_any_key()
+        {
+            // NotReady, OUT_OF_BAND or PA_RANGE, TXAllowed false: held long before any press.
+            Assert.True(TransmitRefusalWatch.RefusesBeforeTheKey(InterlockState.NotReady,
+                Reading(notReady: true, txAllowed: false, reason: InterlockReason.OUT_OF_BAND)));
+            // NotReady alone, TXAllowed not yet read.
+            Assert.True(TransmitRefusalWatch.RefusesBeforeTheKey(InterlockState.NotReady, Refusing));
+            // No transmit slice: Receive, NO_TX_ASSIGNED, TXAllowed false.
+            Assert.True(TransmitRefusalWatch.RefusesBeforeTheKey(InterlockState.Receive,
+                Reading(txAllowed: false, reason: InterlockReason.NO_TX_ASSIGNED)));
+        }
+
+        [Theory]
+        [InlineData(InterlockState.Ready)]
+        [InlineData(InterlockState.PTTRequested)]
+        [InlineData(InterlockState.UnkeyRequested)]
+        public void A_reading_on_its_way_up_or_down_or_merely_ready_never_refuses(InterlockState state)
+        {
+            Assert.False(TransmitRefusalWatch.RefusesBeforeTheKey(state, Ready));
+            // Even with FlexLib's TXAllowed a line behind: the trace shows Ready
+            // reached while the cache still read false, for one millisecond.
+            Assert.False(TransmitRefusalWatch.RefusesBeforeTheKey(state, Reading(txAllowed: false)));
+        }
+
+        [Fact]
+        public void An_unread_permission_or_a_carrier_on_the_air_never_refuses_at_the_press()
+        {
+            Assert.False(TransmitRefusalWatch.RefusesBeforeTheKey(InterlockState.Receive, Reading()));
+            Assert.False(TransmitRefusalWatch.RefusesBeforeTheKey(InterlockState.Transmitting,
+                Reading(transmitting: true, txAllowed: false)));
+            // Another station's carrier has its own door and its own sentence.
+            Assert.False(TransmitRefusalWatch.RefusesBeforeTheKey(InterlockState.Transmitting,
+                Reading(transmitting: true, anotherClient: true)));
+        }
+
+        [Fact]
+        public void Push_to_talk_and_the_lock_refuse_from_the_radios_reading_before_the_key_and_after_the_rules()
+        {
+            string src = Read(Path.Combine("JJFlexWpf", "PttSafetyController.cs"));
+            int down = src.IndexOf("public void PttDown()", StringComparison.Ordinal);
+            int refuse = src.IndexOf("RefuseFromTheRadiosReading(\"push to talk\", held: true)", down, StringComparison.Ordinal);
+            int write = src.IndexOf("SetTx(true);", down, StringComparison.Ordinal);
+            int rules = src.IndexOf("TransmitRulesRefusal() is { } rulesRefusal", down, StringComparison.Ordinal);
+            Assert.True(down > 0 && rules > down && refuse > rules && write > refuse,
+                "push to talk must ask the radio's reading after its rules and before its key");
+            int lockKey = src.IndexOf("public void ToggleLock()", StringComparison.Ordinal);
+            int lockRefuse = src.IndexOf("RefuseFromTheRadiosReading(\"the lock key\", held: false)", lockKey, StringComparison.Ordinal);
+            int enter = src.IndexOf("EnterLocked();", lockKey, StringComparison.Ordinal);
+            Assert.True(lockKey > 0 && lockRefuse > lockKey && enter > lockRefuse,
+                "the lock key must ask the radio's reading before it locks");
+        }
+
+        // ------------------------------------------------------------------
         // The watch
         // ------------------------------------------------------------------
 

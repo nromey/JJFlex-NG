@@ -1838,6 +1838,9 @@ public partial class CheckYourAudioDialog
                 // is said now, since the controller skips it for a check.
                 if (ZeroPowerDoors.NoCallsign(rig)) { }
                 else if (_ptt.RefuseWhileAnotherStationTransmits("Check your audio, at its key")) { }
+                // The radio's own reading refused the key at the press and its
+                // reason was said there (#1419, repair round 2).
+                else if (_ptt.LastPressRefusedByTheRadio) { }
                 else
                     ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
                         VerbosityLevel.Critical);

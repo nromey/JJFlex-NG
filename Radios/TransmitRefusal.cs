@@ -1,4 +1,5 @@
 using System;
+using Flex.Smoothlake.FlexLib;
 
 namespace Radios
 {
@@ -78,6 +79,38 @@ namespace Radios
             return Last.RadioRefuses && !Last.AnotherStationTransmitting
                 ? RefusalWatchStep.Refused
                 : RefusalWatchStep.Unanswered;
+        }
+
+        /// <summary>
+        /// The radio has already said, before any key of ours, that it will not
+        /// transmit: refuse the press and send no key (#1419, ruled by Noel
+        /// 2026-12-16 13:59, "agreed": refuse at the press from the radio's own
+        /// reading). Pure, for the push to talk and lock doors.
+        /// </summary>
+        /// <remarks>
+        /// <para>Read from the 8600's trace of 2026-12-16 (08:03 bench): out of
+        /// band the radio reported <c>NotReady</c>, reason OUT_OF_BAND or
+        /// PA_RANGE, and <c>TXAllowed</c> false long before any press, and held
+        /// them; with no transmit slice it reported <c>Receive</c>, reason
+        /// NO_TX_ASSIGNED, <c>TXAllowed</c> false. In the band it reported
+        /// <c>Ready</c> with <c>TXAllowed</c> true; a key went PTTRequested,
+        /// then Transmitting, and the unkey UnkeyRequested, then Ready.</para>
+        /// <para><b>NotReady refuses. <c>TXAllowed</c> false refuses only outside
+        /// Ready, PTTRequested, UnkeyRequested and Transmitting</b>: the same
+        /// trace shows the radio's status line reaching Ready while FlexLib still
+        /// held the old <c>TXAllowed</c> false, for the millisecond until the
+        /// next line, and a reading that is merely on its way up or down is not a
+        /// refusal. An unread <c>TXAllowed</c> never refuses, and neither does a
+        /// radio that is transmitting, ours or another station's (another
+        /// station has its own door, <c>AnotherStationTransmitting</c>).</para>
+        /// </remarks>
+        public static bool RefusesBeforeTheKey(InterlockState state, TuneReading now)
+        {
+            if (now.Transmitting || now.AnotherStationTransmitting) return false;
+            if (state == InterlockState.NotReady) return true;
+            if (now.TxAllowed != false) return false;
+            return state is not (InterlockState.Ready or InterlockState.PTTRequested
+                                 or InterlockState.UnkeyRequested or InterlockState.Transmitting);
         }
     }
 
