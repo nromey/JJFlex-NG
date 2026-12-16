@@ -38,26 +38,25 @@ namespace JJFlexWpf
         internal (bool On, string Engine) Neural { get; set; }
         internal Radios.DenoiseEngineSettings[] SpectralSettings { get; set; } = Array.Empty<Radios.DenoiseEngineSettings>();
         internal Radios.DenoiseEngineSettings[] NeuralSettings { get; set; } = Array.Empty<Radios.DenoiseEngineSettings>();
+        /// <summary>
+        /// The favourites as the list on disk held them at the layer's entry. Escape puts each favourite the layer
+        /// owns back as this list held it, placed by this list's order, and compares the list after its put-back
+        /// with this one, order included, to choose its closing sentence (repair round four).
+        /// </summary>
         internal List<NoiseFavourite> Favourites { get; set; } = new();
         /// <summary>
-        /// The favourites the layer owns, by engine and model: each one the layer's OWN write changed on disk, with
-        /// how it stood before the layer first changed it and how the layer left it (repair round two, Codex's
-        /// recheck; Noel 2026-12-15 19:43, "I'd only undo what we did in the noise layer"). Taken from what the
-        /// one writer reports it found and left, never from the request, so an add that found the favourite
-        /// already there owns nothing. A later write by anyone else to an owned favourite ends the ownership:
-        /// seen directly when the write is this instance's (Home, the menu, Settings), and at the next look at the
-        /// disk otherwise (the layer's next write, or Escape), as a favourite that no longer stands as the layer
-        /// left it. Escape puts back exactly what is still owned, onto the list as it stands.
+        /// The favourites the layer owns, by engine and model, each with how the layer's last write left it (null:
+        /// taken out). A favourite is owned when the layer's OWN write added, removed or renamed it on disk (repair
+        /// round two, Codex's recheck; Noel 2026-12-15 19:43, "I'd only undo what we did in the noise layer"),
+        /// taken from what the one writer reports it found and left, never from the request, so an add that found
+        /// the favourite already there owns nothing. Per favourite, with no history (repair round four): changing
+        /// it back keeps it owned. A later write by anyone else that adds, removes or renames an owned favourite
+        /// ends the ownership: seen directly when the write is this instance's (Home, the menu, Settings), and at
+        /// the next look at the disk otherwise (the layer's next write, or Escape), as a favourite that no longer
+        /// stands as the layer left it. Escape puts every favourite still owned back as <see cref="Favourites"/>
+        /// held it.
         /// </summary>
-        internal Dictionary<(string Engine, string Model), LayerFavouriteChange> LayerFavourites { get; } = new();
-        /// <summary>
-        /// The layer's own writes of the favourites, in order, each as the one writer reported it (the list on disk
-        /// before and after) with the favourites it changed that the layer still owns (repair round three, Codex's
-        /// second recheck). Escape undoes them last first, each only for what it still owns, so a favourite goes back
-        /// where it stood, in the order the layer found it, whatever order the layer's edits came in. When a
-        /// favourite stops being the layer's (<see cref="LayerFavourites"/>), it is taken out of every write here.
-        /// </summary>
-        internal List<LayerFavouriteWrite> LayerFavouriteWrites { get; } = new();
+        internal Dictionary<(string Engine, string Model), NoiseFavourite?> LayerFavourites { get; } = new();
         internal string MemoryXml { get; set; } = "";
         /// <summary>
         /// The transmit chain's two slots as the layer found them (Sprint 49
@@ -195,23 +194,6 @@ namespace JJFlexWpf
 
     /// <summary>A receive computer slot as read: on or off, its chosen engine, and every engine's stored settings (#1150).</summary>
     internal sealed record ReceiveSlotPicture(bool On, string Engine, Radios.DenoiseEngineSettings[] Settings);
-
-    /// <summary>
-    /// One favourite the noise layer owns (<see cref="NoiseSnapshot.LayerFavourites"/>): how it stood on disk before
-    /// the layer's first write changed it (<paramref name="Was"/>, null when it was not a favourite), the list it
-    /// stood in then (<paramref name="WasAmong"/>, by engine and model, so a favourite the layer puts back where it
-    /// was, among the same neighbours, is the layer's no more; repair round three), and how the layer's last write
-    /// left it (<paramref name="Left"/>, null when it took it out).
-    /// </summary>
-    internal sealed record LayerFavouriteChange(NoiseFavourite? Was, IReadOnlyList<(string Engine, string Model)> WasAmong, NoiseFavourite? Left);
-
-    /// <summary>
-    /// One of the noise layer's own writes of the favourites (<see cref="NoiseSnapshot.LayerFavouriteWrites"/>): the
-    /// list on disk just before it and just after it, as the one writer reported them, and the favourites it changed
-    /// that the layer still owns (<paramref name="Owned"/>; emptied as the layer stops owning them).
-    /// </summary>
-    internal sealed record LayerFavouriteWrite(IReadOnlyList<NoiseFavourite> Before, IReadOnlyList<NoiseFavourite> After,
-                                               HashSet<(string Engine, string Model)> Owned);
 
     public sealed partial class NoiseController
     {
@@ -814,11 +796,12 @@ namespace JJFlexWpf
             // are put back is owed back on leaving CW (B4) and not undone.
             if (_config() is { } c)
             {
-                // The favourites are shared (S2), so only what the layer's own writes
-                // changed on disk, and nobody has changed since, is taken back, onto
-                // the list as it stands now (the words repair, Codex's blocker 1, and
-                // repair round two: Noel 2026-12-15 19:43, "I'd only undo what we did
-                // in the noise layer"); that write goes through the one writer.
+                // The favourites are shared (S2), so only the favourites the layer's own
+                // writes changed on disk, and nobody has changed since, go back, each as the
+                // list at the layer's entry held it and in its entry place, onto the list as
+                // it stands now (Noel 2026-12-15 19:43, "I'd only undo what we did in the
+                // noise layer", and 2026-12-16 16:14, repair round four); that write goes
+                // through the one writer.
                 if (PutBackLayerFavourites(snap, c, out var standing) is { Changed: true }) changed = true;
                 if (!NoiseFavouritesMerge.Same(standing, c.NoiseFavourites))
                 {
