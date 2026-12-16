@@ -12695,9 +12695,10 @@ namespace Radios
                 // A raw command, so it passes the power ceiling here as the
                 // setter in the branch below does (#1161 repair 1): under a 60 m cap
                 // below one unit (an Aurora with a figure under 5 W) the take is
-                // set up at the cap, not at 1.
+                // set up at the cap, not at 1. Formed where it is sent, with the
+                // recovery record kept to the value sent (repair round 2, item 1).
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
-                    "transmit set rfpower=" + ClampToPowerCeiling(1, "off-air take setup XmitPower").ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    () => "transmit set rfpower=" + OffAirSetupPowerAtSend(),
                     "RF power setup").ConfigureAwait(false))
                     throw new InvalidOperationException("rf-power-setup-unconfirmed");
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
@@ -12856,8 +12857,12 @@ namespace Radios
             return gain;
         }
 
+        private Task<bool> LoopbackRadioCommandAsync(Radio radio, CommandConnection connection,
+            string command, string purpose) => LoopbackRadioCommandAsync(radio, connection, () => command, purpose);
+
+        /// <param name="form">Forms the command on the queue, where it is sent.</param>
         private async Task<bool> LoopbackRadioCommandAsync(Radio radio, CommandConnection connection,
-            string command, string purpose)
+            Func<string> form, string purpose)
         {
             var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             await IqQueue(() =>
@@ -12865,6 +12870,7 @@ namespace Radios
                 if (!ReferenceEquals(theRadio, radio) || !radio.Connected ||
                     !ReferenceEquals(radio.CurrentCommandConnection, connection))
                     throw new InvalidOperationException("loopback-connection-changed");
+                string command = form();
                 int sent = radio.SendReplyCommand((sequence, code, response) =>
                 {
                     Tracing.TraceLine($"Loopback {purpose}: reply {sequence} {code:X8} {response}", TraceLevel.Info);
@@ -13411,10 +13417,8 @@ namespace Radios
                 // The power caps' chokepoint: never written above the ceiling that applies now.
                 value = ClampToPowerCeiling(value, "XmitPower");
                 NoteRadioSettingWritten("XmitPower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
-                // Inside a check's restore the write carries its own reply (round 1030 repairs).
-                string rf = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                EnqueueSettingWrite((FunctionDel)(() => { using (OurPowerWrite()) theRadio.RFPower = value; }),
-                    RadioWrite("rf-power", "transmit set rfpower=" + rf, "transmit", "rfpower", rf));
+                // Formed, and judged against the ceiling again, where it is sent.
+                EnqueuePowerWrite(HeldPower.Transmit, value);
             }
         }
 
@@ -13480,10 +13484,8 @@ namespace Radios
                 // The power caps' chokepoint: never written above the ceiling that applies now.
                 value = ClampToPowerCeiling(value, "TunePower");
                 NoteRadioSettingWritten("TunePower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
-                // Inside a check's restore the write carries its own reply (round 1030 repairs).
-                string tune = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                EnqueueSettingWrite((FunctionDel)(() => { using (OurPowerWrite()) theRadio.TunePower = value; }),
-                    RadioWrite("tune-power", "transmit set tunepower=" + tune, "transmit", "tunepower", tune));
+                // Formed, and judged against the ceiling again, where it is sent.
+                EnqueuePowerWrite(HeldPower.Tune, value);
             }
         }
 

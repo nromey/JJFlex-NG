@@ -120,7 +120,7 @@ public sealed class PowerCeilingRawWritesTests : IDisposable
 
     // ---- the off-air take's own setup ----
 
-    private async Task<(RadioCase C, ListenbackRun Run)> OffAirTake(bool underOneUnit)
+    private async Task<(RadioCase C, ListenbackRun Run)> OffAirTake(bool underOneUnit, bool capArrivesDuringSetup = false)
     {
         var c = new RadioCase();
         var radio = c.F.Vendor.Radio;
@@ -133,6 +133,12 @@ public sealed class PowerCeilingRawWritesTests : IDisposable
         if (underOneUnit)
         {
             Field(c.F.Rig, "_ceilingFigures", (PowerCeilingFigures?)new PowerCeilingFigures(100, 4));
+            TransmitSliceTo(c.Tx, 5.357);
+        }
+        else if (capArrivesDuringSetup)
+        {
+            // In the segment with a figure of 100 W, 20 units on an Aurora: no cap under 1.
+            Field(c.F.Rig, "_ceilingFigures", (PowerCeilingFigures?)new PowerCeilingFigures(100, 100));
             TransmitSliceTo(c.Tx, 5.357);
         }
         c.F.Vendor.Transport.CommandWritten = command =>
@@ -156,6 +162,11 @@ public sealed class PowerCeilingRawWritesTests : IDisposable
                 c.F.Vendor.Reply(c.F.Vendor.LastSequence, 0, "0,32,8");
             else
             {
+                // The cap starts to apply after the take's record was made and before
+                // its power setup is sent (repair round 2, item 1).
+                // (The segment figure is lowered under the take: a figure saved in Settings.)
+                if (capArrivesDuringSetup && command.Contains(" txant=", StringComparison.Ordinal))
+                    Field(c.F.Rig, "_ceilingFigures", (PowerCeilingFigures?)new PowerCeilingFigures(100, 4));
                 c.Respond(command);
                 if (command == "slice tune 0 1.800000") c.F.Vendor.Status("slice 0 RF_frequency=1.800000");
                 if (c.Ears != null && command == $"display pan set 0x{c.Ears.Panadapter.StreamID:X} daxiq_channel=1")
@@ -214,6 +225,22 @@ public sealed class PowerCeilingRawWritesTests : IDisposable
             {
                 Assert.Contains("transmit set rfpower=1", c.F.Vendor.Transport.Commands);
                 Assert.Equal("1", c.F.Rig.PendingListenbackRecovery!.Settings.Single(s => s.Name == "rf-power").RequestedValue);
+            }
+            finally { await Stop(c, run); }
+        }
+    }
+
+    [Fact]
+    public async Task A_cap_that_starts_during_the_setup_is_what_is_sent_and_what_the_record_names()
+    {
+        var (c, run) = await OffAirTake(underOneUnit: false, capArrivesDuringSetup: true);
+        using (c)
+        {
+            try
+            {
+                Assert.Contains("transmit set rfpower=0", c.F.Vendor.Transport.Commands);
+                Assert.DoesNotContain("transmit set rfpower=1", c.F.Vendor.Transport.Commands);
+                Assert.Equal("0", c.F.Rig.PendingListenbackRecovery!.Settings.Single(s => s.Name == "rf-power").RequestedValue);
             }
             finally { await Stop(c, run); }
         }

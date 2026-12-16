@@ -29,7 +29,11 @@ namespace Radios
     }
 
     /// <summary>One setting's step, with the value to write when there is one.</summary>
-    internal readonly record struct HoldOutcome<T>(HoldStep Step, T? Write, T? Displaced, string Trace) where T : struct;
+    internal readonly record struct HoldOutcome<T>(HoldStep Step, T? Write, T? Displaced, string Trace) where T : struct
+    {
+        /// <summary>The write's ticket, for <see cref="HoldSlot{T}.WriteNotLanded"/>; 0 with no write.</summary>
+        public long Ticket { get; init; }
+    }
 
     /// <summary>
     /// The state machine behind every hold of a transmit setting (the transmit
@@ -115,6 +119,42 @@ namespace Radios
         private bool _cannotHoldSaid;
         private bool _foreignSinceLeft;
 
+        // The stay as it stood before and after the last write decision (repair
+        // round 2, items 1 and 3): a write that never lands (withheld at its run,
+        // refused, unanswered) gives its record back, so a put-back queued and then
+        // withheld does not lose what the hold took, and a lowering withheld leaves
+        // no "already on its way" marker standing.
+        private long _tickets;
+        private Stay? _beforeWrite, _afterWrite;
+
+        // A write the radio REFUSED or never answered, and the reading it was made
+        // from: not asked again from that same reading, so a radio that keeps
+        // refusing is not sent the same write on every evaluation. Anything new
+        // (a report of this setting, a different limit, changes allowed again)
+        // asks afresh.
+        private T? _refusedWrite, _refusedFrom;
+
+        // The last write decision's value and the reading it was made from.
+        private T? _ticketWrite, _ticketFrom;
+
+        private bool RefusedBefore(T write, T from, bool raised) =>
+            !raised && _refusedWrite is T w && _refusedFrom is T f && w.Equals(write) && f.Equals(from);
+
+        /// <summary>The radio allows changes again, or something else changed what it
+        /// may accept: a write it refused may be asked again.</summary>
+        public void AskRefusedAgain() { _refusedWrite = null; _refusedFrom = null; }
+
+        private readonly record struct Stay(T? Displaced, T? LastWritten, T? RecentOverride, T? PendingFrom,
+            long RecentOverrideMs, long? LeftAtMs, long? LastWriteMs, bool ForeignSinceLeft);
+
+        private Stay Now() => new(_displaced, _lastWritten, _recentOverride, _pendingFrom, _recentOverrideMs, _leftAtMs, _lastWriteMs, _foreignSinceLeft);
+
+        private void Restore(Stay s)
+        {
+            _displaced = s.Displaced; _lastWritten = s.LastWritten; _recentOverride = s.RecentOverride; _pendingFrom = s.PendingFrom;
+            _recentOverrideMs = s.RecentOverrideMs; _leftAtMs = s.LeftAtMs; _lastWriteMs = s.LastWriteMs; _foreignSinceLeft = s.ForeignSinceLeft;
+        }
+
         /// <param name="name">The setting, for the trace.</param>
         /// <param name="atomicReports">Each report is a whole value, as a power is. A
         /// filter is not: its two edges arrive as two reports, so a pair inside
@@ -167,10 +207,42 @@ namespace Radios
         {
             _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
             _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false; _foreignSinceLeft = false;
+            _beforeWrite = null; _afterWrite = null;
+            AskRefusedAgain();
+        }
+
+        /// <summary>
+        /// The write of <paramref name="ticket"/> never reached the radio as decided:
+        /// withheld at its run, refused, or not answered (repair round 2, items 1
+        /// and 3). When nothing has touched the stay since that decision, the stay
+        /// goes back to how it stood before it, so the next evaluation decides
+        /// afresh: a lowering is written again rather than read as on its way, and
+        /// a put-back's record is kept rather than forgotten. Anything newer owns
+        /// the record otherwise, and it is left alone. Returns the trace.
+        /// </summary>
+        /// <param name="refused">The radio refused the write or never answered it (as
+        /// against a write withheld before it was sent): the same write is not asked
+        /// again from the same reading until something changes.</param>
+        public string WriteNotLanded(long ticket, bool refused = false)
+        {
+            if (ticket == 0 || ticket != _tickets || _beforeWrite is not Stay before)
+                return _name + ": a write that did not land was not the last one; the record is left alone";
+            if (_afterWrite is not Stay after || !after.Equals(Now()))
+            {
+                _beforeWrite = null; _afterWrite = null;
+                return _name + ": a write that did not land, but the record has moved on since; left alone";
+            }
+            T? wrote = _ticketWrite, from = _ticketFrom;
+            Restore(before);
+            _beforeWrite = null; _afterWrite = null;
+            if (refused && wrote is T w && from is T f) { _refusedWrite = w; _refusedFrom = f; }
+            return _name + ": a write that did not land; the record is back as it stood before it"
+                + (refused ? " (not asked again from the same reading)" : "");
         }
 
         private HoldOutcome<T> Capped(T v, Func<T, T?> fit, bool changesAllowed, bool raised, long nowMs, bool moved)
         {
+            var before = Now();
             _leftAtMs = null;
             if (fit(v) is not T fitted)
                 return Out(HoldStep.None, null, "nothing lawful fits " + v + " here; nothing written, the stay kept");
@@ -216,14 +288,16 @@ namespace Radios
                     // and 80 was later written into the next band over its 20).
                     if (_atomicReports) { _recentOverride = v; _recentOverrideMs = nowMs; }
                     _pendingFrom = v;
-                    return Out(HoldStep.Rewritten, fitted, "rewrote " + fitted + " over " + v + ", the rest of the same change");
+                    return Wrote(before, Out(HoldStep.Rewritten, fitted, "rewrote " + fitted + " over " + v + ", the rest of the same change"), v);
                 }
+                if (RefusedBefore(fitted, v, raised))
+                    return Out(HoldStep.None, null, "lowering " + v + " to " + fitted + " was refused by the radio; not asked again until something changes");
                 if (!_displaced.HasValue) _displaced = v;
                 if (raised && _lastWritten.HasValue) { _recentOverride = v; _recentOverrideMs = nowMs; }
                 _lastWritten = fitted;
                 _lastWriteMs = nowMs;
                 _pendingFrom = v;
-                return Out(HoldStep.Lowered, fitted, "lowered " + v + " to " + fitted + (raised ? " (an unmarked report)" : ""));
+                return Wrote(before, Out(HoldStep.Lowered, fitted, "lowered " + v + " to " + fitted + (raised ? " (an unmarked report)" : "")), v);
             }
 
             // Inside the limit.
@@ -237,11 +311,13 @@ namespace Radios
             if (fit(_displaced.Value) is not T relaxed || relaxed.Equals(v)) return Out(HoldStep.None, null, "held at " + v);
             if (!moved) return Out(HoldStep.None, null, "the limit rose without a move; held at " + v + ", nothing given back");
             if (!changesAllowed) return Out(HoldStep.None, null, "the limit rose; the radio allows no changes, so nothing is written");
+            if (RefusedBefore(relaxed, v, raised))
+                return Out(HoldStep.None, null, "giving back " + relaxed + " was refused by the radio; not asked again until something changes");
             _lastWritten = relaxed;
             _lastWriteMs = nowMs;
             var outcome = Out(HoldStep.Relaxed, relaxed, "the limit rose; " + v + " back to " + relaxed + " of the " + _displaced + " displaced");
             if (relaxed.Equals(_displaced.Value)) ForgetStay();
-            return outcome;
+            return Wrote(before, outcome, v);
         }
 
         private HoldOutcome<T> Uncapped(T v, bool changesAllowed, bool raised, long nowMs)
@@ -264,6 +340,7 @@ namespace Radios
                 return Out(HoldStep.Settling, null, "left the limit; waiting " + SettleMs + " ms for band memory"
                     + (_foreignSinceLeft ? " (a report has arrived since leaving)" : ""));
 
+            var before = Now();
             T back = _displaced.Value;
             if (_recentOverride.HasValue && _leftAtMs.Value - _recentOverrideMs <= SettleMs)
                 back = _recentOverride.Value;   // band memory arrived before the frequency did
@@ -274,7 +351,12 @@ namespace Radios
             if (!ours) return Out(HoldStep.None, null, "reported " + v + ", not what the hold wrote; nothing put back");
             if (back.Equals(v)) return Out(HoldStep.None, null, "already at " + v);
             if (!changesAllowed) return Out(HoldStep.None, null, "the radio allows no changes; " + back + " not put back");
-            return Out(HoldStep.PutBack, back, "put back " + back);
+            if (RefusedBefore(back, v, raised))
+            {
+                Restore(before);
+                return Out(HoldStep.None, null, "putting back " + back + " was refused by the radio; not asked again until something changes");
+            }
+            return Wrote(before, Out(HoldStep.PutBack, back, "put back " + back), v);
         }
 
         /// <summary>The settle ends at this time, for the caller's timer; null when not settling.</summary>
@@ -284,6 +366,17 @@ namespace Radios
         {
             _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
             _foreignSinceLeft = false;
+        }
+
+        /// <summary>A write decision: its ticket, and the stay before and after it, for <see cref="WriteNotLanded"/>.</summary>
+        private HoldOutcome<T> Wrote(Stay before, HoldOutcome<T> outcome, T from)
+        {
+            _tickets++;
+            _beforeWrite = before;
+            _afterWrite = Now();
+            _ticketWrite = outcome.Write;
+            _ticketFrom = from;
+            return outcome with { Ticket = _tickets };
         }
 
         private HoldOutcome<T> Out(HoldStep step, T? write, string trace) =>

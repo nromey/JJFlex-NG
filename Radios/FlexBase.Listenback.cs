@@ -117,6 +117,37 @@ public partial class FlexBase
     }
 
     private RadioRecoveryStore IqRecovery =>new(Path.Combine(RadioConfig.AppDataRoot, "listenback-recovery"));
+    /// <summary>The off-air take being arranged and its store, while its setup runs:
+    /// the record its power setup keeps true (repair round 2, item 1).</summary>
+    private (RadioRecoverySnapshot Snapshot, RadioRecoveryStore Store)? _offAirPowerRecord;
+
+    /// <summary>
+    /// The off-air take's power setup, formed on the queue where it is sent: 1
+    /// unit, or the power ceiling that applies then when it is lower (repair round
+    /// 2, item 1). The recovery record names the value requested; when that is not
+    /// the value about to be sent (the ceiling changed after the record was made),
+    /// the record is rewritten first, so no mutating command precedes its durable
+    /// write and a crash recovery never compares the radio with a value it was not
+    /// asked for.
+    /// </summary>
+    private string OffAirSetupPowerAtSend()
+    {
+        string value = ClampToPowerCeiling(1, "off-air take setup XmitPower at its send").ToString(CultureInfo.InvariantCulture);
+        if (_offAirPowerRecord is { } record)
+        {
+            var (snapshot, store) = record;
+            int at = snapshot.Settings.FindIndex(s => s.Name == "rf-power");
+            if (at >= 0 && snapshot.Settings[at].RequestedValue != value)
+            {
+                JJTrace.Tracing.TraceLine("Off-air take: the power setup is " + value + ", not the " + snapshot.Settings[at].RequestedValue
+                    + " recorded; the recovery record is rewritten before it is sent", System.Diagnostics.TraceLevel.Info);
+                snapshot.Settings[at] = snapshot.Settings[at] with { RequestedValue = value };
+                store.Save(snapshot);
+            }
+        }
+        return value;
+    }
+
     public RadioRecoverySnapshot PendingListenbackRecovery => theRadio == null ? null : IqRecovery.Find(theRadio.Serial);
     public Func<RadioRecoverySnapshot> CaptureListenbackRecoveryReader()
     {
@@ -372,7 +403,11 @@ public partial class FlexBase
             var diagnosticResources = new LoopbackSliceResources(before, beforePans);
             if (options.OffAir)
             {
-                if (!await ArrangeLoopbackAsync(priorFullDuplex, earsAudible: false).ConfigureAwait(false))
+                bool arranged;
+                _offAirPowerRecord = (snapshot, store);
+                try { arranged = await ArrangeLoopbackAsync(priorFullDuplex, earsAudible: false).ConfigureAwait(false); }
+                finally { _offAirPowerRecord = null; }
+                if (!arranged)
                 {
                     snapshot.ResourceCreationPending = false; store.Save(snapshot);
                     throw new InvalidOperationException(_lbSetupFailure ?? "arrangement-refused");

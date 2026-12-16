@@ -142,6 +142,34 @@ namespace Radios
             return ceiling.Units;
         }
 
+        /// <summary>
+        /// The power setters' one write (repair round 2, item 1). The command is
+        /// formed where it is sent, and the ceiling is asked again there: a write
+        /// queued under an earlier, higher ceiling (an operator's press, a Dummy
+        /// Load release, a check's restore) goes out at the ceiling that applies
+        /// when it runs. Inside a check's restore, or a hold's confirmed write, it
+        /// carries its own reply (round 1030 repairs; repair round 1, item 4).
+        /// </summary>
+        private void EnqueuePowerWrite(HeldPower which, int asked)
+        {
+            var replies = RestoreWriteReplies.Ambient;
+            bool rf = which == HeldPower.Transmit;
+            q.Enqueue((FunctionDel)(() =>
+            {
+                int value = ClampToPowerCeiling(asked, (rf ? "XmitPower" : "TunePower") + " at its send");
+                string v = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (replies != null)
+                {
+                    SendRestoreWrite(replies, rf
+                        ? RadioWrite("rf-power", "transmit set rfpower=" + v, "transmit", "rfpower", v)
+                        : RadioWrite("tune-power", "transmit set tunepower=" + v, "transmit", "tunepower", v));
+                    return;
+                }
+                if (rf) { using (OurPowerWrite()) theRadio.RFPower = value; }
+                else { using (OurPowerWrite()) theRadio.TunePower = value; }
+            }));
+        }
+
         /// <summary>An RFPower or TunePower report arrived: the hold looks only at an
         /// UNMARKED one (a write of ours is marked and already passed the chokepoint).</summary>
         private void PowerHoldOnReport(HeldPower which)
@@ -341,7 +369,17 @@ namespace Radios
                 // item 4): the writes carry their replies, FlexLib's cache moves
                 // only on acceptance, and the sentence waits for the answer. The
                 // filter writes were queued first, so they have run by then.
-                WritePowerConfirmed(d.WriteRf, d.WriteTune, "PowerHold", failure =>
+                WritePowerConfirmed(d.WriteRf, d.WriteTune, "PowerHold", notLanded: (which, why, refused) =>
+                {
+                    // Repair round 2, items 1 and 3: the slot gets its record back,
+                    // and a write withheld at its run (a lower limit by then, power
+                    // changes not allowed, the power changed first) is decided again
+                    // now, after the item that withheld it.
+                    string t;
+                    lock (_transmitHoldLock) t = _powerHold.WriteNotLanded(which, which == HeldPower.Transmit ? d.RfTicket : d.TuneTicket, refused);
+                    Tracing.TraceLine("PowerHold: " + t + " (" + why + ")", TraceLevel.Info);
+                    if (!refused) q.Enqueue((FunctionDel)(() => EvaluateTransmitHolds("a hold write withheld at its run", null)), "TransmitHold again");
+                }, settled: failure =>
                 {
                     if (failure == null) { Say(d); return; }
                     // Not accepted: say what is true instead. The power the radio
@@ -376,7 +414,13 @@ namespace Radios
         /// <see cref="RestoreWriteWait"/>. A connection that changed meanwhile is
         /// traced and not reported.
         /// </summary>
-        private void WritePowerConfirmed(int? rf, int? tune, string who, Action<string?> settled)
+        /// <param name="notLanded">The hold's own writes only (repair round 2, items 1 and
+        /// 3): told, per setting, of a write that did not land, with why and whether the
+        /// radio refused it or never answered (true) as against a write withheld at its
+        /// run (false). A write withheld at its run is then said as nothing at all: the
+        /// hold decides again. Without it, a withheld write is a failure, as before.</param>
+        private void WritePowerConfirmed(int? rf, int? tune, string who, Action<string?> settled,
+            Action<HeldPower, string, bool>? notLanded = null)
         {
             int owed = (rf.HasValue ? 1 : 0) + (tune.HasValue ? 1 : 0);
             if (owed == 0) { settled(null); return; }
@@ -403,14 +447,33 @@ namespace Radios
                 if (isRf) System.Threading.Interlocked.Decrement(ref _rfWritesInFlight);
                 else System.Threading.Interlocked.Decrement(ref _tuneWritesInFlight);
             }
+            // Each setting's not-landed is told once.
+            bool rfTold = false, tuneTold = false;
+            void Tell(bool isRf, string why, bool refused)
+            {
+                if (notLanded == null) return;
+                lock (gate)
+                {
+                    if (isRf ? rfTold : tuneTold) return;
+                    if (isRf) rfTold = true; else tuneTold = true;
+                }
+                if (!ReferenceEquals(theRadio, radio)) return;
+                try { notLanded(isRf ? HeldPower.Transmit : HeldPower.Tune, why, refused); }
+                catch (Exception ex) { Tracing.TraceLine(who + ": not-landed handler threw: " + ex.Message, TraceLevel.Error); }
+            }
             void Finish(string? why)
             {
+                bool rfStillOut, tuneStillOut;
                 lock (gate)
                 {
                     if (done) return;
                     done = true;
+                    rfStillOut = rfOut; tuneStillOut = tuneOut;
                 }
                 timer?.Dispose();
+                // A write still out when the wait ends was never answered.
+                if (why != null && rfStillOut) Tell(true, why, refused: true);
+                if (why != null && tuneStillOut) Tell(false, why, refused: true);
                 Landed(true); Landed(false);
                 if (!ReferenceEquals(theRadio, radio) || radio?.Connected != true
                     || !ReferenceEquals(radio.CurrentCommandConnection, connection))
@@ -433,7 +496,10 @@ namespace Radios
             {
                 string? why = overtaken ? null : notSent != null ? "'" + command + "' was not sent: " + notSent
                     : reply is { } r && !r.Acknowledged ? WriteRejected(command, r) : null;
-                Landed(command.StartsWith("transmit set rfpower", StringComparison.Ordinal));
+                bool isRf = command.StartsWith("transmit set rfpower", StringComparison.Ordinal);
+                if (overtaken) Tell(isRf, notSent ?? "withheld", refused: false);
+                else if (why != null) Tell(isRf, why, refused: true);
+                Landed(isRf);
                 bool last;
                 lock (gate)
                 {
@@ -447,8 +513,12 @@ namespace Radios
             // 1, item 6): the same connection, power changes still allowed, and
             // the power still what this decision read. Anything else changed the
             // power meanwhile, and its own report evaluates the hold afresh.
+            // And the ceiling where the command goes out (repair round 2, item 1): a
+            // write decided under an earlier, higher limit (a put-back queued on a
+            // channel, then a return to the segment before the queue reached it) is
+            // not sent above the limit that applies when it runs.
             int expectRf = _XmitPower, expectTune = _TunePower;
-            Func<string?> AtRun(bool isRf, string command)
+            Func<string?> AtRun(bool isRf, string command, int value)
             {
                 bool told = false;
                 return () =>
@@ -457,12 +527,16 @@ namespace Radios
                             || !ReferenceEquals(radio.CurrentCommandConnection, connection) ? "the connection changed"
                         : !RfPowerChangesAllowedNow() ? "the radio does not allow power changes now"
                         : (isRf ? _XmitPower != expectRf : _TunePower != expectTune) ? PowerChangedFirst
+                        : CurrentPowerCeiling() is var c && c.IsExceededBy(value) ? "the limit is lower now (" + PowerHold.Describe(c) + ")"
                         : null;
                     if (why != null && !told)
                     {
                         told = true;
                         Tracing.TraceLine(who + ": '" + command + "' withheld at its run: " + why, TraceLevel.Info);
-                        Answered(command, null, why, overtaken: why == PowerChangedFirst);
+                        // The hold decides again on a withheld write, so nothing is said
+                        // for it; a caller with no such second decision hears a failure.
+                        bool quiet = why == PowerChangedFirst || (notLanded != null && why != "the connection changed");
+                        Answered(command, null, why, overtaken: quiet);
                     }
                     return why;
                 };
@@ -473,9 +547,9 @@ namespace Radios
                 using (AppInitiatedSettingChanges())
                 {
                     if (rf is int r)
-                        using (StationConnect.QueuedWriteGate.Open(AtRun(true, "transmit set rfpower=" + r)!)) XmitPower = r;
+                        using (StationConnect.QueuedWriteGate.Open(AtRun(true, "transmit set rfpower=" + r, r)!)) XmitPower = r;
                     if (tune is int t)
-                        using (StationConnect.QueuedWriteGate.Open(AtRun(false, "transmit set tunepower=" + t)!)) TunePower = t;
+                        using (StationConnect.QueuedWriteGate.Open(AtRun(false, "transmit set tunepower=" + t, t)!)) TunePower = t;
                 }
             }
             finally { replies.Dispose(); }

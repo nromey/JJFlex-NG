@@ -564,4 +564,61 @@ public sealed class PowerHoldRigTests : IDisposable
         _c.F.Vendor.Status("interlock state=READY");
         Assert.Equal(SixtyMeterReason.None, _c.F.Rig.ReadTuneStanding().SixtyMeter);
     }
+
+    // ---- repair round 2, item 1: the ceiling where the command is sent ----
+
+    [Fact]
+    public void A_put_back_queued_on_a_channel_is_not_sent_after_a_return_to_the_segment()
+    {
+        // Codex's sequence: the segment holds 80 at 9; onto channel 1, where the
+        // return to 80 is queued; back into the segment before the queue reaches it.
+        SegmentHeldFrom80();
+        TransmitSliceTo(5.3305);
+        _c.F.Rig.EvaluateTransmitHolds("test: onto channel 1", null);
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: back into the segment", null);
+        Drain();
+        Assert.DoesNotContain(PowerCommands, c => Value(c) > 9);
+        Assert.Equal(9, _c.F.Vendor.Radio.RFPower);
+        Assert.DoesNotContain(_said, s => s.Contains("back", StringComparison.OrdinalIgnoreCase));
+        // The record of the 80 survived the withheld put-back: onto the channel again, it comes back.
+        TransmitSliceTo(5.3305);
+        _c.F.Rig.EvaluateTransmitHolds("test: onto channel 1 again", null);
+        Drain();
+        Assert.Contains("transmit set rfpower=80", PowerCommands);
+    }
+
+    [Fact]
+    public void An_operators_write_queued_off_60_meters_goes_out_at_the_segment_cap_when_it_runs()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Rig.XmitPower = 80;           // queued on 20 m
+        TransmitSliceTo(5.357);            // into the segment before the queue reaches it
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.DoesNotContain(PowerCommands, c => Value(c) > 9);
+    }
+
+    [Fact]
+    public void Control_an_operators_write_queued_and_run_off_60_meters_goes_out_as_asked()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        Assert.Contains("transmit set rfpower=80", PowerCommands);
+    }
+
+    [Fact]
+    public void A_dummy_load_release_queued_before_a_move_into_the_segment_goes_out_at_the_cap()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        _c.F.Vendor.Transport.Written.Clear();
+        _c.F.Rig.DummyLoadMode = false;    // writes 100 and 10 back, queued on 20 m
+        TransmitSliceTo(5.357);
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.DoesNotContain(PowerCommands, c => Value(c) > 9);
+    }
 }

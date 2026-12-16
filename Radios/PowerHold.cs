@@ -70,6 +70,11 @@ namespace Radios
     {
         public int? WriteRf { get; init; }
         public int? WriteTune { get; init; }
+
+        /// <summary>The slots' tickets for the two writes (<see cref="PowerHold.WriteNotLanded"/>);
+        /// 0 for a write with no stay behind it (Dummy Load mode's).</summary>
+        public long RfTicket { get; init; }
+        public long TuneTicket { get; init; }
         public PowerHoldSay Say { get; init; }
 
         /// <summary>The ceiling the sentence names.</summary>
@@ -154,6 +159,19 @@ namespace Radios
         /// said-once warning start fresh rather than carrying over from an earlier one.</summary>
         public void DummyLoadEngaged() => ResetDummyLoad();
 
+        /// <summary>
+        /// A write this hold decided never reached the radio as decided (repair
+        /// round 2, items 1 and 3): the slot gives its record back when nothing has
+        /// moved it since, so the next evaluation decides afresh. Returns the trace.
+        /// </summary>
+        /// <param name="refused">The radio refused it or never answered, as against a
+        /// write withheld before it was sent.</param>
+        public string WriteNotLanded(HeldPower which, long ticket, bool refused) => Slot(which).WriteNotLanded(ticket, refused);
+
+        /// <summary>The radio's permission for power changes changed: a write it
+        /// refused may be asked again.</summary>
+        public void AskRefusedAgain() { _rf.AskRefusedAgain(); _tune.AskRefusedAgain(); }
+
         public PowerHoldDecision Evaluate(PowerHoldReading r)
         {
             if (r.Ceiling.Reason == PowerCeilingReason.DummyLoad) return DummyLoad(r);
@@ -181,6 +199,8 @@ namespace Radios
             {
                 WriteRf = rf.Write,
                 WriteTune = tune.Write,
+                RfTicket = rf.Ticket,
+                TuneTicket = tune.Ticket,
                 Say = say,
                 Ceiling = r.Ceiling,
                 EvaluateAgainAtMs = again,
