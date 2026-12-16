@@ -62,6 +62,7 @@ namespace Radios
             {
                 FilterHoldSay.Narrowed => Lexicon.Get("audio.transmit_hold.filter_narrowed", ("which", which), ("place", where)),
                 FilterHoldSay.PutBack => Lexicon.Get("audio.transmit_hold.filter_put_back", ("which", which)),
+                FilterHoldSay.Widened => Lexicon.Get("audio.transmit_hold.filter_widened", ("which", which), ("place", where)),
                 FilterHoldSay.CannotHold => Lexicon.Get("audio.transmit_hold.filter_cannot_hold", ("place", where)),
                 FilterHoldSay.GaveUp => Lexicon.Get("audio.transmit_hold.filter_gave_up", ("place", where)),
                 _ => null,

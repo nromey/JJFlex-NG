@@ -21,6 +21,10 @@ namespace Radios
         Narrowed,
         /// <summary>A filter the hold narrowed was put back (under the off switch).</summary>
         PutBack,
+        /// <summary>A filter the hold had narrowed was given back part of what it took
+        /// and is wider than before this write, though not all the way back (repair
+        /// round 2, item 7; under the off switch).</summary>
+        Widened,
         /// <summary>The radio allows no transmit filter changes: not held (never silenced).</summary>
         CannotHold,
         /// <summary>The write-war guard ended the hold for this stay (never silenced).</summary>
@@ -143,15 +147,19 @@ namespace Radios
                 Pick(FilterHoldSay.GaveUp, tx.Step == HoldStep.GaveUp, rx.Step == HoldStep.GaveUp);
             else if (tx.Step == HoldStep.CannotHold)
                 Pick(FilterHoldSay.CannotHold, true, false);
-            // A relax inside 60 m (a channel to the segment) brings a filter only to
-            // the new place's fit of what was displaced: that is a narrowing to fit
-            // the new place, and only a relax that reaches the displaced value itself
-            // is a put-back (repair round 1, item 7: "put back" was said for both,
-            // and the sentence carries no values to make it true).
-            else if (Narrowed(tx) || Narrowed(rx))
-                Pick(FilterHoldSay.Narrowed, Narrowed(tx), Narrowed(rx));
+            // The direction of the change just made, against the pair before this
+            // write (repair round 2, item 7): "narrowed" only when the passband got
+            // narrower, "put back" only for a write of the whole displaced value,
+            // and a partial give-back that leaves it wider is "widened". A write
+            // that only shifts the passband, the same width, is said as nothing.
+            // (Repair round 1, item 7 called every partial relax a narrowing; a
+            // channel's 100 to 2,850 relaxed to the segment's 0 to 2,800 is wider.)
+            else if (Narrowed(tx, r.Tx) || Narrowed(rx, r.Rx))
+                Pick(FilterHoldSay.Narrowed, Narrowed(tx, r.Tx), Narrowed(rx, r.Rx));
             else if (Back(tx) || Back(rx))
                 Pick(FilterHoldSay.PutBack, Back(tx), Back(rx));
+            else if (Widened(tx, r.Tx) || Widened(rx, r.Rx))
+                Pick(FilterHoldSay.Widened, Widened(tx, r.Tx), Widened(rx, r.Rx));
             // The rest of one change (a status line's second edge): the narrowing is
             // said again only if the first pass's write was withheld at its run and
             // so said nothing (repair round 1, item 10); the caller decides that.
@@ -188,8 +196,17 @@ namespace Radios
         private static bool Back(HoldOutcome<(int Low, int High)> o) =>
             o.Step == HoldStep.PutBack || (o.Step == HoldStep.Relaxed && o.Write.Equals(o.Displaced));
 
-        private static bool Narrowed(HoldOutcome<(int Low, int High)> o) =>
-            o.Step == HoldStep.Lowered || (o.Step == HoldStep.Relaxed && !Back(o));
+        private static int Width((int Low, int High) e) => e.High - e.Low;
+
+        /// <summary>A write that leaves the passband narrower than the pair it replaced.</summary>
+        private static bool Narrowed(HoldOutcome<(int Low, int High)> o, (int Low, int High)? before) =>
+            o.Step is HoldStep.Lowered or HoldStep.Relaxed && !Back(o)
+            && o.Write is { } w && before is { } b && Width(w) < Width(b);
+
+        /// <summary>A partial give-back that leaves the passband wider than the pair it replaced.</summary>
+        private static bool Widened(HoldOutcome<(int Low, int High)> o, (int Low, int High)? before) =>
+            o.Step == HoldStep.Relaxed && !Back(o)
+            && o.Write is { } w && before is { } b && Width(w) > Width(b);
 
         private static long? Earliest(long? a, long? b) => a is long x && b is long y ? Math.Min(x, y) : a ?? b;
 

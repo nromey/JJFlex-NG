@@ -112,10 +112,12 @@ public sealed class FilterHoldTests : IDisposable
     /// The second checker's sequence: Digital USB, transmit 50 to 3,300, receive
     /// 0 to 4,000, onto channel 1, then the segment stop. The segment brings both
     /// to its fit of what was displaced (50 to 2,850 and 0 to 2,800), which is not
-    /// the displaced value: said as narrowed to fit the segment, never "put back".
+    /// the displaced value, so never "put back". Repair round 1 said it as
+    /// narrowed; it is the same 2,800 Hz width as the channel's 100 to 2,900, only
+    /// shifted, so since repair round 2, item 7 it is said as nothing at all.
     /// </summary>
     [Fact]
-    public void Channel_to_segment_with_a_low_edge_under_100_and_a_wide_filter_is_said_as_narrowed_not_put_back()
+    public void Channel_to_segment_with_a_low_edge_under_100_and_a_wide_filter_is_never_said_as_put_back()
     {
         var hold = new FilterHold();
         var onChannel = hold.Evaluate(R(ChannelOneDigu, (50, 3300), (0, 4000)));
@@ -125,11 +127,28 @@ public sealed class FilterHoldTests : IDisposable
         var inSegment = hold.Evaluate(R(SegmentDigu, (100, 2900), (100, 2900)));
         Assert.Equal((50, 2850), inSegment.WriteTx);
         Assert.Equal((0, 2800), inSegment.WriteRx);
-        Assert.Equal(FilterHoldSay.Narrowed, inSegment.Say);
-        Assert.True(inSegment.SaysTx && inSegment.SaysRx);
-        string said = TransmitHoldSentences.ForFilter(inSegment, SixtyMeterPlace.Segment)!;
-        Assert.DoesNotContain("put back", said, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(FilterHoldSay.None, inSegment.Say);   // the same width, shifted
         Assert.True(hold.Holding);   // the records of 50 to 3,300 and 0 to 4,000 are still kept
+    }
+
+    /// <summary>
+    /// Codex's blocker (repair round 2, item 7): Digital USB, transmit 0 to 2,850,
+    /// onto channel 1, the write completes at 100 to 2,850 (2,750 wide); then the
+    /// segment writes 0 to 2,800, 2,800 wide. That is wider, never "narrowed".
+    /// </summary>
+    [Fact]
+    public void A_give_back_that_widens_the_filter_is_never_said_as_narrowed()
+    {
+        var hold = new FilterHold();
+        Assert.Equal((100, 2850), hold.Evaluate(R(ChannelOneDigu, (0, 2850))).WriteTx);
+        _now += 5_000;
+        var inSegment = hold.Evaluate(R(SegmentDigu, (100, 2850)));
+        Assert.Equal((0, 2800), inSegment.WriteTx);
+        Assert.Equal(FilterHoldSay.Widened, inSegment.Say);
+        Assert.True(inSegment.SaysTx);
+        string said = TransmitHoldSentences.ForFilter(inSegment, SixtyMeterPlace.Segment)!;
+        Assert.Equal("Transmit filter widened as far as the 60 meter segment allows.", said);
+        Assert.True(hold.Holding);   // 0 to 2,850 is still what is owed
     }
 
     [Fact]

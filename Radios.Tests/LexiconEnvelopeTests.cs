@@ -3393,6 +3393,7 @@ namespace Radios.Tests
                 "audio.transmit_hold.no_rf",
                 "audio.transmit_hold.filter_narrowed",
                 "audio.transmit_hold.filter_put_back",
+                "audio.transmit_hold.filter_widened",
                 "audio.transmit_hold.filter_cannot_hold",
                 "audio.transmit_hold.filter_gave_up",
                 "audio.transmit_hold.filter_transmit",

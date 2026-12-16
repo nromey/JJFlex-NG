@@ -377,7 +377,7 @@ namespace Radios
                 urgent = false;
                 if (f.Say == FilterHoldSay.None) return null;
                 var said = f;
-                if (f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack)
+                if (f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack or FilterHoldSay.Widened)
                 {
                     said = f with { SaysTx = f.SaysTx && !written.TxWithheld, SaysRx = f.SaysRx && !written.RxWithheld };
                     if (!said.SaysTx && !said.SaysRx)
@@ -398,7 +398,7 @@ namespace Radios
                     _filterSaidText = fs;
                     _filterSaidMs = now;
                 }
-                bool ordinary = said.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack;
+                bool ordinary = said.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack or FilterHoldSay.Widened;
                 bool silenced = !sayChanges && ordinary;
                 Tracing.TraceLine("FilterHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + fs, TraceLevel.Info);
                 if (silenced) return null;
