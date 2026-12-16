@@ -36,13 +36,29 @@ namespace JJFlexWpf
         {
             if (_config() is not { } config) return;
             var after = AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites);
-            // A write that failed changed nothing on disk, so nothing is noted; the change stays in this copy, as before.
+            // A change whose write failed is still in this copy and not on disk (repair round three, the failed-write
+            // class): while this copy still holds it, the next change is measured from the list before it, so it is
+            // tried again and never becomes the baseline. Measured from the copy, it was dropped from the disk
+            // without a word, and taking it back out deleted another instance's later add of the same favourite.
+            if (_unsavedFavourites is { } unsaved && ReferenceEquals(unsaved.Config, config)
+                && ReferenceEquals(unsaved.List, config.NoiseFavourites) && NoiseFavouritesMerge.Same(before, unsaved.After))
+                before = unsaved.Before;
+            _unsavedFavourites = null;
             var write = PersistFavourites == null ? new NoiseFavouritesWrite(before, after) : PersistFavourites(before, after);
-            if (write == null) return;
+            // A write that failed changed nothing on disk, so nothing is noted; the change stays in this copy, as before,
+            // and waits to be tried again with the next change.
+            if (write == null) { _unsavedFavourites = (config, config.NoiseFavourites, before, after); return; }
             if (!NoiseFavouritesMerge.Same(write.After, config.NoiseFavourites))
                 config.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(write.After);
             NoteFavouritesWrite(write, layer: source == LayerSource);
         }
+
+        /// <summary>
+        /// A change to the favourites this copy holds whose write failed (<see cref="SaveFavourites"/>): the config and
+        /// the list object it is in, and the lists before and after it. Forgotten when the copy's list is replaced or
+        /// the controller reads the disk, since the copy then holds what is on disk.
+        /// </summary>
+        private (AudioOutputConfig Config, List<NoiseFavourite> List, List<NoiseFavourite> Before, List<NoiseFavourite> After)? _unsavedFavourites;
 
         /// <summary>
         /// A write of the shared favourites this controller did not make, by another route of this instance
@@ -162,9 +178,15 @@ namespace JJFlexWpf
         /// The list as it stands where every instance reads it, through the one writer with nothing to change, which
         /// writes nothing; this config's own copy when no store is wired (a test) or the file cannot be read.
         /// </summary>
-        private List<NoiseFavourite> FavouritesOnDisk(AudioOutputConfig config) =>
-            AudioOutputConfig.CopyNoiseFavourites(
-                PersistFavourites?.Invoke(Array.Empty<NoiseFavourite>(), Array.Empty<NoiseFavourite>())?.After ?? config.NoiseFavourites);
+        private List<NoiseFavourite> FavouritesOnDisk(AudioOutputConfig config)
+        {
+            var read = PersistFavourites?.Invoke(Array.Empty<NoiseFavourite>(), Array.Empty<NoiseFavourite>());
+            if (read == null) return AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites);
+            // Every caller makes the copy the list on disk (the layer's entry, Escape), so a change that failed to
+            // save is either there by now or gone from the copy too: nothing is left to try again.
+            _unsavedFavourites = null;
+            return AudioOutputConfig.CopyNoiseFavourites(read.After);
+        }
 
         /// <summary>
         /// Escape's put-back of the favourites: exactly what the layer still owns, onto the list on disk as it stands

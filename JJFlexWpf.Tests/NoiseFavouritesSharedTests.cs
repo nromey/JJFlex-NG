@@ -749,4 +749,101 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         static List<NoiseFavourite> L(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(e => new NoiseFavourite { EngineId = e }).ToList();
         Assert.Equal(expected, string.Join(",", NoiseFavouritesMerge.Merge(L(before), L(after), L(current)).Select(x => x.EngineId)));
     }
+
+    // ── Repair round three: a write that failed is not a baseline ──
+
+    private string ConfigFile => Path.Combine(_root, "audioConfig.xml");
+
+    /// <summary>Another handle that lets the file be read and refuses every write, as Codex's probe held it.</summary>
+    private FileStream HoldForReadingOnly() => new(ConfigFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    [Fact]
+    public void A_failed_Settings_Apply_keeps_the_baseline_at_the_list_on_disk_and_the_next_Apply_saves_the_edit()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        var live = Connect();                                // the window's config (no radio: a separate one)
+        var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        chosen.NoiseFavourites.Add(new NoiseFavourite { EngineId = "rnnoise" });   // RNNoise checked
+        using (HoldForReadingOnly())
+        {
+            AudioOutputConfig.PersistUserScope(chosen, _root);
+            Assert.Null(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, live, _root));
+            Assert.Equal(new[] { "nr2" }, OnDisk());
+            Assert.Equal(new[] { "nr2//" }, Ids(atOpen));                 // the baseline is still what is on disk
+            Assert.Equal(new[] { "nr2//" }, Ids(live.NoiseFavourites));   // and so is what the bracket keys read
+            Assert.Equal(new[] { "nr2//", "rnnoise//" }, Ids(chosen.NoiseFavourites));   // the window keeps the edit
+        }
+        // The lock is gone: the next Apply tries the edit again.
+        Assert.NotNull(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, live, _root));
+        Assert.Equal(new[] { "nr2", "rnnoise" }, OnDisk());
+        Assert.Equal(new[] { "nr2//", "rnnoise//" }, Ids(atOpen));
+        Assert.Equal(new[] { "nr2//", "rnnoise//" }, Ids(live.NoiseFavourites));
+    }
+
+    [Fact]
+    public void A_failed_connected_Settings_Apply_keeps_the_baseline_at_the_list_on_disk_and_the_next_Apply_saves_the_edit()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        var live = Connect();                                // connected: Settings edits the window's own config
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(live.NoiseFavourites);
+        live.NoiseFavourites.Add(new NoiseFavourite { EngineId = "rnnoise" });
+        using (HoldForReadingOnly())
+        {
+            Assert.Null(AudioOutputConfig.ApplySettingsFavourites(live, ref atOpen, live, _root));
+            Assert.Equal(new[] { "nr2" }, OnDisk());
+            Assert.Equal(new[] { "nr2//" }, Ids(atOpen));
+            Assert.Equal(new[] { "nr2//", "rnnoise//" }, Ids(live.NoiseFavourites));
+        }
+        Assert.NotNull(AudioOutputConfig.ApplySettingsFavourites(live, ref atOpen, live, _root));
+        Assert.Equal(new[] { "nr2", "rnnoise" }, OnDisk());
+        Assert.Equal(new[] { "nr2//", "rnnoise//" }, Ids(atOpen));
+    }
+
+    [Fact]
+    public void A_failed_Settings_Apply_never_lets_a_later_Apply_delete_another_instances_same_favourite()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        chosen.NoiseFavourites.Add(new NoiseFavourite { EngineId = "rnnoise" });   // RNNoise checked
+        using (HoldForReadingOnly())
+            Assert.Null(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, null, _root));
+        OtherInstanceSets("nr2", "rnnoise");                 // another instance adds RNNoise, and saves
+        chosen.NoiseFavourites.RemoveAll(x => x.EngineId == "rnnoise");   // the operator abandons the draft
+        AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, null, _root);
+        Assert.Equal(new[] { "nr2", "rnnoise" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "rnnoise" }, Engines(chosen.NoiseFavourites));
+    }
+
+    [Fact]
+    public void A_favourite_change_that_failed_to_save_is_tried_again_with_the_next_change()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "home");
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", "home");          // the write fails; this copy still shows NR4
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        f.Noise.ToggleFavourite("nnr", "home");              // the next change carries the one that failed
+        Assert.Equal(new[] { "nr2", "nr4", "nnr" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4", "nnr" }, Engines(f.Config.NoiseFavourites));
+    }
+
+    [Fact]
+    public void A_favourite_change_that_failed_to_save_never_lets_a_later_one_delete_another_instances_same_favourite()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "home");
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", "home");          // fails; this copy shows NR4
+        OtherInstanceSets("nr2", "nr4");                      // another instance adds NR4, and saves
+        f.Noise.ToggleFavourite("nr4", "home");              // this copy takes its unsaved NR4 back out
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+    }
 }

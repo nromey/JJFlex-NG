@@ -690,14 +690,21 @@ namespace JJFlexWpf
         /// two, Codex's recheck): with a radio Settings edits the window's own config, so adopting only a
         /// different config left Settings and Home showing their older list, and the next favourite edit started
         /// from it. Settings' own change, when it made one, is merged onto the disk first; an Apply that changed
-        /// no favourite reads the disk and takes whatever another instance did. A write that failed leaves
-        /// Settings' edit in memory, as before.
+        /// no favourite reads the disk and takes whatever another instance did.
+        /// A write that failed changed nothing on disk, so nothing moves (repair round three, Codex's second
+        /// recheck): <paramref name="atOpen"/> stays the list last known to be on disk, and so does
+        /// <paramref name="live"/> where it is another config; Settings' config keeps the operator's edit, so the
+        /// window still shows it and the next Apply tries it again. Taking the unsaved edit as the baseline made
+        /// that next Apply see no edit, and an Apply after the operator undid it then deleted another
+        /// instance's later addition of the same favourite. (With a radio Settings edits the window's own config,
+        /// so the edit stays live there, as every unapplied Settings edit of the favourites does.)
         /// </remarks>
         internal static NoiseFavouritesWrite? ApplySettingsFavourites(AudioOutputConfig chosen, ref List<NoiseFavourite> atOpen,
             AudioOutputConfig? live, string? rootConfigDir)
         {
             bool edited = !NoiseFavouritesMerge.Same(atOpen, chosen.NoiseFavourites);
             var written = edited ? CommitSettingsFavourites(chosen, atOpen, rootConfigDir) : null;
+            if (edited && written == null && !string.IsNullOrWhiteSpace(rootConfigDir)) return null;   // the write failed
             IReadOnlyList<NoiseFavourite> standing = written?.After
                 ?? (edited ? null : ReadNoiseFavourites(rootConfigDir))
                 ?? chosen.NoiseFavourites;
