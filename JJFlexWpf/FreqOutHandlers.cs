@@ -342,7 +342,7 @@ public class FreqOutHandlers
 
     // Quick-type frequency entry — accumulate digits, confirm with Enter
     private string _quickTypeBuffer = "";
-    private DateTime _lastQuickTypeKeyAt = DateTime.MinValue;
+    private DateTime _lastDigitTime = DateTime.MinValue;
     private CancellationTokenSource? _quickTypeTimeout;
     private bool _inQuickType;
 
@@ -915,50 +915,21 @@ public class FreqOutHandlers
     #region QuickType
 
     /// <summary>
-    /// Whether a digit typed on the Frequency field begins a NEW entry. Only
-    /// when no entry is open: time never ends one (ruled by Noel 2026-12-15
-    /// 15:24, "it should pause until you press enter or escape"). Until then a
-    /// digit more than 1.5 s after the last silently emptied the buffer and
-    /// began again, so a typist who paused to find a key lost everything typed
-    /// so far, with no word. The time since the last key is passed in, so a
-    /// windowless test can drive the pause; it decides nothing.
-    /// </summary>
-    internal static bool QuickTypeDigitBeginsEntry(bool entryOpen, TimeSpan sinceLastKey) => !entryOpen;
-
-    /// <summary>
-    /// Note a key that joined an open entry after a pause the old 1.5 s rule
-    /// would have ended it at, so the trace shows a slow entry being kept.
-    /// The length only: the buffer can hold a calibration reference.
-    /// </summary>
-    private void TraceSlowQuickTypeKey(DateTime now)
-    {
-        if (!_inQuickType || _lastQuickTypeKeyAt == DateTime.MinValue) return;
-        double ms = (now - _lastQuickTypeKeyAt).TotalMilliseconds;
-        if (ms > 1500)
-            Tracing.TraceLine("QuickType: a key after " + ((long)ms).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " ms joins the open entry (" + _quickTypeBuffer.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                + " characters); an entry has no timeout", TraceLevel.Info);
-    }
-
-    /// <summary>
     /// Accumulate a digit into the quick-type frequency entry buffer.
-    /// After a 1-second pause, prompts for confirmation. The entry stays open
-    /// until Enter, Escape or leaving the field.
+    /// After a 1-second pause, prompts for confirmation.
     /// </summary>
     private void QuickTypeDigit(char digit)
     {
         var now = DateTime.Now;
-        if (QuickTypeDigitBeginsEntry(_inQuickType, now - _lastQuickTypeKeyAt))
+        if (!_inQuickType || (now - _lastDigitTime).TotalMilliseconds > 1500)
         {
             // Start new quick-type session
             _quickTypeBuffer = "";
             _inQuickType = true;
         }
-        else
-            TraceSlowQuickTypeKey(now);
 
         _quickTypeBuffer += digit;
-        _lastQuickTypeKeyAt = now;
+        _lastDigitTime = now;
 
         // Play typing sound
         EarconPlayer.PlayTypingSound(digit, TypingSound);
@@ -987,10 +958,8 @@ public class FreqOutHandlers
         if (!_inQuickType) return;
         if (_quickTypeBuffer.Contains('.')) return; // only one decimal allowed
 
-        var now = DateTime.Now;
-        TraceSlowQuickTypeKey(now);
         _quickTypeBuffer += '.';
-        _lastQuickTypeKeyAt = now;
+        _lastDigitTime = DateTime.Now;
         Radios.ScreenReaderOutput.Speak(
             Lexicon.Get("settings.tuning.quick_type_point"), VerbosityLevel.Terse, true);
 
@@ -1018,10 +987,8 @@ public class FreqOutHandlers
     private void QuickTypeSeparator()
     {
         if (!_inQuickType) return;
-        var now = DateTime.Now;
-        TraceSlowQuickTypeKey(now);
         if (!_quickTypeBuffer.Contains('.')) _quickTypeBuffer += ',';
-        _lastQuickTypeKeyAt = now;
+        _lastDigitTime = DateTime.Now;
 
         // Reset the timeout, as a digit or the point does, so the
         // confirmation prompt does not land in the middle of the number.
@@ -1045,13 +1012,8 @@ public class FreqOutHandlers
         double? freqMhz = ParseQuickTypeFreq(_quickTypeBuffer);
         if (freqMhz == null)
         {
-            // A partial entry that more typing could still make a frequency
-            // ("2", "29") is not invalid, and says nothing (ruled by Noel
-            // 2026-12-15 15:24). Only a number no continuation can save
-            // (14225000, 600.) is told so now; Enter still judges the rest.
-            if (QuickTypeCanNeverParse(_quickTypeBuffer))
-                Radios.ScreenReaderOutput.Speak(
-                    Lexicon.Get("settings.tuning.quick_type_invalid_prompt"), VerbosityLevel.Critical, true);
+            Radios.ScreenReaderOutput.Speak(
+                Lexicon.Get("settings.tuning.quick_type_invalid_prompt"), VerbosityLevel.Critical, true);
             return;
         }
 
@@ -1059,31 +1021,6 @@ public class FreqOutHandlers
         Radios.ScreenReaderOutput.Speak(
             Lexicon.Get("settings.tuning.quick_type_confirm", ("freq", display)),
             VerbosityLevel.Terse, true);
-    }
-
-    /// <summary>
-    /// Whether no further typing (digits, the point or a comma) can turn
-    /// <paramref name="buffer"/> into a frequency <see cref="ParseQuickTypeFreq"/>
-    /// accepts. Conservative: true only when the whole part is already too
-    /// large for every reading, since typing more digits only makes it
-    /// larger. Kilohertz (no point, or grouped with a comma) must stay under
-    /// 500,000; megahertz (a point, no grouping) under 500. A buffer holding a
-    /// letter is a calibration reference in progress and is never judged here.
-    /// </summary>
-    internal static bool QuickTypeCanNeverParse(string buffer)
-    {
-        if (string.IsNullOrEmpty(buffer) || ParseQuickTypeFreq(buffer) != null) return false;
-        foreach (char c in buffer)
-            if (!(c >= '0' && c <= '9') && c != '.' && c != ',') return false;
-
-        int point = buffer.IndexOf('.');
-        string whole = point < 0 ? buffer : buffer.Substring(0, point);
-        bool grouped = whole.Contains(',');
-        string digits = whole.Replace(",", "").TrimStart('0');
-        long ceiling = point >= 0 && !grouped ? 500 : 500_000;
-        if (digits.Length > 7) return true;
-        return digits.Length > 0
-            && long.Parse(digits, System.Globalization.CultureInfo.InvariantCulture) >= ceiling;
     }
 
     /// <summary>
@@ -1376,10 +1313,8 @@ public class FreqOutHandlers
         // Do NOT start quick-type with letters — that would eat C (coarse/fine), F (speak freq), etc.
         if (_inQuickType && (ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'))
         {
-            var now = DateTime.Now;
-            TraceSlowQuickTypeKey(now);
             _quickTypeBuffer += ch;
-            _lastQuickTypeKeyAt = now;
+            _lastDigitTime = DateTime.Now;
             e.Handled = true;
             return true;
         }
