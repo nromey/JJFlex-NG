@@ -56,6 +56,13 @@ namespace Radios
 
         /// <summary>The unmarked report that caused this evaluation, if one did.</summary>
         public HeldPower? Raised { get; init; }
+
+        /// <summary>A write of transmit power by the app is out and not yet answered:
+        /// the value reported is still the radio's, and the write is on its way.</summary>
+        public bool RfWriteInFlight { get; init; }
+
+        /// <summary>The same for tune power.</summary>
+        public bool TuneWriteInFlight { get; init; }
     }
 
     /// <summary>What the caller writes, says and traces after one evaluation.</summary>
@@ -213,7 +220,10 @@ namespace Radios
             long? again = null;
             if (r.ChangesAllowed)
             {
-                if (rfAbove)
+                // A write of the app's still on its way is not repeated for a report
+                // that is not this setting's own (the other half of one status line,
+                // or the echo of the other setting's write).
+                if (rfAbove && !(r.RfWriteInFlight && r.Raised != HeldPower.Transmit))
                 {
                     if (!_dlWar || _dlLastWriteRfMs is not long lr || r.NowMs - lr >= HoldSlot<int>.WarWindowMs)
                     {
@@ -221,7 +231,7 @@ namespace Radios
                     }
                     else again = Earliest(again, lr + HoldSlot<int>.WarWindowMs);
                 }
-                if (tuneAbove)
+                if (tuneAbove && !(r.TuneWriteInFlight && r.Raised != HeldPower.Tune))
                 {
                     if (!_dlWar || _dlLastWriteTuneMs is not long lt || r.NowMs - lt >= HoldSlot<int>.WarWindowMs)
                     {

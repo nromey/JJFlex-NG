@@ -189,6 +189,79 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Contains("transmit set rfpower=50", PowerCommands);
     }
 
+    // ---- only what the radio accepted is claimed (repair round 1, item 4) ----
+
+    private void RadioRefuses(string prefix)
+    {
+        var answer = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith(prefix, StringComparison.Ordinal))
+                _c.F.Vendor.Reply(_c.F.Vendor.LastSequence, 0x50000016, "refused");
+            else answer!(command);
+        };
+    }
+
+    [Fact]
+    public void A_lowering_the_radio_refuses_is_not_claimed_and_the_backstop_still_sees_the_real_power()
+    {
+        // Codex's blocker 3: FlexLib's setter moved the cache to 9 before the radio
+        // answered, so the hold said "lowered" and the backstop admitted a key at
+        // the apparent 9 while the radio could still be at 100.
+        RadioRefuses("transmit set rfpower");
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);   // the hold did write
+        Assert.Equal(100, _c.F.Rig.XmitPower);                       // and nothing claims it took
+        Assert.Equal(100, _c.F.Vendor.Radio.RFPower);
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+        Assert.DoesNotContain(_said, s => s.Contains("lowered", StringComparison.Ordinal));
+        Assert.Single(_said, s => s.Contains("not being held", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Control_a_lowering_the_radio_accepts_is_claimed_and_the_backstop_admits()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Equal(9, _c.F.Rig.XmitPower);
+        Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+        Assert.Single(_said, s => s.Contains("lowered", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_lowering_the_radio_never_answers_is_not_claimed()
+    {
+        _c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(100);
+        var answer = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("transmit set rfpower", StringComparison.Ordinal)) answer!(command);
+        };
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (_said.Count == 0 && DateTime.UtcNow < until) System.Threading.Thread.Sleep(10);
+        Assert.Equal(100, _c.F.Rig.XmitPower);
+        Assert.Single(_said, s => s.Contains("not being held", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dummy_load_engaged_against_a_refusing_radio_says_the_real_power_not_held()
+    {
+        RadioRefuses("transmit set");
+        TransmitSliceTo(14.2);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        Assert.Equal(100, _c.F.Rig.XmitPower);
+        Assert.Single(_said, s => s.Contains("could not keep the power down", StringComparison.Ordinal)
+                               && s.Contains("Transmit power is at 100 watts", StringComparison.Ordinal)
+                               && s.Contains("Tune power is at 10 watts", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_dropped_connection_forgets_what_the_hold_took()
     {

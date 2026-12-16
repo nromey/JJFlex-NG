@@ -13316,13 +13316,28 @@ namespace Radios
                         _savedRFPower = XmitPower;
                         _savedTunePower = TunePower;
                         int held = DummyLoadUnitsToHold();
-                        XmitPower = held;
-                        TunePower = held;
+                        if (RestoreWriteReplies.Ambient != null)
+                        {
+                            // Inside a check's restore its own replies decide.
+                            XmitPower = held;
+                            TunePower = held;
+                            if (held > 0) SayDummyLoadHeldAtFloor(held);
+                        }
+                        else
+                        {
+                            // The power is claimed held only once the radio accepts
+                            // it (repair round 1, item 4); until then FlexLib's
+                            // cache keeps the power the radio reported.
+                            WritePowerConfirmed(held, held, "DummyLoadMode", failure =>
+                            {
+                                if (failure == null) { if (held > 0) SayDummyLoadHeldAtFloor(held); }
+                                else SayDummyLoadNotHeld();
+                            });
+                        }
                         _dummyLoadMode = true;
                         Tracing.TraceLine("DummyLoadMode: on, power held at " + held + " units"
                             + (held > 0 ? " (this radio's floor)" : "") + "; saved transmit " + _savedRFPower
                             + ", tune " + _savedTunePower, TraceLevel.Info);
-                        if (held > 0) SayDummyLoadHeldAtFloor(held);
                     }
                     else
                     {

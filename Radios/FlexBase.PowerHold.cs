@@ -32,6 +32,10 @@ namespace Radios
         private volatile bool _rfPowerChangesAllowedReported;
 
         private System.Threading.Timer? _transmitHoldTimer;
+
+        /// <summary>The app's confirmed power writes out and not yet answered
+        /// (<see cref="WritePowerConfirmed"/>), per setting; reset with the connection.</summary>
+        private int _rfWritesInFlight, _tuneWritesInFlight, _powerWriteGeneration;
         private string _lastTransmitHoldTrace = "";
 
         /// <summary>The hold's clock (test seam).</summary>
@@ -178,6 +182,8 @@ namespace Radios
                     ChangesAllowed = RfPowerChangesAllowedNow(),
                     NowMs = TransmitHoldClock(),
                     Raised = raised,
+                    RfWriteInFlight = System.Threading.Volatile.Read(ref _rfWritesInFlight) > 0,
+                    TuneWriteInFlight = System.Threading.Volatile.Read(ref _tuneWritesInFlight) > 0,
                 });
                 // The 60 m filter hold (#1418), on the same reading, in the same pass.
                 filter = _filterHold.Evaluate(FilterHoldReadingNow(license, transmit, filterRaised));
@@ -208,39 +214,145 @@ namespace Radios
                 _lastTransmitHoldTrace = trace;
                 Tracing.TraceLine("PowerHold (" + cause + "): " + trace, TraceLevel.Info);
             }
-            if (d.WriteRf.HasValue || d.WriteTune.HasValue)
-            {
-                using (AppInitiatedSettingChanges())
-                {
-                    if (d.WriteRf is int rf) XmitPower = rf;
-                    if (d.WriteTune is int tune) TunePower = tune;
-                }
-            }
             PerformFilterWrites(f, mode);
             // One utterance for the pass: the power sentence and the filter sentence
             // together, each under the operator's off switch only where it is a
             // plain "lowered" or "put back".
             bool sayChanges = license?.SayTransmitHoldChanges ?? true;
-            var spoken = new System.Collections.Generic.List<string>();
-            bool anyUrgent = false;
-            if (d.Say != PowerHoldSay.None && TransmitHoldSentences.ForPower(d, CurrentPowerScale()) is { } ps)
-            {
-                bool ordinary = d.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack;
-                bool silenced = !sayChanges && ordinary;
-                Tracing.TraceLine("PowerHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + ps, TraceLevel.Info);
-                if (!silenced) { spoken.Add(ps); anyUrgent |= !ordinary; }
-            }
+            var scale = CurrentPowerScale();
+            string? filterSentence = null;
+            bool filterUrgent = false;
             if (f.Say != FilterHoldSay.None && TransmitHoldSentences.ForFilter(f, place) is { } fs)
             {
                 bool ordinary = f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack;
                 bool silenced = !sayChanges && ordinary;
                 Tracing.TraceLine("FilterHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + fs, TraceLevel.Info);
-                if (!silenced) { spoken.Add(fs); anyUrgent |= !ordinary; }
+                if (!silenced) { filterSentence = fs; filterUrgent = !ordinary; }
             }
-            if (spoken.Count > 0) SayTransmitHold(string.Join(" ", spoken), !anyUrgent);
+            void Say(PowerHoldDecision said)
+            {
+                var spoken = new System.Collections.Generic.List<string>();
+                bool anyUrgent = filterUrgent;
+                if (said.Say != PowerHoldSay.None && TransmitHoldSentences.ForPower(said, scale) is { } ps)
+                {
+                    bool ordinary = said.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack;
+                    bool silenced = !sayChanges && ordinary;
+                    Tracing.TraceLine("PowerHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + ps, TraceLevel.Info);
+                    if (!silenced) { spoken.Add(ps); anyUrgent |= !ordinary; }
+                }
+                if (filterSentence != null) spoken.Add(filterSentence);
+                if (spoken.Count > 0) SayTransmitHold(string.Join(" ", spoken), !anyUrgent);
+            }
+            if (d.WriteRf.HasValue || d.WriteTune.HasValue)
+            {
+                // The hold claims only what the radio accepted (repair round 1,
+                // item 4): the writes carry their replies, FlexLib's cache moves
+                // only on acceptance, and the sentence waits for the answer.
+                WritePowerConfirmed(d.WriteRf, d.WriteTune, "PowerHold", failure =>
+                {
+                    if (failure == null) { Say(d); return; }
+                    // Not accepted: say what is true instead. The power the radio
+                    // reports is unchanged, so the backstop still sees it.
+                    var instead = d.Ceiling.Reason == PowerCeilingReason.DummyLoad
+                        ? d with { Say = PowerHoldSay.DummyLoadAt, ActualRf = ReportedRfOrNull(), ActualTune = ReportedTuneOrNull() }
+                        : d.Say == PowerHoldSay.PutBack ? d with { Say = PowerHoldSay.None }
+                        : d with { Say = PowerHoldSay.CannotHold };
+                    Say(instead);
+                });
+            }
+            else Say(d);
             long? again = d.EvaluateAgainAtMs is long a1 && f.EvaluateAgainAtMs is long a2 ? Math.Min(a1, a2)
                 : d.EvaluateAgainAtMs ?? f.EvaluateAgainAtMs;
             if (again is long at) ScheduleTransmitHoldEvaluation(at);
+        }
+
+        private int? ReportedRfOrNull() => TransmitPowerReported ? _XmitPower : null;
+        private int? ReportedTuneOrNull() => TunePowerReported ? _TunePower : null;
+
+        /// <summary>
+        /// Write transmit and tune power the way a check's restore does, through
+        /// the reply-bearing path (<see cref="RestoreWriteReplies.OpenForHold"/>), so
+        /// FlexLib's cache, and with it <see cref="XmitPower"/> and the key-down
+        /// backstop, move only when the radio accepts (repair round 1, item 4: a
+        /// setter caches before the radio answers and discards the answer). Then
+        /// <paramref name="settled"/> is told once, with null when every write was
+        /// accepted, or why not: a rejection, a write not sent, or no answer within
+        /// <see cref="RestoreWriteWait"/>. A connection that changed meanwhile is
+        /// traced and not reported.
+        /// </summary>
+        private void WritePowerConfirmed(int? rf, int? tune, string who, Action<string?> settled)
+        {
+            int owed = (rf.HasValue ? 1 : 0) + (tune.HasValue ? 1 : 0);
+            if (owed == 0) { settled(null); return; }
+            var radio = theRadio;
+            var connection = radio?.CurrentCommandConnection;
+            object gate = new();
+            string? failure = null;
+            bool done = false;
+            System.Threading.Timer? timer = null;
+            // Each setting's write is "on its way" until it is answered, for the
+            // hold's next reading (PowerHoldReading.RfWriteInFlight).
+            int generation = _powerWriteGeneration;
+            bool rfOut = rf.HasValue, tuneOut = tune.HasValue;
+            if (rfOut) System.Threading.Interlocked.Increment(ref _rfWritesInFlight);
+            if (tuneOut) System.Threading.Interlocked.Increment(ref _tuneWritesInFlight);
+            void Landed(bool isRf)
+            {
+                lock (gate)
+                {
+                    if (isRf ? !rfOut : !tuneOut) return;
+                    if (isRf) rfOut = false; else tuneOut = false;
+                }
+                if (generation != _powerWriteGeneration) return;   // the counts were reset with the connection
+                if (isRf) System.Threading.Interlocked.Decrement(ref _rfWritesInFlight);
+                else System.Threading.Interlocked.Decrement(ref _tuneWritesInFlight);
+            }
+            void Finish(string? why)
+            {
+                lock (gate)
+                {
+                    if (done) return;
+                    done = true;
+                }
+                timer?.Dispose();
+                Landed(true); Landed(false);
+                if (!ReferenceEquals(theRadio, radio) || radio?.Connected != true
+                    || !ReferenceEquals(radio.CurrentCommandConnection, connection))
+                {
+                    Tracing.TraceLine(who + ": power write outcome after the connection changed, not reported: " + (why ?? "accepted"), TraceLevel.Info);
+                    return;
+                }
+                if (why != null) Tracing.TraceLine(who + ": power write NOT accepted, so nothing is claimed: " + why, TraceLevel.Warning);
+                try { settled(why); }
+                catch (Exception ex) { Tracing.TraceLine(who + ": power write outcome threw: " + ex.Message, TraceLevel.Error); }
+            }
+            void Observe(string command, StationConnect.CommandReply? reply, string? notSent)
+            {
+                string? why = notSent != null ? "'" + command + "' was not sent: " + notSent
+                    : reply is { } r && !r.Acknowledged ? WriteRejected(command, r) : null;
+                Landed(command.StartsWith("transmit set rfpower", StringComparison.Ordinal));
+                bool last;
+                lock (gate)
+                {
+                    failure ??= why;
+                    last = --owed == 0;
+                }
+                if (last) Finish(failure);
+            }
+            var replies = RestoreWriteReplies.OpenForHold(Observe);
+            try
+            {
+                using (AppInitiatedSettingChanges())
+                {
+                    if (rf is int r) XmitPower = r;
+                    if (tune is int t) TunePower = t;
+                }
+            }
+            finally { replies.Dispose(); }
+            var wait = RestoreWriteWait;
+            timer = new System.Threading.Timer(_ => Finish("the radio did not answer the power write within "
+                + (int)wait.TotalMilliseconds + " ms"), null, wait, System.Threading.Timeout.InfiniteTimeSpan);
+            lock (gate) if (done) timer.Dispose();
         }
 
         private void SayTransmitHold(string sentence, bool ordinary)
@@ -293,6 +405,22 @@ namespace Radios
             SayTransmitHold(sentence, ordinary: false);
         }
 
+        /// <summary>Dummy Load mode turned on and the radio did not accept its power
+        /// writes: what transmit and tune power the radio is really at (never silenced).</summary>
+        private void SayDummyLoadNotHeld()
+        {
+            var d = new PowerHoldDecision
+            {
+                Say = PowerHoldSay.DummyLoadAt,
+                Ceiling = CurrentPowerCeiling(),
+                ActualRf = ReportedRfOrNull(),
+                ActualTune = ReportedTuneOrNull(),
+            };
+            if (TransmitHoldSentences.ForPower(d, CurrentPowerScale()) is not { } sentence) return;
+            Tracing.TraceLine("PowerHold says: " + sentence, TraceLevel.Info);
+            SayTransmitHold(sentence, ordinary: false);
+        }
+
         /// <summary>
         /// The power backstop's verdict for a key now (<see cref="TransmitPowerBackstop"/>):
         /// asked by the app's one transmit-rules judge, <c>FreqOutHandlers.JudgeTransmitHere</c>,
@@ -338,6 +466,9 @@ namespace Radios
                 _reportedPaMaxWatts = 0;
                 _rfPowerChangesAllowedReported = false;
                 _lastTransmitHoldTrace = "";
+                System.Threading.Interlocked.Increment(ref _powerWriteGeneration);
+                System.Threading.Interlocked.Exchange(ref _rfWritesInFlight, 0);
+                System.Threading.Interlocked.Exchange(ref _tuneWritesInFlight, 0);
             }
             System.Threading.Interlocked.Exchange(ref _transmitHoldTimer, null)?.Dispose();
         }

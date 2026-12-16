@@ -299,10 +299,11 @@ public partial class FlexBase
         string cachedBefore = Listenback.FlexLibRestoreCache.Read(radio, write);
         string refusal = SendRadioCommandWithReply(radio, command, r =>
         {
-            if (r.Acknowledged) AcceptIntoFlexLibCache(radio, write, cachedBefore, "Check restore");
+            if (r.Acknowledged) AcceptIntoFlexLibCache(radio, write, cachedBefore, replies.Who);
+            replies.Observe(command, r, null);
             reply.TrySetResult(r);
         });
-        if (refusal != null) replies.NotSent(command, refusal);
+        if (refusal != null) { replies.NotSent(command, refusal); replies.Observe(command, null, refusal); }
         else replies.Sent(command, reply.Task);
     }
 
@@ -327,9 +328,31 @@ public partial class FlexBase
         private readonly System.Collections.Generic.List<(string Command, Task<StationConnect.CommandReply> Reply)> _sent = new();
         private string _notSent;
 
-        private RestoreWriteReplies() { _previous = t_ambient; t_ambient = this; }
+        private RestoreWriteReplies(string who) { _previous = t_ambient; t_ambient = this; Who = who; }
 
-        internal static RestoreWriteReplies Open() => new();
+        internal static RestoreWriteReplies Open() => new("Check restore");
+
+        /// <summary>
+        /// The same reply-bearing writes for the transmit holds (#1161, repair
+        /// round 1, item 4): a hold's power write leaves FlexLib's cache, and so
+        /// the power the backstop reads, where the radio last reported it until
+        /// the radio accepts the write. <paramref name="observer"/> is told of each
+        /// write's outcome as it happens, on the thread that delivers it: the
+        /// command, then the reply, or null and why it was not sent.
+        /// </summary>
+        internal static RestoreWriteReplies OpenForHold(Action<string, StationConnect.CommandReply, string> observer) =>
+            new("Transmit hold") { _observer = observer };
+
+        /// <summary>Whose writes these are, for the cache trace.</summary>
+        internal string Who { get; }
+
+        private Action<string, StationConnect.CommandReply, string> _observer;
+
+        internal void Observe(string command, StationConnect.CommandReply reply, string notSent)
+        {
+            try { _observer?.Invoke(command, reply, notSent); }
+            catch (Exception ex) { Tracing.TraceLine(Who + ": a write's observer threw: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
+        }
         internal static RestoreWriteReplies Ambient => t_ambient;
         public void Dispose() { if (ReferenceEquals(t_ambient, this)) t_ambient = _previous; }
 
