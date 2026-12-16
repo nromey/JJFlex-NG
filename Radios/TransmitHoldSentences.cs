@@ -41,7 +41,10 @@ namespace Radios
                 case PowerHoldSay.GaveUp:
                     return Lexicon.Get("audio.transmit_hold.gave_up", ("place", PlaceWords(d.Ceiling)));
                 case PowerHoldSay.DummyLoadAt:
-                    return Lexicon.Get("audio.transmit_hold.dummy_load_at", ("watts", Watts(d.ActualRf ?? 0, scale)));
+                    // Each power on its own, and one the radio has not reported
+                    // said as not known, never as zero (repair round 1, item 2).
+                    return Lexicon.Get("audio.transmit_hold.dummy_load_at",
+                        ("rf", PowerAt(true, d.ActualRf, scale)), ("tune", PowerAt(false, d.ActualTune, scale)));
                 default:
                     return null;
             }
@@ -69,6 +72,11 @@ namespace Radios
         internal static string PowerWords(bool rf, bool tune) =>
             Lexicon.Get(rf && tune ? "audio.transmit_hold.power_both"
                 : tune ? "audio.transmit_hold.power_tune" : "audio.transmit_hold.power_transmit");
+
+        /// <summary>"Transmit power is at 100 watts." or "Tune power is not known yet."</summary>
+        private static string PowerAt(bool rf, int? units, PowerScale scale) => units is int u
+            ? Lexicon.Get("audio.transmit_hold.dummy_load_power_at", ("power", PowerWords(rf, !rf)), ("watts", Watts(u, scale)))
+            : Lexicon.Get("audio.transmit_hold.dummy_load_power_unknown", ("power", PowerWords(rf, !rf)));
 
         /// <summary>The place a ceiling names, in words.</summary>
         internal static string PlaceWords(PowerCeiling c) => Lexicon.Get(c.Reason switch

@@ -3378,6 +3378,8 @@ namespace Radios.Tests
                 "audio.transmit_hold.cannot_hold",
                 "audio.transmit_hold.gave_up",
                 "audio.transmit_hold.dummy_load_at",
+                "audio.transmit_hold.dummy_load_power_at",
+                "audio.transmit_hold.dummy_load_power_unknown",
                 "audio.transmit_hold.power_transmit",
                 "audio.transmit_hold.power_tune",
                 "audio.transmit_hold.power_both",

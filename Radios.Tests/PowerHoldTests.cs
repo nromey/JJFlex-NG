@@ -286,20 +286,93 @@ public sealed class PowerHoldTests
     [Fact]
     public void Dummy_load_mode_never_gives_up_silently_and_says_the_real_power_once()
     {
+        // Changed in repair round 1, item 2: this fed raises 200 ms apart and
+        // counted every one, which pinned the double count of one status line
+        // (RF and tune are two events a moment apart). Raises now coalesce as
+        // the ordinary hold's do, so these are distinct changes 600 ms apart.
         var hold = new PowerHold();
-        hold.Evaluate(R(DummyLoad, 100));
+        hold.Evaluate(R(DummyLoad, 100));   // the hold's own first write
         PowerHoldDecision d = PowerHoldDecision.Nothing;
         int said = 0;
         for (int i = 0; i < HoldSlot<int>.WarRaises + 3; i++)
         {
-            _now += 200;
+            _now += 600;
             d = hold.Evaluate(R(DummyLoad, 100, raised: HeldPower.Transmit));
-            if (d.Say == PowerHoldSay.DummyLoadAt) { said++; Assert.Equal(100, d.ActualRf); }
+            if (d.Say == PowerHoldSay.DummyLoadAt)
+            {
+                said++;
+                Assert.Equal(100, d.ActualRf);
+                Assert.Equal(5, d.ActualTune);
+            }
         }
         Assert.Equal(1, said);
         // It keeps going: a write once the guard window has passed.
         _now += HoldSlot<int>.WarWindowMs;
         Assert.Equal(0, hold.Evaluate(R(DummyLoad, 100, raised: HeldPower.Transmit)).WriteRf);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_counts_one_status_carrying_both_powers_once()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(DummyLoad, 100, tune: 10));   // the hold's own first write
+        // Two band changes inside the guard's window, each one status line that
+        // raises transmit and then tune power at the same moment.
+        for (int band = 0; band < 2; band++)
+        {
+            _now += 3_000;
+            var rf = hold.Evaluate(R(DummyLoad, 100, tune: 10, raised: HeldPower.Transmit));
+            var tune = hold.Evaluate(R(DummyLoad, 100, tune: 10, raised: HeldPower.Tune));
+            Assert.Equal(0, rf.WriteRf);
+            Assert.Equal(0, rf.WriteTune);
+            Assert.NotEqual(PowerHoldSay.DummyLoadAt, rf.Say);
+            Assert.NotEqual(PowerHoldSay.DummyLoadAt, tune.Say);
+        }
+    }
+
+    [Fact]
+    public void Dummy_load_mode_spaced_out_by_the_guard_asks_to_be_evaluated_again_and_then_writes()
+    {
+        // Codex's probe: once throttled, the last high report wrote nothing and
+        // scheduled nothing, so the power could sit above the ceiling for good.
+        var hold = new PowerHold();
+        hold.Evaluate(R(DummyLoad, 100, tune: 0));
+        long lastWrite = _now;
+        PowerHoldDecision d = PowerHoldDecision.Nothing;
+        for (int i = 0; i < HoldSlot<int>.WarRaises; i++)
+        {
+            _now += 600;
+            d = hold.Evaluate(R(DummyLoad, 100, tune: 0, raised: HeldPower.Transmit));
+            if (d.WriteRf.HasValue) lastWrite = _now;
+        }
+        Assert.Null(d.WriteRf);                                   // the guard spaces the writes out
+        Assert.Equal(lastWrite + HoldSlot<int>.WarWindowMs, d.EvaluateAgainAtMs);
+        // The evaluation it asked for, with no new report, writes.
+        _now = d.EvaluateAgainAtMs!.Value;
+        Assert.Equal(0, hold.Evaluate(R(DummyLoad, 100, tune: 0)).WriteRf);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_warning_names_each_power_and_leaves_an_unreported_one_unknown()
+    {
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(DummyLoad, null, tune: 10, allowed: false));
+        Assert.Equal(PowerHoldSay.DummyLoadAt, d.Say);
+        string sentence = TransmitHoldSentences.ForPower(d, PowerScale.For("FLEX-8600", null))!;
+        Assert.Contains("Transmit power is not known yet.", sentence, System.StringComparison.Ordinal);
+        Assert.Contains("Tune power is at 10 watts.", sentence, System.StringComparison.Ordinal);
+        Assert.DoesNotContain("zero", sentence, System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_turned_on_again_starts_a_fresh_episode()
+    {
+        var hold = new PowerHold();
+        Assert.Equal(PowerHoldSay.DummyLoadAt, hold.Evaluate(R(DummyLoad, 40, allowed: false)).Say);
+        Assert.Equal(PowerHoldSay.None, hold.Evaluate(R(DummyLoad, 40, allowed: false)).Say);
+        // Off and on again with no other evaluation between: the warning is owed again.
+        hold.DummyLoadEngaged();
+        Assert.Equal(PowerHoldSay.DummyLoadAt, hold.Evaluate(R(DummyLoad, 40, allowed: false)).Say);
     }
 
     [Fact]

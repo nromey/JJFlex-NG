@@ -13310,6 +13310,9 @@ namespace Radios
                     if (value)
                     {
                         _dummyLoadReleaseUnconfirmed = false;
+                        // A new episode: the guard and the said-once warning
+                        // start fresh (repair round 1, item 2).
+                        lock (_transmitHoldLock) _powerHold.DummyLoadEngaged();
                         _savedRFPower = XmitPower;
                         _savedTunePower = TunePower;
                         int held = DummyLoadUnitsToHold();

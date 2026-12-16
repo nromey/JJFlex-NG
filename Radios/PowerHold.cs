@@ -68,8 +68,13 @@ namespace Radios
         /// <summary>The ceiling the sentence names.</summary>
         public PowerCeiling Ceiling { get; init; }
 
-        /// <summary>For <see cref="PowerHoldSay.DummyLoadAt"/>: the transmit power the radio reports, units.</summary>
+        /// <summary>For <see cref="PowerHoldSay.DummyLoadAt"/>: the transmit power the radio reports,
+        /// units; null when it has not reported one (said as not known, never as zero).</summary>
         public int? ActualRf { get; init; }
+
+        /// <summary>For <see cref="PowerHoldSay.DummyLoadAt"/>: the tune power the radio reports,
+        /// units; null when it has not reported one.</summary>
+        public int? ActualTune { get; init; }
 
         /// <summary>Evaluate again at this time (the settle before a put-back), if set.</summary>
         public long? EvaluateAgainAtMs { get; init; }
@@ -96,9 +101,14 @@ namespace Radios
     /// lowers. It needs no transmit slice and no licence, and a rules box turned off
     /// never releases it. It never gives up silently and never refuses: when it
     /// cannot keep the power at its ceiling (the radio allows no changes, or the
-    /// write-war guard trips) it says once what power the radio is actually at and
-    /// keeps going, writing at most once per guard window while the war lasts
-    /// (ruled by Noel 2026-12-15 19:36).</para>
+    /// write-war guard trips) it says once what transmit and tune power the radio
+    /// is actually at, each on its own and an unreported one as not known, and
+    /// keeps going, writing at most once per guard window while the war lasts and
+    /// asking to be evaluated again when the window allows the next write, so a
+    /// last high report is never left standing (ruled by Noel 2026-12-15 19:36;
+    /// repair round 1, item 2). Its guard counts as the ordinary hold's does: one
+    /// status carrying both powers is one raise, and only raises after a write of
+    /// the hold's own count at all.</para>
     /// <para><b>One utterance per evaluation.</b> When transmit and tune power change
     /// together, one sentence names both; a give-up outranks a lowering, which
     /// outranks a put-back.</para>
@@ -110,6 +120,7 @@ namespace Radios
 
         // Dummy Load mode's own small state.
         private readonly Queue<long> _dlRaises = new();
+        private long? _dlLastRaiseMs;
         private bool _dlWar;
         private bool _dlAtSaid;
         private long? _dlLastWriteRfMs, _dlLastWriteTuneMs;
@@ -126,6 +137,10 @@ namespace Radios
             _rf.Drop(); _tune.Drop();
             ResetDummyLoad();
         }
+
+        /// <summary>Dummy Load mode was turned on: a new episode, so the guard and the
+        /// said-once warning start fresh rather than carrying over from an earlier one.</summary>
+        public void DummyLoadEngaged() => ResetDummyLoad();
 
         public PowerHoldDecision Evaluate(PowerHoldReading r)
         {
@@ -169,10 +184,24 @@ namespace Radios
             var trace = new List<string> { "PowerHold: Dummy Load mode, ceiling " + ceiling + " units, transmit " + Units(r.Rf) + ", tune " + Units(r.Tune)
                 + (r.ChangesAllowed ? "" : ", power changes not allowed") };
             int? writeRf = null, writeTune = null;
-            bool above = (r.Rf is int rf0 && rf0 > ceiling) || (r.Tune is int t0 && t0 > ceiling);
+            bool rfAbove = r.Rf is int rf0 && rf0 > ceiling;
+            bool tuneAbove = r.Tune is int t0 && t0 > ceiling;
+            bool above = rfAbove || tuneAbove;
+            // A raise counts toward the guard only after a write of the hold's own
+            // in this episode, and one status line carrying both powers (two
+            // property events a moment apart) counts once, as the ordinary hold
+            // counts (HoldSlot.WarCoalesceMs).
             if (above && r.Raised.HasValue)
             {
-                _dlRaises.Enqueue(r.NowMs);
+                // The time of the change is noted whether or not it counts, so the
+                // second power of the same status line is never a new change.
+                bool newChange = _dlLastRaiseMs is not long seen || r.NowMs - seen >= HoldSlot<int>.WarCoalesceMs;
+                bool afterOurWrite = _dlLastWriteRfMs.HasValue || _dlLastWriteTuneMs.HasValue;
+                if (newChange)
+                {
+                    _dlLastRaiseMs = r.NowMs;
+                    if (afterOurWrite) _dlRaises.Enqueue(r.NowMs);
+                }
                 while (_dlRaises.Count > 0 && r.NowMs - _dlRaises.Peek() > HoldSlot<int>.WarWindowMs) _dlRaises.Dequeue();
                 if (!_dlWar && _dlRaises.Count >= HoldSlot<int>.WarRaises)
                 {
@@ -181,20 +210,31 @@ namespace Radios
                         + HoldSlot<int>.WarWindowMs + " ms");
                 }
             }
+            long? again = null;
             if (r.ChangesAllowed)
             {
-                if (r.Rf is int rf && rf > ceiling && (!_dlWar || _dlLastWriteRfMs is not long lr || r.NowMs - lr >= HoldSlot<int>.WarWindowMs))
+                if (rfAbove)
                 {
-                    writeRf = ceiling; _dlLastWriteRfMs = r.NowMs;
+                    if (!_dlWar || _dlLastWriteRfMs is not long lr || r.NowMs - lr >= HoldSlot<int>.WarWindowMs)
+                    {
+                        writeRf = ceiling; _dlLastWriteRfMs = r.NowMs;
+                    }
+                    else again = Earliest(again, lr + HoldSlot<int>.WarWindowMs);
                 }
-                if (r.Tune is int tu && tu > ceiling && (!_dlWar || _dlLastWriteTuneMs is not long lt || r.NowMs - lt >= HoldSlot<int>.WarWindowMs))
+                if (tuneAbove)
                 {
-                    writeTune = ceiling; _dlLastWriteTuneMs = r.NowMs;
+                    if (!_dlWar || _dlLastWriteTuneMs is not long lt || r.NowMs - lt >= HoldSlot<int>.WarWindowMs)
+                    {
+                        writeTune = ceiling; _dlLastWriteTuneMs = r.NowMs;
+                    }
+                    else again = Earliest(again, lt + HoldSlot<int>.WarWindowMs);
                 }
             }
             if (writeRf.HasValue || writeTune.HasValue)
                 trace.Add("PowerHold: Dummy Load mode lowers" + (writeRf.HasValue ? " transmit " + r.Rf + " to " + writeRf : "")
                     + (writeTune.HasValue ? " tune " + r.Tune + " to " + writeTune : ""));
+            if (again.HasValue)
+                trace.Add("PowerHold: Dummy Load mode: still above its ceiling while writes are spaced out; evaluating again at " + again);
 
             var say = PowerHoldSay.None;
             if (above && (_dlWar || !r.ChangesAllowed) && !_dlAtSaid)
@@ -205,13 +245,14 @@ namespace Radios
             }
             return new PowerHoldDecision
             {
-                WriteRf = writeRf, WriteTune = writeTune, Say = say, Ceiling = r.Ceiling, ActualRf = r.Rf, Trace = trace,
+                WriteRf = writeRf, WriteTune = writeTune, Say = say, Ceiling = r.Ceiling,
+                ActualRf = r.Rf, ActualTune = r.Tune, EvaluateAgainAtMs = again, Trace = trace,
             };
         }
 
         private void ResetDummyLoad()
         {
-            _dlRaises.Clear(); _dlWar = false; _dlAtSaid = false;
+            _dlRaises.Clear(); _dlWar = false; _dlAtSaid = false; _dlLastRaiseMs = null;
             _dlLastWriteRfMs = null; _dlLastWriteTuneMs = null;
         }
 
