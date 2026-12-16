@@ -6538,6 +6538,9 @@ public partial class MainWindow : UserControl
             }
             MeterToneEngine.Initialize();
             CurrentAudioConfig.Apply();
+            // A verbosity chosen before this first load outranks the saved
+            // level Apply just set (#1014, repair round 1).
+            KeyCommands.KeepVerbosityChosenBeforeLoad();
             if (RigControl != null)
             {
                 MeterToneEngine.AttachToRadio(RigControl);

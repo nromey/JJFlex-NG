@@ -1867,6 +1867,40 @@ public class KeyCommands
     private static readonly object _verbositySaveLock = new object();
 
     /// <summary>
+    /// A verbosity the operator chose before the saved config reached the
+    /// engine (#1014, repair round 1). The first power-on's
+    /// <see cref="AudioOutputConfig.Apply"/> sets the saved level, and the
+    /// debounced save used to read the live level after that, so a level
+    /// already announced was undone and the old one written back. The choice
+    /// is held here until <see cref="KeepVerbosityChosenBeforeLoad"/> puts it
+    /// back after that Apply, and the save writes the choice, not whatever the
+    /// engine holds when the timer fires.
+    /// </summary>
+    private static Radios.VerbosityLevel? _verbosityChosenBeforeLoad;
+
+    /// <summary>
+    /// Called right after the first power-on applies the saved audio config
+    /// (MainWindow.PowerNowOn): a verbosity chosen before then is put back
+    /// in the engine, so the level the operator heard announced is the level
+    /// in force, and the pending save (if it has not run) writes it. Does
+    /// nothing when no choice is pending. UI thread.
+    /// </summary>
+    public static void KeepVerbosityChosenBeforeLoad()
+    {
+        Radios.VerbosityLevel? chosen;
+        lock (_verbositySaveLock)
+        {
+            chosen = _verbosityChosenBeforeLoad;
+            if (chosen is { } level) Radios.ScreenReaderOutput.CurrentVerbosity = level;
+            _verbosityChosenBeforeLoad = null;
+        }
+        if (chosen is { } kept)
+            JJTrace.Tracing.TraceLine(
+                $"Verbosity chosen before the saved config loaded is kept over the saved level: {kept}",
+                System.Diagnostics.TraceLevel.Info);
+    }
+
+    /// <summary>
     /// Persist current verbosity to audio config, once the operator has
     /// settled on a level.
     ///
@@ -1893,6 +1927,12 @@ public class KeyCommands
 
         lock (_verbositySaveLock)
         {
+            // Before the saved config is in the engine, the choice is held
+            // for the first Apply to keep (#1014, repair round 1); after, a
+            // newer press is the choice and nothing is held.
+            _verbosityChosenBeforeLoad = AudioOutputConfig.EngineHoldsSavedConfig
+                ? null
+                : Radios.ScreenReaderOutput.CurrentVerbosity;
             _verbositySaveTimer?.Dispose();
             _verbositySaveTimer = new System.Threading.Timer(
                 _ => FlushVerbositySave(configDir),
@@ -1914,7 +1954,11 @@ public class KeyCommands
             // this same root (BaseConfigDir, which its own CanonicalDir folds
             // onto). It does nothing once the config is loaded, and returns
             // false then, so the ordinary capture below carries the choice.
-            int level = (int)Radios.ScreenReaderOutput.CurrentVerbosity;
+            // The choice, when one is held: between the first Apply and its
+            // put-back the engine reads the SAVED level (repair round 1).
+            Radios.VerbosityLevel chosen;
+            lock (_verbositySaveLock) chosen = _verbosityChosenBeforeLoad ?? Radios.ScreenReaderOutput.CurrentVerbosity;
+            int level = (int)chosen;
             if (AudioOutputConfig.KeepChoiceBeforeLoad(c => c.SpeechVerbosity = level, configDir))
             {
                 JJTrace.Tracing.TraceLine(
@@ -1924,9 +1968,10 @@ public class KeyCommands
             }
             var config = AudioOutputConfig.Load(configDir);
             config.CaptureFromEngine();
+            config.SpeechVerbosity = level;
             config.Save(configDir);
             JJTrace.Tracing.TraceLine(
-                $"Verbosity saved: {Radios.ScreenReaderOutput.CurrentVerbosity}",
+                $"Verbosity saved: {chosen}",
                 System.Diagnostics.TraceLevel.Verbose);
         }
         catch (Exception ex)

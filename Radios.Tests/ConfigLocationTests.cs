@@ -120,6 +120,37 @@ namespace Radios.Tests
             Assert.Equal(Normal, result);
         }
 
+        [Theory]
+        [InlineData(Normal + @"\Radios")]                 // the audio settings fold it onto the live folder
+        [InlineData(Normal + @"\scratch")]                // any folder inside the live tree
+        [InlineData(Normal + @"\Radios\deeper\")]       // at any depth
+        [InlineData(@"C:\temp\run\Radios")]              // a folder named Radios anywhere: written one folder up
+        public void AnOverrideInsideTheRealFolderOrNamedRadiosIsRefused(string offered)
+        {
+            // #1014, repair round 1: an override of the real folder's Radios
+            // child passed the equality check above, and the audio settings,
+            // kept one folder up from a folder named Radios, went to the live
+            // audioConfig.xml.
+            string result = RadioConfig.ResolveStartupDirectory(Normal, offered, out bool temp, out string? refusal);
+
+            Assert.Equal(Normal, result);
+            Assert.False(temp);
+            Assert.NotNull(refusal);
+        }
+
+        [Theory]
+        [InlineData(Normal + "Test")]                      // a sibling sharing the name's start is not inside it
+        [InlineData(@"C:\temp\run\RadiosScratch")]       // only the exact name Radios is folded
+        public void ANeighbourOfTheRealFolderIsStillAnOverride(string offered)
+        {
+            // Positive control for the refusals above.
+            string result = RadioConfig.ResolveStartupDirectory(Normal, offered, out bool temp, out string? refusal);
+
+            Assert.True(temp);
+            Assert.Null(refusal);
+            Assert.Equal(offered, result);
+        }
+
         [Fact]
         public void ARefusalAlwaysFallsBackToSomethingUsable()
         {

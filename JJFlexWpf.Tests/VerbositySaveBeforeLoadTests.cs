@@ -104,6 +104,115 @@ public sealed class VerbositySaveBeforeLoadTests
         });
     }
 
+    private const BindingFlags AnyStatic = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+
+    /// <summary>The verbosity key's real save, armed as a press arms it: its choice held and its 1.5 s timer running.</summary>
+    private static void Press(string dir) =>
+        typeof(KeyCommands).GetMethod("SaveVerbositySetting", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(new KeyCommands(new KeyCommandContext { GetConfigDirectory = () => dir }, false), null);
+
+    private static System.Threading.Timer? PendingTimer() =>
+        (System.Threading.Timer?)typeof(KeyCommands).GetField("_verbositySaveTimer", AnyStatic)!.GetValue(null);
+
+    private static void ForgetTheChoice()
+    {
+        PendingTimer()?.Dispose();
+        typeof(KeyCommands).GetField("_verbositySaveTimer", AnyStatic)!.SetValue(null, null);
+        typeof(KeyCommands).GetField("_verbosityChosenBeforeLoad", AnyStatic)!.SetValue(null, null);
+    }
+
+    /// <summary>What the first power-on's Apply does to these two: the saved level, and the loaded flag.</summary>
+    private static void FirstApply(VerbosityLevel saved)
+    {
+        ScreenReaderOutput.CurrentVerbosity = saved;
+        AudioOutputConfig.EngineHoldsSavedConfig = true;
+    }
+
+    [Fact]
+    public void A_level_chosen_before_load_survives_the_first_power_on_and_is_the_level_saved()
+    {
+        // Repair round 1, Codex's blocker: Chatty saved, Terse pressed and
+        // announced while the first connection is pending, and the power-on's
+        // Apply sets Chatty back before the 1.5 s save reads the live level.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: false, VerbosityLevel.Chatty, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;   // the press, announced
+                Press(dir);
+                FirstApply(VerbosityLevel.Chatty);
+                KeyCommands.KeepVerbosityChosenBeforeLoad();               // PowerNowOn, right after Apply
+                Assert.Equal(VerbosityLevel.Terse, ScreenReaderOutput.CurrentVerbosity);
+
+                // The real timer, as it fires 1.5 s after the press.
+                Assert.True(SpinWait.SpinUntil(() =>
+                    AudioOutputConfig.Load(dir).SpeechVerbosity == (int)VerbosityLevel.Terse, 5000),
+                    "the save wrote the saved level back over the chosen one");
+                Thread.Sleep(300);
+                Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void A_save_that_runs_between_the_first_apply_and_the_put_back_still_writes_the_choice()
+    {
+        // The other order: the timer fires after Apply set the saved level and
+        // before PowerNowOn puts the choice back.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: false, VerbosityLevel.Chatty, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+                Press(dir);
+                PendingTimer()?.Dispose();                                  // fired by hand below instead
+                FirstApply(VerbosityLevel.Chatty);
+                Flush(dir);
+                Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);
+                KeyCommands.KeepVerbosityChosenBeforeLoad();
+                Assert.Equal(VerbosityLevel.Terse, ScreenReaderOutput.CurrentVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void A_press_after_load_holds_nothing_for_a_later_apply()
+    {
+        // Control: once the saved config is in the engine, the press is the
+        // live level and the put-back has nothing to put back.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: true, VerbosityLevel.Terse, dir =>
+            {
+                Press(dir);
+                PendingTimer()?.Dispose();
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical;   // a later change by another road
+                KeyCommands.KeepVerbosityChosenBeforeLoad();
+                Assert.Equal(VerbosityLevel.Critical, ScreenReaderOutput.CurrentVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void The_first_power_on_puts_the_choice_back_right_after_it_applies_the_saved_config()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "MainWindow.xaml.cs")).Replace("\r\n", "\n");
+        int apply = src.IndexOf("CurrentAudioConfig.Apply();", StringComparison.Ordinal);
+        Assert.True(apply > 0, "PowerNowOn's Apply moved");
+        int keep = src.IndexOf("KeyCommands.KeepVerbosityChosenBeforeLoad();", apply, StringComparison.Ordinal);
+        Assert.True(keep > apply, "the put-back no longer follows the first Apply");
+        Assert.DoesNotContain("\n            if (", src.Substring(apply, keep - apply));   // nothing in between decides
+    }
+
     [Fact]
     public void Homes_meter_tones_checkbox_keeps_a_choice_made_before_load_both_ways()
     {
