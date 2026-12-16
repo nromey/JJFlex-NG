@@ -85,8 +85,16 @@ namespace JJFlexWpf
                 if (result.FirstOrDefault(x => Key(x) == Key(f)) is { } here) here.Name = f.Name;
             }
 
+            // Rearranged: only the pairs of entries it already had whose order the writer changed (repair round
+            // two, Codex's recheck: putting its whole order back undid another instance's move of a different
+            // pair). Every other pair keeps the order the list holds now. Before the additions (repair round
+            // three, Codex's second recheck: an add placed before an entry the same write then moved stayed
+            // where that entry had been), so each one is placed against its neighbours where they end up.
+            Reorder(result, was, want, wasKeys, wantKeys);
+
             // Added: before the next of the writer's entries the list holds, else at the end (a new favourite
-            // is added at the end, so it stays last; one Escape puts back goes back before its old neighbour).
+            // is added at the end, so it stays last; one Escape puts back goes back before its old neighbour),
+            // in the writer's order, after its moves.
             for (int i = 0; i < want.Count; i++)
             {
                 var f = want[i];
@@ -99,11 +107,6 @@ namespace JJFlexWpf
                 }
                 result.Insert(at, Copy(f));
             }
-
-            // Rearranged: only the pairs of entries it already had whose order the writer changed (repair round
-            // two, Codex's recheck: putting its whole order back undid another instance's move of a different
-            // pair). Every other pair keeps the order the list holds now.
-            Reorder(result, was, want, wasKeys, wantKeys);
             return result;
         }
 

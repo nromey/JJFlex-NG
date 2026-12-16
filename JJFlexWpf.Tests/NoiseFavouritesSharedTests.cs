@@ -717,4 +717,36 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
         Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
     }
+
+    // ── Repair round three: an add and a reorder in one stale Settings Apply ──
+
+    [Fact]
+    public void A_stale_Settings_Apply_that_adds_and_reorders_puts_the_new_favourite_where_it_was_placed()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4");
+        var chosen = AudioOutputConfig.Load(_root);                      // Settings opens with no radio
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        OtherInstanceSets("nr2", "nr4", "nnr");                           // another instance adds NNR
+        chosen.NoiseFavourites.Add(new NoiseFavourite { EngineId = "rnnoise" });   // RNNoise checked
+        var nr2 = chosen.NoiseFavourites[0];                              // arranged nr4, rnnoise, nr2
+        chosen.NoiseFavourites.RemoveAt(0);
+        chosen.NoiseFavourites.Insert(2, nr2);
+        Assert.Equal(new[] { "nr4", "rnnoise", "nr2" }, Engines(chosen.NoiseFavourites));
+        AudioOutputConfig.PersistUserScope(chosen, _root);
+        Assert.NotNull(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, null, _root));
+        Assert.Equal(new[] { "nr4", "rnnoise", "nr2", "nnr" }, OnDisk());
+    }
+
+    [Theory]
+    // before | after | current | expected
+    [InlineData("a,b", "b,c,a", "a,b,x", "b,c,a,x")]       // an add placed between two entries the writer swapped
+    [InlineData("a,b,c", "c,d,b,a", "a,b,c", "c,d,b,a")]    // nothing underneath: exactly the writer's list
+    [InlineData("a,b", "d,b,a", "a,x,b", "d,b,x,a")]        // the add goes before the entry that follows it, after the move
+    public void An_add_in_a_reordering_write_lands_where_the_writer_placed_it(string before, string after, string current, string expected)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        static List<NoiseFavourite> L(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(e => new NoiseFavourite { EngineId = e }).ToList();
+        Assert.Equal(expected, string.Join(",", NoiseFavouritesMerge.Merge(L(before), L(after), L(current)).Select(x => x.EngineId)));
+    }
 }
