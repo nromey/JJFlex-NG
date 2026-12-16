@@ -163,6 +163,20 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
     private int LowestForOperator => Math.Max(_min, OperatorFloor?.Invoke() ?? _min);
 
     /// <summary>
+    /// The highest value an OPERATOR can reach, asked at each press; null is the
+    /// field's maximum (the transmit power caps, #1161). The arrows, Page Up and
+    /// End stop there and a typed value above it is not taken; the field still
+    /// shows whatever the radio reports. The floor wins where the two cross.
+    /// </summary>
+    public Func<int>? OperatorCeiling { get; set; }
+
+    /// <summary>Why the field stops at <see cref="OperatorCeiling"/>, as a clause the
+    /// field adds to its own sentence there; null adds nothing.</summary>
+    public Func<string?>? OperatorCeilingReason { get; set; }
+
+    private int HighestForOperator => Math.Max(LowestForOperator, Math.Min(_max, OperatorCeiling?.Invoke() ?? _max));
+
+    /// <summary>
     /// Asked about a typed value before it is clamped: return a sentence to
     /// refuse the value, or null to take it. A refused entry is said aloud and
     /// the field keeps the value it had. Null, the default, is what every field
@@ -737,7 +751,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         if (parsed && _numberNegative) val = -val;
 
         TypedEntry entry = ValueFieldRules.Judge(parsed, val, _min, _max, TypedValueRefusal,
-            out int value, out string? refusal);
+            out int value, out string? refusal, HighestForOperator);
         switch (entry)
         {
             case TypedEntry.Refused:
@@ -796,7 +810,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
     private void AdjustValue(int delta)
     {
-        int newValue = ValueFieldRules.Adjusted(_value, delta, _min, _max, LowestForOperator);
+        int newValue = ValueFieldRules.Adjusted(_value, delta, _min, _max, LowestForOperator, HighestForOperator);
 
         if (newValue == _value)
         {
@@ -824,7 +838,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
     private void SetValue(int newValue)
     {
-        newValue = Math.Clamp(newValue, LowestForOperator, _max);
+        newValue = Math.Clamp(newValue, LowestForOperator, HighestForOperator);
         if (newValue == _value)
         {
             if (!_suppressEvents) EndStop();
@@ -959,7 +973,8 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         // of thing worth being able to change.
         string key = "audio.field.spoken_value";
         int lowest = LowestForOperator;
-        if (atLimit || _value <= lowest || _value >= _max)
+        int highest = HighestForOperator;
+        if (atLimit || _value <= lowest || _value >= highest)
         {
             key = _value <= lowest
                 ? "audio.field.spoken_value_minimum"
@@ -968,6 +983,10 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
 
         string text = Lexicon.Get(key,
             ("label", _label), ("value", FormatValue(_value)), ("unit", UnitSuffix));
+        // At an operator ceiling under the field's own maximum, why (#1161).
+        if (_value > lowest && _value >= highest && highest < _max && OperatorCeilingReason?.Invoke() is string why)
+            text = Lexicon.Get(_value == highest ? "audio.transmit_hold.field_at_cap" : "audio.transmit_hold.field_above_cap",
+                ("label", _label), ("value", FormatValue(_value)), ("unit", UnitSuffix), ("reason", why));
 
         // Not repeated while held - see EndStop. Arriving at an end says so
         // once, in words; continuing to press against it is a tone.

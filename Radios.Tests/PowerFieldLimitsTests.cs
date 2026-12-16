@@ -1,0 +1,141 @@
+#nullable enable
+using System;
+using System.IO;
+using Radios;
+using Xunit;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// The power fields stop at the power ceiling as they stop at a rig's floor
+/// (the transmit power caps design, section 4.2; #1161 lane B, piece 5). The
+/// control itself cannot be built on a live desk, so its rules are tested pure
+/// and its wiring is read from source, as the floor's are.
+/// </summary>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class PowerFieldLimitsTests
+{
+    private const string Six = "FLEX-6300";
+    private const string Eight = "FLEX-8600";
+
+    private static readonly PowerCeiling Segment = new(PowerCeilingReason.SixtyMeterSegment, 9, 9);
+    private static readonly PowerCeiling Thirty = new(PowerCeilingReason.ThirtyMeter, 200, 40);
+    private static readonly PowerCeiling DummyZero = new(PowerCeilingReason.DummyLoad, 0, 0);
+    private static readonly PowerCeiling SegmentAtFloor = new(PowerCeilingReason.SixtyMeterSegment, 0, 1, AtFloor: true);
+    private static readonly PowerScale Aurora = PowerScale.For("AU-520", null);
+
+    private static string Src(params string[] path) =>
+        File.ReadAllText(Path.Combine(IntegrationPassTree.Root, Path.Combine(path)));
+
+    // ---- the arrows, Page Up and End ----
+
+    [Theory]
+    [InlineData(5, 5, 9)]      // up a step from 5 stops at the 9 watt cap
+    [InlineData(9, 1, 9)]      // at the cap, up stays put
+    [InlineData(5, 10, 9)]     // Page Up stops there too
+    [InlineData(9, -5, 4)]     // down moves as before
+    public void An_arrow_stops_at_the_ceiling(int value, int delta, int landed) =>
+        Assert.Equal(landed, ValueFieldRules.Adjusted(value, delta, 0, 100, 0, 9));
+
+    [Fact]
+    public void A_reported_value_above_the_ceiling_stays_on_up_and_lands_on_the_ceiling_on_down()
+    {
+        // The radio reports 100 while the cap is 9: an Up press writes nothing,
+        // and a Down press lowers it to the cap.
+        Assert.Equal(100, ValueFieldRules.Adjusted(100, 5, 0, 100, 0, 9));
+        Assert.Equal(9, ValueFieldRules.Adjusted(100, -5, 0, 100, 0, 9));
+    }
+
+    [Fact]
+    public void Control_with_no_ceiling_the_arrows_reach_the_fields_own_maximum() =>
+        Assert.Equal(100, ValueFieldRules.Adjusted(95, 10, 0, 100, 0));
+
+    [Fact]
+    public void The_floor_wins_where_it_crosses_the_ceiling() =>
+        // A 6300 with a cap of 0: the field neither goes under 1 nor over it.
+        Assert.Equal(1, ValueFieldRules.Adjusted(1, 5, 0, 100, 1, 0));
+
+    [Fact]
+    public void A_typed_value_with_no_refusal_still_never_passes_the_ceiling()
+    {
+        Assert.Equal(TypedEntry.Clamped, ValueFieldRules.Judge(true, 50, 0, 100, null, out int value, out _, 9));
+        Assert.Equal(9, value);
+        // Control: no ceiling, taken as typed.
+        Assert.Equal(TypedEntry.Taken, ValueFieldRules.Judge(true, 50, 0, 100, null, out value, out _));
+        Assert.Equal(50, value);
+    }
+
+    // ---- the typed value: one refusal, the floor's first ----
+
+    [Fact]
+    public void A_typed_value_above_a_60_meter_figure_is_refused_naming_it_and_where_it_is_set()
+    {
+        string? said = PowerFieldLimits.TypedRefusal(Eight, Segment, PowerScale.Standard, 15);
+        Assert.Equal("The limit for the 60 meter segment is 9 watts. You can change it under 60 meter power limits, on the Per-radio settings tab in Settings.", said);
+        Assert.Null(PowerFieldLimits.TypedRefusal(Eight, Segment, PowerScale.Standard, 9));
+    }
+
+    [Fact]
+    public void The_floors_refusal_survives_the_ceiling()
+    {
+        // A 6300 in the segment: zero is the floor's to refuse, not the ceiling's.
+        Assert.Equal(RadioPowerFloor.TypedPowerRefusal(Six, 0), PowerFieldLimits.TypedRefusal(Six, Segment, PowerScale.Standard, 0));
+        Assert.NotNull(PowerFieldLimits.TypedRefusal(Six, Segment, PowerScale.Standard, 0));
+        // And above the cap, the ceiling's.
+        Assert.StartsWith("The limit for the 60 meter segment", PowerFieldLimits.TypedRefusal(Six, Segment, PowerScale.Standard, 50));
+    }
+
+    [Fact]
+    public void Dummy_load_and_the_rules_and_the_floor_each_say_their_own_reason()
+    {
+        Assert.Equal("Dummy Load mode is on. Power is held at zero, so nothing goes out.",
+            PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5));
+        Assert.Equal("The limit for 30 meters is 200 watts.",
+            PowerFieldLimits.TypedRefusal("AU-520", Thirty, Aurora, 50));
+        Assert.Equal("The limit for the 60 meter segment is below what this rig can run at, so it is held at 1 watt.",
+            PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5));
+    }
+
+    [Fact]
+    public void With_no_ceiling_nothing_is_refused_and_the_field_has_no_limit()
+    {
+        Assert.Null(PowerFieldLimits.TypedRefusal(Eight, PowerCeiling.None, PowerScale.Standard, 100));
+        Assert.Null(PowerFieldLimits.TypedRefusal(Eight, null, PowerScale.Standard, 100));
+        Assert.Equal(int.MaxValue, PowerFieldLimits.Highest(PowerCeiling.None));
+        Assert.Equal(int.MaxValue, PowerFieldLimits.Highest(null));
+        Assert.Null(PowerFieldLimits.CeilingReason(PowerCeiling.None));
+    }
+
+    [Fact]
+    public void The_fields_highest_is_the_ceiling_in_the_fields_own_units()
+    {
+        Assert.Equal(9, PowerFieldLimits.Highest(Segment));
+        Assert.Equal(40, PowerFieldLimits.Highest(Thirty));   // an Aurora's 200 W is 40 of 100
+        Assert.Equal("the limit for the 60 meter segment", PowerFieldLimits.CeilingReason(Segment));
+        Assert.Equal("held there by Dummy Load mode", PowerFieldLimits.CeilingReason(DummyZero));
+    }
+
+    // ---- the wiring, read from source ----
+
+    [Fact]
+    public void One_refusal_carries_both_limits_and_the_ceiling_is_asked_at_each_press()
+    {
+        string src = Src("JJFlexWpf", "Controls", "PowerFieldFloor.cs");
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(src, @"field\.TypedValueRefusal\s*="));
+        Assert.Contains("PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed)", src);
+        Assert.Contains("field.OperatorCeiling = () => inWatts?.Invoke() == false ? int.MaxValue : PowerFieldLimits.Highest(Ceiling(rig()));", src);
+        Assert.Contains("r?.CurrentPowerCeiling()", src);
+    }
+
+    [Fact]
+    public void The_field_stops_every_raising_key_at_the_ceiling()
+    {
+        string src = Src("JJFlexWpf", "Controls", "ValueFieldControl.xaml.cs");
+        // The arrows and Page Up go through Adjusted; End and Home go through SetValue.
+        Assert.Contains("ValueFieldRules.Adjusted(_value, delta, _min, _max, LowestForOperator, HighestForOperator);", src);
+        Assert.Contains("newValue = Math.Clamp(newValue, LowestForOperator, HighestForOperator);", src);
+        Assert.Contains("out int value, out string? refusal, HighestForOperator);", src);
+        int end = src.IndexOf("case Key.End:", StringComparison.Ordinal);
+        Assert.True(end > 0 && src.IndexOf("SetValue(", end, StringComparison.Ordinal) - end < 80, "End must go through SetValue");
+    }
+}

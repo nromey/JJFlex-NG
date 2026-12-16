@@ -3402,6 +3402,14 @@ namespace Radios.Tests
                 "audio.ptt.blocked_sixty_meter_power",
                 "audio.ptt.blocked_thirty_meter_power",
                 "audio.ptt.blocked_by_license_power",
+                "audio.transmit_hold.field_refused",
+                "audio.transmit_hold.field_refused_rule",
+                "audio.transmit_hold.field_refused_floor",
+                "audio.transmit_hold.field_refused_dummy_load",
+                "audio.transmit_hold.field_reason_place",
+                "audio.transmit_hold.field_reason_dummy_load",
+                "audio.transmit_hold.field_at_cap",
+                "audio.transmit_hold.field_above_cap",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the
