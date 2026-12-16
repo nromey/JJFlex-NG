@@ -2521,13 +2521,28 @@ namespace Radios
         /// </summary>
         /// <param name="jwt">The sign-in to retry with; replaced by the silent
         /// refresh's when that gives one.</param>
-        private SmartLinkConnectResult CycleAndRetrySmartLink(ref string jwt)
+        private SmartLinkConnectResult CycleAndRetrySmartLink(ref string jwt, Func<bool> cancelled = null)
         {
+            // A caller that can be cancelled (the startup auto-connect, #1405
+            // repair round 1) is asked before the cycle and again after the
+            // silent sign-in work, so an Escape pressed during the first wait
+            // never dials a new session. Answered ConnectFailed; the caller
+            // reads its own cancel and says nothing more.
+            if (cancelled?.Invoke() == true)
+            {
+                Tracing.TraceLine("CycleAndRetrySmartLink: cancelled by the operator; no cycle and no second dial", TraceLevel.Info);
+                return SmartLinkConnectResult.ConnectFailed;
+            }
             CycleWanSession("connect failed — possible stale pre-existing session");
             if (_currentAccount != null)
             {
                 string silentJwt = GetJwtFromSavedAccount(_currentAccount, allowInteractiveLogin: false);
                 if (!string.IsNullOrEmpty(silentJwt)) jwt = silentJwt;
+            }
+            if (cancelled?.Invoke() == true)
+            {
+                Tracing.TraceLine("CycleAndRetrySmartLink: cancelled by the operator after the cycle; no second dial", TraceLevel.Info);
+                return SmartLinkConnectResult.ConnectFailed;
             }
             return ConnectToSmartLink(jwt);
         }

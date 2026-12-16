@@ -901,9 +901,24 @@ namespace Radios
         /// </summary>
         private static bool _suppressApiRemovals;
 
+        /// <summary>
+        /// Test seam (#1405, repair round 1): when set, <see cref="apiInit"/>
+        /// calls this instead of starting FlexLib's API, and leaves the static
+        /// <see cref="_apiInit"/> alone. It is per rig, so a test that must not
+        /// start discovery no longer sets the process-wide flag, which any other
+        /// rig's constructor or Dispose could reset or act on in the meantime.
+        /// Never set outside tests.
+        /// </summary>
+        internal Action<bool> ApiInitOverride;
+
         internal void apiInit(bool force = false)
         {
             Tracing.TraceLine("apiInit:" + force.ToString(), TraceLevel.Info);
+            if (ApiInitOverride != null)
+            {
+                ApiInitOverride(force);
+                return;
+            }
             if (force)
             {
                 // Always initialize.
@@ -3684,11 +3699,14 @@ namespace Radios
             // list cost the startup connect the full ten seconds and then failed
             // with no cycle at all.
             SmartLinkConnectResult connectResult = ConnectToSmartLink(jwt, null, out _, reusedSessionListWaitMs: ReusedSessionListWaitMs);
-            if (connectResult == SmartLinkConnectResult.ConnectFailed
-                || connectResult == SmartLinkConnectResult.AuthFailed)
+            if ((connectResult == SmartLinkConnectResult.ConnectFailed
+                 || connectResult == SmartLinkConnectResult.AuthFailed)
+                && !_cancelRequested)
             {
                 Tracing.TraceLine($"TryAutoConnectRemote: {connectResult}; cycling WAN session and retrying with current sign-in ({sw.ElapsedMilliseconds}ms)", TraceLevel.Warning);
-                connectResult = CycleAndRetrySmartLink(ref jwt);
+                // Escape during the first wait (repair round 1): the cancel is
+                // asked again before the cycle and before the second dial.
+                connectResult = CycleAndRetrySmartLink(ref jwt, () => _cancelRequested);
                 Tracing.TraceLine($"TryAutoConnectRemote: cycled retry returned {connectResult} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
             }
             bool connected = connectResult == SmartLinkConnectResult.Success;
@@ -3697,6 +3715,16 @@ namespace Radios
                 { "success", connected },
                 { "result", connectResult.ToString() }
             });
+
+            // A leg the operator cancelled ends as cancelled (#1405, repair
+            // round 1): no failure report, no "connection failed", and no
+            // retry. The walk sees the same flag and goes no further.
+            if (_cancelRequested)
+            {
+                sw.Stop();
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator; the SmartLink leg ends here after {connectResult}, with no retry and no failure said (total {sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
+            }
 
             if (!connected)
             {

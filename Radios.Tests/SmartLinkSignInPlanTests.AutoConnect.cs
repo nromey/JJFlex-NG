@@ -36,11 +36,10 @@ namespace Radios.Tests
         private static bool RunAutoConnect(FlexBase rig, SmartLinkAccount account)
         {
             Assert.True(TryAutoConnectRemoteMethod != null, "FlexBase.TryAutoConnectRemote is not where this test reaches it.");
-            // No local discovery: the API counts as already started. The flag is
-            // static, so its value is put back after the run.
-            FieldInfo apiStarted = typeof(FlexBase).GetField("_apiInit", BindingFlags.NonPublic | BindingFlags.Static)!;
-            bool wasStarted = (bool)apiStarted.GetValue(null)!;
-            apiStarted.SetValue(null, true);
+            // No local discovery: this rig's API start is replaced (repair round
+            // 1). It used to set the process-wide _apiInit flag, which another
+            // rig's constructor or Dispose could reset or act on meanwhile.
+            rig.ApiInitOverride = _ => { };
             var config = new AutoConnectConfig
             {
                 Enabled = true,
@@ -48,15 +47,14 @@ namespace Radios.Tests
                 RadioName = "Test 6300",
                 SmartLinkAccountEmail = account.Email,
             };
-            FlexBase.SharedAccountManager.SaveAccount(account);
             try
             {
+                FlexBase.SharedAccountManager.SaveAccount(account);
                 return (bool)TryAutoConnectRemoteMethod!.Invoke(rig, new object?[] { config, 30000, false })!;
             }
             finally
             {
                 FlexBase.SharedAccountManager.DeleteAccount(account.FriendlyName);
-                apiStarted.SetValue(null, wasStarted);
             }
         }
 
@@ -103,6 +101,117 @@ namespace Radios.Tests
             Assert.True(sw.ElapsedMilliseconds >= FlexBase.FreshSessionListWaitMs,
                 $"The fresh session after the cycle was not given the full wait ({sw.ElapsedMilliseconds} ms).");
             Assert.Equal(ConnectFailureClass.SessionSetupFailed, rig.LastConnectFailureReport?.Class);
+        }
+
+        /// <summary>
+        /// Repair round 1 (Codex's blocker): Escape on the Connecting window
+        /// during the first, stalled wait. The wait still runs out, but the
+        /// leg ends as cancelled: no cycle, no second dial, no failure filed.
+        /// It used to cycle and dial a fresh session after the cancel.
+        /// </summary>
+        [Fact]
+        public void Escape_during_the_first_wait_ends_the_leg_with_no_cycle_and_no_second_dial()
+        {
+            var (_, heldWan) = HeldRegisteredQuiet(Operator);
+            var (rig, account) = PassRig(Operator);
+            // Its own thread, not the pool: a busy pool can run a delayed
+            // cancel after the whole connect is over.
+            long cancelledAt = -1;
+            var sw = Stopwatch.StartNew();
+            var escape = new System.Threading.Thread(() =>
+            {
+                System.Threading.Thread.Sleep(500);
+                rig.RequestCancel();
+                cancelledAt = sw.ElapsedMilliseconds;
+            }) { IsBackground = true };
+            escape.Start();
+
+            bool connected = RunAutoConnect(rig, account);
+            sw.Stop();
+            Assert.True(escape.Join(5000), "the cancel thread never finished");
+
+            Assert.True(cancelledAt >= 0 && cancelledAt < FlexBase.ReusedSessionListWaitMs,
+                $"the cancel landed at {cancelledAt} ms, not during the first wait; this run proves nothing");
+            Assert.False(connected);
+            Assert.Equal(0, heldWan.DisconnectCallCount);
+            Assert.True(ReferenceEquals(heldWan, NewestWan(Operator)), "a fresh session was dialled after the cancel");
+            Assert.True(sw.ElapsedMilliseconds < FlexBase.FreshSessionListWaitMs,
+                $"The cancelled leg took {sw.ElapsedMilliseconds} ms: it went on to a second wait.");
+            Assert.Null(rig.LastConnectFailureReport);
+        }
+
+        /// <summary>
+        /// The cancel asked again after the cycle and its silent sign-in work:
+        /// a cancel that lands there dials nothing.
+        /// </summary>
+        [Fact]
+        public void A_cancel_after_the_cycle_dials_no_second_session()
+        {
+            var (held, heldWan) = HeldRegisteredQuiet(Operator);
+            _coordinator.SetActiveSession(held.SessionId);    // as the first connect leaves it
+            var (rig, _) = PassRig(Operator);
+            int asked = 0;
+            Func<bool> cancelled = () => ++asked >= 2;         // not yet before the cycle; cancelled after it
+            MethodInfo cycle = typeof(FlexBase).GetMethod("CycleAndRetrySmartLink", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            Assert.True(cycle != null, "FlexBase.CycleAndRetrySmartLink is not where this test reaches it.");
+
+            var sw = Stopwatch.StartNew();
+            object result = cycle!.Invoke(rig, new object?[] { UnexpiredToken(), cancelled })!;
+            sw.Stop();
+
+            Assert.Equal("ConnectFailed", result.ToString());
+            Assert.Equal(2, asked);
+            Assert.True(heldWan.DisconnectCallCount > 0, "the session was not cycled before the second question");
+            // No second dial: nothing registered on any session made after the
+            // cycle, and no list wait was run (a dial waits up to ten seconds).
+            System.Threading.Thread.Sleep(300);
+            var newest = NewestWan(Operator);
+            Assert.True(ReferenceEquals(newest, heldWan) || newest!.SendRegisterCallCount == 0,
+                "a session made after the cycle was registered: the retry dialled after the cancel");
+            Assert.True(sw.ElapsedMilliseconds < 2000, $"the cancelled retry waited {sw.ElapsedMilliseconds} ms");
+        }
+
+        /// <summary>
+        /// The fixture no longer touches the process-wide API flag: the rig's
+        /// own seam stands in for the API start.
+        /// </summary>
+        [Fact]
+        public void The_auto_connect_fixture_leaves_the_process_wide_api_flag_alone()
+        {
+            FieldInfo apiStarted = typeof(FlexBase).GetField("_apiInit", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var (_, heldWan) = HeldRegisteredQuiet(Operator);
+            var (rig, account) = PassRig(Operator);
+            var server = AnswerTheNextSession(Operator, heldWan, new[] { WanRadio(Radio6300) });
+            bool before = (bool)apiStarted.GetValue(null)!;
+            int seamCalls = 0;
+            rig.ApiInitOverride = _ => seamCalls++;
+
+            Assert.True(RunAutoConnectThroughTheSeam(rig, account));
+            server.Wait(30000);
+
+            Assert.Equal(1, seamCalls);
+            Assert.Equal(before, (bool)apiStarted.GetValue(null)!);
+        }
+
+        /// <summary>As <see cref="RunAutoConnect"/>, keeping a seam the test set itself.</summary>
+        private static bool RunAutoConnectThroughTheSeam(FlexBase rig, SmartLinkAccount account)
+        {
+            var config = new AutoConnectConfig
+            {
+                Enabled = true,
+                RadioSerial = Radio6300,
+                RadioName = "Test 6300",
+                SmartLinkAccountEmail = account.Email,
+            };
+            try
+            {
+                FlexBase.SharedAccountManager.SaveAccount(account);
+                return (bool)TryAutoConnectRemoteMethod!.Invoke(rig, new object?[] { config, 30000, false })!;
+            }
+            finally
+            {
+                FlexBase.SharedAccountManager.DeleteAccount(account.FriendlyName);
+            }
         }
     }
 }
