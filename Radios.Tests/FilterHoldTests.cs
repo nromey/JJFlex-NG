@@ -1,0 +1,235 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Flex.Smoothlake.FlexLib;
+using Radios.Tests.StationConnect;
+using Xunit;
+using static Radios.Tests.ListenbackRoundTwoTests;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// The 60 m filter hold (#1418 F1 to F3, ruled by Noel 2026-12-15 19:34): the
+/// transmit filter and the transmit slice's own receive filter narrowed to the
+/// window that fits where the transmit slice is, under the 60 m box, and given
+/// back on leaving. The pure machine first, then on the vendored radio.
+/// </summary>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class FilterHoldTests : IDisposable
+{
+    private readonly RadioConfigStaticsScope _scope = new(nameof(FilterHoldTests));
+    private readonly List<RadioCase> _cases = new();
+    private readonly List<string> _said = new();
+    private readonly LicenseConfig _license = new() { Country = "US", EnforceTxRules = true };
+    private long _now = 100_000;
+
+    public void Dispose()
+    {
+        foreach (var c in _cases) c.Dispose();
+        _scope.Dispose();
+    }
+
+    private static readonly TransmitFilterWindow Channel = new(100, 2900, 2800);
+
+    private FilterHoldReading R(TransmitFilterWindow? w, (int, int)? tx, (int, int)? rx = null, bool known = true,
+        bool allowed = true, HeldFilter? raised = null) =>
+        new() { Window = w, PlaceKnown = known, Tx = tx, Rx = rx, TxChangesAllowed = allowed, NowMs = _now, Raised = raised };
+
+    // ---- the machine ----
+
+    [Fact]
+    public void A_wide_transmit_filter_on_a_channel_is_narrowed_to_the_window()
+    {
+        var hold = new FilterHold();
+        var d = hold.Evaluate(R(Channel, (100, 3300)));
+        Assert.Equal((100, 2900), d.WriteTx);
+        Assert.Equal(FilterHoldSay.Narrowed, d.Say);
+        Assert.True(d.SaysTx);
+    }
+
+    [Fact]
+    public void The_receive_filter_of_the_transmit_slice_is_narrowed_in_the_same_utterance()
+    {
+        var hold = new FilterHold();
+        var d = hold.Evaluate(R(Channel, (100, 3300), (0, 3500)));
+        Assert.Equal((100, 2900), d.WriteTx);
+        Assert.Equal((100, 2900), d.WriteRx);
+        Assert.Equal(FilterHoldSay.Narrowed, d.Say);
+        Assert.True(d.SaysTx && d.SaysRx);
+    }
+
+    [Fact]
+    public void A_filter_already_inside_is_left_alone()
+    {
+        var hold = new FilterHold();
+        var d = hold.Evaluate(R(Channel, (200, 2700), (200, 2700)));
+        Assert.Null(d.WriteTx);
+        Assert.Null(d.WriteRx);
+        Assert.Equal(FilterHoldSay.None, d.Say);
+    }
+
+    [Fact]
+    public void Leaving_puts_back_after_the_settle()
+    {
+        var hold = new FilterHold();
+        hold.Evaluate(R(Channel, (100, 3300)));
+        hold.Evaluate(R(null, (100, 2900)));
+        _now += HoldSlot<(int, int)>.SettleMs;
+        var d = hold.Evaluate(R(null, (100, 2900)));
+        Assert.Equal((100, 3300), d.WriteTx);
+        Assert.Equal(FilterHoldSay.PutBack, d.Say);
+    }
+
+    [Fact]
+    public void Transmit_filter_changes_not_allowed_writes_nothing_and_says_so_once()
+    {
+        var hold = new FilterHold();
+        var d = hold.Evaluate(R(Channel, (100, 3300), allowed: false));
+        Assert.Null(d.WriteTx);
+        Assert.Equal(FilterHoldSay.CannotHold, d.Say);
+        Assert.Equal(FilterHoldSay.None, hold.Evaluate(R(Channel, (100, 3300), allowed: false)).Say);
+    }
+
+    [Fact]
+    public void With_the_place_unknown_nothing_happens()
+    {
+        var hold = new FilterHold();
+        var d = hold.Evaluate(R(Channel, (100, 3300), known: false));
+        Assert.Null(d.WriteTx);
+        Assert.False(hold.Holding);
+    }
+
+    // ---- on the vendored radio ----
+
+    private RadioCase Rig()
+    {
+        var c = new RadioCase("filter-hold-" + Guid.NewGuid().ToString("N"));
+        _cases.Add(c);
+        var radio = c.F.Vendor.Radio;
+        var binding = new ObservationBindingFor(radio).Binding;
+        var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        radio.PropertyChanged += (s, e) => handler.Invoke(c.F.Rig, new object[] { s!, e, binding });
+        var sliceHandler = typeof(FlexBase).GetMethod("TransmitHoldSliceChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        c.Tx.PropertyChanged += (s, e) => sliceHandler.Invoke(c.F.Rig, new object?[] { s, e });
+        c.F.Rig.Callouts.OperatorLicense = () => _license;
+        c.F.Rig.TransmitHoldClock = () => _now;
+        c.F.Rig.TransmitHoldScheduleForTests = _ => { };
+        c.F.Rig.TransmitHoldSaid += s => _said.Add(s);
+        return c;
+    }
+
+    private static void Drain(RadioCase c)
+    {
+        while (c.F.Rig.q.Count > 0) if (c.F.Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+    }
+
+    private static void To(RadioCase c, double mhz, string mode = "USB")
+    {
+        VendorRadioFixture.SetFrequencyCache(c.Tx, mhz);
+        Field(c.Tx, "_demodMode", mode);
+    }
+
+    [Fact]
+    public void Noels_test_a_3200_hertz_filter_moved_onto_a_channel_is_narrowed_to_100_to_2900()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: tuned to the channel", null);
+        Drain(c);
+        Assert.Equal(100, c.F.Vendor.Radio.TXFilterLow);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Single(_said);
+    }
+
+    [Fact]
+    public void A_write_of_ours_does_not_reach_the_hold_and_an_unmarked_one_does()
+    {
+        var c = Rig();
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        // Another client widens it: lowered again.
+        c.F.Vendor.Status("transmit hi=3300");
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Contains(c.F.Vendor.Transport.Commands, x => x.Contains("filter_high=2900", StringComparison.Ordinal)
+                                                          || x.Contains("hi=2900", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_holds_own_writes_are_not_counted_as_another_client_widening_the_filter()
+    {
+        // Narrowing 50 to 3,300 moves the high edge first, so the radio passes
+        // through 50 to 2,900, still outside: that report is the hold's own and
+        // must not count toward the write-war guard. Two widenings by another
+        // client inside the guard's window are not a war.
+        var c = Rig();
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        for (int i = 0; i < 2; i++)
+        {
+            _now += 500;
+            int before = _said.Count;
+            c.F.Vendor.Status("transmit lo=50 hi=3300");
+            Drain(c);
+            Assert.Equal(before + 1, _said.Count);   // two edges, one change, one sentence
+            Assert.Equal(100, c.F.Vendor.Radio.TXFilterLow);
+            Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        }
+        Assert.DoesNotContain(_said, s => s.Contains("keeps widening", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Turning_the_box_off_puts_the_filter_back()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: tuned to the channel", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        _license.EnforceTxRules = false;
+        c.F.Rig.ReevaluateTransmitHolds("test: box off");
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    [Fact]
+    public void In_lower_sideband_in_the_segment_the_receive_filter_is_narrowed_on_its_own_side()
+    {
+        var c = Rig();
+        To(c, 14.2, "LSB");
+        c.Tx.UpdateFilter(-3500, -200);
+        To(c, 5.360, "LSB");
+        c.F.Rig.EvaluateTransmitHolds("test: tuned into the segment", null);
+        Drain(c);
+        // 200 to 3,500 Hz below the carrier is 3,300 wide; the segment allows
+        // 2,800, so the far edge comes in and the near edge stays.
+        Assert.Equal(-3000, c.Tx.FilterLow);
+        Assert.Equal(-200, c.Tx.FilterHigh);
+    }
+
+    [Fact]
+    public void The_transmit_slices_receive_filter_is_narrowed_too()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.Tx.UpdateFilter(0, 3500);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: tuned to the channel", null);
+        Drain(c);
+        Assert.Equal(100, c.Tx.FilterLow);
+        Assert.Equal(2900, c.Tx.FilterHigh);
+    }
+}

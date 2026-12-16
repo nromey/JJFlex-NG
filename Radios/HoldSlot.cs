@@ -13,6 +13,9 @@ namespace Radios
         None,
         /// <summary>The setting was above its limit and the hold writes the limit.</summary>
         Lowered,
+        /// <summary>The same limit written again a moment after the hold wrote it (the
+        /// rest of one change arriving, such as a filter's second edge): written, not said again.</summary>
+        Rewritten,
         /// <summary>Inside the capped place the limit rose and the hold writes back part or all of what it took.</summary>
         Relaxed,
         /// <summary>The capped place was left and the hold writes back what it took.</summary>
@@ -62,7 +65,8 @@ namespace Radios
     /// written, and the hold says once that it cannot hold the limit: a write the
     /// radio refuses still changes FlexLib's cache, which would then read as held.</item>
     /// <item>The write-war guard: <see cref="WarRaises"/> unmarked raises past the
-    /// limit inside <see cref="WarWindowMs"/>, each after the hold had written it,
+    /// limit inside <see cref="WarWindowMs"/>, each after the hold had written it
+    /// (raises within <see cref="WarCoalesceMs"/> of each other count once),
     /// and the hold stops writing for the rest of the stay and says so once.</item>
     /// </list>
     /// <para><b>Band memory arriving before the frequency.</b> On a typed move off
@@ -83,13 +87,20 @@ namespace Radios
         /// <summary>The write-war guard's window.</summary>
         public const long WarWindowMs = 10_000;
 
+        /// <summary>Raises this close together count as one: a filter arrives as two
+        /// edges in one status line, each its own report, and both are one change.</summary>
+        public const long WarCoalesceMs = 500;
+
         private readonly string _name;
         private T? _displaced;
         private T? _lastWritten;
         private T? _recentOverride;
+        private T? _pendingFrom;
         private long _recentOverrideMs;
         private long? _leftAtMs;
         private readonly Queue<long> _raises = new();
+        private long? _lastWriteMs;
+        private long _lastRaiseMs;   // the last raise the guard counted
         private bool _gaveUp;
         private bool _cannotHoldSaid;
 
@@ -123,7 +134,7 @@ namespace Radios
         /// <summary>The connection ended: the record is the session's only.</summary>
         public void Drop()
         {
-            _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null;
+            _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
             _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false;
         }
 
@@ -136,7 +147,11 @@ namespace Radios
                 // Above the limit.
                 if (raised && _lastWritten.HasValue)
                 {
-                    _raises.Enqueue(nowMs);
+                    if (_raises.Count == 0 || nowMs - _lastRaiseMs >= WarCoalesceMs)
+                    {
+                        _raises.Enqueue(nowMs);
+                        _lastRaiseMs = nowMs;
+                    }
                     while (_raises.Count > 0 && nowMs - _raises.Peek() > WarWindowMs) _raises.Dequeue();
                     if (!_gaveUp && _raises.Count >= WarRaises)
                     {
@@ -152,9 +167,23 @@ namespace Radios
                     _cannotHoldSaid = true;
                     return Out(HoldStep.CannotHold, null, "above the limit; the radio allows no changes, so nothing is written");
                 }
+                // Our write is still on its way: the radio reports what it reported
+                // when the hold wrote, and nothing new has been said. Not lowered
+                // again, and not said again.
+                if (!raised && _lastWritten.HasValue && fitted.Equals(_lastWritten.Value)
+                    && _pendingFrom.HasValue && v.Equals(_pendingFrom.Value))
+                    return Out(HoldStep.None, null, "lowering " + v + " to " + fitted + " already on its way");
+                if (raised && _lastWritten.HasValue && fitted.Equals(_lastWritten.Value)
+                    && _lastWriteMs.HasValue && nowMs - _lastWriteMs.Value < WarCoalesceMs)
+                {
+                    _pendingFrom = v;
+                    return Out(HoldStep.Rewritten, fitted, "rewrote " + fitted + " over " + v + ", the rest of the same change");
+                }
                 if (!_displaced.HasValue) _displaced = v;
                 if (raised && _lastWritten.HasValue) { _recentOverride = v; _recentOverrideMs = nowMs; }
                 _lastWritten = fitted;
+                _lastWriteMs = nowMs;
+                _pendingFrom = v;
                 return Out(HoldStep.Lowered, fitted, "lowered " + v + " to " + fitted + (raised ? " (an unmarked report)" : ""));
             }
 
@@ -170,6 +199,7 @@ namespace Radios
             if (relaxed.Equals(v)) return Out(HoldStep.None, null, "held at " + v);
             if (!changesAllowed) return Out(HoldStep.None, null, "the limit rose; the radio allows no changes, so nothing is written");
             _lastWritten = relaxed;
+            _lastWriteMs = nowMs;
             var outcome = Out(HoldStep.Relaxed, relaxed, "the limit rose; " + v + " back to " + relaxed + " of the " + _displaced + " displaced");
             if (relaxed.Equals(_displaced.Value)) ForgetStay();
             return outcome;
@@ -200,7 +230,7 @@ namespace Radios
 
         private void ForgetStay()
         {
-            _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null;
+            _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
         }
 
         private HoldOutcome<T> Out(HoldStep step, T? write, string trace) =>

@@ -47,6 +47,24 @@ namespace Radios
             }
         }
 
+        /// <summary>The filter hold's sentence for <paramref name="f"/> (#1418 F3), or null
+        /// when it says nothing. <paramref name="place"/> is where the transmit slice is.</summary>
+        public static string? ForFilter(FilterHoldDecision f, SixtyMeterPlace place)
+        {
+            string which = Lexicon.Get(f.SaysTx && f.SaysRx ? "audio.transmit_hold.filter_both"
+                : f.SaysRx ? "audio.transmit_hold.filter_receive" : "audio.transmit_hold.filter_transmit");
+            string where = Lexicon.Get(place == SixtyMeterPlace.Channel ? "audio.transmit_hold.place_channels"
+                : place == SixtyMeterPlace.Segment ? "audio.transmit_hold.place_segment" : "audio.transmit_hold.place_sixty");
+            return f.Say switch
+            {
+                FilterHoldSay.Narrowed => Lexicon.Get("audio.transmit_hold.filter_narrowed", ("which", which), ("place", where)),
+                FilterHoldSay.PutBack => Lexicon.Get("audio.transmit_hold.filter_put_back", ("which", which)),
+                FilterHoldSay.CannotHold => Lexicon.Get("audio.transmit_hold.filter_cannot_hold", ("place", where)),
+                FilterHoldSay.GaveUp => Lexicon.Get("audio.transmit_hold.filter_gave_up", ("place", where)),
+                _ => null,
+            };
+        }
+
         /// <summary>"Transmit power", "Tune power", or both.</summary>
         internal static string PowerWords(bool rf, bool tune) =>
             Lexicon.Get(rf && tune ? "audio.transmit_hold.power_both"

@@ -146,10 +146,13 @@ namespace Radios
         /// perform what it decides: writes inside the app's own marks, one sentence,
         /// and a timer for the settle before a put-back.
         /// </summary>
-        internal void EvaluateTransmitHolds(string cause, HeldPower? raised)
+        internal void EvaluateTransmitHolds(string cause, HeldPower? raised, HeldFilter? filterRaised = null)
         {
             if (theRadio == null) return;
             PowerHoldDecision power;
+            FilterHoldDecision filter;
+            SixtyMeterPlace place = SixtyMeterPlace.OffBand;
+            string? mode = null;
             LicenseConfig? license;
             lock (_transmitHoldLock)
             {
@@ -176,8 +179,15 @@ namespace Radios
                     NowMs = TransmitHoldClock(),
                     Raised = raised,
                 });
+                // The 60 m filter hold (#1418), on the same reading, in the same pass.
+                filter = _filterHold.Evaluate(FilterHoldReadingNow(license, transmit, filterRaised));
+                if (transmit is TransmitSliceReading at && license != null)
+                {
+                    mode = at.Mode;
+                    place = SixtyMeterChannels.PlaceOf(license.Country ?? "", at.Hz, at.Mode, at.TxFilterLow, at.TxFilterHigh);
+                }
             }
-            Perform(cause, power, license);
+            Perform(cause, power, filter, place, mode, license);
         }
 
         private bool RfPowerChangesAllowedNow()
@@ -187,10 +197,12 @@ namespace Radios
             catch { return true; }
         }
 
-        private void Perform(string cause, PowerHoldDecision d, LicenseConfig? license)
+        private void Perform(string cause, PowerHoldDecision d, FilterHoldDecision f, SixtyMeterPlace place,
+            string? mode, LicenseConfig? license)
         {
-            bool acts = d.WriteRf.HasValue || d.WriteTune.HasValue || d.Say != PowerHoldSay.None;
-            string trace = string.Join(" | ", d.Trace);
+            bool acts = d.WriteRf.HasValue || d.WriteTune.HasValue || d.Say != PowerHoldSay.None
+                || f.WriteTx.HasValue || f.WriteRx.HasValue || f.Say != FilterHoldSay.None;
+            string trace = string.Join(" | ", d.Trace) + " | " + string.Join(" | ", f.Trace);
             if (acts || trace != _lastTransmitHoldTrace)
             {
                 _lastTransmitHoldTrace = trace;
@@ -204,18 +216,31 @@ namespace Radios
                     if (d.WriteTune is int tune) TunePower = tune;
                 }
             }
-            if (d.Say != PowerHoldSay.None)
+            PerformFilterWrites(f, mode);
+            // One utterance for the pass: the power sentence and the filter sentence
+            // together, each under the operator's off switch only where it is a
+            // plain "lowered" or "put back".
+            bool sayChanges = license?.SayTransmitHoldChanges ?? true;
+            var spoken = new System.Collections.Generic.List<string>();
+            bool anyUrgent = false;
+            if (d.Say != PowerHoldSay.None && TransmitHoldSentences.ForPower(d, CurrentPowerScale()) is { } ps)
             {
-                bool sayChanges = license?.SayTransmitHoldChanges ?? true;
-                string? sentence = TransmitHoldSentences.ForPower(d, CurrentPowerScale());
-                bool silenced = !sayChanges && d.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack;
-                if (sentence != null)
-                {
-                    Tracing.TraceLine("PowerHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + sentence, TraceLevel.Info);
-                    if (!silenced) SayTransmitHold(sentence, d.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack);
-                }
+                bool ordinary = d.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack;
+                bool silenced = !sayChanges && ordinary;
+                Tracing.TraceLine("PowerHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + ps, TraceLevel.Info);
+                if (!silenced) { spoken.Add(ps); anyUrgent |= !ordinary; }
             }
-            if (d.EvaluateAgainAtMs is long at) ScheduleTransmitHoldEvaluation(at);
+            if (f.Say != FilterHoldSay.None && TransmitHoldSentences.ForFilter(f, place) is { } fs)
+            {
+                bool ordinary = f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack;
+                bool silenced = !sayChanges && ordinary;
+                Tracing.TraceLine("FilterHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + fs, TraceLevel.Info);
+                if (!silenced) { spoken.Add(fs); anyUrgent |= !ordinary; }
+            }
+            if (spoken.Count > 0) SayTransmitHold(string.Join(" ", spoken), !anyUrgent);
+            long? again = d.EvaluateAgainAtMs is long a1 && f.EvaluateAgainAtMs is long a2 ? Math.Min(a1, a2)
+                : d.EvaluateAgainAtMs ?? f.EvaluateAgainAtMs;
+            if (again is long at) ScheduleTransmitHoldEvaluation(at);
         }
 
         private void SayTransmitHold(string sentence, bool ordinary)
@@ -306,6 +331,9 @@ namespace Radios
             lock (_transmitHoldLock)
             {
                 _powerHold.Drop();
+                _filterHold.Drop();
+                _txFilterChangesAllowedReported = false;
+                _txFilterHeard = false;
                 _ceilingFigures = null;
                 _reportedPaMaxWatts = 0;
                 _rfPowerChangesAllowedReported = false;
@@ -356,6 +384,11 @@ namespace Radios
                         break;
                     case "IsTransmitSlice":
                         if (myClient(s.ClientHandle)) EvaluateTransmitHolds("transmit slice designation", null);
+                        break;
+                    case "FilterLow":
+                    case "FilterHigh":
+                        if (_ourFilterWrites == 0 && s.IsTransmitSlice && myClient(s.ClientHandle))
+                            EvaluateTransmitHolds("transmit slice " + e.PropertyName, null, HeldFilter.Receive);
                         break;
                     case "Freq":
                     case "DemodMode":

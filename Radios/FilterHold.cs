@@ -1,0 +1,137 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace Radios
+{
+    /// <summary>Which filter a report or a filter hold step is about.</summary>
+    internal enum HeldFilter
+    {
+        /// <summary>The radio's transmit filter.</summary>
+        Transmit,
+        /// <summary>The transmit slice's own receive filter.</summary>
+        Receive,
+    }
+
+    /// <summary>What the filter hold says after one evaluation: at most one thing.</summary>
+    internal enum FilterHoldSay
+    {
+        None,
+        /// <summary>A filter was narrowed to fit (under the sentence's off switch).</summary>
+        Narrowed,
+        /// <summary>A filter the hold narrowed was put back (under the off switch).</summary>
+        PutBack,
+        /// <summary>The radio allows no transmit filter changes: not held (never silenced).</summary>
+        CannotHold,
+        /// <summary>The write-war guard ended the hold for this stay (never silenced).</summary>
+        GaveUp,
+    }
+
+    /// <summary>One reading for <see cref="FilterHold.Evaluate"/>. Edges are unsigned
+    /// distances from the carrier on the mode's side, as the transmit filter is
+    /// reported (the receive filter is converted by the caller).</summary>
+    internal readonly record struct FilterHoldReading
+    {
+        /// <summary>The window that fits where the transmit slice is, or null for none
+        /// (off 60 m, a mode with no window, or the 60 m box off).</summary>
+        public TransmitFilterWindow? Window { get; init; }
+
+        /// <summary>A positive reading of where our transmit slice is (see the power hold's).</summary>
+        public bool PlaceKnown { get; init; }
+
+        /// <summary>The radio's transmit filter, or null while it is not reported.</summary>
+        public (int Low, int High)? Tx { get; init; }
+
+        /// <summary>The transmit slice's receive filter on the same footing, or null.</summary>
+        public (int Low, int High)? Rx { get; init; }
+
+        /// <summary>The radio allows transmit filter changes (<c>TXFilterChangesAllowed</c>, when reported).</summary>
+        public bool TxChangesAllowed { get; init; }
+
+        public long NowMs { get; init; }
+
+        /// <summary>The unmarked report that caused this evaluation, if one did.</summary>
+        public HeldFilter? Raised { get; init; }
+    }
+
+    /// <summary>What the caller writes and says after one evaluation.</summary>
+    internal sealed record FilterHoldDecision
+    {
+        public (int Low, int High)? WriteTx { get; init; }
+        public (int Low, int High)? WriteRx { get; init; }
+        public FilterHoldSay Say { get; init; }
+        /// <summary>Which filters the sentence names.</summary>
+        public bool SaysTx { get; init; }
+        public bool SaysRx { get; init; }
+        public long? EvaluateAgainAtMs { get; init; }
+        public IReadOnlyList<string> Trace { get; init; } = Array.Empty<string>();
+        public static readonly FilterHoldDecision Nothing = new();
+    }
+
+    /// <summary>
+    /// The 60 m filter hold (#1418 F1 and F2, ruled by Noel 2026-12-15 19:34): the
+    /// radio's transmit filter, and the transmit slice's own receive filter, kept
+    /// inside the window that fits where the transmit slice is on 60 m
+    /// (<see cref="SixtyMeterChannels.TransmitFilterWindowFor"/>), and given back
+    /// on leaving. The same <see cref="HoldSlot{T}"/> machinery as the power hold:
+    /// a stay is the whole visit, the put-back waits for band memory and happens
+    /// only if the filter is still what the hold wrote, and the write-war guard
+    /// may give up, saying so. Pure; <c>FlexBase.FilterHold.cs</c> wires it.
+    /// </summary>
+    internal sealed class FilterHold
+    {
+        private readonly HoldSlot<(int Low, int High)> _tx = new("transmit filter");
+        private readonly HoldSlot<(int Low, int High)> _rx = new("receive filter");
+
+        public bool Holding => _tx.Holding || _rx.Holding;
+
+        internal HoldSlot<(int Low, int High)> Slot(HeldFilter which) => which == HeldFilter.Transmit ? _tx : _rx;
+
+        public void Drop() { _tx.Drop(); _rx.Drop(); }
+
+        public FilterHoldDecision Evaluate(FilterHoldReading r)
+        {
+            if (!r.PlaceKnown)
+                return new FilterHoldDecision { Trace = new[] { "FilterHold: the transmit slice's place is not known; nothing narrowed, nothing put back" } };
+            Func<(int Low, int High), (int Low, int High)>? fit = r.Window is TransmitFilterWindow w ? (e => w.Narrow(e.Low, e.High)) : null;
+            var tx = _tx.Evaluate(r.Tx, fit, r.TxChangesAllowed, r.Raised == HeldFilter.Transmit, r.NowMs);
+            // The receive filter has no "changes allowed" of its own.
+            var rx = _rx.Evaluate(r.Rx, fit, true, r.Raised == HeldFilter.Receive, r.NowMs);
+
+            FilterHoldSay say = FilterHoldSay.None;
+            bool sTx = false, sRx = false;
+            void Pick(FilterHoldSay s, bool txStep, bool rxStep) { say = s; sTx = txStep; sRx = rxStep; }
+            if (tx.Step == HoldStep.GaveUp || rx.Step == HoldStep.GaveUp)
+                Pick(FilterHoldSay.GaveUp, tx.Step == HoldStep.GaveUp, rx.Step == HoldStep.GaveUp);
+            else if (tx.Step == HoldStep.CannotHold)
+                Pick(FilterHoldSay.CannotHold, true, false);
+            else if (tx.Step == HoldStep.Lowered || rx.Step == HoldStep.Lowered)
+                Pick(FilterHoldSay.Narrowed, tx.Step == HoldStep.Lowered, rx.Step == HoldStep.Lowered);
+            else if (tx.Step is HoldStep.PutBack or HoldStep.Relaxed || rx.Step is HoldStep.PutBack or HoldStep.Relaxed)
+                Pick(FilterHoldSay.PutBack, tx.Step is HoldStep.PutBack or HoldStep.Relaxed, rx.Step is HoldStep.PutBack or HoldStep.Relaxed);
+
+            return new FilterHoldDecision
+            {
+                WriteTx = tx.Write,
+                WriteRx = rx.Write,
+                Say = say,
+                SaysTx = sTx,
+                SaysRx = sRx,
+                EvaluateAgainAtMs = Earliest(_tx.SettlesAtMs, _rx.SettlesAtMs),
+                Trace = new[]
+                {
+                    "FilterHold: window " + (r.Window is TransmitFilterWindow win ? win.LowMin + " to " + win.HighMax + " Hz, at most " + win.MaxWidth : "none")
+                        + ", transmit " + Edges(r.Tx) + ", receive " + Edges(r.Rx)
+                        + (r.TxChangesAllowed ? "" : ", transmit filter changes not allowed")
+                        + (r.Raised is HeldFilter h ? ", unmarked " + h + " filter report" : ""),
+                    "FilterHold: " + tx.Trace,
+                    "FilterHold: " + rx.Trace,
+                },
+            };
+        }
+
+        private static long? Earliest(long? a, long? b) => a is long x && b is long y ? Math.Min(x, y) : a ?? b;
+
+        private static string Edges((int Low, int High)? e) => e is (int l, int h) ? l + " to " + h : "not reported";
+    }
+}

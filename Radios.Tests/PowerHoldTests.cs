@@ -66,6 +66,19 @@ public sealed class PowerHoldTests
     }
 
     [Fact]
+    public void A_second_evaluation_before_the_write_lands_neither_writes_nor_says_it_again()
+    {
+        var hold = new PowerHold();
+        Assert.Equal(PowerHoldSay.Lowered, hold.Evaluate(R(Segment, 100)).Say);
+        // A slice change re-evaluates while the radio still reports 100.
+        var again = hold.Evaluate(R(Segment, 100));
+        Assert.Null(again.WriteRf);
+        Assert.Equal(PowerHoldSay.None, again.Say);
+        // The radio itself reporting 100 again is a raise: written again.
+        Assert.Equal(9, hold.Evaluate(R(Segment, 100, raised: HeldPower.Transmit)).WriteRf);
+    }
+
+    [Fact]
     public void A_placeholder_power_is_never_acted_on()
     {
         var hold = new PowerHold();

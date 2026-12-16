@@ -5546,6 +5546,12 @@ namespace Radios
                 case "MaxInternalPaPowerWatts":
                     NoteTransmitHoldRadioProperty(r, e.PropertyName);
                     break;
+                case "TXFilterLow":
+                case "TXFilterHigh":
+                case "TXFilterChangesAllowed":
+                case "InterlockReason":
+                    NoteFilterHoldRadioProperty(r, e.PropertyName);
+                    break;
                 case "TXAllowed":
                     // See _txAllowedReported: this notification is the proof
                     // the value is the radio's and not FlexLib's initial false.
