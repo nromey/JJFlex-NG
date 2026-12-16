@@ -812,6 +812,9 @@ namespace JJFlexWpf.Dialogs
                 _currentProfileRadioId = typedId;
                 StashCurrentProfileEdit();
                 _currentProfileRadioId = hold;
+                // The 60 m figures are not carried over from the radio shown when the
+                // serial was typed (#1161 repair round 2): see SettingsDialog.PowerCaps.cs.
+                TypedRadioKeepsItsOwnFigures(typedId);
             }
             else
             {

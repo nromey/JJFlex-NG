@@ -33,6 +33,8 @@ namespace JJFlexWpf.Dialogs
             AutomationProperties.SetName(SayTransmitHoldChangesCheckbox, Lexicon.Get("settings.license.say_transmit_hold_label"));
             JJFlexHelp.SetText(SayTransmitHoldChangesCheckbox, Lexicon.Get("settings.license.say_transmit_hold_help"));
             SayTransmitHoldChangesCheckbox.IsChecked = _licenseConfig.SayTransmitHoldChanges;
+            RadioProfilePicker.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
+                new System.Windows.Controls.TextChangedEventHandler(RadioProfilePickerText_Changed));
             _holdsLedger = new TransmitHoldSettingsLedger(TransmitHoldSettingsKey());
 
             string group = Lexicon.Get("settings.profile.sixty_power_group");
@@ -107,6 +109,41 @@ namespace JJFlexWpf.Dialogs
             SixtyMeterSegmentCapBox.Text = stashed?.SixtySegmentText ?? PowerCeilingFigures.FigureText(cfg.SixtyMeterSegmentCapWatts);
         }
 
+        /// <summary>The figure boxes as they read when a serial not in the list was first
+        /// typed into the picker; null while the picker shows a listed radio.</summary>
+        private (string Channel, string Segment)? _sixtyTextAtTyping;
+
+        private (string Channel, string Segment) SixtyBoxesNow() =>
+            (SixtyMeterChannelCapBox.Text?.Trim() ?? "", SixtyMeterSegmentCapBox.Text?.Trim() ?? "");
+
+        /// <summary>The picker's text changed: note the figure boxes the moment a serial
+        /// that is not the shown radio's starts being typed (#1161 repair round 2).</summary>
+        private void RadioProfilePickerText_Changed(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        {
+            if (_suppressRadioProfileEvents) return;
+            string? id = CurrentPickerRadioId();
+            bool typing = RadioProfilePicker.SelectedItem == null && !string.IsNullOrEmpty(id)
+                && !string.Equals(id, _currentProfileRadioId, System.StringComparison.OrdinalIgnoreCase);
+            if (!typing) _sixtyTextAtTyping = null;
+            else _sixtyTextAtTyping ??= SixtyBoxesNow();
+        }
+
+        /// <summary>
+        /// A serial typed into the picker gets its own 60 m figures, as saved or, for
+        /// a radio never seen, the defaults, unless the boxes were edited after the
+        /// serial was typed (#1161 repair round 2): the boxes until then show the
+        /// radio that was selected, and its figures are not the new radio's.
+        /// </summary>
+        private void TypedRadioKeepsItsOwnFigures(string typedId)
+        {
+            if (!_pendingProfileEdits.TryGetValue(typedId, out var edit)) return;
+            var cfg = RadioConfig.LoadForRadio(typedId);
+            var own = (PowerCeilingFigures.FigureText(cfg.SixtyMeterChannelCapWatts), PowerCeilingFigures.FigureText(cfg.SixtyMeterSegmentCapWatts));
+            var figures = TypedSerialFigures.For(SixtyBoxesNow(), _sixtyTextAtTyping, own);
+            edit.SixtyChannelText = figures.Channel;
+            edit.SixtySegmentText = figures.Segment;
+        }
+
         /// <summary>The radio the stash is for has a figure that is not one: focus it and say so.</summary>
         private bool SixtyMeterFiguresValid(string radioId, RadioProfileEdit edit)
         {
@@ -118,6 +155,20 @@ namespace JJFlexWpf.Dialogs
                 var item = (RadioProfilePicker.ItemsSource as IEnumerable<RadioProfileItem>)
                     ?.FirstOrDefault(i => i.Id == radioId);
                 if (item != null) RadioProfilePicker.SelectedItem = item;
+                else if (string.Equals(CurrentPickerRadioId(), radioId, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    // A typed serial (#1161 repair round 2): the boxes show this radio's
+                    // own figures, the ones refused, so the focus lands on its entry.
+                    bool was = _suppressRadioProfileEvents;
+                    _suppressRadioProfileEvents = true;
+                    try
+                    {
+                        SixtyMeterChannelCapBox.Text = edit.SixtyChannelText;
+                        SixtyMeterSegmentCapBox.Text = edit.SixtySegmentText;
+                        _sixtyTextAtTyping = SixtyBoxesNow();
+                    }
+                    finally { _suppressRadioProfileEvents = was; }
+                }
             }
             RadioProfileStatusText.Text = Lexicon.Get("settings.profile.sixty_power_invalid",
                 ("disp", RadioProfilePickerModel.LabelFor(RadioConfig.LoadForRadio(radioId))),

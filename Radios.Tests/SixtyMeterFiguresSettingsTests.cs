@@ -126,6 +126,46 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Contains("_licenseConfig.SayTransmitHoldChanges = SayTransmitHoldChangesCheckbox.IsChecked != false;", caps, StringComparison.Ordinal);
     }
 
+    // ---- repair round 2, item 12: a typed serial keeps its own figures ----
+
+    /// <summary>Codex's finding: with the 8600 selected at 50 and 80, typing a new
+    /// serial and pressing Apply gave the new radio 50 and 80. It starts at its own
+    /// (the defaults for a radio never seen) unless the boxes were edited after typing.</summary>
+    [Fact]
+    public void A_typed_serial_starts_at_its_own_figures_not_the_selected_radios()
+    {
+        var defaults = (PowerCeilingFigures.FigureText(PowerCeilingFigures.Part97ChannelCeilingWatts),
+            PowerCeilingFigures.FigureText(PowerCeilingFigures.Part97SegmentCeilingWatts));
+        // Typed, boxes untouched since: the new radio's own.
+        Assert.Equal(defaults, TypedSerialFigures.For(("50", "80"), ("50", "80"), defaults));
+        // No typing seen at all: its own too.
+        Assert.Equal(defaults, TypedSerialFigures.For(("50", "80"), null, defaults));
+    }
+
+    [Fact]
+    public void Control_boxes_edited_after_typing_the_serial_are_the_new_radios()
+    {
+        var defaults = ("100", "100");
+        Assert.Equal(("40", ""), TypedSerialFigures.For(("40", ""), ("50", "80"), defaults));
+    }
+
+    [Fact]
+    public void The_dialog_notes_the_boxes_when_typing_starts_and_applies_the_rule_to_the_typed_radio()
+    {
+        string caps = Source("SettingsDialog.PowerCaps.cs");
+        Assert.Contains("RadioProfilePicker.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,", caps, StringComparison.Ordinal);
+        Assert.Contains("else _sixtyTextAtTyping ??= SixtyBoxesNow();", caps, StringComparison.Ordinal);
+        Assert.Contains("TypedSerialFigures.For(SixtyBoxesNow(), _sixtyTextAtTyping, own);", caps, StringComparison.Ordinal);
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int typed = profile.IndexOf("_currentProfileRadioId = typedId;", StringComparison.Ordinal);
+        int rule = profile.IndexOf("TypedRadioKeepsItsOwnFigures(typedId);", StringComparison.Ordinal);
+        int validate = profile.IndexOf("if (!SixtyMeterFiguresValid(radioId, edit)) return false;", StringComparison.Ordinal);
+        Assert.True(typed > 0 && rule > typed && validate > rule, "the typed radio's figures are settled before they are checked");
+        // A refusal for a typed serial shows that radio's refused figures in the boxes it focuses.
+        int valid = caps.IndexOf("private bool SixtyMeterFiguresValid(", StringComparison.Ordinal);
+        Assert.Contains("SixtyMeterChannelCapBox.Text = edit.SixtyChannelText;", caps[valid..], StringComparison.Ordinal);
+    }
+
     // ---- repair round 2, item 11: Apply is all or nothing ----
 
     /// <summary>The operator checks the rules box and types a bad port: Apply refuses.
