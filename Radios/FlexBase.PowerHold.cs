@@ -743,6 +743,8 @@ namespace Radios
                 case "TXRFPowerChangesAllowed":
                     _rfPowerChangesAllowedReported = true;
                     Tracing.TraceLine("TXRFPowerChangesAllowed:" + r.TXRFPowerChangesAllowed, TraceLevel.Info);
+                    // A write the radio refused may be asked again now (repair round 2, item 3).
+                    lock (_transmitHoldLock) _powerHold.AskRefusedAgain();
                     EvaluateTransmitHolds("power changes allowed " + r.TXRFPowerChangesAllowed, null);
                     break;
                 case "MaxInternalPaPowerWatts":

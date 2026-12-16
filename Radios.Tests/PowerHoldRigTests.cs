@@ -674,4 +674,41 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Equal(5, _c.F.Rig.XmitPower);                  // the field reads what was asked
         Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
     }
+
+    // ---- repair round 2, item 3: a withheld or refused hold write is asked again ----
+
+    [Fact]
+    public void A_lowering_withheld_while_changes_were_not_allowed_is_written_when_they_are_again()
+    {
+        // Codex's sequence, with NO new power report after permission returns.
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=80");                    // the hold queues 9
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        Drain();
+        Assert.Empty(PowerCommands);                                   // withheld at its run
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=1");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.Equal(9, _c.F.Rig.XmitPower);
+    }
+
+    [Fact]
+    public void A_lowering_the_radio_refused_is_asked_again_when_changes_are_allowed_again()
+    {
+        RadioRefuses("transmit set rfpower");
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=80");
+        Drain();
+        Assert.Single(PowerCommands, c => c == "transmit set rfpower=9");
+        // Not asked again from the same reading on every evaluation.
+        _c.F.Rig.EvaluateTransmitHolds("test: nothing new", null);
+        Drain();
+        Assert.Single(PowerCommands, c => c == "transmit set rfpower=9");
+        // The radio's permission changes: asked again, and now it is taken.
+        _c.F.Vendor.Transport.CommandWritten = _c.Respond;
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=1");
+        Drain();
+        Assert.Equal(2, PowerCommands.Count(c => c == "transmit set rfpower=9"));
+        Assert.Equal(9, _c.F.Rig.XmitPower);
+    }
 }
