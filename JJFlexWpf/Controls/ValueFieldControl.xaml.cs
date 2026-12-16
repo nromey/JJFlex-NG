@@ -984,7 +984,7 @@ public partial class ValueFieldControl : UserControl, ValueFieldControl.ReaderAw
         string text = Lexicon.Get(key,
             ("label", _label), ("value", FormatValue(_value)), ("unit", UnitSuffix));
         // At an operator ceiling under the field's own maximum, why (#1161).
-        if (_value > lowest && _value >= highest && highest < _max && OperatorCeilingReason?.Invoke() is string why)
+        if (ValueFieldRules.SaysCeilingReason(_value, lowest, highest, _max) && OperatorCeilingReason?.Invoke() is string why)
             text = Lexicon.Get(_value == highest ? "audio.transmit_hold.field_at_cap" : "audio.transmit_hold.field_above_cap",
                 ("label", _label), ("value", FormatValue(_value)), ("unit", UnitSuffix), ("reason", why));
 

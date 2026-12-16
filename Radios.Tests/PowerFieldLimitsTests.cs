@@ -115,6 +115,52 @@ public sealed class PowerFieldLimitsTests
         Assert.Equal("held there by Dummy Load mode", PowerFieldLimits.CeilingReason(DummyZero));
     }
 
+    // ---- repair round 2, item 6: never "held" above the limit; a collapsed range says why ----
+
+    [Fact]
+    public void A_refusal_never_says_held_while_the_field_reads_more_than_the_limit()
+    {
+        string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, reported: 40);
+        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out, but the radio is at 40 watts.", dl);
+        string? floor = PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, reported: 50);
+        Assert.Equal("The limit for the 60 meter segment is below what this rig can run at, so its lowest is 1 watt, but the radio is at 50 watts.", floor);
+        Assert.DoesNotContain("held", dl + floor, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Control_at_or_under_the_limit_the_refusal_says_held()
+    {
+        Assert.Equal("Dummy Load mode is on. Power is held at zero, so nothing goes out.",
+            PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, reported: 0));
+        Assert.StartsWith("The limit for the 60 meter segment is below what this rig can run at, so it is held at 1 watt",
+            PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, reported: 1));
+    }
+
+    [Fact]
+    public void The_field_reads_the_power_it_shows_into_its_refusal()
+    {
+        string src = Src("JJFlexWpf", "Controls", "PowerFieldFloor.cs");
+        Assert.Contains("Scale(rig()), typed, field.Value)", src);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, 100, true)]     // Dummy Load mode at zero: the range is one value
+    [InlineData(1, 1, 1, 100, true)]     // a 6300 held at its 1 watt floor
+    [InlineData(9, 0, 9, 100, true)]     // at the cap
+    [InlineData(40, 0, 9, 100, true)]    // a report above it
+    [InlineData(5, 0, 9, 100, false)]    // under it
+    [InlineData(0, 0, 9, 100, false)]    // at the bottom of an open range
+    [InlineData(100, 0, 100, 100, false)] // no ceiling under the field's maximum
+    public void A_field_at_its_ceiling_says_why_even_when_the_range_is_one_value(int value, int lowest, int highest, int max, bool says) =>
+        Assert.Equal(says, ValueFieldRules.SaysCeilingReason(value, lowest, highest, max));
+
+    [Fact]
+    public void The_field_asks_the_rule_before_saying_its_ceiling()
+    {
+        string src = Src("JJFlexWpf", "Controls", "ValueFieldControl.xaml.cs");
+        Assert.Contains("if (ValueFieldRules.SaysCeilingReason(_value, lowest, highest, _max) && OperatorCeilingReason?.Invoke() is string why)", src);
+    }
+
     // ---- the wiring, read from source ----
 
     [Fact]
@@ -122,7 +168,7 @@ public sealed class PowerFieldLimitsTests
     {
         string src = Src("JJFlexWpf", "Controls", "PowerFieldFloor.cs");
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(src, @"field\.TypedValueRefusal\s*="));
-        Assert.Contains("PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed)", src);
+        Assert.Contains("PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed, field.Value)", src);
         Assert.Contains("field.OperatorCeiling = () => inWatts?.Invoke() == false ? int.MaxValue : PowerFieldLimits.Highest(Ceiling(rig()));", src);
         Assert.Contains("r?.CurrentPowerCeiling()", src);
     }

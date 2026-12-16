@@ -33,7 +33,7 @@ internal static class PowerFieldFloor
         field.OperatorCeiling = () => inWatts?.Invoke() == false ? int.MaxValue : PowerFieldLimits.Highest(Ceiling(rig()));
         field.OperatorCeilingReason = () => inWatts?.Invoke() == false ? null : PowerFieldLimits.CeilingReason(Ceiling(rig()));
         field.TypedValueRefusal = typed => inWatts?.Invoke() == false
-            ? null : PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed);
+            ? null : PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed, field.Value);
     }
 
     private static PowerCeiling? Ceiling(FlexBase? r) => r?.CurrentPowerCeiling();

@@ -26,17 +26,28 @@ namespace Radios
 
         /// <summary>
         /// A typed value: the floor's refusal first, then the ceiling's; null takes it.
+        /// <paramref name="reported"/> is the power the field reads now, when known.
         /// </summary>
-        public static string? TypedRefusal(string? model, PowerCeiling? ceiling, PowerScale scale, int typed) =>
-            RadioPowerFloor.TypedPowerRefusal(model, typed) ?? CeilingRefusal(ceiling, scale, typed);
+        public static string? TypedRefusal(string? model, PowerCeiling? ceiling, PowerScale scale, int typed,
+            int? reported = null) =>
+            RadioPowerFloor.TypedPowerRefusal(model, typed) ?? CeilingRefusal(ceiling, scale, typed, reported);
 
         /// <summary>The ceiling's refusal of a typed value above it, naming the figure
         /// and where it is set; null when the value is not above it.</summary>
-        public static string? CeilingRefusal(PowerCeiling? ceiling, PowerScale scale, int typed)
+        /// <remarks>Never says the power is HELD while the field reads more than the
+        /// limit (repair round 2, item 6): Dummy Load mode or a floor that could not
+        /// lower the radio says the limit and the power the radio is really at.</remarks>
+        public static string? CeilingRefusal(PowerCeiling? ceiling, PowerScale scale, int typed, int? reported = null)
         {
             if (ceiling is not { Applies: true } c || !c.IsExceededBy(typed)) return null;
             string watts = TransmitHoldSentences.Watts(c.Units, scale);
             string place = TransmitHoldSentences.PlaceWords(c);
+            if (reported is int now && c.IsExceededBy(now) && (c.Reason == PowerCeilingReason.DummyLoad || c.AtFloor))
+                return c.Reason == PowerCeilingReason.DummyLoad
+                    ? Lexicon.Get("audio.transmit_hold.field_refused_dummy_load_not_held",
+                        ("watts", watts), ("actual", TransmitHoldSentences.Watts(now, scale)))
+                    : Lexicon.Get("audio.transmit_hold.field_refused_floor_not_held",
+                        ("watts", watts), ("place", place), ("actual", TransmitHoldSentences.Watts(now, scale)));
             if (c.Reason == PowerCeilingReason.DummyLoad)
                 return Lexicon.Get("audio.transmit_hold.field_refused_dummy_load", ("watts", watts));
             if (c.AtFloor)

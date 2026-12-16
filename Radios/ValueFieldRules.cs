@@ -77,6 +77,15 @@ namespace Radios
         }
 
         /// <summary>
+        /// Whether a field at its operator ceiling says why (the transmit power caps):
+        /// at or above a ceiling under the field's own maximum. A range collapsed to
+        /// one value (Dummy Load mode at zero, or a 6300 held at its 1 watt floor) says
+        /// it too, though that value is also the lowest (repair round 2, item 6).
+        /// </summary>
+        public static bool SaysCeilingReason(int value, int lowest, int highest, int max) =>
+            value >= highest && highest < max && (value > lowest || lowest == highest);
+
+        /// <summary>
         /// The unit as it reads after this value: "1 watt", "5 watts". A value
         /// that shows decimals keeps the plural ("1.00 watts"), and a unit that
         /// is not a plural word does not change: "dB", "dBm", "dBFS", "percent",
