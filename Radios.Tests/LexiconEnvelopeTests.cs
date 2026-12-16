@@ -3410,6 +3410,8 @@ namespace Radios.Tests
                 "audio.transmit_hold.field_reason_dummy_load",
                 "audio.transmit_hold.field_at_cap",
                 "audio.transmit_hold.field_above_cap",
+                // ...and #1161 B2 piece 7: the amplifier note. DRAFT.
+                "audio.transmit_hold.amplifier_note",
                 // ...and #1161 B2 piece 6: the off switch on the License tab, and
                 // the 60 m figures on the Per-radio settings tab. DRAFT.
                 "settings.license.say_transmit_hold_label",

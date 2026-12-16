@@ -732,6 +732,8 @@
   "audio.transmit_hold.field_reason_dummy_load": { "text": "held there by Dummy Load mode", "delivery": null },
   "audio.transmit_hold.field_at_cap": { "text": "{label} {value}{unit}, {reason}", "delivery": null },
   "audio.transmit_hold.field_above_cap": { "text": "{label} {value}{unit}, above {reason}", "delivery": null },
+  "_note_1161_amplifier": "DRAFT (junk box batch 34 lane B, 2026-12-16, #1161 B2 piece 7): said once per connection, the first time the transmit slice is at a place with a power limit (60 m, 30 m, or a licence class segment; never for Dummy Load mode) while an external amplifier the radio talks to is in operate. Never under the switch for the hold's sentences. {place} is a place_ key. Words for Codex.",
+  "audio.transmit_hold.amplifier_note": { "text": "An amplifier is in operate. The limit for {place} holds only the power this radio puts out to drive it, not the amplifier's output.", "delivery": null },
   "audio.ptt.check_microphone": "Check microphone",
   "audio.ptt.transmit_slice_not_heard": {"text": "The transmit slice could not be announced, so nothing was transmitted.", "delivery": null},
   "audio.ptt.transmit_slice_changed": {"text": "The transmit slice changed, so nothing was transmitted.", "delivery": null},

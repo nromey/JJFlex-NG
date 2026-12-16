@@ -473,4 +473,70 @@ public sealed class PowerHoldRigTests : IDisposable
         Drain();
         Assert.Contains("transmit set rfpower=80", PowerCommands);
     }
+
+    // ---- the amplifier note (B2 piece 7) ----
+
+    private int _amplifierAsked;
+
+    private void AmplifierInOperate(bool on) =>
+        _c.F.Rig.AmplifierInOperateForTests = () => { _amplifierAsked++; return on; };
+
+    private void Evaluate(string why)
+    {
+        _c.F.Rig.EvaluateTransmitHolds(why, null);
+        Drain();
+    }
+
+    private int AmplifierNotes => _said.Count(s => s.StartsWith("An amplifier is in operate.", StringComparison.Ordinal));
+
+    [Fact]
+    public void An_amplifier_in_operate_at_a_limit_is_noted_once_per_connection()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        AmplifierInOperate(true);
+        TransmitSliceTo(5.357);
+        Evaluate("test: into the segment");
+        Assert.Equal(1, AmplifierNotes);
+        Assert.Contains(_said, s => s.Contains(Lexicon.Get("audio.transmit_hold.place_segment"), StringComparison.Ordinal)
+                                    && s.StartsWith("An amplifier", StringComparison.Ordinal));
+        TransmitSliceTo(5.3305);
+        Evaluate("test: onto a channel");
+        Evaluate("test: again");
+        Assert.Equal(1, AmplifierNotes);
+        // A new connection says it again.
+        typeof(FlexBase).GetMethod("ForgetTransmitHolds", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_c.F.Rig, null);
+        Evaluate("test: after a reconnect");
+        Assert.Equal(2, AmplifierNotes);
+    }
+
+    [Fact]
+    public void The_amplifier_note_is_not_under_the_switch_for_the_holds_sentences()
+    {
+        _license.SayTransmitHoldChanges = false;
+        AmplifierInOperate(true);
+        TransmitSliceTo(5.357);
+        Evaluate("test: into the segment");
+        Assert.Equal(1, AmplifierNotes);
+    }
+
+    [Fact]
+    public void Control_no_amplifier_in_operate_no_limit_or_Dummy_Load_mode_says_no_note()
+    {
+        AmplifierInOperate(false);
+        TransmitSliceTo(5.357);
+        Evaluate("test: segment, amplifier in standby");
+        Assert.Equal(0, AmplifierNotes);
+
+        AmplifierInOperate(true);
+        _amplifierAsked = 0;
+        TransmitSliceTo(14.2);
+        Evaluate("test: 20 meters, no limit");
+        Assert.Equal(0, AmplifierNotes);
+        Assert.Equal(0, _amplifierAsked);   // never even asked off a limit
+
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        Evaluate("test: Dummy Load mode");
+        Assert.Equal(0, AmplifierNotes);
+    }
 }

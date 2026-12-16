@@ -199,6 +199,66 @@ namespace Radios
                 }
             }
             Perform(cause, power, filter, place, mode, license);
+            ConsiderAmplifierNote(power.Ceiling, cause);
+        }
+
+        // ---- The amplifier note (B2 piece 7) ----
+
+        /// <summary>1 once the amplifier note has been said this connection; reset by
+        /// <see cref="ForgetTransmitHolds"/>.</summary>
+        private int _amplifierNoteSaid;
+
+        /// <summary>1 once <see cref="OnAmplifierChangedForNote"/> is on the inventory,
+        /// which lives as long as the rig, so it is hooked once.</summary>
+        private int _amplifierNoteHooked;
+
+        /// <summary>Test seam: whether an amplifier is in operate, in place of the
+        /// radio's amplifier list. Null in production.</summary>
+        internal Func<bool>? AmplifierInOperateForTests;
+
+        /// <summary>
+        /// Once per connection, the first time the transmit slice is at a place with
+        /// a power limit while an external amplifier is in operate: the limit holds
+        /// the radio's own output, which drives the amplifier, never the amplifier's
+        /// (Noel's "yes" to the note, 2026-12-15). Never for Dummy Load mode, and
+        /// never under the switch for the hold's sentences.
+        /// </summary>
+        /// <remarks>
+        /// Read outside the hold's lock: the inventory takes FlexLib's amplifier
+        /// list lock, and taking ours first would invite the deadlock the inventory
+        /// warns about. The inventory is built on first need (it answers with the
+        /// current truth whenever it is asked) and its Changed event brings the note
+        /// back here, on the thread pool, for an amplifier put in operate while the
+        /// slice sits at a limit.
+        /// </remarks>
+        private void ConsiderAmplifierNote(PowerCeiling ceiling, string cause)
+        {
+            if (!AmplifierCapNote.Applies(ceiling) || System.Threading.Volatile.Read(ref _amplifierNoteSaid) != 0) return;
+            bool inOperate;
+            var seam = AmplifierInOperateForTests;
+            if (seam != null) inOperate = seam();
+            else
+            {
+                var inventory = Amplifiers;
+                if (System.Threading.Interlocked.Exchange(ref _amplifierNoteHooked, 1) == 0)
+                    inventory.Changed += OnAmplifierChangedForNote;
+                inOperate = inventory.ActiveAmplifier?.IsOperate == true;
+            }
+            if (!inOperate) return;
+            if (System.Threading.Interlocked.Exchange(ref _amplifierNoteSaid, 1) != 0) return;
+            string sentence = AmplifierCapNote.Sentence(ceiling);
+            Tracing.TraceLine("PowerHold amplifier note (" + cause + ", " + PowerHold.Describe(ceiling) + "): " + sentence, TraceLevel.Info);
+            SayTransmitHold(sentence, ordinary: true);
+        }
+
+        private void OnAmplifierChangedForNote(object? sender, EventArgs e)
+        {
+            if (System.Threading.Volatile.Read(ref _amplifierNoteSaid) != 0 || theRadio == null) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try { ConsiderAmplifierNote(CurrentPowerCeiling(), "amplifier changed"); }
+                catch (Exception ex) { Tracing.TraceLine("Transmit holds: amplifier note failed: " + ex.Message, TraceLevel.Error); }
+            });
         }
 
         private bool RfPowerChangesAllowedNow()
@@ -536,6 +596,7 @@ namespace Radios
                 _reportedPaMaxWatts = 0;
                 _rfPowerChangesAllowedReported = false;
                 _lastTransmitHoldTrace = "";
+                System.Threading.Interlocked.Exchange(ref _amplifierNoteSaid, 0);
                 System.Threading.Interlocked.Increment(ref _powerWriteGeneration);
                 System.Threading.Interlocked.Exchange(ref _rfWritesInFlight, 0);
                 System.Threading.Interlocked.Exchange(ref _tuneWritesInFlight, 0);
