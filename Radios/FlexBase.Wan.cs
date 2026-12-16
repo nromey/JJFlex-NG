@@ -1282,13 +1282,7 @@ namespace Radios
                 || connectResult == SmartLinkConnectResult.AuthFailed)
             {
                 Tracing.TraceLine($"setupRemote: {connectResult}; cycling WAN session and retrying with current sign-in ({sw.ElapsedMilliseconds}ms)", TraceLevel.Warning);
-                CycleWanSession("connect failed — possible stale pre-existing session");
-                if (_currentAccount != null)
-                {
-                    string silentJwt = GetJwtFromSavedAccount(_currentAccount, allowInteractiveLogin: false);
-                    if (!string.IsNullOrEmpty(silentJwt)) jwt = silentJwt;
-                }
-                connectResult = ConnectToSmartLink(jwt);
+                connectResult = CycleAndRetrySmartLink(ref jwt);
                 rv = connectResult == SmartLinkConnectResult.Success;
                 Tracing.TraceLine($"setupRemote: cycled retry returned {connectResult} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                 if (connectResult == SmartLinkConnectResult.NoRadios)
@@ -2511,6 +2505,32 @@ namespace Radios
         /// </summary>
         internal static int ListWaitFor(bool reusedAndAlreadyRegistered, int reusedSessionListWaitMs)
             => reusedAndAlreadyRegistered ? reusedSessionListWaitMs : FreshSessionListWaitMs;
+
+        /// <summary>
+        /// The first medicine for a SmartLink connect that failed (moved here
+        /// out of setupRemote for #1405, unchanged, so the startup auto-connect
+        /// takes the same one): cycle the WAN session, refresh the sign-in
+        /// silently when an account is held, and connect again. The retry dials
+        /// a fresh session, so it gets the full list wait. Most non-auth
+        /// failures here are the pre-existing-session trap: the server sends
+        /// the radio list once per TLS session, so a connect over a live
+        /// session can time out without any credential being wrong (Noel,
+        /// 2026-08-06, trace 203418). The silent refresh is also the right
+        /// first answer to AuthFailed: an expired id_token refreshes with no
+        /// form. Speaks nothing; the caller owns its sentences.
+        /// </summary>
+        /// <param name="jwt">The sign-in to retry with; replaced by the silent
+        /// refresh's when that gives one.</param>
+        private SmartLinkConnectResult CycleAndRetrySmartLink(ref string jwt)
+        {
+            CycleWanSession("connect failed — possible stale pre-existing session");
+            if (_currentAccount != null)
+            {
+                string silentJwt = GetJwtFromSavedAccount(_currentAccount, allowInteractiveLogin: false);
+                if (!string.IsNullOrEmpty(silentJwt)) jwt = silentJwt;
+            }
+            return ConnectToSmartLink(jwt);
+        }
 
         /// <summary>
         /// Connects to SmartLink server with the given JWT.

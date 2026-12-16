@@ -3677,7 +3677,20 @@ namespace Radios
             Tracing.TraceLine($"TryAutoConnectRemote: calling apiInit + ConnectToSmartLink ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
             apiInit();
             ConnectionProfiler.Current?.RecordEvent("auto_smartlink_connect_begin");
-            SmartLinkConnectResult connectResult = ConnectToSmartLink(jwt);
+            // The picker's pass's treatment (#1405, reusing #1387's): a session
+            // already connected and registered before this call gets the short
+            // list wait, and a failure is answered by cycling to a fresh session
+            // with the current sign-in. Before, a reused session that sent no
+            // list cost the startup connect the full ten seconds and then failed
+            // with no cycle at all.
+            SmartLinkConnectResult connectResult = ConnectToSmartLink(jwt, null, out _, reusedSessionListWaitMs: ReusedSessionListWaitMs);
+            if (connectResult == SmartLinkConnectResult.ConnectFailed
+                || connectResult == SmartLinkConnectResult.AuthFailed)
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: {connectResult}; cycling WAN session and retrying with current sign-in ({sw.ElapsedMilliseconds}ms)", TraceLevel.Warning);
+                connectResult = CycleAndRetrySmartLink(ref jwt);
+                Tracing.TraceLine($"TryAutoConnectRemote: cycled retry returned {connectResult} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+            }
             bool connected = connectResult == SmartLinkConnectResult.Success;
             ConnectionProfiler.Current?.RecordEvent("auto_smartlink_connect_end", new Dictionary<string, object>
             {
