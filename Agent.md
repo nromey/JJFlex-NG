@@ -9,6 +9,53 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-15 (COVERS 2026-12-14 04:40 TO 2026-12-15 21:30, MEASURED FROM `b4f41ef1`; SEALED THE MORNING OF 2026-12-16) — THE TESTER BUILD MERGED, CHECKED KEYED AND PUBLISHED; BATCH 33 AND REPAIR 9 ON MAIN; 60 METERS MEASURED ON THE 8600; JUNK BOX BATCH 34 BUILT IN TWO LANES; SPRINT 49'S WORDS APPLIED AND THE S3 EXPANDER ON THE 4.3 BRANCH
+
+*No night mode ran. Noel worked briefly after the last seal on 2026-12-14 (the words merge, by 05:30), then from about 12:17 to 21:30 on 2026-12-15, across two windows (junk box and sound processing). He said "morning" at 06:57 on 2026-12-16 and asked for this seal, which the junk box window ran.*
+
+**Main, `7a21b0a4`, pushed:**
+- The words for the tester build merged on his word (`25f428fa`, 2026-12-14 05:16), with the CLAUDE.md filter update (`4b0d4e3d`, 141 classes).
+- The tester build's keyed checks into the dummy load all passed (VOX at an owner connect, the Fix tool's rules question and its double press, the repeater offset on a real key). The reconcile after a dropped connection could not run and keeps #1288 open. Then the build was published as 4.1.16.3839; its publish found four help links naming a folder path (`c11c32c6`).
+- Repair 9 (#1288) and batch 33 lanes A, C, D and E (#1297, #1383, #1387, #1385) merged on his word at 14:18, rehearsed first. Radios.Tests 10,839 of 10,839; the WPF filter, now 143 classes, 2,031 of 2,031 (`7a21b0a4`).
+
+**Rulings of 2026-12-15:**
+- Keyed harness checks into the dummy load are NOT a supervised category; they run like any harness test.
+- A typed frequency stays open until Enter or Escape (#1414).
+- 60 meters: work if licensed, otherwise say why; the 2.8 kHz limit covers the segment as well as the channels (Part 97, saved locally the same day); narrow the receive filter as well as the transmit filter (#1418).
+- Dummy Load mode holds the lowest power the radio allows, says so and never refuses (1 W on the 6300); the microphone test stays at 0 W (#1390).
+- The noise layer's Escape undoes only that layer's own favourite changes (#736, 19:43).
+- Every Claude and Codex transcript is kept forever on the NAS, compressed, with a second copy on the D drive (#1422).
+
+**60 meters, measured on the 8600 with no keying:** the radio's interlock judges the passband's edges, not its width. The channel window is dial to dial plus 3,000 Hz. The interlock gives an empty reason until a key request, and a filter change flips it live. The tester's findings came from the new build.
+
+**Junk box batch 34, unmerged, both lanes stopped for Codex checks:**
+- Lane A, `junkbox/2026-12-15-batch-34` at `0c8ce977`, 14 commits: ten items (#1414, #1364, #1266, #1392, #1358, #1014, #1415, #1405, #1383's follow-up, #1419). Radios.Tests 10,880 of 10,880; the filter with six new classes 2,092 of 2,092.
+- Lane B, `junkbox/2026-12-15-power-caps` at `07aab11b`: part B1 in five commits (the power judge, the hold, Dummy Load mode, the key-down backstop, the 60 m filter hold). Radios.Tests 10,974 of 10,974; filter 2,034 of 2,034; 31 mutations, 30 red. Part B2 waits on the Codex check.
+
+**Sprint 49 (sound window):**
+- The approved words were applied to the audio lexicon on `sprint49/words` (588 rows reworded, 72 added).
+- The average-loudness expander detector (S3) merged onto the 4.3 branch after Noel heard it and Codex returned MERGE (`f8b8cdb8`).
+- The words branch had one repair round. Codex's recheck at `31ebfd24` says MERGE AFTER FIXES: two Escape problems still go against the 19:43 ruling. The layer claims an add that changed nothing on disk, so Escape can remove a favourite another copy of the app added; and the "Some noise settings stay changed" notice is chosen from an out-of-date list. Whether to run a second repair round waits on Noel.
+
+**Register:** #1412 to #1426 opened (fifteen, one a duplicate), every one targeted and prioritized. Two entries were both numbered #1422; the CW message reflected-power watch was renumbered #1426 on 2026-12-16. 768 open; 335 junk box entries, 0 unprioritized.
+
+**Codex:** four Sol runs on 2026-12-15 (the reply to the tester's December findings, the Sprint 49 words check and recheck, the S3 check), all logged in `codex-evaluation.md`.
+
+**Seal checks:**
+- The nightly promote is SKIPPED: the tester build is already published, and nothing newer on main has been exercised.
+- No vulnerable packages. Memory drift: 99 path and 64 symbol candidates, no new entry flagged.
+- Codex instruction tests 5 of 5, the prompt check positive, the sandbox healthy.
+- Six week-50 for-claude entries moved to the NAS. Both NVDA logs archived as `2026-12-15-*`.
+- MEMORY.md is 13.2 KB after its current-state line was trimmed (from 13.6), still over the 12 KB threshold; the banner sweep found nothing new to archive. A further cut is for a seal with time to choose what leaves the core.
+- **Drift flagged, not fixed:** CLAUDE.md step 2a says nothing backs up `%USERPROFILE%\.codex` (#575), but `backup-codex-to-nas.ps1` exists and has never run (there is no `historical\codex\` on the NAS). Its first run, and a read of its `auth.json` exclusion, are Noel's call (#1422). Step 3d's "32 files and 0.03 MB" is also stale: the AppData backup took 604 files and 492 MB, because #728 widened it on 2026-11-20.
+- Backups: memory, Claude state and AppData exited 0; the private tree exited 0 before and after the AAR. The Claude state backup pruned its oldest snapshot (2026-11-10) as usual, which is the behaviour #1422 means to end.
+
+**Next:** Codex checks on batch 34 lane A and lane B's B1 (Noel, 2026-12-16 06:58: no need to ask before launching today's runs); then B2, the repair rounds, the harness checks and the merge on his word. Noel's rulings on #1419, #1161, `FailureKind`, #1426 and #1423. The design session on #1416 and #1421. The Sprint 49 words second repair, on his word.
+
+### Rigmeter snapshot — end of 2026-12-15
+- **Main, since 2026-12-14:** 15 commits, +5,824 / -794 summed across commits (net +5,030). The repository size change is the same net +5,030 across 234 files. By type: C# +3,855 / -254, markdown +954 / -223, Python +753 / -138.
+- Batch 34's two lanes and Sprint 49 are unmerged and not counted.
+
 ## END-OF-DAY SEAL — 2026-12-14 (COVERS 2026-12-13 07:26 TO 2026-12-14 04:40, MEASURED FROM `085528c2`) — THE TESTER BUILD'S WORDS FINISHED AND REHEARSED GREEN; SPRINT 49 RULED AS 4.3 AND ITS PLACEHOLDER WORDS INVENTORIED; THE SIXTEENTH NIGHT MODE
 
 *Noel worked at the desk from 07:14 on 2026-12-13 and started night mode at 22:25. Two windows ran overnight: junk box and sound processing. He said "Morning." at 04:34 on 2026-12-14. Both windows replied wrapped up, and the junk box window ran this seal.*
