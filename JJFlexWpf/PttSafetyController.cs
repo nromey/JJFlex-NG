@@ -715,7 +715,11 @@ namespace JJFlexWpf
         /// </remarks>
         private void RadioKeyedItselfTone(Radios.FlexBase.CarrierRise rise)
         {
-            if (rise.Kind != Radios.FlexBase.CarrierRiseKind.NotAsked) return;
+            // A rise judged another station's is settled too (#1392, repair
+            // round 2, Codex's re-check): the handle it was judged on can be the
+            // PREVIOUS carrier's, still cached at Ready, while this line goes
+            // on to name our own. The settled decision asks the parsed line.
+            if (rise.Kind is not (Radios.FlexBase.CarrierRiseKind.NotAsked or Radios.FlexBase.CarrierRiseKind.AnotherStation)) return;
             if (OurOwnTransmitActivity()) return;
             // The rest is judged from the COMPLETED status line, a moment after
             // the rise (#1392, repair round 1). FlexLib raises Mox inside the
@@ -762,7 +766,7 @@ namespace JJFlexWpf
         /// <summary>The settled half of <see cref="RadioKeyedItselfTone"/>: owner and cause, from the parsed line. Any thread.</summary>
         private void DecideRadioKeyedItself(Radios.FlexBase.CarrierRise rise)
         {
-            try { DecideRadioKeyedItselfCore(rise); }
+            try { lock (_selfKeyedGate) DecideRadioKeyedItselfCore(rise); }
             catch (Exception ex)
             {
                 Tracing.TraceLine("PTT: a radio-keyed carrier could not be judged (" + ex.GetType().Name + "); no transmit beep", TraceLevel.Warning);
@@ -775,6 +779,21 @@ namespace JJFlexWpf
             if (OurOwnTransmitActivity()) return;
             Radios.FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
+            // A rise judged another station's is overturned only when the
+            // parsed line now names a handle that is not another client's
+            // (repair round 2): the stale handle of the previous carrier.
+            if (rise.Kind == Radios.FlexBase.CarrierRiseKind.AnotherStation)
+            {
+                bool stillForeign;
+                try { stillForeign = rig == null || rig.ReadTuneStanding().AnotherClient; }
+                catch { stillForeign = true; }
+                if (stillForeign)
+                {
+                    Tracing.TraceLine("PTT: the carrier the radio reported is still another station's after its line; no transmit beep", TraceLevel.Info);
+                    return;
+                }
+                Tracing.TraceLine("PTT: a rise judged on another station's cached handle; its line names this station, so it is judged again", TraceLevel.Info);
+            }
             // Still the carrier that rose: up, and no newer rise since.
             if (rig == null || !rig.Transmit || rig.LastCarrierOrigin != rise.Origin)
             {
@@ -1297,7 +1316,7 @@ namespace JJFlexWpf
                 // (repair round 5, Codex's #863 N2): a payment already under
                 // way finishes first, and none starts after. One the radio's
                 // own over still holds is kept aside (#1392, repair round 1).
-                ForgetEdgeTones(carryRadioOver: true);
+                SetEdgeTonesAsideForOurKey();
                 // The radio may still refuse this key (#1419). Opened BEFORE the
                 // write, so a warning the radio sends at once is held for this
                 // watch and not said beside it (repair round 1).
@@ -1549,6 +1568,10 @@ namespace JJFlexWpf
         private void KeyDownTone()
         {
             _keyedElsewhere = Radios.TransmitSliceNotice.PlaysTones(_getRigControl(), _config.ChirpEnabled);
+            // Whether the press joined an over the radio already sounded, read
+            // where the press first set the owed tones aside (repair round 2).
+            bool joined = _pressJoinedOver;
+            _pressJoinedOver = false;
             // This key owns its own key-up tone now, whatever a taken-over
             // send or a VOX send owed (#863 R3); a radio over's is kept aside
             // until this key is known to have gone out (#1392, repair round 1).
@@ -1556,8 +1579,41 @@ namespace JJFlexWpf
             // A key on the selected slice ends a remembered split, whichever
             // door it came through (#863, Codex's re-check F1).
             try { Radios.TransmitSliceNotice.KeyedWithoutNotice(_getRigControl()); } catch { }
+            // Our press joined a transmission the radio already holds and has
+            // already sounded (a hand microphone, a foot switch, VOX): one
+            // carrier, one rising tone (#1392, repair round 2, Codex's re-check).
+            if (joined)
+            {
+                Tracing.TraceLine("PTT: our key joins a transmission the radio already holds and has already sounded;"
+                    + " no second rising tone", TraceLevel.Info);
+                return;
+            }
+            if (_keyedElsewhere || _config.ChirpEnabled) KeyDownTonesPlayed++;
             if (_keyedElsewhere) EarconPlayer.TxElsewhereStartTone();
             else if (_config.ChirpEnabled) EarconPlayer.TxStartTone();
+        }
+
+        /// <summary>For tests: how many rising tones this controller's own keys played.</summary>
+        internal int KeyDownTonesPlayed { get; private set; }
+
+        /// <summary>Serialises the settled self-keyed decision with this controller's own key-down (#1392, repair round 2).</summary>
+        private readonly object _selfKeyedGate = new();
+
+        /// <summary>The press now keying found an over the radio holds and already sounded (#1392, repair round 2).</summary>
+        private bool _pressJoinedOver;
+
+        /// <summary>
+        /// A new key of ours sets every owed edge tone aside, BEFORE the key is
+        /// asked for (#863 N2), serialised with the settled decision about a
+        /// carrier the radio keyed itself (#1392, repair round 2, Codex's
+        /// re-check): that decision has either finished, so its rising tone has
+        /// played and its falling tone is owed and kept aside here, or it runs
+        /// after this, finds our key and stays silent. A debt is never
+        /// registered between the two, where the release would lose it.
+        /// </summary>
+        private void SetEdgeTonesAsideForOurKey()
+        {
+            lock (_selfKeyedGate) _pressJoinedOver = ForgetEdgeTones(carryRadioOver: true);
         }
 
         /// <summary>
@@ -1689,7 +1745,10 @@ namespace JJFlexWpf
         /// <see cref="PayStopToneCore"/> to owe again if our key never goes
         /// out (#1392, repair round 1). A drop or a teardown passes false and
         /// forgets that too.</param>
-        private void ForgetEdgeTones(bool carryRadioOver = false)
+        /// <returns>True when a radio over's falling tone was carried (#1392,
+        /// repair round 2): our key joins a transmission the radio already
+        /// holds and has already sounded.</returns>
+        private bool ForgetEdgeTones(bool carryRadioOver = false)
         {
             bool unpaid;
             bool carried = false;
@@ -1720,6 +1779,7 @@ namespace JJFlexWpf
                 Tracing.TraceLine("PTT: the falling " + (family == FallingTone.Elsewhere ? "three-note tone" : "chirp")
                     + " was NOT played: the radio had not reported receive for that transmission before a newer key,"
                     + " a drop or a teardown", TraceLevel.Info);
+            return carried;
         }
 
         /// <summary>This controller's own key, read back from the rig right after it was asked (repair round 9); null when the ask was refused.</summary>
@@ -2186,7 +2246,7 @@ namespace JJFlexWpf
             }
             State = PttState.Locked;
             // As at PttDown: owed falling tones are void before the key (#863 N2).
-            if (fromIdle) ForgetEdgeTones(carryRadioOver: true);
+            if (fromIdle) SetEdgeTonesAsideForOurKey();
             // The radio may still refuse this key (#1419), opened before the
             // write (repair round 1). From a held key the hold's own watch goes
             // on answering: it is the same key.

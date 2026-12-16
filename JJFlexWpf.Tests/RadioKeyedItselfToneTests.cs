@@ -357,6 +357,7 @@ public sealed class RadioKeyedItselfToneTests : IDisposable
         Assert.True(_controller.ChirpStopOwed);
 
         _controller.PttDown();
+        Assert.Equal(0, _controller.KeyDownTonesPlayed);      // one carrier, one rising tone (repair round 2)
         _r.RunQueued();                                       // our ON: the radio already transmits
         _controller.PttUp();
         _r.RunQueued();                                       // our OFF
@@ -380,5 +381,53 @@ public sealed class RadioKeyedItselfToneTests : IDisposable
         _controller.NoteRadioTransmit(true, rise);
         Assert.Equal(1, _controller.ElsewhereStartTonesPlayed);
         Assert.Equal(0, _controller.RadioKeyedStartTonesPlayed);
+    }
+
+    // ── Repair round 2 (Codex's re-check of #1392) ──
+
+    [Fact]
+    public void Control_a_press_with_no_over_up_plays_its_own_rising_tone()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.Equal(1, _controller.KeyDownTonesPlayed);
+        _controller.PttUp();
+    }
+
+    [Fact]
+    public void A_press_inside_an_over_nothing_sounded_still_plays_its_rising_tone()
+    {
+        // An over the radio keyed that got no beep of its own (nothing explains
+        // it: no hardware source, VOX off) has no carried tone; our press is
+        // then the only rising tone the operator hears.
+        AssertTheDeskIsSafe();
+        Vox(false);
+        _r.Interlock(InterlockState.Ready);
+        var rise = RadioRises();
+        _r.Interlock(InterlockState.Transmitting);
+        _controller.NoteRadioTransmit(true, rise);
+        Assert.Equal(0, _controller.RadioKeyedStartTonesPlayed);
+        _controller.PttDown();
+        Assert.Equal(1, _controller.KeyDownTonesPlayed);
+    }
+
+    [Fact]
+    public void A_local_rise_judged_on_a_stale_foreign_handle_still_beeps_once_its_line_names_us()
+    {
+        // The previous carrier was another station's; its handle is still cached
+        // at Ready when our own hand-mic line arrives, state before handle.
+        AssertTheDeskIsSafe();
+        _controller.SelfKeyedSettle = PttSafetyController.DefaultSelfKeyedSettle;
+        Vox(true);
+        OurClient(0x11111111);
+        TxClient(0x22222222);
+        _r.Interlock(InterlockState.Ready);
+        var rise = ParseInterlockLine("state=TRANSMITTING tx_client_handle=0x11111111 source=SW");
+        Assert.Equal(FlexBase.CarrierRiseKind.AnotherStation, rise.Kind);   // the stale handle, read at the state token
+        _controller.NoteRadioTransmit(true, rise);
+        Assert.True(Within(2000, () => _controller.SelfKeyedDecisions == 1), "the settled decision never ran");
+        Assert.Equal(1, _controller.RadioKeyedStartTonesPlayed);
+        Assert.True(_controller.ChirpStopOwed);
     }
 }
