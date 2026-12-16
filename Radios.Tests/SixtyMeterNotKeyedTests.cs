@@ -126,5 +126,18 @@ namespace Radios.Tests
             Assert.Equal(Lexicon.Get("audio.transmit_answer.transmitting_unconfirmed"), TuneAnswer.NotKeyedSentence(keyed, tune: false));
             Assert.Equal(Lexicon.Get("audio.transmit_answer.unconfirmed"), TuneAnswer.NotKeyedSentence(TuneReading.Unknown, tune: false));
         }
+
+        /// <summary>Repair round 2, item 14: a caller that only watched the radio sent
+        /// nothing, so the transmit form never says a transmit was sent.</summary>
+        [Fact]
+        public void The_transmit_forms_are_true_for_a_caller_that_only_observed()
+        {
+            foreach (var key in new[] { "audio.transmit_answer.unconfirmed", "audio.transmit_answer.transmitting_unconfirmed" })
+            {
+                string s = Lexicon.Get(key);
+                Assert.DoesNotContain("sent", s, StringComparison.OrdinalIgnoreCase);
+                Assert.StartsWith("The radio", s, StringComparison.Ordinal);
+            }
+        }
     }
 }
