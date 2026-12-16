@@ -1,0 +1,291 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Flex.Smoothlake.FlexLib;
+using Radios.Tests.StationConnect;
+using Xunit;
+using static Radios.Tests.ListenbackRoundTwoTests;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// The power caps on a real FlexBase over the vendored radio: the setter
+/// chokepoint, the hold's wiring to the radio's own reports, and Dummy Load
+/// mode as a ceiling. What reaches the wire is read from the fake transport.
+/// </summary>
+/// <remarks>
+/// The radio property handler is subscribed the way the ATU tests do it, so a
+/// status line takes the production path: FlexLib parses it, raises its change,
+/// and <c>radioPropertyChangedHandler</c> runs. Queued writes are run by
+/// <see cref="Drain"/>, as the command loop would.
+/// </remarks>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class PowerHoldRigTests : IDisposable
+{
+    private readonly RadioConfigStaticsScope _scope = new(nameof(PowerHoldRigTests));
+    private readonly RadioCase _c;
+    private readonly LicenseConfig _license = new() { Country = "US", EnforceTxRules = true, TxLockout = false };
+    private readonly List<string> _said = new();
+    private long _now = 100_000;
+    private long? _scheduled;
+
+    public PowerHoldRigTests()
+    {
+        _c = new RadioCase("power-hold-" + Guid.NewGuid().ToString("N"));
+        var radio = _c.F.Vendor.Radio;
+        var binding = new ObservationBindingFor(radio).Binding;
+        var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        radio.PropertyChanged += (s, e) => handler.Invoke(_c.F.Rig, new object[] { s!, e, binding });
+        _c.F.Rig.Callouts.OperatorLicense = () => _license;
+        _c.F.Rig.TransmitHoldClock = () => _now;
+        _c.F.Rig.TransmitHoldScheduleForTests = at => _scheduled = at;
+        _c.F.Rig.TransmitHoldSaid += s => _said.Add(s);
+        // The radio reports its powers: now they are readings, not placeholders.
+        _c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain();
+        _c.F.Vendor.Transport.Written.Clear();
+    }
+
+    public void Dispose()
+    {
+        _c.Dispose();
+        _scope.Dispose();
+    }
+
+    private void Drain()
+    {
+        while (_c.F.Rig.q.Count > 0) if (_c.F.Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+    }
+
+    private void TransmitSliceTo(double mhz, string mode = "USB")
+    {
+        VendorRadioFixture.SetFrequencyCache(_c.Tx, mhz);
+        Field(_c.Tx, "_demodMode", mode);
+    }
+
+    private IEnumerable<string> PowerCommands => _c.F.Vendor.Transport.Commands
+        .Where(c => c.StartsWith("transmit set rfpower=", StringComparison.Ordinal)
+                 || c.StartsWith("transmit set tunepower=", StringComparison.Ordinal));
+
+    private static int Value(string command) => int.Parse(command[(command.IndexOf('=') + 1)..]);
+
+    // ---- the setter chokepoint ----
+
+    [Fact]
+    public void A_write_above_the_segment_cap_is_written_at_the_cap()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Rig.XmitPower = 100;
+        _c.F.Rig.TunePower = 10;
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.Contains("transmit set tunepower=9", PowerCommands);
+        Assert.DoesNotContain(PowerCommands, c => Value(c) > 9);
+    }
+
+    [Fact]
+    public void Off_60_metres_the_chokepoint_writes_what_was_asked()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=50");
+        Drain();
+        _c.F.Rig.XmitPower = 100;
+        Drain();
+        Assert.Contains("transmit set rfpower=100", PowerCommands);
+    }
+
+    [Fact]
+    public void Dummy_load_released_in_the_segment_never_writes_above_the_cap()
+    {
+        // Engaged on 20 m at 100 W, moved into the segment, released.
+        TransmitSliceTo(14.2);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        Assert.Contains("transmit set rfpower=0", PowerCommands);
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Transport.Written.Clear();
+        _c.F.Rig.DummyLoadMode = false;
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.DoesNotContain(PowerCommands, c => Value(c) > 9);
+    }
+
+    [Fact]
+    public void The_box_off_lets_the_chokepoint_write_what_was_asked()
+    {
+        TransmitSliceTo(5.357);
+        _license.EnforceTxRules = false;
+        _c.F.Vendor.Status("transmit rfpower=50");
+        Drain();
+        Assert.Empty(PowerCommands);   // the box off: 50 in the segment is not lowered
+        _c.F.Rig.XmitPower = 100;
+        Drain();
+        Assert.Contains("transmit set rfpower=100", PowerCommands);
+    }
+
+    // ---- the hold on the radio's own reports ----
+
+    [Fact]
+    public void An_unmarked_report_above_the_cap_is_lowered_with_no_door_asked()
+    {
+        // The VOX positive control: power is a standing setting, so the hold limits
+        // whatever keys the radio, VOX and break-in included. No key-down judge is
+        // asked on the way.
+        int asked = 0;
+        _c.F.Rig.Callouts.JudgeTransmitHere = _ => { asked++; return TransmitVerdict.Allowed; };
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.Equal(0, asked);
+        Assert.Single(_said);
+    }
+
+    [Fact]
+    public void A_report_inside_a_write_of_ours_does_not_reach_the_hold()
+    {
+        TransmitSliceTo(5.357);
+        var mark = typeof(FlexBase).GetMethod("OurPowerWrite", BindingFlags.Static | BindingFlags.NonPublic)!;
+        using (((IDisposable)mark.Invoke(null, null)!))
+            _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Empty(PowerCommands);
+        // Positive control: the same report unmarked is lowered.
+        _c.F.Vendor.Status("transmit rfpower=99");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+    }
+
+    [Fact]
+    public void The_hold_writes_as_the_app_not_as_the_operator()
+    {
+        TransmitSliceTo(5.357);
+        int operatorChanges = 0;
+        _c.F.Rig.OperatorChangedRadioSetting += _ => operatorChanges++;
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.Equal(0, operatorChanges);
+    }
+
+    [Fact]
+    public void Leaving_puts_back_after_the_settle()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=50");
+        Drain();
+        _c.F.Vendor.Status("transmit rfpower=9");   // the radio's echo of our write
+        _c.F.Vendor.Transport.Written.Clear();
+        TransmitSliceTo(14.2);
+        _c.F.Rig.EvaluateTransmitHolds("test: left 60 m", null);
+        Assert.NotNull(_scheduled);
+        Drain();
+        Assert.Empty(PowerCommands);
+        _now = _scheduled!.Value;
+        _c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain();
+        Assert.Contains("transmit set rfpower=50", PowerCommands);
+    }
+
+    [Fact]
+    public void A_dropped_connection_forgets_what_the_hold_took()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=50");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        // The connection drops (ForgetPowerReports runs at connect, retry and drop).
+        typeof(FlexBase).GetMethod("ForgetPowerReports", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_c.F.Rig, null);
+        _c.F.Vendor.Status("transmit rfpower=9");
+        _c.F.Vendor.Transport.Written.Clear();
+        TransmitSliceTo(14.2);
+        _c.F.Rig.EvaluateTransmitHolds("test: left 60 m", null);
+        _now += HoldSlot<int>.SettleMs;
+        _c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain();
+        Assert.Empty(PowerCommands);
+    }
+
+    [Fact]
+    public void No_transmit_slice_of_ours_leaves_everything_alone()
+    {
+        Field(_c.Tx, "_isTransmitSlice", false);
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Empty(PowerCommands);
+    }
+
+    [Fact]
+    public void Power_changes_not_allowed_writes_nothing_and_says_so_once()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        _c.F.Vendor.Status("transmit rfpower=100");
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Empty(PowerCommands);
+        Assert.Single(_said);
+        // Allowed again: lowered at once.
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=1");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+    }
+
+    [Fact]
+    public void On_an_Aurora_the_segment_cap_is_written_in_its_own_units()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "AU-520");
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=40");
+        Drain();
+        // 9 W of 500 is 1.8 units, rounded down to 1 (5 W).
+        Assert.Contains("transmit set rfpower=1", PowerCommands);
+        Assert.Contains(_said, s => s.Contains("5 watts", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_reported_PA_maximum_above_the_model_raises_the_scale()
+    {
+        _c.F.Vendor.Status("transmit max_internal_pa_power=200");
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        // 9 W of 200 is 4.5 units, rounded down to 4.
+        Assert.Contains("transmit set rfpower=4", PowerCommands);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_is_held_after_band_memory_brings_power_back()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        _c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        _c.F.Vendor.Transport.Written.Clear();
+        // A band change: the radio's band memory restores that band's stored power.
+        TransmitSliceTo(7.2, "LSB");
+        _c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain();
+        Assert.Contains("transmit set rfpower=0", PowerCommands);
+        Assert.Contains("transmit set tunepower=0", PowerCommands);
+    }
+
+    [Fact]
+    public void Turning_the_rules_box_off_never_releases_dummy_load_mode()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        _license.EnforceTxRules = false;
+        _license.TxLockout = false;
+        _c.F.Rig.ReevaluateTransmitHolds("test: both boxes off");
+        Assert.True(_c.F.Rig.DummyLoadMode);
+        _c.F.Vendor.Transport.Written.Clear();
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Contains("transmit set rfpower=0", PowerCommands);
+    }
+}

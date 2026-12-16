@@ -3368,6 +3368,27 @@ namespace Radios.Tests
                 // ...and #1307 repair 6: a declined question refuses the check.
                 // Words approved by Noel 2026-12-11.
                 "audio.fixer.rules_question_declined",
+                // ...and #1161 (junk box batch 34 lane B): what the transmit
+                // power hold says. WORDING PLACEHOLDER: DRAFT.
+                "audio.transmit_hold.lowered",
+                "audio.transmit_hold.lowered_rule",
+                "audio.transmit_hold.lowered_floor",
+                "audio.transmit_hold.put_back",
+                "audio.transmit_hold.put_back_both",
+                "audio.transmit_hold.cannot_hold",
+                "audio.transmit_hold.gave_up",
+                "audio.transmit_hold.dummy_load_at",
+                "audio.transmit_hold.power_transmit",
+                "audio.transmit_hold.power_tune",
+                "audio.transmit_hold.power_both",
+                "audio.transmit_hold.place_channels",
+                "audio.transmit_hold.place_segment",
+                "audio.transmit_hold.place_sixty",
+                "audio.transmit_hold.place_thirty",
+                "audio.transmit_hold.place_class",
+                "audio.transmit_hold.watts",
+                "audio.transmit_hold.one_watt",
+                "audio.transmit_hold.no_rf",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the

@@ -1,0 +1,82 @@
+#nullable enable
+using System;
+using System.Globalization;
+
+namespace Radios
+{
+    /// <summary>
+    /// What the transmit holds say (the transmit power caps design, section 6):
+    /// one sentence per change the app actually made. Every word is a DRAFT
+    /// Lexicon key, for Codex and Noel; nothing here is final wording.
+    /// </summary>
+    internal static class TransmitHoldSentences
+    {
+        /// <summary>The power hold's sentence for <paramref name="d"/>, or null when it says nothing.</summary>
+        public static string? ForPower(PowerHoldDecision d, PowerScale scale)
+        {
+            switch (d.Say)
+            {
+                case PowerHoldSay.Lowered:
+                {
+                    int units = d.WriteRf ?? d.WriteTune ?? d.Ceiling.Units;
+                    string power = PowerWords(d.WriteRf.HasValue, d.WriteTune.HasValue);
+                    string watts = Watts(units, scale);
+                    string place = PlaceWords(d.Ceiling);
+                    return Lexicon.Get(d.Ceiling.AtFloor ? "audio.transmit_hold.lowered_floor"
+                        : d.Ceiling.IsSixtyMeter ? "audio.transmit_hold.lowered"
+                        : "audio.transmit_hold.lowered_rule",
+                        ("power", power), ("watts", watts), ("place", place));
+                }
+                case PowerHoldSay.PutBack:
+                {
+                    if (d.WriteRf is int rf && d.WriteTune is int tune && rf != tune)
+                        return Lexicon.Get("audio.transmit_hold.put_back_both",
+                            ("rf", Watts(rf, scale)), ("tune", Watts(tune, scale)));
+                    int units = d.WriteRf ?? d.WriteTune ?? 0;
+                    return Lexicon.Get("audio.transmit_hold.put_back",
+                        ("power", PowerWords(d.WriteRf.HasValue, d.WriteTune.HasValue)), ("watts", Watts(units, scale)));
+                }
+                case PowerHoldSay.CannotHold:
+                    return Lexicon.Get("audio.transmit_hold.cannot_hold", ("place", PlaceWords(d.Ceiling)));
+                case PowerHoldSay.GaveUp:
+                    return Lexicon.Get("audio.transmit_hold.gave_up", ("place", PlaceWords(d.Ceiling)));
+                case PowerHoldSay.DummyLoadAt:
+                    return Lexicon.Get("audio.transmit_hold.dummy_load_at", ("watts", Watts(d.ActualRf ?? 0, scale)));
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>"Transmit power", "Tune power", or both.</summary>
+        internal static string PowerWords(bool rf, bool tune) =>
+            Lexicon.Get(rf && tune ? "audio.transmit_hold.power_both"
+                : tune ? "audio.transmit_hold.power_tune" : "audio.transmit_hold.power_transmit");
+
+        /// <summary>The place a ceiling names, in words.</summary>
+        internal static string PlaceWords(PowerCeiling c) => Lexicon.Get(c.Reason switch
+        {
+            PowerCeilingReason.SixtyMeterChannel => "audio.transmit_hold.place_channels",
+            PowerCeilingReason.SixtyMeterSegment => "audio.transmit_hold.place_segment",
+            PowerCeilingReason.SixtyMeterOutside => "audio.transmit_hold.place_sixty",
+            PowerCeilingReason.ThirtyMeter => "audio.transmit_hold.place_thirty",
+            PowerCeilingReason.ClassSegment => "audio.transmit_hold.place_class",
+            _ => "audio.transmit_hold.place_sixty",
+        });
+
+        /// <summary>
+        /// A setting in words, as the watts it nominally gives: "9 watts", "1 watt",
+        /// and for 0 "zero, so nothing is transmitted" (on an Aurora a figure under
+        /// 5 W rounds to 0 units, which is no RF at all, and the sentence must say so).
+        /// </summary>
+        internal static string Watts(int units, PowerScale scale)
+        {
+            if (units <= 0) return Lexicon.Get("audio.transmit_hold.no_rf");
+            double w = scale.WattsAt(units);
+            if (Math.Abs(w - 1.0) < 0.001) return Lexicon.Get("audio.transmit_hold.one_watt");
+            string n = Math.Abs(w - Math.Round(w)) < 0.001
+                ? ((int)Math.Round(w)).ToString(CultureInfo.InvariantCulture)
+                : w.ToString("0.#", CultureInfo.InvariantCulture);
+            return Lexicon.Get("audio.transmit_hold.watts", ("watts", n));
+        }
+    }
+}

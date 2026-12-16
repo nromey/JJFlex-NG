@@ -1,0 +1,320 @@
+#nullable enable
+using System.Linq;
+using Xunit;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// The power hold's state machine (the transmit power caps design, section 4.3,
+/// and the brief's transmit-path requirements), driven with readings, no radio.
+/// </summary>
+public sealed class PowerHoldTests
+{
+    private static readonly PowerCeiling Segment = new(PowerCeilingReason.SixtyMeterSegment, 9, 9);
+    private static readonly PowerCeiling Channel = new(PowerCeilingReason.SixtyMeterChannel, 100, 100);
+    private static readonly PowerCeiling ChannelAt50 = new(PowerCeilingReason.SixtyMeterChannel, 50, 50);
+    private static readonly PowerCeiling DummyLoad = new(PowerCeilingReason.DummyLoad, 0, 0);
+    private static readonly PowerCeiling DummyLoadFloor = new(PowerCeilingReason.DummyLoad, 1, 1, AtFloor: true);
+
+    private long _now = 1_000;
+
+    private PowerHoldReading R(PowerCeiling ceiling, int? rf, int? tune = 5, bool known = true, bool allowed = true,
+        HeldPower? raised = null) =>
+        new() { Ceiling = ceiling, PlaceKnown = known, Rf = rf, Tune = tune, ChangesAllowed = allowed, NowMs = _now, Raised = raised };
+
+    // ---- lowering ----
+
+    [Fact]
+    public void An_unmarked_report_above_the_cap_is_lowered_and_said()
+    {
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(Segment, 100, raised: HeldPower.Transmit));
+        Assert.Equal(9, d.WriteRf);
+        Assert.Null(d.WriteTune);   // tune 5 is under the cap
+        Assert.Equal(PowerHoldSay.Lowered, d.Say);
+    }
+
+    [Fact]
+    public void Power_already_under_the_cap_is_left_alone_and_nothing_is_said()
+    {
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(Segment, 9));
+        Assert.Null(d.WriteRf);
+        Assert.Equal(PowerHoldSay.None, d.Say);
+        Assert.False(hold.Holding);
+    }
+
+    [Fact]
+    public void Tune_power_is_held_at_the_cap_too_and_one_sentence_covers_both()
+    {
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(Segment, 100, tune: 10));
+        Assert.Equal(9, d.WriteRf);
+        Assert.Equal(9, d.WriteTune);
+        Assert.Equal(PowerHoldSay.Lowered, d.Say);
+    }
+
+    [Fact]
+    public void The_displaced_value_is_recorded_once_per_stay()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        Assert.Equal(50, hold.Slot(HeldPower.Transmit).Displaced);
+        _now += 30_000;   // long after: not band memory
+        hold.Evaluate(R(Segment, 80, raised: HeldPower.Transmit));   // a raise from elsewhere
+        Assert.Equal(50, hold.Slot(HeldPower.Transmit).Displaced);
+    }
+
+    [Fact]
+    public void A_placeholder_power_is_never_acted_on()
+    {
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(Segment, null, tune: null));
+        Assert.Null(d.WriteRf);
+        Assert.Null(d.WriteTune);
+        Assert.False(hold.Holding);
+    }
+
+    // ---- the place not known ----
+
+    [Fact]
+    public void With_the_transmit_slice_unknown_nothing_is_lowered_and_nothing_put_back()
+    {
+        var hold = new PowerHold();
+        // Not known: no lowering, though power is far above any cap.
+        Assert.Null(hold.Evaluate(R(Segment, 100, known: false)).WriteRf);
+        // Known: lowered, and a stay begins.
+        Assert.Equal(9, hold.Evaluate(R(Segment, 100)).WriteRf);
+        // The slice becomes unreadable (designation change, TXFrequency 0): the
+        // stay is left alone, never put back.
+        _now += 10_000;
+        var d = hold.Evaluate(R(PowerCeiling.None, 9, known: false));
+        Assert.Null(d.WriteRf);
+        Assert.True(hold.Holding);
+        _now += 10_000;
+        d = hold.Evaluate(R(PowerCeiling.None, 9, known: false));
+        Assert.Null(d.WriteRf);
+        Assert.True(hold.Holding);
+    }
+
+    // ---- putting back ----
+
+    [Fact]
+    public void Leaving_puts_back_only_after_the_settle_and_only_what_is_still_ours()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        _now += 5_000;
+        var leaving = hold.Evaluate(R(PowerCeiling.None, 9));
+        Assert.Null(leaving.WriteRf);
+        Assert.Equal(_now + HoldSlot<int>.SettleMs, leaving.EvaluateAgainAtMs);
+        _now += HoldSlot<int>.SettleMs;
+        var back = hold.Evaluate(R(PowerCeiling.None, 9));
+        Assert.Equal(50, back.WriteRf);
+        Assert.Equal(PowerHoldSay.PutBack, back.Say);
+        Assert.False(hold.Holding);
+    }
+
+    [Fact]
+    public void Band_memory_after_the_frequency_wins_and_nothing_is_put_back()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        _now += 5_000;
+        hold.Evaluate(R(PowerCeiling.None, 9));              // the frequency event first
+        _now += 400;
+        hold.Evaluate(R(PowerCeiling.None, 100, raised: HeldPower.Transmit));   // then the new band's stored power
+        _now += HoldSlot<int>.SettleMs;
+        var after = hold.Evaluate(R(PowerCeiling.None, 100));
+        Assert.Null(after.WriteRf);
+        Assert.Equal(PowerHoldSay.None, after.Say);
+        Assert.False(hold.Holding);
+    }
+
+    [Fact]
+    public void Band_memory_before_the_frequency_is_what_is_put_back()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        _now += 5_000;
+        // The new band's stored power arrives while the slice still reads 60 m:
+        // lowered, correctly for what the hold knows.
+        var lowered = hold.Evaluate(R(Segment, 100, raised: HeldPower.Transmit));
+        Assert.Equal(9, lowered.WriteRf);
+        _now += 50;
+        hold.Evaluate(R(PowerCeiling.None, 9));              // then the frequency
+        _now += HoldSlot<int>.SettleMs;
+        var back = hold.Evaluate(R(PowerCeiling.None, 9));
+        Assert.Equal(100, back.WriteRf);                     // the new band's own power, not 50
+    }
+
+    [Fact]
+    public void Segment_to_channel_keeps_the_stay_and_puts_back_capped_by_the_channel()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 80));
+        var onChannel = hold.Evaluate(R(ChannelAt50, 9));
+        Assert.Equal(50, onChannel.WriteRf);                 // 80 capped by the channel's 50
+        Assert.Equal(PowerHoldSay.PutBack, onChannel.Say);
+        Assert.True(hold.Holding);                           // the stay goes on: 30 W still owed
+        Assert.Equal(80, hold.Slot(HeldPower.Transmit).Displaced);
+        var backToSegment = hold.Evaluate(R(Segment, 50));
+        Assert.Equal(9, backToSegment.WriteRf);
+        Assert.Equal(80, hold.Slot(HeldPower.Transmit).Displaced);   // still the first record
+        var onFullChannel = hold.Evaluate(R(Channel, 9));
+        Assert.Equal(80, onFullChannel.WriteRf);
+        Assert.False(hold.Holding);
+    }
+
+    [Fact]
+    public void A_value_that_is_no_longer_ours_drops_the_record_silently()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        var d = hold.Evaluate(R(Segment, 5));               // something lowered it further
+        Assert.Null(d.WriteRf);
+        Assert.Equal(PowerHoldSay.None, d.Say);
+        Assert.False(hold.Holding);
+    }
+
+    [Fact]
+    public void Turning_the_box_off_puts_back_and_stops_the_hold()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        // The box off: the judge returns no ceiling at the same place.
+        hold.Evaluate(R(PowerCeiling.None, 9));
+        _now += HoldSlot<int>.SettleMs;
+        Assert.Equal(50, hold.Evaluate(R(PowerCeiling.None, 9)).WriteRf);
+        Assert.Null(hold.Evaluate(R(PowerCeiling.None, 100, raised: HeldPower.Transmit)).WriteRf);   // nothing held now
+    }
+
+    // ---- the radio's own refusal and the write war ----
+
+    [Fact]
+    public void Power_changes_not_allowed_writes_nothing_and_says_once()
+    {
+        var hold = new PowerHold();
+        var first = hold.Evaluate(R(Segment, 100, allowed: false));
+        Assert.Null(first.WriteRf);
+        Assert.Equal(PowerHoldSay.CannotHold, first.Say);
+        var second = hold.Evaluate(R(Segment, 100, allowed: false, raised: HeldPower.Transmit));
+        Assert.Null(second.WriteRf);
+        Assert.Equal(PowerHoldSay.None, second.Say);
+        // Allowed again: the hold lowers.
+        Assert.Equal(9, hold.Evaluate(R(Segment, 100)).WriteRf);
+    }
+
+    [Fact]
+    public void The_write_war_guard_gives_up_for_the_stay_and_says_so_once()
+    {
+        var hold = new PowerHold();
+        Assert.Equal(9, hold.Evaluate(R(Segment, 100)).WriteRf);
+        PowerHoldDecision d = PowerHoldDecision.Nothing;
+        int writes = 1;
+        for (int i = 0; i < HoldSlot<int>.WarRaises; i++)
+        {
+            _now += 500;
+            d = hold.Evaluate(R(Segment, 100, raised: HeldPower.Transmit));
+            if (d.WriteRf.HasValue) writes++;
+        }
+        Assert.Equal(PowerHoldSay.GaveUp, d.Say);
+        Assert.Equal(HoldSlot<int>.WarRaises, writes);   // the raise that trips the guard is not answered
+        _now += 500;
+        var after = hold.Evaluate(R(Segment, 100, raised: HeldPower.Transmit));
+        Assert.Null(after.WriteRf);
+        Assert.Equal(PowerHoldSay.None, after.Say);
+    }
+
+    [Fact]
+    public void Raises_spread_wider_than_the_window_are_not_a_war()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 100));
+        for (int i = 0; i < HoldSlot<int>.WarRaises + 2; i++)
+        {
+            _now += HoldSlot<int>.WarWindowMs;
+            Assert.Equal(9, hold.Evaluate(R(Segment, 100, raised: HeldPower.Transmit)).WriteRf);
+        }
+    }
+
+    // ---- Dummy Load mode ----
+
+    [Fact]
+    public void Dummy_load_mode_lowers_with_no_transmit_slice_and_records_nothing()
+    {
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(DummyLoad, 100, tune: 10, known: false, raised: HeldPower.Transmit));
+        Assert.Equal(0, d.WriteRf);
+        Assert.Equal(0, d.WriteTune);
+        Assert.Equal(PowerHoldSay.None, d.Say);   // its own sentence is the setter's caller's
+        Assert.False(hold.Holding);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_survives_a_band_change()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(DummyLoad, 0, tune: 0));
+        // Band memory brings 100 W and 10 W in on the new band.
+        var d = hold.Evaluate(R(DummyLoad, 100, tune: 10, raised: HeldPower.Transmit));
+        Assert.Equal(0, d.WriteRf);
+        Assert.Equal(0, d.WriteTune);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_holds_the_floor_on_a_floored_radio()
+    {
+        var hold = new PowerHold();
+        Assert.Equal(1, hold.Evaluate(R(DummyLoadFloor, 100)).WriteRf);
+        Assert.Null(hold.Evaluate(R(DummyLoadFloor, 0)).WriteRf);   // Test your microphone's 0 is under it
+    }
+
+    [Fact]
+    public void Dummy_load_mode_never_gives_up_silently_and_says_the_real_power_once()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(DummyLoad, 100));
+        PowerHoldDecision d = PowerHoldDecision.Nothing;
+        int said = 0;
+        for (int i = 0; i < HoldSlot<int>.WarRaises + 3; i++)
+        {
+            _now += 200;
+            d = hold.Evaluate(R(DummyLoad, 100, raised: HeldPower.Transmit));
+            if (d.Say == PowerHoldSay.DummyLoadAt) { said++; Assert.Equal(100, d.ActualRf); }
+        }
+        Assert.Equal(1, said);
+        // It keeps going: a write once the guard window has passed.
+        _now += HoldSlot<int>.WarWindowMs;
+        Assert.Equal(0, hold.Evaluate(R(DummyLoad, 100, raised: HeldPower.Transmit)).WriteRf);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_with_power_changes_not_allowed_says_the_real_power_once_and_writes_nothing()
+    {
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(DummyLoad, 40, allowed: false));
+        Assert.Null(d.WriteRf);
+        Assert.Equal(PowerHoldSay.DummyLoadAt, d.Say);
+        Assert.Equal(40, d.ActualRf);
+        Assert.Equal(PowerHoldSay.None, hold.Evaluate(R(DummyLoad, 40, allowed: false)).Say);
+    }
+
+    [Fact]
+    public void Dummy_load_mode_leaves_a_60_metre_stay_alone()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        hold.Evaluate(R(DummyLoad, 9));
+        Assert.Equal(50, hold.Slot(HeldPower.Transmit).Displaced);
+    }
+
+    [Fact]
+    public void A_disconnect_drops_every_record()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 50));
+        hold.Drop();
+        Assert.False(hold.Holding);
+    }
+}

@@ -118,6 +118,8 @@ namespace Radios
             _tunePowerHeard = _tunePowerSeenNonZero = false;
             _transmitProfileHeard = false;
             System.Threading.Interlocked.Exchange(ref _firstPowerReportMs, 0);
+            // The transmit holds' records are this connection's only.
+            ForgetTransmitHolds();
         }
 
         /// <summary>

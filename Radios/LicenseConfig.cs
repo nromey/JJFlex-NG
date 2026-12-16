@@ -42,10 +42,20 @@ namespace Radios
         /// the segment, with the whole emission inside and no wider than 2.8 kHz
         /// (<see cref="SixtyMeterChannels.JudgeTransmission"/>). Independent of
         /// <see cref="TxLockout"/>. A country with no 60 m table is never judged.
-        /// The power limits are NOT enforced yet (#1311). When false, no 60 m rule
-        /// is applied at transmit time.
+        /// The power limits are held by the transmit power hold under this box
+        /// (<see cref="PowerCeiling"/>). When false, no 60 m rule is applied at
+        /// transmit time and no 60 m power cap is held.
         /// </summary>
         public bool EnforceTxRules { get; set; } = true;
+
+        /// <summary>
+        /// When true (the default), the transmit power hold says when it lowers
+        /// power for a cap and when it puts power back. Per operator. Covers
+        /// those two sentences only: the hold saying it cannot hold a cap or has
+        /// given up, Dummy Load mode's sentences and anything about an amplifier
+        /// are always said.
+        /// </summary>
+        public bool SayTransmitHoldChanges { get; set; } = true;
 
         /// <summary>
         /// The operator's license, from the ONE file every reader and writer

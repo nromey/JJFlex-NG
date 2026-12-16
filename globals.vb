@@ -4033,6 +4033,16 @@ Module globals
     End Function
 
     ''' <summary>
+    ''' The operator's licence settings, for the radio layer's transmit holds
+    ''' (the power caps and the 60 m filter hold): the same LicenseConfig the
+    ''' transmit rules judge with. Nothing when Home is not built yet, and the
+    ''' holds then lower nothing and put nothing back (Dummy Load mode aside).
+    ''' </summary>
+    Private Function operatorLicenseForHolds() As Radios.LicenseConfig
+        Return WpfMainWindow?.FreqHandlers?.License
+    End Function
+
+    ''' <summary>
     ''' Show the one-time "Try Modern UI?" prompt for existing operators
     ''' who predate the UIMode feature.
     ''' </summary>
@@ -5684,6 +5694,7 @@ Module globals
             ' The transmit rules (the TX band lockout and the 60 m rules, #1310,
             ' #1161, #1307): the radio layer asks the application's one judge.
             OpenParms.JudgeTransmitHere = AddressOf judgeTransmitHere
+            OpenParms.OperatorLicense = AddressOf operatorLicenseForHolds
             OpenParms.StationName = StationName
             OpenParms.BrailleCells = CurrentOp.BrailleDisplaySize
             OpenParms.License = CurrentOp.License

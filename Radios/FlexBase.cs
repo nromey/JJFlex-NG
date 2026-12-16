@@ -5508,6 +5508,7 @@ namespace Radios
                     Tracing.TraceLine("RFPower:" + theRadio.RFPower, TraceLevel.Info);
                     _XmitPower = theRadio.RFPower;
                     NoteRfPowerEvent(theRadio.RFPower);
+                    PowerHoldOnReport(HeldPower.Transmit);
                     break;
                 case "SimpleVOXEnable":
                     Tracing.TraceLine("SimpleVOXEnable:" + r.SimpleVOXEnable.ToString(), TraceLevel.Info);
@@ -5519,6 +5520,7 @@ namespace Radios
                 case "TransmitSlice":
                     {
                         Slice s = r.TransmitSlice;
+                        EvaluateTransmitHolds("transmit slice changed", null);
                         if (s == null)
                         {
                             Tracing.TraceLine("TransmitSlice:null", TraceLevel.Info);
@@ -5538,6 +5540,11 @@ namespace Radios
                     Tracing.TraceLine("TunePower:" + r.TunePower, TraceLevel.Info);
                     _TunePower = r.TunePower;
                     NoteTunePowerEvent(r.TunePower);
+                    PowerHoldOnReport(HeldPower.Tune);
+                    break;
+                case "TXRFPowerChangesAllowed":
+                case "MaxInternalPaPowerWatts":
+                    NoteTransmitHoldRadioProperty(r, e.PropertyName);
                     break;
                 case "TXAllowed":
                     // See _txAllowedReported: this notification is the proof
@@ -6763,6 +6770,7 @@ namespace Radios
             {
                 mySliceAdded = true;
                 slc.PropertyChanged += new PropertyChangedEventHandler(slicePropertyChangedHandler);
+                slc.PropertyChanged += TransmitHoldSliceChanged;
                 // #1288, decision 8: the transmit offset follows the repeater
                 // direction and size the radio reports, from the moment a slice
                 // of ours arrives (a reconnect brings the direction and size
@@ -13362,6 +13370,8 @@ namespace Radios
             }
             set
             {
+                // The power caps' chokepoint: never written above the ceiling that applies now.
+                value = ClampToPowerCeiling(value, "XmitPower");
                 NoteRadioSettingWritten("XmitPower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Inside a check's restore the write carries its own reply (round 1030 repairs).
                 string rf = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -13429,6 +13439,8 @@ namespace Radios
             }
             set
             {
+                // The power caps' chokepoint: never written above the ceiling that applies now.
+                value = ClampToPowerCeiling(value, "TunePower");
                 NoteRadioSettingWritten("TunePower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Inside a check's restore the write carries its own reply (round 1030 repairs).
                 string tune = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -14318,6 +14330,14 @@ namespace Radios
             /// (FlexBase.TransmitRules.cs).
             /// </summary>
             public Func<bool, TransmitVerdict> JudgeTransmitHere;
+            /// <summary>
+            /// The operator's licence settings, for the transmit holds (the power
+            /// caps and the 60 m filter hold, FlexBase.PowerHold.cs): the same
+            /// LicenseConfig the transmit rules judge with. Left unset, or
+            /// returning null, the holds lower nothing and put nothing back
+            /// (Dummy Load mode aside, which needs no licence).
+            /// </summary>
+            public Func<LicenseConfig> OperatorLicense;
             /// <summary>
             /// Station name
             /// </summary>
