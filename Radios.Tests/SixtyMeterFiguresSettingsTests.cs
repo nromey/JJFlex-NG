@@ -21,6 +21,7 @@ namespace Radios.Tests;
 /// PowerHoldRigTests (a higher figure saved while staying in the segment is
 /// never written; a lower one is).
 /// </remarks>
+[Collection(RadioConfigStaticsCollection.Name)]
 public class SixtyMeterFiguresSettingsTests
 {
     private static string Source(string file) =>

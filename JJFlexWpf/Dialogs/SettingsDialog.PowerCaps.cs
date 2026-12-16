@@ -116,9 +116,9 @@ namespace JJFlexWpf.Dialogs
             }
             RadioProfileStatusText.Text = Lexicon.Get("settings.profile.sixty_power_invalid",
                 ("disp", RadioProfilePickerModel.LabelFor(RadioConfig.LoadForRadio(radioId))),
-                ("max", PowerCeilingFigures.MaxFigureWatts));
+                ("max", PowerCeilingFigures.FigureCeilingWatts));
             ScreenReaderOutput.Speak(Lexicon.Get("settings.profile.sixty_power_invalid_spoken",
-                ("max", PowerCeilingFigures.MaxFigureWatts)), VerbosityLevel.Terse, interrupt: true);
+                ("max", PowerCeilingFigures.FigureCeilingWatts)), VerbosityLevel.Terse, interrupt: true);
             (channelOk ? SixtyMeterSegmentCapBox : SixtyMeterChannelCapBox).Focus();
             return false;
         }

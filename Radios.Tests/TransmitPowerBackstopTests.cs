@@ -11,6 +11,7 @@ namespace Radios.Tests;
 /// Q1): pure judgement and its merge into the rules' verdict, the sentences,
 /// and an audit that the one judge every door asks carries it.
 /// </summary>
+[Collection(RadioConfigStaticsCollection.Name)]
 public sealed class TransmitPowerBackstopTests
 {
     private static readonly PowerCeiling Segment = new(PowerCeilingReason.SixtyMeterSegment, 9, 9);

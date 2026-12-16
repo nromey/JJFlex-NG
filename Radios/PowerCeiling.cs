@@ -122,11 +122,11 @@ namespace Radios
 
         /// <summary>The largest figure Settings takes, in watts: the largest PA among
         /// the radios supported, an Aurora's 500 W.</summary>
-        public const int MaxFigureWatts = PowerScale.AuroraPaCeilingWatts;
+        public const int FigureCeilingWatts = PowerScale.AuroraPaCeilingWatts;
 
         /// <summary>
         /// A figure as typed in Settings: empty is no cap for that place (null), and a
-        /// whole number of watts from 0 to <see cref="MaxFigureWatts"/> is that figure.
+        /// whole number of watts from 0 to <see cref="FigureCeilingWatts"/> is that figure.
         /// Anything else is refused, so a figure is never guessed at.
         /// </summary>
         public static bool TryParseFigure(string? text, out int? watts)
@@ -135,7 +135,7 @@ namespace Radios
             string t = (text ?? "").Trim();
             if (t.Length == 0) return true;
             if (!int.TryParse(t, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int w)
-                || w > MaxFigureWatts) return false;
+                || w > FigureCeilingWatts) return false;
             watts = w;
             return true;
         }

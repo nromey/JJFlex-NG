@@ -11,6 +11,7 @@ namespace Radios.Tests
     /// form for push to talk, the lock and the radio's own warning, while the
     /// default keeps today's tune words.
     /// </summary>
+    [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class SixtyMeterNotKeyedTests
     {
         public SixtyMeterNotKeyedTests() => Lexicon.Load(Lexicon.Partitions);
