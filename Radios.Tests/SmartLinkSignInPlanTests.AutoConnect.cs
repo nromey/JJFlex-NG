@@ -193,6 +193,91 @@ namespace Radios.Tests
             Assert.Equal(before, (bool)apiStarted.GetValue(null)!);
         }
 
+        // ── Repair round 2 (#1405): the whole startup walk, not just its leg ──
+
+        /// <summary>
+        /// The startup walk itself, <c>TryAutoConnect</c>, with the radio's
+        /// stored path chain as given (an empty one means the derived chain,
+        /// SmartLink first then local, for a remote radio), and Escape on the
+        /// Connecting window during the leg's first, stalled wait. The chain is
+        /// put back afterwards. Counts the local leg's API starts.
+        /// </summary>
+        private (bool connected, bool saidItFailed, int localStarts, long cancelledAt, long walkMs) RunTheWalkAndCancel(
+            FlexBase rig, SmartLinkAccount account, System.Collections.Generic.List<ConnectPathKind> chain)
+        {
+            int localStarts = 0;
+            rig.ApiInitOverride = force => { if (force) localStarts++; };
+            var config = new AutoConnectConfig
+            {
+                Enabled = true,
+                RadioSerial = Radio6300,
+                RadioName = "Test 6300",
+                IsRemote = true,
+                SmartLinkAccountEmail = account.Email,
+            };
+            var stored = RadioConfig.LoadForRadio(Radio6300);
+            var heldChain = stored.PathChain;
+            stored.PathChain = chain;
+            Assert.True(stored.SaveForRadio(Radio6300), "the test could not store the radio's path chain");
+            long cancelledAt = -1;
+            var sw = Stopwatch.StartNew();
+            var escape = new System.Threading.Thread(() =>
+            {
+                System.Threading.Thread.Sleep(500);
+                rig.RequestCancel();
+                cancelledAt = sw.ElapsedMilliseconds;
+            }) { IsBackground = true };
+            try
+            {
+                FlexBase.SharedAccountManager.SaveAccount(account);
+                escape.Start();
+                bool connected = rig.TryAutoConnect(config, 3000);
+                long walkMs = sw.ElapsedMilliseconds;
+                Assert.True(escape.Join(5000), "the cancel thread never finished");
+                return (connected, rig.AutoConnectSaidItFailed, localStarts, cancelledAt, walkMs);
+            }
+            finally
+            {
+                FlexBase.SharedAccountManager.DeleteAccount(account.FriendlyName);
+                var back = RadioConfig.LoadForRadio(Radio6300);
+                back.PathChain = heldChain;
+                back.SaveForRadio(Radio6300);
+            }
+        }
+
+        [Fact]
+        public void Escape_on_the_only_SmartLink_leg_ends_the_walk_with_no_failure_verdict()
+        {
+            HeldRegisteredQuiet(Operator);
+            var (rig, account) = PassRig(Operator);
+
+            var run = RunTheWalkAndCancel(rig, account, new() { ConnectPathKind.SmartLink });
+
+            Assert.True(run.cancelledAt >= 0 && run.cancelledAt < FlexBase.ReusedSessionListWaitMs,
+                $"the cancel landed at {run.cancelledAt} ms, not during the first wait; this run proves nothing");
+            Assert.False(run.connected);
+            Assert.True(run.walkMs > run.cancelledAt, $"the walk ended at {run.walkMs} ms, before the cancel at {run.cancelledAt} ms; this run proves nothing");
+            Assert.True(rig.CancelRequested, "positive control: the walk saw the cancel");
+            Assert.False(run.saidItFailed, "a cancelled walk said it could not connect");
+            Assert.Equal(0, run.localStarts);
+        }
+
+        [Fact]
+        public void Escape_on_a_SmartLink_leg_with_another_leg_after_it_ends_the_walk_there_and_quietly()
+        {
+            HeldRegisteredQuiet(Operator);
+            var (rig, account) = PassRig(Operator);
+
+            var run = RunTheWalkAndCancel(rig, account, new());     // derived: SmartLink, then local
+
+            Assert.True(run.cancelledAt >= 0 && run.cancelledAt < FlexBase.ReusedSessionListWaitMs,
+                $"the cancel landed at {run.cancelledAt} ms, not during the first wait; this run proves nothing");
+            Assert.False(run.connected);
+            Assert.True(run.walkMs > run.cancelledAt, $"the walk ended at {run.walkMs} ms, before the cancel at {run.cancelledAt} ms; this run proves nothing");
+            Assert.False(run.saidItFailed);
+            Assert.Equal(0, run.localStarts);                        // the local leg is never walked
+        }
+
         /// <summary>As <see cref="RunAutoConnect"/>, keeping a seam the test set itself.</summary>
         private static bool RunAutoConnectThroughTheSeam(FlexBase rig, SmartLinkAccount account)
         {

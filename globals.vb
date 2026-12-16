@@ -4253,8 +4253,11 @@ Module globals
             ' (#1244): "Login cancelled" has been said, and a box titled
             ' Auto-Connect Failed, saying the radio is not available, would
             ' contradict it. The same landing as that box's own Cancel.
-            If startupRig.SignInCancelledByOperator Then
-                Tracing.TraceLine("TryAutoConnectOnStartup: the operator cancelled the SmartLink sign-in; no failure box", TraceLevel.Info)
+            ' Nor is Escape on the Connecting window (#1436, repair round 2):
+            ' the walk ended because the operator asked it to, and says so in
+            ' no box and no sentence.
+            If startupRig.SignInCancelledByOperator OrElse startupRig.CancelRequested OrElse startupRig.SmartLinkLegCancelled Then
+                Tracing.TraceLine($"TryAutoConnectOnStartup: the operator cancelled the {If(startupRig.SignInCancelledByOperator, "SmartLink sign-in", "connect")}; no failure box", TraceLevel.Info)
                 RigControl.Dispose()
                 RigControl = Nothing
                 Return AutoConnectStartupResult.UserCancelled
@@ -4291,9 +4294,9 @@ Module globals
                         End If
                         _connectingForm?.CloseForm()
                         _connectingForm = Nothing
-                        ' As above (#1244): the operator cancelled the sign-in.
-                        If tryAgainRig.SignInCancelledByOperator Then
-                            Tracing.TraceLine("TryAutoConnectOnStartup: try again ended by the operator cancelling the SmartLink sign-in", TraceLevel.Info)
+                        ' As above (#1244, #1436): the operator cancelled the sign-in or the connect.
+                        If tryAgainRig.SignInCancelledByOperator OrElse tryAgainRig.CancelRequested OrElse tryAgainRig.SmartLinkLegCancelled Then
+                            Tracing.TraceLine($"TryAutoConnectOnStartup: try again ended by the operator cancelling the {If(tryAgainRig.SignInCancelledByOperator, "SmartLink sign-in", "connect")}", TraceLevel.Info)
                             RigControl.Dispose()
                             RigControl = Nothing
                             Return AutoConnectStartupResult.UserCancelled

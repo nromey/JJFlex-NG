@@ -3150,6 +3150,7 @@ namespace Radios
             Tracing.TraceLine($"TryAutoConnect: BEGIN {config.RadioName} ({config.RadioSerial}), remote={config.IsRemote}, timeout={timeoutMs}ms", TraceLevel.Info);
             // This attempt's own answer (#1244).
             SignInCancelledByOperator = false;
+            AutoConnectSaidItFailed = false;
             if (!SuppressSpeech) ScreenReaderOutput.Speak(Lexicon.Get("connect.auto.connecting", ("radioName", config.RadioName)), VerbosityLevel.Critical, true);
             // AS prosign (wait / standing by) at connect-start — CW-flavored signal that we're
             // mid-handshake. Pair with BT which fires at connect-ready (MainWindow.PowerOn).
@@ -3215,7 +3216,7 @@ namespace Radios
                             var afterLeg = AutoConnectAfterSmartLinkLegFailed(SignInCancelledByOperator, _cancelRequested, lastLeg);
                             if (afterLeg.stop)
                             {
-                                Tracing.TraceLine($"TryAutoConnect: leg {leg} SmartLink sign-in cancelled by the operator; not walking on, no failure said ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                                Tracing.TraceLine($"TryAutoConnect: leg {leg} SmartLink {(SignInCancelledByOperator ? "sign-in" : "connect")} cancelled by the operator; not walking on, no failure said ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                                 return false;
                             }
                             if (afterLeg.sayUnreachable && !SuppressSpeech)
@@ -3270,6 +3271,8 @@ namespace Radios
                                     ("radioName", config.RadioName), ("here", here), ("next", next)), VerbosityLevel.Critical, true);
                             continue;
                         }
+                        if (AutoConnectEndsQuietly("its last leg found no radio")) return false;
+                        AutoConnectSaidItFailed = true;
                         if (!SuppressSpeech) ScreenReaderOutput.Speak(Lexicon.Get("connect.auto.not_found", ("radioName", config.RadioName)), VerbosityLevel.Critical, true);
                         return false;
                     }
@@ -3352,6 +3355,8 @@ namespace Radios
                 // the verdict — the last failing site filed a report.
                 sw.Stop();
                 Tracing.TraceLine($"TryAutoConnect: END chain exhausted (total {sw.ElapsedMilliseconds}ms)", TraceLevel.Error);
+                if (AutoConnectEndsQuietly("the chain is exhausted")) return false;
+                AutoConnectSaidItFailed = true;
                 string? advice = LastConnectFailureAdvice;
                 string failSpeech = string.IsNullOrEmpty(advice)
                     ? Lexicon.Get("connect.auto.failed", ("radioName", config.RadioName))
@@ -3366,6 +3371,27 @@ namespace Radios
                 Tracing.TraceLine($"TryAutoConnect: EXCEPTION {ex.GetType().Name}: {ex.Message} (total {sw.ElapsedMilliseconds}ms)\n{ex.StackTrace}", TraceLevel.Error);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// True when the last <see cref="TryAutoConnect"/> ended on its failure
+        /// verdict ("could not connect" or "not found"), whether or not speech
+        /// was suppressed. For tests (#1405, repair round 2).
+        /// </summary>
+        internal bool AutoConnectSaidItFailed { get; private set; }
+
+        /// <summary>
+        /// A walk the operator cancelled ends with no failure verdict (#1405,
+        /// repair round 2): Escape on the Connecting window, a cancel the
+        /// SmartLink leg kept, or a sign-in window closed. The walk ended
+        /// because they asked it to, and the startup shows no failure box
+        /// either (#1436, globals.vb).
+        /// </summary>
+        private bool AutoConnectEndsQuietly(string where)
+        {
+            if (!(_cancelRequested || SmartLinkLegCancelled || SignInCancelledByOperator)) return false;
+            Tracing.TraceLine($"TryAutoConnect: {where}, but the operator cancelled; no failure said", TraceLevel.Info);
+            return true;
         }
 
         /// <summary>

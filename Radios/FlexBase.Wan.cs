@@ -1607,13 +1607,15 @@ namespace Radios
         /// What <see cref="TryAutoConnect"/> does once its SmartLink leg has
         /// failed (#1244). A sign-in the operator cancelled STOPS the walk,
         /// saying nothing more: no "could not reach" and no next leg, so no
-        /// final verdict either. Otherwise the walk goes on as it always has,
-        /// saying "could not reach" only when another leg follows and the
-        /// operator has not cancelled the connect. Pure.
+        /// final verdict either. So does Escape on the Connecting window, on
+        /// any leg (#1405, repair round 2): on the last leg it used to go on to
+        /// the chain's "could not connect". Otherwise the walk goes on as it
+        /// always has, saying "could not reach" only when another leg follows.
+        /// Pure.
         /// </summary>
         internal static (bool stop, bool sayUnreachable) AutoConnectAfterSmartLinkLegFailed(
             bool signInCancelled, bool cancelRequested, bool lastLeg)
-            => signInCancelled ? (true, false) : (false, !lastLeg && !cancelRequested);
+            => signInCancelled || cancelRequested ? (true, false) : (false, !lastLeg);
 
         /// <summary>
         /// A registration command that got no token (#1244): Skipped when the
