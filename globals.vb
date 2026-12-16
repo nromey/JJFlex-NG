@@ -6215,8 +6215,6 @@ RadioConnected:
             SMeter.Peak = False
         End If
         If RigControl IsNot Nothing Then
-            ' Power is read from the window's flag, which UnwireRadioEvents
-            ' above has already lowered (#1364).
             RigControl.Dispose()
             ' An open Check your audio stops reaching the disposed radio (#897):
             ' its radio controls go unavailable and its poll stops. Nothing it
