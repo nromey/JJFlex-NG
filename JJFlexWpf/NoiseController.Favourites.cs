@@ -52,33 +52,59 @@ namespace JJFlexWpf
         public void NoteFavouritesWrittenElsewhere(NoiseFavouritesWrite write) => NoteFavouritesWrite(write, layer: false);
 
         /// <summary>
-        /// Note one write on the open layer's picture (<see cref="NoiseSnapshot.LayerFavourites"/>), from what the
-        /// write found and left on disk. First, what the list held before it is a look at the disk: a favourite the
-        /// layer owns that no longer stands as the layer left it was changed by someone else since, so it is no
-        /// longer the layer's. Then every favourite the write changed: the layer's own write makes it the layer's
-        /// (or, when it puts it back as it was, the layer's no more); anyone else's write ends the layer's claim.
+        /// Note one write on the open layer's picture (<see cref="NoiseSnapshot.LayerFavourites"/> and
+        /// <see cref="NoiseSnapshot.LayerFavouriteWrites"/>), from what the write found and left on disk. First,
+        /// what the list held before it is a look at the disk: a favourite the layer owns that no longer stands as
+        /// the layer left it was changed by someone else since, so it is no longer the layer's. Then every favourite
+        /// the write changed: anyone else's write that added, took out or renamed it ends the layer's claim on it;
+        /// the layer's own write makes it the layer's, and is kept, to be undone at Escape. A favourite the layer's
+        /// write puts back exactly as it was, among the same neighbours in the same order, is the layer's no more
+        /// (repair round three: the same favourite and name in another place is still a change, Codex's second
+        /// recheck).
         /// </summary>
         private void NoteFavouritesWrite(NoiseFavouritesWrite write, bool layer)
         {
             if (_live is not { } snap) return;
             ForgetOverwrittenFavourites(snap, write.Before);
-            var keys = write.Before.Concat(write.After).Where(f => f != null).Select(NoiseFavouritesMerge.Key).Distinct().ToList();
-            foreach (var key in keys)
+            var owned = new HashSet<(string Engine, string Model)>();
+            var afterKeys = KeysOf(write.After);
+            foreach (var key in ChangedFavourites(write.Before, write.After))
             {
                 var was = NoiseFavouritesMerge.Find(write.Before, key);
                 var now = NoiseFavouritesMerge.Find(write.After, key);
-                if (SameFavouriteState(was, now)) continue;   // this write did not change it
-                if (!layer) { snap.LayerFavourites.Remove(key); continue; }
-                if (snap.LayerFavourites.TryGetValue(key, out var owned))
+                if (!layer)
                 {
-                    if (SameFavouriteState(owned.Was, now)) snap.LayerFavourites.Remove(key);   // back as it was: nothing to take back
-                    else snap.LayerFavourites[key] = owned with { Left = CopyFavourite(now) };
+                    // Another route's add, removal or rename ends the claim. A move alone does not (as before this
+                    // round: whether another writer's move of the layer's favourite is the layer's to undo is
+                    // Noel's call, on #736).
+                    if (!SameFavouriteState(was, now)) EndLayerClaim(snap, key);
+                    continue;
+                }
+                if (snap.LayerFavourites.TryGetValue(key, out var claim))
+                {
+                    if (SameFavouriteState(claim.Was, now) && (claim.Was == null || SamePlace(claim.WasAmong, afterKeys, key)))
+                    {
+                        EndLayerClaim(snap, key);   // back as it was, where it was: nothing to take back
+                        continue;
+                    }
+                    snap.LayerFavourites[key] = claim with { Left = CopyFavourite(now) };
                 }
                 else
                 {
-                    snap.LayerFavourites[key] = new LayerFavouriteChange(CopyFavourite(was), FollowersOf(write.Before, key), CopyFavourite(now));
+                    snap.LayerFavourites[key] = new LayerFavouriteChange(CopyFavourite(was), KeysOf(write.Before), CopyFavourite(now));
                 }
+                owned.Add(key);
             }
+            if (owned.Count > 0)
+                snap.LayerFavouriteWrites.Add(new LayerFavouriteWrite(
+                    AudioOutputConfig.CopyNoiseFavourites(write.Before), AudioOutputConfig.CopyNoiseFavourites(write.After), owned));
+        }
+
+        /// <summary>The layer stops owning a favourite: it is out of the claims and out of every write Escape would undo.</summary>
+        private static void EndLayerClaim(NoiseSnapshot snap, (string Engine, string Model) key)
+        {
+            snap.LayerFavourites.Remove(key);
+            foreach (var w in snap.LayerFavouriteWrites) w.Owned.Remove(key);
         }
 
         /// <summary>
@@ -91,7 +117,7 @@ namespace JJFlexWpf
         {
             foreach (var key in snap.LayerFavourites.Keys.ToList())
                 if (!SameFavouriteState(snap.LayerFavourites[key].Left, NoiseFavouritesMerge.Find(onDisk, key)))
-                    snap.LayerFavourites.Remove(key);
+                    EndLayerClaim(snap, key);
         }
 
         /// <summary>Whether a favourite stands the same in two readings: absent from both, or present in both with the same name.</summary>
@@ -101,12 +127,35 @@ namespace JJFlexWpf
         private static NoiseFavourite? CopyFavourite(NoiseFavourite? f) =>
             f == null ? null : new NoiseFavourite { EngineId = f.EngineId, Model = f.Model, Name = f.Name };
 
-        /// <summary>The favourites after <paramref name="key"/> in <paramref name="list"/>, in order (none when it is not there).</summary>
-        private static List<(string Engine, string Model)> FollowersOf(IReadOnlyList<NoiseFavourite> list, (string Engine, string Model) key)
+        /// <summary>A list's favourites by engine and model, in order.</summary>
+        private static List<(string Engine, string Model)> KeysOf(IEnumerable<NoiseFavourite> list) =>
+            list.Where(f => f != null).Select(NoiseFavouritesMerge.Key).ToList();
+
+        /// <summary>
+        /// Whether <paramref name="key"/> stands in the same place in two lists: the same favourites, of those both
+        /// lists hold, come before it. True when either list lacks it.
+        /// </summary>
+        private static bool SamePlace(IReadOnlyList<(string Engine, string Model)> a, IReadOnlyList<(string Engine, string Model)> b,
+                                      (string Engine, string Model) key)
         {
-            var keys = list.Where(f => f != null).Select(NoiseFavouritesMerge.Key).ToList();
-            int at = keys.IndexOf(key);
-            return at < 0 ? new List<(string, string)>() : keys.Skip(at + 1).ToList();
+            if (!a.Contains(key) || !b.Contains(key)) return true;
+            var both = new HashSet<(string, string)>(a.Intersect(b));
+            var aheadInA = new HashSet<(string, string)>(a.TakeWhile(k => k != key).Where(both.Contains));
+            return aheadInA.SetEquals(b.TakeWhile(k => k != key).Where(both.Contains));
+        }
+
+        /// <summary>
+        /// The favourites a write changed: added, taken out, renamed, or moved among the favourites it kept (repair
+        /// round three: the place is part of what a write changes).
+        /// </summary>
+        private static List<(string Engine, string Model)> ChangedFavourites(IReadOnlyList<NoiseFavourite> before, IReadOnlyList<NoiseFavourite> after)
+        {
+            var beforeKeys = KeysOf(before);
+            var afterKeys = KeysOf(after);
+            return beforeKeys.Concat(afterKeys).Distinct()
+                .Where(k => !SameFavouriteState(NoiseFavouritesMerge.Find(before, k), NoiseFavouritesMerge.Find(after, k))
+                            || !SamePlace(beforeKeys, afterKeys, k))
+                .ToList();
         }
 
         /// <summary>
@@ -118,9 +167,13 @@ namespace JJFlexWpf
                 PersistFavourites?.Invoke(Array.Empty<NoiseFavourite>(), Array.Empty<NoiseFavourite>())?.After ?? config.NoiseFavourites);
 
         /// <summary>
-        /// Escape's put-back of the favourites (repair round two): exactly the favourites the layer still owns, each
-        /// as it stood before the layer changed it, onto the list on disk as it stands now, through the one writer.
-        /// A favourite someone else changed since the layer did is left as it is. Returns the write, or null when
+        /// Escape's put-back of the favourites: exactly what the layer still owns, onto the list on disk as it stands
+        /// now, through the one writer (repair round two). The layer's own writes are undone last first, each from
+        /// the lists on disk its write found and left and only for the favourites it still owns, so whatever order
+        /// the layer's edits came in, its favourites go back in the order and the places it found them (repair round
+        /// three, Codex's second recheck: two removals that each had the same next favourite came back swapped, and
+        /// a favourite taken out and added again kept its new place). A favourite someone else changed since the
+        /// layer did is left as it is, and so is everything else another writer did. Returns the write, or null when
         /// nothing was owned or the write failed; <paramref name="standing"/> is the list on disk afterwards, read
         /// even when the layer owns nothing.
         /// </summary>
@@ -130,34 +183,44 @@ namespace JJFlexWpf
             // stands after the put-back, and another instance may have changed it (repair round two, Step 2).
             var start = FavouritesOnDisk(config);
             standing = start;
-            if (snap.LayerFavourites.Count == 0) return null;
+            if (snap.LayerFavourites.Count == 0) { snap.LayerFavouriteWrites.Clear(); return null; }
             ForgetOverwrittenFavourites(snap, start);
             var target = AudioOutputConfig.CopyNoiseFavourites(start);
-            // Taken out first, then put back: each one put back goes before the first favourite that followed it,
-            // latest in the entry picture first, so a run of neighbours goes back in its old order.
-            foreach (var (key, owned) in snap.LayerFavourites)
-                if (owned.Was == null) target.RemoveAll(f => NoiseFavouritesMerge.Key(f) == key);
-            int EntryIndex((string, string) key)
+            for (int i = snap.LayerFavouriteWrites.Count - 1; i >= 0; i--)
             {
-                int i = snap.Favourites.FindIndex(f => NoiseFavouritesMerge.Key(f) == key);
-                return i < 0 ? int.MaxValue : i;
-            }
-            foreach (var (key, owned) in snap.LayerFavourites.Where(kv => kv.Value.Was != null).OrderByDescending(kv => EntryIndex(kv.Key)))
-            {
-                if (NoiseFavouritesMerge.Find(target, key) is { } here) { here.Name = owned.Was!.Name; continue; }   // a rename (the layer makes none today)
-                int at = target.Count;
-                foreach (var next in owned.Followers)
-                {
-                    int k = target.FindIndex(f => NoiseFavouritesMerge.Key(f) == next);
-                    if (k >= 0) { at = k; break; }
-                }
-                target.Insert(at, CopyFavourite(owned.Was)!);
+                var w = snap.LayerFavouriteWrites[i];
+                if (w.Owned.Count == 0) continue;
+                var (from, to) = OwnedPartOf(w);
+                target = NoiseFavouritesMerge.Merge(from, to, target);   // this write, the other way round
             }
             snap.LayerFavourites.Clear();
+            snap.LayerFavouriteWrites.Clear();
             if (NoiseFavouritesMerge.Same(start, target)) return null;
             var write = PersistFavourites == null ? new NoiseFavouritesWrite(start, target) : PersistFavourites(start, target);
             if (write != null) standing = AudioOutputConfig.CopyNoiseFavourites(write.After);
             return write;
+        }
+
+        /// <summary>
+        /// One of the layer's writes as the change to undo: from the list it left back to the list it found, with
+        /// every favourite it changed that the layer no longer owns left as the write left it (an add stays, a
+        /// removal stays, a rename stays). The layer's only favourite action is the toggle, one favourite per write,
+        /// so a write it no longer owns any of is skipped before this is asked, and none of its writes moves a
+        /// favourite it kept; a layer key that reordered would need that move left out here too.
+        /// </summary>
+        private static (List<NoiseFavourite> From, List<NoiseFavourite> To) OwnedPartOf(LayerFavouriteWrite w)
+        {
+            var from = AudioOutputConfig.CopyNoiseFavourites(w.After);
+            var to = AudioOutputConfig.CopyNoiseFavourites(w.Before);
+            foreach (var key in ChangedFavourites(w.Before, w.After).Where(k => !w.Owned.Contains(k)))
+            {
+                var was = NoiseFavouritesMerge.Find(w.Before, key);
+                var now = NoiseFavouritesMerge.Find(w.After, key);
+                if (was == null) from.RemoveAll(f => NoiseFavouritesMerge.Key(f) == key);        // its add is not undone
+                else if (now == null) to.RemoveAll(f => NoiseFavouritesMerge.Key(f) == key);     // its removal is not undone
+                else NoiseFavouritesMerge.Find(to, key)!.Name = now.Name;                         // its rename is not undone
+            }
+            return (from, to);
         }
 
         /// <summary>A copy of the list as it stands, for <see cref="SaveFavourites"/> to compare against.</summary>

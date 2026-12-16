@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Radios;
 using Xunit;
+using Keys = System.Windows.Forms.Keys;
 
 namespace JJFlexWpf.Tests;
 
@@ -546,5 +547,106 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal(new[] { "nr2//", "nnr/b/", "nnr/a/Voice" }, Ids(result));
         // The inputs are untouched.
         Assert.Equal("", current[2].Name);
+    }
+    // ── Repair round three (Codex's second recheck of 9846b368): Escape puts back the order the layer disturbed ──
+    // Every sequence below is the noise layer's own keys (an engine key points the cursor, Shift+Alt+F is the
+    // favourite key) through the one shared-file writer, in ONE instance unless another is named.
+
+    private const string Layer = NoiseController.LayerSource;
+
+    /// <summary>The layer's favourite key on the engine an engine key points at.</summary>
+    private static void LayerFavourite(NoiseLayerKeys keys, Keys engine, int presses = 1)
+    {
+        Assert.True(keys.Handle(engine));
+        for (int i = 0; i < presses; i++) Assert.True(keys.HandleShiftAlt(NoiseLayerKeys.FavouriteKey));
+    }
+
+    private static string[] Engines(IEnumerable<NoiseFavourite> list) => list.Select(x => x.EngineId).ToArray();
+
+    [Fact]
+    public void Escape_puts_two_favourites_the_layer_took_out_back_in_their_order()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4", "rnnoise");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();                     // the layer opens
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D4 | Keys.Control);         // NR4 out
+        LayerFavourite(keys, Keys.D2 | Keys.Control);         // then NR2 out: both had RNNoise next
+        Assert.Equal(new[] { "rnnoise" }, OnDisk());
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer); // Escape
+        Assert.Equal(new[] { "nr2", "nr4", "rnnoise" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4", "rnnoise" }, Engines(f.Config.NoiseFavourites));
+        Assert.False(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_puts_two_favourites_back_in_their_order_whichever_the_layer_took_out_first()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4", "rnnoise");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D2 | Keys.Control);         // NR2 out
+        LayerFavourite(keys, Keys.D4 | Keys.Control);         // then NR4 out
+        Assert.Equal(new[] { "rnnoise" }, OnDisk());
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "nr4", "rnnoise" }, OnDisk());
+        Assert.False(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_after_the_layer_took_a_favourite_out_and_put_it_back_at_the_end_puts_it_back_in_its_place()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D2 | Keys.Control, presses: 2);   // NR2 out, and back in at the end
+        Assert.Equal(new[] { "nr4", "nr2" }, OnDisk());
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+        Assert.False(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_after_the_layer_took_a_named_favourite_out_and_put_it_back_restores_its_name_and_its_place()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, new List<NoiseFavourite>(), new List<NoiseFavourite>
+            { new() { EngineId = "nr2", Name = "Weak" }, new() { EngineId = "nr4" } }));
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D2 | Keys.Control, presses: 2);   // out, and back in at the end with no name
+        Assert.Equal(new[] { "nr4//", "nr2//" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2//Weak", "nr4//" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.False(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_after_the_layer_put_a_last_favourite_back_where_it_was_takes_nothing_back()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // A remove and re-add that leaves the list exactly as it was owns nothing: another instance's later move
+        // of that favourite is kept, and the layer has nothing of its own to undo.
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        var keys = new NoiseLayerKeys(f.Noise);
+        LayerFavourite(keys, Keys.D4 | Keys.Control, presses: 2);   // NR4 out, and back in at the end: where it was
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        OtherInstanceSets("nr4", "nr2");                              // another instance moves it first
+        f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr4", "nr2" }, OnDisk());
+        Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
     }
 }

@@ -50,6 +50,14 @@ namespace JJFlexWpf
         /// left it. Escape puts back exactly what is still owned, onto the list as it stands.
         /// </summary>
         internal Dictionary<(string Engine, string Model), LayerFavouriteChange> LayerFavourites { get; } = new();
+        /// <summary>
+        /// The layer's own writes of the favourites, in order, each as the one writer reported it (the list on disk
+        /// before and after) with the favourites it changed that the layer still owns (repair round three, Codex's
+        /// second recheck). Escape undoes them last first, each only for what it still owns, so a favourite goes back
+        /// where it stood, in the order the layer found it, whatever order the layer's edits came in. When a
+        /// favourite stops being the layer's (<see cref="LayerFavourites"/>), it is taken out of every write here.
+        /// </summary>
+        internal List<LayerFavouriteWrite> LayerFavouriteWrites { get; } = new();
         internal string MemoryXml { get; set; } = "";
         /// <summary>
         /// The transmit chain's two slots as the layer found them (Sprint 49
@@ -190,12 +198,20 @@ namespace JJFlexWpf
 
     /// <summary>
     /// One favourite the noise layer owns (<see cref="NoiseSnapshot.LayerFavourites"/>): how it stood on disk before
-    /// the layer's first write changed it (<paramref name="Was"/>, null when it was not a favourite), the
-    /// favourites that followed it then (<paramref name="Followers"/>, so a favourite put back goes back before
-    /// the first of them still there), and how the layer's last write left it (<paramref name="Left"/>, null when
-    /// it took it out).
+    /// the layer's first write changed it (<paramref name="Was"/>, null when it was not a favourite), the list it
+    /// stood in then (<paramref name="WasAmong"/>, by engine and model, so a favourite the layer puts back where it
+    /// was, among the same neighbours, is the layer's no more; repair round three), and how the layer's last write
+    /// left it (<paramref name="Left"/>, null when it took it out).
     /// </summary>
-    internal sealed record LayerFavouriteChange(NoiseFavourite? Was, IReadOnlyList<(string Engine, string Model)> Followers, NoiseFavourite? Left);
+    internal sealed record LayerFavouriteChange(NoiseFavourite? Was, IReadOnlyList<(string Engine, string Model)> WasAmong, NoiseFavourite? Left);
+
+    /// <summary>
+    /// One of the noise layer's own writes of the favourites (<see cref="NoiseSnapshot.LayerFavouriteWrites"/>): the
+    /// list on disk just before it and just after it, as the one writer reported them, and the favourites it changed
+    /// that the layer still owns (<paramref name="Owned"/>; emptied as the layer stops owning them).
+    /// </summary>
+    internal sealed record LayerFavouriteWrite(IReadOnlyList<NoiseFavourite> Before, IReadOnlyList<NoiseFavourite> After,
+                                               HashSet<(string Engine, string Model)> Owned);
 
     public sealed partial class NoiseController
     {
