@@ -162,6 +162,58 @@ public sealed class PowerHoldTests
     }
 
     [Fact]
+    public void Band_memory_200_ms_after_the_write_is_kept_and_put_back_not_the_old_power()
+    {
+        // Codex's probe (repair round 1, item 3): the hold lowers 80 to 9; the
+        // next band's 20 arrives 200 ms later, while the slice still reads 60 m,
+        // inside the window where it is not said again. It used to be forgotten,
+        // and 80 was put back into the next band.
+        var hold = new PowerHold();
+        Assert.Equal(9, hold.Evaluate(R(Segment, 80)).WriteRf);
+        _now += 200;
+        var rewrite = hold.Evaluate(R(Segment, 20, raised: HeldPower.Transmit));
+        Assert.Equal(9, rewrite.WriteRf);
+        Assert.Equal(PowerHoldSay.None, rewrite.Say);
+        _now += 100;
+        hold.Evaluate(R(PowerCeiling.None, 9));              // then the frequency
+        _now += HoldSlot<int>.SettleMs;
+        Assert.Equal(20, hold.Evaluate(R(PowerCeiling.None, 9)).WriteRf);
+    }
+
+    [Fact]
+    public void Band_memory_after_the_frequency_equal_to_the_cap_is_not_overwritten()
+    {
+        // Codex's other order: leave first, and the next band's memory reports 9,
+        // the same value the hold wrote. Equal value is not the hold's own.
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 80));
+        _now += 5_000;
+        hold.Evaluate(R(PowerCeiling.None, 9));              // the frequency
+        _now += 300;
+        hold.Evaluate(R(PowerCeiling.None, 9, raised: HeldPower.Transmit));   // the next band's 9
+        _now += HoldSlot<int>.SettleMs;
+        var after = hold.Evaluate(R(PowerCeiling.None, 9));
+        Assert.Null(after.WriteRf);
+        Assert.Equal(PowerHoldSay.None, after.Say);
+        Assert.False(hold.Slot(HeldPower.Transmit).Holding);
+    }
+
+    [Fact]
+    public void Control_the_radios_echo_of_the_holds_own_write_after_leaving_still_puts_back()
+    {
+        // The positive control for the rule above: the radio echoing the hold's
+        // own write a moment after it is not another owner's report.
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 80));
+        _now += 50;
+        hold.Evaluate(R(PowerCeiling.None, 9));              // left at once
+        _now += 50;
+        hold.Evaluate(R(PowerCeiling.None, 9, raised: HeldPower.Transmit));   // our 9, echoed
+        _now += HoldSlot<int>.SettleMs;
+        Assert.Equal(80, hold.Evaluate(R(PowerCeiling.None, 9)).WriteRf);
+    }
+
+    [Fact]
     public void Segment_to_channel_keeps_the_stay_and_puts_back_capped_by_the_channel()
     {
         var hold = new PowerHold();

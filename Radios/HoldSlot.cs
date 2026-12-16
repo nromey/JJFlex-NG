@@ -74,7 +74,16 @@ namespace Radios
     /// reads 60 m, and the hold lowers it, correctly for what it knows. When the
     /// place is then left within <see cref="SettleMs"/> of that override, the value
     /// put back is the one the hold just overrode (the new band's own), not the
-    /// stay's first record: the radio's band memory owned the setting by then.</para>
+    /// stay's first record: the radio's band memory owned the setting by then.
+    /// That override is kept even when it arrives inside <see cref="WarCoalesceMs"/>
+    /// of the hold's write, where it is not said again: coalescing the speech must
+    /// not erase the evidence (repair round 1, item 3).</para>
+    /// <para><b>Band memory arriving after the frequency.</b> A report after leaving
+    /// is the next place's own, even when it equals what the hold wrote; the put-back
+    /// is then dropped. Only the radio's echo of the hold's own write (the same value
+    /// inside <see cref="WarCoalesceMs"/> of it) is not such a report. Both rules
+    /// apply to an atomic setting only (a power); a filter's edges arrive one at a
+    /// time and a half-echoed pair proves nothing.</para>
     /// </remarks>
     internal sealed class HoldSlot<T> where T : struct, IEquatable<T>
     {
@@ -92,6 +101,7 @@ namespace Radios
         public const long WarCoalesceMs = 500;
 
         private readonly string _name;
+        private readonly bool _atomicReports;
         private T? _displaced;
         private T? _lastWritten;
         private T? _recentOverride;
@@ -103,8 +113,19 @@ namespace Radios
         private long _lastRaiseMs;   // the last raise the guard counted
         private bool _gaveUp;
         private bool _cannotHoldSaid;
+        private bool _foreignSinceLeft;
 
-        public HoldSlot(string name) => _name = name;
+        /// <param name="name">The setting, for the trace.</param>
+        /// <param name="atomicReports">Each report is a whole value, as a power is. A
+        /// filter is not: its two edges arrive as two reports, so a pair inside
+        /// <see cref="WarCoalesceMs"/> of a write may be half the radio's echo of that
+        /// write, and is no evidence of anything else. Only an atomic slot reads such
+        /// a report as provenance (repair round 1, item 3).</param>
+        public HoldSlot(string name, bool atomicReports = true)
+        {
+            _name = name;
+            _atomicReports = atomicReports;
+        }
 
         /// <summary>Whether a displaced value is recorded (a stay is in progress).</summary>
         public bool Holding => _displaced.HasValue;
@@ -128,14 +149,14 @@ namespace Radios
         public HoldOutcome<T> Evaluate(T? reported, Func<T, T>? fit, bool changesAllowed, bool raised, long nowMs)
         {
             if (reported is not T v) return Out(HoldStep.None, null, "not reported yet; nothing done");
-            return fit == null ? Uncapped(v, changesAllowed, nowMs) : Capped(v, fit, changesAllowed, raised, nowMs);
+            return fit == null ? Uncapped(v, changesAllowed, raised, nowMs) : Capped(v, fit, changesAllowed, raised, nowMs);
         }
 
         /// <summary>The connection ended: the record is the session's only.</summary>
         public void Drop()
         {
             _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
-            _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false;
+            _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false; _foreignSinceLeft = false;
         }
 
         private HoldOutcome<T> Capped(T v, Func<T, T> fit, bool changesAllowed, bool raised, long nowMs)
@@ -176,6 +197,13 @@ namespace Radios
                 if (raised && _lastWritten.HasValue && fitted.Equals(_lastWritten.Value)
                     && _lastWriteMs.HasValue && nowMs - _lastWriteMs.Value < WarCoalesceMs)
                 {
+                    // Not said again, but still evidence: a whole value that arrives
+                    // here is something else's choice (the next band's memory, as a
+                    // rule), and it is what a put-back soon after must give back,
+                    // not the stay's first record (Codex, repair round 1, item 3:
+                    // a destination report 200 ms after the write was forgotten,
+                    // and 80 was later written into the next band over its 20).
+                    if (_atomicReports) { _recentOverride = v; _recentOverrideMs = nowMs; }
                     _pendingFrom = v;
                     return Out(HoldStep.Rewritten, fitted, "rewrote " + fitted + " over " + v + ", the rest of the same change");
                 }
@@ -205,20 +233,33 @@ namespace Radios
             return outcome;
         }
 
-        private HoldOutcome<T> Uncapped(T v, bool changesAllowed, long nowMs)
+        private HoldOutcome<T> Uncapped(T v, bool changesAllowed, bool raised, long nowMs)
         {
             // The stay is over: the guard and the said-once flags go with it.
             _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false;
             if (!_displaced.HasValue) return Out(HoldStep.None, null, "no limit, nothing taken");
-            if (_leftAtMs == null) _leftAtMs = nowMs;
+            if (_leftAtMs == null) { _leftAtMs = nowMs; _foreignSinceLeft = false; }
+            // A whole value reported after leaving is the next place's own (its band
+            // memory), even when it equals what the hold wrote: equal value is not
+            // provenance (Codex, repair round 1, item 3). Only the radio's echo of
+            // the hold's own write, the same value inside WarCoalesceMs of it, is not.
+            if (_atomicReports && raised)
+            {
+                bool echo = _lastWritten.HasValue && v.Equals(_lastWritten.Value)
+                    && _lastWriteMs.HasValue && nowMs - _lastWriteMs.Value < WarCoalesceMs;
+                if (!echo) _foreignSinceLeft = true;
+            }
             if (nowMs - _leftAtMs.Value < SettleMs)
-                return Out(HoldStep.Settling, null, "left the limit; waiting " + SettleMs + " ms for band memory");
+                return Out(HoldStep.Settling, null, "left the limit; waiting " + SettleMs + " ms for band memory"
+                    + (_foreignSinceLeft ? " (a report has arrived since leaving)" : ""));
 
             T back = _displaced.Value;
             if (_recentOverride.HasValue && _leftAtMs.Value - _recentOverrideMs <= SettleMs)
                 back = _recentOverride.Value;   // band memory arrived before the frequency did
             bool ours = _lastWritten.HasValue && v.Equals(_lastWritten.Value);
+            bool foreign = _foreignSinceLeft;
             ForgetStay();
+            if (foreign) return Out(HoldStep.None, null, "reported " + v + " by the radio since leaving, so something else owns it; nothing put back");
             if (!ours) return Out(HoldStep.None, null, "reported " + v + ", not what the hold wrote; nothing put back");
             if (back.Equals(v)) return Out(HoldStep.None, null, "already at " + v);
             if (!changesAllowed) return Out(HoldStep.None, null, "the radio allows no changes; " + back + " not put back");
@@ -231,6 +272,7 @@ namespace Radios
         private void ForgetStay()
         {
             _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
+            _foreignSinceLeft = false;
         }
 
         private HoldOutcome<T> Out(HoldStep step, T? write, string trace) =>

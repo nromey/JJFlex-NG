@@ -80,8 +80,10 @@ namespace Radios
     /// </summary>
     internal sealed class FilterHold
     {
-        private readonly HoldSlot<(int Low, int High)> _tx = new("transmit filter");
-        private readonly HoldSlot<(int Low, int High)> _rx = new("receive filter");
+        // A filter's two edges arrive as two reports, so neither slot reads a
+        // report as provenance (HoldSlot's atomicReports).
+        private readonly HoldSlot<(int Low, int High)> _tx = new("transmit filter", atomicReports: false);
+        private readonly HoldSlot<(int Low, int High)> _rx = new("receive filter", atomicReports: false);
 
         public bool Holding => _tx.Holding || _rx.Holding;
 
