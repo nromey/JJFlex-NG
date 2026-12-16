@@ -49,6 +49,11 @@ namespace Radios
         /// <summary>The transmit slice's receive filter on the same footing, or null.</summary>
         public (int Low, int High)? Rx { get; init; }
 
+        /// <summary>Whose receive filter <see cref="Rx"/> is: the slice and the
+        /// connection, compared by <see cref="object.Equals(object)"/>. A record kept
+        /// for one owner is never applied to another (repair round 1, item 9).</summary>
+        public object? RxOwner { get; init; }
+
         /// <summary>The radio allows transmit filter changes (<c>TXFilterChangesAllowed</c>, when reported).</summary>
         public bool TxChangesAllowed { get; init; }
 
@@ -63,6 +68,12 @@ namespace Radios
     {
         public (int Low, int High)? WriteTx { get; init; }
         public (int Low, int High)? WriteRx { get; init; }
+        /// <summary>The pairs the decision read, which a queued write compares with the
+        /// live pair when it runs: a pair that has moved since is not written over.</summary>
+        public (int Low, int High)? FromTx { get; init; }
+        public (int Low, int High)? FromRx { get; init; }
+        /// <summary>The owner <see cref="WriteRx"/> is for (<see cref="FilterHoldReading.RxOwner"/>).</summary>
+        public object? RxOwner { get; init; }
         public FilterHoldSay Say { get; init; }
         /// <summary>Which filters the sentence names.</summary>
         public bool SaysTx { get; init; }
@@ -89,11 +100,16 @@ namespace Radios
         private readonly HoldSlot<(int Low, int High)> _tx = new("transmit filter", atomicReports: false);
         private readonly HoldSlot<(int Low, int High)> _rx = new("receive filter", atomicReports: false);
 
+        // Whose receive filter _rx's record is (repair round 1, item 9): one slice on
+        // one connection. A designation change to another slice drops the record, so
+        // slice A's filter is never put back onto slice B.
+        private object? _rxOwner;
+
         public bool Holding => _tx.Holding || _rx.Holding;
 
         internal HoldSlot<(int Low, int High)> Slot(HeldFilter which) => which == HeldFilter.Transmit ? _tx : _rx;
 
-        public void Drop() { _tx.Drop(); _rx.Drop(); }
+        public void Drop() { _tx.Drop(); _rx.Drop(); _rxOwner = null; }
 
         public FilterHoldDecision Evaluate(FilterHoldReading r)
         {
@@ -106,6 +122,14 @@ namespace Radios
                 return new FilterHoldDecision { Trace = new[] { "FilterHold: on 60 m with no window the filter can fit; nothing narrowed, nothing put back" } };
             Func<(int Low, int High), (int Low, int High)?>? fit = r.Window is TransmitFilterWindow w ? (e => w.Narrow(e.Low, e.High)) : null;
             var tx = _tx.Evaluate(r.Tx, fit, r.TxChangesAllowed, r.Raised == HeldFilter.Transmit, r.NowMs);
+            string ownerNote = "";
+            if (r.Rx.HasValue && !Equals(r.RxOwner, _rxOwner))
+            {
+                if (_rx.Holding)
+                    ownerNote = "; the receive record of " + _rx.Displaced + " belonged to another slice or connection, dropped (that slice keeps its narrowed filter)";
+                _rx.Drop();
+                _rxOwner = r.RxOwner;
+            }
             // The receive filter has no "changes allowed" of its own.
             var rx = _rx.Evaluate(r.Rx, fit, true, r.Raised == HeldFilter.Receive, r.NowMs);
 
@@ -130,6 +154,9 @@ namespace Radios
             {
                 WriteTx = tx.Write,
                 WriteRx = rx.Write,
+                FromTx = r.Tx,
+                FromRx = r.Rx,
+                RxOwner = _rxOwner,
                 Say = say,
                 SaysTx = sTx,
                 SaysRx = sRx,
@@ -141,7 +168,7 @@ namespace Radios
                         + (r.TxChangesAllowed ? "" : ", transmit filter changes not allowed")
                         + (r.Raised is HeldFilter h ? ", unmarked " + h + " filter report" : ""),
                     "FilterHold: " + tx.Trace,
-                    "FilterHold: " + rx.Trace,
+                    "FilterHold: " + rx.Trace + ownerNote,
                 },
             };
         }

@@ -187,6 +187,71 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Equal(putBack ? 3300 : 2900, c.F.Vendor.Radio.TXFilterHigh);
     }
 
+    // ---- the receive record belongs to one slice (repair round 1, item 9) ----
+
+    [Fact]
+    public void A_receive_record_kept_for_one_slice_is_never_put_back_on_another()
+    {
+        var hold = new FilterHold();
+        object a = "slice A", b = "slice B";
+        Assert.Equal((100, 2900), hold.Evaluate(R(Channel, null, (0, 3500)) with { RxOwner = a }).WriteRx);
+        // Designated B on 20 m, its receive filter by chance what the hold wrote to A.
+        hold.Evaluate(R(null, null, (100, 2900)) with { RxOwner = b });
+        _now += HoldSlot<(int, int)>.SettleMs;
+        var d = hold.Evaluate(R(null, null, (100, 2900)) with { RxOwner = b, NowMs = _now });
+        Assert.Null(d.WriteRx);
+        Assert.Equal(FilterHoldSay.None, d.Say);
+    }
+
+    [Fact]
+    public void Control_the_same_slice_gets_its_receive_filter_back()
+    {
+        var hold = new FilterHold();
+        object a = "slice A";
+        hold.Evaluate(R(Channel, null, (0, 3500)) with { RxOwner = a });
+        hold.Evaluate(R(null, null, (100, 2900)) with { RxOwner = a });
+        _now += HoldSlot<(int, int)>.SettleMs;
+        var d = hold.Evaluate(R(null, null, (100, 2900)) with { RxOwner = a, NowMs = _now });
+        Assert.Equal((0, 3500), d.WriteRx);
+        Assert.Equal(a, d.RxOwner);
+    }
+
+    [Fact]
+    public void On_the_radio_a_designation_change_never_puts_slice_As_receive_filter_on_slice_B()
+    {
+        var c = Rig();
+        var a = c.Tx;
+        To(c, 14.2);
+        a.UpdateFilter(0, 3500);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: A onto the channel", null);
+        Drain(c);
+        Assert.Equal((100, 2900), (a.FilterLow, a.FilterHigh));
+        var b = c.Add(2, 14.2);
+        b.UpdateFilter(100, 2900);
+        Field(a, "_isTransmitSlice", false);
+        Field(b, "_isTransmitSlice", true);
+        c.F.Rig.EvaluateTransmitHolds("test: designated B", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal((100, 2900), (b.FilterLow, b.FilterHigh));
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("filt 2 0 3500", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_queued_receive_narrowing_is_not_written_over_a_filter_that_moved_before_it_ran()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.Tx.UpdateFilter(0, 3500);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);   // queued: 100 to 2,900
+        c.Tx.UpdateFilter(200, 2700);                                     // moved first, lawful
+        Drain(c);
+        Assert.Equal((200, 2700), (c.Tx.FilterLow, c.Tx.FilterHigh));
+    }
+
     // ---- on the vendored radio ----
 
     private RadioCase Rig()

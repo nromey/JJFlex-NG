@@ -44,6 +44,21 @@ namespace Radios
         private static bool IsLowerSideband(string? mode) =>
             string.Equals(mode, "LSB", StringComparison.OrdinalIgnoreCase) || string.Equals(mode, "DIGL", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>Whose receive filter the hold's receive record is: one slice on one
+        /// connection (repair round 1, item 9). Compared by value, the slice and the
+        /// connection each by reference.</summary>
+        private sealed record ReceiveFilterOwner(Slice Slice, object? Connection);
+
+        /// <summary>A slice's receive filter on the transmit filter's footing: unsigned
+        /// distances on the mode's side.</summary>
+        private static (int Low, int High) ReceiveFooting(string? mode, int low, int high) =>
+            IsLowerSideband(mode) ? (-high, -low) : (low, high);
+
+        private bool IsOurSlice(Slice s)
+        {
+            lock (mySlices) return mySlices.Contains(s);
+        }
+
         /// <summary>The reading for the filter hold, with the receive filter turned to the
         /// transmit filter's footing (unsigned distances on the mode's side).</summary>
         private FilterHoldReading FilterHoldReadingNow(LicenseConfig? license, TransmitSliceReading? transmit, HeldFilter? raised)
@@ -57,14 +72,23 @@ namespace Radios
                     t.TxFilterLow, t.TxFilterHigh);
             }
             (int, int)? tx = null, rx = null;
+            ReceiveFilterOwner? owner = null;
             if (transmit is TransmitSliceReading r)
             {
                 if (_txFilterHeard && r.TxFilterHigh - r.TxFilterLow >= SixtyMeterChannels.MinimumFilterGapHz)
                     tx = (r.TxFilterLow, r.TxFilterHigh);
+                // Whose receive filter this is (repair round 1, item 9): the designated
+                // slice read again, and only when it still carries the reading's own
+                // edges, so the record and the write are tied to that one slice.
+                Slice? s = DesignatedTransmitSlice();
                 // A filter narrower than the radio's 50 Hz minimum is not a report (a
                 // slice not yet filled in reads 0 to 0), and narrowing it would widen it.
-                if (r.FilterHigh - r.FilterLow >= SixtyMeterChannels.MinimumFilterGapHz)
-                    rx = IsLowerSideband(r.Mode) ? (-r.FilterHigh, -r.FilterLow) : (r.FilterLow, r.FilterHigh);
+                if (s != null && s.FilterLow == r.FilterLow && s.FilterHigh == r.FilterHigh
+                    && r.FilterHigh - r.FilterLow >= SixtyMeterChannels.MinimumFilterGapHz)
+                {
+                    rx = ReceiveFooting(r.Mode, r.FilterLow, r.FilterHigh);
+                    owner = new ReceiveFilterOwner(s, theRadio?.CurrentCommandConnection);
+                }
             }
             return new FilterHoldReading
             {
@@ -73,6 +97,7 @@ namespace Radios
                 PlaceKnown = license != null && transmit is TransmitSliceReading k && k.Hz > 0UL,
                 Tx = tx,
                 Rx = rx,
+                RxOwner = owner,
                 TxChangesAllowed = TxFilterChangesAllowedNow(),
                 NowMs = TransmitHoldClock(),
                 Raised = raised,
@@ -107,18 +132,25 @@ namespace Radios
             }
             if (d.WriteRx is (int rl, int rh))
             {
-                Slice? s = DesignatedTransmitSlice();
-                if (s == null) return;
-                bool lower = IsLowerSideband(s.DemodMode);
-                int sliceLow = lower ? -rh : rl, sliceHigh = lower ? -rl : rh;
+                // The slice the decision read, never the one designated by the time
+                // this runs (repair round 1, item 9).
+                if (d.RxOwner is not ReceiveFilterOwner owner) return;
+                Slice s = owner.Slice;
+                var from = d.FromRx;
                 q.Enqueue((FunctionDel)(() =>
                 {
-                    if (!s.IsTransmitSlice || !myClient(s.ClientHandle))
+                    string? why = !s.IsTransmitSlice || !myClient(s.ClientHandle) ? "the slice is no longer our transmit slice"
+                        : !ReferenceEquals(theRadio?.CurrentCommandConnection, owner.Connection) ? "the connection changed"
+                        : !IsOurSlice(s) ? "the slice is no longer ours"
+                        : !Equals(ReceiveFooting(s.DemodMode, s.FilterLow, s.FilterHigh), from) ? "the receive filter moved since the decision"
+                        : null;
+                    if (why != null)
                     {
-                        Tracing.TraceLine("FilterHold: receive filter write dropped, the slice is no longer our transmit slice", TraceLevel.Info);
+                        Tracing.TraceLine("FilterHold: receive filter write dropped, " + why, TraceLevel.Info);
                         return;
                     }
-                    using (OurFilterWrite()) s.UpdateFilter(sliceLow, sliceHigh);
+                    bool lower = IsLowerSideband(s.DemodMode);
+                    using (OurFilterWrite()) s.UpdateFilter(lower ? -rh : rl, lower ? -rl : rh);
                 }), "FilterHold receive filter");
             }
         }
