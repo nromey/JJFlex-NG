@@ -946,6 +946,25 @@ namespace Radios
         public int AudioCheckLowPowerWatts { get; set; } = 10;
 
         /// <summary>
+        /// The most power, in watts of this radio's own output, the app lets it
+        /// transmit on a 60 m channel while the 60 m rules box is on
+        /// (<see cref="PowerCeiling"/>). Null means no cap on the channels.
+        /// Default 100: Part 97's 100 W ERP for a dipole with no amplifier
+        /// (97.313(i)), where output and ERP are the same number; ruled by Noel
+        /// 2026-12-12 as the recommendation every radio starts with, which the
+        /// operator may change. Per radio, because it describes the station's
+        /// antenna, not the person.
+        /// </summary>
+        public int? SixtyMeterChannelCapWatts { get; set; } = PowerCeilingFigures.Part97ChannelCeilingWatts;
+
+        /// <summary>
+        /// The same for the 60 m segment (5351.5 to 5366.5 kHz). Null means no
+        /// cap in the segment. Default 9: Part 97's 9.15 W ERP for a dipole with
+        /// no amplifier, rounded down.
+        /// </summary>
+        public int? SixtyMeterSegmentCapWatts { get; set; } = PowerCeilingFigures.Part97SegmentCeilingWatts;
+
+        /// <summary>
         /// Whether the Hear Yourself comparison box, "Tell me how my sound
         /// changed compared to my last take", starts ticked for this radio
         /// (listen-back round 14; Noel, 2026-10-21: "I'd have it remember its
