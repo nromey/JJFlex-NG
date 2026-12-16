@@ -279,23 +279,35 @@ public sealed class RadioPowerFloorTests
         Assert.Equal("This rig's tune power is at 0 watts. Set your tune power first.", RadioPowerFloor.TuneRefusal);
     }
 
+    /// <summary>
+    /// Ruled by Noel 2026-12-15 19:36: Dummy Load mode is a power ceiling, the
+    /// lowest power the radio allows, so on a radio that cannot run at zero the
+    /// setter no longer refuses; it engages and holds the floor. This test said
+    /// the opposite (the refusal of 2026-11-01) until then. What it writes, and
+    /// what it says, is <see cref="DummyLoadCeilingTests"/>'s.
+    /// </summary>
     [Fact]
-    public void Dummy_load_mode_refuses_to_set_on_a_6300_and_on_no_other_radio()
+    public void Dummy_load_mode_engages_on_a_6300_as_on_every_other_radio()
     {
         var six = RigOf(Six);
         var eight = RigOf(Eight);
         try
         {
             six.DummyLoadMode = true;
-            Assert.False(six.DummyLoadMode);
-            eight.DummyLoadMode = true;      // positive control: the setter is reachable
+            Assert.True(six.DummyLoadMode);
+            eight.DummyLoadMode = true;
             Assert.True(eight.DummyLoadMode);
         }
         finally { Done(six); Done(eight); }
     }
 
+    /// <summary>
+    /// The way through still opens for Test your microphone alone: through it,
+    /// Dummy Load mode runs at zero; every other method engages at the floor
+    /// (<see cref="DummyLoadCeilingTests"/> reads the writes).
+    /// </summary>
     [Fact]
-    public void Only_Test_your_microphone_gets_through_the_refusal()
+    public void Every_method_engages_and_the_way_through_closes_behind_it()
     {
         foreach (AudioCheckListenMethods method in Enum.GetValues<AudioCheckListenMethods>())
         {
@@ -303,11 +315,10 @@ public sealed class RadioPowerFloorTests
             try
             {
                 using (rig.ZeroWattException(method)) rig.DummyLoadMode = true;
-                Assert.Equal(method == AudioCheckListenMethods.MicTest, rig.DummyLoadMode);
-                // The way through closes behind it.
+                Assert.True(rig.DummyLoadMode);
                 rig.DummyLoadMode = false;
                 rig.DummyLoadMode = true;
-                Assert.False(rig.DummyLoadMode);
+                Assert.True(rig.DummyLoadMode);
             }
             finally { Done(rig); }
         }

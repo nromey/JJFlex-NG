@@ -1,0 +1,136 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Radios.Tests.StationConnect;
+using Xunit;
+using static Radios.Tests.ListenbackRoundTwoTests;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// Dummy Load mode as a power ceiling (ruled by Noel 2026-12-15 19:36 and
+/// 19:38; the transmit power caps design, section 11): the lowest power the
+/// radio allows, zero or its floor, held through band changes and never
+/// released by a rules box. On a radio that cannot run at zero it no longer
+/// refuses: it engages at the floor and says so. Test your microphone keeps
+/// zero. What reaches the wire is read from the fake transport.
+/// </summary>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class DummyLoadCeilingTests : IDisposable
+{
+    private readonly RadioConfigStaticsScope _scope = new(nameof(DummyLoadCeilingTests));
+    private readonly List<RadioCase> _cases = new();
+    private readonly List<string> _said = new();
+
+    public void Dispose()
+    {
+        foreach (var c in _cases) c.Dispose();
+        _scope.Dispose();
+    }
+
+    private RadioCase Rig(string model)
+    {
+        var c = new RadioCase("dummy-load-" + Guid.NewGuid().ToString("N"));
+        _cases.Add(c);
+        Property(c.F.Vendor.Radio, "Model", model);
+        var radio = c.F.Vendor.Radio;
+        var binding = new ObservationBindingFor(radio).Binding;
+        var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        radio.PropertyChanged += (s, e) => handler.Invoke(c.F.Rig, new object[] { s!, e, binding });
+        c.F.Rig.Callouts.OperatorLicense = () => new LicenseConfig();
+        c.F.Rig.TransmitHoldScheduleForTests = _ => { };
+        c.F.Rig.TransmitHoldSaid += s => _said.Add(s);
+        c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        return c;
+    }
+
+    private static void Drain(RadioCase c)
+    {
+        while (c.F.Rig.q.Count > 0) if (c.F.Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+    }
+
+    private static List<string> PowerCommands(RadioCase c) => c.F.Vendor.Transport.Commands
+        .Where(x => x.StartsWith("transmit set rfpower=", StringComparison.Ordinal)
+                 || x.StartsWith("transmit set tunepower=", StringComparison.Ordinal)).ToList();
+
+    [Fact]
+    public void On_a_6300_it_engages_at_one_watt_and_says_so_once()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        Assert.True(c.F.Rig.DummyLoadMode);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+        string said = Assert.Single(_said);
+        Assert.Contains("1 watt", said, StringComparison.Ordinal);
+        Assert.DoesNotContain("6300", said, StringComparison.Ordinal);   // never names the model
+    }
+
+    [Fact]
+    public void On_a_radio_with_no_floor_it_engages_at_zero_and_says_nothing_of_its_own()
+    {
+        var c = Rig("FLEX-8600");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=0", "transmit set tunepower=0" }, PowerCommands(c));
+        Assert.Empty(_said);
+    }
+
+    [Fact]
+    public void Test_your_microphone_still_runs_at_zero_on_a_6300()
+    {
+        var c = Rig("FLEX-6300");
+        using (c.F.Rig.ZeroWattException(AudioCheckListenMethods.MicTest))
+            c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=0", "transmit set tunepower=0" }, PowerCommands(c));
+        Assert.Empty(_said);
+        // A report of the zero it set is under the floor ceiling: never raised.
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        Drain(c);
+        Assert.Equal(2, PowerCommands(c).Count);
+    }
+
+    [Fact]
+    public void Every_other_check_method_gets_the_floor_on_a_6300()
+    {
+        foreach (var method in Enum.GetValues<AudioCheckListenMethods>().Where(m => m != AudioCheckListenMethods.MicTest))
+        {
+            var c = Rig("FLEX-6300");
+            using (c.F.Rig.ZeroWattException(method))
+                c.F.Rig.DummyLoadMode = true;
+            Drain(c);
+            Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+        }
+    }
+
+    [Fact]
+    public void On_a_6300_band_memory_is_held_at_the_floor()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=1 tunepower=1");
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+    }
+
+    [Fact]
+    public void Release_puts_back_the_value_at_engagement()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Rig.DummyLoadMode = false;
+        Drain(c);
+        Assert.False(c.F.Rig.DummyLoadMode);
+        Assert.Equal(new[] { "transmit set rfpower=100", "transmit set tunepower=10" }, PowerCommands(c));
+    }
+}

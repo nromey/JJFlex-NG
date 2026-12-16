@@ -707,6 +707,8 @@
   "audio.transmit_hold.watts": { "text": "{watts} watts", "delivery": null },
   "audio.transmit_hold.one_watt": { "text": "1 watt", "delivery": null },
   "audio.transmit_hold.no_rf": { "text": "zero, so nothing goes out", "delivery": null },
+  "_note_1161_dummy_load_floor": "DRAFT (junk box batch 34 lane B, 2026-12-15): Dummy Load mode turned on, on a rig that cannot run at zero watts. It used to be refused there; it is now a power ceiling at the lowest power the rig allows, and this says so once, when it engages. Never silenced. Never names the model (this rig). For Codex to word.",
+  "audio.transmit_hold.dummy_load_floor": { "text": "Dummy Load mode on. This rig cannot run at zero, so power is held at {watts}.", "delivery": null },
   "audio.ptt.check_microphone": "Check microphone",
   "audio.ptt.transmit_slice_not_heard": {"text": "The transmit slice could not be announced, so nothing was transmitted.", "delivery": null},
   "audio.ptt.transmit_slice_changed": {"text": "The transmit slice changed, so nothing was transmitted.", "delivery": null},

@@ -24,9 +24,14 @@ namespace Radios
     /// </para>
     /// <para>
     /// <b>On such a radio, system wide</b> (ruled by Noel 2026-11-01 08:04 and
-    /// 08:05): zero cannot be entered in any power field, Dummy Load mode is
-    /// unavailable (it is the app's own zero-watt mode, not a load), and a check
-    /// never keys at zero. What the radio REPORTS stays reported: nothing writes
+    /// 08:05): zero cannot be entered in any power field, and a check never keys
+    /// at zero. Dummy Load mode was unavailable here until 2026-12-15, when Noel
+    /// ruled (19:36) that it is a power ceiling, the lowest power the radio
+    /// allows: on such a radio the setter engages and holds <see cref="FloorWatts"/>,
+    /// and says so (<c>FlexBase.DummyLoadMode</c>). The Transmit menu still asks
+    /// <see cref="Applies"/> itself and says <see cref="DummyLoadUnavailable"/>,
+    /// and the feature report still lists it as unavailable: both change with the
+    /// menu, which this lane could not edit. What the radio REPORTS stays reported: nothing writes
     /// to the radio because it reads zero, except a check, which puts the zero
     /// back when it ends.
     /// </para>
@@ -34,7 +39,8 @@ namespace Radios
     /// <b>The one deliberate exception is Test your microphone</b> (ruled by Noel
     /// 2026-11-01 08:08): it stays offered and stays at zero, because it records
     /// nothing and its name promises nothing goes on the air. See
-    /// <see cref="IsZeroWattException"/>.
+    /// <see cref="IsZeroWattException"/>: through it Dummy Load mode engages at
+    /// zero rather than at the floor.
     /// </para>
     /// <para>
     /// <b>A press that would key at a reported zero is refused out loud</b> (ruled

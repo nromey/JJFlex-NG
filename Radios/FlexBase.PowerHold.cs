@@ -241,6 +241,33 @@ namespace Radios
             old?.Dispose();
         }
 
+        /// <summary>
+        /// The power Dummy Load mode holds, in units: the radio's floor (1 W on a
+        /// FLEX-6300), or zero, from the same judge as every other ceiling
+        /// (<see cref="PowerCeiling.For"/>); zero through
+        /// <see cref="ZeroWattException"/> (Test your microphone).
+        /// </summary>
+        private int DummyLoadUnitsToHold()
+        {
+            if (_zeroWattExceptionsOpen > 0) return 0;
+            return PowerCeiling.For(new PowerCeilingInputs
+            {
+                DummyLoad = true,
+                Model = RadioModel,
+                Scale = CurrentPowerScale(),
+            }).Units;
+        }
+
+        /// <summary>Dummy Load mode engaged at the radio's floor rather than zero: said
+        /// once, never silenced (ruled 2026-12-15 19:36).</summary>
+        private void SayDummyLoadHeldAtFloor(int units)
+        {
+            string sentence = Lexicon.Get("audio.transmit_hold.dummy_load_floor",
+                ("watts", TransmitHoldSentences.Watts(units, CurrentPowerScale())));
+            Tracing.TraceLine("PowerHold says: " + sentence, TraceLevel.Info);
+            SayTransmitHold(sentence, ordinary: false);
+        }
+
         /// <summary>The connection ended or a new one began: the holds' records are the
         /// session's only, and what the old radio reported no longer counts.</summary>
         private void ForgetTransmitHolds()

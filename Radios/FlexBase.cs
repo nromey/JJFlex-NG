@@ -13258,16 +13258,13 @@ namespace Radios
             get => _dummyLoadMode;
             set
             {
-                // Dummy load mode IS zero watts, and some radios cannot run at
-                // zero (#859). Refused here so that no route reaches it; the
-                // one way through is ZeroWattException. Turning it off is never
-                // refused.
-                if (value && !_dummyLoadMode && _zeroWattExceptionsOpen == 0 && RadioPowerFloor.Applies(RadioModel))
-                {
-                    Tracing.TraceLine("DummyLoadMode: refused on " + RadioModel + ", which cannot run at zero watts",
-                        TraceLevel.Info);
-                    return;
-                }
+                // Dummy Load mode is a power CEILING: the lowest power the radio
+                // allows, zero or its floor (ruled by Noel 2026-12-15 19:36, the
+                // transmit power caps design, section 11). On a radio that cannot
+                // run at zero (#859) it is no longer refused: it engages and holds
+                // the floor, and says so. Test your microphone, the one way
+                // through ZeroWattException, still runs at zero. Turning it off
+                // is never refused.
                 if (value == _dummyLoadMode)
                 {
                     // A release whose power writes were refused at their run
@@ -13304,15 +13301,25 @@ namespace Radios
                         _dummyLoadReleaseUnconfirmed = false;
                         _savedRFPower = XmitPower;
                         _savedTunePower = TunePower;
-                        XmitPower = 0;
-                        TunePower = 0;
+                        int held = DummyLoadUnitsToHold();
+                        XmitPower = held;
+                        TunePower = held;
                         _dummyLoadMode = true;
+                        Tracing.TraceLine("DummyLoadMode: on, power held at " + held + " units"
+                            + (held > 0 ? " (this radio's floor)" : "") + "; saved transmit " + _savedRFPower
+                            + ", tune " + _savedTunePower, TraceLevel.Info);
+                        if (held > 0) SayDummyLoadHeldAtFloor(held);
                     }
                     else
                     {
                         _dummyLoadMode = false;
+                        // Written back through the power chokepoint, so capped
+                        // by the ceiling that applies where the transmit slice
+                        // is now (ruled 2026-12-15 19:38: one release record).
                         XmitPower = _savedRFPower;
                         TunePower = _savedTunePower;
+                        Tracing.TraceLine("DummyLoadMode: off, saved transmit " + _savedRFPower + ", tune "
+                            + _savedTunePower + " written back under the ceiling", TraceLevel.Info);
                         // Inside a restore the release is seen through only when
                         // that restore is Done; until then a retry sends it again.
                         if (RestoreWriteReplies.Ambient is { } replies)
@@ -13331,8 +13338,9 @@ namespace Radios
         private int _zeroWattExceptionsOpen;
 
         /// <summary>
-        /// The way past <see cref="DummyLoadMode"/>'s refusal on a radio that
-        /// cannot run at zero, and it opens for one method only:
+        /// The way to zero for <see cref="DummyLoadMode"/> on a radio that cannot
+        /// run at zero (elsewhere it engages at the radio's floor, ruled
+        /// 2026-12-15 19:36), and it opens for one method only:
         /// <see cref="RadioPowerFloor.IsZeroWattException"/>. Any other method
         /// gets a scope that opens nothing. Asked by the check, which holds the
         /// method; nothing else has a method to give it, and a test holds this
