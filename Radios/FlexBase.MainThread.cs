@@ -839,13 +839,29 @@ namespace Radios
             }
 #endif
         }
+        /// <summary>
+        /// Whether CW text handed to the keyer now would be dropped: the keyer
+        /// sends only while the radio transmits or break-in (VOX, in a CW
+        /// mode) is on (#1364).
+        /// </summary>
+        public bool CwSendWouldBeDropped => !Transmit & (Vox == OffOnValues.off);
+
         private void sendCWString(string str)
         {
             if ((theRadio == null) | string.IsNullOrEmpty(str)) return;
             if (CwKeyingHeldSilently()) return;   // #571: a message already queued when the cut landed goes nowhere
             if (TeardownHeldSilently("a CW message")) return;   // #835: nor one queued before an Audio Check teardown
             // send only if in transmit mode or VOX is on
-            if (!Transmit & (Vox == OffOnValues.off)) return;
+            if (CwSendWouldBeDropped)
+            {
+                // Traced, so a message that went nowhere can be told from one
+                // that was never asked for (#1364). The message key asks the
+                // same thing before it says "Sending"; this catches a change
+                // between the press and the radio's thread.
+                Tracing.TraceLine("sendCWString: not sent, CW break-in is off and the radio is not transmitting ("
+                    + str.Length + " characters)", TraceLevel.Info);
+                return;
+            }
 
             _cwSentThisConnection = true;
             cwx.Send(str);

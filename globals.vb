@@ -2657,9 +2657,13 @@ Module globals
                 Next
                 Return items
             End Function,
-            .SendCW = Sub(msg)
-                If (RigControl IsNot Nothing) AndAlso Power Then RigControl.SendCW(msg)
-            End Sub,
+            .SendCW = Function(msg)
+                ' The rig's answer is returned, so a refused or unsent message
+                ' is never shown as sent or said as "Sending" (#1364).
+                If (RigControl IsNot Nothing) AndAlso Power Then Return RigControl.SendCW(msg)
+                Tracing.TraceLine("SendCW: not sent, " & If(RigControl Is Nothing, "no radio", "the radio session is not powered"), TraceLevel.Info)
+                Return False
+            End Function,
             .WriteTextX = Sub(windowId, text, disposition, clear) WriteTextX(CType(windowId, WindowIDs), text, disposition, clear),
             .DisplayFreq = Sub() WpfMainWindow.FreqOut.FocusFrequencyField(),
             .WriteFreq = Sub()

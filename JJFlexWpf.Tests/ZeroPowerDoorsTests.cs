@@ -636,7 +636,7 @@ public sealed class ZeroPowerDoorsTests : IDisposable
         string commands = Source("JJFlexWpf", "KeyCommands.cs");
         int hold = commands.IndexOf("ptt.RefuseIfHeldAfterCut(\"a CW message\")", StringComparison.Ordinal);
         int door = commands.IndexOf("if (ZeroPowerDoors.RefuseTransmitPress(rig, \"a CW message\")) break;", StringComparison.Ordinal);
-        int send = commands.IndexOf("_context.SendCW(msg);", StringComparison.Ordinal);
+        int send = commands.IndexOf("_context.SendCW(msg)", StringComparison.Ordinal);
         Assert.True(hold > 0 && door > hold && send > door);
     }
 

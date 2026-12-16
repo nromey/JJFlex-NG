@@ -3401,6 +3401,10 @@ namespace Radios.Tests
                 "settings.offset.size_digit_limit",
                 "settings.offset.size_entry_required",
                 "settings.offset.write_unavailable",
+                // Junk box batch 34 (2026-12-15), #1364: a CW message key that
+                // would send nothing says so instead of "Sending". DRAFT.
+                "settings.cw.not_sent_break_in_off",
+                "audio.tune.cw_message_wont_go_out",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

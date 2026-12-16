@@ -3498,13 +3498,13 @@ public class KeyCommands
             }
             catch (Exception ex)
             {
-                var rig = _context.GetRigControl();
-                if (rig == null || !_context.GetPower())
-                    _context.Trace("DoCommand:no rig setup");
-                else
-                {
-                    _context.Trace("DoCommand:" + ex.Message);
-                }
+                // Every handler's exception is traced with its message (#1364).
+                // This used to trace "no rig setup" and drop the message
+                // whenever the radio-power flag read false, which it did from
+                // February on, so every exception in every key handler since
+                // then reached the trace as "no rig setup".
+                _context.Trace("DoCommand:" + CommandId + " threw " + ex.GetType().Name + ": " + ex.Message
+                    + (_context.GetRigControl() == null ? " (no radio)" : ""));
             }
         }
         else
@@ -4113,6 +4113,9 @@ public class KeyCommands
     /// the same branch.
     /// </para>
     /// </remarks>
+    /// <summary>For tests: stands in for <see cref="FlexBase.CwSendWouldBeDropped"/>, which a bare rig reads as true.</summary>
+    internal static Func<FlexBase, bool>? CwBreakInDropOverride { get; set; }
+
     protected void SendCWMessage()
     {
         int id = (int)CommandId - KeyCommandConstants.FirstMessageCommandValue;
@@ -4139,6 +4142,15 @@ public class KeyCommands
         {
             case MessageKeyAction.SendCw:
             {
+                // A tune carrier or ATU cycle of ours is up (#860): the voice
+                // message keys ask this first, and a CW message is asked the
+                // same, so nothing is sent, shown or said as sending (#1364).
+                if (TuneDoors.Up(rig))
+                {
+                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was refused under tune; nothing sent, shown or said as sending");
+                    TuneDoors.RefuseCwMessage();
+                    break;
+                }
                 // The hold after a reflected-power cut (#571; Opus N2). The
                 // rig's SendCW refuses inside the window too, but it returns
                 // its answer through a delegate that discards it, and this
@@ -4154,6 +4166,16 @@ public class KeyCommands
                 }
                 // A rig reading 0 watts (#859), asked here for the same reason.
                 if (ZeroPowerDoors.RefuseTransmitPress(rig, "a CW message")) break;
+                // Another station holds this radio's transmitter (#911), asked
+                // as push to talk asks it (#1364). The rig's Transmit follows
+                // any client's interlock, and the keyer sends whenever it reads
+                // true, so without this a CW message would go to the keyer over
+                // someone else's carrier. The controller speaks the refusal.
+                if (ptt != null && ptt.RefuseWhileAnotherStationTransmits("a CW message"))
+                {
+                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was refused: another station is transmitting on this radio; nothing sent, shown or said as sending");
+                    break;
+                }
                 // The transmit rules (#1307, repair round 1 of junk box batch 31),
                 // for the same reason: the rig's SendCW refuses, its answer is
                 // discarded, and this would then show the message and say
@@ -4167,10 +4189,30 @@ public class KeyCommands
                     EarconPlayer.Warning2Beep();
                     break;
                 }
+                // The keyer sends only while the radio transmits or break-in is
+                // on (FlexBase.CwSendWouldBeDropped, which the send itself asks
+                // again on the radio's thread). With both off nothing would go
+                // out, so this says so instead of "Sending" (#1364).
+                if (CwBreakInDropOverride?.Invoke(rig) ?? rig.CwSendWouldBeDropped)
+                {
+                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: CW break-in is off and the radio is not transmitting");
+                    EarconPlayer.Warning2Beep();
+                    // DRAFT PROSE (#1364): awaiting Codex and Noel.
+                    Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_break_in_off"),
+                        Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                        subject: Radios.Speech.SpeechSubject.MessageKey);
+                    break;
+                }
                 string msg = item.Message;
                 if (msg.Length > 0 && msg[^1] != ' ')
                     msg += " ";
-                _context.SendCW(msg);
+                // Shown and said only when the rig queued it (#1364): its own
+                // refusals speak for themselves, and a refused message is not sent.
+                if (!_context.SendCW(msg))
+                {
+                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was not queued by the radio; nothing shown or said as sending");
+                    break;
+                }
                 _context.WriteTextX(1, msg, 0, false); // WindowIDs.SendDataOut = 1
                 if (!string.IsNullOrEmpty(label))
                     Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.sending", ("label", label)),

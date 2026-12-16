@@ -69,6 +69,13 @@ internal static class TuneDoors
     internal static void RefuseSend() => Refuse(WontGoOut);
 
     /// <summary>
+    /// A CW message key under tune (#1364): nothing is sent. Its own sentence,
+    /// because <see cref="WontGoOut"/> says "recording".
+    /// </summary>
+    // DRAFT PROSE (#1364): awaiting Codex and Noel.
+    internal static void RefuseCwMessage() => Refuse(Lexicon.Get("audio.tune.cw_message_wont_go_out"));
+
+    /// <summary>
     /// The tune key pressed in Check your audio while a check owns the
     /// transmitter (2026-11-02): no carrier starts. The same rule as push to
     /// talk there (B3), told the way every other tune refusal is told.

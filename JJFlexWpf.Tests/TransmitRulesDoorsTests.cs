@@ -381,7 +381,7 @@ public sealed class TransmitRulesDoorsTests : IDisposable
         {
             GetRigControl = () => _rig,
             GetCWText = () => new[] { new CWMessageItem(System.Windows.Forms.Keys.F1, "CQ TEST", "CQ") },
-            SendCW = _ => sent++,
+            SendCW = _ => { sent++; return true; },
             WriteTextX = (_, _, _, _) => shown++,
         };
         var keys = new KeyCommands(context, false) { CommandId = (CommandValues)KeyCommandConstants.FirstMessageCommandValue };
@@ -395,7 +395,9 @@ public sealed class TransmitRulesDoorsTests : IDisposable
 
         ZeroPowerDoors.Forget();
         _verdict = TransmitVerdict.Allowed;                // positive control: the same key sends
-        said = Said(() => send.Invoke(keys, null));
+        KeyCommands.CwBreakInDropOverride = _ => false;    // break-in on, which the bare rig cannot report (#1364)
+        try { said = Said(() => send.Invoke(keys, null)); }
+        finally { KeyCommands.CwBreakInDropOverride = null; }
         Assert.Equal(1, sent);
         Assert.Equal(1, shown);
         Assert.Contains(Lexicon.Get("settings.cw.sending", ("label", "CQ")), said);

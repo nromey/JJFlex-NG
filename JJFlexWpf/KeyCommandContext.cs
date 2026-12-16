@@ -47,7 +47,12 @@ public class KeyCommandContext
 
     // ── CW text ──
     public Func<CWMessageItem[]> GetCWText { get; init; } = () => Array.Empty<CWMessageItem>();
-    public Action<string> SendCW { get; init; } = _ => { };
+    /// <summary>
+    /// Hands CW text to the radio's keyer queue. True when it was queued;
+    /// false when it was refused or there was nothing to send it to, so the
+    /// caller neither shows the text as sent nor says "Sending" (#1364).
+    /// </summary>
+    public Func<string, bool> SendCW { get; init; } = _ => false;
     public Action<int, string, int, bool> WriteTextX { get; init; } = (_, _, _, _) => { };
 
     // ── Navigation / routing ──

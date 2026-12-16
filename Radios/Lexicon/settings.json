@@ -173,6 +173,7 @@
   "settings.cw.no_operator_for_messages": "Messages are saved with your operator record, and no operator is loaded yet. Set one up under Personal Information first.",
   "settings.cw.no_recording_for_voice": "{label} has no recording, and the radio is in {mode}.",
   "settings.cw.no_text_for_cw": "{label} has no CW text, and the radio is in CW.",
+  "settings.cw.not_sent_break_in_off": {"text": "Not sent: CW break-in is off.", "delivery": null},
   "settings.cw.radio_did_not_key": "The radio did not key.",
   "settings.cw.recording_missing": "Its recording, {name}, is not in the recordings folder.",
   "settings.cw.sending": "Sending {label}",
