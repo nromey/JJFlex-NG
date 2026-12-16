@@ -40,13 +40,16 @@ namespace JJFlexWpf
         internal Radios.DenoiseEngineSettings[] NeuralSettings { get; set; } = Array.Empty<Radios.DenoiseEngineSettings>();
         internal List<NoiseFavourite> Favourites { get; set; } = new();
         /// <summary>
-        /// The favourites as the layer's own changes alone would have left them: <see cref="Favourites"/> with only
-        /// what the layer itself changed applied (the words repair, Codex's blocker 1). Null until the layer
-        /// changes the list. The list is shared, so Escape takes back exactly the change from here to
-        /// <see cref="Favourites"/>, applied to the list as it stands, and a change from Home or another running
-        /// instance stays.
+        /// The favourites the layer owns, by engine and model: each one the layer's OWN write changed on disk, with
+        /// how it stood before the layer first changed it and how the layer left it (repair round two, Codex's
+        /// recheck; Noel 2026-12-15 19:43, "I'd only undo what we did in the noise layer"). Taken from what the
+        /// one writer reports it found and left, never from the request, so an add that found the favourite
+        /// already there owns nothing. A later write by anyone else to an owned favourite ends the ownership:
+        /// seen directly when the write is this instance's (Home, the menu, Settings), and at the next look at the
+        /// disk otherwise (the layer's next write, or Escape), as a favourite that no longer stands as the layer
+        /// left it. Escape puts back exactly what is still owned, onto the list as it stands.
         /// </summary>
-        internal List<NoiseFavourite>? LayerFavourites { get; set; }
+        internal Dictionary<(string Engine, string Model), LayerFavouriteChange> LayerFavourites { get; } = new();
         internal string MemoryXml { get; set; } = "";
         /// <summary>
         /// The transmit chain's two slots as the layer found them (Sprint 49
@@ -184,6 +187,15 @@ namespace JJFlexWpf
 
     /// <summary>A receive computer slot as read: on or off, its chosen engine, and every engine's stored settings (#1150).</summary>
     internal sealed record ReceiveSlotPicture(bool On, string Engine, Radios.DenoiseEngineSettings[] Settings);
+
+    /// <summary>
+    /// One favourite the noise layer owns (<see cref="NoiseSnapshot.LayerFavourites"/>): how it stood on disk before
+    /// the layer's first write changed it (<paramref name="Was"/>, null when it was not a favourite), the
+    /// favourites that followed it then (<paramref name="Followers"/>, so a favourite put back goes back before
+    /// the first of them still there), and how the layer's last write left it (<paramref name="Left"/>, null when
+    /// it took it out).
+    /// </summary>
+    internal sealed record LayerFavouriteChange(NoiseFavourite? Was, IReadOnlyList<(string Engine, string Model)> Followers, NoiseFavourite? Left);
 
     public sealed partial class NoiseController
     {
@@ -777,23 +789,17 @@ namespace JJFlexWpf
             // are put back is owed back on leaving CW (B4) and not undone.
             if (_config() is { } c)
             {
-                // The favourites are shared (S2), so only the layer's own change is
-                // taken back, onto the list as it stands now, wherever another
-                // instance or Home has changed it since (the words repair, Codex's
-                // blocker 1); that write goes through the one writer, like any other.
-                if (snap.LayerFavourites is { } layerLeft && !NoiseFavouritesMerge.Same(layerLeft, snap.Favourites))
+                // The favourites are shared (S2), so only what the layer's own writes
+                // changed on disk, and nobody has changed since, is taken back, onto
+                // the list as it stands now (the words repair, Codex's blocker 1, and
+                // repair round two: Noel 2026-12-15 19:43, "I'd only undo what we did
+                // in the noise layer"); that write goes through the one writer.
+                if (PutBackLayerFavourites(snap, c, out var standing) is { Changed: true }) changed = true;
+                if (!NoiseFavouritesMerge.Same(standing, c.NoiseFavourites))
                 {
-                    var was = AudioOutputConfig.CopyNoiseFavourites(c.NoiseFavourites);
-                    var onDisk = PersistFavourites?.Invoke(layerLeft, snap.Favourites);
-                    c.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(
-                        onDisk ?? NoiseFavouritesMerge.Merge(layerLeft, snap.Favourites, c.NoiseFavourites));
-                    if (!NoiseFavouritesMerge.Same(was, c.NoiseFavourites))
-                    {
-                        changed = true;
-                        PublishSharedDelays();   // the favourites are the shared delay's set (#873)
-                    }
+                    c.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(standing);
+                    PublishSharedDelays();   // the favourites are the shared delay's set (#873)
                 }
-                snap.LayerFavourites = null;
                 if (!NoiseFavouritesMerge.Same(c.NoiseFavourites, snap.Favourites)) LastRestoreKeptOutsideChanges = true;
                 if (snap.MemoryXml.Length > 0 && SerializeMemory(c.NoiseModeMemory) != snap.MemoryXml
                     && DeserializeMemory(snap.MemoryXml) is { } memory)

@@ -5,6 +5,18 @@ using System.Linq;
 namespace JJFlexWpf
 {
     /// <summary>
+    /// What one call to the shared favourites' one writer (<see cref="AudioOutputConfig.WriteNoiseFavourites"/>)
+    /// found and left: the list on disk just before it, and just after it. What the write really changed is the
+    /// difference between the two, not what the caller asked for (repair round two, Codex's recheck of the words
+    /// branch): an add the merge found already there changed nothing. The two are the same when nothing changed.
+    /// </summary>
+    public sealed record NoiseFavouritesWrite(IReadOnlyList<NoiseFavourite> Before, IReadOnlyList<NoiseFavourite> After)
+    {
+        /// <summary>Whether the write changed the list on disk.</summary>
+        public bool Changed => !NoiseFavouritesMerge.Same(Before, After);
+    }
+
+    /// <summary>
     /// How one writer's change to the shared noise favourites lands on the list as it stands now (Sprint 49 words
     /// repair, Codex's blocker 1). The favourites are one list for every radio (night question S2, Noel 2026-12-13),
     /// kept in the settings root's audioConfig.xml, and more than one thing can hold a copy of it: a second running
@@ -20,7 +32,12 @@ namespace JJFlexWpf
     /// </remarks>
     internal static class NoiseFavouritesMerge
     {
-        private static (string Engine, string Model) Key(NoiseFavourite f) => (f.EngineId ?? "", f.Model ?? "");
+        /// <summary>What identifies a favourite: its engine and its model, exactly. The name is what a rename changes.</summary>
+        internal static (string Engine, string Model) Key(NoiseFavourite f) => (f.EngineId ?? "", f.Model ?? "");
+
+        /// <summary>The favourite with this key in a list, or null when the list does not hold it.</summary>
+        internal static NoiseFavourite? Find(IEnumerable<NoiseFavourite>? list, (string Engine, string Model) key) =>
+            (list ?? Enumerable.Empty<NoiseFavourite>()).FirstOrDefault(f => f != null && Key(f) == key);
 
         private static NoiseFavourite Copy(NoiseFavourite f) => new() { EngineId = f.EngineId, Model = f.Model, Name = f.Name };
 

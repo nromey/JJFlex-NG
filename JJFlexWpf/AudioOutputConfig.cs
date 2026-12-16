@@ -636,20 +636,26 @@ namespace JJFlexWpf
         /// (<see cref="NoiseFavouritesMerge"/>): a copy held by a second running instance, or by Settings since it
         /// opened, is a view from an earlier moment, and putting it back whole erased favourites added since.
         /// There is one audioConfig.xml (<see cref="CanonicalDir"/> folds a radio's folder onto the root).
-        /// Returns the list now on disk, which the caller takes as its own; null when there is no root or the
-        /// write failed. Nothing is written when the caller changed nothing.
+        /// Returns the list on disk just before this write and just after it (<see cref="NoiseFavouritesWrite"/>):
+        /// the caller takes the second as its own, and what the write really changed is the difference between
+        /// the two, never the request (repair round two, Codex's recheck: an add the merge found already there
+        /// changed nothing, and must not become the caller's to take back). Null when there is no root or the
+        /// write failed. Nothing is written when the caller changed nothing, or when its change was already there;
+        /// so a call whose two lists are the same is a read.
         /// </remarks>
-        public static IReadOnlyList<NoiseFavourite>? WriteNoiseFavourites(string rootConfigDir,
+        public static NoiseFavouritesWrite? WriteNoiseFavourites(string rootConfigDir,
             IReadOnlyList<NoiseFavourite>? before, IReadOnlyList<NoiseFavourite>? after)
         {
             if (string.IsNullOrWhiteSpace(rootConfigDir)) return null;
             try
             {
                 var root = Load(rootConfigDir);
-                if (NoiseFavouritesMerge.Same(before, after)) return CopyNoiseFavourites(root.NoiseFavourites);
+                var was = CopyNoiseFavourites(root.NoiseFavourites);
+                if (NoiseFavouritesMerge.Same(before, after)) return new NoiseFavouritesWrite(was, CopyNoiseFavourites(was));
                 root.NoiseFavourites = NoiseFavouritesMerge.Merge(before, after, root.NoiseFavourites);
+                if (NoiseFavouritesMerge.Same(was, root.NoiseFavourites)) return new NoiseFavouritesWrite(was, CopyNoiseFavourites(was));
                 return root.WriteTo(CanonicalDir(rootConfigDir), writesNoiseFavourites: true)
-                    ? CopyNoiseFavourites(root.NoiseFavourites) : null;
+                    ? new NoiseFavouritesWrite(was, CopyNoiseFavourites(root.NoiseFavourites)) : null;
             }
             catch (Exception ex)
             {
@@ -661,11 +667,12 @@ namespace JJFlexWpf
         /// <summary>
         /// Settings' OK or Apply, for the shared favourites: written only when Settings itself changed the list
         /// since <paramref name="atOpen"/> (what it showed when it opened, or at its last Apply), and then merged
-        /// onto the list on disk (<see cref="WriteNoiseFavourites"/>). Returns the list now on disk, or null when
-        /// Settings changed nothing or there is no root to write. <see cref="PersistUserScope"/> does not carry the
-        /// favourites: an Apply that only changed a volume must not put back the list Settings opened with.
+        /// onto the list on disk (<see cref="WriteNoiseFavourites"/>). Returns what that write found and left, or
+        /// null when Settings changed nothing, there is no root to write, or the write failed.
+        /// <see cref="PersistUserScope"/> does not carry the favourites: an Apply that only changed a volume must
+        /// not put back the list Settings opened with.
         /// </summary>
-        public static IReadOnlyList<NoiseFavourite>? CommitSettingsFavourites(AudioOutputConfig chosen,
+        public static NoiseFavouritesWrite? CommitSettingsFavourites(AudioOutputConfig chosen,
             IReadOnlyList<NoiseFavourite>? atOpen, string? rootConfigDir)
         {
             if (chosen == null || NoiseFavouritesMerge.Same(atOpen, chosen.NoiseFavourites)) return null;

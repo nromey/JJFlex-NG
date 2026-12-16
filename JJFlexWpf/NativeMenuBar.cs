@@ -4269,10 +4269,12 @@ public partial class NativeMenuBar : IDisposable
             // in place: that one takes the list now on disk.
             if (!NoiseFavouritesMerge.Same(favouritesAtOpen, audioConfig.NoiseFavourites))
             {
-                var onDisk = AudioOutputConfig.CommitSettingsFavourites(audioConfig, favouritesAtOpen, rootConfigDir);
+                var written = AudioOutputConfig.CommitSettingsFavourites(audioConfig, favouritesAtOpen, rootConfigDir);
                 favouritesAtOpen = AudioOutputConfig.CopyNoiseFavourites(audioConfig.NoiseFavourites);
                 if (_window.CurrentAudioConfig is { } live && !ReferenceEquals(live, audioConfig))
-                    live.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(onDisk ?? audioConfig.NoiseFavourites);
+                    live.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(written?.After ?? audioConfig.NoiseFavourites);
+                // A favourite Settings changed is no longer an open noise layer's to take back (repair round two).
+                if (written != null) _window.Noise?.NoteFavouritesWrittenElsewhere(written);
             }
         };
 

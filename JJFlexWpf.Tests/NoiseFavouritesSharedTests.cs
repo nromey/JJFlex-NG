@@ -245,7 +245,7 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         AudioOutputConfig.PersistUserScope(chosen, _root);
         var onDisk = AudioOutputConfig.CommitSettingsFavourites(chosen, atOpen, _root);
         Assert.Equal(new[] { "nr4//Hiss", "nnr//" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
-        Assert.Equal(new[] { "nr4//Hiss", "nnr//" }, Ids(onDisk!));
+        Assert.Equal(new[] { "nr4//Hiss", "nnr//" }, Ids(onDisk!.After));
         // A second Apply with nothing more changed writes nothing.
         Assert.Null(AudioOutputConfig.CommitSettingsFavourites(chosen, AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites), _root));
     }
@@ -279,6 +279,95 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         editing.Save(_root);
         Assert.Equal(new[] { "nr2" }, OnDisk());
         Assert.Equal(new[] { "nr4" }, editing.NoiseFavourites.Select(x => x.EngineId));
+    }
+
+    // ── Repair round two (Codex's recheck of 31ebfd24): Escape owns only what the layer's own writes changed on disk ──
+
+    [Fact]
+    public void Escape_never_takes_out_a_favourite_another_instance_added_first_and_the_layer_added_again()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var a = WiredFixture();
+        using var b = WiredFixture();
+        var snap = b.Noise.TakeSnapshot();                           // B's layer opens; nnr is not a favourite
+        a.Noise.ToggleFavourite("nnr", "home");                      // A adds nnr, in the model it is set to
+        var added = Ids(AudioOutputConfig.Load(_root).NoiseFavourites);
+        Assert.Single(added);
+        b.Noise.ToggleFavourite("nnr", NoiseController.LayerSource); // B's layer adds the same favourite: already there
+        Assert.Equal(added, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        b.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);  // B's Escape
+        Assert.Equal(added, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.Equal(added, Ids(b.Config.NoiseFavourites));
+    }
+
+    [Fact]
+    public void Escape_keeps_a_favourite_Home_took_out_and_put_back_after_the_layer_added_it()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "test");
+        var snap = f.Noise.TakeSnapshot();                           // the layer opens
+        f.Noise.ToggleFavourite("nr4", NoiseController.LayerSource); // the layer adds nr4
+        f.Noise.ToggleFavourite("nr4", "home");                      // Home takes it out
+        f.Noise.ToggleFavourite("nr4", "home");                      // and puts it back
+        f.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);  // Escape
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4" }, f.Config.NoiseFavourites.Select(x => x.EngineId));
+    }
+
+    [Fact]
+    public void Escape_still_takes_back_the_layers_own_distinct_add_beside_another_instances()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Positive control for the two above: an add that really changed the list is the layer's to take back.
+        using var a = WiredFixture();
+        using var b = WiredFixture();
+        var snap = b.Noise.TakeSnapshot();                           // B's layer opens on an empty list
+        a.Noise.ToggleFavourite("nr2", "home");                      // A adds nr2
+        b.Noise.ToggleFavourite("nr4", NoiseController.LayerSource); // B's layer adds nr4
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.True(b.Noise.RestoreSnapshot(snap, NoiseController.LayerSource));
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        Assert.Equal(new[] { "nr2" }, b.Config.NoiseFavourites.Select(x => x.EngineId));
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", b.Noise.RestoreClosingKey(true));
+    }
+
+    [Fact]
+    public void Escape_puts_back_a_favourite_the_layer_took_out_with_its_name_and_its_place()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "test");
+        f.Noise.ToggleFavourite("nr4", "test");
+        f.Noise.ToggleFavourite("rnnoise", "test");
+        f.Noise.RenameFavourite(1, "Hiss");
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleFavourite("nr4", NoiseController.LayerSource);   // the layer takes the named one out
+        Assert.Equal(new[] { "nr2", "rnnoise" }, OnDisk());
+        Assert.True(f.Noise.RestoreSnapshot(snap, NoiseController.LayerSource));
+        var back = AudioOutputConfig.Load(_root).NoiseFavourites;
+        Assert.Equal(new[] { "nr2", "nr4", "rnnoise" }, back.Select(x => x.EngineId));
+        Assert.Equal("Hiss", back[1].Name);
+    }
+
+    [Fact]
+    public void A_favourite_Settings_changed_is_no_longer_the_layers_to_take_back()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();                            // the layer opens on an empty list
+        f.Noise.ToggleFavourite("nr4", NoiseController.LayerSource);  // the layer adds nr4
+        // Settings in this instance takes nr4 out and applies, then puts it back and applies; each Apply is
+        // reported to the controller, as NativeMenuBar does.
+        var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        chosen.NoiseFavourites.Clear();
+        f.Noise.NoteFavouritesWrittenElsewhere(AudioOutputConfig.CommitSettingsFavourites(chosen, atOpen, _root)!);
+        atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        chosen.NoiseFavourites.Add(new NoiseFavourite { EngineId = "nr4" });
+        f.Noise.NoteFavouritesWrittenElsewhere(AudioOutputConfig.CommitSettingsFavourites(chosen, atOpen, _root)!);
+        f.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);   // Escape
+        Assert.Equal(new[] { "nr4" }, OnDisk());
     }
 
     [Theory]
