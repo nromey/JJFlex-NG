@@ -82,7 +82,7 @@
   "settings.auto_connect.applied": "Auto-connect settings applied.",
   "_note_sixty_meter_rule": "60 meter table to the FCC rule of 2026-02-13 (junk box, 2026-11-19): settings.band.digital_segment: approved by Noel 2026-11-21. It names the 5351.5 to 5366.5 kHz segment in the boundary notice (Entering ...) and in a mode correction, whose endings (Codex's, approved 2026-11-21) no longer name it again. The segment now carries phone, so 'digital segment' is untrue. The key keeps its old name so nothing else moves.",
   "settings.band.digital_segment": { "text": "60 meter segment", "delivery": null },
-  "settings.band.entering": "Entering {band} band",
+  "settings.band.entering": { "text": "Entering the {band} band", "delivery": null },
   "settings.band.entering_band_first": { "text": "Entering the band {band}", "delivery": null },
   "settings.band.entering_subband": "Entering {subband}",
   "settings.band.filter_all": "All",

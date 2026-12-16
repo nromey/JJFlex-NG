@@ -3332,6 +3332,9 @@ namespace Radios.Tests
                 // 275 gigahertz's name (item 23 of the words approved 2026-12-11).
                 "settings.band.entering_band_first",
                 "settings.band.jump_band_first",
+                // ...and #1415: the band notice reads "Entering the 10 meter band".
+                // Ruled by Noel 2026-12-15 13:01 (junk box batch 34).
+                "settings.band.entering",
                 // ...and #1310: the lockout refusing a mode. Words approved by Noel 2026-12-11.
                 "audio.ptt.blocked_by_license_mode",
                 // ...and #1161: the 60 m rules' refusals, and its checkbox. Words approved by
@@ -3478,7 +3481,9 @@ namespace Radios.Tests
             // Three fewer (3020 to 3017): junk box batch 32 (#1288) replaced
             // settings.offset.direction, minus and plus with classified
             // settings.offset entries that say the direction and the size.
-            Assert.Equal(3017, unclassified);
+            // One fewer (3017 to 3016): junk box batch 34 (#1415) reworded and
+            // classified settings.band.entering ("Entering the {band} band").
+            Assert.Equal(3016, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,
