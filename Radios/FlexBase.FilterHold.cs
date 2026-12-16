@@ -61,26 +61,18 @@ namespace Radios
 
         /// <summary>The reading for the filter hold, with the receive filter turned to the
         /// transmit filter's footing (unsigned distances on the mode's side).</summary>
-        private FilterHoldReading FilterHoldReadingNow(LicenseConfig? license, TransmitSliceReading? transmit, HeldFilter? raised)
+        private FilterHoldReading FilterHoldReadingNow(LicenseConfig? license, TransmitSliceReading? transmit, Slice? s, HeldFilter? raised)
         {
-            TransmitFilterWindow? window = null;
-            bool noRoom = false;
-            if (license is { EnforceTxRules: true } && transmit is TransmitSliceReading t && t.Hz > 0UL)
-            {
-                window = SixtyMeterChannels.TransmitFilterWindowFor(license.Country ?? "", t.Hz, t.Mode);
-                noRoom = window == null && SixtyMeterChannels.TransmitFilterHasNoRoom(license.Country ?? "", t.Hz, t.Mode,
-                    t.TxFilterLow, t.TxFilterHigh);
-            }
+            var (window, noRoom) = FilterWindowAt(license, transmit);
             (int, int)? tx = null, rx = null;
             ReceiveFilterOwner? owner = null;
             if (transmit is TransmitSliceReading r)
             {
                 if (_txFilterHeard && r.TxFilterHigh - r.TxFilterLow >= SixtyMeterChannels.MinimumFilterGapHz)
                     tx = (r.TxFilterLow, r.TxFilterHigh);
-                // Whose receive filter this is (repair round 1, item 9): the designated
-                // slice read again, and only when it still carries the reading's own
-                // edges, so the record and the write are tied to that one slice.
-                Slice? s = DesignatedTransmitSlice();
+                // Whose receive filter this is (repair round 1, item 9): the slice the
+                // reading itself is of (one lookup, repair round 2, item 9), and only
+                // when it still carries the reading's own edges.
                 // A filter narrower than the radio's 50 Hz minimum is not a report (a
                 // slice not yet filled in reads 0 to 0), and narrowing it would widen it.
                 if (s != null && s.FilterLow == r.FilterLow && s.FilterHigh == r.FilterHigh
@@ -102,6 +94,37 @@ namespace Radios
                 NowMs = TransmitHoldClock(),
                 Raised = raised,
             };
+        }
+
+        /// <summary>The filter window where <paramref name="transmit"/> is, and whether it is on
+        /// 60 m with no window the filter can fit: the one place both the evaluation and a
+        /// queued write's run read it.</summary>
+        private static (TransmitFilterWindow? Window, bool NoRoom) FilterWindowAt(LicenseConfig? license, TransmitSliceReading? transmit)
+        {
+            if (license is not { EnforceTxRules: true } || transmit is not TransmitSliceReading t || t.Hz == 0UL) return (null, false);
+            var window = SixtyMeterChannels.TransmitFilterWindowFor(license.Country ?? "", t.Hz, t.Mode);
+            bool noRoom = window == null && SixtyMeterChannels.TransmitFilterHasNoRoom(license.Country ?? "", t.Hz, t.Mode,
+                t.TxFilterLow, t.TxFilterHigh);
+            return (window, noRoom);
+        }
+
+        /// <summary>
+        /// Why a queued filter write no longer fits where the transmit slice is when the
+        /// queue reaches it (repair round 2, item 9): the window there is not the one it
+        /// was decided for (a put-back queued off 60 m that would run after a return to
+        /// a channel, or a narrowing queued for a place since left), or the place is not
+        /// known now. Null when it still fits.
+        /// </summary>
+        private string? FilterPlaceMovedSince(FilterHoldDecision d)
+        {
+            TransmitSliceReading? now = null;
+            try { now = TransmitSliceSignal(); }
+            catch (Exception ex) { return "the transmit slice could not be read: " + ex.Message; }
+            var license = OperatorLicenseNow();
+            if (license == null || now is not TransmitSliceReading t || t.Hz == 0UL) return "the transmit slice's place is not known now";
+            var (window, noRoom) = FilterWindowAt(license, now);
+            if (noRoom) return "the transmit slice is now where no filter fits";
+            return Equals(window, d.Window) ? null : "the transmit slice's place changed since the decision";
         }
 
         /// <summary>What became of one pass's queued filter writes, set as each settles:
@@ -247,7 +270,7 @@ namespace Radios
                     string? why = gone ? "the connection changed"
                         : !TxFilterChangesAllowedNow() ? "the radio does not allow transmit filter changes now"
                         : !Equals((r!.TXFilterLow, r.TXFilterHigh), from) ? "the transmit filter moved since the decision"
-                        : null;
+                        : FilterPlaceMovedSince(d);
                     if (why != null)
                     {
                         outcome.TxWithheld = true;
@@ -257,6 +280,7 @@ namespace Radios
                         return;
                     }
                     var before = (r!.TXFilterLow, r.TXFilterHigh);
+                    lock (_transmitHoldLock) _filterHold.WriteSent(HeldFilter.Transmit, (low, high));
                     SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
                         accepted: () => Tracing.TraceLine("FilterHold: the radio accepted transmit filter " + low + " to " + high
                             + "; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info),
@@ -284,7 +308,7 @@ namespace Radios
                         : gone ? "the connection changed"
                         : !IsOurSlice(s) ? "the slice is no longer ours"
                         : !Equals(ReceiveFooting(s.DemodMode, s.FilterLow, s.FilterHigh), from) ? "the receive filter moved since the decision"
-                        : null;
+                        : FilterPlaceMovedSince(d);
                     if (why != null)
                     {
                         outcome.RxWithheld = true;
@@ -297,6 +321,7 @@ namespace Radios
                     int low = lower ? -rh : rl, high = lower ? -rl : rh;
                     var before = (s.FilterLow, s.FilterHigh);
                     var r = theRadio!;
+                    lock (_transmitHoldLock) _filterHold.WriteSent(HeldFilter.Receive, (rl, rh));
                     SendFilterWrite(r, "filt " + s.Index + " " + low + " " + high,
                         accepted: () => Tracing.TraceLine("FilterHold: the radio accepted receive filter " + low + " to " + high
                             + " on slice " + s.Index + "; FlexLib cache " + AcceptReceiveFilter(s, before, low, high), TraceLevel.Info),

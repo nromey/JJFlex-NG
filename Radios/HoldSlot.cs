@@ -137,6 +137,13 @@ namespace Radios
         // The last write decision's value and the reading it was made from.
         private T? _ticketWrite, _ticketFrom;
 
+        // Whether the caller reports each write as it is sent (a filter, repair round
+        // 2, item 9), and the last value that went out this stay: a report of the value
+        // the hold decided, before any write of that value went out, is not the hold's
+        // own write landing, it is someone else's choice, and the record goes with it.
+        private readonly bool _tracksSends;
+        private T? _sent;
+
         private bool RefusedBefore(T write, T from, bool raised) =>
             !raised && _refusedWrite is T w && _refusedFrom is T f && w.Equals(write) && f.Equals(from);
 
@@ -161,11 +168,19 @@ namespace Radios
         /// <see cref="WarCoalesceMs"/> of a write may be half the radio's echo of that
         /// write, and is no evidence of anything else. Only an atomic slot reads such
         /// a report as provenance (repair round 1, item 3).</param>
-        public HoldSlot(string name, bool atomicReports = true)
+        /// <param name="tracksSends">The caller calls <see cref="WriteSent"/> as each write
+        /// goes out (repair round 2, item 9).</param>
+        public HoldSlot(string name, bool atomicReports = true, bool tracksSends = false)
         {
             _name = name;
             _atomicReports = atomicReports;
+            _tracksSends = tracksSends;
         }
+
+        /// <summary>A write of <paramref name="value"/> went out to the radio (only for a
+        /// slot made with tracksSends). A report of the value before this is not the
+        /// hold's own write.</summary>
+        public void WriteSent(T value) => _sent = value;
 
         /// <summary>Whether a displaced value is recorded (a stay is in progress).</summary>
         public bool Holding => _displaced.HasValue;
@@ -207,7 +222,7 @@ namespace Radios
         {
             _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
             _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false; _foreignSinceLeft = false;
-            _beforeWrite = null; _afterWrite = null;
+            _beforeWrite = null; _afterWrite = null; _sent = null;
             AskRefusedAgain();
         }
 
@@ -308,6 +323,14 @@ namespace Radios
                 ForgetStay();
                 return Out(HoldStep.None, null, "reported " + v + ", not what the hold wrote; record of " + was + " dropped");
             }
+            if (raised && _tracksSends && !(_sent is T sent && sent.Equals(v)))
+            {
+                // The radio reports the value the hold has decided but not yet sent:
+                // someone else chose it, and the write not yet sent owns nothing.
+                var was = _displaced;
+                ForgetStay();
+                return Out(HoldStep.None, null, "reported " + v + " before the hold's own write of it went out; someone else chose it; record of " + was + " dropped");
+            }
             if (fit(_displaced.Value) is not T relaxed || relaxed.Equals(v)) return Out(HoldStep.None, null, "held at " + v);
             if (!moved) return Out(HoldStep.None, null, "the limit rose without a move; held at " + v + ", nothing given back");
             if (!changesAllowed) return Out(HoldStep.None, null, "the limit rose; the radio allows no changes, so nothing is written");
@@ -359,11 +382,19 @@ namespace Radios
             return Wrote(before, Out(HoldStep.PutBack, back, "put back " + back), v);
         }
 
+        /// <summary>
+        /// Still in the capped place, where nothing is written (a filter with no window
+        /// it can fit on 60 m): any departure begun earlier is over, so a later departure
+        /// waits its own settle (repair round 2, item 9).
+        /// </summary>
+        public void StillInPlace() { _leftAtMs = null; _foreignSinceLeft = false; }
+
         /// <summary>The settle ends at this time, for the caller's timer; null when not settling.</summary>
         public long? SettlesAtMs => _leftAtMs.HasValue && _displaced.HasValue ? _leftAtMs.Value + SettleMs : null;
 
         private void ForgetStay()
         {
+            _sent = null;
             _displaced = null; _lastWritten = null; _recentOverride = null; _leftAtMs = null; _pendingFrom = null; _lastWriteMs = null;
             _foreignSinceLeft = false;
         }

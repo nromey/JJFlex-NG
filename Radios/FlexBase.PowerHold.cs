@@ -250,7 +250,10 @@ namespace Radios
             {
                 license = OperatorLicenseNow();
                 TransmitSliceReading? transmit = null;
-                try { transmit = TransmitSliceSignal(); }
+                // One lookup of the transmit slice for the whole pass (repair round 2,
+                // item 9): the filter hold's receive owner is the slice this reading is of.
+                Slice? txSlice = null;
+                try { txSlice = DesignatedTransmitSlice(); transmit = TransmitSliceSignalOf(txSlice); }
                 catch (Exception ex) { Tracing.TraceLine("Transmit holds: transmit slice unreadable: " + ex.Message, TraceLevel.Warning); }
                 var ceiling = PowerCeiling.For(new PowerCeilingInputs
                 {
@@ -275,7 +278,7 @@ namespace Radios
                     TuneWriteInFlight = System.Threading.Volatile.Read(ref _tuneWritesInFlight) > 0,
                 });
                 // The 60 m filter hold (#1418), on the same reading, in the same pass.
-                filter = _filterHold.Evaluate(FilterHoldReadingNow(license, transmit, filterRaised));
+                filter = _filterHold.Evaluate(FilterHoldReadingNow(license, transmit, txSlice, filterRaised));
                 if (transmit is TransmitSliceReading at && license != null)
                 {
                     mode = at.Mode;

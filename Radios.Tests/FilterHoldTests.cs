@@ -186,6 +186,27 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Equal((100, 3300), hold.Evaluate(R(null, (100, 2900))).WriteTx);
     }
 
+    /// <summary>Codex's pure probe (repair round 2, item 9): narrow on a channel, off
+    /// 60 m for 500 ms, then a no-room spot past the first departure's 2 s, then off
+    /// again. The second departure wrote at once instead of waiting its own settle.</summary>
+    [Fact]
+    public void A_no_room_visit_ends_an_earlier_departure_so_the_next_one_waits_its_own_settle()
+    {
+        var hold = new FilterHold();
+        Assert.Equal((100, 2900), hold.Evaluate(R(Channel, (100, 3300))).WriteTx);
+        _now += 1_000;
+        Assert.Null(hold.Evaluate(R(null, (100, 2900))).WriteTx);          // off 60 m: settling
+        _now += 500;
+        var noRoom = R(null, (100, 2900)) with { NoRoom = true, NowMs = _now };
+        Assert.Null(hold.Evaluate(noRoom).WriteTx);                         // back on 60 m, no room
+        _now += HoldSlot<(int, int)>.SettleMs;
+        Assert.Null(hold.Evaluate(noRoom with { NowMs = _now }).WriteTx);
+        _now += 100;
+        Assert.Null(hold.Evaluate(R(null, (100, 2900))).WriteTx);           // off again: settles first
+        _now += HoldSlot<(int, int)>.SettleMs;
+        Assert.Equal((100, 3300), hold.Evaluate(R(null, (100, 2900))).WriteTx);   // then puts back
+    }
+
     [Theory]
     [InlineData(5.366455, false)]   // the segment's top, 45 Hz left: still on 60 m, nothing put back
     [InlineData(14.2, true)]        // control: really off 60 m, put back after the settle
@@ -400,6 +421,127 @@ public sealed class FilterHoldTests : IDisposable
     {
         VendorRadioFixture.SetFrequencyCache(c.Tx, mhz);
         Field(c.Tx, "_demodMode", mode);
+    }
+
+    // ---- a queued write and the live place (repair round 2, item 9) ----
+
+    /// <summary>Codex's sequence: narrowed on channel 1, off 60 m, the settle queues
+    /// the put-back of 3,300, and the slice is back on channel 1 before the queue
+    /// reaches it. The put-back no longer fits there and is not written.</summary>
+    [Fact]
+    public void A_put_back_queued_off_60_meters_is_not_written_after_a_return_to_the_channel()
+    {
+        var c = OnTwentyAt3300();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);              // queues 3,300
+        To(c, 5.3305);                                                     // back before it runs
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.Contains("filter_high=3300", StringComparison.Ordinal));
+        Assert.DoesNotContain(_said, s => s.Contains("put back", StringComparison.Ordinal));
+        // And the record is still owed: leaving for good puts 3,300 back.
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m again", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle again", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    [Fact]
+    public void Control_a_put_back_queued_and_run_off_60_meters_is_written()
+    {
+        var c = OnTwentyAt3300();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    /// <summary>Codex's first cancelled-write case: permission withdrawn between the
+    /// decision and its run, then given back with no new filter report. The cancelled
+    /// write no longer reads as on its way, so the narrowing is written.</summary>
+    [Fact]
+    public void A_narrowing_cancelled_at_its_run_is_written_when_filter_changes_are_allowed_again()
+    {
+        var c = OnTwentyAt3300();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    /// <summary>Codex's second case: the radio reports a lawful 2,900 of its own after
+    /// the decision and before its run. The cancelled write owns nothing, so leaving
+    /// later does not write the old 3,300 over that choice.</summary>
+    [Fact]
+    public void A_cancelled_narrowing_owns_nothing_so_leaving_does_not_write_over_a_newer_choice()
+    {
+        var c = OnTwentyAt3300();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.Contains("filter_high=3300", StringComparison.Ordinal));
+    }
+
+    /// <summary>The radio confirms the hold's write with its own lo/hi report, as the
+    /// 8600 does (the bench's worker-thread pair). That report, after the write went
+    /// out, is the hold's own write landing, and leaving still puts back 3,300.</summary>
+    [Fact]
+    public void The_radios_own_report_of_a_sent_write_keeps_the_record()
+    {
+        var c = OnTwentyAt3300();
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(command, @"^transmit set filter_low=(\d+) filter_high=(\d+)$");
+            if (m.Success) c.F.Vendor.Status("transmit lo=" + m.Groups[1].Value + " hi=" + m.Groups[2].Value);
+            c.Respond(command);
+        };
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    [Fact]
+    public void One_pass_reads_the_transmit_slice_once()
+    {
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "Radios", "FlexBase.FilterHold.cs"));
+        int start = src.IndexOf("private FilterHoldReading FilterHoldReadingNow(", StringComparison.Ordinal);
+        int end = src.IndexOf("private static (TransmitFilterWindow? Window, bool NoRoom) FilterWindowAt(", StringComparison.Ordinal);
+        Assert.True(start > 0 && end > start);
+        Assert.DoesNotContain("DesignatedTransmitSlice(", src[start..end], StringComparison.Ordinal);
+        string hold = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "Radios", "FlexBase.PowerHold.cs"));
+        Assert.Contains("txSlice = DesignatedTransmitSlice(); transmit = TransmitSliceSignalOf(txSlice);", hold, StringComparison.Ordinal);
+        Assert.Contains("FilterHoldReadingNow(license, transmit, txSlice, filterRaised)", hold, StringComparison.Ordinal);
     }
 
     // ---- a filter change is claimed only when the radio takes it (repair round 2, item 8) ----

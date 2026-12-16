@@ -78,6 +78,9 @@ namespace Radios
         public (int Low, int High)? FromRx { get; init; }
         /// <summary>The owner <see cref="WriteRx"/> is for (<see cref="FilterHoldReading.RxOwner"/>).</summary>
         public object? RxOwner { get; init; }
+        /// <summary>The window the decision was made for (null: none), which a queued write
+        /// compares with the live place when it runs (repair round 2, item 9).</summary>
+        public TransmitFilterWindow? Window { get; init; }
         /// <summary>The writes' tickets, for <see cref="FilterHold.WriteNotLanded"/> (repair round 2, item 8).</summary>
         public long TxTicket { get; init; }
         public long RxTicket { get; init; }
@@ -107,8 +110,8 @@ namespace Radios
     {
         // A filter's two edges arrive as two reports, so neither slot reads a
         // report as provenance (HoldSlot's atomicReports).
-        private readonly HoldSlot<(int Low, int High)> _tx = new("transmit filter", atomicReports: false);
-        private readonly HoldSlot<(int Low, int High)> _rx = new("receive filter", atomicReports: false);
+        private readonly HoldSlot<(int Low, int High)> _tx = new("transmit filter", atomicReports: false, tracksSends: true);
+        private readonly HoldSlot<(int Low, int High)> _rx = new("receive filter", atomicReports: false, tracksSends: true);
 
         // Whose receive filter _rx's record is (repair round 1, item 9): one slice on
         // one connection. A designation change to another slice drops the record, so
@@ -128,6 +131,9 @@ namespace Radios
         public string WriteNotLanded(HeldFilter which, long ticket, bool refused) =>
             Slot(which).WriteNotLanded(ticket, refused);
 
+        /// <summary>A filter write of <paramref name="value"/> went out to the radio (repair round 2, item 9).</summary>
+        public void WriteSent(HeldFilter which, (int Low, int High) value) => Slot(which).WriteSent(value);
+
         /// <summary>The radio's permission for filter changes moved: a write it refused may be asked again.</summary>
         public void AskRefusedAgain() { _tx.AskRefusedAgain(); _rx.AskRefusedAgain(); }
 
@@ -139,7 +145,11 @@ namespace Radios
             // item 8): nothing narrowed, nothing put back, and the key-down judge
             // refuses and explains.
             if (r.NoRoom)
+            {
+                // Still on 60 m: a departure begun before this visit is over (repair round 2, item 9).
+                _tx.StillInPlace(); _rx.StillInPlace();
                 return new FilterHoldDecision { Trace = new[] { "FilterHold: on 60 m with no window the filter can fit; nothing narrowed, nothing put back" } };
+            }
             Func<(int Low, int High), (int Low, int High)?>? fit = r.Window is TransmitFilterWindow w ? (e => w.Narrow(e.Low, e.High)) : null;
             var tx = _tx.Evaluate(r.Tx, fit, r.TxChangesAllowed, r.Raised == HeldFilter.Transmit, r.NowMs);
             string ownerNote = "";
@@ -189,6 +199,7 @@ namespace Radios
                 FromTx = r.Tx,
                 FromRx = r.Rx,
                 RxOwner = _rxOwner,
+                Window = r.Window,
                 TxTicket = tx.Ticket,
                 RxTicket = rx.Ticket,
                 Say = say,

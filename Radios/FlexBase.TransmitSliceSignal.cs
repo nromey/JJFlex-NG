@@ -61,9 +61,13 @@ namespace Radios
         /// 29.640 FM with +0.05 and XIT +1,000 Hz transmitted on 29.691, and with
         /// XIT -1,000 on 29.689).</para>
         /// </remarks>
-        public TransmitSliceReading? TransmitSliceSignal()
+        public TransmitSliceReading? TransmitSliceSignal() => TransmitSliceSignalOf(DesignatedTransmitSlice());
+
+        /// <summary>The same reading of one slice already looked up, so a caller that
+        /// needs the slice as well reads both from one lookup (the transmit holds,
+        /// repair round 2, item 9).</summary>
+        private TransmitSliceReading? TransmitSliceSignalOf(Slice? s)
         {
-            Slice? s = DesignatedTransmitSlice();
             if (s == null) return null;
             ulong hz = ValueOf(s);
             if (hz == 0UL) return null;
