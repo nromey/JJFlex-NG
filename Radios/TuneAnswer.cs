@@ -131,9 +131,10 @@ namespace Radios
 
             // #1418 F4: on 60 m the radio refuses with an empty reason (or calls it
             // out of band), so our own judge names what is wrong. Only where the
-            // radio's reason says nothing more specific: a range, an inhibit, a
-            // transverter, no transmit slice or an amplifier is still that.
-            if (now.Reason is InterlockReason.None or InterlockReason.OUT_OF_BAND or InterlockReason.BAD_MODE
+            // radio's reason says nothing more specific: a bad mode, a range, an
+            // inhibit, a transverter, no transmit slice or an amplifier is still
+            // that (repair round 2, item 13: the radio's own BAD_MODE wins).
+            if (now.Reason is InterlockReason.None or InterlockReason.OUT_OF_BAND
                 && SixtyMeterSentence(now.SixtyMeter, tune) is string sixty)
                 return sixty;
 

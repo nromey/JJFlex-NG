@@ -30,7 +30,9 @@ namespace Radios.Tests
         [InlineData(SixtyMeterReason.Outside, "audio.tune.refused_sixty_outside", "audio.transmit_answer.refused_sixty_outside")]
         public void An_empty_or_out_of_band_refusal_on_60_meters_names_our_judges_reason(SixtyMeterReason sixty, string tuneKey, string transmitKey)
         {
-            foreach (var radioSaid in new[] { InterlockReason.None, InterlockReason.OUT_OF_BAND, InterlockReason.BAD_MODE })
+            // BAD_MODE is no longer here (repair round 2, item 13): it pinned the wrong
+            // precedence, our judge's words over the radio's own reason.
+            foreach (var radioSaid in new[] { InterlockReason.None, InterlockReason.OUT_OF_BAND })
             {
                 Assert.Equal(Lexicon.Get(tuneKey), TuneAnswer.NotKeyedSentence(Refused(radioSaid, sixty)));
                 Assert.Equal(Lexicon.Get(transmitKey), TuneAnswer.NotKeyedSentence(Refused(radioSaid, sixty), tune: false));
@@ -56,7 +58,24 @@ namespace Radios.Tests
             Assert.Equal(Lexicon.Get("audio.tune.refused"), TuneAnswer.NotKeyedSentence(Refused(sixty: SixtyMeterReason.PowerAboveCap)));
         }
 
+        /// <summary>Repair round 2, item 13: our stricter-than-the-radio findings (the
+        /// filter, CW's edge, the assumed width) never read as the radio's reason.</summary>
         [Theory]
+        [InlineData("audio.tune.refused_sixty_emission")]
+        [InlineData("audio.tune.refused_sixty_cw_edge")]
+        [InlineData("audio.tune.refused_sixty_filter_assumed")]
+        [InlineData("audio.transmit_answer.refused_sixty_emission")]
+        [InlineData("audio.transmit_answer.refused_sixty_cw_edge")]
+        [InlineData("audio.transmit_answer.refused_sixty_filter_assumed")]
+        public void A_finding_stricter_than_the_radio_is_said_as_ours_not_the_radios(string key)
+        {
+            string s = Lexicon.Get(key);
+            Assert.Contains("by JJ Flexible's 60 meter rules", s, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("the radio may allow more", s, StringComparison.Ordinal);
+        }
+
+        [Theory]
+        [InlineData(InterlockReason.BAD_MODE, "audio.tune.refused_bad_mode")]
         [InlineData(InterlockReason.PA_RANGE, "audio.tune.refused_pa_range")]
         [InlineData(InterlockReason.CLIENT_TX_INHIBIT, "audio.tune.refused_inhibited")]
         [InlineData(InterlockReason.XVTR_RX_ONLY, "audio.tune.refused_rx_only")]
