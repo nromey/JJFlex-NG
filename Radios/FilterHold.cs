@@ -78,6 +78,9 @@ namespace Radios
         /// <summary>Which filters the sentence names.</summary>
         public bool SaysTx { get; init; }
         public bool SaysRx { get; init; }
+        /// <summary>The sentence repeats the last pass's (the rest of one change): said
+        /// only if that pass said nothing.</summary>
+        public bool Repeat { get; init; }
         public long? EvaluateAgainAtMs { get; init; }
         public IReadOnlyList<string> Trace { get; init; } = Array.Empty<string>();
         public static readonly FilterHoldDecision Nothing = new();
@@ -134,7 +137,7 @@ namespace Radios
             var rx = _rx.Evaluate(r.Rx, fit, true, r.Raised == HeldFilter.Receive, r.NowMs);
 
             FilterHoldSay say = FilterHoldSay.None;
-            bool sTx = false, sRx = false;
+            bool sTx = false, sRx = false, repeat = false;
             void Pick(FilterHoldSay s, bool txStep, bool rxStep) { say = s; sTx = txStep; sRx = rxStep; }
             if (tx.Step == HoldStep.GaveUp || rx.Step == HoldStep.GaveUp)
                 Pick(FilterHoldSay.GaveUp, tx.Step == HoldStep.GaveUp, rx.Step == HoldStep.GaveUp);
@@ -149,6 +152,14 @@ namespace Radios
                 Pick(FilterHoldSay.Narrowed, Narrowed(tx), Narrowed(rx));
             else if (Back(tx) || Back(rx))
                 Pick(FilterHoldSay.PutBack, Back(tx), Back(rx));
+            // The rest of one change (a status line's second edge): the narrowing is
+            // said again only if the first pass's write was withheld at its run and
+            // so said nothing (repair round 1, item 10); the caller decides that.
+            else if (tx.Step == HoldStep.Rewritten || rx.Step == HoldStep.Rewritten)
+            {
+                Pick(FilterHoldSay.Narrowed, tx.Step == HoldStep.Rewritten, rx.Step == HoldStep.Rewritten);
+                repeat = true;
+            }
 
             return new FilterHoldDecision
             {
@@ -160,6 +171,7 @@ namespace Radios
                 Say = say,
                 SaysTx = sTx,
                 SaysRx = sRx,
+                Repeat = repeat,
                 EvaluateAgainAtMs = Earliest(_tx.SettlesAtMs, _rx.SettlesAtMs),
                 Trace = new[]
                 {

@@ -36,6 +36,11 @@ namespace Radios
         /// <summary>The app's confirmed power writes out and not yet answered
         /// (<see cref="WritePowerConfirmed"/>), per setting; reset with the connection.</summary>
         private int _rfWritesInFlight, _tuneWritesInFlight, _powerWriteGeneration;
+
+        /// <summary>The last filter sentence the hold said, and when, so the rest of one
+        /// change is not said twice (<see cref="FilterHoldDecision.Repeat"/>).</summary>
+        private string? _filterSaidText;
+        private long _filterSaidMs;
         private string _lastTransmitHoldTrace = "";
 
         /// <summary>The hold's clock (test seam).</summary>
@@ -214,25 +219,52 @@ namespace Radios
                 _lastTransmitHoldTrace = trace;
                 Tracing.TraceLine("PowerHold (" + cause + "): " + trace, TraceLevel.Info);
             }
-            PerformFilterWrites(f, mode);
+            var written = PerformFilterWrites(f, mode);
             // One utterance for the pass: the power sentence and the filter sentence
             // together, each under the operator's off switch only where it is a
-            // plain "lowered" or "put back".
+            // plain "lowered" or "put back". Each is said only once its writes have
+            // met the radio: the power's when the radio answers (repair round 1, item
+            // 4), the filter's once its queued writes have run, naming only a filter
+            // whose write was not withheld (item 10).
             bool sayChanges = license?.SayTransmitHoldChanges ?? true;
             var scale = CurrentPowerScale();
-            string? filterSentence = null;
-            bool filterUrgent = false;
-            if (f.Say != FilterHoldSay.None && TransmitHoldSentences.ForFilter(f, place) is { } fs)
+            string? FilterSentence(out bool urgent)
             {
-                bool ordinary = f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack;
+                urgent = false;
+                if (f.Say == FilterHoldSay.None) return null;
+                var said = f;
+                if (f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack)
+                {
+                    said = f with { SaysTx = f.SaysTx && !written.TxWithheld, SaysRx = f.SaysRx && !written.RxWithheld };
+                    if (!said.SaysTx && !said.SaysRx)
+                    {
+                        Tracing.TraceLine("FilterHold: nothing said, the write was withheld at its run", TraceLevel.Info);
+                        return null;
+                    }
+                }
+                if (TransmitHoldSentences.ForFilter(said, place) is not { } fs) return null;
+                long now = TransmitHoldClock();
+                lock (_transmitHoldLock)
+                {
+                    if (said.Repeat && fs == _filterSaidText && now - _filterSaidMs < HoldSlot<int>.WarCoalesceMs)
+                    {
+                        Tracing.TraceLine("FilterHold: the rest of one change, already said", TraceLevel.Info);
+                        return null;
+                    }
+                    _filterSaidText = fs;
+                    _filterSaidMs = now;
+                }
+                bool ordinary = said.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack;
                 bool silenced = !sayChanges && ordinary;
                 Tracing.TraceLine("FilterHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + fs, TraceLevel.Info);
-                if (!silenced) { filterSentence = fs; filterUrgent = !ordinary; }
+                if (silenced) return null;
+                urgent = !ordinary;
+                return fs;
             }
             void Say(PowerHoldDecision said)
             {
                 var spoken = new System.Collections.Generic.List<string>();
-                bool anyUrgent = filterUrgent;
+                bool anyUrgent = false;
                 if (said.Say != PowerHoldSay.None && TransmitHoldSentences.ForPower(said, scale) is { } ps)
                 {
                     bool ordinary = said.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack;
@@ -240,14 +272,15 @@ namespace Radios
                     Tracing.TraceLine("PowerHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + ps, TraceLevel.Info);
                     if (!silenced) { spoken.Add(ps); anyUrgent |= !ordinary; }
                 }
-                if (filterSentence != null) spoken.Add(filterSentence);
+                if (FilterSentence(out bool filterUrgent) is { } filterSentence) { spoken.Add(filterSentence); anyUrgent |= filterUrgent; }
                 if (spoken.Count > 0) SayTransmitHold(string.Join(" ", spoken), !anyUrgent);
             }
             if (d.WriteRf.HasValue || d.WriteTune.HasValue)
             {
                 // The hold claims only what the radio accepted (repair round 1,
                 // item 4): the writes carry their replies, FlexLib's cache moves
-                // only on acceptance, and the sentence waits for the answer.
+                // only on acceptance, and the sentence waits for the answer. The
+                // filter writes were queued first, so they have run by then.
                 WritePowerConfirmed(d.WriteRf, d.WriteTune, "PowerHold", failure =>
                 {
                     if (failure == null) { Say(d); return; }
@@ -260,6 +293,7 @@ namespace Radios
                     Say(instead);
                 });
             }
+            else if (written.Queued) q.Enqueue((FunctionDel)(() => Say(d)), "TransmitHold say");
             else Say(d);
             long? again = d.EvaluateAgainAtMs is long a1 && f.EvaluateAgainAtMs is long a2 ? Math.Min(a1, a2)
                 : d.EvaluateAgainAtMs ?? f.EvaluateAgainAtMs;

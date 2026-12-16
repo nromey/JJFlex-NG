@@ -104,39 +104,63 @@ namespace Radios
             };
         }
 
-        /// <summary>Write what the filter hold decided, inside the app's own marks, on the
-        /// command queue as every filter write is; the receive filter to the transmit
-        /// slice only, and only while it is still ours.</summary>
-        private void PerformFilterWrites(FilterHoldDecision d, string? mode)
+        /// <summary>What became of one pass's queued filter writes, set as each runs:
+        /// a write withheld at its run is not said (repair round 1, item 10).</summary>
+        private sealed class FilterWriteOutcome
         {
-            if (d.WriteTx is (int low, int high))
+            public volatile bool TxWithheld, RxWithheld;
+            public bool Queued;
+        }
+
+        /// <summary>Write what the filter hold decided, inside the app's own marks, on the
+        /// command queue as every filter write is; the receive filter to the slice the
+        /// decision read, and only while it is still our transmit slice.</summary>
+        /// <remarks>
+        /// Each write asks again when the queue reaches it (repair round 1, item 10):
+        /// the same connection, transmit filter changes still allowed, and the pair
+        /// still the one the decision read. FlexLib applies a status line's two edges
+        /// one at a time, so an evaluation can see half a report (the new low with the
+        /// old high) and decide on it; by the write's run the other half has arrived,
+        /// and writing then could widen a lawful filter. A stale write does nothing.
+        /// </remarks>
+        private FilterWriteOutcome PerformFilterWrites(FilterHoldDecision d, string? mode)
+        {
+            var outcome = new FilterWriteOutcome();
+            var requestRadio = theRadio;
+            if (d.WriteTx is (int low, int high) && requestRadio != null)
             {
-                var requestRadio = theRadio;
-                if (requestRadio == null) return;
                 object requestConnection = requestRadio.CurrentCommandConnection;
+                var from = d.FromTx;
+                outcome.Queued = true;
                 q.Enqueue((FunctionDel)(() =>
                 {
                     var r = theRadio;
-                    if (r == null || !ReferenceEquals(r, requestRadio) || !ReferenceEquals(r.CurrentCommandConnection, requestConnection))
+                    string? why = r == null || !ReferenceEquals(r, requestRadio) || !ReferenceEquals(r.CurrentCommandConnection, requestConnection)
+                            ? "the connection changed"
+                        : !TxFilterChangesAllowedNow() ? "the radio does not allow transmit filter changes now"
+                        : !Equals((r.TXFilterLow, r.TXFilterHigh), from) ? "the transmit filter moved since the decision"
+                        : null;
+                    if (why != null)
                     {
-                        Tracing.TraceLine("FilterHold: transmit filter write dropped, the connection changed", TraceLevel.Info);
+                        outcome.TxWithheld = true;
+                        Tracing.TraceLine("FilterHold: transmit filter write dropped, " + why, TraceLevel.Info);
                         return;
                     }
                     using (OurFilterWrite())
                     {
                         // As SetTXFilter: the edge that keeps them 50 Hz apart moves first.
-                        if (low < r.TXFilterLow) { r.TXFilterLow = low; r.TXFilterHigh = high; }
+                        if (low < r!.TXFilterLow) { r.TXFilterLow = low; r.TXFilterHigh = high; }
                         else { r.TXFilterHigh = high; r.TXFilterLow = low; }
                     }
                 }), "TXFilter");
             }
-            if (d.WriteRx is (int rl, int rh))
+            if (d.WriteRx is (int rl, int rh) && d.RxOwner is ReceiveFilterOwner owner)
             {
                 // The slice the decision read, never the one designated by the time
                 // this runs (repair round 1, item 9).
-                if (d.RxOwner is not ReceiveFilterOwner owner) return;
                 Slice s = owner.Slice;
                 var from = d.FromRx;
+                outcome.Queued = true;
                 q.Enqueue((FunctionDel)(() =>
                 {
                     string? why = !s.IsTransmitSlice || !myClient(s.ClientHandle) ? "the slice is no longer our transmit slice"
@@ -146,6 +170,7 @@ namespace Radios
                         : null;
                     if (why != null)
                     {
+                        outcome.RxWithheld = true;
                         Tracing.TraceLine("FilterHold: receive filter write dropped, " + why, TraceLevel.Info);
                         return;
                     }
@@ -153,8 +178,8 @@ namespace Radios
                     using (OurFilterWrite()) s.UpdateFilter(lower ? -rh : rl, lower ? -rl : rh);
                 }), "FilterHold receive filter");
             }
+            return outcome;
         }
-
         /// <summary>The filter hold's own radio property cases (traced values, #1418).</summary>
         private void NoteFilterHoldRadioProperty(Radio r, string name)
         {

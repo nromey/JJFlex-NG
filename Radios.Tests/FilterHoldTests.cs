@@ -252,6 +252,76 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Equal((200, 2700), (c.Tx.FilterLow, c.Tx.FilterHigh));
     }
 
+    // ---- a queued transmit write asks again when it runs (repair round 1, item 10) ----
+
+    /// <summary>
+    /// Codex's sequence: on channel 1 with 100 to 3,300 cached, the radio reports
+    /// a lawful <c>lo=100 hi=2500</c>. FlexLib raises the low edge first, while
+    /// the high edge still reads 3,300, so that half-report queues 2,900; the
+    /// queued write must not then widen the lawful 2,500, and nothing is said.
+    /// </summary>
+    [Fact]
+    public void A_half_applied_two_edge_report_never_widens_a_lawful_filter()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        _said.Clear();
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit lo=100 hi=2500");
+        Drain(c);
+        Assert.Equal(2500, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.Contains("2900", StringComparison.Ordinal));
+        Assert.Empty(_said);
+    }
+
+    [Fact]
+    public void Transmit_filter_changes_refused_before_the_queue_reaches_the_write_stop_it()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);   // queued: 100 to 2,900
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        _said.RemoveAll(s => s.Contains("cannot", StringComparison.OrdinalIgnoreCase));
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.DoesNotContain(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Control_a_queued_transmit_narrowing_with_nothing_changed_is_written_and_said_once()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Assert.Empty(_said);   // said once the write has run, not before
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Single(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_rest_of_one_change_rewritten_after_the_narrowing_was_said_is_not_said_again()
+    {
+        var c = Rig();
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        Drain(c);
+        Assert.Single(_said);
+        c.F.Vendor.Status("transmit hi=3300");   // inside the half second: the rest of the same change
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Single(_said);
+    }
+
     // ---- on the vendored radio ----
 
     private RadioCase Rig()
