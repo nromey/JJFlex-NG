@@ -923,9 +923,20 @@ public class FreqOutHandlers
     internal void SayTuneRefused(string what)
     {
         var why = Rig?.TuneRefusedBecause ?? FlexBase.TuneRefusal.Other;
-        Tracing.TraceLine("FreqOut: " + what + " was not admitted (" + why + "); "
-            + "no arrival, band memory or mode change", TraceLevel.Info);
-        SayTypedTuneSpeech(RefusedTuneSpeech(why, Radios.ScreenReaderOutput.CurrentVerbosity));
+        // The gate refuses on our own key, which is down before the radio
+        // transmits and stays down while the radio refuses it (#1419, repair
+        // round 2): "the radio is transmitting" only when it reports so.
+        bool keyDownOnly = why == FlexBase.TuneRefusal.Transmitting && !RadioReportsTransmitting();
+        Tracing.TraceLine("FreqOut: " + what + " was not admitted (" + why + (keyDownOnly ? ", our key down, the radio not transmitting" : "")
+            + "); no arrival, band memory or mode change", TraceLevel.Info);
+        SayTypedTuneSpeech(RefusedTuneSpeech(why, Radios.ScreenReaderOutput.CurrentVerbosity, keyDownOnly));
+    }
+
+    /// <summary>The radio's own interlock reads Transmitting; false with no radio or when it cannot be read.</summary>
+    private bool RadioReportsTransmitting()
+    {
+        try { return Rig?.ReadTuneStanding().Transmitting == true; }
+        catch { return false; }
     }
 
     /// <summary>
@@ -933,10 +944,15 @@ public class FreqOutHandlers
     /// refusal sound always, and a sentence naming a locked slice or a
     /// transmitting radio, else the typed entry's own refusal.
     /// </summary>
-    internal static (bool Beep, string? Sentence, bool Arrived) RefusedTuneSpeech(FlexBase.TuneRefusal why, VerbosityLevel level)
+    /// <param name="keyDownOnly">Refused because our key is down while the
+    /// radio does not report transmitting (#1419, repair round 2): a refused or
+    /// not yet answered key. Said as the key being down, not as transmitting.</param>
+    internal static (bool Beep, string? Sentence, bool Arrived) RefusedTuneSpeech(FlexBase.TuneRefusal why, VerbosityLevel level,
+        bool keyDownOnly = false)
         => why switch
         {
             FlexBase.TuneRefusal.SliceLocked => (true, Lexicon.Get("settings.tuning.refused_slice_locked"), false),
+            FlexBase.TuneRefusal.Transmitting when keyDownOnly => (true, Lexicon.Get("settings.tuning.refused_key_down"), false),
             FlexBase.TuneRefusal.Transmitting => (true, Lexicon.Get("settings.tuning.refused_transmitting"), false),
             _ => TypedTuneSpeech(FlexBase.TuneAnswer.Refused, level),
         };

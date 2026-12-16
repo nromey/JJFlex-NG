@@ -117,6 +117,14 @@ public partial class FlexBase
     private long KeyOffAsksNow => Volatile.Read(ref _keyOffAsks);
 
     /// <summary>
+    /// How many releases of our key have been asked for so far (#1419, repair
+    /// round 2). A caller that keeps the count from its own key can tell a
+    /// carrier that fell because we let go of it (a kill, a send's release, a
+    /// teardown) from one the radio ended on its own.
+    /// </summary>
+    public long KeyReleasesAsked => KeyOffAsksNow;
+
+    /// <summary>
     /// True, with a trace, when a release was asked after this key-on and
     /// before its write: the key is over before it began, so it is not sent.
     /// </summary>

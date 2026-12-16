@@ -1183,12 +1183,26 @@ namespace JJFlexWpf
             NoteRf();
             var rig = _getRigControl();
             if (rig == null) return;
+            // The releases asked so far, as our key goes out (#1419, repair
+            // round 2): a later one means the carrier fell because something
+            // let go of our key, not because the radio ended it.
+            if (on) { try { _releasesAtKey = rig.KeyReleasesAsked; } catch { _releasesAtKey = null; } }
             // A release at teardown or at a dropped connection unkeys only
             // this client's own carrier, checked as the write goes out (#596
             // N1, #861 B2; Codex's re-check). Every other unkey stays the
             // unconditional one.
             if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
             else rig.Transmit = on;
+        }
+
+        /// <summary>The rig's release count when our key last went out; null when it could not be read.</summary>
+        private long? _releasesAtKey;
+
+        /// <summary>A release of our key was asked for since it went out: a kill, a send's release, a teardown (#1419, repair round 2).</summary>
+        private bool ReleaseAskedSinceOurKey()
+        {
+            try { return _releasesAtKey is { } at && _getRigControl() is { } rig && rig.KeyReleasesAsked != at; }
+            catch { return false; }
         }
 
         /// <summary>While set, <see cref="SetTx"/>'s unkey is <see cref="FlexBase.UnkeyOwnCarrier"/>.</summary>
@@ -2956,9 +2970,31 @@ namespace JJFlexWpf
         public void RadioEndedTransmission()
         {
             if (State == PttState.Idle) return;
-            if (!_rfCommandedOn)
+            // Our own ending on its way: our key withdrawn first, or a release
+            // asked through the rig since it went out (the kill's own unkey,
+            // which can reach here before the kill's bookkeeping; repair round 2).
+            if (!_rfCommandedOn || ReleaseAskedSinceOurKey())
             {
                 EscapeUnlock();
+                return;
+            }
+            // Repair round 2 (Codex's re-check): "ended on its own" claims a
+            // transmission. Said only when the radio reported this key
+            // transmitting; otherwise the carrier never went out.
+            if (ConfirmedKeying != Keyings)
+            {
+                if (RefusalPendingAndRadioRefuses())
+                {
+                    // The radio refused this key: the watch says why, and the
+                    // reason is the only sentence.
+                    Tracing.TraceLine("PTT: our key's carrier fell before the radio ever reported it transmitting, and the radio"
+                        + " reads refusing; released quietly, the refusal watch says why", TraceLevel.Info);
+                    GoIdle("", confirmReceive: true, noLevelAdvice: true);
+                    return;
+                }
+                Tracing.TraceLine("PTT: our key's carrier fell before the radio ever reported it transmitting; released as an ordinary"
+                    + " receive, not as a transmission the radio ended", TraceLevel.Info);
+                GoIdle(ReceivingWords(), confirmReceive: true, noLevelAdvice: true);
                 return;
             }
             Tracing.TraceLine("PTT: the radio ended the transmission itself while " + State + " still asked for it", TraceLevel.Info);

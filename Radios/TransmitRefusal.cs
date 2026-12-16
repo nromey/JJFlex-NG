@@ -206,12 +206,19 @@ namespace Radios
         }
 
         /// <summary>The radio's interlock reported: a reading that no longer
-        /// refuses ends the refusal, so the next one is said, and a warning held
-        /// back for it is dropped.</summary>
+        /// refuses ends the refusal, so the next one is said. A warning held
+        /// back for a watch still open is kept: it belongs to the request that
+        /// provoked it, and a short press whose radio has since recovered is
+        /// still told why it did not transmit (#1419, repair round 2). With no
+        /// watch open, it is dropped.</summary>
         public void InterlockReported(TuneReading now)
         {
             if (now.RadioRefuses) return;
-            lock (_gate) { _said = false; _heldBack = null; }
+            lock (_gate)
+            {
+                _said = false;
+                if (_watchOpenUntil == long.MinValue) _heldBack = null;
+            }
         }
 
         /// <summary>

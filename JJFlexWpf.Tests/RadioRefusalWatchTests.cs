@@ -348,6 +348,8 @@ public sealed class RadioRefusalWatchTests : IDisposable
             _r.Interlock(InterlockState.Ready);
             speaking.ToggleLock();
             Assert.Equal(PttSafetyController.PttState.Locked, speaking.State);   // control
+            _r.Interlock(InterlockState.Transmitting);                           // the radio really transmitted for us (repair round 2)
+            speaking.StepRadioRefusalWatch();
             _r.Interlock(InterlockState.Receive);
             speaking.RadioEndedTransmission();
             Assert.Equal(PttSafetyController.PttState.Idle, speaking.State);
@@ -531,5 +533,118 @@ public sealed class RadioRefusalWatchTests : IDisposable
         _controller.PttDown();                       // released and pressed again before the queue ran
         Assert.Equal(new[] { "xmit 1" }, KeysWritten());                // the latest press keys, once
         Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
+    }
+
+    // ── Repair round 2: "ended on its own" only for a real transmission the radio ended ──
+
+    private void WithSpeakingController(Action<PttSafetyController> run)
+    {
+        var speaking = new PttSafetyController(() => _r.Rig, () => true,
+            new PttConfig { ChirpEnabled = false, SpeechEnabled = true }, _ => { })
+        {
+            RadioRefusalClock = () => Environment.TickCount64 + _offset,
+            RadioRefusalSaid = _said.Add,
+        };
+        try { run(speaking); }
+        finally
+        {
+            if (speaking.IsTransmitting) speaking.EscapeUnlock();
+            speaking.Dispose();
+        }
+    }
+
+    private static string EndedOnItsOwn => Lexicon.Get("audio.ptt.radio_ended_transmission", ("receiving", "")).Trim();
+
+    [Fact]
+    public void A_carrier_that_falls_before_the_radio_ever_transmitted_is_not_said_to_have_been_ended_by_the_radio()
+    {
+        AssertTheDeskIsSafe();
+        WithSpeakingController(speaking =>
+        {
+            _r.Interlock(InterlockState.Ready);
+            speaking.ToggleLock();
+            _r.Interlock(InterlockState.Receive);    // the radio never reported Transmitting for this key
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+            speaking.RadioEndedTransmission();
+            Assert.Equal(PttSafetyController.PttState.Idle, speaking.State);
+            Assert.DoesNotContain(ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker),
+                m => m.StartsWith(EndedOnItsOwn, StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void A_refused_key_whose_carrier_falls_is_released_quietly_and_the_reason_is_the_one_sentence()
+    {
+        AssertTheDeskIsSafe();
+        WithSpeakingController(speaking =>
+        {
+            _r.Interlock(InterlockState.Ready);
+            speaking.ToggleLock();
+            TheRadioRefuses();
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+            speaking.RadioEndedTransmission();
+            Assert.Equal(PttSafetyController.PttState.Idle, speaking.State);
+            Assert.Equal(marker, ScreenReaderOutput.RecentMessages.FirstOrDefault());   // nothing said at the fall
+            _offset += TuneAnswer.WaitMs;
+            speaking.StepRadioRefusalWatch();
+            Assert.Equal(new[] { OutOfBand }, _said);                                   // the watch says why, once
+        });
+    }
+
+    [Fact]
+    public void A_carrier_that_falls_because_something_let_go_of_our_key_is_not_said_to_have_been_ended_by_the_radio()
+    {
+        // The hard kill drops the carrier through the rig itself, and the
+        // carrier's report can reach the window before the kill's bookkeeping.
+        AssertTheDeskIsSafe();
+        WithSpeakingController(speaking =>
+        {
+            _r.Interlock(InterlockState.Ready);
+            speaking.ToggleLock();
+            _r.Interlock(InterlockState.Transmitting);
+            speaking.StepRadioRefusalWatch();         // confirmed
+            _r.Rig.Transmit = false;                   // the kill's own unkey, as TransmitKillSwitch.DropCarrier writes it
+            _r.Interlock(InterlockState.Receive);
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+            speaking.RadioEndedTransmission();
+            Assert.Equal(PttSafetyController.PttState.Idle, speaking.State);
+            Assert.DoesNotContain(ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker),
+                m => m.StartsWith(EndedOnItsOwn, StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void An_arrow_refused_while_our_key_is_down_and_the_radio_is_not_transmitting_says_the_key_is_down()
+    {
+        AssertTheDeskIsSafe();
+        var keyDown = FreqOutHandlers.RefusedTuneSpeech(FlexBase.TuneRefusal.Transmitting, VerbosityLevel.Terse, keyDownOnly: true);
+        Assert.True(keyDown.Beep);
+        Assert.False(keyDown.Arrived);
+        Assert.Equal(Lexicon.Get("settings.tuning.refused_key_down"), keyDown.Sentence);
+        // Control: the radio really transmitting keeps its own sentence.
+        Assert.Equal(Lexicon.Get("settings.tuning.refused_transmitting"),
+            FreqOutHandlers.RefusedTuneSpeech(FlexBase.TuneRefusal.Transmitting, VerbosityLevel.Terse).Sentence);
+        // A locked slice is the slice, whatever the key.
+        Assert.Equal(Lexicon.Get("settings.tuning.refused_slice_locked"),
+            FreqOutHandlers.RefusedTuneSpeech(FlexBase.TuneRefusal.SliceLocked, VerbosityLevel.Terse, keyDownOnly: true).Sentence);
+        // And the refusal asks the radio's own interlock which one it is.
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRootForSource(), "JJFlexWpf", "FreqOutHandlers.cs"));
+        int say = src.IndexOf("internal void SayTuneRefused(", StringComparison.Ordinal);
+        int end = src.IndexOf("internal static (bool Beep, string? Sentence, bool Arrived) RefusedTuneSpeech(", say, StringComparison.Ordinal);
+        string body = src.Substring(say, end - say);
+        Assert.Contains("why == FlexBase.TuneRefusal.Transmitting && !RadioReportsTransmitting()", body, StringComparison.Ordinal);
+        Assert.Contains("Rig?.ReadTuneStanding().Transmitting == true", body, StringComparison.Ordinal);
+        Assert.Contains("RefusedTuneSpeech(why, Radios.ScreenReaderOutput.CurrentVerbosity, keyDownOnly)", body, StringComparison.Ordinal);
+    }
+
+    private static string RepoRootForSource()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir, "JJFlexRadio.sln"))) dir = System.IO.Path.GetDirectoryName(dir);
+        Assert.True(dir != null, "repository root not found");
+        return dir!;
     }
 }

@@ -1468,6 +1468,7 @@ namespace Radios.Tests
                 // to the operator's own press: TextOnly. Worded by Codex.
                 "settings.tuning.refused_slice_locked",
                 "settings.tuning.refused_transmitting",
+                "settings.tuning.refused_key_down",
                 // Junk box batch 5, #1043 F4: a choice under Profiles on This
                 // Radio that could not be saved, said in place of its receipt.
                 // Said only in answer to the operator's choice: TextOnly.

@@ -216,13 +216,18 @@ namespace Radios.Tests
         }
 
         [Fact]
-        public void A_held_back_warning_is_dropped_when_the_refusal_ends_or_the_watch_answers()
+        public void A_held_back_warning_belongs_to_its_request_and_is_dropped_when_the_watch_answers()
         {
+            // Repair round 2 (Codex's re-check): the radio recovering to Ready
+            // before a short press's watch ends no longer drops the warning
+            // that press provoked; the press is still told why it did not
+            // transmit. Round 1 dropped it here.
             var notice = new TransmitRefusalNotice();
             notice.WatchOpened(1000);
             notice.RadioWarningShouldSpeak(Refusing, 1004, out _);
             notice.InterlockReported(Ready);                                              // moved into the band
-            Assert.Null(notice.WatchClosedUnanswered());
+            Assert.Equal(Refusing, notice.WatchClosedUnanswered());
+            Assert.Null(notice.WatchClosedUnanswered());                                  // said once
 
             notice.WatchOpened(5000);
             notice.RadioWarningShouldSpeak(Refusing, 5004, out _);
