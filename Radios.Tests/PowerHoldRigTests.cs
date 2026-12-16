@@ -711,4 +711,47 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Equal(2, PowerCommands.Count(c => c == "transmit set rfpower=9"));
         Assert.Equal(9, _c.F.Rig.XmitPower);
     }
+
+    // ---- repair round 2, item 4: Dummy Load mode's failures and warning ----
+
+    private int DummyLoadWarnings => _said.Count(s => s.Contains("could not keep the power down", StringComparison.Ordinal));
+
+    [Fact]
+    public void Dummy_load_writes_the_radio_keeps_refusing_are_warned_once_per_episode()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        _c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        RadioRefuses("transmit set");
+        // Two band changes, each bringing a stored power the radio will not let go of.
+        TransmitSliceTo(7.2, "LSB");
+        _c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain();
+        _now += 3_000;
+        TransmitSliceTo(3.8, "LSB");
+        _c.F.Vendor.Status("transmit rfpower=90 tunepower=10");
+        Drain();
+        Assert.Equal(1, DummyLoadWarnings);
+        Assert.NotNull(_scheduled);                                          // a recovery is asked for
+    }
+
+    [Fact]
+    public void The_dummy_load_warning_says_the_power_as_it_is_after_its_own_write()
+    {
+        // The guard's warning decided together with a write that then lands: the
+        // sentence names the power after the write, not the reading before it.
+        TransmitSliceTo(14.2);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        var hold = typeof(FlexBase).GetField("_powerHold", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_c.F.Rig)!;
+        hold.GetType().GetField("_dlWar", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(hold, true);
+        hold.GetType().GetField("_dlLastWriteRfMs", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(hold, null);
+        hold.GetType().GetField("_dlLastWriteTuneMs", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(hold, null);
+        _c.F.Vendor.Status("transmit rfpower=100 tunepower=0");
+        Drain();
+        Assert.Contains("transmit set rfpower=0", PowerCommands);
+        Assert.True(_said.Count(s => s.Contains("could not keep the power down", StringComparison.Ordinal)
+                               && s.Contains("Transmit power is at zero", StringComparison.Ordinal)) == 1, string.Join(" || ", _said));
+    }
 }

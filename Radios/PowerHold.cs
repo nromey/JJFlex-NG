@@ -135,6 +135,10 @@ namespace Radios
         private long? _dlLastRaiseMs;
         private bool _dlWar;
         private bool _dlAtSaid;
+        // A Dummy Load write of the hold's was refused or never answered (repair
+        // round 2, item 4): from then on writes are spaced out as in a war, and the
+        // warning is owed, said once through the same latch.
+        private bool _dlFailed;
         private long? _dlLastWriteRfMs, _dlLastWriteTuneMs;
 
         /// <summary>The capped place of the last evaluation, so a new figure there is
@@ -158,6 +162,18 @@ namespace Radios
         /// <summary>Dummy Load mode was turned on: a new episode, so the guard and the
         /// said-once warning start fresh rather than carrying over from an earlier one.</summary>
         public void DummyLoadEngaged() => ResetDummyLoad();
+
+        /// <summary>
+        /// A Dummy Load write of the hold's did not land (repair round 2, item 4):
+        /// refused, or not answered. The next evaluation says the real power once,
+        /// through the episode's latch, and writes again no sooner than the guard's
+        /// window after this one, asking to be evaluated then.
+        /// </summary>
+        public void DummyLoadWriteFailed(HeldPower which, long nowMs)
+        {
+            _dlFailed = true;
+            if (which == HeldPower.Transmit) _dlLastWriteRfMs = nowMs; else _dlLastWriteTuneMs = nowMs;
+        }
 
         /// <summary>
         /// A write this hold decided never reached the radio as decided (repair
@@ -247,22 +263,29 @@ namespace Radios
                 }
             }
             long? again = null;
+            bool spaced = _dlWar || _dlFailed;
             if (r.ChangesAllowed)
             {
                 // A write of the app's still on its way is not repeated for a report
                 // that is not this setting's own (the other half of one status line,
-                // or the echo of the other setting's write).
-                if (rfAbove && !(r.RfWriteInFlight && r.Raised != HeldPower.Transmit))
+                // or the echo of the other setting's write). But the wakeup is kept
+                // (repair round 2, item 4): if that write never lands, nothing else
+                // may come to evaluate again, so one is asked for a moment later.
+                if (rfAbove && r.RfWriteInFlight && r.Raised != HeldPower.Transmit)
+                    again = Earliest(again, r.NowMs + HoldSlot<int>.WarCoalesceMs);
+                else if (rfAbove)
                 {
-                    if (!_dlWar || _dlLastWriteRfMs is not long lr || r.NowMs - lr >= HoldSlot<int>.WarWindowMs)
+                    if (!spaced || _dlLastWriteRfMs is not long lr || r.NowMs - lr >= HoldSlot<int>.WarWindowMs)
                     {
                         writeRf = ceiling; _dlLastWriteRfMs = r.NowMs;
                     }
                     else again = Earliest(again, lr + HoldSlot<int>.WarWindowMs);
                 }
-                if (tuneAbove && !(r.TuneWriteInFlight && r.Raised != HeldPower.Tune))
+                if (tuneAbove && r.TuneWriteInFlight && r.Raised != HeldPower.Tune)
+                    again = Earliest(again, r.NowMs + HoldSlot<int>.WarCoalesceMs);
+                else if (tuneAbove)
                 {
-                    if (!_dlWar || _dlLastWriteTuneMs is not long lt || r.NowMs - lt >= HoldSlot<int>.WarWindowMs)
+                    if (!spaced || _dlLastWriteTuneMs is not long lt || r.NowMs - lt >= HoldSlot<int>.WarWindowMs)
                     {
                         writeTune = ceiling; _dlLastWriteTuneMs = r.NowMs;
                     }
@@ -276,7 +299,7 @@ namespace Radios
                 trace.Add("PowerHold: Dummy Load mode: still above its ceiling while writes are spaced out; evaluating again at " + again);
 
             var say = PowerHoldSay.None;
-            if (above && (_dlWar || !r.ChangesAllowed) && !_dlAtSaid)
+            if (above && (_dlWar || _dlFailed || !r.ChangesAllowed) && !_dlAtSaid)
             {
                 _dlAtSaid = true;
                 say = PowerHoldSay.DummyLoadAt;
@@ -291,7 +314,7 @@ namespace Radios
 
         private void ResetDummyLoad()
         {
-            _dlRaises.Clear(); _dlWar = false; _dlAtSaid = false; _dlLastRaiseMs = null;
+            _dlRaises.Clear(); _dlWar = false; _dlFailed = false; _dlAtSaid = false; _dlLastRaiseMs = null;
             _dlLastWriteRfMs = null; _dlLastWriteTuneMs = null;
         }
 

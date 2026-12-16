@@ -496,4 +496,41 @@ public sealed class PowerHoldTests
         hold.Drop();
         Assert.False(hold.Holding);
     }
+
+    // ---- repair round 2, item 4: Dummy Load mode's retry and warning ----
+
+    [Fact]
+    public void Dummy_load_mode_keeps_its_wakeup_while_a_write_of_its_own_is_in_flight()
+    {
+        // Codex's pure probe: a retry due with a transmit write in flight returned
+        // neither a write nor a new time, so a write that never landed left the
+        // power high with nothing to evaluate again.
+        var hold = new PowerHold();
+        var d = hold.Evaluate(R(DummyLoad, 100, tune: 0) with { RfWriteInFlight = true });
+        Assert.Null(d.WriteRf);
+        Assert.Equal(_now + HoldSlot<int>.WarCoalesceMs, d.EvaluateAgainAtMs);
+    }
+
+    [Fact]
+    public void Control_with_no_write_in_flight_dummy_load_mode_writes_at_once()
+    {
+        var hold = new PowerHold();
+        Assert.Equal(0, hold.Evaluate(R(DummyLoad, 100, tune: 0)).WriteRf);
+    }
+
+    [Fact]
+    public void A_failed_dummy_load_write_is_warned_once_and_retried_when_the_guard_allows()
+    {
+        var hold = new PowerHold();
+        Assert.Equal(0, hold.Evaluate(R(DummyLoad, 100, tune: 0)).WriteRf);
+        hold.DummyLoadWriteFailed(HeldPower.Transmit, _now);
+        var d = hold.Evaluate(R(DummyLoad, 100, tune: 0));
+        Assert.Equal(PowerHoldSay.DummyLoadAt, d.Say);                     // the warning, once
+        Assert.Null(d.WriteRf);                                             // spaced out
+        Assert.Equal(_now + HoldSlot<int>.WarWindowMs, d.EvaluateAgainAtMs); // and a recovery asked for
+        hold.DummyLoadWriteFailed(HeldPower.Transmit, _now);                // a second failure
+        Assert.Equal(PowerHoldSay.None, hold.Evaluate(R(DummyLoad, 100, tune: 0)).Say);
+        _now += HoldSlot<int>.WarWindowMs;
+        Assert.Equal(0, hold.Evaluate(R(DummyLoad, 100, tune: 0)).WriteRf);  // the retry
+    }
 }

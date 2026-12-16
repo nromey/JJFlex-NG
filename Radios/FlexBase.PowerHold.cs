@@ -407,6 +407,10 @@ namespace Radios
             {
                 var spoken = new System.Collections.Generic.List<string>();
                 bool anyUrgent = false;
+                // The real power as it is when the sentence is said, not as the
+                // decision read it before its writes (repair round 2, item 4).
+                if (said.Say == PowerHoldSay.DummyLoadAt)
+                    said = said with { ActualRf = ReportedRfOrNull(), ActualTune = ReportedTuneOrNull() };
                 if (said.Say != PowerHoldSay.None && TransmitHoldSentences.ForPower(said, scale) is { } ps)
                 {
                     bool ordinary = said.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack;
@@ -419,6 +423,7 @@ namespace Radios
             }
             if (d.WriteRf.HasValue || d.WriteTune.HasValue)
             {
+                bool dlFailed = false;
                 // The hold claims only what the radio accepted (repair round 1,
                 // item 4): the writes carry their replies, FlexLib's cache moves
                 // only on acceptance, and the sentence waits for the answer. The
@@ -430,17 +435,35 @@ namespace Radios
                     // changes not allowed, the power changed first) is decided again
                     // now, after the item that withheld it.
                     string t;
-                    lock (_transmitHoldLock) t = _powerHold.WriteNotLanded(which, which == HeldPower.Transmit ? d.RfTicket : d.TuneTicket, refused);
+                    lock (_transmitHoldLock)
+                    {
+                        t = _powerHold.WriteNotLanded(which, which == HeldPower.Transmit ? d.RfTicket : d.TuneTicket, refused);
+                        // Dummy Load mode's own (repair round 2, item 4): spaced out from
+                        // here, and the warning owed through the episode's latch.
+                        if (refused && d.Ceiling.Reason == PowerCeilingReason.DummyLoad)
+                        {
+                            _powerHold.DummyLoadWriteFailed(which, TransmitHoldClock());
+                            t = "Dummy Load mode's write did not land; " + t;
+                        }
+                    }
                     Tracing.TraceLine("PowerHold: " + t + " (" + why + ")", TraceLevel.Info);
                     if (!refused) q.Enqueue((FunctionDel)(() => EvaluateTransmitHolds("a hold write withheld at its run", null)), "TransmitHold again");
+                    else if (d.Ceiling.Reason == PowerCeilingReason.DummyLoad) dlFailed = true;
                 }, settled: failure =>
                 {
                     if (failure == null) { Say(d); return; }
+                    // Dummy Load mode never speaks from here (repair round 2, item 4):
+                    // the hold evaluates again, which says the real power once
+                    // through the episode's latch, with the readings as they are
+                    // then, and asks to write again when the guard allows.
+                    if (dlFailed || d.Ceiling.Reason == PowerCeilingReason.DummyLoad)
+                    {
+                        EvaluateTransmitHolds("a Dummy Load write did not land", null);
+                        return;
+                    }
                     // Not accepted: say what is true instead. The power the radio
                     // reports is unchanged, so the backstop still sees it.
-                    var instead = d.Ceiling.Reason == PowerCeilingReason.DummyLoad
-                        ? d with { Say = PowerHoldSay.DummyLoadAt, ActualRf = ReportedRfOrNull(), ActualTune = ReportedTuneOrNull() }
-                        : d.Say == PowerHoldSay.PutBack ? d with { Say = PowerHoldSay.None }
+                    var instead = d.Say == PowerHoldSay.PutBack ? d with { Say = PowerHoldSay.None }
                         : d with { Say = PowerHoldSay.CannotHold };
                     Say(instead);
                 });
@@ -664,19 +687,19 @@ namespace Radios
         }
 
         /// <summary>Dummy Load mode turned on and the radio did not accept its power
-        /// writes: what transmit and tune power the radio is really at (never silenced).</summary>
+        /// writes: what transmit and tune power the radio is really at (never silenced).
+        /// Said through the hold, so through the episode's once-only latch, with the
+        /// readings as they are then; the hold writes again when its guard allows
+        /// (repair round 2, item 4).</summary>
         private void SayDummyLoadNotHeld()
         {
-            var d = new PowerHoldDecision
+            lock (_transmitHoldLock)
             {
-                Say = PowerHoldSay.DummyLoadAt,
-                Ceiling = CurrentPowerCeiling(),
-                ActualRf = ReportedRfOrNull(),
-                ActualTune = ReportedTuneOrNull(),
-            };
-            if (TransmitHoldSentences.ForPower(d, CurrentPowerScale()) is not { } sentence) return;
-            Tracing.TraceLine("PowerHold says: " + sentence, TraceLevel.Info);
-            SayTransmitHold(sentence, ordinary: false);
+                long now = TransmitHoldClock();
+                _powerHold.DummyLoadWriteFailed(HeldPower.Transmit, now);
+                _powerHold.DummyLoadWriteFailed(HeldPower.Tune, now);
+            }
+            EvaluateTransmitHolds("Dummy Load mode's own writes did not land", null);
         }
 
         /// <summary>
