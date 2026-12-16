@@ -377,16 +377,25 @@ namespace Radios
                 urgent = false;
                 if (f.Say == FilterHoldSay.None) return null;
                 var said = f;
+                // A write the radio refused or never answered is said as not taken,
+                // never as done (repair round 2, item 8), and never silenced.
+                string? notTaken = (f.SaysTx && written.TxRefused) || (f.SaysRx && written.RxRefused)
+                    ? TransmitHoldSentences.FilterNotTaken(f.SaysTx && written.TxRefused, f.SaysRx && written.RxRefused)
+                    : null;
                 if (f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack or FilterHoldSay.Widened)
                 {
                     said = f with { SaysTx = f.SaysTx && !written.TxWithheld, SaysRx = f.SaysRx && !written.RxWithheld };
                     if (!said.SaysTx && !said.SaysRx)
                     {
-                        Tracing.TraceLine("FilterHold: nothing said, the write was withheld at its run", TraceLevel.Info);
-                        return null;
+                        Tracing.TraceLine("FilterHold: nothing said as done, the write did not land", TraceLevel.Info);
+                        if (notTaken == null) return null;
+                        Tracing.TraceLine("FilterHold says: " + notTaken, TraceLevel.Info);
+                        urgent = true;
+                        return notTaken;
                     }
                 }
                 if (TransmitHoldSentences.ForFilter(said, place) is not { } fs) return null;
+                if (notTaken != null) fs = fs + " " + notTaken;
                 long now = TransmitHoldClock();
                 lock (_transmitHoldLock)
                 {
@@ -399,10 +408,10 @@ namespace Radios
                     _filterSaidMs = now;
                 }
                 bool ordinary = said.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack or FilterHoldSay.Widened;
-                bool silenced = !sayChanges && ordinary;
+                bool silenced = !sayChanges && ordinary && notTaken == null;
                 Tracing.TraceLine("FilterHold says" + (silenced ? " (silenced by the operator's setting)" : "") + ": " + fs, TraceLevel.Info);
                 if (silenced) return null;
-                urgent = !ordinary;
+                urgent = !ordinary || notTaken != null;
                 return fs;
             }
             void Say(PowerHoldDecision said)
@@ -423,6 +432,21 @@ namespace Radios
                 if (FilterSentence(out bool filterUrgent) is { } filterSentence) { spoken.Add(filterSentence); anyUrgent |= filterUrgent; }
                 if (spoken.Count > 0) SayTransmitHold(string.Join(" ", spoken), !anyUrgent);
             }
+            // One utterance once both halves have settled (repair round 2, item 8): the
+            // power's writes answered, and the filter's writes answered by the radio.
+            object partsGate = new();
+            int parts = ((d.WriteRf.HasValue || d.WriteTune.HasValue) ? 1 : 0) + (written.Queued ? 1 : 0);
+            PowerHoldDecision toSay = d;
+            void Part(PowerHoldDecision? power)
+            {
+                lock (partsGate)
+                {
+                    if (power != null) toSay = power;
+                    if (--parts > 0) return;
+                }
+                Say(toSay);
+            }
+            if (written.Queued) written.WhenSettled(() => Part(null));
             if (d.WriteRf.HasValue || d.WriteTune.HasValue)
             {
                 bool dlFailed = false;
@@ -453,13 +477,14 @@ namespace Radios
                     else if (d.Ceiling.Reason == PowerCeilingReason.DummyLoad) dlFailed = true;
                 }, settled: failure =>
                 {
-                    if (failure == null) { Say(d); return; }
+                    if (failure == null) { Part(d); return; }
                     // Dummy Load mode never speaks from here (repair round 2, item 4):
                     // the hold evaluates again, which says the real power once
                     // through the episode's latch, with the readings as they are
                     // then, and asks to write again when the guard allows.
                     if (dlFailed || d.Ceiling.Reason == PowerCeilingReason.DummyLoad)
                     {
+                        Part(d with { Say = PowerHoldSay.None });
                         EvaluateTransmitHolds("a Dummy Load write did not land", null);
                         return;
                     }
@@ -467,11 +492,10 @@ namespace Radios
                     // reports is unchanged, so the backstop still sees it.
                     var instead = d.Say == PowerHoldSay.PutBack ? d with { Say = PowerHoldSay.None }
                         : d with { Say = PowerHoldSay.CannotHold };
-                    Say(instead);
+                    Part(instead);
                 });
             }
-            else if (written.Queued) q.Enqueue((FunctionDel)(() => Say(d)), "TransmitHold say");
-            else Say(d);
+            else if (!written.Queued) Say(d);
             long? again = d.EvaluateAgainAtMs is long a1 && f.EvaluateAgainAtMs is long a2 ? Math.Min(a1, a2)
                 : d.EvaluateAgainAtMs ?? f.EvaluateAgainAtMs;
             if (again is long at) ScheduleTransmitHoldEvaluation(at);

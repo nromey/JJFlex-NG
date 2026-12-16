@@ -402,6 +402,111 @@ public sealed class FilterHoldTests : IDisposable
         Field(c.Tx, "_demodMode", mode);
     }
 
+    // ---- a filter change is claimed only when the radio takes it (repair round 2, item 8) ----
+
+    private static void RadioRefuses(RadioCase c, string prefix)
+    {
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith(prefix, StringComparison.Ordinal))
+                c.F.Vendor.Reply(c.F.Vendor.LastSequence, 0x50000016, "refused");
+            else answer!(command);
+        };
+    }
+
+    private RadioCase OnTwentyAt3300()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        Drain(c);
+        _said.Clear();
+        c.F.Vendor.Transport.Written.Clear();
+        return c;
+    }
+
+    /// <summary>Codex's check: the transport refused the filter write on a channel
+    /// arrival and the app still said "narrowed". Now nothing is claimed: the
+    /// filter reads what the radio has, and the refusal is said.</summary>
+    [Fact]
+    public void A_transmit_filter_write_the_radio_refuses_is_never_said_as_narrowed()
+    {
+        var c = OnTwentyAt3300();
+        RadioRefuses(c, "transmit set filter_");
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Contains("transmit set filter_low=100 filter_high=2900", c.F.Vendor.Transport.Commands);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.DoesNotContain(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+        Assert.Single(_said, s => s.Contains("Transmit filter not changed", StringComparison.Ordinal));
+        // Not sent again from the same reading on a quiet evaluation...
+        c.F.Rig.EvaluateTransmitHolds("test: nothing new", null);
+        Drain(c);
+        Assert.Single(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        // ...and asked again when the radio's permission for filter changes moves.
+        c.F.Vendor.Transport.CommandWritten = c.Respond;
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Single(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_filter_write_the_radio_never_answers_is_never_said_as_narrowed()
+    {
+        var c = OnTwentyAt3300();
+        c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(50);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("transmit set filter_", StringComparison.Ordinal)) answer!(command);
+        };
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Empty(_said);                    // nothing claimed while the radio has not answered
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (_said.Count == 0 && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(10);
+        Assert.Single(_said);
+        Assert.Contains("Transmit filter not changed", _said[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("narrowed", _said[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Control_a_filter_write_the_radio_accepts_is_one_reply_bearing_command_and_moves_the_filter()
+    {
+        var c = OnTwentyAt3300();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Equal(new[] { "transmit set filter_low=100 filter_high=2900" },
+            c.F.Vendor.Transport.Commands.Where(x => x.StartsWith("transmit set filter_", StringComparison.Ordinal)));
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Single(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_receive_filter_write_the_radio_refuses_is_not_said_and_the_slice_keeps_its_filter()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.Tx.UpdateFilter(0, 3500);
+        Drain(c);
+        _said.Clear();
+        RadioRefuses(c, "filt ");
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Equal((0, 3500), (c.Tx.FilterLow, c.Tx.FilterHigh));
+        Assert.DoesNotContain(_said, s => s.Contains("eceive filter narrowed", StringComparison.Ordinal)
+                                       || s.Contains("filters narrowed", StringComparison.Ordinal));
+        Assert.Contains(_said, s => s.Contains("eceive filter not changed", StringComparison.Ordinal)
+                                 || s.Contains("filters not changed", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Noels_test_a_3200_hertz_filter_moved_onto_a_channel_is_narrowed_to_100_to_2900()
     {

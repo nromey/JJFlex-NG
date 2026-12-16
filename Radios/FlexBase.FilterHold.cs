@@ -104,24 +104,131 @@ namespace Radios
             };
         }
 
-        /// <summary>What became of one pass's queued filter writes, set as each runs:
-        /// a write withheld at its run is not said (repair round 1, item 10).</summary>
+        /// <summary>What became of one pass's queued filter writes, set as each settles:
+        /// a write that did not land is not said as done (repair round 1, item 10;
+        /// repair round 2, item 8).</summary>
         private sealed class FilterWriteOutcome
         {
+            private readonly object _gate = new();
+            private int _pending;
+            private Action? _settled;
+            /// <summary>The write did not land: withheld at its run, refused, or not answered.</summary>
             public volatile bool TxWithheld, RxWithheld;
+            /// <summary>The radio refused it or never answered (as against withheld before it was sent).</summary>
+            public volatile bool TxRefused, RxRefused;
             public bool Queued;
+
+            public void Expect() { lock (_gate) _pending++; }
+
+            /// <summary><paramref name="then"/> once every write has settled (at once if none is out).</summary>
+            public void WhenSettled(Action then)
+            {
+                bool now;
+                lock (_gate)
+                {
+                    now = _pending == 0;
+                    if (!now) _settled = then;
+                }
+                if (now) then();
+            }
+
+            public void Settle()
+            {
+                Action? then = null;
+                lock (_gate)
+                {
+                    if (_pending == 0) return;
+                    if (--_pending == 0) { then = _settled; _settled = null; }
+                }
+                then?.Invoke();
+            }
         }
 
-        /// <summary>Write what the filter hold decided, inside the app's own marks, on the
-        /// command queue as every filter write is; the receive filter to the slice the
-        /// decision read, and only while it is still our transmit slice.</summary>
+        /// <summary>
+        /// A filter write the radio did not take as decided: the hold gets its record
+        /// back (repair round 2, item 8). A write withheld at its run is decided again
+        /// at once; one the radio refused or never answered is not asked again from the
+        /// same reading, and is said (<see cref="FilterWriteOutcome"/>).
+        /// </summary>
+        private void FilterWriteNotLanded(HeldFilter which, long ticket, string why, bool refused, bool decideAgain)
+        {
+            string t;
+            lock (_transmitHoldLock) t = _filterHold.WriteNotLanded(which, ticket, refused);
+            Tracing.TraceLine("FilterHold: " + t + " (" + why + ")", TraceLevel.Info);
+            if (decideAgain && !refused)
+                q.Enqueue((FunctionDel)(() => EvaluateTransmitHolds("a filter write withheld at its run", null)), "TransmitHold again");
+        }
+
+        /// <summary>
+        /// Send one filter write through the reply-bearing path and wait for the radio's
+        /// answer (repair round 2, item 8): FlexLib's setters cache the value and raise
+        /// the change before the command goes out and discard the reply, so a write the
+        /// radio refuses still read as made. Exactly one of <paramref name="accepted"/>
+        /// and <paramref name="failed"/> is called, then <paramref name="done"/>; no
+        /// answer within <see cref="RestoreWriteWait"/> is a failure.
+        /// </summary>
+        private void SendFilterWrite(Radio radio, string command, Action accepted, Action<string> failed, Action done)
+        {
+            int once = 0;
+            System.Threading.Timer? timer = null;
+            void Finish(Action outcome)
+            {
+                if (System.Threading.Interlocked.Exchange(ref once, 1) != 0) return;
+                timer?.Dispose();
+                try { outcome(); }
+                catch (Exception ex) { Tracing.TraceLine("FilterHold: write outcome failed: " + ex.Message, TraceLevel.Error); }
+                done();
+            }
+            Tracing.TraceLine("FilterHold: sent '" + command + "'", TraceLevel.Info);
+            string? notSent = SendRadioCommandWithReply(radio, command, r =>
+                Finish(r.Acknowledged ? accepted : () => failed(WriteRejected(command, r))));
+            if (notSent != null) { Finish(() => failed("not sent: " + notSent)); return; }
+            if (System.Threading.Volatile.Read(ref once) != 0) return;
+            timer = new System.Threading.Timer(_ => Finish(() => failed("no answer from the radio within "
+                + (int)RestoreWriteWait.TotalMilliseconds + " ms")), null, RestoreWriteWait, System.Threading.Timeout.InfiniteTimeSpan);
+            if (System.Threading.Volatile.Read(ref once) != 0) timer.Dispose();
+        }
+
+        /// <summary>The radio accepted our transmit filter: into FlexLib's cache through its own
+        /// status parser, marked as ours, unless the radio's own report got there first.</summary>
+        private static string AcceptTransmitFilter(Radio radio, (int Low, int High) cachedBefore, int low, int high)
+        {
+            var now = (radio.TXFilterLow, radio.TXFilterHigh);
+            if (now == (low, high)) return "the radio's report is already in";
+            if (now != cachedBefore) return "the filter moved meanwhile; left alone";
+            using (OurFilterWrite()) return Listenback.FlexLibRestoreCache.AcceptTransmitStatus(radio, "lo=" + low + " hi=" + high);
+        }
+
+        /// <summary>The radio accepted our receive filter for <paramref name="s"/>: into FlexLib's
+        /// cache through the slice's own status parser, marked as ours.</summary>
+        private static string AcceptReceiveFilter(Slice s, (int Low, int High) cachedBefore, int low, int high)
+        {
+            var now = (s.FilterLow, s.FilterHigh);
+            if (now == (low, high)) return "the radio's report is already in";
+            if (now != cachedBefore) return "the filter moved meanwhile; left alone";
+            try
+            {
+                using (OurFilterWrite()) s.StatusUpdate("filter_lo=" + low + " filter_hi=" + high);
+                return "cache-updated";
+            }
+            catch (Exception ex) { return "cache-update-failed: " + ex.Message; }
+        }
+
+        /// <summary>Write what the filter hold decided, on the command queue as every filter
+        /// write is; the receive filter to the slice the decision read, and only while it
+        /// is still our transmit slice.</summary>
         /// <remarks>
-        /// Each write asks again when the queue reaches it (repair round 1, item 10):
+        /// <para>Each write asks again when the queue reaches it (repair round 1, item 10):
         /// the same connection, transmit filter changes still allowed, and the pair
         /// still the one the decision read. FlexLib applies a status line's two edges
         /// one at a time, so an evaluation can see half a report (the new low with the
         /// old high) and decide on it; by the write's run the other half has arrived,
-        /// and writing then could widen a lawful filter. A stale write does nothing.
+        /// and writing then could widen a lawful filter. A stale write does nothing.</para>
+        /// <para>A write is claimed only once the radio accepts it (repair round 2,
+        /// item 8): the trace says "sent" when the command goes and "the radio
+        /// accepted" on its reply, and the value goes into FlexLib's cache only then.
+        /// The radio's own <c>lo</c>/<c>hi</c> report follows on the real radio and is
+        /// traced unmarked. A write that does not land gives the hold its record back.</para>
         /// </remarks>
         private FilterWriteOutcome PerformFilterWrites(FilterHoldDecision d, string? mode)
         {
@@ -132,26 +239,34 @@ namespace Radios
                 object requestConnection = requestRadio.CurrentCommandConnection;
                 var from = d.FromTx;
                 outcome.Queued = true;
+                outcome.Expect();
                 q.Enqueue((FunctionDel)(() =>
                 {
                     var r = theRadio;
-                    string? why = r == null || !ReferenceEquals(r, requestRadio) || !ReferenceEquals(r.CurrentCommandConnection, requestConnection)
-                            ? "the connection changed"
+                    bool gone = r == null || !ReferenceEquals(r, requestRadio) || !ReferenceEquals(r.CurrentCommandConnection, requestConnection);
+                    string? why = gone ? "the connection changed"
                         : !TxFilterChangesAllowedNow() ? "the radio does not allow transmit filter changes now"
-                        : !Equals((r.TXFilterLow, r.TXFilterHigh), from) ? "the transmit filter moved since the decision"
+                        : !Equals((r!.TXFilterLow, r.TXFilterHigh), from) ? "the transmit filter moved since the decision"
                         : null;
                     if (why != null)
                     {
                         outcome.TxWithheld = true;
                         Tracing.TraceLine("FilterHold: transmit filter write dropped, " + why, TraceLevel.Info);
+                        if (!gone) FilterWriteNotLanded(HeldFilter.Transmit, d.TxTicket, why, refused: false, decideAgain: true);
+                        outcome.Settle();
                         return;
                     }
-                    using (OurFilterWrite())
-                    {
-                        // As SetTXFilter: the edge that keeps them 50 Hz apart moves first.
-                        if (low < r!.TXFilterLow) { r.TXFilterLow = low; r.TXFilterHigh = high; }
-                        else { r.TXFilterHigh = high; r.TXFilterLow = low; }
-                    }
+                    var before = (r!.TXFilterLow, r.TXFilterHigh);
+                    SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
+                        accepted: () => Tracing.TraceLine("FilterHold: the radio accepted transmit filter " + low + " to " + high
+                            + "; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info),
+                        failed: f =>
+                        {
+                            outcome.TxWithheld = true; outcome.TxRefused = true;
+                            Tracing.TraceLine("FilterHold: transmit filter " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info);
+                            if (ReferenceEquals(theRadio, r)) FilterWriteNotLanded(HeldFilter.Transmit, d.TxTicket, f, refused: true, decideAgain: false);
+                        },
+                        done: outcome.Settle);
                 }), "TXFilter");
             }
             if (d.WriteRx is (int rl, int rh) && d.RxOwner is ReceiveFilterOwner owner)
@@ -161,10 +276,12 @@ namespace Radios
                 Slice s = owner.Slice;
                 var from = d.FromRx;
                 outcome.Queued = true;
+                outcome.Expect();
                 q.Enqueue((FunctionDel)(() =>
                 {
+                    bool gone = !ReferenceEquals(theRadio?.CurrentCommandConnection, owner.Connection);
                     string? why = !s.IsTransmitSlice || !myClient(s.ClientHandle) ? "the slice is no longer our transmit slice"
-                        : !ReferenceEquals(theRadio?.CurrentCommandConnection, owner.Connection) ? "the connection changed"
+                        : gone ? "the connection changed"
                         : !IsOurSlice(s) ? "the slice is no longer ours"
                         : !Equals(ReceiveFooting(s.DemodMode, s.FilterLow, s.FilterHigh), from) ? "the receive filter moved since the decision"
                         : null;
@@ -172,10 +289,24 @@ namespace Radios
                     {
                         outcome.RxWithheld = true;
                         Tracing.TraceLine("FilterHold: receive filter write dropped, " + why, TraceLevel.Info);
+                        if (!gone) FilterWriteNotLanded(HeldFilter.Receive, d.RxTicket, why, refused: false, decideAgain: true);
+                        outcome.Settle();
                         return;
                     }
                     bool lower = IsLowerSideband(s.DemodMode);
-                    using (OurFilterWrite()) s.UpdateFilter(lower ? -rh : rl, lower ? -rl : rh);
+                    int low = lower ? -rh : rl, high = lower ? -rl : rh;
+                    var before = (s.FilterLow, s.FilterHigh);
+                    var r = theRadio!;
+                    SendFilterWrite(r, "filt " + s.Index + " " + low + " " + high,
+                        accepted: () => Tracing.TraceLine("FilterHold: the radio accepted receive filter " + low + " to " + high
+                            + " on slice " + s.Index + "; FlexLib cache " + AcceptReceiveFilter(s, before, low, high), TraceLevel.Info),
+                        failed: f =>
+                        {
+                            outcome.RxWithheld = true; outcome.RxRefused = true;
+                            Tracing.TraceLine("FilterHold: receive filter " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info);
+                            if (ReferenceEquals(theRadio, r)) FilterWriteNotLanded(HeldFilter.Receive, d.RxTicket, f, refused: true, decideAgain: false);
+                        },
+                        done: outcome.Settle);
                 }), "FilterHold receive filter");
             }
             return outcome;
@@ -188,13 +319,15 @@ namespace Radios
                 case "TXFilterLow":
                 case "TXFilterHigh":
                     Tracing.TraceLine(name + ":" + (name == "TXFilterLow" ? r.TXFilterLow : r.TXFilterHigh)
-                        + (_ourFilterWrites > 0 ? " (ours)" : ""), TraceLevel.Info);
+                        + (_ourFilterWrites > 0 ? " (ours, after the radio accepted it)" : " (the radio reported)"), TraceLevel.Info);
                     if (_ourFilterWrites > 0) return;
                     _txFilterHeard = true;
                     EvaluateTransmitHolds("unmarked " + name + " report", null, HeldFilter.Transmit);
                     break;
                 case "TXFilterChangesAllowed":
                     _txFilterChangesAllowedReported = true;
+                    // A write the radio refused may be asked again now (repair round 2, item 8).
+                    lock (_transmitHoldLock) _filterHold.AskRefusedAgain();
                     Tracing.TraceLine("TXFilterChangesAllowed:" + r.TXFilterChangesAllowed, TraceLevel.Info);
                     EvaluateTransmitHolds("transmit filter changes allowed " + r.TXFilterChangesAllowed, null);
                     break;

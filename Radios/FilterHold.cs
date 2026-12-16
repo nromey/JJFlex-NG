@@ -78,6 +78,9 @@ namespace Radios
         public (int Low, int High)? FromRx { get; init; }
         /// <summary>The owner <see cref="WriteRx"/> is for (<see cref="FilterHoldReading.RxOwner"/>).</summary>
         public object? RxOwner { get; init; }
+        /// <summary>The writes' tickets, for <see cref="FilterHold.WriteNotLanded"/> (repair round 2, item 8).</summary>
+        public long TxTicket { get; init; }
+        public long RxTicket { get; init; }
         public FilterHoldSay Say { get; init; }
         /// <summary>Which filters the sentence names.</summary>
         public bool SaysTx { get; init; }
@@ -117,6 +120,16 @@ namespace Radios
         internal HoldSlot<(int Low, int High)> Slot(HeldFilter which) => which == HeldFilter.Transmit ? _tx : _rx;
 
         public void Drop() { _tx.Drop(); _rx.Drop(); _rxOwner = null; }
+
+        /// <summary>A filter write of <paramref name="ticket"/> did not land: withheld at
+        /// its run, refused by the radio, or not answered (repair round 2, item 8). The
+        /// slot gets its record back if nothing has touched it since, so the hold decides
+        /// again instead of reading the write as made. Returns the trace.</summary>
+        public string WriteNotLanded(HeldFilter which, long ticket, bool refused) =>
+            Slot(which).WriteNotLanded(ticket, refused);
+
+        /// <summary>The radio's permission for filter changes moved: a write it refused may be asked again.</summary>
+        public void AskRefusedAgain() { _tx.AskRefusedAgain(); _rx.AskRefusedAgain(); }
 
         public FilterHoldDecision Evaluate(FilterHoldReading r)
         {
@@ -176,6 +189,8 @@ namespace Radios
                 FromTx = r.Tx,
                 FromRx = r.Rx,
                 RxOwner = _rxOwner,
+                TxTicket = tx.Ticket,
+                RxTicket = rx.Ticket,
                 Say = say,
                 SaysTx = sTx,
                 SaysRx = sRx,
