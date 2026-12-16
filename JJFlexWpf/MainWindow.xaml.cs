@@ -953,6 +953,15 @@ public partial class MainWindow : UserControl
     private bool _radioPowerOn;
 
     /// <summary>
+    /// Whether the radio session is up and taking commands: FlexBase's power
+    /// status, kept by <c>PowerNowOn</c>, <c>PowerNowOffInternal</c> and
+    /// <c>UnwireRadioEvents</c>. Read-only, and the one source for the VB
+    /// side's <c>Power</c> (#1364), which nothing had set since February:
+    /// a second copy is exactly what broke, so the VB side reads this one.
+    /// </summary>
+    public bool RadioPowerOn => _radioPowerOn;
+
+    /// <summary>
     /// PTT safety controller — manages TX hold, lock, timeout warnings, hard kill.
     /// Created when radio connects, disposed on disconnect.
     /// </summary>
