@@ -181,6 +181,23 @@ public sealed class PowerHoldTests
     }
 
     [Fact]
+    public void The_filter_holds_coalescing_never_erases_an_early_power_override()
+    {
+        // Codex's numbers (repair round 1, item 11): the segment hold writes 9 over
+        // 50; 80 arrives 100 ms later and is rewritten to 9; leave at 200 ms with
+        // 9 still reported at the settle. 80 is put back, the power the radio's
+        // band memory chose, never 50.
+        var hold = new PowerHold();
+        Assert.Equal(9, hold.Evaluate(R(Segment, 50)).WriteRf);
+        _now += 100;
+        Assert.Equal(9, hold.Evaluate(R(Segment, 80, raised: HeldPower.Transmit)).WriteRf);
+        _now += 100;
+        hold.Evaluate(R(PowerCeiling.None, 9));
+        _now += HoldSlot<int>.SettleMs;
+        Assert.Equal(80, hold.Evaluate(R(PowerCeiling.None, 9)).WriteRf);
+    }
+
+    [Fact]
     public void Band_memory_after_the_frequency_equal_to_the_cap_is_not_overwritten()
     {
         // Codex's other order: leave first, and the next band's memory reports 9,

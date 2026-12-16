@@ -322,6 +322,37 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Single(_said);
     }
 
+    // ---- the second checker's N2 (repair round 1, item 11) ----
+
+    /// <summary>
+    /// Transmit 50 to 3,300 on 20 m, onto channel 1, the queue drained 600 ms
+    /// after the decision. The write passes through 50 to 2,900 (the high edge
+    /// first); that report is the hold's own, marked, and never evaluated. Were
+    /// it evaluated, 600 ms after the write it is no longer "the rest of the same
+    /// change": it would count as another client's raise and be recorded as the
+    /// band memory to give back. Leaving then puts back 50 to 3,300, once.
+    /// </summary>
+    [Fact]
+    public void A_slow_queue_still_says_one_sentence_and_puts_back_the_operators_own_filter()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=50 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        _now += 600;
+        Drain(c);
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Single(_said);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal((50, 3300), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+    }
+
     // ---- on the vendored radio ----
 
     private RadioCase Rig()
