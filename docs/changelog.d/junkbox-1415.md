@@ -1,5 +1,7 @@
 ---
 tasks: [1415]
+settings: [LicenseConfig.BoundaryNotifications = true]
 spoken: [settings.band.entering]
+confirmed: 2026-12-16
 ---
-- When you tune into a new band, JJ Flexible now says "Entering the 10 meter band", with the word "the".
+- With band boundary notifications on, the band you tune into is now named with "the", for example "Entering the 10 meter band".
