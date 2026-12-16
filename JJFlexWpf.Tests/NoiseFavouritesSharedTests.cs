@@ -414,6 +414,59 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
     }
 
+    // ── Repair round two: a reorder carries only the moves its writer made ──
+
+    [Fact]
+    public void Two_Settings_windows_reordering_different_pairs_keep_both_moves()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4", "rnnoise", "nnr");
+        // Two Settings windows open (no radio: each a copy loaded from the root).
+        var first = AudioOutputConfig.Load(_root);
+        var firstAtOpen = AudioOutputConfig.CopyNoiseFavourites(first.NoiseFavourites);
+        var second = AudioOutputConfig.Load(_root);
+        var secondAtOpen = AudioOutputConfig.CopyNoiseFavourites(second.NoiseFavourites);
+        // The first swaps nr2 and nr4 and applies.
+        (first.NoiseFavourites[0], first.NoiseFavourites[1]) = (first.NoiseFavourites[1], first.NoiseFavourites[0]);
+        AudioOutputConfig.PersistUserScope(first, _root);
+        Assert.NotNull(AudioOutputConfig.CommitSettingsFavourites(first, firstAtOpen, _root));
+        Assert.Equal(new[] { "nr4", "nr2", "rnnoise", "nnr" }, OnDisk());
+        // The second swaps rnnoise and nnr and applies.
+        (second.NoiseFavourites[2], second.NoiseFavourites[3]) = (second.NoiseFavourites[3], second.NoiseFavourites[2]);
+        AudioOutputConfig.PersistUserScope(second, _root);
+        Assert.NotNull(AudioOutputConfig.CommitSettingsFavourites(second, secondAtOpen, _root));
+        Assert.Equal(new[] { "nr4", "nr2", "nnr", "rnnoise" }, OnDisk());
+    }
+
+    [Theory]
+    // before | after | current | expected
+    [InlineData("a,b,c,d", "b,a,c,d", "a,b,d,c", "b,a,d,c")]  // disjoint swaps: both stand
+    [InlineData("a,b,c", "b,a,c", "a,c,b", "b,a,c")]          // moves that cannot both stand (b before a here, c before b there, a before c kept): this writer's
+    [InlineData("b,a", "a,b", "x,b,a", "x,a,b")]              // a pair this writer moved takes its order whatever the list says: the later writer wins
+    [InlineData("a,b", "b,a", "b,a", "b,a")]                  // the same move twice: once
+    [InlineData("a,b", "b,a", "a,x,b", "b,x,a")]              // an entry the writer never saw keeps its place
+    public void A_reorder_carries_only_the_pairs_its_writer_moved(string before, string after, string current, string expected)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        static List<NoiseFavourite> L(string s) => s.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(e => new NoiseFavourite { EngineId = e }).ToList();
+        var result = NoiseFavouritesMerge.Merge(L(before), L(after), L(current));
+        Assert.Equal(expected, string.Join(",", result.Select(x => x.EngineId)));
+    }
+
+    [Fact]
+    public void A_removal_wins_over_a_rename_of_the_same_favourite_in_either_order()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Kept from Codex's passing checks, now that the reorder changed: neither order resurrects or doubles it.
+        var start = new List<NoiseFavourite> { new() { EngineId = "nr2" }, new() { EngineId = "nr4" } };
+        var removed = new List<NoiseFavourite> { new() { EngineId = "nr4" } };
+        var renamed = new List<NoiseFavourite> { new() { EngineId = "nr2", Name = "Weak" }, new() { EngineId = "nr4" } };
+        var removeThenRename = NoiseFavouritesMerge.Merge(start, renamed, NoiseFavouritesMerge.Merge(start, removed, start));
+        var renameThenRemove = NoiseFavouritesMerge.Merge(start, removed, NoiseFavouritesMerge.Merge(start, renamed, start));
+        Assert.Equal(new[] { "nr4//" }, Ids(removeThenRename));
+        Assert.Equal(new[] { "nr4//" }, Ids(renameThenRemove));
+    }
+
     [Theory]
     // before | after | current | expected
     [InlineData("a,b", "a,b,c", "a,b", "a,b,c")]            // nothing underneath: the writer's list

@@ -23,7 +23,7 @@ namespace JJFlexWpf
     /// instance, Settings, the noise layer's entry picture. A copy is a view from some earlier moment, so a writer
     /// never puts its whole copy back. It says what it started from and what it wants, and only the difference is
     /// applied to the current list: entries it took out come out, entries it added go in, a name it changed is
-    /// changed, and when it rearranged entries it already had, those entries take its order. Anything it never
+    /// changed, and each pair of entries it already had whose order it changed takes its order. Anything it never
     /// saw (another instance's favourite, a change from Home while the layer was open) is left where it is.
     /// </summary>
     /// <remarks>
@@ -100,18 +100,75 @@ namespace JJFlexWpf
                 result.Insert(at, Copy(f));
             }
 
-            // Rearranged: only when the writer moved entries it already had. Its entries then take its order,
-            // in the places they hold; an entry it never saw keeps its place.
-            var keptBefore = was.Where(f => wantKeys.Contains(Key(f))).Select(Key).ToList();
-            var keptAfter = want.Where(f => wasKeys.Contains(Key(f))).Select(Key).ToList();
-            if (!keptBefore.SequenceEqual(keptAfter))
-            {
-                var slots = Enumerable.Range(0, result.Count).Where(i => wantKeys.Contains(Key(result[i]))).ToList();
-                var byKey = result.ToDictionary(Key);
-                var order = want.Select(Key).Where(byKey.ContainsKey).ToList();
-                for (int s = 0; s < slots.Count; s++) result[slots[s]] = byKey[order[s]];
-            }
+            // Rearranged: only the pairs of entries it already had whose order the writer changed (repair round
+            // two, Codex's recheck: putting its whole order back undid another instance's move of a different
+            // pair). Every other pair keeps the order the list holds now.
+            Reorder(result, was, want, wasKeys, wantKeys);
             return result;
+        }
+
+        /// <summary>
+        /// Put the entries the writer had before and still has into an order that keeps every relative move the
+        /// writer made (a pair whose order differs between <paramref name="was"/> and <paramref name="want"/>), and
+        /// otherwise the order <paramref name="result"/> holds now, in the places those entries hold. An entry
+        /// the writer never saw, or added, keeps its place. When a pair the writer moved and the list's own order
+        /// of other pairs cannot all stand (they would go round in a circle), the writer's move wins: it is the
+        /// later writer. So of two writers that moved one pair in opposite directions, the later one wins.
+        /// </summary>
+        private static void Reorder(List<NoiseFavourite> result, List<NoiseFavourite> was, List<NoiseFavourite> want,
+                                    HashSet<(string, string)> wasKeys, HashSet<(string, string)> wantKeys)
+        {
+            var kept = result.Select(Key).Where(k => wasKeys.Contains(k) && wantKeys.Contains(k)).ToList();   // in the list's order
+            var wasAt = was.Select(Key).Select((k, i) => (k, i)).ToDictionary(x => x.k, x => x.i);
+            var wantAt = want.Select(Key).Select((k, i) => (k, i)).ToDictionary(x => x.k, x => x.i);
+            // "a before b" edges: the writer's moves first, which agree with one order and so never form a circle.
+            var first = new HashSet<((string, string) A, (string, string) B)>();
+            var moved = new HashSet<((string, string), (string, string))>();
+            for (int i = 0; i < kept.Count; i++)
+                for (int j = i + 1; j < kept.Count; j++)
+                {
+                    var (a, b) = (kept[i], kept[j]);
+                    bool before = wasAt[a] < wasAt[b], after = wantAt[a] < wantAt[b];
+                    if (before == after) continue;
+                    first.Add(after ? (a, b) : (b, a));
+                    moved.Add((a, b));
+                }
+            if (first.Count == 0) return;   // the writer moved nothing
+            // Then the list's own order for every other pair, each only where it closes no circle.
+            for (int i = 0; i < kept.Count; i++)
+                for (int j = i + 1; j < kept.Count; j++)
+                {
+                    var (a, b) = (kept[i], kept[j]);
+                    if (!moved.Contains((a, b)) && !Reaches(first, b, a)) first.Add((a, b));
+                }
+            // Lay them out: each time, the first entry (in the list's order) that nothing still waiting must precede.
+            var order = new List<(string, string)>();
+            var waiting = new List<(string, string)>(kept);
+            while (waiting.Count > 0)
+            {
+                var next = waiting.First(k => !waiting.Any(o => o != k && first.Contains((o, k))));
+                order.Add(next);
+                waiting.Remove(next);
+            }
+            var slots = Enumerable.Range(0, result.Count).Where(i => kept.Contains(Key(result[i]))).ToList();
+            var byKey = result.ToDictionary(Key);
+            for (int s = 0; s < slots.Count; s++) result[slots[s]] = byKey[order[s]];
+        }
+
+        /// <summary>Whether the "before" edges lead from <paramref name="from"/> to <paramref name="to"/>.</summary>
+        private static bool Reaches(HashSet<((string, string) A, (string, string) B)> edges, (string, string) from, (string, string) to)
+        {
+            var seen = new HashSet<(string, string)> { from };
+            var stack = new Stack<(string, string)>();
+            stack.Push(from);
+            while (stack.Count > 0)
+            {
+                var at = stack.Pop();
+                if (at == to) return true;
+                foreach (var e in edges)
+                    if (e.A == at && seen.Add(e.B)) stack.Push(e.B);
+            }
+            return false;
         }
     }
 }
