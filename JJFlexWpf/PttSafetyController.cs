@@ -709,16 +709,79 @@ namespace JJFlexWpf
         private void RadioKeyedItselfTone(Radios.FlexBase.CarrierRise rise)
         {
             if (rise.Kind != Radios.FlexBase.CarrierRiseKind.NotAsked) return;
-            // This controller's own RF, whatever the rig's record says: its own
-            // key, a send or check it watches, the tune carrier, the tuner.
+            if (OurOwnTransmitActivity()) return;
+            // The rest is judged from the COMPLETED status line, a moment after
+            // the rise (#1392, repair round 1). FlexLib raises Mox inside the
+            // interlock line's state token, and when that token comes before
+            // tx_client_handle and source, the owner and the cause read at the
+            // rise are the previous line's: another station's carrier read as
+            // ours (with the handle still zero), and a hardware press read with
+            // no source yet. The unkey judgement stays at the rise, where it
+            // must be (#957); only owner and cause wait.
+            TimeSpan settle = SelfKeyedSettle;
+            if (settle <= TimeSpan.Zero) { DecideRadioKeyedItself(rise); return; }
+            System.Threading.Tasks.Task.Delay(settle).ContinueWith(_ => DecideRadioKeyedItself(rise),
+                System.Threading.Tasks.TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// How long after a carrier rise nobody of ours asked for its owner and
+        /// cause are read (#1392, repair round 1): long enough for the radio's
+        /// interlock line to have been parsed whole, which takes microseconds,
+        /// and short enough that the beep still marks the rise. Tests set zero
+        /// to decide on the spot.
+        /// </summary>
+        internal TimeSpan SelfKeyedSettle { get; set; } = DefaultSelfKeyedSettle;
+
+        /// <summary>The settle production uses.</summary>
+        internal static readonly TimeSpan DefaultSelfKeyedSettle = TimeSpan.FromMilliseconds(60);
+
+        private int _selfKeyedDecisions;
+
+        /// <summary>For tests: how many settled decisions about a radio-keyed carrier have finished, beep or not.</summary>
+        internal int SelfKeyedDecisions => Volatile.Read(ref _selfKeyedDecisions);
+
+        /// <summary>This controller's own RF, whatever the rig's record says: its own key, a send or check it watches, the tune carrier, the tuner.</summary>
+        private bool OurOwnTransmitActivity()
+        {
             if (State != PttState.Idle || _rfCommandedOn || _externalWatchers > 0 || _tuneCarrierOn || _atuTuning)
             {
                 Tracing.TraceLine("PTT: a carrier rise during our own transmit activity; no second transmit beep", TraceLevel.Info);
-                return;
+                return true;
             }
+            return false;
+        }
+
+        /// <summary>The settled half of <see cref="RadioKeyedItselfTone"/>: owner and cause, from the parsed line. Any thread.</summary>
+        private void DecideRadioKeyedItself(Radios.FlexBase.CarrierRise rise)
+        {
+            try { DecideRadioKeyedItselfCore(rise); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("PTT: a radio-keyed carrier could not be judged (" + ex.GetType().Name + "); no transmit beep", TraceLevel.Warning);
+            }
+            finally { Interlocked.Increment(ref _selfKeyedDecisions); }
+        }
+
+        private void DecideRadioKeyedItselfCore(Radios.FlexBase.CarrierRise rise)
+        {
+            if (OurOwnTransmitActivity()) return;
             Radios.FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
-            string? cause = rig?.WhatKeyedThisStation();
+            // Still the carrier that rose: up, and no newer rise since.
+            if (rig == null || !rig.Transmit || rig.LastCarrierOrigin != rise.Origin)
+            {
+                Tracing.TraceLine("PTT: the radio's carrier ended, or another rose, before its owner was read; no transmit beep", TraceLevel.Info);
+                return;
+            }
+            // Another station's carrier, read from the line that reported the
+            // rise (#1392, repair round 1): its own notice, no transmit beep.
+            if (AnotherStationTransmitting(rig))
+            {
+                Tracing.TraceLine("PTT: the carrier the radio reported is another station's (its handle arrived after the rise); no transmit beep", TraceLevel.Info);
+                return;
+            }
+            string? cause = rig.WhatKeyedThisStation();
             if (cause == null)
             {
                 Tracing.TraceLine("PTT: the radio reported a carrier no key of ours asked for, with no hardware source"
@@ -730,7 +793,7 @@ namespace JJFlexWpf
                 Tracing.TraceLine("PTT: the radio keyed itself (" + cause + "); the transmit beep is off", TraceLevel.Info);
                 return;
             }
-            bool elsewhere = Radios.TransmitSliceNotice.PlaysTones(rig!, _config.ChirpEnabled);
+            bool elsewhere = Radios.TransmitSliceNotice.PlaysTones(rig, _config.ChirpEnabled);
             Tracing.TraceLine("PTT: the radio keyed itself (" + cause + "); the transmit "
                 + (elsewhere ? "three-note tone" : "beep") + " plays and its falling tone is owed to real receive", TraceLevel.Info);
             Interlocked.Increment(ref _radioKeyedStartTonesPlayed);
@@ -1205,8 +1268,9 @@ namespace JJFlexWpf
                 State = PttState.PttHold;
                 // Every owed falling tone is void BEFORE the key is asked for
                 // (repair round 5, Codex's #863 N2): a payment already under
-                // way finishes first, and none starts after.
-                ForgetEdgeTones();
+                // way finishes first, and none starts after. One the radio's
+                // own over still holds is kept aside (#1392, repair round 1).
+                ForgetEdgeTones(carryRadioOver: true);
                 SetTx(true);   // RF off to on: a new transmission, and every sentence about the last one's end is now history
                 NoteKeyOrigin();
                 OpenRadioRefusalWatch();   // the radio may still refuse this key (#1419)
@@ -1445,8 +1509,9 @@ namespace JJFlexWpf
         {
             _keyedElsewhere = Radios.TransmitSliceNotice.PlaysTones(_getRigControl(), _config.ChirpEnabled);
             // This key owns its own key-up tone now, whatever a taken-over
-            // send or a VOX send owed (#863 R3).
-            ForgetEdgeTones();
+            // send or a VOX send owed (#863 R3); a radio over's is kept aside
+            // until this key is known to have gone out (#1392, repair round 1).
+            ForgetEdgeTones(carryRadioOver: true);
             // A key on the selected slice ends a remembered split, whichever
             // door it came through (#863, Codex's re-check F1).
             try { Radios.TransmitSliceNotice.KeyedWithoutNotice(_getRigControl()); } catch { }
@@ -1476,6 +1541,10 @@ namespace JJFlexWpf
             {
                 Tracing.TraceLine("PTT: no falling " + (elsewhere ? "three-note tone" : "chirp")
                     + " is owed: this transmission's key was never asked for, so nothing was transmitted", TraceLevel.Info);
+                // A radio over this press joined is still owed its own (#1392, repair round 1).
+                FallingTone? over;
+                lock (_edgeToneLock) { over = _carriedOverStop; _carriedOverStop = null; }
+                if (over is { } family) OweStopToneAtRealReceive(family);
                 return;
             }
             OweStopToneAtRealReceive(elsewhere ? FallingTone.Elsewhere : FallingTone.Chirp, ownKey: key);
@@ -1532,6 +1601,15 @@ namespace JJFlexWpf
         private long _edgeToneGeneration;
         private bool _edgeStopOwed;
         private FallingTone _edgeStopFamily;
+        /// <summary>The owed falling tone is for a carrier the radio holds, not for a key of ours.</summary>
+        private bool _edgeStopForRadioCarrier;
+        /// <summary>
+        /// A radio-started over's falling tone, kept across a key of ours that
+        /// joined that over (#1392, repair round 1): if our key never went out
+        /// (the radio was already transmitting, so its ON was never written),
+        /// no carrier of ours replaced the over's, and its tone is owed again.
+        /// </summary>
+        private FallingTone? _carriedOverStop;
         private bool _edgeStartOwed;
         private int _edgeStopTonesPlayed;
         private int _chirpStopTonesPlayed;
@@ -1564,22 +1642,40 @@ namespace JJFlexWpf
         internal int ElsewhereStartTonesPlayed { get { lock (_edgeToneLock) return _edgeStartTonesPlayed; } }
 
         /// <summary>Every owed edge tone is void: a key of ours, a drop or a teardown has them now.</summary>
-        private void ForgetEdgeTones()
+        /// <param name="carryRadioOver">A key of ours (push to talk, the lock):
+        /// an owed tone for a carrier the RADIO still holds (a hand microphone,
+        /// a foot switch, VOX) is kept aside rather than dropped, for
+        /// <see cref="PayStopToneCore"/> to owe again if our key never goes
+        /// out (#1392, repair round 1). A drop or a teardown passes false and
+        /// forgets that too.</param>
+        private void ForgetEdgeTones(bool carryRadioOver = false)
         {
             bool unpaid;
+            bool carried = false;
             FallingTone family;
             lock (_edgeToneLock)
             {
                 unpaid = _edgeStopOwed;
                 family = _edgeStopFamily;
+                if (!carryRadioOver) _carriedOverStop = null;
+                else if (unpaid && _edgeStopForRadioCarrier && _radioReportsTransmit)
+                {
+                    _carriedOverStop = family;
+                    carried = true;
+                }
                 _edgeToneGeneration++;
                 _edgeStopOwed = false;
+                _edgeStopForRadioCarrier = false;
                 _edgeStartOwed = false;
             }
+            if (carried)
+                Tracing.TraceLine("PTT: the falling " + (family == FallingTone.Elsewhere ? "three-note tone" : "chirp")
+                    + " of the radio's own transmission is kept: our key joined that transmission, and if our key never"
+                    + " goes out it is owed again to the radio's receive", TraceLevel.Info);
             // No report, no tone, and a line saying so (the design for Noel's
             // review): the radio never reported receive for that transmission
             // before a newer key, a drop or a teardown took the tones over.
-            if (unpaid)
+            else if (unpaid)
                 Tracing.TraceLine("PTT: the falling " + (family == FallingTone.Elsewhere ? "three-note tone" : "chirp")
                     + " was NOT played: the radio had not reported receive for that transmission before a newer key,"
                     + " a drop or a teardown", TraceLevel.Info);
@@ -1627,6 +1723,10 @@ namespace JJFlexWpf
                 if (gen != _edgeToneGeneration) return;
                 _edgeStopOwed = true;
                 _edgeStopFamily = family;
+                _edgeStopForRadioCarrier = ownKey == null;
+                // Another radio carrier's debt replaces any kept-aside one;
+                // our own key's debt keeps it, for the never-went case.
+                if (ownKey == null) _carriedOverStop = null;
             }
             FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
@@ -1675,7 +1775,19 @@ namespace JJFlexWpf
             // Our ON never went out (round 9): nothing was transmitted, no cue is owed.
             if (ownKey != null && ownKey.NeverWent)
             {
+                FallingTone? carried = TakeCarriedOverStop(generation);
                 NotPaid(generation, "our key for that transmission never went out, so nothing was transmitted");
+                // But the radio's own over that our key joined is still owed
+                // its falling tone (#1392, repair round 1): no carrier of ours
+                // replaced it. Owed afresh, from now, to the radio's receive.
+                if (carried is { } over)
+                {
+                    long from = 0;
+                    try { from = _getRigControl()?.TransmissionsAsked ?? 0; } catch { }
+                    Tracing.TraceLine("PTT: our key never went out, so the radio's own transmission it joined is owed its falling "
+                        + (over == FallingTone.Elsewhere ? "three-note tone" : "chirp") + " again", TraceLevel.Info);
+                    OweStopToneAtRealReceive(over, origin: from);
+                }
                 return;
             }
             if (!sameConnection || submitIfStillReceiving == null)
@@ -1699,6 +1811,18 @@ namespace JJFlexWpf
                     + " the radio reported a carrier again, or its connection went");
         }
 
+        /// <summary>The kept-aside radio over's tone, if this debt is still the current one; taken, so it is owed once.</summary>
+        private FallingTone? TakeCarriedOverStop(long generation)
+        {
+            lock (_edgeToneLock)
+            {
+                if (!_edgeStopOwed || generation != _edgeToneGeneration) return null;
+                var carried = _carriedOverStop;
+                _carriedOverStop = null;
+                return carried;
+            }
+        }
+
         /// <summary>Hand the owed tone to the player, if it is still this debt's, under the tone lock.</summary>
         private void HandOverUnderLock(long generation)
         {
@@ -1707,6 +1831,7 @@ namespace JJFlexWpf
                 if (!_edgeStopOwed || generation != _edgeToneGeneration) return;
                 var family = _edgeStopFamily;
                 _edgeStopOwed = false;
+                _carriedOverStop = null;   // one falling tone for the one continuous carrier
                 if (family == FallingTone.Elsewhere) _edgeStopTonesPlayed++;
                 else _chirpStopTonesPlayed++;
                 var submitted = FallingTonesSubmitted;
@@ -1729,6 +1854,7 @@ namespace JJFlexWpf
                 if (!_edgeStopOwed || generation != _edgeToneGeneration) return;
                 family = _edgeStopFamily;
                 _edgeStopOwed = false;
+                _carriedOverStop = null;
             }
             Tracing.TraceLine("PTT: the falling " + (family == FallingTone.Elsewhere ? "three-note tone" : "chirp")
                 + " was NOT played: " + why, TraceLevel.Info);
@@ -2019,7 +2145,7 @@ namespace JJFlexWpf
             }
             State = PttState.Locked;
             // As at PttDown: owed falling tones are void before the key (#863 N2).
-            if (fromIdle) ForgetEdgeTones();
+            if (fromIdle) ForgetEdgeTones(carryRadioOver: true);
             // From Idle this starts a transmission; from a held PTT it keeps
             // one on, and the episode must NOT change — a reflected-power
             // warning spoken during the hold is still about this RF. SetTx

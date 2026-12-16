@@ -42,6 +42,9 @@ public sealed class RadioKeyedItselfToneTests : IDisposable
             new PttConfig { ChirpEnabled = chirps, SpeechEnabled = false })
         {
             FallingTonesSubmitted = new(),
+            // Decided on the spot, where each test hands the rise over after
+            // the radio's line; the settled decision has its own tests below.
+            SelfKeyedSettle = TimeSpan.Zero,
         };
         _r.QueueByHand();
     }
@@ -256,6 +259,114 @@ public sealed class RadioKeyedItselfToneTests : IDisposable
         quiet._controller.NoteRadioTransmit(true, rise);
         Assert.Equal(0, quiet._controller.RadioKeyedStartTonesPlayed);
         Assert.False(quiet._controller.ChirpStopOwed);
+    }
+
+    /// <summary>
+    /// The radio's interlock line, through FlexLib's own parser, with the
+    /// app's Mox bridge and the rise's judgement on the parser's thread at the
+    /// Mox notification, as production has them (repair round 1). When
+    /// <paramref name="midLine"/> is set, the rise is also handed to the
+    /// controller right there, before the rest of the line is parsed: the UI
+    /// thread running ahead of the reader.
+    /// </summary>
+    private FlexBase.CarrierRise ParseInterlockLine(string line, bool midLine = false)
+    {
+        FlexBase.CarrierRise rise = FlexBase.CarrierRise.NotJudged;
+        System.ComponentModel.PropertyChangedEventHandler onMox = (_, e) =>
+        {
+            if (e.PropertyName != "Mox") return;
+            typeof(FlexBase).GetMethod("noteRadioMox", Any)!.Invoke(_r.Rig, new object[] { _r.Radio.Mox });
+            if (!_r.Radio.Mox) return;
+            rise = _r.Rig.JudgeCarrierRise();
+            if (midLine) _controller.NoteRadioTransmit(true, rise);
+        };
+        _r.Radio.PropertyChanged += onMox;
+        try
+        {
+            typeof(Radio).GetMethod("ParseInterlockStatus", Any)!.Invoke(_r.Radio, new object[] { line });
+        }
+        finally { _r.Radio.PropertyChanged -= onMox; }
+        return rise;
+    }
+
+    [Fact]
+    public void Another_stations_carrier_whose_handle_follows_its_state_gets_no_transmit_beep()
+    {
+        // Repair round 1, Codex's first blocker: the line says state before
+        // tx_client_handle, so FlexLib raises Mox while the handle still reads
+        // zero, and the rise is judged NotAsked. The handle is read again from
+        // the parsed line before any beep.
+        AssertTheDeskIsSafe();
+        _controller.SelfKeyedSettle = PttSafetyController.DefaultSelfKeyedSettle;
+        Vox(true);                                            // a cause would be there if it were asked
+        OurClient(0x11111111);
+        _r.Interlock(InterlockState.Ready);
+        var rise = ParseInterlockLine("state=TRANSMITTING tx_client_handle=0x22222222 source=SW");
+        Assert.Equal(FlexBase.CarrierRiseKind.NotAsked, rise.Kind);   // the trap: judged before the handle
+        _controller.NoteRadioTransmit(true, rise);
+        Assert.True(Within(2000, () => _controller.SelfKeyedDecisions == 1), "the settled decision never ran");
+        Assert.Equal(0, _controller.RadioKeyedStartTonesPlayed);
+        Assert.False(_controller.ChirpStopOwed);
+    }
+
+    [Fact]
+    public void A_rise_handed_over_before_its_line_is_parsed_waits_for_the_owner()
+    {
+        // The UI thread can run before the reader reaches tx_client_handle.
+        // The settle covers it: here the rise is handed over INSIDE the parse.
+        AssertTheDeskIsSafe();
+        _controller.SelfKeyedSettle = PttSafetyController.DefaultSelfKeyedSettle;
+        Vox(true);
+        OurClient(0x11111111);
+        _r.Interlock(InterlockState.Ready);
+        ParseInterlockLine("state=TRANSMITTING tx_client_handle=0x22222222 source=SW", midLine: true);
+        Assert.True(Within(2000, () => _controller.SelfKeyedDecisions == 1), "the settled decision never ran");
+        Assert.Equal(0, _controller.RadioKeyedStartTonesPlayed);
+    }
+
+    [Fact]
+    public void The_same_line_order_on_our_own_handle_does_beep_when_handed_over_mid_line()
+    {
+        // Control for the two above: only the handle differs.
+        AssertTheDeskIsSafe();
+        _controller.SelfKeyedSettle = PttSafetyController.DefaultSelfKeyedSettle;
+        Vox(true);
+        OurClient(0x11111111);
+        _r.Interlock(InterlockState.Ready);
+        ParseInterlockLine("state=TRANSMITTING tx_client_handle=0x11111111 source=SW", midLine: true);
+        Assert.True(Within(2000, () => _controller.SelfKeyedDecisions == 1), "the settled decision never ran");
+        Assert.Equal(1, _controller.RadioKeyedStartTonesPlayed);
+        Assert.True(_controller.ChirpStopOwed);
+    }
+
+    [Fact]
+    public void A_push_to_talk_press_inside_a_hand_microphone_over_keeps_that_overs_falling_tone()
+    {
+        // Repair round 1, Codex's second blocker: the press found the radio
+        // already transmitting, so its ON was never written and its key never
+        // went. The over's falling tone was cleared at the press and could not
+        // be paid by our key, so the radio's receive came with no tone.
+        AssertTheDeskIsSafe();
+        Vox(false);
+        Source(PTTSource.Mic);
+        _r.Interlock(InterlockState.Ready);
+        var rise = RadioRises();
+        _r.Interlock(InterlockState.Transmitting);
+        _controller.NoteRadioTransmit(true, rise);
+        Assert.Equal(1, _controller.RadioKeyedStartTonesPlayed);
+        Assert.True(_controller.ChirpStopOwed);
+
+        _controller.PttDown();
+        _r.RunQueued();                                       // our ON: the radio already transmits
+        _controller.PttUp();
+        _r.RunQueued();                                       // our OFF
+        Thread.Sleep(150);
+        Assert.Empty(Submitted());                            // the hand mic still holds the carrier
+
+        ItEndsAtRealReceive();
+        Assert.True(Within(2000, () => Submitted().Length == 1), "the over's falling tone never played at real receive");
+        Thread.Sleep(200);
+        Assert.Equal(new[] { nameof(EarconPlayer.TxStopTone) }, Submitted());   // one, not two
     }
 
     [Fact]
