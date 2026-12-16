@@ -8917,6 +8917,12 @@ namespace Radios
                         else radio.Mox = false;
                     }
                 }), "Mox");
+                // A key-on still waiting in the queue is void from here
+                // (#1419, repair round 2): released before it reached the radio,
+                // it must not key the radio late. Counted after this OFF is
+                // queued, which is harmless: an ON written meanwhile is followed
+                // by this OFF, as it always was.
+                NoteKeyOffAsked();
             }
         }
 
@@ -8956,6 +8962,9 @@ namespace Radios
             // that a revocation waits for (repair round 3), and the identity
             // check is made with the write (repair round 5).
             long work = Volatile.Read(ref _transmitWorkGeneration);
+            // And it belongs to the press that asked for it: a release asked
+            // after this, before the write, voids it (#1419, repair round 2).
+            long offAsks = KeyOffAsksNow;
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
@@ -8964,6 +8973,9 @@ namespace Radios
                     if (TeardownHeldSilently("transmit")) return;
                     SendIfStillAdmitted(work, keyedOn, keyedConnection, what, () =>
                     {
+                        // Checked with the write, under the same gate as the
+                        // revocation check (#1419, repair round 2).
+                        if (KeyOnReleasedBeforeItsWrite(offAsks, what)) return;
                         // Our ON counts only when it was really written (round 9):
                         // the setter skips a value its cache already holds.
                         int before = PinnedWritesSoFar;

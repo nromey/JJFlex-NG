@@ -483,4 +483,53 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.DoesNotContain(LockedStatus, _status);
         Assert.Equal(0, _controller.KeyingLinesConfirmed);
     }
+
+    // ── Repair round 2: a released or refused key never keys the radio late ──
+    // At the fake transport, the queue held and then drained: before this, a
+    // press released (or a lock the watch released) before its ON was written
+    // still wrote "xmit 1", then "xmit 0".
+
+    [Fact]
+    public void A_press_released_before_its_key_reached_the_radio_sends_nothing()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        _controller.PttUp();                         // the queue has not run: no ON has gone out
+        Assert.Empty(KeysWritten());                 // no xmit 1, and no xmit 0 for a carrier never asked
+        Assert.False(_r.Radio.Mox);
+    }
+
+    [Fact]
+    public void A_lock_the_watch_released_before_its_key_went_out_never_keys_when_the_radio_turns_ready()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.ToggleLock();
+        TheRadioRefuses();
+        TickAfter(TuneAnswer.WaitMs);                // refused: said and released
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
+        Assert.Equal(new[] { OutOfBand }, _said);
+        _r.Interlock(InterlockState.Ready);          // the radio would take a key now
+        Assert.Empty(KeysWritten());
+    }
+
+    [Fact]
+    public void Control_a_key_already_written_is_still_released_and_a_new_press_after_a_release_still_keys()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        _controller.PttUp();
+        Assert.Equal(new[] { "xmit 1", "xmit 0" }, KeysWritten());     // the OFF still goes out
+
+        _r.Transport.Written.Clear();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        _controller.PttUp();
+        _controller.PttDown();                       // released and pressed again before the queue ran
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());                // the latest press keys, once
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
+    }
 }

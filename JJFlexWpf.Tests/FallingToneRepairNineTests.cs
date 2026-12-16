@@ -122,16 +122,18 @@ public sealed class FallingToneRepairNineTests : IDisposable
         AssertTheDeskIsSafe();
         _r.Interlock(InterlockState.Ready);
         PressWrittenWithItsTransmitReport();                 // the first carrier; its READY is in flight
-        _controller.PttDown();                               // the second press: ON and OFF both queued
-        _controller.PttUp();
-        Assert.Equal(2, Queued());
+        _controller.PttDown();                               // the second press: its ON queued
+        Assert.Equal(1, Queued());
 
         _r.Interlock(InterlockState.Ready);                  // the FIRST carrier's late READY
         Thread.Sleep(300);
         Assert.Empty(Submitted());                           // round 8 paid the second press here
-        Assert.True(_controller.ChirpStopOwed);
 
+        // Released only once its ON is written: a press released while its ON
+        // is still queued now sends nothing at all (#1419, repair round 2).
         RunNextQueued();                                     // the second ON, written
+        _controller.PttUp();
+        Assert.True(_controller.ChirpStopOwed);
         RunNextQueued();                                     // and its OFF
         Thread.Sleep(300);
         Assert.Empty(Submitted());                           // no report after our OFF yet
@@ -169,8 +171,8 @@ public sealed class FallingToneRepairNineTests : IDisposable
         AssertTheDeskIsSafe();
         _r.Interlock(InterlockState.Ready);
         _controller.PttDown();
+        RunNextQueued();                                     // ON written (a release asked first would void it, #1419)
         _controller.PttUp();
-        RunNextQueued();
         RunNextQueued();
         Assert.Equal(3, KeyState());                         // OFF WRITTEN
         _r.Interlock(InterlockState.Transmitting);

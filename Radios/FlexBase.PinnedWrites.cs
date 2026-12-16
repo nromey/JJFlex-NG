@@ -266,5 +266,6 @@ public partial class FlexBase
             Tracing.TraceLine("TransmitAdmission: " + what + " NOT sent at its write - " + (why ?? "the transport did not take it"),
                 TraceLevel.Warning);
         }), "Mox (a send's own release)");
+        NoteKeyOffAsked();   // a key-on not yet written is void (#1419, repair round 2)
     }
 }

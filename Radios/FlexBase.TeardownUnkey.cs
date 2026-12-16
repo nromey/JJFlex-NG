@@ -98,6 +98,38 @@ public partial class FlexBase
     private long _transmitWorkGeneration;
 
     /// <summary>
+    /// How many times a release of our key has been asked for (#1419, repair
+    /// round 2): an ordinary unkey, a send's own release, a teardown's. A
+    /// key-on reads it when it is asked and again at its write, and sends
+    /// nothing when it has moved: a key released, or refused and released by
+    /// the refusal watch, before its ON reached the radio must never key the
+    /// radio late. The fake transport showed exactly that, an <c>xmit 1</c>
+    /// written after the press had already ended, followed by its
+    /// <c>xmit 0</c>. The release itself is unchanged: it still goes out
+    /// whenever an ON of ours may be up.
+    /// </summary>
+    private long _keyOffAsks;
+
+    /// <summary>A release of our key was asked for: every key-on asked before it and not yet written is void.</summary>
+    private void NoteKeyOffAsked() => Interlocked.Increment(ref _keyOffAsks);
+
+    /// <summary>The count a key-on carries from its ask to its write.</summary>
+    private long KeyOffAsksNow => Volatile.Read(ref _keyOffAsks);
+
+    /// <summary>
+    /// True, with a trace, when a release was asked after this key-on and
+    /// before its write: the key is over before it began, so it is not sent.
+    /// </summary>
+    private bool KeyOnReleasedBeforeItsWrite(long offAsksAtKey, string what)
+    {
+        long now = KeyOffAsksNow;
+        if (now == offAsksAtKey) return false;
+        Tracing.TraceLine("TransmitWork: " + what + " was released before it reached the radio (release asks "
+            + offAsksAtKey + ", now " + now + "); its ON was not sent", TraceLevel.Info);
+        return true;
+    }
+
+    /// <summary>
     /// This client's own <c>xmit 1</c> has gone out and no <c>xmit 0</c> after
     /// it: our key request is in flight or up. Set where the write is made.
     /// </summary>
@@ -402,6 +434,7 @@ public partial class FlexBase
     /// </summary>
     public void UnkeyOwnCarrier(string why)
     {
+        NoteKeyOffAsked();   // a key-on not yet written is void (#1419, repair round 2)
         CancelSlicePlayback();
         Radio owner = theRadio;
         object connection = owner?.CurrentCommandConnection;
