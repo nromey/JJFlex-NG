@@ -33,7 +33,9 @@ public sealed class PowerHoldRigTests : IDisposable
 
     public PowerHoldRigTests()
     {
-        _c = new RadioCase("power-hold-" + Guid.NewGuid().ToString("N"));
+        // A well-formed serial, so this radio's 60 m figures can be saved (B2 piece 8c).
+        var digits = new Random();
+        _c = new RadioCase(string.Join("-", Enumerable.Range(0, 4).Select(_ => digits.Next(0, 10000).ToString("0000"))));
         var radio = _c.F.Vendor.Radio;
         var binding = new ObservationBindingFor(radio).Binding;
         var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -422,5 +424,53 @@ public sealed class PowerHoldRigTests : IDisposable
         _c.F.Vendor.Status("transmit rfpower=100");
         Drain();
         Assert.Contains("transmit set rfpower=0", PowerCommands);
+    }
+
+    // ---- Settings re-evaluating the holds (B2 piece 8c) ----
+
+    private void SegmentHeldFrom80()
+    {
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=80 tunepower=5");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        _c.F.Vendor.Transport.Written.Clear();
+        _said.Clear();
+    }
+
+    private void SaveSegmentFigure(int? watts)
+    {
+        Assert.True(RadioConfig.Update(_c.F.Vendor.Radio.Serial, cfg => cfg.SixtyMeterSegmentCapWatts = watts));
+        _c.F.Rig.ReevaluateTransmitHolds("test: the segment figure saved");
+        Drain();
+    }
+
+    [Fact]
+    public void A_higher_segment_figure_saved_while_staying_in_the_segment_is_not_written()
+    {
+        SegmentHeldFrom80();
+        SaveSegmentFigure(15);
+        Assert.Empty(PowerCommands);
+        Assert.Empty(_said);
+    }
+
+    [Fact]
+    public void Control_a_lower_segment_figure_saved_while_staying_there_is_held_at_once()
+    {
+        SegmentHeldFrom80();
+        SaveSegmentFigure(5);
+        Assert.Contains("transmit set rfpower=5", PowerCommands);
+        Assert.DoesNotContain(PowerCommands, c => c.StartsWith("transmit set tunepower=", StringComparison.Ordinal));   // 5 already
+        Assert.Single(_said);
+    }
+
+    [Fact]
+    public void Control_a_move_from_the_segment_onto_a_channel_gives_back_what_the_channel_allows()
+    {
+        SegmentHeldFrom80();
+        TransmitSliceTo(5.3305);
+        _c.F.Rig.ReevaluateTransmitHolds("test: onto channel 1");
+        Drain();
+        Assert.Contains("transmit set rfpower=80", PowerCommands);
     }
 }

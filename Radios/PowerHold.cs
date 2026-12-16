@@ -132,6 +132,10 @@ namespace Radios
         private bool _dlAtSaid;
         private long? _dlLastWriteRfMs, _dlLastWriteTuneMs;
 
+        /// <summary>The capped place of the last evaluation, so a new figure there is
+        /// told apart from a move (B2 piece 8c); null when uncapped.</summary>
+        private PowerCeilingReason? _capPlace;
+
         /// <summary>A stay is in progress for either power.</summary>
         public bool Holding => _rf.Holding || _tune.Holding;
 
@@ -142,6 +146,7 @@ namespace Radios
         public void Drop()
         {
             _rf.Drop(); _tune.Drop();
+            _capPlace = null;
             ResetDummyLoad();
         }
 
@@ -157,8 +162,12 @@ namespace Radios
                 return new PowerHoldDecision { Trace = new[] { "PowerHold: the transmit slice's place is not known; nothing lowered, nothing put back" } };
 
             Func<int, int?>? fit = r.Ceiling.Applies ? (u => Math.Min(u, r.Ceiling.Units)) : null;
-            var rf = _rf.Evaluate(r.Rf, fit, r.ChangesAllowed, r.Raised == HeldPower.Transmit, r.NowMs);
-            var tune = _tune.Evaluate(r.Tune, fit, r.ChangesAllowed, r.Raised == HeldPower.Tune, r.NowMs);
+            // A new figure for the same place is not a move (B2 piece 8c): only a
+            // move into another capped place gives back what the hold took.
+            bool moved = _capPlace != r.Ceiling.Reason;
+            _capPlace = r.Ceiling.Applies ? r.Ceiling.Reason : null;
+            var rf = _rf.Evaluate(r.Rf, fit, r.ChangesAllowed, r.Raised == HeldPower.Transmit, r.NowMs, moved);
+            var tune = _tune.Evaluate(r.Tune, fit, r.ChangesAllowed, r.Raised == HeldPower.Tune, r.NowMs, moved);
 
             PowerHoldSay say = PowerHoldSay.None;
             if (rf.Step == HoldStep.GaveUp || tune.Step == HoldStep.GaveUp) say = PowerHoldSay.GaveUp;

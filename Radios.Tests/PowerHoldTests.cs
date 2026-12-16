@@ -249,6 +249,30 @@ public sealed class PowerHoldTests
     }
 
     [Fact]
+    public void A_higher_figure_saved_while_staying_in_the_segment_gives_nothing_back()
+    {
+        // B2 piece 8c: the hold took 80 down to 9; the operator saves 15 for the
+        // segment and stays there. That is not a move, so 15 is not written.
+        var hold = new PowerHold();
+        Assert.Equal(9, hold.Evaluate(R(Segment, 80)).WriteRf);
+        var saved = hold.Evaluate(R(new PowerCeiling(PowerCeilingReason.SixtyMeterSegment, 15, 15), 9));
+        Assert.Null(saved.WriteRf);
+        Assert.Equal(PowerHoldSay.None, saved.Say);
+        Assert.Equal(80, hold.Slot(HeldPower.Transmit).Displaced);   // the record is kept for leaving
+    }
+
+    [Fact]
+    public void A_lower_figure_saved_while_staying_in_the_segment_is_still_held()
+    {
+        var hold = new PowerHold();
+        hold.Evaluate(R(Segment, 80));
+        var saved = hold.Evaluate(R(new PowerCeiling(PowerCeilingReason.SixtyMeterSegment, 5, 5), 9));
+        Assert.Equal(5, saved.WriteRf);
+        Assert.Equal(PowerHoldSay.Lowered, saved.Say);
+        Assert.Equal(80, hold.Slot(HeldPower.Transmit).Displaced);
+    }
+
+    [Fact]
     public void A_value_that_is_no_longer_ours_drops_the_record_silently()
     {
         var hold = new PowerHold();

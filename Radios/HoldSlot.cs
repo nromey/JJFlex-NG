@@ -148,11 +148,18 @@ namespace Radios
         /// </summary>
         /// <remarks><paramref name="fit"/> returning null means nothing lawful fits the
         /// value here (a filter with no part inside the window): nothing is written,
-        /// the stay is kept, and the place is not counted as left.</remarks>
-        public HoldOutcome<T> Evaluate(T? reported, Func<T, T?>? fit, bool changesAllowed, bool raised, long nowMs)
+        /// the stay is kept, and the place is not counted as left.
+        /// <para><paramref name="moved"/> false says the limit changed where the setting
+        /// already is (the operator saved a new figure while staying in the segment):
+        /// that is not a move, so a higher limit gives nothing back. With the segment
+        /// hold at 80 to 9, saving 15 while in the segment writes nothing; a lower
+        /// figure is still held. Only a move into another capped place relaxes
+        /// (B2 piece 8c).</para></remarks>
+        public HoldOutcome<T> Evaluate(T? reported, Func<T, T?>? fit, bool changesAllowed, bool raised, long nowMs,
+            bool moved = true)
         {
             if (reported is not T v) return Out(HoldStep.None, null, "not reported yet; nothing done");
-            return fit == null ? Uncapped(v, changesAllowed, raised, nowMs) : Capped(v, fit, changesAllowed, raised, nowMs);
+            return fit == null ? Uncapped(v, changesAllowed, raised, nowMs) : Capped(v, fit, changesAllowed, raised, nowMs, moved);
         }
 
         /// <summary>The connection ended: the record is the session's only.</summary>
@@ -162,7 +169,7 @@ namespace Radios
             _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false; _foreignSinceLeft = false;
         }
 
-        private HoldOutcome<T> Capped(T v, Func<T, T?> fit, bool changesAllowed, bool raised, long nowMs)
+        private HoldOutcome<T> Capped(T v, Func<T, T?> fit, bool changesAllowed, bool raised, long nowMs, bool moved)
         {
             _leftAtMs = null;
             if (fit(v) is not T fitted)
@@ -228,6 +235,7 @@ namespace Radios
                 return Out(HoldStep.None, null, "reported " + v + ", not what the hold wrote; record of " + was + " dropped");
             }
             if (fit(_displaced.Value) is not T relaxed || relaxed.Equals(v)) return Out(HoldStep.None, null, "held at " + v);
+            if (!moved) return Out(HoldStep.None, null, "the limit rose without a move; held at " + v + ", nothing given back");
             if (!changesAllowed) return Out(HoldStep.None, null, "the limit rose; the radio allows no changes, so nothing is written");
             _lastWritten = relaxed;
             _lastWriteMs = nowMs;
