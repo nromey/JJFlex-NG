@@ -1,0 +1,262 @@
+#nullable enable
+using System;
+using System.Diagnostics;
+using System.Threading;
+using Flex.Smoothlake.FlexLib;
+using JJTrace;
+
+namespace Radios
+{
+    public partial class FlexBase
+    {
+        // ---- The operator's transmit filter across a disconnect (ruled by Noel 2026-12-16) ----
+        //
+        // The radio keeps whatever transmit filter is current when a connection ends in
+        // its global profile, and gives it back at the next connect (the bench of
+        // 2026-12-16: exit while narrowed to 250 to 1,400 at 5.332, and the next connect
+        // read 250 to 1,400 on 15 m; the hold, whose record is per connection, put
+        // nothing back). So:
+        //  (a) before a normal disconnect, the filter hold puts the operator's filter
+        //      back and waits, bounded, for the radio's report of it; and
+        //  (b) the operator's own filter is remembered per radio on disk while the
+        //      hold has it narrowed, and at a later connect, once the transmit slice is
+        //      off 60 m, it is put back, only while the radio still reports the pair
+        //      the hold wrote; then the record goes. That covers a crash or a dropped
+        //      link, which never reach (a).
+
+        /// <summary>How long a disconnect waits for the radio's report of the put-back filter.</summary>
+        internal const int FilterPutBackAtDisconnectWaitMs = 1500;
+
+        /// <summary>Where the owed filter is kept. Tests point it at a folder of their own.</summary>
+        internal TransmitFilterPutBackStore FilterPutBackStore =>
+            FilterPutBackStoreOverride ?? new TransmitFilterPutBackStore(RadioConfig.RadioDirectory);
+
+        /// <summary>For tests: a store in a folder of their own.</summary>
+        internal TransmitFilterPutBackStore? FilterPutBackStoreOverride { get; set; }
+
+        // Under _transmitHoldLock. Reset at each connection by ForgetFilterPutBack.
+        private bool _owedFilterLoaded;
+        private OwedTransmitFilter? _owedFilter;          // from an earlier connection, not yet resolved
+        private OwedTransmitFilter? _filterRecordOnDisk;  // what this connection last saw or left on disk
+        private bool _owedFilterSending;
+        private string? _owedFilterSerial;
+
+        /// <summary>The disconnect has put the filter back (or found nothing to put back):
+        /// the filter hold writes nothing more on this connection.</summary>
+        private volatile bool _filterHoldStoodDown;
+
+        // The disconnect's wait for the radio's own report of the put-back pair.
+        private sealed class FilterReportWait
+        {
+            public (int Low, int High) Pair;
+            public readonly ManualResetEventSlim Seen = new();
+            public volatile bool Reported;
+        }
+        private FilterReportWait? _filterReportWait;
+
+        /// <summary>A new connection, or the end of one: what is owed is read again from disk.</summary>
+        private void ForgetFilterPutBack()
+        {
+            _owedFilterLoaded = false;
+            _owedFilter = null;
+            _filterRecordOnDisk = null;
+            _owedFilterSending = false;
+            _owedFilterSerial = null;
+            _filterHoldStoodDown = false;
+            _filterReportWait = null;
+        }
+
+        /// <summary>
+        /// The record this connection wants on disk (under the lock): the hold's own
+        /// narrowing once the radio has it, carrying an older debt's own filter when the
+        /// hold narrowed the pair that debt left; otherwise the older debt; otherwise none.
+        /// While a hold write is between decided and landed, what is there stays.
+        /// </summary>
+        private OwedTransmitFilter? FilterRecordWantedLocked(Radio r)
+        {
+            var slot = _filterHold.Slot(HeldFilter.Transmit);
+            var now = (r.TXFilterLow, r.TXFilterHigh);
+            if (slot.Displaced is (int, int) own && slot.LastWritten is (int, int) narrowed)
+            {
+                if (now != narrowed) return _filterRecordOnDisk ?? _owedFilter;
+                if (_owedFilter is OwedTransmitFilter older && older.Narrowed == own) own = older.Own;
+                return new OwedTransmitFilter(own, narrowed);
+            }
+            return _owedFilter;
+        }
+
+        /// <summary>Bring the record on disk in line with <see cref="FilterRecordWantedLocked"/>;
+        /// written only when it changes.</summary>
+        private void SyncFilterPutBackRecord()
+        {
+            Radio? r = theRadio;
+            if (r == null || _filterHoldStoodDown) return;
+            OwedTransmitFilter? want;
+            string? serial;
+            lock (_transmitHoldLock)
+            {
+                if (!_owedFilterLoaded || _owedFilterSerial == null) return;
+                want = FilterRecordWantedLocked(r);
+                if (Equals(want, _filterRecordOnDisk)) return;
+                _filterRecordOnDisk = want;
+                serial = _owedFilterSerial;
+            }
+            FilterPutBackStore.Write(serial, want);
+            Tracing.TraceLine("FilterPutBack: record " + (want is OwedTransmitFilter w
+                ? "kept: own " + w.Own.Low + " to " + w.Own.High + ", narrowed " + w.Narrowed.Low + " to " + w.Narrowed.High
+                : "cleared"), TraceLevel.Info);
+        }
+
+        /// <summary>
+        /// Half (b), on every evaluation: read what an earlier connection left owed (once
+        /// per connection), and when the transmit slice is off 60 m, the command loop is
+        /// running and this connection's hold holds nothing, put the operator's filter
+        /// back if the radio still reports the narrowed pair, or drop the record if it
+        /// reports something else. Under the lock; any write goes on the command queue.
+        /// </summary>
+        private void ConsiderOwedFilterPutBackLocked(Radio r, LicenseConfig? license, TransmitSliceReading? transmit)
+        {
+            if (!_owedFilterLoaded)
+            {
+                string? serial = r.Serial;
+                if (string.IsNullOrWhiteSpace(serial)) return;
+                _owedFilterSerial = serial;
+                _owedFilter = FilterPutBackStore.Read(serial);
+                _filterRecordOnDisk = _owedFilter;
+                _owedFilterLoaded = true;
+                if (_owedFilter is OwedTransmitFilter found)
+                    Tracing.TraceLine("FilterPutBack: an earlier connection left the transmit filter narrowed to "
+                        + found.Narrowed.Low + " to " + found.Narrowed.High + "; the operator's own is "
+                        + found.Own.Low + " to " + found.Own.High + ", put back once off 60 m", TraceLevel.Info);
+            }
+            if (_owedFilter is not OwedTransmitFilter owed || _owedFilterSending || _filterHoldStoodDown) return;
+            if (!_txFilterHeard || q == null || !q.MainLoop) return;
+            if (_filterHold.Slot(HeldFilter.Transmit).Holding) return;
+            if (license == null || transmit is not TransmitSliceReading t || t.Hz == 0UL) return;
+            if (SixtyMeterChannels.PlaceOf(license.Country ?? "", t.Hz, t.Mode, t.TxFilterLow, t.TxFilterHigh) != SixtyMeterPlace.OffBand)
+                return;
+            // The pair is judged when the queue runs it: FlexLib applies a status line's
+            // two edges one at a time, so here it may be half a report.
+            if (!TxFilterChangesAllowedNow()) return;
+            _owedFilterSending = true;
+            object connection = r.CurrentCommandConnection;
+            bool queued = q.Enqueue((FunctionDel)(() => PutOwedFilterBack(r, connection, owed)), "FilterPutBack");
+            if (!queued) _owedFilterSending = false;
+        }
+
+        /// <summary>The owed put-back, when the queue reaches it: asked again, sent, and the
+        /// record cleared only when the radio accepts it.</summary>
+        private void PutOwedFilterBack(Radio r, object connection, OwedTransmitFilter owed)
+        {
+            var now = (r.TXFilterLow, r.TXFilterHigh);
+            if (ReferenceEquals(theRadio, r) && now != owed.Narrowed)
+            {
+                lock (_transmitHoldLock) { if (Equals(_owedFilter, owed)) _owedFilter = null; _owedFilterSending = false; }
+                Tracing.TraceLine("FilterPutBack: the radio reports " + now.Item1 + " to " + now.Item2 + ", not the narrowed "
+                    + owed.Narrowed.Low + " to " + owed.Narrowed.High + "; something else set it, so the record goes", TraceLevel.Info);
+                SyncFilterPutBackRecord();
+                return;
+            }
+            string? why = !ReferenceEquals(theRadio, r) || !ReferenceEquals(r.CurrentCommandConnection, connection) ? "the connection changed"
+                : _filterHoldStoodDown ? "the disconnect has begun"
+                : !TxFilterChangesAllowedNow() ? "the radio does not allow transmit filter changes now"
+                : null;
+            if (why != null)
+            {
+                lock (_transmitHoldLock) _owedFilterSending = false;
+                Tracing.TraceLine("FilterPutBack: the owed put-back was not sent, " + why, TraceLevel.Info);
+                return;
+            }
+            var before = (r.TXFilterLow, r.TXFilterHigh);
+            var (low, high) = owed.Own;
+            SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
+                accepted: () =>
+                {
+                    Tracing.TraceLine("FilterPutBack: the radio accepted the operator's transmit filter " + low + " to " + high
+                        + ", owed from an earlier connection; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info);
+                    lock (_transmitHoldLock) { if (Equals(_owedFilter, owed)) _owedFilter = null; }
+                    SyncFilterPutBackRecord();
+                },
+                failed: f => Tracing.TraceLine("FilterPutBack: the owed put-back to " + low + " to " + high + " was NOT taken: " + f
+                    + "; kept for the next connect", TraceLevel.Info),
+                done: () => { });
+        }
+
+        /// <summary>
+        /// Half (a), called from <see cref="Disconnect"/> while the link is still up and
+        /// before the profiles are put back: the filter hold stands down, and if the
+        /// radio's transmit filter is the pair the hold (or an earlier connection's)
+        /// narrowed it to, the operator's own goes back, and the disconnect waits up to
+        /// <see cref="FilterPutBackAtDisconnectWaitMs"/> for the radio's report of it. The
+        /// record on disk is cleared only on that report; otherwise it stays for the next
+        /// connect, which puts it back once off 60 m.
+        /// </summary>
+        internal void PutTransmitFilterBackBeforeDisconnect(string why)
+        {
+            Radio? r = theRadio;
+            if (r == null) return;
+            OwedTransmitFilter? rec;
+            string? serial;
+            lock (_transmitHoldLock)
+            {
+                rec = _owedFilterLoaded ? FilterRecordWantedLocked(r) : null;
+                serial = _owedFilterSerial;
+                _filterHoldStoodDown = true;
+            }
+            if (rec is not OwedTransmitFilter owed)
+            {
+                Tracing.TraceLine("FilterPutBack (" + why + "): nothing narrowed to put back", TraceLevel.Info);
+                return;
+            }
+            var now = (r.TXFilterLow, r.TXFilterHigh);
+            if (now != owed.Narrowed)
+            {
+                Tracing.TraceLine("FilterPutBack (" + why + "): the radio reports " + now.Item1 + " to " + now.Item2
+                    + ", not the narrowed pair; left alone", TraceLevel.Info);
+                return;
+            }
+            // On disk before anything is sent, so an exit that does not finish still
+            // leaves the next connect able to put it back.
+            bool write;
+            lock (_transmitHoldLock) { write = serial != null && !Equals(_filterRecordOnDisk, owed); if (write) _filterRecordOnDisk = owed; }
+            if (write) FilterPutBackStore.Write(serial!, owed);
+            if (!TxFilterChangesAllowedNow())
+            {
+                Tracing.TraceLine("FilterPutBack (" + why + "): the radio does not allow transmit filter changes now; kept for the next connect",
+                    TraceLevel.Info);
+                return;
+            }
+            var wait = new FilterReportWait { Pair = owed.Own };
+            _filterReportWait = wait;
+            var (low, high) = owed.Own;
+            bool refused = false;
+            SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
+                accepted: () => Tracing.TraceLine("FilterPutBack (" + why + "): the radio accepted " + low + " to " + high
+                    + "; FlexLib cache " + AcceptTransmitFilter(r, now, low, high), TraceLevel.Info),
+                failed: f => { refused = true; Tracing.TraceLine("FilterPutBack (" + why + "): " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info); wait.Seen.Set(); },
+                done: () => { });
+            bool reported = wait.Seen.Wait(FilterPutBackAtDisconnectWaitMs) && wait.Reported;
+            _filterReportWait = null;
+            if (reported)
+            {
+                if (serial != null) FilterPutBackStore.Write(serial, null);
+                lock (_transmitHoldLock) { _owedFilter = null; _filterRecordOnDisk = null; }
+                Tracing.TraceLine("FilterPutBack (" + why + "): the radio reports " + low + " to " + high + "; record cleared", TraceLevel.Info);
+            }
+            else
+                Tracing.TraceLine("FilterPutBack (" + why + "): " + (refused ? "refused" : "no report of " + low + " to " + high
+                    + " within " + FilterPutBackAtDisconnectWaitMs + " ms") + "; the record stays for the next connect", TraceLevel.Info);
+        }
+
+        /// <summary>An unmarked transmit filter report: the disconnect's wait ends when it
+        /// is the put-back pair.</summary>
+        private void NoteFilterReportForDisconnect(Radio r)
+        {
+            if (_filterReportWait is FilterReportWait w && (r.TXFilterLow, r.TXFilterHigh) == w.Pair)
+            {
+                w.Reported = true;
+                w.Seen.Set();
+            }
+        }
+    }
+}

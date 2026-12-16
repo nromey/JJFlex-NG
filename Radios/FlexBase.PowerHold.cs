@@ -278,7 +278,11 @@ namespace Radios
                     TuneWriteInFlight = System.Threading.Volatile.Read(ref _tuneWritesInFlight) > 0,
                 });
                 // The 60 m filter hold (#1418), on the same reading, in the same pass.
-                filter = _filterHold.Evaluate(FilterHoldReadingNow(license, transmit, txSlice, filterRaised));
+                // Stood down once a disconnect has put the operator's filter back.
+                filter = _filterHoldStoodDown ? FilterHoldDecision.Nothing
+                    : _filterHold.Evaluate(FilterHoldReadingNow(license, transmit, txSlice, filterRaised));
+                // A transmit filter an earlier connection left narrowed (ruled 2026-12-16).
+                if (theRadio is Radio owedOn) ConsiderOwedFilterPutBackLocked(owedOn, license, transmit);
                 if (transmit is TransmitSliceReading at && license != null)
                 {
                     mode = at.Mode;
@@ -286,6 +290,7 @@ namespace Radios
                 }
             }
             Perform(cause, power, filter, place, mode, license);
+            SyncFilterPutBackRecord();
             ConsiderAmplifierNote(power.Ceiling, cause);
         }
 
@@ -774,6 +779,7 @@ namespace Radios
             {
                 _powerHold.Drop();
                 _filterHold.Drop();
+                ForgetFilterPutBack();
                 _txFilterChangesAllowedReported = false;
                 _txFilterHeard = false;
                 _ceilingFigures = null;

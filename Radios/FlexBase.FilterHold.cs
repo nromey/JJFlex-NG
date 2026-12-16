@@ -178,6 +178,7 @@ namespace Radios
             string t;
             lock (_transmitHoldLock) t = _filterHold.WriteNotLanded(which, ticket, refused);
             Tracing.TraceLine("FilterHold: " + t + " (" + why + ")", TraceLevel.Info);
+            if (which == HeldFilter.Transmit) SyncFilterPutBackRecord();
             if (decideAgain && !refused)
                 q.Enqueue((FunctionDel)(() => EvaluateTransmitHolds("a filter write withheld at its run", null)), "TransmitHold again");
         }
@@ -268,6 +269,7 @@ namespace Radios
                     var r = theRadio;
                     bool gone = r == null || !ReferenceEquals(r, requestRadio) || !ReferenceEquals(r.CurrentCommandConnection, requestConnection);
                     string? why = gone ? "the connection changed"
+                        : _filterHoldStoodDown ? "the disconnect has put the operator's filter back"
                         : !TxFilterChangesAllowedNow() ? "the radio does not allow transmit filter changes now"
                         : !Equals((r!.TXFilterLow, r.TXFilterHigh), from) ? "the transmit filter moved since the decision"
                         : FilterPlaceMovedSince(d);
@@ -282,8 +284,13 @@ namespace Radios
                     var before = (r!.TXFilterLow, r.TXFilterHigh);
                     lock (_transmitHoldLock) _filterHold.WriteSent(HeldFilter.Transmit, (low, high));
                     SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
-                        accepted: () => Tracing.TraceLine("FilterHold: the radio accepted transmit filter " + low + " to " + high
-                            + "; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info),
+                        accepted: () =>
+                        {
+                            Tracing.TraceLine("FilterHold: the radio accepted transmit filter " + low + " to " + high
+                                + "; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info);
+                            // The operator's own filter, kept on disk while narrowed (ruled 2026-12-16).
+                            SyncFilterPutBackRecord();
+                        },
                         failed: f =>
                         {
                             outcome.TxWithheld = true; outcome.TxRefused = true;
@@ -347,6 +354,7 @@ namespace Radios
                         + (_ourFilterWrites > 0 ? " (ours, after the radio accepted it)" : " (the radio reported)"), TraceLevel.Info);
                     if (_ourFilterWrites > 0) return;
                     _txFilterHeard = true;
+                    NoteFilterReportForDisconnect(r);
                     EvaluateTransmitHolds("unmarked " + name + " report", null, HeldFilter.Transmit);
                     break;
                 case "TXFilterChangesAllowed":

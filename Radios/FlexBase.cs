@@ -4127,6 +4127,14 @@ namespace Radios
             {
                 Tracing.TraceLine("Disconnect: ending the send's holds threw: " + ex.Message, TraceLevel.Error);
             }
+            // The operator's transmit filter, if the 60 m filter hold narrowed it, back
+            // before the profiles: the radio keeps the current filter in its global
+            // profile when the connection ends (ruled by Noel 2026-12-16).
+            try { PutTransmitFilterBackBeforeDisconnect("Disconnect"); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("Disconnect: putting the transmit filter back threw: " + ex.Message, TraceLevel.Error);
+            }
 
             // The deferred create of a global that was definitely missing at
             // connect (#578, design step 11), on the CLEAN disconnect and

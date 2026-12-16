@@ -22,12 +22,14 @@ public sealed class FilterHoldTests : IDisposable
     private readonly RadioConfigStaticsScope _scope = new(nameof(FilterHoldTests));
     private readonly List<RadioCase> _cases = new();
     private readonly List<string> _said = new();
+    private readonly List<string> _dirs = new();
     private readonly LicenseConfig _license = new() { Country = "US", EnforceTxRules = true };
     private long _now = 100_000;
 
     public void Dispose()
     {
         foreach (var c in _cases) c.Dispose();
+        foreach (var d in _dirs) try { if (System.IO.Directory.Exists(d)) System.IO.Directory.Delete(d, true); } catch { }
         _scope.Dispose();
     }
 
@@ -421,6 +423,157 @@ public sealed class FilterHoldTests : IDisposable
     {
         VendorRadioFixture.SetFrequencyCache(c.Tx, mhz);
         Field(c.Tx, "_demodMode", mode);
+    }
+
+    // ---- the operator's transmit filter across a disconnect (ruled by Noel 2026-12-16) ----
+
+    private string PutBackDir()
+    {
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "jjf-filter-putback-" + Guid.NewGuid().ToString("N"));
+        _dirs.Add(dir);
+        return dir;
+    }
+
+    /// <summary>A rig whose radio confirms each transmit filter write with its own
+    /// lo/hi report, as the 8600 does, and keeps its owed filter in <paramref name="dir"/>.</summary>
+    private RadioCase EchoingRig(string dir)
+    {
+        var c = Rig();
+        c.F.Rig.FilterPutBackStoreOverride = new TransmitFilterPutBackStore(_ => dir);
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(command, @"^transmit set filter_low=(\d+) filter_high=(\d+)$");
+            if (m.Success) c.F.Vendor.Status("transmit lo=" + m.Groups[1].Value + " hi=" + m.Groups[2].Value);
+            c.Respond(command);
+        };
+        return c;
+    }
+
+    private static OwedTransmitFilter? OwedOnDisk(string dir, RadioCase c) =>
+        new TransmitFilterPutBackStore(_ => dir).Read(c.F.Vendor.Radio.Serial);
+
+    private void NarrowedOnChannelOneFrom3300(RadioCase c)
+    {
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=100 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto channel 1", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    /// <summary>Half (a): the bench's exit while narrowed. Before the link goes the
+    /// operator's 3,300 is written, the disconnect waits for the radio's report of
+    /// it, the record goes, and the hold, stood down, narrows nothing after.</summary>
+    [Fact]
+    public void A_disconnect_puts_the_narrowed_transmit_filter_back_and_waits_for_the_radios_report()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Rig.PutTransmitFilterBackBeforeDisconnect("test");
+        Assert.Contains("transmit set filter_low=100 filter_high=3300", c.F.Vendor.Transport.Commands);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+        c.F.Rig.EvaluateTransmitHolds("test: a report during the teardown", null);
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.Contains("filter_high=2900", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_disconnect_put_back_the_radio_never_reports_leaves_the_record_for_the_next_connect()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        c.F.Vendor.Transport.CommandWritten = c.Respond;     // accepted, but no lo/hi report
+        var started = DateTime.UtcNow;
+        c.F.Rig.PutTransmitFilterBackBeforeDisconnect("test");
+        Assert.True(DateTime.UtcNow - started >= TimeSpan.FromMilliseconds(FlexBase.FilterPutBackAtDisconnectWaitMs - 100));
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+    }
+
+    /// <summary>The record is kept as soon as the radio accepts the narrowing, even
+    /// with no lo/hi report after it (the fixture's plain answer).</summary>
+    [Fact]
+    public void The_operators_filter_is_kept_on_disk_once_the_radio_accepts_a_narrowing()
+    {
+        string dir = PutBackDir();
+        var c = Rig();
+        c.F.Rig.FilterPutBackStoreOverride = new TransmitFilterPutBackStore(_ => dir);
+        NarrowedOnChannelOneFrom3300(c);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        // And leaving 60 m puts it back and forgets it.
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    [Fact]
+    public void Disconnect_puts_the_transmit_filter_back_before_the_profiles()
+    {
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "Radios", "FlexBase.cs"));
+        int start = src.IndexOf("public void Disconnect()", StringComparison.Ordinal);
+        int filter = src.IndexOf("PutTransmitFilterBackBeforeDisconnect(\"Disconnect\")", start, StringComparison.Ordinal);
+        int profiles = src.IndexOf("PutProfilesBackOnDisconnect();", start, StringComparison.Ordinal);
+        Assert.True(start > 0 && filter > start && profiles > filter);
+    }
+
+    /// <summary>Half (b): a crash or a dropped link while narrowed. The record outlives
+    /// the connection; at the next one, off 60 m, with the radio still reporting the
+    /// narrowed pair the hold wrote, the operator's filter goes back and the record goes.</summary>
+    [Fact]
+    public void A_filter_left_narrowed_by_a_connection_that_ended_is_put_back_once_off_60_meters()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        // The connection falls without a disconnect: the hold's record is the session's only.
+        typeof(FlexBase).GetMethod("ForgetTransmitHolds", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(c.F.Rig, null);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        // The next connection: the profile gives back 2,900, on 60 m first.
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);         // on 60 m: nothing yet
+        To(c, 21.195);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    [Fact]
+    public void An_owed_filter_is_not_put_back_over_a_filter_something_else_set()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((250, 2900), (250, 1400)));
+        To(c, 21.195);
+        c.F.Vendor.Status("transmit lo=250 hi=2700");
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        Assert.Equal(2700, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    [Fact]
+    public void Control_the_benchs_case_an_owed_250_to_1400_at_15_meters_goes_back_to_250_to_2900()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((250, 2900), (250, 1400)));
+        To(c, 21.195);
+        c.F.Vendor.Status("transmit lo=250 hi=1400");
+        Drain(c);
+        Assert.Equal((250, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Null(OwedOnDisk(dir, c));
     }
 
     // ---- narrow only where the frequency is lawful (ruled by Noel 2026-12-16) ----
