@@ -621,4 +621,57 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Contains("transmit set rfpower=9", PowerCommands);
         Assert.DoesNotContain(PowerCommands, c => Value(c) > 9);
     }
+
+    // ---- repair round 2, item 2: the backstop reads the radio's word ----
+
+    [Fact]
+    public void A_refused_ordinary_write_does_not_give_the_backstop_a_safe_reading()
+    {
+        // Codex's sequence: the radio refuses the hold's 9, then an ordinary 5.
+        RadioRefuses("transmit set rfpower");
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+        _c.F.Rig.XmitPower = 5;
+        Drain();
+        Assert.Contains("transmit set rfpower=5", PowerCommands);          // the operator's write did go out
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+        Assert.Equal(100, _c.F.Vendor.Radio.RFPower);                       // and the cache is the radio's again
+        Assert.Equal(100, _c.F.Rig.XmitPower);
+    }
+
+    [Fact]
+    public void Control_an_ordinary_write_the_radio_accepts_moves_the_backstops_reading()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        TransmitSliceTo(5.357);
+        _c.F.Rig.XmitPower = 5;            // accepted: the default fixture replies OK
+        Drain();
+        Assert.Equal(5, _c.F.Rig.XmitPower);
+        Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
+    [Fact]
+    public void An_ordinary_write_not_yet_answered_does_not_give_the_backstop_a_safe_reading()
+    {
+        // FlexLib's cache moves as the write goes out; the radio's word waits for the answer.
+        TransmitSliceTo(5.357);
+        _c.F.Rig.Callouts.OperatorLicense = () => new LicenseConfig { Country = "US", EnforceTxRules = false, TxLockout = false };
+        _c.F.Vendor.Status("transmit rfpower=100");   // the box off while it arrives: not lowered
+        Drain();
+        _c.F.Rig.Callouts.OperatorLicense = () => _license;
+        var answer = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("transmit set rfpower", StringComparison.Ordinal)) answer!(command);
+        };
+        _c.F.Rig.XmitPower = 5;
+        Drain();
+        Assert.Contains("transmit set rfpower=5", PowerCommands);
+        Assert.Equal(5, _c.F.Rig.XmitPower);                  // the field reads what was asked
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
 }

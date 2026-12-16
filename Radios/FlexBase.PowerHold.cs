@@ -150,6 +150,15 @@ namespace Radios
         /// when it runs. Inside a check's restore, or a hold's confirmed write, it
         /// carries its own reply (round 1030 repairs; repair round 1, item 4).
         /// </summary>
+        /// <remarks>
+        /// Every other power write carries its reply too (repair round 2, item 2),
+        /// through the same reply-bearing send. FlexLib's cache still moves as the
+        /// write goes out, as FlexLib's own setter moves it, so a field the operator
+        /// is sweeping reads its new value at once; but the radio's word, which the
+        /// key-down backstop reads, moves only when the radio accepts, and a write
+        /// the radio refuses (or that never goes out) puts the cache back to the
+        /// radio's word.
+        /// </remarks>
         private void EnqueuePowerWrite(HeldPower which, int asked)
         {
             var replies = RestoreWriteReplies.Ambient;
@@ -165,9 +174,54 @@ namespace Radios
                         : RadioWrite("tune-power", "transmit set tunepower=" + v, "transmit", "tunepower", v));
                     return;
                 }
-                if (rf) { using (OurPowerWrite()) theRadio.RFPower = value; }
-                else { using (OurPowerWrite()) theRadio.TunePower = value; }
+                SendOrdinaryPowerWrite(rf, value, v);
             }));
+        }
+
+        /// <summary>On the command loop: an ordinary power write, with its reply (repair round 2, item 2).</summary>
+        private void SendOrdinaryPowerWrite(bool rf, int value, string v)
+        {
+            var radio = theRadio;
+            if (radio == null) return;
+            int cached = rf ? radio.RFPower : radio.TunePower;
+            if (cached == Math.Clamp(value, 0, 100)) return;   // as FlexLib's own setter: nothing to write
+            var write = rf
+                ? RadioWrite("rf-power", "transmit set rfpower=" + v, "transmit", "rfpower", v)
+                : RadioWrite("tune-power", "transmit set tunepower=" + v, "transmit", "tunepower", v);
+            long reportsAtSend = RadioPowerReportsFor(write);
+            using (OurPowerWrite())
+            {
+                // The cache moves now, as FlexLib's setter moves it: ours, not a report.
+                Listenback.FlexLibRestoreCache.Accept(radio, write, cached.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                string? refusal = SendRadioCommandWithReply(radio, write.RestoreCommand, r =>
+                {
+                    if (r.Acknowledged) NoteRadioTookPower(write, reportsAtSend);
+                    else PowerWriteNotTaken(radio, write, WriteRejected(write.RestoreCommand, r));
+                });
+                if (refusal != null) PowerWriteNotTaken(radio, write, "'" + write.RestoreCommand + "' was not sent: " + refusal);
+            }
+        }
+
+        /// <summary>
+        /// An ordinary power write was refused or never went out: FlexLib's cache,
+        /// which moved as it was sent, goes back to the radio's word when it still
+        /// reads the write's value, and the holds look again at what the radio is
+        /// really at (repair round 2, item 2).
+        /// </summary>
+        private void PowerWriteNotTaken(Radio radio, Listenback.SavedRadioSetting write, string why)
+        {
+            bool rf = write.StatusKey == "rfpower";
+            int? word = rf ? RfPowerRadioWord : TunePowerRadioWord;
+            string note = "the radio's word is not known, so the cache is left";
+            if (word is int w && ReferenceEquals(theRadio, radio))
+            {
+                string back = w.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                using (OurPowerWrite())
+                    note = Listenback.FlexLibRestoreCache.Accept(radio, write with { Value = back }, write.Value);
+                note = "the cache back to the radio's " + back + ": " + note;
+            }
+            Tracing.TraceLine("Power write NOT taken (" + why + "); " + note, TraceLevel.Warning);
+            if (ReferenceEquals(theRadio, radio)) EvaluateTransmitHolds("a power write was not taken", null);
         }
 
         /// <summary>An RFPower or TunePower report arrived: the hold looks only at an
@@ -647,11 +701,14 @@ namespace Radios
                 Transmit = reading,
                 Figures = CeilingFigures(),
             });
-            var v = TransmitPowerBackstop.Judge(ceiling, scale, _dummyLoadMode, TransmitPowerReported, _XmitPower);
+            // The radio's word, never FlexLib's cache (repair round 2, item 2): a write
+            // the radio refused leaves the cache at the refused value.
+            int units = RfPowerRadioWord ?? _XmitPower;
+            var v = TransmitPowerBackstop.Judge(ceiling, scale, _dummyLoadMode, TransmitPowerReported, units);
             if (!sixtyMeterRule && v.SixtyMeter != SixtyMeterReason.None)
                 v = v.Lockout == LockoutReason.None ? TransmitVerdict.Allowed : v with { SixtyMeter = SixtyMeterReason.None };
             if (!v.IsAllowed)
-                Tracing.TraceLine("PowerBackstop: transmit power " + _XmitPower + " units is above "
+                Tracing.TraceLine("PowerBackstop: transmit power " + units + " units is above "
                     + PowerHold.Describe(ceiling) + "; refused (lockout " + v.Lockout + ", 60 m " + v.SixtyMeter + ")", TraceLevel.Info);
             return v;
         }

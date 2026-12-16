@@ -97,6 +97,7 @@ namespace Radios
             NoteFirstPowerReport();
             _rfPowerHeard = true;
             if (value != 0) _rfPowerSeenNonZero = true;
+            NoteRadioPowerWord(true, value);
         }
 
         private void NoteTunePowerEvent(int value)
@@ -105,7 +106,55 @@ namespace Radios
             NoteFirstPowerReport();
             _tunePowerHeard = true;
             if (value != 0) _tunePowerSeenNonZero = true;
+            NoteRadioPowerWord(false, value);
         }
+
+        // ---- The radio's own word on the two powers (repair round 2, item 2) ----
+        //
+        // FlexLib's cache moves the moment a setter writes, before the radio has
+        // answered, and keeps the value when the radio refuses it: Codex's check
+        // had the radio refuse the hold's 9 and then an ordinary 5, and the cache
+        // read 5 while the radio stayed at 100, so the key-down backstop admitted.
+        // The backstop reads THIS instead: the last value the radio reported in a
+        // status line, or accepted in a reply to a write of ours. -1 is none.
+
+        private int _rfRadioWord = -1, _tuneRadioWord = -1;
+        private long _rfRadioReports, _tuneRadioReports;
+
+        private void NoteRadioPowerWord(bool rf, int value)
+        {
+            if (rf) { System.Threading.Volatile.Write(ref _rfRadioWord, value); System.Threading.Interlocked.Increment(ref _rfRadioReports); }
+            else { System.Threading.Volatile.Write(ref _tuneRadioWord, value); System.Threading.Interlocked.Increment(ref _tuneRadioReports); }
+        }
+
+        /// <summary>Transmit power as the radio last reported or accepted it, in units; null when it has said nothing on this connection.</summary>
+        internal int? RfPowerRadioWord => System.Threading.Volatile.Read(ref _rfRadioWord) is int v && v >= 0 ? v : null;
+
+        /// <summary>Tune power, the same way.</summary>
+        internal int? TunePowerRadioWord => System.Threading.Volatile.Read(ref _tuneRadioWord) is int v && v >= 0 ? v : null;
+
+        /// <summary>How many reports of this power have arrived, taken when a write goes out.</summary>
+        private long RadioPowerReports(bool rf) => rf ? System.Threading.Interlocked.Read(ref _rfRadioReports) : System.Threading.Interlocked.Read(ref _tuneRadioReports);
+
+        /// <summary>
+        /// The radio accepted a power write of ours (<paramref name="write"/>): its
+        /// value is the radio's word, unless a report of the same power has arrived
+        /// since the write went out (<paramref name="reportsAtSend"/>), which is
+        /// newer. Any other write is ignored.
+        /// </summary>
+        private void NoteRadioTookPower(Listenback.SavedRadioSetting write, long reportsAtSend)
+        {
+            if (write == null || write.StatusPrefix != "transmit") return;
+            bool rf = write.StatusKey == "rfpower";
+            if (!rf && write.StatusKey != "tunepower") return;
+            if (!int.TryParse(write.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int value)) return;
+            if (RadioPowerReports(rf) != reportsAtSend) return;
+            NoteRadioPowerWord(rf, value);
+        }
+
+        /// <summary>For a write about to go out: the report count of the power it writes, or -1 for any other write.</summary>
+        private long RadioPowerReportsFor(Listenback.SavedRadioSetting write) =>
+            write?.StatusPrefix == "transmit" && write.StatusKey is "rfpower" or "tunepower" ? RadioPowerReports(write.StatusKey == "rfpower") : -1;
 
         private void NoteTransmitProfileEvent(string? selection)
         {
@@ -118,6 +167,8 @@ namespace Radios
             _tunePowerHeard = _tunePowerSeenNonZero = false;
             _transmitProfileHeard = false;
             System.Threading.Interlocked.Exchange(ref _firstPowerReportMs, 0);
+            System.Threading.Volatile.Write(ref _rfRadioWord, -1);
+            System.Threading.Volatile.Write(ref _tuneRadioWord, -1);
             // The transmit holds' records are this connection's only.
             ForgetTransmitHolds();
         }
