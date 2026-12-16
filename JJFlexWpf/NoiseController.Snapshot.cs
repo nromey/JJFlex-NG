@@ -811,9 +811,13 @@ namespace JJFlexWpf
                 // Kept elsewhere: the list on disk after the put-back, read whatever the layer
                 // touched, differs from the list at the layer's entry (repair round two, Step 2;
                 // the cached copy could miss another instance's change or report one undone).
-                // In order as well as in what it holds (repair round three): the put-back now
-                // restores the order the layer disturbed, so a list that differs only in order
-                // differs because another writer moved something, and that move is kept.
+                // In order as well as in what it holds (repair round three). Since repair round
+                // four the put-back rebuilds every favourite the layer owns from that entry list,
+                // and the layer's toggles never move a favourite it does not own, so when only the
+                // layer wrote, the list is the entry list again, whatever order its presses came
+                // in, and this is false. It is true only when another writer's change stands: a
+                // favourite added, removed or renamed, or favourites the layer does not own put in
+                // another order.
                 if (!NoiseFavouritesMerge.Same(standing, snap.Favourites)) LastRestoreKeptOutsideChanges = true;
                 if (snap.MemoryXml.Length > 0 && SerializeMemory(c.NoiseModeMemory) != snap.MemoryXml
                     && DeserializeMemory(snap.MemoryXml) is { } memory)

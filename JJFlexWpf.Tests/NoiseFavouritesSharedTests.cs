@@ -911,6 +911,64 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
     }
 
+    // ── Repair round four, Step 2: the notice says settings stay changed exactly when another writer's change stands ──
+    // Its absence in every one-instance case is the sweep below (341 sequences); these are the controls for its presence.
+
+    [Fact]
+    public void Escape_says_settings_stay_changed_when_another_instance_renamed_a_favourite_the_layer_does_not_own()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, new List<NoiseFavourite>(), SweepEntry()));
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleFavourite("nr4", Layer);                       // the layer takes NR4 out
+        f.Noise.ToggleFavourite("nr2", Layer);                       // and NR2
+        var seen = AudioOutputConfig.Load(_root).NoiseFavourites;
+        var renamed = AudioOutputConfig.CopyNoiseFavourites(seen);
+        renamed.Single(x => x.EngineId == "rnnoise").Name = "Other"; // another instance renames RNNoise
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, seen, renamed));
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2//Weak", "rnnoise//Other", "nr4//", "spectral_capture//" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_says_settings_stay_changed_when_Settings_put_favourites_the_layer_does_not_own_in_another_order()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, new List<NoiseFavourite>(), SweepEntry()));
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleFavourite("nr4", Layer);                       // the layer takes NR4 out
+        // Settings in this instance swaps RNNoise and Spectral capture and applies, reported as NativeMenuBar does.
+        var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        var r = chosen.NoiseFavourites.FindIndex(x => x.EngineId == "rnnoise");
+        var s = chosen.NoiseFavourites.FindIndex(x => x.EngineId == "spectral_capture");
+        (chosen.NoiseFavourites[r], chosen.NoiseFavourites[s]) = (chosen.NoiseFavourites[s], chosen.NoiseFavourites[r]);
+        f.Noise.NoteFavouritesWrittenElsewhere(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, f.Config, _root)!);
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        // NR4 goes back after RNNoise, its entry neighbour before it, wherever RNNoise now stands; the swap stands.
+        Assert.Equal(new[] { "nr2", "spectral_capture", "rnnoise", "nr4" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_never_says_settings_stay_changed_when_only_the_layer_wrote_whatever_it_did()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // A long one-instance sequence beyond the sweep's four presses: every entry favourite out, the extra one in
+        // and out, then all back in another order.
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, new List<NoiseFavourite>(), SweepEntry()));
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        foreach (var id in new[] { "spectral_capture", "nr2", "deepfilternet3", "nr4", "nr2", "deepfilternet3", "spectral_capture", "nr4", "nr2", "nr2" })
+            f.Noise.ToggleFavourite(id, Layer);
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.True(NoiseFavouritesMerge.Same(SweepEntry(), AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
     // ── Repair round four: a generated sweep over every sequence of up to four layer toggles ──
     // The entry list is NR2 (named "Weak"), RNNoise, NR4, Spectral capture. The layer toggles NR2, NR4, Spectral
     // capture and DeepFilterNet 3 (which the entry list does not hold); it never touches RNNoise, so RNNoise is
