@@ -34,6 +34,10 @@ namespace Radios
         /// <summary>Around the filter hold's own writes, whose change events are ours, not the radio's.</summary>
         private static IDisposable OurFilterWrite() => new FilterWriteMark();
 
+        /// <summary>The trace's words when a filter write is withheld because the radio
+        /// does not allow transmit filter changes; one home for the hold and the put-back.</summary>
+        private const string TxFilterChangesNotAllowedTrace = "the radio does not allow transmit filter changes now";
+
         private bool TxFilterChangesAllowedNow()
         {
             if (!_txFilterChangesAllowedReported) return true;
@@ -270,7 +274,7 @@ namespace Radios
                     bool gone = r == null || !ReferenceEquals(r, requestRadio) || !ReferenceEquals(r.CurrentCommandConnection, requestConnection);
                     string? why = gone ? "the connection changed"
                         : _filterHoldStoodDown ? "the disconnect has put the operator's filter back"
-                        : !TxFilterChangesAllowedNow() ? "the radio does not allow transmit filter changes now"
+                        : !TxFilterChangesAllowedNow() ? TxFilterChangesNotAllowedTrace
                         : !Equals((r!.TXFilterLow, r.TXFilterHigh), from) ? "the transmit filter moved since the decision"
                         : FilterPlaceMovedSince(d);
                     if (why != null)

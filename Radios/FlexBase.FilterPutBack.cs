@@ -159,7 +159,7 @@ namespace Radios
             }
             string? why = !ReferenceEquals(theRadio, r) || !ReferenceEquals(r.CurrentCommandConnection, connection) ? "the connection changed"
                 : _filterHoldStoodDown ? "the disconnect has begun"
-                : !TxFilterChangesAllowedNow() ? "the radio does not allow transmit filter changes now"
+                : !TxFilterChangesAllowedNow() ? TxFilterChangesNotAllowedTrace
                 : null;
             if (why != null)
             {
@@ -222,7 +222,7 @@ namespace Radios
             if (write) FilterPutBackStore.Write(serial!, owed);
             if (!TxFilterChangesAllowedNow())
             {
-                Tracing.TraceLine("FilterPutBack (" + why + "): the radio does not allow transmit filter changes now; kept for the next connect",
+                Tracing.TraceLine("FilterPutBack (" + why + "): " + TxFilterChangesNotAllowedTrace + "; kept for the next connect",
                     TraceLevel.Info);
                 return;
             }
