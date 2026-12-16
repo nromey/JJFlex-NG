@@ -57,6 +57,11 @@ namespace Radios
         /// <summary>The unmarked report that caused this evaluation, if one did.</summary>
         public HeldPower? Raised { get; init; }
 
+        /// <summary>The capped place the transmit slice is at whatever its 60 m figure
+        /// (<see cref="PowerCeiling.PlaceOf"/>), so a figure cleared in place is told
+        /// apart from a move. Null: not known, and a ceiling that stops applying is a move.</summary>
+        public PowerCeilingReason? Place { get; init; }
+
         /// <summary>A write of transmit power by the app is out and not yet answered:
         /// the value reported is still the radio's, and the write is on its way.</summary>
         public bool RfWriteInFlight { get; init; }
@@ -195,11 +200,16 @@ namespace Radios
             if (!r.PlaceKnown)
                 return new PowerHoldDecision { Trace = new[] { "PowerHold: the transmit slice's place is not known; nothing lowered, nothing put back" } };
 
-            Func<int, int?>? fit = r.Ceiling.Applies ? (u => Math.Min(u, r.Ceiling.Units)) : null;
+            // A figure cleared where the slice stays is treated as one raised there
+            // (repair round 2, item 16): no limit now, but what the hold took is held
+            // until a move, never given back in place.
+            bool clearedInPlace = !r.Ceiling.Applies && _capPlace is PowerCeilingReason held && r.Place == held;
+            Func<int, int?>? fit = r.Ceiling.Applies ? (u => Math.Min(u, r.Ceiling.Units))
+                : clearedInPlace ? (u => u) : null;
             // A new figure for the same place is not a move (B2 piece 8c): only a
             // move into another capped place gives back what the hold took.
-            bool moved = _capPlace != r.Ceiling.Reason;
-            _capPlace = r.Ceiling.Applies ? r.Ceiling.Reason : null;
+            bool moved = !clearedInPlace && _capPlace != r.Ceiling.Reason;
+            _capPlace = r.Ceiling.Applies ? r.Ceiling.Reason : clearedInPlace ? _capPlace : null;
             var rf = _rf.Evaluate(r.Rf, fit, r.ChangesAllowed, r.Raised == HeldPower.Transmit, r.NowMs, moved);
             var tune = _tune.Evaluate(r.Tune, fit, r.ChangesAllowed, r.Raised == HeldPower.Tune, r.NowMs, moved);
 

@@ -464,6 +464,45 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Single(_said);
     }
 
+    /// <summary>Repair round 2, item 16: Codex found that clearing the segment
+    /// figure while staying there wrote 80 back at once, against the ruling that a
+    /// figure raised in place gives nothing back. Clearing is raising: held until a move.</summary>
+    [Fact]
+    public void A_segment_figure_cleared_while_staying_in_the_segment_gives_nothing_back()
+    {
+        SegmentHeldFrom80();
+        SaveSegmentFigure(null);
+        // Not at once, and not after settles either (two, so a hold that lost the
+        // place on the first and started waiting would put back on the second).
+        for (int i = 0; i < 2; i++)
+        {
+            _now += HoldSlot<int>.SettleMs;
+            _c.F.Rig.EvaluateTransmitHolds("test: a settle in place", null);
+            Drain();
+        }
+        Assert.Empty(PowerCommands);
+        Assert.Empty(_said);
+        // Then a move off 60 meters gives back what the hold took.
+        TransmitSliceTo(14.2);
+        _c.F.Rig.EvaluateTransmitHolds("test: off 60 meters", null);
+        _now += HoldSlot<int>.SettleMs;
+        _c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain();
+        Assert.Contains("transmit set rfpower=80", PowerCommands);
+    }
+
+    [Fact]
+    public void Control_turning_the_rules_box_off_in_the_segment_still_gives_power_back()
+    {
+        SegmentHeldFrom80();
+        _license.EnforceTxRules = false;
+        _c.F.Rig.ReevaluateTransmitHolds("test: the 60 and 30 meter box off");
+        _now += HoldSlot<int>.SettleMs;
+        _c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain();
+        Assert.Contains("transmit set rfpower=80", PowerCommands);
+    }
+
     [Fact]
     public void Control_a_move_from_the_segment_onto_a_channel_gives_back_what_the_channel_allows()
     {
@@ -507,6 +546,38 @@ public sealed class PowerHoldRigTests : IDisposable
         typeof(FlexBase).GetMethod("ForgetTransmitHolds", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_c.F.Rig, null);
         Evaluate("test: after a reconnect");
         Assert.Equal(2, AmplifierNotes);
+    }
+
+    /// <summary>Repair round 2, item 16 (Codex's race): the amplifier note's queued
+    /// work carries the connection it was started for and does nothing on another.</summary>
+    [Fact]
+    public void An_amplifier_change_queued_in_one_connection_says_nothing_in_the_next()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        AmplifierInOperate(true);
+        TransmitSliceTo(5.357);
+        var radio = _c.F.Rig.ConnectedRadio;
+        int before = (int)typeof(FlexBase).GetField("_powerWriteGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_c.F.Rig)!;
+        typeof(FlexBase).GetMethod("ForgetTransmitHolds", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(_c.F.Rig, null);
+        // The work queued before the disconnect runs now: nothing, and the new
+        // connection's once is not spent.
+        _c.F.Rig.AmplifierNoteFor(radio, before);
+        Drain();
+        Assert.Equal(0, AmplifierNotes);
+        Evaluate("test: in the new connection");
+        Assert.Equal(1, AmplifierNotes);
+    }
+
+    [Fact]
+    public void Control_an_amplifier_change_in_the_same_connection_says_the_note()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        AmplifierInOperate(true);
+        TransmitSliceTo(5.357);
+        int now = (int)typeof(FlexBase).GetField("_powerWriteGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(_c.F.Rig)!;
+        _c.F.Rig.AmplifierNoteFor(_c.F.Rig.ConnectedRadio, now);
+        Drain();
+        Assert.Equal(1, AmplifierNotes);
     }
 
     [Fact]

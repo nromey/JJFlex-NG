@@ -255,7 +255,7 @@ namespace Radios
                 Slice? txSlice = null;
                 try { txSlice = DesignatedTransmitSlice(); transmit = TransmitSliceSignalOf(txSlice); }
                 catch (Exception ex) { Tracing.TraceLine("Transmit holds: transmit slice unreadable: " + ex.Message, TraceLevel.Warning); }
-                var ceiling = PowerCeiling.For(new PowerCeilingInputs
+                var inputs = new PowerCeilingInputs
                 {
                     DummyLoad = _dummyLoadMode,
                     DummyLoadAtZero = _dummyLoadAtZero,
@@ -264,10 +264,12 @@ namespace Radios
                     License = license,
                     Transmit = transmit,
                     Figures = CeilingFigures(),
-                });
+                };
+                var ceiling = PowerCeiling.For(inputs);
                 power = _powerHold.Evaluate(new PowerHoldReading
                 {
                     Ceiling = ceiling,
+                    Place = PowerCeiling.PlaceOf(inputs),
                     PlaceKnown = license != null && transmit is TransmitSliceReading t && t.Hz > 0UL,
                     Rf = TransmitPowerReported ? _XmitPower : null,
                     Tune = TunePowerReported ? _TunePower : null,
@@ -345,12 +347,29 @@ namespace Radios
 
         private void OnAmplifierChangedForNote(object? sender, EventArgs e)
         {
-            if (System.Threading.Volatile.Read(ref _amplifierNoteSaid) != 0 || theRadio == null) return;
-            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            // The callback carries the connection it was started for and does nothing
+            // on another (repair round 2, item 16): a change queued in one session
+            // must not say the note in the next, nor spend that session's once.
+            // The radio and the session's generation (stepped at every disconnect, so
+            // a reconnect to the same radio object is still another connection).
+            var startedFor = theRadio;
+            int generation = System.Threading.Volatile.Read(ref _powerWriteGeneration);
+            if (System.Threading.Volatile.Read(ref _amplifierNoteSaid) != 0 || startedFor == null) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => AmplifierNoteFor(startedFor, generation));
+        }
+
+        /// <summary>The amplifier note's queued work, for the connection it was queued
+        /// on (<paramref name="startedFor"/> in session <paramref name="generation"/>);
+        /// nothing when that is no longer the connection.</summary>
+        internal void AmplifierNoteFor(Radio startedFor, int generation)
+        {
+            if (!ReferenceEquals(theRadio, startedFor) || System.Threading.Volatile.Read(ref _powerWriteGeneration) != generation)
             {
-                try { ConsiderAmplifierNote(CurrentPowerCeiling(), "amplifier changed"); }
-                catch (Exception ex) { Tracing.TraceLine("Transmit holds: amplifier note failed: " + ex.Message, TraceLevel.Error); }
-            });
+                Tracing.TraceLine("Transmit holds: an amplifier change from another connection; no note", TraceLevel.Info);
+                return;
+            }
+            try { ConsiderAmplifierNote(CurrentPowerCeiling(), "amplifier changed"); }
+            catch (Exception ex) { Tracing.TraceLine("Transmit holds: amplifier note failed: " + ex.Message, TraceLevel.Error); }
         }
 
         private bool RfPowerChangesAllowedNow()

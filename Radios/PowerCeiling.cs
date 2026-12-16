@@ -311,6 +311,15 @@ namespace Radios
             return best;
         }
 
+        /// <summary>
+        /// The capped place the transmit slice is at whatever the 60 m figures are,
+        /// so a figure cleared in place is told apart from a move (repair round 2,
+        /// item 16): the reason <see cref="For"/> gives with both figures at zero.
+        /// <see cref="PowerCeilingReason.None"/> where no cap could apply.
+        /// </summary>
+        public static PowerCeilingReason PlaceOf(PowerCeilingInputs inputs) =>
+            For(inputs with { Figures = new PowerCeilingFigures(0, 0) }).Reason;
+
         private static int? LowerOf(int? a, int? b) =>
             a is int x && b is int y ? Math.Min(x, y) : a ?? b;
 
