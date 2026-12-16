@@ -172,6 +172,15 @@ namespace Radios.Speech
         public const string TuneNotKeyed = "tune-not-keyed";
 
         /// <summary>
+        /// The radio refused a key of ours or one of its own (#1419): push to
+        /// talk or the lock answered by its refusal watch, or the radio's own
+        /// interlock warning for a key nothing of ours answers (a foot switch,
+        /// a hand microphone, VOX). Critical, with the radio's reason, said once
+        /// while the refusal stands. A later refusal retires an unheard one.
+        /// </summary>
+        public const string TransmitRadioRefused = "transmit-radio-refused";
+
+        /// <summary>
         /// The tune reminder (#860): the carrier has been up the set length.
         /// Critical, because a carrier left on is RF nobody means to be sending.
         /// Tune going off, however it goes, retires one still unheard, and a

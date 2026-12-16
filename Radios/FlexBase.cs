@@ -5364,10 +5364,19 @@ namespace Radios
                     break;
                 case "InterlockState":
                     {
-                        Tracing.TraceLine("InterlockState:" + r.InterlockState.ToString(), TraceLevel.Info);
+                        // The reason and the transmit permission beside the state
+                        // (#1419): the trace showed only that they changed.
+                        Tracing.TraceLine("InterlockState:" + r.InterlockState.ToString()
+                            + " reason=" + r.InterlockReason.ToString() + " txAllowed=" + r.TXAllowed.ToString(), TraceLevel.Info);
                         // A restore withheld while the radio reported keyed can
                         // go the moment it reports receive (#835).
                         if (!RadioInterlockReportsTransmit) _checkRestorations?.Kick();
+                        NoteInterlockForRefusals();
+                    }
+                    break;
+                case "InterlockReason":
+                    {
+                        Tracing.TraceLine("InterlockReason:" + r.InterlockReason.ToString(), TraceLevel.Info);
                     }
                     break;
                 case "IsMuteLocalAudioWhenRemoteOn":
@@ -5556,6 +5565,8 @@ namespace Radios
                     // See _txAllowedReported: this notification is the proof
                     // the value is the radio's and not FlexLib's initial false.
                     _txAllowedReported = true;
+                    Tracing.TraceLine("TXAllowed:" + r.TXAllowed.ToString(), TraceLevel.Info);
+                    NoteInterlockForRefusals();
                     break;
                 case "TX1Enabled":
                     Tracing.TraceLine("TX1Enabled:" + r.TX1Enabled.ToString(), TraceLevel.Info);
@@ -5966,6 +5977,8 @@ namespace Radios
         private void messageReceivedHandler(MessageSeverity severity, string message)
         {
             Tracing.TraceLine("message severity:" + severity.ToString() + " " + message, TraceLevel.Error);
+            // A refusal warning is spoken once, unless a watch of ours answers the key (#1419).
+            NoteRadioMessage(severity, message);
         }
 
         private string clientID;

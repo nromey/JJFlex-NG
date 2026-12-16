@@ -1,0 +1,77 @@
+#nullable enable
+using System;
+using System.Diagnostics;
+using Flex.Smoothlake.FlexLib;
+using JJTrace;
+
+namespace Radios
+{
+    /// <summary>
+    /// When the radio refuses to transmit, the operator is told, once (#1419;
+    /// ruled by Noel 2026-12-15: <i>"tell the user why"</i>, and transmit
+    /// fails gracefully with a short message). This part holds the rig's side:
+    /// the one decider of whether the radio's own warning is spoken, the
+    /// warning itself, and the honest "the radio confirmed our key" reading
+    /// the Fix tool's audit uses.
+    /// </summary>
+    /// <remarks>
+    /// Every sentence is <see cref="Radios.TuneAnswer.NotKeyedSentence"/>'s: the
+    /// radio's reason when FlexLib knows it. The watches that answer our own
+    /// keys are <see cref="TransmitRefusalWatch"/>, in the push to talk
+    /// controller and the automatic tuner's start.
+    /// </remarks>
+    public partial class FlexBase
+    {
+        /// <summary>The one decider of whether a refusal is said (see <see cref="TransmitRefusalNotice"/>).</summary>
+        public TransmitRefusalNotice RefusalNotice { get; } = new();
+
+        /// <summary>
+        /// Called with the sentence when the radio's own refusal warning is
+        /// spoken. The main window plays the error tone here, as the tune's
+        /// refusal does; a test records it. Called on FlexLib's reader thread.
+        /// </summary>
+        public Action<string>? RadioRefusalSaid { get; set; }
+
+        /// <summary>
+        /// The radio itself confirms our key: our Mox (<see cref="Transmit"/>,
+        /// which FlexLib sets on our own write, before any status) AND the
+        /// radio's interlock in a transmission. Our Mox alone is our own echo:
+        /// on 2026-12-15 at 5.340 the 8600 refused with its interlock NotReady
+        /// the whole time while Mox read true, and the Fix tool's audit said
+        /// "the radio confirmed transmitting" (#1419).
+        /// </summary>
+        public bool RadioConfirmsOurKey => Transmit && RadioInterlockReportsTransmit;
+
+        /// <summary>
+        /// The radio's own message (<c>messageReceivedHandler</c>). A refusal
+        /// warning, one naming the interlock, is spoken when the notice allows
+        /// it; anything else stays in the trace only, as before.
+        /// </summary>
+        private void NoteRadioMessage(MessageSeverity severity, string message)
+        {
+            if (string.IsNullOrEmpty(message)
+                || message.IndexOf("interlock", StringComparison.OrdinalIgnoreCase) < 0) return;
+            TuneReading now = ReadTuneStanding();
+            if (!RefusalNotice.RadioWarningShouldSpeak(now, Environment.TickCount64, out string why))
+            {
+                Tracing.TraceLine("Radio refusal warning not spoken: " + why + "; the radio reads " + now, TraceLevel.Info);
+                return;
+            }
+            string sentence = Radios.TuneAnswer.NotKeyedSentence(now);
+            Tracing.TraceLine("Radio refusal warning spoken: '" + sentence + "' (" + severity + "); the radio reads " + now, TraceLevel.Info);
+            try { RadioRefusalSaid?.Invoke(sentence); }
+            catch (Exception ex) { Tracing.TraceLine("Radio refusal warning: the hook threw " + ex.Message, TraceLevel.Error); }
+            if (!SuppressSpeech)
+                ScreenReaderOutput.Speak(sentence, Radios.TuneAnswer.NotKeyedIntent, VerbosityLevel.Critical,
+                    subject: Speech.SpeechSubject.TransmitRadioRefused);
+        }
+
+        /// <summary>The radio's interlock or its transmit permission changed:
+        /// a reading that no longer refuses ends the refusal the notice holds.</summary>
+        private void NoteInterlockForRefusals()
+        {
+            try { RefusalNotice.InterlockReported(ReadTuneStanding()); }
+            catch (Exception ex) { Tracing.TraceLine("NoteInterlockForRefusals: " + ex.Message, TraceLevel.Error); }
+        }
+    }
+}

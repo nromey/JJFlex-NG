@@ -6435,6 +6435,9 @@ public partial class MainWindow : UserControl
             WireDropHandler(RigControl);
             RigControl.TransmitChange += TransmitChangeHandler;
             RigControl.TransmitChange += TuneReminderTransmitEdge;
+            // The radio's own refusal warning, when spoken, gets the tune
+            // refusal's error tone (#1419). A property, so no unwiring is owed.
+            RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
             RigControl.TuneCarrierFell += TuneCarrierFellHandler;
             RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent += ConnectedEventHandler;
@@ -7920,6 +7923,9 @@ public partial class MainWindow : UserControl
         var answer = new Radios.TuneAnswerWatch(rig.ReadTuneStanding,
             () => ReferenceEquals(RigControl, rig) && _radioPowerOn && rig.IsConnected,
             () => waited.ElapsedMilliseconds);
+        // This watch answers the tune, so the radio's own refusal warning is
+        // not said beside it (#1419).
+        rig.RefusalNotice.WatchOpened(Environment.TickCount64);
         var watch = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(25),
@@ -7931,6 +7937,7 @@ public partial class MainWindow : UserControl
 
             Tracing.TraceLine($"TuneAnswer: {step} after {waited.ElapsedMilliseconds} ms, the radio reads {answer.Last}", TraceLevel.Info);
             StopTuneAnswerWatch();
+            rig.RefusalNotice.WatchClosed(saidRefusal: step == Radios.TuneWatchStep.NotKeyed && answer.Last.RadioRefuses);
             if (step == Radios.TuneWatchStep.Keyed)
             {
                 EndTuneAnswer("the tune keyed");
@@ -8171,6 +8178,62 @@ public partial class MainWindow : UserControl
         _pttController?.NoteAtuTuning(true);   // #571, Astra B6: an ATU cycle is RF; see ToggleTuneCarrier
         Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("audio.tune.atu_tuning"), VerbosityLevel.Terse, true,
             subject: Radios.Speech.SpeechSubject.TunePressSent);
+        WatchAtuStartForRefusal();
+    }
+
+    private DispatcherTimer? _atuRefusalWatch;
+
+    private void StopAtuRefusalWatch()
+    {
+        _atuRefusalWatch?.Stop();
+        _atuRefusalWatch = null;
+    }
+
+    /// <summary>
+    /// The automatic tuner's start may be refused by the radio (#1419): its
+    /// 15 s timeout starts only when the tuner reports InProgress, so a start
+    /// the radio's interlock refuses said "ATU tuning" and then nothing. This
+    /// watches the interlock as the tune carrier's answer does, and on a
+    /// refusal says why (<see cref="Radios.TuneAnswer.NotKeyedSentence"/>)
+    /// with the error tone, and clears the tuner latch the way the tune key's
+    /// own stop does: the start keyed our transmitter for the tuner, and that
+    /// key must not stay asked for while the radio refuses it, or it would go
+    /// on the air the moment the refusal cleared. Silent when the radio keys,
+    /// when the tuner's cycle ends first, or when nothing refused.
+    /// </summary>
+    private void WatchAtuStartForRefusal()
+    {
+        StopAtuRefusalWatch();
+        FlexBase? rig = RigControl;
+        if (rig == null) return;
+        var waited = Stopwatch.StartNew();
+        rig.RefusalNotice.WatchOpened(Environment.TickCount64);
+        var answer = new Radios.TransmitRefusalWatch(rig.ReadTuneStanding,
+            () => ReferenceEquals(RigControl, rig) && _radioPowerOn && rig.IsConnected && rig.FlexTunerOn,
+            () => waited.ElapsedMilliseconds);
+        var watch = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(25),
+        };
+        watch.Tick += (_, _) =>
+        {
+            Radios.RefusalWatchStep step = answer.Step();
+            if (step == Radios.RefusalWatchStep.Wait) return;
+            StopAtuRefusalWatch();
+            bool refused = step == Radios.RefusalWatchStep.Refused;
+            rig.RefusalNotice.WatchClosed(saidRefusal: refused);
+            Tracing.TraceLine($"ATU start: the radio's answer: {step} after {waited.ElapsedMilliseconds} ms, it reads {answer.Last}", TraceLevel.Info);
+            if (!refused) return;
+            _oldSwr = "";
+            rig.FlexTunerOn = false;
+            _pttController?.NoteAtuTuning(false);
+            EndAtuCycle(AtuCycleEnd.CarrierStopped);
+            EarconPlayer.ATUFailTone();
+            Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(answer.Last), Radios.TuneAnswer.NotKeyedIntent,
+                VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TuneNotKeyed);
+        };
+        _atuRefusalWatch = watch;
+        watch.Start();
     }
 
     /// <summary>The tune key's press gate, for every type; see <see cref="TunePressFor"/>.</summary>

@@ -1209,6 +1209,7 @@ namespace JJFlexWpf
                 ForgetEdgeTones();
                 SetTx(true);   // RF off to on: a new transmission, and every sentence about the last one's end is now history
                 NoteKeyOrigin();
+                OpenRadioRefusalWatch();   // the radio may still refuse this key (#1419)
                 StartFreshAudioSample();
                 KeyDownTone();
                 _updateStatusDisplay?.Invoke(Lexicon.Get("audio.ptt.display_transmitting"));
@@ -2031,6 +2032,7 @@ namespace JJFlexWpf
             // cue to the new ask, which a later count would otherwise supersede.
             if (fromIdle) NoteKeyOrigin();
             else NoteContinuedKey();
+            if (fromIdle) OpenRadioRefusalWatch();   // the radio may still refuse this key (#1419)
             if (fromIdle) KeyDownTone();
             else if (_keyedElsewhere) EarconPlayer.TxElsewhereStartTone();
             else if (_config.ChirpEnabled) EarconPlayer.TxStartTone();
@@ -2451,6 +2453,71 @@ namespace JJFlexWpf
         private FlexBase? SafeRig()
         {
             try { return _getRigControl(); } catch { return null; }
+        }
+
+        // -------------------------------------------------------------------
+        // The radio's answer to our key (#1419)
+        // -------------------------------------------------------------------
+
+        private TransmitRefusalWatch? _radioRefusalWatch;
+        private FlexBase? _radioRefusalRig;
+
+        /// <summary>For tests: the clock the radio's answer to our key is timed by.</summary>
+        internal Func<long> RadioRefusalClock { get; set; } = () => Environment.TickCount64;
+
+        /// <summary>For tests: told each refusal sentence this controller says.</summary>
+        internal Action<string>? RadioRefusalSaid { get; set; }
+
+        /// <summary>
+        /// Our key-down from push to talk or the lock has gone out; the radio
+        /// may still refuse it (ruled by Noel 2026-12-15: tell the operator
+        /// why). Until this watch, nothing read the interlock after our key,
+        /// so "Transmitting on slice A, locked" and the transmit tone stood
+        /// while the radio refused, VERIFIED at 29.740 on the 8600. Stepped by
+        /// the transmit health tick (<see cref="AlcTimerTick"/>), so the answer
+        /// comes at the first tick past <see cref="TuneAnswer.WaitMs"/>, about
+        /// two seconds after the key. Pinned to this keying: a release, a new
+        /// key or a different radio abandons it silently.
+        /// </summary>
+        private void OpenRadioRefusalWatch()
+        {
+            FlexBase? rig = SafeRig();
+            if (rig == null) return;
+            int keying = Keyings;
+            long start = RadioRefusalClock();
+            rig.RefusalNotice.WatchOpened(start);
+            _radioRefusalRig = rig;
+            _radioRefusalWatch = new TransmitRefusalWatch(rig.ReadTuneStanding,
+                () => Keyings == keying && State != PttState.Idle && ReferenceEquals(SafeRig(), rig),
+                () => RadioRefusalClock() - start);
+        }
+
+        /// <summary>
+        /// One look at the radio's answer to our key. A refusal is said once,
+        /// with the radio's reason (<see cref="TuneAnswer.NotKeyedSentence"/>)
+        /// and the error tone, and replaces "Transmitting" on the status line.
+        /// The key itself is left as the operator set it: a held key ends when
+        /// it is released, and the lock when it is unlocked or times out.
+        /// </summary>
+        internal void StepRadioRefusalWatch()
+        {
+            TransmitRefusalWatch? watch = _radioRefusalWatch;
+            FlexBase? rig = _radioRefusalRig;
+            if (watch == null || rig == null) return;
+            RefusalWatchStep step = watch.Step();
+            if (step == RefusalWatchStep.Wait) return;
+            _radioRefusalWatch = null;
+            _radioRefusalRig = null;
+            bool refused = step == RefusalWatchStep.Refused;
+            rig.RefusalNotice.WatchClosed(saidRefusal: refused);
+            Tracing.TraceLine("PTT: the radio's answer to our key: " + step + ", it reads " + watch.Last, TraceLevel.Info);
+            if (!refused) return;
+            string sentence = TuneAnswer.NotKeyedSentence(watch.Last);
+            RadioRefusalSaid?.Invoke(sentence);
+            EarconPlayer.ATUFailTone();
+            _updateStatusDisplay?.Invoke(sentence);
+            ScreenReaderOutput.Speak(sentence, TuneAnswer.NotKeyedIntent, VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.TransmitRadioRefused);
         }
 
         private void EndReleaseWatch(string? why)
@@ -2886,6 +2953,10 @@ namespace JJFlexWpf
 
         private void AlcTimerTick(object? sender, EventArgs e)
         {
+            // First, in every state: a key released before its answer is
+            // abandoned here, on the tick that stops this timer (#1419).
+            StepRadioRefusalWatch();
+
             if (State == PttState.Idle && !ExternalTransmitWatch)
             {
                 _alcTimer?.Stop();

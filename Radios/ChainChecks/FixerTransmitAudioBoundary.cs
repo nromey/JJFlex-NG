@@ -1607,15 +1607,35 @@ namespace Radios.ChainChecks
         /// it" is not "it happened", the same trap the transmitter probe
         /// documents.
         /// </summary>
+        /// <remarks>
+        /// A key is confirmed by the RADIO's interlock
+        /// (<see cref="FlexBase.RadioConfirmsOurKey"/>), never by our Mox alone:
+        /// FlexLib sets that on our own write, and on 2026-12-15 at 5.340 the
+        /// 8600 refused with its interlock NotReady throughout while this said
+        /// "the radio confirmed transmitting" (#1419). The unkey still waits on
+        /// our Mox, unchanged.
+        /// </remarks>
         private bool WaitForMox(FlexBase rig, bool wantKeyed)
         {
             var w = Stopwatch.StartNew();
             while (w.ElapsedMilliseconds < TxTuneProbeRunner.KeyUpTimeoutMs)
             {
-                try { if (rig.Transmit == wantKeyed) return true; }
+                try
+                {
+                    if (wantKeyed ? rig.RadioConfirmsOurKey : !rig.Transmit) return true;
+                }
                 catch { return false; }
                 if (wantKeyed && StopRequested()) return false;
                 Thread.Sleep(25);
+            }
+            if (wantKeyed)
+            {
+                try
+                {
+                    Tracing.TraceLine("FixerTransmitAudioBoundary: the radio did not confirm the key; it reads "
+                                      + rig.ReadTuneStanding(), TraceLevel.Warning);
+                }
+                catch { }
             }
             return false;
         }

@@ -1,0 +1,163 @@
+using System;
+
+namespace Radios
+{
+    /// <summary>What a <see cref="TransmitRefusalWatch"/> found this time round.</summary>
+    public enum RefusalWatchStep
+    {
+        /// <summary>Nothing to say yet.</summary>
+        Wait,
+
+        /// <summary>The key it was asked for is over (released, replaced, or
+        /// the radio or session gone): say nothing, ever.</summary>
+        Abandon,
+
+        /// <summary>The radio is transmitting, on no other client's account.</summary>
+        Keyed,
+
+        /// <summary>The window has passed and the radio has positively said
+        /// it will not transmit (<see cref="TuneReading.RadioRefuses"/>).</summary>
+        Refused,
+
+        /// <summary>The window has passed with no refusal and no key of ours
+        /// reported: another station's carrier, or a radio that has said
+        /// nothing. Not a refusal, so nothing is said.</summary>
+        Unanswered,
+    }
+
+    /// <summary>
+    /// One key's wait for the radio to transmit, after our own key-down for
+    /// push to talk, the lock or the automatic tuner's start (#1419). Modelled
+    /// on <see cref="TuneAnswerWatch"/>, with no timer of its own: the host's
+    /// tick steps it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// VERIFIED in the 8600's trace at 29.740 MHz, past the top of 10 metres:
+    /// the interlock read NotReady when the offset was set; then our
+    /// "Transmitting on slice A, locked" and the transmit tone; then the
+    /// radio's own "Interlock is preventing transmission". Nothing of ours
+    /// read the interlock after the key, so the claim stood.
+    /// </para>
+    /// <para>
+    /// <b>Only a refusal is spoken.</b> A key the radio takes is silent here
+    /// (the key-down already said it), and so is the window running out with
+    /// no refusal: another station's carrier is not a refusal of ours, and an
+    /// unread <c>TXAllowed</c> is not one either. <b>A refusal waits the whole
+    /// window</b>, as the tune's answer does: the interlock may already read
+    /// not ready at the press, before the radio has answered it.
+    /// </para>
+    /// </remarks>
+    public sealed class TransmitRefusalWatch
+    {
+        private readonly Func<TuneReading> _read;
+        private readonly Func<bool> _stillOwed;
+        private readonly Func<long> _elapsedMs;
+
+        /// <param name="read">The radio now.</param>
+        /// <param name="stillOwed">False once the key this watch belongs to is
+        /// over, however it ended.</param>
+        /// <param name="elapsedMs">Time since the key was asked for.</param>
+        public TransmitRefusalWatch(Func<TuneReading> read, Func<bool> stillOwed, Func<long> elapsedMs)
+        {
+            _read = read;
+            _stillOwed = stillOwed;
+            _elapsedMs = elapsedMs;
+        }
+
+        /// <summary>The reading the last step decided on.</summary>
+        public TuneReading Last { get; private set; }
+
+        /// <summary>One look at the radio.</summary>
+        public RefusalWatchStep Step()
+        {
+            if (!_stillOwed()) return RefusalWatchStep.Abandon;
+            Last = _read();
+            if (Last.Transmitting && !Last.AnotherClient) return RefusalWatchStep.Keyed;
+            if (_elapsedMs() < TuneAnswer.WaitMs) return RefusalWatchStep.Wait;
+            return Last.RadioRefuses && !Last.AnotherStationTransmitting
+                ? RefusalWatchStep.Refused
+                : RefusalWatchStep.Unanswered;
+        }
+    }
+
+    /// <summary>
+    /// The one place that decides whether the radio's own refusal warning is
+    /// spoken, so a refusal is said once and not twice (#1419). One per rig.
+    /// </summary>
+    /// <remarks>
+    /// <para>The rule:</para>
+    /// <list type="bullet">
+    /// <item>A key of ours is answered by its own watch (push to talk, the
+    /// lock, the automatic tuner's start, the tune carrier). While that watch
+    /// is open, the radio's warning ("Interlock is preventing transmission",
+    /// which the 8600 sends a few milliseconds after the key) is traced and
+    /// not spoken: the watch says the refusal when its window ends.</item>
+    /// <item>With no watch open (a foot switch, a hand microphone, VOX,
+    /// another program's key), the radio's warning is spoken, when the
+    /// radio's interlock reads a refusal.</item>
+    /// <item>Either way a refusal is said once while it stands: the radio
+    /// repeats its warning every few seconds while a key is held, and a
+    /// refusal a watch has already said is not said again by the warning.
+    /// It may be said again once the interlock has stopped refusing, or
+    /// when we key again (every key of ours gets its own answer).</item>
+    /// </list>
+    /// <para>Thread-safe: the warning arrives on FlexLib's reader thread and
+    /// the watches run on the UI thread.</para>
+    /// </remarks>
+    public sealed class TransmitRefusalNotice
+    {
+        /// <summary>How long past its window a watch counts as open, for a
+        /// host whose tick is late (the transmit health tick is one second).</summary>
+        public const int WatchGraceMs = 1000;
+
+        private readonly object _gate = new();
+        private long _watchOpenUntil = long.MinValue;
+        private bool _said;
+
+        /// <summary>A watch of ours opened for a new key: a new answer is owed.</summary>
+        public void WatchOpened(long nowMs)
+        {
+            lock (_gate)
+            {
+                _watchOpenUntil = nowMs + TuneAnswer.WaitMs + WatchGraceMs;
+                _said = false;
+            }
+        }
+
+        /// <summary>The watch is done; <paramref name="saidRefusal"/> when it said a refusal.</summary>
+        public void WatchClosed(bool saidRefusal)
+        {
+            lock (_gate)
+            {
+                _watchOpenUntil = long.MinValue;
+                if (saidRefusal) _said = true;
+            }
+        }
+
+        /// <summary>The radio's interlock reported: a reading that no longer
+        /// refuses ends the refusal, so the next one is said.</summary>
+        public void InterlockReported(TuneReading now)
+        {
+            if (now.RadioRefuses) return;
+            lock (_gate) _said = false;
+        }
+
+        /// <summary>
+        /// The radio sent its refusal warning: true when it is to be spoken,
+        /// and then it counts as said. <paramref name="why"/> says why not.
+        /// </summary>
+        public bool RadioWarningShouldSpeak(TuneReading now, long nowMs, out string why)
+        {
+            lock (_gate)
+            {
+                if (nowMs < _watchOpenUntil) { why = "a watch of ours answers this key"; return false; }
+                if (!now.RadioRefuses) { why = "the radio's interlock does not read as refusing"; return false; }
+                if (_said) { why = "this refusal has already been said"; return false; }
+                _said = true;
+                why = "";
+                return true;
+            }
+        }
+    }
+}
