@@ -1879,13 +1879,32 @@ public class KeyCommands
     private static Radios.VerbosityLevel? _verbosityChosenBeforeLoad;
 
     /// <summary>
+    /// Counts verbosity choices, from the key and from Settings (#1014, repair
+    /// round 2). A pending save carries the count it was armed with and writes
+    /// nothing when a later choice has been made since, so an older level is
+    /// never saved over a newer one.
+    /// </summary>
+    private static long _verbosityChoiceGen;
+
+    /// <summary>
+    /// Held across a verbosity save's sample and write, and by a Settings
+    /// choice before it is saved (#1014, repair round 2): a save already
+    /// writing finishes before Settings writes its level, never after.
+    /// Taken before <see cref="_verbositySaveLock"/>, never inside it.
+    /// </summary>
+    private static readonly object _verbosityWriteLock = new object();
+
+    /// <summary>
     /// Called right after the first power-on applies the saved audio config
     /// (MainWindow.PowerNowOn): a verbosity chosen before then is put back
     /// in the engine, so the level the operator heard announced is the level
     /// in force, and the pending save (if it has not run) writes it. Does
     /// nothing when no choice is pending. UI thread.
     /// </summary>
-    public static void KeepVerbosityChosenBeforeLoad()
+    /// <returns>The level put back, or null when none was held; the caller
+    /// writes it into the config object it holds (repair round 2), so a later
+    /// whole-object save of that object carries it.</returns>
+    public static Radios.VerbosityLevel? KeepVerbosityChosenBeforeLoad()
     {
         Radios.VerbosityLevel? chosen;
         lock (_verbositySaveLock)
@@ -1897,6 +1916,33 @@ public class KeyCommands
         if (chosen is { } kept)
             JJTrace.Tracing.TraceLine(
                 $"Verbosity chosen before the saved config loaded is kept over the saved level: {kept}",
+                System.Diagnostics.TraceLevel.Info);
+        return chosen;
+    }
+
+    /// <summary>
+    /// A verbosity chosen in Settings (#1014, repair round 2, Codex's
+    /// blocker): the latest choice wins, whichever path made it. A level the
+    /// key held for the first power-on yields, and a save the key armed and
+    /// has not yet run writes nothing; one already writing finishes first, so
+    /// Settings' own save, which follows this, lands last. Called by the
+    /// Settings commit before its config is applied and saved. UI thread.
+    /// </summary>
+    public static void VerbosityChosenElsewhere(string where)
+    {
+        Radios.VerbosityLevel? yielded;
+        lock (_verbosityWriteLock)
+        lock (_verbositySaveLock)
+        {
+            _verbosityChoiceGen++;
+            yielded = _verbosityChosenBeforeLoad;
+            _verbosityChosenBeforeLoad = null;
+            _verbositySaveTimer?.Dispose();
+            _verbositySaveTimer = null;
+        }
+        if (yielded is { } held)
+            JJTrace.Tracing.TraceLine(
+                $"Verbosity: a choice made in {where} is the latest; the level the key held for the first power-on ({held}) yields to it",
                 System.Diagnostics.TraceLevel.Info);
     }
 
@@ -1933,12 +1979,35 @@ public class KeyCommands
             _verbosityChosenBeforeLoad = AudioOutputConfig.EngineHoldsSavedConfig
                 ? null
                 : Radios.ScreenReaderOutput.CurrentVerbosity;
+            long gen = ++_verbosityChoiceGen;
             _verbositySaveTimer?.Dispose();
             _verbositySaveTimer = new System.Threading.Timer(
-                _ => FlushVerbositySave(configDir),
+                _ => FlushVerbositySaveIfStillTheChoice(configDir, gen),
                 null,
                 VerbositySaveDebounceMs,
                 System.Threading.Timeout.Infinite);
+        }
+    }
+
+    /// <summary>
+    /// The key's armed save, run only when no later choice has been made
+    /// since it was armed (#1014, repair round 2), under the write lock a
+    /// Settings choice takes before its own save.
+    /// </summary>
+    private static void FlushVerbositySaveIfStillTheChoice(string configDir, long gen)
+    {
+        lock (_verbosityWriteLock)
+        {
+            long now;
+            lock (_verbositySaveLock) now = _verbosityChoiceGen;
+            if (now != gen)
+            {
+                JJTrace.Tracing.TraceLine(
+                    "Verbosity save skipped: a later choice was made after this one was armed",
+                    System.Diagnostics.TraceLevel.Info);
+                return;
+            }
+            FlushVerbositySave(configDir);
         }
     }
 

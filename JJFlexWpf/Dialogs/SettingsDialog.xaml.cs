@@ -1799,6 +1799,11 @@ namespace JJFlexWpf.Dialogs
 
             // Verbosity & Notifications tab
             _audioConfig.SpeechVerbosity = SpeechVerbosityCombo.SelectedIndex;
+            // The latest choice wins (#1014, repair round 2): a level the
+            // verbosity key held for the first power-on, or its save still
+            // pending, yields to this one, which Apply below makes live and
+            // the commit saves.
+            KeyCommands.VerbosityChosenElsewhere("Settings");
             _audioConfig.MicVerdictOutput = Math.Clamp(MicVerdictOutputCombo.SelectedIndex, 0, 2);
             _audioConfig.FrequencyKeyReads = Math.Clamp(FrequencyKeyCombo.SelectedIndex, 0, 2);
             _audioConfig.EarconsEnabled = EarconsEnabledCheck.IsChecked == true;

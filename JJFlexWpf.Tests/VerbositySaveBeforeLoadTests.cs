@@ -208,9 +208,127 @@ public sealed class VerbositySaveBeforeLoadTests
         string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "MainWindow.xaml.cs")).Replace("\r\n", "\n");
         int apply = src.IndexOf("CurrentAudioConfig.Apply();", StringComparison.Ordinal);
         Assert.True(apply > 0, "PowerNowOn's Apply moved");
-        int keep = src.IndexOf("KeyCommands.KeepVerbosityChosenBeforeLoad();", apply, StringComparison.Ordinal);
+        int keep = src.IndexOf("KeyCommands.KeepVerbosityChosenBeforeLoad()", apply, StringComparison.Ordinal);
         Assert.True(keep > apply, "the put-back no longer follows the first Apply");
-        Assert.DoesNotContain("\n            if (", src.Substring(apply, keep - apply));   // nothing in between decides
+        int keepLine = src.LastIndexOf('\n', keep);
+        Assert.DoesNotContain("\n            if (", src.Substring(apply, keepLine - apply));   // nothing in between decides
+        // Repair round 2: the level put back goes into the config object held
+        // there too, so the Meters Panel's whole-object save carries it.
+        string after = src.Substring(keep, src.IndexOf(';', keep) - keep);
+        Assert.Contains("CurrentAudioConfig.SpeechVerbosity = (int)keptVerbosity", after);
+    }
+
+    // ── Repair round 2: the latest choice wins, whichever path made it ──
+
+    private static long ChoiceGen() =>
+        (long)typeof(KeyCommands).GetField("_verbosityChoiceGen", AnyStatic)!.GetValue(null)!;
+
+    private static void ArmedSaveFires(string dir, long gen) =>
+        typeof(KeyCommands).GetMethod("FlushVerbositySaveIfStillTheChoice", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, new object[] { dir, gen });
+
+    /// <summary>Every file under the folder with its write time and bytes, to tell "wrote nothing" from "wrote the same".</summary>
+    private static string Snapshot(string dir)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+            sb.Append(f).Append('|').Append(File.GetLastWriteTimeUtc(f).Ticks).Append('|')
+              .Append(Convert.ToBase64String(File.ReadAllBytes(f))).Append('\n');
+        return sb.ToString();
+    }
+
+    /// <summary>What a Settings OK or Apply does to the verbosity with no radio: the commit, Apply, and the root save.</summary>
+    private static void SettingsChooses(string dir, VerbosityLevel level)
+    {
+        KeyCommands.VerbosityChosenElsewhere("Settings");
+        ScreenReaderOutput.CurrentVerbosity = level;                                  // _audioConfig.Apply()
+        AudioOutputConfig.PersistUserScope(new AudioOutputConfig { SpeechVerbosity = (int)level }, dir);
+    }
+
+    [Fact]
+    public void A_Settings_choice_made_after_the_keys_save_has_run_is_kept_at_the_first_power_on()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: false, VerbosityLevel.Chatty, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;    // the key, before any radio
+                Press(dir);
+                ArmedSaveFires(dir, ChoiceGen());                             // its save, 1.5 s later
+                PendingTimer()?.Dispose();
+                Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);   // positive control
+
+                SettingsChooses(dir, VerbosityLevel.Critical);
+                FirstApply((VerbosityLevel)AudioOutputConfig.Load(dir).SpeechVerbosity);
+                Assert.Null(KeyCommands.KeepVerbosityChosenBeforeLoad());
+                Assert.Equal(VerbosityLevel.Critical, ScreenReaderOutput.CurrentVerbosity);
+                Assert.Equal((int)VerbosityLevel.Critical, AudioOutputConfig.Load(dir).SpeechVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void A_keys_save_still_pending_when_Settings_chooses_writes_nothing_over_it()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: false, VerbosityLevel.Chatty, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+                Press(dir);
+                long armed = ChoiceGen();
+                SettingsChooses(dir, VerbosityLevel.Critical);
+                Assert.Null(PendingTimer());                                  // the armed timer is gone
+                var before = Snapshot(dir);
+                ArmedSaveFires(dir, armed);                                   // and a callback already on its way writes nothing
+                Assert.Equal(before, Snapshot(dir));
+                Assert.Equal((int)VerbosityLevel.Critical, AudioOutputConfig.Load(dir).SpeechVerbosity);
+                FirstApply(VerbosityLevel.Critical);
+                Assert.Null(KeyCommands.KeepVerbosityChosenBeforeLoad());
+                Assert.Equal(VerbosityLevel.Critical, ScreenReaderOutput.CurrentVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void Control_a_key_pressed_after_the_Settings_choice_is_the_latest_and_is_kept()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: false, VerbosityLevel.Chatty, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
+                SettingsChooses(dir, VerbosityLevel.Critical);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;    // the key, after Settings
+                Press(dir);
+                long armed = ChoiceGen();
+                PendingTimer()?.Dispose();
+                FirstApply(VerbosityLevel.Critical);
+                Assert.Equal(VerbosityLevel.Terse, KeyCommands.KeepVerbosityChosenBeforeLoad());
+                Assert.Equal(VerbosityLevel.Terse, ScreenReaderOutput.CurrentVerbosity);
+                ArmedSaveFires(dir, armed);
+                Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void The_Settings_commit_tells_the_verbosity_key_before_it_applies_and_saves()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")).Replace("\r\n", "\n");
+        int set = src.IndexOf("_audioConfig.SpeechVerbosity = SpeechVerbosityCombo.SelectedIndex;", StringComparison.Ordinal);
+        int told = src.IndexOf("KeyCommands.VerbosityChosenElsewhere(\"Settings\");", StringComparison.Ordinal);
+        int apply = src.IndexOf("_audioConfig.Apply();", set, StringComparison.Ordinal);
+        Assert.True(set > 0 && told > set && apply > told, "the Settings commit no longer tells the key before Apply");
     }
 
     [Fact]

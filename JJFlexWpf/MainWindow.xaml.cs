@@ -6558,7 +6558,10 @@ public partial class MainWindow : UserControl
             CurrentAudioConfig.Apply();
             // A verbosity chosen before this first load outranks the saved
             // level Apply just set (#1014, repair round 1).
-            KeyCommands.KeepVerbosityChosenBeforeLoad();
+            // And into the config object held here (repair round 2), so the
+            // Meters Panel's whole-object save cannot write the saved level back.
+            if (KeyCommands.KeepVerbosityChosenBeforeLoad() is { } keptVerbosity)
+                CurrentAudioConfig.SpeechVerbosity = (int)keptVerbosity;
             if (RigControl != null)
             {
                 MeterToneEngine.AttachToRadio(RigControl);
