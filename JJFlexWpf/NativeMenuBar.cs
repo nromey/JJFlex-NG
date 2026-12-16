@@ -3469,7 +3469,7 @@ public class NativeMenuBar : IDisposable
         // QB Track H (2026-08-07): ONE Key Assignments item (the old
         // Alphabetical / By Function duplicates opened the same dialog three
         // times over). Arrangement is a combo inside the surface now.
-        AddWired(help, "Key &Assignments", () => ShowKeysSurface(editable: false));
+        AddWired(help, "&Key Assignments", () => ShowKeysSurface(editable: false));
         // Help > Tracing is GONE. It opened a dialog that could not tell you
         // whether tracing was on, started traces the archive could not see, and
         // wrote them to Documents where nothing rotates or bundles them. Its job
@@ -3479,8 +3479,10 @@ public class NativeMenuBar : IDisposable
         AddWired(help, "&Earcon Explorer", () =>
             Dialogs.AudioWorkshopDialog.ShowOrFocus(Rig, "Earcon Explorer"));
         AddSep(help);
-        // "b" because Key Assignments owns A.
-        AddWired(help, "A&bout", () =>
+        // Each item takes its own first letter (ruled by Noel 2026-12-16):
+        // Key Assignments K, About A. About used to take "b" because Key
+        // Assignments held A.
+        AddWired(help, "&About", () =>
         {
             var dialog = new Dialogs.AboutDialog
             {
