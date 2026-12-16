@@ -7,6 +7,7 @@ namespace Radios.Tests
     /// article, at every verbosity. Its key keeps its name, so every caller
     /// changes with it.
     /// </summary>
+    [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class BandEnteringWordsTests
     {
         [Fact]
