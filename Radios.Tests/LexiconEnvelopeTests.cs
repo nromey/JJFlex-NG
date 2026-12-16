@@ -1416,6 +1416,11 @@ namespace Radios.Tests
                 // Junk box 2026-11-08 (#911): push to talk or the lock refused
                 // while another station transmits on the radio. DRAFT PROSE.
                 "audio.ptt.another_station_transmitting",
+                // Junk box 2026-12-15, batch 34 repair round 1 (#1419): the radio
+                // dropped our key itself while push to talk or the lock still
+                // asked for it (the bench of 2026-12-16: the offset moved the
+                // transmit frequency into the band). DRAFT PROSE.
+                "audio.ptt.radio_ended_transmission",
                 // Junk box 2026-11-11, batch 7 (#210): the test tone started on
                 // its own source in a session whose microphone could not be
                 // opened, said once per connection. A local start, not proof

@@ -5954,7 +5954,9 @@ public partial class MainWindow : UserControl
     internal void RadioStoppedTransmitting()
     {
         if (_pttController == null || !_pttController.IsTransmitting) return;
-        EndTransmitOutsideTheEdges("the radio stopped transmitting on its own", () => _pttController.EscapeUnlock());
+        // Says that the radio ended it, when our key still asked for it (#1419,
+        // repair round 1); our own ending already on its way stays the unlock.
+        EndTransmitOutsideTheEdges("the radio stopped transmitting on its own", () => _pttController.RadioEndedTransmission());
     }
 
     /// <summary>
@@ -7795,6 +7797,10 @@ public partial class MainWindow : UserControl
         // is spoken as "SWR not measured" rather than borrowed from a meter we
         // have measured lying (1.008 off an open port, 2026-08-22).
         float capturedSwr = newState ? float.NaN : RigControl.TuneCycleSettledComputedSwr;
+        // The radio's refusal warning arrives milliseconds after this write, so
+        // the notice its answer watch closes is opened before it (#1419, repair
+        // round 1); the watch below only extends it.
+        if (newState) RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
         RigControl.TxTune = newState;
         // A new owner for what is said about this carrier (#1127, repair round 2).
         if (newState) TuneAnswers.Started("a new tune carrier was asked for");
@@ -8176,6 +8182,10 @@ public partial class MainWindow : UserControl
         }
         // ATU tune uses FlexTunerOn which handles auto/manual tuner logic
         _oldSwr = "";
+        // The radio's refusal warning comes milliseconds after the write, so the
+        // notice the watch below closes is opened before it (#1419, repair round
+        // 1); the watch only extends it.
+        RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
         RigControl.FlexTunerOn = true;
         TuneAnswers.Started("an ATU tune was asked for");   // a carrier too (#1127, repair round 2)
         _pttController?.NoteAtuTuning(true);   // #571, Astra B6: an ATU cycle is RF; see ToggleTuneCarrier
@@ -8185,6 +8195,24 @@ public partial class MainWindow : UserControl
     }
 
     private DispatcherTimer? _atuRefusalWatch;
+
+    /// <summary>
+    /// An automatic tuner start whose latch cleared before its answer (#1419,
+    /// repair round 1, the second check's N4): the refusal to say, or null.
+    /// The radio's reading when it still refuses and is not transmitting;
+    /// otherwise its warning held back for this watch, unless the interlock
+    /// has since stopped refusing. Closes the notice's watch either way.
+    /// </summary>
+    internal static Radios.TuneReading? AtuRefusalAfterTheLatch(FlexBase rig)
+    {
+        Radios.TuneReading now = rig.ReadTuneStanding();
+        if (now.RadioRefuses && !now.Transmitting)
+        {
+            rig.RefusalNotice.WatchClosed(saidRefusal: true);
+            return now;
+        }
+        return rig.RefusalNotice.WatchClosedUnanswered();
+    }
 
     private void StopAtuRefusalWatch()
     {
@@ -8224,8 +8252,25 @@ public partial class MainWindow : UserControl
             if (step == Radios.RefusalWatchStep.Wait) return;
             StopAtuRefusalWatch();
             bool refused = step == Radios.RefusalWatchStep.Refused;
-            rig.RefusalNotice.WatchClosed(saidRefusal: refused);
-            Tracing.TraceLine($"ATU start: the radio's answer: {step} after {waited.ElapsedMilliseconds} ms, it reads {answer.Last}", TraceLevel.Info);
+            // The latch cleared before the window ended (an ATU status came
+            // first, or a stop) on a radio still here (#1419, repair round 1,
+            // N4): a refusal the radio still reads, or its warning held back
+            // for this watch, is still said. A different radio, or a session
+            // gone, says nothing.
+            Radios.TuneReading? lateRefusal = null;
+            if (refused) rig.RefusalNotice.WatchClosed(saidRefusal: true);
+            else if (step == Radios.RefusalWatchStep.Abandon && ReferenceEquals(RigControl, rig) && _radioPowerOn && rig.IsConnected)
+                lateRefusal = AtuRefusalAfterTheLatch(rig);
+            else rig.RefusalNotice.WatchClosed(saidRefusal: false);
+            Tracing.TraceLine($"ATU start: the radio's answer: {step} after {waited.ElapsedMilliseconds} ms, it reads {answer.Last}"
+                + (lateRefusal != null ? "; the latch cleared first and the refusal is said" : ""), TraceLevel.Info);
+            if (lateRefusal is { } late)
+            {
+                EarconPlayer.ATUFailTone();
+                Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(late), Radios.TuneAnswer.NotKeyedIntent,
+                    VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TuneNotKeyed);
+                return;
+            }
             if (!refused) return;
             _oldSwr = "";
             rig.FlexTunerOn = false;

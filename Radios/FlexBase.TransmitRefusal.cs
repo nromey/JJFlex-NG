@@ -35,12 +35,28 @@ namespace Radios
         /// <summary>
         /// The radio itself confirms our key: our Mox (<see cref="Transmit"/>,
         /// which FlexLib sets on our own write, before any status) AND the
-        /// radio's interlock in a transmission. Our Mox alone is our own echo:
-        /// on 2026-12-15 at 5.340 the 8600 refused with its interlock NotReady
-        /// the whole time while Mox read true, and the Fix tool's audit said
-        /// "the radio confirmed transmitting" (#1419).
+        /// radio's interlock reading Transmitting, on no other client's account.
+        /// Our Mox alone is our own echo: on 2026-12-15 at 5.340 the 8600
+        /// refused with its interlock NotReady the whole time while Mox read
+        /// true, and the Fix tool's audit said "the radio confirmed
+        /// transmitting" (#1419).
         /// </summary>
-        public bool RadioConfirmsOurKey => Transmit && RadioInterlockReportsTransmit;
+        /// <remarks>
+        /// Not the busy reading (<see cref="RadioInterlockReportsTransmit"/>):
+        /// that admits PTTRequested and UnkeyRequested, which the radio reports
+        /// before RF and during the unkey, and FlexLib sets Mox in both, so a
+        /// poll landing on either confirmed a key the radio never carried
+        /// (repair round 1, Codex's blocker).
+        /// </remarks>
+        public bool RadioConfirmsOurKey
+        {
+            get
+            {
+                if (!Transmit) return false;
+                TuneReading now = ReadTuneStanding();
+                return now.Transmitting && !now.AnotherClient;
+            }
+        }
 
         /// <summary>
         /// The radio's own message (<c>messageReceivedHandler</c>). A refusal
@@ -70,7 +86,17 @@ namespace Radios
         /// a reading that no longer refuses ends the refusal the notice holds.</summary>
         private void NoteInterlockForRefusals()
         {
-            try { RefusalNotice.InterlockReported(ReadTuneStanding()); }
+            try
+            {
+                TuneReading now = ReadTuneStanding();
+                RefusalNotice.InterlockReported(now);
+                // A refusal sentence not yet heard is retired once the radio no
+                // longer refuses (repair round 1): a cut copy must not come back
+                // after the operator has moved into the band, or while the radio
+                // transmits.
+                if (!now.RadioRefuses)
+                    ScreenReaderOutput.Supersede(Speech.SpeechSubject.TransmitRadioRefused, "the radio no longer refuses");
+            }
             catch (Exception ex) { Tracing.TraceLine("NoteInterlockForRefusals: " + ex.Message, TraceLevel.Error); }
         }
     }

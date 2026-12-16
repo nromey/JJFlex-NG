@@ -93,7 +93,7 @@ namespace Radios.Tests
         {
             var notice = new TransmitRefusalNotice();
             Assert.True(notice.RadioWarningShouldSpeak(Refusing, 1000, out _));
-            Assert.False(notice.RadioWarningShouldSpeak(Refusing, 5000, out string why));   // the radio repeats it
+            Assert.False(notice.RadioWarningShouldSpeak(Refusing, 5000, out string why));   // the radio's copy at the unkey
             Assert.Contains("already", why);
             notice.InterlockReported(Ready);                                                    // the refusal ended
             Assert.True(notice.RadioWarningShouldSpeak(Refusing, 9000, out _));                // a new one is said
@@ -140,6 +140,51 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void A_warning_held_back_for_a_watch_with_no_verdict_is_handed_back_once()
+        {
+            // Repair round 1: a short press released before its answer used to
+            // lose the radio's warning, held back for a watch that then ended
+            // silently.
+            var notice = new TransmitRefusalNotice();
+            notice.WatchOpened(1000);
+            Assert.False(notice.RadioWarningShouldSpeak(Refusing, 1004, out _));
+            TuneReading? held = notice.WatchClosedUnanswered();
+            Assert.Equal(Refusing, held);
+            Assert.False(notice.RadioWarningShouldSpeak(Refusing, 1500, out string why));   // the unkey's copy: already said
+            Assert.Contains("already", why);
+            notice.WatchOpened(5000);
+            Assert.Null(notice.WatchClosedUnanswered());                                  // control: nothing was held back
+        }
+
+        [Fact]
+        public void A_held_back_warning_is_dropped_when_the_refusal_ends_or_the_watch_answers()
+        {
+            var notice = new TransmitRefusalNotice();
+            notice.WatchOpened(1000);
+            notice.RadioWarningShouldSpeak(Refusing, 1004, out _);
+            notice.InterlockReported(Ready);                                              // moved into the band
+            Assert.Null(notice.WatchClosedUnanswered());
+
+            notice.WatchOpened(5000);
+            notice.RadioWarningShouldSpeak(Refusing, 5004, out _);
+            notice.WatchClosed(saidRefusal: false);                                       // the watch had its own verdict
+            notice.WatchOpened(9000);
+            Assert.Null(notice.WatchClosedUnanswered());
+        }
+
+        [Fact]
+        public void Opening_again_while_open_keeps_a_warning_already_held_back()
+        {
+            // A host that opens the notice before its keying write and its watch
+            // after it (the tune carrier, repair round 1).
+            var notice = new TransmitRefusalNotice();
+            notice.WatchOpened(1000);
+            notice.RadioWarningShouldSpeak(Refusing, 1004, out _);
+            notice.WatchOpened(1010);
+            Assert.Equal(Refusing, notice.WatchClosedUnanswered());
+        }
+
+        [Fact]
         public void A_warning_with_no_refusal_reading_is_not_said()
         {
             var notice = new TransmitRefusalNotice();
@@ -168,7 +213,45 @@ namespace Radios.Tests
             string wait = SourceMember.CSharp(src, "private bool WaitForMox(FlexBase rig, bool wantKeyed)");
             Assert.Contains("wantKeyed ? rig.RadioConfirmsOurKey : !rig.Transmit", wait);
             string rig = Read("Radios/FlexBase.TransmitRefusal.cs");
-            Assert.Contains("public bool RadioConfirmsOurKey => Transmit && RadioInterlockReportsTransmit;", rig);
+            string confirms = SourceMember.CSharp(rig, "public bool RadioConfirmsOurKey");
+            // An actual Transmitting report on our account (repair round 1), not
+            // the busy reading, which admits PTTRequested and UnkeyRequested.
+            Assert.Contains("if (!Transmit) return false;", confirms);
+            Assert.Contains("return now.Transmitting && !now.AnotherClient;", confirms);
+            Assert.DoesNotContain("RadioInterlockReportsTransmit", confirms.Substring(confirms.IndexOf('{')));
+        }
+
+        [Fact]
+        public void The_health_tick_steps_the_push_to_talk_answer_first()
+        {
+            // The one line that makes the push to talk answer run in the app
+            // (the second check's M1: nothing pinned it).
+            string src = Read("JJFlexWpf/PttSafetyController.cs");
+            string tick = SourceMember.CSharp(src, "private void AlcTimerTick(object? sender, EventArgs e)");
+            int step = tick.IndexOf("StepRadioRefusalWatch();", StringComparison.Ordinal);
+            int idle = tick.IndexOf("if (State == PttState.Idle && !ExternalTransmitWatch)", StringComparison.Ordinal);
+            Assert.True(idle > 0, "the tick's idle return is not where this test reads it");
+            Assert.True(step > 0 && step < idle, "the health tick no longer steps the radio's answer before its idle return");
+        }
+
+        [Fact]
+        public void Every_host_opens_the_notice_before_its_keying_write()
+        {
+            // Repair round 1 (the second check's N2): the radio's warning comes
+            // about 4 ms after the key, and a notice opened after the write could
+            // let it be said, then said again by the watch.
+            string ptt = Read("JJFlexWpf/PttSafetyController.cs");
+            string down = SourceMember.CSharp(ptt, "public void PttDown()");
+            Assert.True(down.IndexOf("OpenRadioRefusalWatch();", StringComparison.Ordinal) is int o && o > 0
+                        && o < down.IndexOf("SetTx(true);", StringComparison.Ordinal), "push to talk opens its watch after the write");
+            string locked = SourceMember.CSharp(ptt, "private void EnterLocked()");
+            Assert.True(locked.IndexOf("if (fromIdle) OpenRadioRefusalWatch();", StringComparison.Ordinal) is int l && l > 0
+                        && l < locked.IndexOf("SetTx(true);", StringComparison.Ordinal), "the lock opens its watch after the write");
+
+            string main = Read("JJFlexWpf/MainWindow.xaml.cs");
+            string toggle = SourceMember.CSharp(main, "public void ToggleTuneCarrier()");
+            Assert.True(toggle.IndexOf("if (newState) RigControl.RefusalNotice.WatchOpened(", StringComparison.Ordinal) is int t && t > 0
+                        && t < toggle.IndexOf("RigControl.TxTune = newState;", StringComparison.Ordinal), "the tune carrier opens the notice after the write");
         }
 
         [Fact]
@@ -189,6 +272,9 @@ namespace Radios.Tests
             int watch = press.IndexOf("WatchAtuStartForRefusal();", StringComparison.Ordinal);
             Assert.True(latch > 0, "the tuner's start is not where this test reads it");
             Assert.True(watch > latch, "the automatic tuner's start is not watched for the radio's refusal");
+            // Its notice is opened before the write (repair round 1).
+            int notice = press.IndexOf("RigControl.RefusalNotice.WatchOpened(", StringComparison.Ordinal);
+            Assert.True(notice > 0 && notice < latch, "the automatic tuner's start opens the notice after its write");
             string body = SourceMember.CSharp(main, "private void WatchAtuStartForRefusal()");
             Assert.Contains("new Radios.TransmitRefusalWatch(", body);
             Assert.Contains("Radios.TuneAnswer.NotKeyedSentence(answer.Last)", body);

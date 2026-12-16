@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Flex.Smoothlake.FlexLib;
 using JJFlexWpf.Tests.Infrastructure;
@@ -11,8 +12,9 @@ namespace JJFlexWpf.Tests;
 /// <summary>
 /// #1419: when the radio refuses our push to talk or our lock, the operator
 /// is told why, once, instead of "Transmitting" and the transmit tone
-/// standing. The radio's own warning is said for a key nothing of ours
-/// answers, and never beside our own answer.
+/// standing, and the key is released (ruled by Noel 2026-12-16 08:19). The
+/// radio's own warning is said for a key nothing of ours answers, and never
+/// beside our own answer. A short press is answered after its release.
 /// </summary>
 /// <remarks>
 /// <b>Windowless.</b> Every test asserts
@@ -32,6 +34,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
     private readonly List<string> _said = new();
     private readonly List<string> _radioSaid = new();
     private readonly List<string> _status = new();
+    private readonly List<string> _holdEnded = new();
     private long _offset;
 
     public RadioRefusalWatchTests()
@@ -44,6 +47,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
             // timed by the real clock, and both must agree.
             RadioRefusalClock = () => Environment.TickCount64 + _offset,
             RadioRefusalSaid = _said.Add,
+            HoldEndedByApp = _holdEnded.Add,
         };
         _r.Rig.SuppressSpeech = true;
         _r.Rig.RadioRefusalSaid = _radioSaid.Add;
@@ -91,7 +95,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
     private static string OutOfBand => Lexicon.Get("audio.tune.refused_out_of_band");
 
     [Fact]
-    public void Push_to_talk_the_radio_refuses_says_why_once()
+    public void Push_to_talk_the_radio_refuses_says_why_once_and_drops_our_request()
     {
         AssertTheDeskIsSafe();
         TheRadioRefuses();
@@ -100,15 +104,22 @@ public sealed class RadioRefusalWatchTests : IDisposable
 
         TickAfter(1000);
         Assert.Empty(_said);                         // NotReady at the press proves nothing yet
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
         TickAfter(1000);
         Assert.Equal(new[] { OutOfBand }, _said);
         Assert.Equal(OutOfBand, _status[^1]);        // "Transmitting" no longer stands on the status line
+        // Ruled 2026-12-16: the key is released while still held, and the
+        // window latches the hold so the held key keys nothing again.
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
+        Assert.False(_controller.IsTransmitting);
+        Assert.Equal(1, _controller.RefusalReleases);
+        Assert.Equal(new[] { "the radio refused the key" }, _holdEnded);
         TickAfter(1000);
         Assert.Equal(new[] { OutOfBand }, _said);    // once
     }
 
     [Fact]
-    public void The_lock_the_radio_refuses_says_why()
+    public void The_lock_the_radio_refuses_says_why_and_unlocks()
     {
         AssertTheDeskIsSafe();
         TheRadioRefuses();
@@ -116,10 +127,12 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);
         TickAfter(2000);
         Assert.Equal(new[] { OutOfBand }, _said);
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
+        Assert.Empty(_holdEnded);                    // a lock holds no key down
     }
 
     [Fact]
-    public void A_key_the_radio_takes_says_nothing_more()
+    public void A_key_the_radio_takes_says_nothing_more_and_stays_keyed()
     {
         AssertTheDeskIsSafe();
         _r.Interlock(InterlockState.Ready);
@@ -127,6 +140,8 @@ public sealed class RadioRefusalWatchTests : IDisposable
         _r.Interlock(InterlockState.Transmitting);
         TickAfter(2000);
         Assert.Empty(_said);
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
+        Assert.Equal(0, _controller.RefusalReleases);
     }
 
     [Fact]
@@ -143,14 +158,73 @@ public sealed class RadioRefusalWatchTests : IDisposable
     }
 
     [Fact]
-    public void A_key_released_before_the_answer_is_not_answered()
+    public void A_short_press_released_before_the_answer_is_still_answered()
+    {
+        // Repair round 1 (the second check's N1): a press shorter than the
+        // answer used to be abandoned at its release, and the radio's warning,
+        // held for the watch, was lost with it. Nothing was said at all.
+        AssertTheDeskIsSafe();
+        TheRadioRefuses();
+        _controller.PttDown();
+        TheRadioWarns();                             // about 4 ms after the key: held for the watch
+        _controller.PttUp();
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
+        TickAfter(1000);
+        Assert.Empty(_said);
+        TickAfter(1000);
+        Assert.Equal(new[] { OutOfBand }, _said);
+        Assert.Equal(OutOfBand, _status[^1]);
+        Assert.Empty(_radioSaid);                    // not said twice
+        Assert.Empty(_holdEnded);                    // the key was already up
+        Assert.Equal(0, _controller.RefusalReleases);
+        TheRadioWarns();                             // the copy at our unkey
+        Assert.Empty(_radioSaid);
+    }
+
+    [Fact]
+    public void A_short_press_whose_reading_cleared_still_says_the_warning_held_for_it()
+    {
+        // The radio's reading no longer refuses when the window ends, with no
+        // interlock report between (the fixture does not wire that handler; a
+        // report that the refusal ended drops the held warning, pinned in
+        // Radios.Tests): the warning held back for this key is said.
+        AssertTheDeskIsSafe();
+        TheRadioRefuses();
+        _controller.PttDown();
+        TheRadioWarns();
+        _controller.PttUp();
+        _r.Interlock(InterlockState.Ready);
+        Reason(InterlockReason.None);
+        TickAfter(2000);
+        Assert.Equal(new[] { OutOfBand }, _said);
+        Assert.Empty(_radioSaid);
+    }
+
+    [Fact]
+    public void A_short_press_the_radio_took_says_nothing()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        _controller.PttUp();
+        TickAfter(2000);
+        Assert.Empty(_said);
+    }
+
+    [Fact]
+    public void A_new_press_abandons_the_last_ones_answer()
     {
         AssertTheDeskIsSafe();
         TheRadioRefuses();
         _controller.PttDown();
         _controller.PttUp();
+        _r.Interlock(InterlockState.Ready);
+        Reason(InterlockReason.None);
+        _controller.PttDown();                       // the next press owns the answer
+        _r.Interlock(InterlockState.Transmitting);
         TickAfter(2000);
         Assert.Empty(_said);
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
     }
 
     [Fact]
@@ -163,7 +237,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.Empty(_radioSaid);
         TickAfter(2000);
         Assert.Equal(new[] { OutOfBand }, _said);
-        TheRadioWarns();                             // and repeats it while the key is held
+        TheRadioWarns();                             // and sends it again at our unkey
         Assert.Empty(_radioSaid);
     }
 
@@ -210,5 +284,76 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.True(_r.Rig.RadioConfirmsOurKey);
         _r.MoxCache(false);
         Assert.False(_r.Rig.RadioConfirmsOurKey);
+    }
+
+    [Fact]
+    public void A_key_the_radio_is_still_asking_for_or_ending_is_not_confirmed()
+    {
+        // Repair round 1 (Codex's blocker): FlexLib sets Mox in PTTRequested and
+        // in UnkeyRequested, and the busy reading admits both, so a poll landing
+        // on either confirmed a key the radio never carried.
+        AssertTheDeskIsSafe();
+        _r.MoxCache(true);
+        foreach (var state in new[] { InterlockState.PTTRequested, InterlockState.UnkeyRequested })
+        {
+            _r.Interlock(state);
+            Assert.True(_r.Rig.RadioInterlockReportsTransmit, state + ": control, the busy reading says keyed");
+            Assert.False(_r.Rig.RadioConfirmsOurKey, state + " confirmed our key");
+        }
+        _r.Interlock(InterlockState.Transmitting);
+        TxClient(0x7777);                            // another client's carrier
+        Assert.False(_r.Rig.RadioConfirmsOurKey);
+    }
+
+    [Fact]
+    public void An_automatic_tuner_start_whose_latch_cleared_first_still_has_its_refusal()
+    {
+        // Repair round 1 (the second check's N4): an ATU status arriving before
+        // the answer cleared the tuner latch, the watch abandoned, and the
+        // refusal went unsaid. What the window's abandon now asks.
+        AssertTheDeskIsSafe();
+        TheRadioRefuses();
+        _r.Rig.RefusalNotice.WatchOpened(Environment.TickCount64);
+        Assert.Equal(_r.Rig.ReadTuneStanding(), MainWindow.AtuRefusalAfterTheLatch(_r.Rig));   // still refusing: said
+
+        _r.Rig.RefusalNotice.WatchOpened(Environment.TickCount64);
+        TheRadioWarns();                             // held back for the watch
+        Assert.Empty(_radioSaid);
+        var refusing = _r.Rig.ReadTuneStanding();
+        _r.Interlock(InterlockState.Ready);
+        Reason(InterlockReason.None);
+        Assert.Equal(refusing, MainWindow.AtuRefusalAfterTheLatch(_r.Rig));                    // its warning: said
+
+        _r.Rig.RefusalNotice.WatchOpened(Environment.TickCount64);
+        Assert.Null(MainWindow.AtuRefusalAfterTheLatch(_r.Rig));                               // control: an ordinary stop says nothing
+    }
+
+    [Fact]
+    public void The_radio_ending_our_lock_itself_says_so_without_microphone_advice()
+    {
+        // The bench of 2026-12-16: the offset moved the transmit frequency into
+        // the band while locked, the radio dropped our key itself, and all that
+        // was said was "Receiving on slice A" and the microphone advice.
+        AssertTheDeskIsSafe();
+        var speaking = new PttSafetyController(() => _r.Rig, () => true,
+            new PttConfig { ChirpEnabled = false, SpeechEnabled = true }, _ => { });
+        try
+        {
+            _r.Interlock(InterlockState.Ready);
+            speaking.ToggleLock();
+            Assert.Equal(PttSafetyController.PttState.Locked, speaking.State);   // control
+            _r.Interlock(InterlockState.Receive);
+            speaking.RadioEndedTransmission();
+            Assert.Equal(PttSafetyController.PttState.Idle, speaking.State);
+            string said = ScreenReaderOutput.RecentMessages.FirstOrDefault() ?? "";
+            string ended = Lexicon.Get("audio.ptt.radio_ended_transmission", ("receiving", "")).Trim();
+            Assert.StartsWith(ended, said);
+            Assert.DoesNotContain("microphone", said, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (speaking.IsTransmitting) speaking.EscapeUnlock();
+            speaking.Dispose();
+        }
     }
 }

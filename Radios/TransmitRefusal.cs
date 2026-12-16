@@ -97,10 +97,18 @@ namespace Radios
     /// another program's key), the radio's warning is spoken, when the
     /// radio's interlock reads a refusal.</item>
     /// <item>Either way a refusal is said once while it stands: the radio
-    /// repeats its warning every few seconds while a key is held, and a
-    /// refusal a watch has already said is not said again by the warning.
-    /// It may be said again once the interlock has stopped refusing, or
-    /// when we key again (every key of ours gets its own answer).</item>
+    /// sends its warning in answer to each key command AND each unkey command
+    /// while its interlock refuses (the 8600's trace of 2026-12-15: about 4 ms
+    /// after the key, and in the same millisecond as our unkey; nothing in
+    /// between), and a refusal a watch has already said is not said again by
+    /// the unkey's copy. It may be said again once the interlock has stopped
+    /// refusing, or when we key again (every key of ours gets its own
+    /// answer).</item>
+    /// <item>A warning held back for a watch is kept, so it is not lost when
+    /// that watch ends without a verdict of its own (repair round 1): the host
+    /// takes it with <see cref="WatchClosedUnanswered"/>. A report that the
+    /// interlock no longer refuses drops it, so it is never said after the
+    /// refusal ended.</item>
     /// </list>
     /// <para>Thread-safe: the warning arrives on FlexLib's reader thread and
     /// the watches run on the UI thread.</para>
@@ -114,33 +122,63 @@ namespace Radios
         private readonly object _gate = new();
         private long _watchOpenUntil = long.MinValue;
         private bool _said;
+        private TuneReading? _heldBack;
 
-        /// <summary>A watch of ours opened for a new key: a new answer is owed.</summary>
+        /// <summary>
+        /// A watch of ours opened for a new key: a new answer is owed. Opened
+        /// again while one is still open (a host that opens the notice before
+        /// its keying write and its watch after it, repair round 1), it only
+        /// extends the window and keeps a warning already held back.
+        /// </summary>
         public void WatchOpened(long nowMs)
         {
             lock (_gate)
             {
+                bool open = nowMs < _watchOpenUntil;
                 _watchOpenUntil = nowMs + TuneAnswer.WaitMs + WatchGraceMs;
                 _said = false;
+                if (!open) _heldBack = null;
             }
         }
 
-        /// <summary>The watch is done; <paramref name="saidRefusal"/> when it said a refusal.</summary>
+        /// <summary>The watch is done; <paramref name="saidRefusal"/> when it said a refusal. A warning held back for it is dropped.</summary>
         public void WatchClosed(bool saidRefusal)
         {
             lock (_gate)
             {
                 _watchOpenUntil = long.MinValue;
+                _heldBack = null;
                 if (saidRefusal) _said = true;
             }
         }
 
+        /// <summary>
+        /// The watch is done with no verdict of its own (a short press released
+        /// before its answer, the tuner's latch cleared first): the reading the
+        /// radio's warning was held back with, when one was and the refusal has
+        /// not been said, which then counts as said; otherwise null (repair
+        /// round 1).
+        /// </summary>
+        public TuneReading? WatchClosedUnanswered()
+        {
+            lock (_gate)
+            {
+                _watchOpenUntil = long.MinValue;
+                TuneReading? held = _heldBack;
+                _heldBack = null;
+                if (held == null || _said) return null;
+                _said = true;
+                return held;
+            }
+        }
+
         /// <summary>The radio's interlock reported: a reading that no longer
-        /// refuses ends the refusal, so the next one is said.</summary>
+        /// refuses ends the refusal, so the next one is said, and a warning held
+        /// back for it is dropped.</summary>
         public void InterlockReported(TuneReading now)
         {
             if (now.RadioRefuses) return;
-            lock (_gate) _said = false;
+            lock (_gate) { _said = false; _heldBack = null; }
         }
 
         /// <summary>
@@ -151,7 +189,12 @@ namespace Radios
         {
             lock (_gate)
             {
-                if (nowMs < _watchOpenUntil) { why = "a watch of ours answers this key"; return false; }
+                if (nowMs < _watchOpenUntil)
+                {
+                    if (now.RadioRefuses) _heldBack = now;
+                    why = "a watch of ours answers this key";
+                    return false;
+                }
                 if (!now.RadioRefuses) { why = "the radio's interlock does not read as refusing"; return false; }
                 if (_said) { why = "this refusal has already been said"; return false; }
                 _said = true;

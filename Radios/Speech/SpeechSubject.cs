@@ -181,6 +181,14 @@ namespace Radios.Speech
         public const string TransmitRadioRefused = "transmit-radio-refused";
 
         /// <summary>
+        /// The radio dropped a key of ours itself while push to talk or the
+        /// lock still asked for it (#1419, repair round 1): the sentence that
+        /// says so in place of a bare "Receiving". Critical, like the unkey it
+        /// replaces.
+        /// </summary>
+        public const string TransmitRadioEnded = "transmit-radio-ended";
+
+        /// <summary>
         /// The tune reminder (#860): the carrier has been up the set length.
         /// Critical, because a carrier left on is RF nobody means to be sending.
         /// Tune going off, however it goes, retires one still unheard, and a
