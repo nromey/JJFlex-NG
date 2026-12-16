@@ -200,13 +200,15 @@ namespace Radios.Tests
             string handler = SourceMember.CSharp(main, "private void FlexAntTuneStartStopHandler(FlexBase.FlexAntTunerArg e)");
             Assert.Contains("bool atuStart = IsAtuCycleStart(e.Status, atuRunning);", handler);
             Assert.Contains("_pttController?.NoteAtuTuning(atuStart);", handler);
-            string tx = SourceMember.CSharp(main, "private void TransmitChangeHandler(object sender, bool transmit)");
-            Assert.Contains("_pttController?.NoteRadioTransmit(transmit);", tx);
+            // The handler judges a rise where it was raised, then hands on (#1392).
+            Assert.Contains("OnTransmitChange(transmit, rise);", SourceMember.CSharp(main, "private void TransmitChangeHandler(object sender, bool transmit)"));
+            string tx = SourceMember.CSharp(main, "private void OnTransmitChange(bool transmit, FlexBase.CarrierRise rise)");
+            Assert.Contains("_pttController?.NoteRadioTransmit(transmit, rise);", tx);
 
             string ctl = ReadSource("JJFlexWpf/PttSafetyController.cs");
             Assert.Contains("_transmitEpisode.RfIs(_rfCommandedOn || _externalWatchers > 0 || _radioReportsTransmit || _tuneCarrierOn || _atuTuning)",
                 SourceMember.CSharp(ctl, "private void NoteRf()"));
-            Assert.Contains("if (!on) { _tuneCarrierOn = false; _atuTuning = false; }", SourceMember.CSharp(ctl, "public void NoteRadioTransmit(bool on)"));
+            Assert.Contains("if (!on) { _tuneCarrierOn = false; _atuTuning = false; }", SourceMember.CSharp(ctl, "public void NoteRadioTransmit(bool on, Radios.FlexBase.CarrierRise rise = default)"));
         }
 
         [Fact]

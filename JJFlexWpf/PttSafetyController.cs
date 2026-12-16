@@ -667,7 +667,11 @@ namespace JJFlexWpf
         /// radio's own timeout or another client dropped must not leave a flag
         /// standing that would hide the next off-to-on edge.
         /// </summary>
-        public void NoteRadioTransmit(bool on)
+        /// <param name="on">The radio's transmit state, following FlexLib's Mox.</param>
+        /// <param name="rise">For a rise, what it was, judged on the thread that
+        /// raised it (<see cref="Radios.FlexBase.JudgeCarrierRise"/>); without
+        /// one, a rise plays no transmit beep of its own (#1392).</param>
+        public void NoteRadioTransmit(bool on, Radios.FlexBase.CarrierRise rise = default)
         {
             _radioReportsTransmit = on;
             // The radio says it keyed: a VOX send's rising tri-tone, owed to
@@ -676,10 +680,69 @@ namespace JJFlexWpf
             // the moment our own software key is withdrawn while a hand mic or
             // foot switch still holds the carrier (Codex's second re-check,
             // B1). The falling tone waits for real receive instead.
-            if (on) RadioKeyedForOwedStartTone();
+            bool owedPaid = on && RadioKeyedForOwedStartTone();
+            // Otherwise, a transmission this station's radio started on its own
+            // (VOX, a foot switch, a hand mic) gets the same beep as one we key
+            // (#1392, Noel 2026-12-12).
+            if (on && !owedPaid) RadioKeyedItselfTone(rise);
             if (!on) { _tuneCarrierOn = false; _atuTuning = false; }
             NoteRf();
         }
+
+        /// <summary>
+        /// The transmit beep for a transmission this station's radio keyed
+        /// itself (#1392): VOX, a foot switch or a hand microphone. The same
+        /// rising tone push to talk plays, in the family it would choose (the
+        /// three notes when the carrier goes out on a slice other than the
+        /// selected one), under the same chirp switch; its falling tone is owed
+        /// to the radio's real receive, as every falling cue is (ruled
+        /// 2026-11-04), never to FlexLib's Mox falling.
+        /// </summary>
+        /// <remarks>
+        /// Never on the momentary Mox inside an unkey (#957: every unkey of
+        /// ours on the 8600 reports one), never on our own key's echo, never on
+        /// another station's carrier (that has its own notice), and never on a
+        /// rise nobody judged. A carrier nothing explains (no hardware source,
+        /// VOX off) gets no beep either: the tone claims "the radio went to
+        /// transmit on its own", and that claim needs a cause.
+        /// </remarks>
+        private void RadioKeyedItselfTone(Radios.FlexBase.CarrierRise rise)
+        {
+            if (rise.Kind != Radios.FlexBase.CarrierRiseKind.NotAsked) return;
+            // This controller's own RF, whatever the rig's record says: its own
+            // key, a send or check it watches, the tune carrier, the tuner.
+            if (State != PttState.Idle || _rfCommandedOn || _externalWatchers > 0 || _tuneCarrierOn || _atuTuning)
+            {
+                Tracing.TraceLine("PTT: a carrier rise during our own transmit activity; no second transmit beep", TraceLevel.Info);
+                return;
+            }
+            Radios.FlexBase? rig = null;
+            try { rig = _getRigControl(); } catch { }
+            string? cause = rig?.WhatKeyedThisStation();
+            if (cause == null)
+            {
+                Tracing.TraceLine("PTT: the radio reported a carrier no key of ours asked for, with no hardware source"
+                    + " and VOX off; no transmit beep", TraceLevel.Info);
+                return;
+            }
+            if (!_config.ChirpEnabled)
+            {
+                Tracing.TraceLine("PTT: the radio keyed itself (" + cause + "); the transmit beep is off", TraceLevel.Info);
+                return;
+            }
+            bool elsewhere = Radios.TransmitSliceNotice.PlaysTones(rig!, _config.ChirpEnabled);
+            Tracing.TraceLine("PTT: the radio keyed itself (" + cause + "); the transmit "
+                + (elsewhere ? "three-note tone" : "beep") + " plays and its falling tone is owed to real receive", TraceLevel.Info);
+            Interlocked.Increment(ref _radioKeyedStartTonesPlayed);
+            if (elsewhere) EarconPlayer.TxElsewhereStartTone();
+            else EarconPlayer.TxStartTone();
+            OweStopToneAtRealReceive(elsewhere ? FallingTone.Elsewhere : FallingTone.Chirp, origin: rise.Origin);
+        }
+
+        private int _radioKeyedStartTonesPlayed;
+
+        /// <summary>For tests: how many rising tones a transmission the radio keyed itself has played.</summary>
+        internal int RadioKeyedStartTonesPlayed => Volatile.Read(ref _radioKeyedStartTonesPlayed);
 
         /// <summary>The operator's tune carrier (Ctrl+Shift+T, the Transmit menu, the Tune button) went up or down.</summary>
         public void NoteTuneCarrier(bool on) { _tuneCarrierOn = on; NoteRf(); }
@@ -1678,19 +1741,20 @@ namespace JJFlexWpf
         /// </summary>
         public void EndEdgeTonesWithConnection() => ForgetEdgeTones();
 
-        /// <summary>The radio reported it keyed: a rising tri-tone owed to that edge plays, and its falling one is owed.</summary>
-        private void RadioKeyedForOwedStartTone()
+        /// <summary>The radio reported it keyed: a rising tri-tone owed to that edge plays, and its falling one is owed. True when it played.</summary>
+        private bool RadioKeyedForOwedStartTone()
         {
             long gen;
             lock (_edgeToneLock)
             {
-                if (!_edgeStartOwed) return;
+                if (!_edgeStartOwed) return false;
                 _edgeStartOwed = false;
                 gen = _edgeToneGeneration;
                 _edgeStartTonesPlayed++;
             }
             EarconPlayer.TxElsewhereStartTone();
             OweStopToneAtRealReceive(FallingTone.Elsewhere, gen);
+            return true;
         }
 
         /// <summary>

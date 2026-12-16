@@ -5904,6 +5904,18 @@ public partial class MainWindow : UserControl
 
     private void TransmitChangeHandler(object sender, bool transmit)
     {
+        // A rise is judged HERE, on the thread that raised it, before the
+        // hand-off below (#1392): by the time the UI thread runs, the radio's
+        // interlock may already have left the UnkeyRequested that marks the
+        // momentary Mox inside an unkey (#957), and that blip must not beep.
+        var rise = transmit && sender is FlexBase risen
+            ? risen.JudgeCarrierRise()
+            : FlexBase.CarrierRise.NotJudged;
+        OnTransmitChange(transmit, rise);
+    }
+
+    private void OnTransmitChange(bool transmit, FlexBase.CarrierRise rise)
+    {
         if (!Dispatcher.CheckAccess())
         {
             // BeginInvoke, NEVER Invoke — raised from FlexLib's sequential
@@ -5912,7 +5924,7 @@ public partial class MainWindow : UserControl
             // thread is busy. Same wedge class as FeatureLicenseChanged
             // (#402). Queued is safe: button text is last-writer-wins and
             // EscapeUnlock is idempotent.
-            Dispatcher.BeginInvoke(() => TransmitChangeHandler(sender, transmit));
+            Dispatcher.BeginInvoke(() => OnTransmitChange(transmit, rise));
             return;
         }
 
@@ -5921,7 +5933,8 @@ public partial class MainWindow : UserControl
         // The radio's own word on RF, to the transmit episode (#571, Astra
         // B6): a transmission VOX or a hand mic keyed is a transmission, and an
         // unheard "you are no longer on the air" must not be replayed into it.
-        _pttController?.NoteRadioTransmit(transmit);
+        // A rise the radio keyed itself also gets the transmit beep (#1392).
+        _pttController?.NoteRadioTransmit(transmit, rise);
 
         // Update Transmit button visual
         TransmitButton.Content = transmit ? "TX On" : "Transmit";

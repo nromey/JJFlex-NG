@@ -373,7 +373,7 @@ namespace Radios.Tests
             Assert.Contains("NoteRf();", setTx);
             Assert.Contains("NoteRf();", Body(src, "public void BeginExternalTransmitWatch()"));
             Assert.Contains("NoteRf();", Body(src, "public void EndExternalTransmitWatch()"));
-            Assert.Contains("NoteRf();", Body(src, "public void NoteRadioTransmit(bool on)"));
+            Assert.Contains("NoteRf();", Body(src, "public void NoteRadioTransmit(bool on, Radios.FlexBase.CarrierRise rise = default)"));
             Assert.Contains("NoteRf();", Body(src, "public void NoteTuneCarrier(bool on)"));
             Assert.Contains("NoteRf();", Body(src, "public void NoteAtuTuning(bool on)"));
             // Positive control: both transmit starts still command RF through SetTx.
