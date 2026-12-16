@@ -14186,7 +14186,10 @@ namespace Radios
                 else
                 {
                     // Revoked by a drop or a teardown while queued (#596 N4).
-                    q.Enqueue(AdmittedCw(new cwText(str)), "SendCW");
+                    // The queue's own answer is returned (#1364, repair round
+                    // 1): a queue that has stopped accepting work refuses, and
+                    // the message key must not then say "Sending".
+                    return q.Enqueue(AdmittedCw(new cwText(str)), "SendCW");
                 }
             }
             return true;
@@ -14219,7 +14222,8 @@ namespace Radios
             {
                 // A character carries its connection's work generation too
                 // (#596 N4), so it rides the queue as a one-character item.
-                q.Enqueue(AdmittedCw(new cwText(c.ToString()) { IsChar = true }));
+                // The queue's answer is returned, as the string form's is.
+                return q.Enqueue(AdmittedCw(new cwText(c.ToString()) { IsChar = true }));
             }
             return true;
         }

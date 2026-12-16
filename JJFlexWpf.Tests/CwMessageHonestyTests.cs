@@ -56,12 +56,14 @@ public sealed class CwMessageHonestyTests : IDisposable
         _controller.AnotherStationTransmitting = _ => false;
         Dialogs.AudioWorkshopDialog.PttControllerSource = () => _controller;
         KeyCommands.CwBreakInDropOverride = _ => false;   // break-in on, unless a test says otherwise
+        KeyCommands.CwTransmitSliceIsCwOverride = _ => true;   // the transmit slice is CW, unless a test says otherwise
         TuneDoors.UpOverride = _ => false;
     }
 
     public void Dispose()
     {
         KeyCommands.CwBreakInDropOverride = null;
+        KeyCommands.CwTransmitSliceIsCwOverride = null;
         TuneDoors.UpOverride = null;
         FlexBase.CallsignCheckOn = _callsignCheckWas;
         ZeroPowerDoors.AtZeroOverride = null;
@@ -128,6 +130,30 @@ public sealed class CwMessageHonestyTests : IDisposable
         said = Said(() => Press(keys));
         Assert.Single(_sent);
         Assert.Contains(Sending, said);
+    }
+
+    [Fact]
+    public void A_drop_whose_cause_is_the_transmit_slice_names_the_transmit_slice_not_break_in()
+    {
+        // Repair round 1: the break-in the keyer reads is the TRANSMIT slice's.
+        // With a CW receive slice and a transmit slice in another mode, or no
+        // transmit slice of ours, "break-in is off" named the wrong cause.
+        var keys = Keys();
+        KeyCommands.CwBreakInDropOverride = _ => true;
+
+        KeyCommands.CwTransmitSliceIsCwOverride = _ => false;
+        var said = Said(() => Press(keys));
+        Assert.Equal(new[] { Lexicon.Get("settings.cw.not_sent_transmit_slice_not_cw") }, said);
+
+        KeyCommands.CwTransmitSliceIsCwOverride = _ => null;
+        said = Said(() => Press(keys));
+        Assert.Equal(new[] { Lexicon.Get("settings.cw.not_sent_no_transmit_slice") }, said);
+
+        KeyCommands.CwTransmitSliceIsCwOverride = _ => true;   // control: a CW transmit slice is break-in
+        said = Said(() => Press(keys));
+        Assert.Equal(new[] { Lexicon.Get("settings.cw.not_sent_break_in_off") }, said);
+        Assert.Empty(_sent);
+        Assert.Empty(_shown);
     }
 
     [Fact]

@@ -4103,6 +4103,12 @@ public class KeyCommands
         UpdateCWText();
     }
 
+    /// <summary>For tests: stands in for <see cref="FlexBase.CwSendWouldBeDropped"/>, which a bare rig reads as true.</summary>
+    internal static Func<FlexBase, bool>? CwBreakInDropOverride { get; set; }
+
+    /// <summary>For tests: stands in for <see cref="FlexBase.TransmitSliceIsInCw"/>, which a bare rig reads as null.</summary>
+    internal static Func<FlexBase, bool?>? CwTransmitSliceIsCwOverride { get; set; }
+
     /// <summary>
     /// A message key. The slot holds the message; the radio's mode decides
     /// whether that is keyed text or a played recording (Sprint 48 Track A,
@@ -4129,9 +4135,6 @@ public class KeyCommands
     /// the same branch.
     /// </para>
     /// </remarks>
-    /// <summary>For tests: stands in for <see cref="FlexBase.CwSendWouldBeDropped"/>, which a bare rig reads as true.</summary>
-    internal static Func<FlexBase, bool>? CwBreakInDropOverride { get; set; }
-
     protected void SendCWMessage()
     {
         int id = (int)CommandId - KeyCommandConstants.FirstMessageCommandValue;
@@ -4211,12 +4214,40 @@ public class KeyCommands
                 // out, so this says so instead of "Sending" (#1364).
                 if (CwBreakInDropOverride?.Invoke(rig) ?? rig.CwSendWouldBeDropped)
                 {
-                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: CW break-in is off and the radio is not transmitting");
                     EarconPlayer.Warning2Beep();
-                    // DRAFT PROSE (#1364): awaiting Codex and Noel.
-                    Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_break_in_off"),
-                        Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
-                        subject: Radios.Speech.SpeechSubject.MessageKey);
+                    // The break-in the keyer reads is the TRANSMIT slice's: in
+                    // any other mode FlexBase.Vox reads simple VOX, and with no
+                    // transmit slice of ours it reads off. So the cause is said
+                    // from the transmit slice's mode, not the receive slice's
+                    // (#1364, repair round 1). The condition is unchanged: the
+                    // door still refuses exactly what the keyer would drop.
+                    bool? txCw = CwTransmitSliceIsCwOverride != null
+                        ? CwTransmitSliceIsCwOverride(rig)
+                        : rig.TransmitSliceIsInCw;
+                    if (txCw == true)
+                    {
+                        _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: CW break-in is off and the radio is not transmitting");
+                        // DRAFT PROSE (#1364): awaiting Codex and Noel.
+                        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_break_in_off"),
+                            Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                            subject: Radios.Speech.SpeechSubject.MessageKey);
+                    }
+                    else if (txCw == false)
+                    {
+                        _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: the transmit slice is not in CW and the radio is not transmitting");
+                        // DRAFT PROSE (#1364, repair round 1): awaiting Codex and Noel.
+                        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_transmit_slice_not_cw"),
+                            Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                            subject: Radios.Speech.SpeechSubject.MessageKey);
+                    }
+                    else
+                    {
+                        _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: this station has no transmit slice");
+                        // DRAFT PROSE (#1364, repair round 1): awaiting Codex and Noel.
+                        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_no_transmit_slice"),
+                            Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                            subject: Radios.Speech.SpeechSubject.MessageKey);
+                    }
                     break;
                 }
                 string msg = item.Message;

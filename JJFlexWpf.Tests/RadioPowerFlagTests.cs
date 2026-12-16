@@ -59,6 +59,21 @@ public sealed class RadioPowerFlagTests
         Assert.Empty(writers);
     }
 
+    [Fact]
+    public void The_VB_send_returns_the_rigs_own_answer()
+    {
+        // Repair round 1 (the second checker's gap): the VB half of "Sending
+        // only when queued" had no watcher; "Return True" there would have
+        // passed every test.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string globals = File.ReadAllText(Path.Combine(RepoRoot(), "globals.vb")).Replace("\r\n", "\n");
+        int at = globals.IndexOf(".SendCW = Function(msg)", StringComparison.Ordinal);
+        Assert.True(at > 0, "the VB SendCW delegate moved");
+        string body = globals.Substring(at, globals.IndexOf("End Function", at, StringComparison.Ordinal) - at);
+        Assert.Contains("Then Return RigControl.SendCW(msg)", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Return True", body, StringComparison.Ordinal);
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

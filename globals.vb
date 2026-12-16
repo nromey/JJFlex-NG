@@ -2598,7 +2598,12 @@ Module globals
                             If scan IsNot Nothing Then scan.StopScan()
                         Else
                             If MemoryGroupControl Is Nothing Then MemoryGroupControl = New MemoryGroup
+                            ' The scan belongs to this connection (#1364, repair
+                            ' round 1). Set before the dialog, whose Start button
+                            ' starts the timer before the dialog returns.
+                            scanRadio = RigControl
                             MemoryScan.ShowDialog()
+                            If scanstate = scans.none Then scanRadio = Nothing
                         End If
                     End If
                 Catch ex As Exception
@@ -3311,6 +3316,14 @@ Module globals
         memory
     End Enum
     Friend scanstate As scans = scans.none
+    ''' <summary>
+    ''' The connection a running scan was started on (#1364, repair round 1).
+    ''' A scan's timer is the main window's and outlives any one radio, so each
+    ''' tick asks scan.ScanMayTouch whether the radio in hand is still this one,
+    ''' and a stale tick stops the scan instead of writing to no radio, or to a
+    ''' radio connected since. Set when a scan starts; cleared by scan.StopScan.
+    ''' </summary>
+    Friend scanRadio As FlexBase = Nothing
     Friend ReadOnly Property ScanInProcess As Boolean
         Get
             Return If(WpfMainWindow IsNot Nothing, WpfMainWindow.ScanTimerEnabled, False)
@@ -6206,6 +6219,8 @@ RadioConnected:
     ''' </summary>
     Friend Sub CloseTheRadio()
         Tracing.TraceLine("CloseTheRadio", TraceLevel.Info)
+        ' A running scan ends with its radio (#1364, repair round 1).
+        If scanstate <> scans.none Then scan.StopScan()
 
         WpfMainWindow?.UnwireRadioEvents()
         WpfMainWindow?.ShowNoRadioTitle()

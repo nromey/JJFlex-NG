@@ -130,6 +130,28 @@ namespace Radios
             catch { return null; }
         }
 
+        /// <summary>
+        /// Whether this station's TRANSMIT slice is in CW: null when there is
+        /// no valid transmit slice of ours. The CW message key reads it to say
+        /// why the keyer would drop a message (#1364, repair round 1): the
+        /// break-in <see cref="Vox"/> reads is the transmit slice's, so with a
+        /// CW receive slice and a transmit slice in another mode, "break-in is
+        /// off" would name the wrong cause. Never throws.
+        /// </summary>
+        public bool? TransmitSliceIsInCw
+        {
+            get
+            {
+                try
+                {
+                    int tx = TXVFO;
+                    if (!ValidVFO(tx) || VFOToSlice(tx) == null) return null;
+                    return TransmitSliceIsCw();
+                }
+                catch { return null; }
+            }
+        }
+
         private bool TransmitSliceIsCw()
         {
             try

@@ -303,6 +303,15 @@ Namespace My
             ' Wire scan timer tick to dispatch between linear and memory scan.
             AddHandler WpfMainWindow.ScanTimerTick,
                 Sub(s, args)
+                    ' A tick writes only to the radio its scan was started on
+                    ' (#1364, repair round 1). The timer is the window's and
+                    ' outlives the radio; with none, or another one since, the
+                    ' scan stops here instead of tuning it or throwing.
+                    If Not scan.ScanMayTouch(scanRadio, RigControl) Then
+                        JJTrace.Tracing.TraceLine("scan tick: the radio this scan was started on is gone; the scan stops", TraceLevel.Info)
+                        scan.StopScan()
+                        Return
+                    End If
                     If scanstate = scans.linear Then
                         scan.ScanTimer_Tick(s, args)
                     Else

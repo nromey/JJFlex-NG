@@ -270,6 +270,8 @@ Friend Class scan
         Tracing.TraceLine("StartLinearScan:" & low & " " & high & " " & increment & " " & speed, TraceLevel.Info)
         ' LinearScan
         StopScan()
+        ' The scan belongs to this connection (#1364, repair round 1).
+        scanRadio = RigControl
         scanTimer.Interval = TimeSpan.FromMilliseconds(CInt(speed) * 100)
         curScanFreq = low
         startScanFreq = curScanFreq
@@ -378,6 +380,17 @@ Friend Class scan
             End If
             scanstate = scans.none
         End If
+        scanRadio = Nothing
     End Sub
+
+    ''' <summary>
+    ''' Whether a scan tick may write to the radio in hand (#1364, repair round
+    ''' 1): only to the very connection the scan was started on. With no radio,
+    ''' or a radio connected since, the tick stops the scan instead. Pure, so it
+    ''' is tested from the built assembly.
+    ''' </summary>
+    Friend Shared Function ScanMayTouch(ByVal startedOn As Object, ByVal current As Object) As Boolean
+        Return current IsNot Nothing AndAlso startedOn Is current
+    End Function
 #End Region
 End Class

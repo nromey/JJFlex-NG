@@ -505,10 +505,15 @@ public sealed class KeyDropWithConnectionTests : IDisposable
         Assert.True(offRelease < off.IndexOf("_pttController?.Dispose();", StringComparison.Ordinal));
 
         string globals = System.IO.File.ReadAllText(System.IO.Path.Combine(Repo(), "globals.vb"));
-        string close = globals.Substring(globals.IndexOf("Friend Sub CloseTheRadio()", StringComparison.Ordinal), 400);
-        Assert.True(close.IndexOf("WpfMainWindow?.UnwireRadioEvents()", StringComparison.Ordinal)
-                    < close.IndexOf("RigControl.Dispose()", StringComparison.Ordinal),
-            "CloseTheRadio disposes the rig before the window releases the key");
+        // The whole method, not a fixed 400 characters: a comment or a line
+        // added at its top pushed the dispose out of that window and failed
+        // it, and a missing unwire read as -1 and passed (#1364, repair round 1).
+        int closeAt = globals.IndexOf("Friend Sub CloseTheRadio()", StringComparison.Ordinal);
+        string close = globals.Substring(closeAt, globals.IndexOf("End Sub", closeAt, StringComparison.Ordinal) - closeAt);
+        int closeUnwire = close.IndexOf("WpfMainWindow?.UnwireRadioEvents()", StringComparison.Ordinal);
+        int closeDispose = close.IndexOf("RigControl.Dispose()", StringComparison.Ordinal);
+        Assert.True(closeUnwire > 0, "CloseTheRadio no longer reaches UnwireRadioEvents");
+        Assert.True(closeDispose > closeUnwire, "CloseTheRadio disposes the rig before the window releases the key");
     }
 
     private static string Body(string src, string signature)

@@ -3408,6 +3408,10 @@ namespace Radios.Tests
                 // would send nothing says so instead of "Sending". DRAFT.
                 "settings.cw.not_sent_break_in_off",
                 "audio.tune.cw_message_wont_go_out",
+                // Repair round 1 (2026-12-16): the cause is the transmit slice,
+                // not break-in. DRAFT.
+                "settings.cw.not_sent_transmit_slice_not_cw",
+                "settings.cw.not_sent_no_transmit_slice",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
