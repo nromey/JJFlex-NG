@@ -121,14 +121,16 @@ namespace JJFlexWpf
         /// Escape's put-back of the favourites (repair round two): exactly the favourites the layer still owns, each
         /// as it stood before the layer changed it, onto the list on disk as it stands now, through the one writer.
         /// A favourite someone else changed since the layer did is left as it is. Returns the write, or null when
-        /// nothing was owned or the write failed; <paramref name="standing"/> is the list on disk afterwards.
+        /// nothing was owned or the write failed; <paramref name="standing"/> is the list on disk afterwards, read
+        /// even when the layer owns nothing.
         /// </summary>
         private NoiseFavouritesWrite? PutBackLayerFavourites(NoiseSnapshot snap, AudioOutputConfig config, out List<NoiseFavourite> standing)
         {
-            standing = config.NoiseFavourites;
-            if (snap.LayerFavourites.Count == 0) return null;
+            // Read whether or not the layer owns anything: the closing sentence is chosen from the list that
+            // stands after the put-back, and another instance may have changed it (repair round two, Step 2).
             var start = FavouritesOnDisk(config);
             standing = start;
+            if (snap.LayerFavourites.Count == 0) return null;
             ForgetOverwrittenFavourites(snap, start);
             var target = AudioOutputConfig.CopyNoiseFavourites(start);
             // Taken out first, then put back: each one put back goes before the first favourite that followed it,

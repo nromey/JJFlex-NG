@@ -370,6 +370,50 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal(new[] { "nr4" }, OnDisk());
     }
 
+    // ── Repair round two: Escape's closing sentence is chosen from the list on disk after the put-back ──
+
+    [Fact]
+    public void Escape_that_touched_no_favourite_says_settings_stay_changed_when_another_instance_added_one()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var a = WiredFixture();
+        using var b = WiredFixture();
+        var snap = b.Noise.TakeSnapshot();      // B's layer opens
+        a.Noise.ToggleFavourite("nr2", "home"); // A adds a favourite; B's layer touches none
+        bool restored = b.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);
+        Assert.False(restored);
+        Assert.Equal("audio.noise_layer.restored_nothing_kept_elsewhere", b.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_that_touched_no_favourite_says_only_closed_when_the_list_on_disk_is_back_as_it_was()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        using var b = WiredFixture();
+        var snap = b.Noise.TakeSnapshot();      // B's layer opens on an empty list
+        b.Noise.ToggleFavourite("nr2", "home"); // Home adds a favourite
+        OtherInstanceSets();                    // another instance takes it out again: the list is as it was
+        bool restored = b.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);
+        Assert.False(restored);
+        Assert.Equal("audio.noise_layer.restored_nothing", b.Noise.RestoreClosingKey(restored));
+        Assert.Empty(b.Config.NoiseFavourites);  // and this instance's copy is the list on disk again
+    }
+
+    [Fact]
+    public void Escape_that_took_back_the_layers_own_favourite_and_nothing_else_changed_never_says_settings_stay_changed()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Control: the layer's own add is taken back, nothing else moved.
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "test");
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleFavourite("nr4", NoiseController.LayerSource);
+        bool restored = f.Noise.RestoreSnapshot(snap, NoiseController.LayerSource);
+        Assert.True(restored);
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
     [Theory]
     // before | after | current | expected
     [InlineData("a,b", "a,b,c", "a,b", "a,b,c")]            // nothing underneath: the writer's list

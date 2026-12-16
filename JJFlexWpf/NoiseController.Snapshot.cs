@@ -220,7 +220,16 @@ namespace JJFlexWpf
             }
             if (_config() is { } c)
             {
-                snap.Favourites = c.NoiseFavourites.Select(f => new NoiseFavourite { EngineId = f.EngineId, Model = f.Model, Name = f.Name }).ToList();
+                // The favourites as they stand where every instance reads them, not this copy's view of them
+                // (repair round two, Step 2): Escape compares the list after its put-back with this, and the
+                // layer's own favourite key starts from it. This copy takes it too.
+                var onDisk = FavouritesOnDisk(c);
+                if (!NoiseFavouritesMerge.Same(onDisk, c.NoiseFavourites))
+                {
+                    c.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(onDisk);
+                    PublishSharedDelays();   // the favourites are the shared delay's set (#873)
+                }
+                snap.Favourites = AudioOutputConfig.CopyNoiseFavourites(onDisk);
                 snap.MemoryXml = SerializeMemory(c.NoiseModeMemory);
             }
             if (_txChain() is { } chain)
@@ -800,7 +809,10 @@ namespace JJFlexWpf
                     c.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(standing);
                     PublishSharedDelays();   // the favourites are the shared delay's set (#873)
                 }
-                if (!NoiseFavouritesMerge.Same(c.NoiseFavourites, snap.Favourites)) LastRestoreKeptOutsideChanges = true;
+                // Kept elsewhere: the list on disk after the put-back, read whatever the layer
+                // touched, differs from the list at the layer's entry (repair round two, Step 2;
+                // the cached copy could miss another instance's change or report one undone).
+                if (!NoiseFavouritesMerge.Same(standing, snap.Favourites)) LastRestoreKeptOutsideChanges = true;
                 if (snap.MemoryXml.Length > 0 && SerializeMemory(c.NoiseModeMemory) != snap.MemoryXml
                     && DeserializeMemory(snap.MemoryXml) is { } memory)
                 {
