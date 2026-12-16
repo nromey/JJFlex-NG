@@ -107,10 +107,15 @@ namespace Radios
                 Pick(FilterHoldSay.GaveUp, tx.Step == HoldStep.GaveUp, rx.Step == HoldStep.GaveUp);
             else if (tx.Step == HoldStep.CannotHold)
                 Pick(FilterHoldSay.CannotHold, true, false);
-            else if (tx.Step == HoldStep.Lowered || rx.Step == HoldStep.Lowered)
-                Pick(FilterHoldSay.Narrowed, tx.Step == HoldStep.Lowered, rx.Step == HoldStep.Lowered);
-            else if (tx.Step is HoldStep.PutBack or HoldStep.Relaxed || rx.Step is HoldStep.PutBack or HoldStep.Relaxed)
-                Pick(FilterHoldSay.PutBack, tx.Step is HoldStep.PutBack or HoldStep.Relaxed, rx.Step is HoldStep.PutBack or HoldStep.Relaxed);
+            // A relax inside 60 m (a channel to the segment) brings a filter only to
+            // the new place's fit of what was displaced: that is a narrowing to fit
+            // the new place, and only a relax that reaches the displaced value itself
+            // is a put-back (repair round 1, item 7: "put back" was said for both,
+            // and the sentence carries no values to make it true).
+            else if (Narrowed(tx) || Narrowed(rx))
+                Pick(FilterHoldSay.Narrowed, Narrowed(tx), Narrowed(rx));
+            else if (Back(tx) || Back(rx))
+                Pick(FilterHoldSay.PutBack, Back(tx), Back(rx));
 
             return new FilterHoldDecision
             {
@@ -131,6 +136,12 @@ namespace Radios
                 },
             };
         }
+
+        private static bool Back(HoldOutcome<(int Low, int High)> o) =>
+            o.Step == HoldStep.PutBack || (o.Step == HoldStep.Relaxed && o.Write.Equals(o.Displaced));
+
+        private static bool Narrowed(HoldOutcome<(int Low, int High)> o) =>
+            o.Step == HoldStep.Lowered || (o.Step == HoldStep.Relaxed && !Back(o));
 
         private static long? Earliest(long? a, long? b) => a is long x && b is long y ? Math.Min(x, y) : a ?? b;
 
