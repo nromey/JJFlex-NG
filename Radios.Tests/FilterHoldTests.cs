@@ -423,6 +423,59 @@ public sealed class FilterHoldTests : IDisposable
         Field(c.Tx, "_demodMode", mode);
     }
 
+    // ---- narrow only where the frequency is lawful (ruled by Noel 2026-12-16) ----
+
+    /// <summary>The bench's sequence (2026-12-16, part 2): rules box checked, 5.3320
+    /// USB, 1.5 kHz above channel 1's dial. The hold narrowed to 100 to 1,400, the
+    /// radio accepted it and the Tune press keyed. Now nothing is narrowed, and when
+    /// the radio refuses, the reason said is the dial.</summary>
+    [Fact]
+    public void Off_the_dial_on_a_channel_the_filter_is_left_alone_and_the_dial_sentence_stands()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        var c = OnTwentyAt3300();
+        To(c, 5.332);
+        c.F.Rig.EvaluateTransmitHolds("test: 1.5 kHz above channel 1's dial", null);
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        Assert.Equal((100, 3300), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Empty(_said);
+        c.F.Vendor.Status("interlock state=NOT_READY reason=OUT_OF_BAND");
+        var reading = c.F.Rig.ReadTuneStanding();
+        Assert.Equal(SixtyMeterReason.Dial, reading.SixtyMeter);
+        Assert.Equal(Lexicon.Get("audio.tune.refused_sixty_dial"), TuneAnswer.NotKeyedSentence(reading));
+    }
+
+    [Fact]
+    public void Control_on_the_channels_dial_the_filter_is_narrowed()
+    {
+        var c = OnTwentyAt3300();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: on channel 1's dial", null);
+        Drain(c);
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+    }
+
+    /// <summary>Narrowed at the dial, then tuned off it on the same channel: treated
+    /// as leaving, so what the hold took is put back after the settle.</summary>
+    [Fact]
+    public void Tuning_off_the_dial_on_the_same_channel_puts_back_what_the_hold_took()
+    {
+        var c = OnTwentyAt3300();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: on channel 1's dial", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        To(c, 5.332);
+        c.F.Rig.EvaluateTransmitHolds("test: off the dial", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);   // settling
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
     // ---- a queued write and the live place (repair round 2, item 9) ----
 
     /// <summary>Codex's sequence: narrowed on channel 1, off 60 m, the settle queues

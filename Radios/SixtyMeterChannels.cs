@@ -572,6 +572,10 @@ namespace Radios
         /// wider than 2.8 kHz (97.303(h)(3), 97.307(f)(14)(i)). CW, RTTY (let
         /// through unjudged by the rule), the AM and FM families and a FreeDV mode
         /// whose side is not established have no window.</para>
+        /// <para><b>On a channel, only at its dial</b> (ruled by Noel 2026-12-16): a
+        /// USB or Digital USB dial recognised as on the channel but not exactly on its
+        /// dial (<see cref="IsValidSixtyMeterFrequency"/>) has no window, so the hold
+        /// never makes an unlawful frequency fit, and the radio's refusal stands.</para>
         /// <para>Null too when the place leaves no room for a 50 Hz filter (the
         /// radio's own minimum): near a segment edge the dial is what is wrong, and
         /// the rule refuses.</para>
@@ -586,6 +590,10 @@ namespace Radios
             if (ChannelAt(alloc.Value, carrierHz) is { } ch)
             {
                 if (m is not ("USB" or "DIGU")) return null;
+                // Only on the channel's own dial (ruled by Noel 2026-12-16): off it,
+                // the frequency itself is unlawful, and the radio's refusal and the
+                // dial sentence must stand rather than a filter that makes it fit.
+                if (carrierHz != ChannelDialHz(ch, m)) return null;
                 lowMin = (long)ch.CentreHz - MaxWidthHz / 2 - c;
                 highMax = (long)ch.CentreHz + MaxWidthHz / 2 - c;
             }
@@ -633,7 +641,9 @@ namespace Radios
             bool sideband = m is "USB" or "DIGU" or "FDVU" or "LSB" or "DIGL" or "FDVL";
             return PlaceOf(countryCode, carrierHz, mode, txFilterLow, txFilterHigh) switch
             {
-                SixtyMeterPlace.Channel => m is "USB" or "DIGU",
+                // On a channel's dial there is always a window; off the dial is
+                // treated as leaving, so a narrowing is put back (ruled 2026-12-16).
+                SixtyMeterPlace.Channel => false,
                 SixtyMeterPlace.Segment => sideband,
                 SixtyMeterPlace.Outside => sideband,
                 _ => false,

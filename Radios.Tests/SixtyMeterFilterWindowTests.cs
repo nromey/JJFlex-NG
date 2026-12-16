@@ -85,6 +85,19 @@ public sealed class SixtyMeterFilterWindowTests
     public void In_the_segment_the_non_sideband_modes_have_no_window(string mode) =>
         Assert.Null(SixtyMeterChannels.TransmitFilterWindowFor("US", 5_357_000, mode));
 
+    /// <summary>Ruled by Noel 2026-12-16: on a channel the hold narrows only at the
+    /// dial. 5.3320 USB (the bench's spot, 1.5 kHz above channel 1's dial) had a
+    /// 0 to 1,400 window, so the hold made an unlawful dial fit and the radio keyed.</summary>
+    [Theory]
+    [InlineData(5_332_000UL, "USB")]
+    [InlineData(5_330_550UL, "USB")]
+    [InlineData(5_332_000UL, "DIGU")]
+    public void On_a_channel_off_its_dial_there_is_no_window(ulong hz, string mode)
+    {
+        Assert.False(SixtyMeterChannels.IsValidSixtyMeterFrequency("US", hz, mode));
+        Assert.Null(SixtyMeterChannels.TransmitFilterWindowFor("US", hz, mode));
+    }
+
     [Fact]
     public void Off_60_metres_and_between_the_places_there_is_no_window()
     {
@@ -141,6 +154,7 @@ public sealed class SixtyMeterFilterWindowTests
     [InlineData(5_357_000UL, "USB", false)]   // a window exists
     [InlineData(5_357_000UL, "CW", false)]    // a mode with no window is not this case
     [InlineData(5_330_500UL, "LSB", false)]   // nor is LSB on a channel
+    [InlineData(5_332_000UL, "USB", false)]   // nor off the dial on a channel: that is leaving (ruled 2026-12-16)
     [InlineData(14_200_000UL, "USB", false)]  // off 60 m
     public void No_room_on_60_metres_is_told_apart_from_leaving(ulong hz, string mode, bool noRoom) =>
         Assert.Equal(noRoom, SixtyMeterChannels.TransmitFilterHasNoRoom("US", hz, mode, 100, 2_900));
