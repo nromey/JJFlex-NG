@@ -791,7 +791,13 @@ namespace JJFlexWpf.Dialogs
         /// Change notes land in <paramref name="queued"/> for things that wait
         /// for a connection and <paramref name="applied"/> for things done now.
         /// </summary>
-        private bool CommitRadioProfiles(List<string> queued, List<string> applied, List<string> failed)
+        /// <summary>
+        /// The tab's edits stashed (the typed radio's included) and every stashed
+        /// radio's port and 60 m figures checked, focusing and saying the first bad
+        /// one. Nothing is saved. Run before anything in the dialog is saved or made
+        /// live (#1161 repair round 2), and again by the commit.
+        /// </summary>
+        private bool ValidateRadioProfileEdits()
         {
             // The editable picker lets a serial be typed for a radio that has
             // never connected from this machine. When the typed id differs
@@ -811,7 +817,6 @@ namespace JJFlexWpf.Dialogs
             {
                 StashCurrentProfileEdit();
             }
-            if (_pendingProfileEdits.Count == 0) return true;
 
             // Validation pass first, so nothing is half-committed when one
             // radio's port is bad.
@@ -837,6 +842,13 @@ namespace JJFlexWpf.Dialogs
                 }
                 if (!SixtyMeterFiguresValid(radioId, edit)) return false;   // #1161
             }
+            return true;
+        }
+
+        private bool CommitRadioProfiles(List<string> queued, List<string> applied, List<string> failed)
+        {
+            if (!ValidateRadioProfileEdits()) return false;
+            if (_pendingProfileEdits.Count == 0) return true;
 
             bool anySaved = false;
             var tabNotes = new List<string>();

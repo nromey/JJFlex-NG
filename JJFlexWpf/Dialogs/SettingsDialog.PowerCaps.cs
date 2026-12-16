@@ -33,6 +33,7 @@ namespace JJFlexWpf.Dialogs
             AutomationProperties.SetName(SayTransmitHoldChangesCheckbox, Lexicon.Get("settings.license.say_transmit_hold_label"));
             JJFlexHelp.SetText(SayTransmitHoldChangesCheckbox, Lexicon.Get("settings.license.say_transmit_hold_help"));
             SayTransmitHoldChangesCheckbox.IsChecked = _licenseConfig.SayTransmitHoldChanges;
+            _holdsLedger = new TransmitHoldSettingsLedger(TransmitHoldSettingsKey());
 
             string group = Lexicon.Get("settings.profile.sixty_power_group");
             SixtyMeterPowerGroup.Header = group;
@@ -50,9 +51,17 @@ namespace JJFlexWpf.Dialogs
             JJFlexHelp.SetText(SixtyMeterPart97Button, Lexicon.Get("settings.profile.sixty_power_part97_help"));
         }
 
-        /// <summary>Set by the per-radio commit when the radio in front of you had a
-        /// figure change; read once by <see cref="ReevaluateTransmitHoldsIfChanged"/>.</summary>
-        private bool _sixtyFiguresChangedForConnected;
+        /// <summary>What the holds last saw committed, and a figure change for the radio
+        /// in front of you not yet passed on (#1161 repair round 2): taken when the tab
+        /// loads, advanced only by a commit that got past every validation.</summary>
+        private TransmitHoldSettingsLedger? _holdsLedger;
+
+        /// <summary>Everything a commit could refuse, checked before anything is saved or
+        /// made live (#1161 repair round 2): the per-radio edits, then the port-forward
+        /// ports. The rest of the dialog's checks are SaveSettings' own, which run before
+        /// it writes.</summary>
+        private bool ValidateBeforeAnythingIsSaved() =>
+            ValidateRadioProfileEdits() && PortForwardPortsValid(out _, out _);
 
         /// <summary>The licence settings the transmit holds read, as one comparable
         /// string: the class, the country, the lockout, the rules box and the switch.</summary>
@@ -69,14 +78,10 @@ namespace JJFlexWpf.Dialogs
         /// while you stay in one place lowers power if it must and never gives
         /// any back (see HoldSlot's moved).
         /// </summary>
-        private void ReevaluateTransmitHoldsIfChanged(string holdsBefore)
+        private void ReevaluateTransmitHoldsIfChanged()
         {
-            bool licence = TransmitHoldSettingsKey() != holdsBefore;
-            bool figures = _sixtyFiguresChangedForConnected;
-            _sixtyFiguresChangedForConnected = false;
-            if (_rig == null || !(licence || figures)) return;
-            _rig.ReevaluateTransmitHolds(licence && figures ? "licence and 60 meter figures"
-                : licence ? "licence" : "60 meter figures");
+            if (_holdsLedger?.Committed(TransmitHoldSettingsKey(), _rig != null) is string why)
+                _rig!.ReevaluateTransmitHolds(why);
         }
 
         /// <summary>The switch back onto the operator's licence settings, made live by the commit.</summary>
@@ -144,7 +149,7 @@ namespace JJFlexWpf.Dialogs
             if (PowerFieldLimits.BelowFloorNote(model, new PowerCeilingFigures(channel, segment)) is string floor)
                 note += " " + floor;
             (connected ? notesApplied : notesQueued).Add(note);
-            if (connected) _sixtyFiguresChangedForConnected = true;
+            if (connected) _holdsLedger?.FiguresSavedForConnected();
             return true;
         }
     }

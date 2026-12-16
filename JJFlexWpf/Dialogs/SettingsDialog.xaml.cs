@@ -969,6 +969,37 @@ namespace JJFlexWpf.Dialogs
         /// neither claim the change nor cut that sentence off, and its written
         /// advisory must carry it (#486, repairs one and two).
         /// </summary>
+        /// <summary>
+        /// The port-forward ports, read and checked: only when a radio is connected and
+        /// forwarding is wanted, as the commit uses them. A bad one is focused and said.
+        /// Called before anything is saved (#1161 repair round 2) and again by the commit.
+        /// </summary>
+        private bool PortForwardPortsValid(out int tcp, out int udp)
+        {
+            tcp = 0; udp = 0;
+            if (PortForwardEnabledCheck == null || _rig == null || !_rig.IsConnected) return true;
+            if (PortForwardEnabledCheck.IsChecked != true) return true;
+            if (!int.TryParse(PortForwardTcpBox.Text, out tcp) || tcp < 1024 || tcp > 65535)
+            {
+                SelectTabByHeader("Network");
+                NetworkCurrentStateText.Text = Lexicon.Get("settings.network.tcp_port_invalid");
+                ScreenReaderOutput.Speak(Lexicon.Get("settings.network.tcp_port_invalid_spoken"),
+                    VerbosityLevel.Terse, interrupt: true);
+                PortForwardTcpBox.Focus();
+                return false;
+            }
+            if (!int.TryParse(PortForwardUdpBox.Text, out udp) || udp < 1024 || udp > 65535)
+            {
+                SelectTabByHeader("Network");
+                NetworkCurrentStateText.Text = Lexicon.Get("settings.network.udp_port_invalid");
+                ScreenReaderOutput.Speak(Lexicon.Get("settings.network.udp_port_invalid_spoken"),
+                    VerbosityLevel.Terse, interrupt: true);
+                PortForwardUdpBox.Focus();
+                return false;
+            }
+            return true;
+        }
+
         private bool CommitPortForwardIfDirty(List<string> queued, List<string> applied, List<string> refused, List<string> failed)
         {
             if (PortForwardEnabledCheck == null) return true;
@@ -984,28 +1015,7 @@ namespace JJFlexWpf.Dialogs
                 return true;
             }
 
-            int tcp = 0, udp = 0;
-            if (wantEnabled)
-            {
-                if (!int.TryParse(PortForwardTcpBox.Text, out tcp) || tcp < 1024 || tcp > 65535)
-                {
-                    SelectTabByHeader("Network");
-                    NetworkCurrentStateText.Text = Lexicon.Get("settings.network.tcp_port_invalid");
-                    ScreenReaderOutput.Speak(Lexicon.Get("settings.network.tcp_port_invalid_spoken"),
-                        VerbosityLevel.Terse, interrupt: true);
-                    PortForwardTcpBox.Focus();
-                    return false;
-                }
-                if (!int.TryParse(PortForwardUdpBox.Text, out udp) || udp < 1024 || udp > 65535)
-                {
-                    SelectTabByHeader("Network");
-                    NetworkCurrentStateText.Text = Lexicon.Get("settings.network.udp_port_invalid");
-                    ScreenReaderOutput.Speak(Lexicon.Get("settings.network.udp_port_invalid_spoken"),
-                        VerbosityLevel.Terse, interrupt: true);
-                    PortForwardUdpBox.Focus();
-                    return false;
-                }
-            }
+            if (!PortForwardPortsValid(out int tcp, out int udp)) return false;
 
             bool curEnabled = _rig.PortForwardingEnabled;
             int curTcp = _rig.PortForwardingTcpPort;
@@ -1956,8 +1966,11 @@ namespace JJFlexWpf.Dialogs
 
         private bool ApplyAllSettings(bool closing)
         {
-            string holdsBefore = TransmitHoldSettingsKey();   // #1161: see SettingsDialog.PowerCaps.cs
-            _sixtyFiguresChangedForConnected = false;
+            // All or nothing (#1161 repair round 2): the per-radio edits and the
+            // port-forward ports are validated before anything is saved or made
+            // live, so a refusal leaves the licence, the figures and the holds'
+            // baseline exactly as the last commit left them.
+            if (!ValidateBeforeAnythingIsSaved()) return false;   // see SettingsDialog.PowerCaps.cs
             if (!SaveSettings()) return false;
             // DRAFT PROSE (#496, rulings round two): never "Settings saved." over
             // a PTT change that had nowhere to go.
@@ -1985,7 +1998,7 @@ namespace JJFlexWpf.Dialogs
 
             SettingsApplied?.Invoke();
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
-            ReevaluateTransmitHoldsIfChanged(holdsBefore);   // #1161: after the licence is live
+            ReevaluateTransmitHoldsIfChanged();   // #1161: after the licence is live
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved
             // change to this radio's connection choice changes "Policy as it

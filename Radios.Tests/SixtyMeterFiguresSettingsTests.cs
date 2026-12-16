@@ -126,6 +126,48 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Contains("_licenseConfig.SayTransmitHoldChanges = SayTransmitHoldChangesCheckbox.IsChecked != false;", caps, StringComparison.Ordinal);
     }
 
+    // ---- repair round 2, item 11: Apply is all or nothing ----
+
+    /// <summary>The operator checks the rules box and types a bad port: Apply refuses.
+    /// The old baseline was the live licence at the start of the next Apply, which the
+    /// refused one had already changed, so the retry asked nothing of the holds and
+    /// the box's change never reached them. The ledger moves only on a commit.</summary>
+    [Fact]
+    public void A_refused_Apply_then_a_good_retry_asks_the_holds_to_look_again()
+    {
+        var ledger = new TransmitHoldSettingsLedger("Extra|US|True|False|True");
+        // The refused Apply commits nothing: Committed is not called.
+        Assert.Equal("licence", ledger.Committed("Extra|US|True|True|True", radioConnected: true));
+        Assert.Null(ledger.Committed("Extra|US|True|True|True", radioConnected: true));   // nothing new since
+    }
+
+    [Fact]
+    public void A_figure_change_is_passed_on_once_and_a_retry_judges_against_what_was_committed()
+    {
+        var ledger = new TransmitHoldSettingsLedger("k1");
+        ledger.FiguresSavedForConnected();
+        Assert.Equal("60 meter figures", ledger.Committed("k1", radioConnected: true));
+        Assert.Null(ledger.Committed("k1", radioConnected: true));
+        ledger.FiguresSavedForConnected();
+        Assert.Equal("licence and 60 meter figures", ledger.Committed("k2", radioConnected: true));
+        // With no radio, nothing is asked, but the baseline still moves.
+        Assert.Null(ledger.Committed("k3", radioConnected: false));
+        Assert.Null(ledger.Committed("k3", radioConnected: true));
+    }
+
+    [Fact]
+    public void The_commit_checks_the_per_radio_edits_without_saving_before_the_licence_is_written()
+    {
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int validate = profile.IndexOf("private bool ValidateRadioProfileEdits()", StringComparison.Ordinal);
+        int commit = profile.IndexOf("private bool CommitRadioProfiles(", StringComparison.Ordinal);
+        Assert.True(validate > 0 && commit > validate);
+        string body = profile[validate..commit];
+        Assert.Contains("SixtyMeterFiguresValid(radioId, edit)", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("RadioConfig.Update(", body, StringComparison.Ordinal);
+        Assert.Contains("if (!ValidateRadioProfileEdits()) return false;", profile[commit..], StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// Piece 8c: every licence-box, class, figure and switch change asks the
     /// connected radio's holds to look again, after the licence is live.
@@ -134,18 +176,23 @@ public class SixtyMeterFiguresSettingsTests
     public void A_commit_that_changed_what_the_holds_read_asks_them_to_look_again()
     {
         string main = Source("SettingsDialog.xaml.cs");
-        int before = main.IndexOf("string holdsBefore = TransmitHoldSettingsKey();", StringComparison.Ordinal);
+        int validate = main.IndexOf("if (!ValidateBeforeAnythingIsSaved()) return false;", StringComparison.Ordinal);
         int save = main.IndexOf("if (!SaveSettings()) return false;", StringComparison.Ordinal);
         int applied = main.IndexOf("SettingsApplied?.Invoke();", StringComparison.Ordinal);
-        int again = main.IndexOf("ReevaluateTransmitHoldsIfChanged(holdsBefore);", StringComparison.Ordinal);
-        Assert.True(before > 0 && before < save, "the key is taken before the licence is written");
+        int again = main.IndexOf("ReevaluateTransmitHoldsIfChanged();", StringComparison.Ordinal);
+        Assert.True(validate > 0 && validate < save, "everything a commit can refuse is checked before anything is written");
         Assert.True(again > applied, "the holds look again after the licence is live");
+        // Repair round 2, item 11: the baseline is the ledger's, taken when the tab
+        // loads and moved only by a commit, never the live values at Apply's start.
+        Assert.DoesNotContain("string holdsBefore", main, StringComparison.Ordinal);
 
         string caps = Source("SettingsDialog.PowerCaps.cs");
         var key = Regex.Match(caps, @"private string TransmitHoldSettingsKey\(\) => string\.Join\(""\|"", (.*?)\);").Groups[1].Value;
         foreach (var field in new[] { "LicenseClass", "Country", "TxLockout", "EnforceTxRules", "SayTransmitHoldChanges" })
             Assert.Contains("_licenseConfig." + field, key, StringComparison.Ordinal);
-        Assert.Contains("if (connected) _sixtyFiguresChangedForConnected = true;", caps, StringComparison.Ordinal);
-        Assert.Contains("_rig.ReevaluateTransmitHolds(", caps, StringComparison.Ordinal);
+        Assert.Contains("if (connected) _holdsLedger?.FiguresSavedForConnected();", caps, StringComparison.Ordinal);
+        Assert.Contains("_holdsLedger = new TransmitHoldSettingsLedger(TransmitHoldSettingsKey());", caps, StringComparison.Ordinal);
+        Assert.Contains("ValidateRadioProfileEdits() && PortForwardPortsValid(out _, out _);", caps, StringComparison.Ordinal);
+        Assert.Contains("_rig!.ReevaluateTransmitHolds(why);", caps, StringComparison.Ordinal);
     }
 }
