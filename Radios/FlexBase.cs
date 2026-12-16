@@ -13323,6 +13323,10 @@ namespace Radios
                         _savedRFPower = XmitPower;
                         _savedTunePower = TunePower;
                         int held = DummyLoadUnitsToHold();
+                        // Zero through Test your microphone's way on a radio with a
+                        // floor holds for the whole episode, band changes included,
+                        // and the floor returns with the release (repair round 2, item 5).
+                        _dummyLoadAtZero = held == 0 && _zeroWattExceptionsOpen > 0;
                         if (RestoreWriteReplies.Ambient != null)
                         {
                             // Inside a check's restore its own replies decide.
@@ -13372,6 +13376,11 @@ namespace Radios
         // engages the dummy load. Counted on the caller's thread, around a
         // synchronous setter call, like the other setting scopes.
         private int _zeroWattExceptionsOpen;
+
+        // Dummy Load mode engaged at zero through that way: the ceiling stays at
+        // zero for the episode (repair round 2, item 5). Read only while Dummy Load
+        // mode is on, and set again at every engagement, so a release needs no clear.
+        private bool _dummyLoadAtZero;
 
         /// <summary>
         /// The way to zero for <see cref="DummyLoadMode"/> on a radio that cannot

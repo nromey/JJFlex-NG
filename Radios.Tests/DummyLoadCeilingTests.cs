@@ -174,6 +174,39 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
     }
 
+    /// <summary>
+    /// Codex's check (repair round 2, item 5): the zero lasted only while the
+    /// engagement ran, so a band change during Test your microphone, with band
+    /// memory above one watt, had the hold write the 6300's floor of one watt.
+    /// The zero holds until the release; after it, Dummy Load mode is at the floor again.
+    /// </summary>
+    [Fact]
+    public void Test_your_microphones_zero_holds_through_a_band_change_until_the_release()
+    {
+        var c = Rig("FLEX-6300");
+        using (c.F.Rig.ZeroWattException(AudioCheckListenMethods.MicTest))
+            c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit rfpower=50 tunepower=10");   // band memory, during the test
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=0", "transmit set tunepower=0" }, PowerCommands(c));
+        // The check's put-back releases it; engaged again outside the test, the floor holds.
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        c.F.Rig.DummyLoadMode = false;
+        Drain(c);
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=1 tunepower=1");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit rfpower=50 tunepower=10");
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+    }
+
     [Fact]
     public void Release_puts_back_the_value_at_engagement()
     {

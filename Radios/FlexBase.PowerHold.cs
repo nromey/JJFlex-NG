@@ -74,6 +74,7 @@ namespace Radios
             return PowerCeiling.For(new PowerCeilingInputs
             {
                 DummyLoad = _dummyLoadMode,
+                DummyLoadAtZero = _dummyLoadAtZero,
                 Model = RadioModel,
                 Scale = CurrentPowerScale(),
                 License = OperatorLicenseNow(),
@@ -254,6 +255,7 @@ namespace Radios
                 var ceiling = PowerCeiling.For(new PowerCeilingInputs
                 {
                     DummyLoad = _dummyLoadMode,
+                    DummyLoadAtZero = _dummyLoadAtZero,
                     Model = RadioModel,
                     Scale = CurrentPowerScale(),
                     License = license,
@@ -718,6 +720,7 @@ namespace Radios
             var ceiling = PowerCeiling.For(new PowerCeilingInputs
             {
                 DummyLoad = _dummyLoadMode,
+                DummyLoadAtZero = _dummyLoadAtZero,
                 Model = RadioModel,
                 Scale = scale,
                 License = license,

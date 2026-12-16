@@ -152,6 +152,12 @@ namespace Radios
         /// independent of the rules boxes and of the transmit slice.</summary>
         public bool DummyLoad { get; init; }
 
+        /// <summary>Dummy Load mode engaged at zero through the one way there on a
+        /// radio with a floor (Test your microphone): the ceiling stays at zero
+        /// until Dummy Load mode is released, not only while it engages (repair
+        /// round 2, item 5).</summary>
+        public bool DummyLoadAtZero { get; init; }
+
         /// <summary>The radio's model, for its power floor (<see cref="RadioPowerFloor"/>).</summary>
         public string? Model { get; init; }
 
@@ -240,6 +246,8 @@ namespace Radios
             int floorWatts = RadioPowerFloor.Watts(inputs.Model);
             int floorUnits = floorWatts <= 0 ? 0 : Math.Max(1, scale.UnitsFor(floorWatts));
 
+            if (inputs.DummyLoad && inputs.DummyLoadAtZero)
+                return new PowerCeiling(PowerCeilingReason.DummyLoad, 0, 0);
             if (inputs.DummyLoad)
                 return new PowerCeiling(PowerCeilingReason.DummyLoad, floorWatts, floorUnits, AtFloor: floorWatts > 0);
 
