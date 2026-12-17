@@ -194,10 +194,11 @@ public class SixtyMeterFiguresSettingsTests
         int typed = profile.IndexOf("StashProfileEditFor(typedId);", StringComparison.Ordinal);
         int validate = profile.IndexOf("if (!SixtyMeterFiguresValid(radioId, edit)) return false;", StringComparison.Ordinal);
         Assert.True(typed > 0 && validate > typed, "the typed radio's figures are settled before they are checked");
-        // A refusal for a typed serial shows that radio's refused figures, and keeps the
-        // baseline it was first shown with (round 3, item 8).
+        // A refusal for a typed serial shows that radio, its refused figures from its
+        // stash, as the radio loaded (repair round 4, item 11, replacing round 3's
+        // kept baseline): a retry then stashes exactly what is on screen.
         int valid = caps.IndexOf("private bool SixtyMeterFiguresValid(", StringComparison.Ordinal);
-        Assert.Contains("SetSixtyBoxes((edit.SixtyChannelText ?? \"\", edit.SixtySegmentText ?? \"\"));", caps[valid..], StringComparison.Ordinal);
+        Assert.Contains("ShowProfileRadio(radioId);", caps[valid..], StringComparison.Ordinal);
         Assert.DoesNotContain("_sixtyTextAtTyping = SixtyBoxesNow();", caps, StringComparison.Ordinal);
     }
 
@@ -332,6 +333,31 @@ public class SixtyMeterFiguresSettingsTests
         Assert.True(owner > 0 && stash > owner && populate > stash && shown > populate,
             "stashed under the radio being edited before the reload, and that radio shown after it");
         Assert.DoesNotContain("StashCurrentProfileEdit();", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>Codex: type B, give it a figure of 501, choose C, Apply: the refusal
+    /// named B but the focus landed on C's box. The refused radio is shown in the
+    /// picker and its boxes, listed or not, before the focus goes, on both refusal paths.</summary>
+    [Fact]
+    public void A_refused_Apply_shows_the_refused_radio_before_the_focus_goes()
+    {
+        ShowProfileRadioBody();
+        string caps = Source("SettingsDialog.PowerCaps.cs");
+        int valid = caps.IndexOf("private bool SixtyMeterFiguresValid(", StringComparison.Ordinal);
+        string figures = caps[valid..caps.IndexOf("private bool CommitSixtyMeterFigures(", valid, StringComparison.Ordinal)];
+        int tab = figures.IndexOf("SelectTabByHeader(\"Per-radio settings\");", StringComparison.Ordinal);
+        int shown = figures.IndexOf("ShowProfileRadio(radioId);", StringComparison.Ordinal);
+        int focus = figures.IndexOf(".Focus();", StringComparison.Ordinal);
+        Assert.True(tab > 0 && shown > tab && focus > shown, "the 60 m refusal shows the radio, then focuses its box");
+        Assert.Contains("|| _typedProfileRadioId != null) ShowProfileRadio(radioId);", figures, StringComparison.Ordinal);
+        Assert.DoesNotContain("RadioProfilePicker.SelectedItem = item;", figures, StringComparison.Ordinal);
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int validate = profile.IndexOf("private bool ValidateRadioProfileEdits()", StringComparison.Ordinal);
+        string port = profile[validate..profile.IndexOf("if (!SixtyMeterFiguresValid(radioId, edit)) return false;", validate, StringComparison.Ordinal)];
+        int portShown = port.IndexOf("ShowProfileRadio(radioId);", StringComparison.Ordinal);
+        int portFocus = port.IndexOf("RadioProfilePunchPortBox.Focus();", StringComparison.Ordinal);
+        Assert.True(portShown > 0 && portFocus > portShown, "the port refusal shows the radio, then focuses its box");
+        Assert.DoesNotContain("RadioProfilePicker.SelectedItem = item;", port, StringComparison.Ordinal);
     }
 
     // ---- repair round 2, item 11: Apply is all or nothing ----

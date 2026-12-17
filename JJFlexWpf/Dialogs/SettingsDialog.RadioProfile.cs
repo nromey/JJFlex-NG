@@ -952,12 +952,10 @@ namespace JJFlexWpf.Dialogs
                     && (!int.TryParse(edit.PunchPortText, out int p) || p < 1024 || p > 65535))
                 {
                     SelectTabByHeader("Per-radio settings");
-                    if (!string.Equals(_currentProfileRadioId, radioId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        var item = (RadioProfilePicker.ItemsSource as IEnumerable<RadioProfileItem>)
-                            ?.FirstOrDefault(i => i.Id == radioId);
-                        if (item != null) RadioProfilePicker.SelectedItem = item;
-                    }
+                    // The refused radio in the picker and its boxes, listed or not,
+                    // before the focus goes (#1161 repair round 4, item 11).
+                    if (!string.Equals(_currentProfileRadioId, radioId, StringComparison.OrdinalIgnoreCase) || _typedProfileRadioId != null)
+                        ShowProfileRadio(radioId);
                     RadioProfileStatusText.Text =
                         Lexicon.Get("settings.profile.punch_port_invalid",
                             ("disp", RadioProfilePickerModel.LabelFor(RadioConfig.LoadForRadio(radioId))));

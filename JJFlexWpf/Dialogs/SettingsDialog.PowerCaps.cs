@@ -210,26 +210,14 @@ namespace JJFlexWpf.Dialogs
             bool channelOk = PowerCeilingFigures.TryParseFigure(edit.SixtyChannelText, out _);
             if (channelOk && PowerCeilingFigures.TryParseFigure(edit.SixtySegmentText, out _)) return true;
             SelectTabByHeader("Per-radio settings");
-            if (!string.Equals(_currentProfileRadioId, radioId, System.StringComparison.OrdinalIgnoreCase))
-            {
-                var item = (RadioProfilePicker.ItemsSource as IEnumerable<RadioProfileItem>)
-                    ?.FirstOrDefault(i => i.Id == radioId);
-                if (item != null) RadioProfilePicker.SelectedItem = item;
-                else if (string.Equals(CurrentPickerRadioId(), radioId, System.StringComparison.OrdinalIgnoreCase))
-                {
-                    // A typed serial (#1161 repair round 2): the boxes show this radio's
-                    // figures, the ones refused, so the focus lands on its entry. The
-                    // baseline stays the typed radio's own as first shown (round 3,
-                    // item 8): resetting it here made the refused figures the "own"
-                    // ones, so on the retry an edit to one box gave the other box back
-                    // its saved figure, losing the operator's edit.
-                    var cfg = RadioConfig.LoadForRadio(radioId);
-                    _sixtyTextAtTyping ??= (PowerCeilingFigures.FigureText(cfg.SixtyMeterChannelCapWatts),
-                        PowerCeilingFigures.FigureText(cfg.SixtyMeterSegmentCapWatts));
-                    _typedProfileRadioId ??= radioId;
-                    SetSixtyBoxes((edit.SixtyChannelText ?? "", edit.SixtySegmentText ?? ""));
-                }
-            }
+            // The refused radio in the picker and its boxes before the focus goes,
+            // listed or not (#1161 repair round 4, item 11): a serial typed, then
+            // left for another radio, was refused with the focus on the other
+            // radio's box. Shown, it is the radio loaded rather than a typed target,
+            // so a retry stashes exactly what is on screen and an edit to one box
+            // never gives the other its saved figure back (round 3, item 8).
+            if (!string.Equals(_currentProfileRadioId, radioId, System.StringComparison.OrdinalIgnoreCase) || _typedProfileRadioId != null)
+                ShowProfileRadio(radioId);
             RadioProfileStatusText.Text = Lexicon.Get("settings.profile.sixty_power_invalid",
                 ("disp", RadioProfilePickerModel.LabelFor(RadioConfig.LoadForRadio(radioId))),
                 ("max", PowerCeilingFigures.FigureCeilingWatts));
