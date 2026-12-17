@@ -8064,6 +8064,34 @@ public partial class MainWindow : UserControl
         // Its "Tune on" too, by whatever road the carrier went (#1127, repair round 2).
         TuneAnswers.RadioDropped("the radio dropping tune");
         _tuneReminder.End("the radio dropping tune");
+        // The Tune carrier button follows the flag down (#1442, repair round 6):
+        // a tune off written behind a refused tune clears the flag with no
+        // press, and the button the press checked showed a carrier that was gone.
+        TuneToggleFollowsTheFlag();
+    }
+
+    /// <summary>
+    /// The tune flag fell: the Tune carrier button is unchecked unless a tune of
+    /// ours is still asked, queued or up (#1442, repair round 6). Posted to the
+    /// button's own thread, never waited for, and it never waits for a tune
+    /// write in progress: that write reports its own change when it finishes.
+    /// </summary>
+    internal void TuneToggleFollowsTheFlag()
+    {
+        var button = TuneToggleButton;
+        if (button == null) return;
+        if (!button.Dispatcher.CheckAccess())
+        {
+            button.Dispatcher.BeginInvoke(new Action(TuneToggleFollowsTheFlag));
+            return;
+        }
+        FlexBase? rig = RigControl;
+        bool? up = rig?.TuneAskedOrUpWithoutWaiting ?? false;
+        if (up == false && button.IsChecked == true)
+        {
+            button.IsChecked = false;
+            Tracing.TraceLine("TuneToggle: the tune flag fell with no tune of ours asked or up; the Tune carrier button is unchecked", TraceLevel.Info);
+        }
     }
 
     /// <summary>At receive no carrier of ours is up, whoever ended it. As above, on the event's own thread.</summary>

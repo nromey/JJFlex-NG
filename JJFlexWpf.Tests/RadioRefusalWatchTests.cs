@@ -1281,6 +1281,206 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.Equal("transmit tune 0", TunesWritten().Last());
     }
 
+    // ── Repair round 6 (#1442): our tune off asks whose carrier it is at the bytes too ──
+    // Codex's re-check of round 5: the OFF behind an ON answered while its
+    // writer ran passed the transport's admission with the radio naming no
+    // transmitter; a Transmitting report naming another station then arrived
+    // before the bytes, and the OFF still went out. The question was asked at
+    // the admission only.
+
+    /// <summary>Another station takes the transmitter: its report on this connection.</summary>
+    private void AnotherStationReportsTransmitting()
+    {
+        TxClient(0x7777);
+        _r.Interlock(InterlockState.Transmitting);
+    }
+
+    /// <summary>
+    /// Codex's schedule: the ON answered while its writer ran (round 5), and at
+    /// the compensating OFF, between its admission and its bytes,
+    /// <paramref name="foreign"/> decides whether another station's report lands.
+    /// Returns whether the OFF reached that window at all (the control).
+    /// </summary>
+    private bool TheOffMeetsAReportBetweenItsAdmissionAndItsBytes(bool foreign)
+    {
+        bool reached = false, otherAtAdmission = true;
+        _r.Transport.BeforeTheBytes = m =>
+        {
+            if (reached || !m.Contains("|transmit tune 0", StringComparison.Ordinal)) return;
+            reached = true;
+            otherAtAdmission = _r.Rig.ReadTuneStanding().AnotherStationTransmitting;
+            if (foreign) AnotherStationReportsTransmitting();
+        };
+        try { TheTuneIsAnsweredWhileItsWriterRuns(revoke: true); }
+        finally { _r.Transport.BeforeTheBytes = null; }
+        Assert.False(reached && otherAtAdmission, "control: the OFF's admission saw no other station");
+        return reached;
+    }
+
+    [Fact]
+    public void Another_stations_report_between_the_tune_offs_admission_and_its_bytes_keeps_the_off_off_the_wire()
+    {
+        AssertTheDeskIsSafe();
+        Assert.True(TheOffMeetsAReportBetweenItsAdmissionAndItsBytes(foreign: true), "control: the OFF reached the window before its bytes");
+        Assert.True(_r.Rig.ReadTuneStanding().AnotherStationTransmitting, "control: the radio names the other station");
+        Assert.Equal(new[] { "transmit tune 1" }, TunesWritten());           // no tune off over the other station's carrier
+        Assert.Equal(1, RigCount("TuneOnsTurnedOffAfterTheirAnswer"));       // the attempt is counted; the bytes refused it
+    }
+
+    [Fact]
+    public void Control_with_no_other_stations_report_the_tune_off_still_follows_at_once()
+    {
+        AssertTheDeskIsSafe();
+        Assert.True(TheOffMeetsAReportBetweenItsAdmissionAndItsBytes(foreign: false), "control: the OFF reached the window before its bytes");
+        Assert.Equal(new[] { "transmit tune 1", "transmit tune 0" }, TunesWritten());
+        Assert.False(_r.Radio.TXTune);
+        Assert.False(_r.Rig.TuneAskedOrUp);
+    }
+
+    [Fact]
+    public void A_tune_off_whose_other_station_was_already_reported_is_not_written_either()
+    {
+        AssertTheDeskIsSafe();
+        // The same schedule with the other station named before the OFF begins:
+        // the question before the write refuses it (the earlier checks).
+        using var admitted = new System.Threading.ManualResetEventSlim();
+        using var go = new System.Threading.ManualResetEventSlim();
+        try
+        {
+            _r.Interlock(InterlockState.Ready);
+            _r.Rig.TxTune = true;
+            long thisTune = _r.Rig.TuneOnsAsked;
+            _r.Transport.AtTheBytes = m =>
+            {
+                if (!m.Contains("|transmit tune 1", StringComparison.Ordinal)) return;
+                admitted.Set();
+                go.Wait(10_000);
+            };
+            var writer = System.Threading.Tasks.Task.Run(() => _r.RunQueued());
+            Assert.True(admitted.Wait(10_000));
+            TheTuneIsAnsweredNotKeyed(revoke: true, thisTune);
+            AnotherStationReportsTransmitting();
+            _r.Transport.AtTheBytes = null;
+            go.Set();
+            Assert.True(writer.Wait(10_000));
+            _r.RunQueued();
+        }
+        finally { go.Set(); _r.Transport.AtTheBytes = null; }
+        Assert.Equal(new[] { "transmit tune 1" }, TunesWritten());
+    }
+
+    /// <summary>
+    /// The ON refused at its bytes (round 4's road): its NotKeyed answer comes
+    /// while it waits for the write gate. At its cache clean-up OFF,
+    /// <paramref name="foreign"/> decides whether another station's report
+    /// lands between that OFF's admission and its bytes.
+    /// </summary>
+    private bool TheCleanupOffMeetsAReport(bool foreign)
+    {
+        _r.Interlock(InterlockState.Ready);
+        _r.Rig.TxTune = true;
+        long thisTune = _r.Rig.TuneOnsAsked;
+        bool revoked = false, reached = false;
+        _r.Transport.BeforeTheBytes = m =>
+        {
+            if (!revoked && m.Contains("|transmit tune 1", StringComparison.Ordinal))
+            {
+                revoked = true;
+                _r.Rig.RevokeTuneOnsThrough(thisTune, "test: answered while the ON waited for the write gate");
+            }
+            else if (revoked && !reached && m.Contains("|transmit tune 0", StringComparison.Ordinal))
+            {
+                reached = true;
+                if (foreign) AnotherStationReportsTransmitting();
+            }
+        };
+        try { _r.RunQueued(); }
+        finally { _r.Transport.BeforeTheBytes = null; }
+        Assert.True(revoked, "control: the ON reached the window before its bytes");
+        Assert.DoesNotContain("transmit tune 1", TunesWritten());
+        return reached;
+    }
+
+    [Fact]
+    public void The_cache_clean_up_off_behind_a_refused_tune_is_kept_off_another_stations_carrier()
+    {
+        AssertTheDeskIsSafe();
+        Assert.True(TheCleanupOffMeetsAReport(foreign: true), "control: the clean-up OFF reached the window before its bytes");
+        Assert.Empty(TunesWritten());                                         // neither our ON nor an OFF over theirs
+    }
+
+    [Fact]
+    public void Control_the_cache_clean_up_off_with_no_other_station_still_goes()
+    {
+        AssertTheDeskIsSafe();
+        Assert.True(TheCleanupOffMeetsAReport(foreign: false));
+        Assert.Equal(new[] { "transmit tune 0" }, TunesWritten());
+        Assert.False(_r.Radio.TXTune);
+    }
+
+    // ── The Tune carrier button follows the flag down (#1442, repair round 6) ──
+    // Codex: the button the press checked stayed checked after the tune off
+    // behind a refused tune had cleared the rig's flag.
+
+    /// <summary>The window's own handler on an uninitialized window, its button unhosted on a private STA thread.</summary>
+    private bool? TheTuneButtonAfterTheFlagFalls(bool aTuneStillAsked)
+    {
+        bool? shown = null;
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var button = new System.Windows.Controls.Primitives.ToggleButton { IsChecked = true };   // the press checked it
+                Assert.Null(System.Windows.PresentationSource.FromVisual(button));                   // no window, no presentation source
+                var main = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+                typeof(MainWindow).GetField("TuneToggleButton", Any)!.SetValue(main, button);
+                main.RigControl = _r.Rig;
+                if (aTuneStillAsked) _r.Rig.TxTune = true;                    // a new press, still queued
+                main.TuneToggleFollowsTheFlag();
+                shown = button.IsChecked;
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the button test did not finish");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return shown;
+    }
+
+    [Fact]
+    public void The_Tune_carrier_button_is_unchecked_when_the_tune_off_behind_a_refused_tune_clears_the_flag()
+    {
+        AssertTheDeskIsSafe();
+        TheTuneIsAnsweredWhileItsWriterRuns(revoke: true);
+        Assert.False(_r.Rig.TuneAskedOrUp, "control: the flag is down");
+        Assert.Equal(false, TheTuneButtonAfterTheFlagFalls(aTuneStillAsked: false));
+    }
+
+    [Fact]
+    public void Control_the_Tune_carrier_button_stays_checked_while_a_tune_of_ours_is_asked()
+    {
+        AssertTheDeskIsSafe();
+        TheTuneIsAnsweredWhileItsWriterRuns(revoke: true);
+        Assert.Equal(true, TheTuneButtonAfterTheFlagFalls(aTuneStillAsked: true));
+        _r.Rig.TxTune = false;
+        _r.RunQueued();
+    }
+
+    [Fact]
+    public void The_tune_flags_fall_reaches_the_Tune_carrier_button()
+    {
+        AssertTheDeskIsSafe();
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRootForSource(), "JJFlexWpf", "MainWindow.xaml.cs"));
+        int start = src.IndexOf("private void TuneCarrierFellHandler()", StringComparison.Ordinal);
+        int end = src.IndexOf("internal void TuneToggleFollowsTheFlag()", start, StringComparison.Ordinal);
+        Assert.True(start > 0 && end > start);
+        Assert.Contains("TuneToggleFollowsTheFlag();", src.Substring(start, end - start));
+        Assert.Contains("RigControl.TuneCarrierFell += TuneCarrierFellHandler;", src);
+    }
+
     [Fact]
     public void MainWindows_NotKeyed_tune_answer_revokes_the_ON_it_was_asked_for_before_it_speaks()
     {
