@@ -307,14 +307,17 @@ namespace Radios.Tests
         /// The queued profile writes ask the hold at the write, one step with
         /// it, inside the delegate and not only before the enqueue. Delete
         /// waits for its own queued run on the caller's thread, so it is
-        /// pinned here rather than driven.
+        /// pinned here rather than driven. The global, transmit and microphone
+        /// loads go through <c>LoadProfileOnRadio</c> (#1444, repair round four),
+        /// which gives the power notice and makes the setter's write itself,
+        /// synchronously, so it is that call that sits inside the hold.
         /// </summary>
         [Theory]
         [InlineData("theRadio.ProfileDisplaySelection = prof.Name; return true; }))")]
-        [InlineData("theRadio.ProfileGlobalSelection = prof.Name; return true; }))")]
-        [InlineData("using (OurPowerWrite()) theRadio.ProfileTXSelection = prof.Name;")]
-        [InlineData("theRadio.ProfileMICSelection = prof.Name;")]
-        [InlineData("theRadio.ProfileMICSelection = name; return true; }))")]
+        [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.global, prof.Name); return true; }))")]
+        [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.tx, prof.Name);")]
+        [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.mic, prof.Name);")]
+        [InlineData("LoadProfileOnRadio(theRadio, ProfileTypes.mic, name); return true; }))")]
         [InlineData("using (OwnProfileWrite()) notSent = SendGlobalProfileSave(p.Name); return true; }))")]
         [InlineData("theRadio.DeleteGlobalProfile(prof.Name); return true; }))")]
         [InlineData("theRadio.DeleteTXProfile(prof.Name); return true; }))")]
