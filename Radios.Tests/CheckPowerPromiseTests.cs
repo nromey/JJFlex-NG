@@ -50,3 +50,42 @@ public class CheckPowerPromiseTests
         Assert.False(promise.Keeps(11));
     }
 }
+
+/// <summary>Which commands are power routes (#1444, repair round three). Pure.</summary>
+public class CheckPowerRouteTests
+{
+    [Theory]
+    [InlineData("transmit set rfpower=50", 50, null, false)]
+    [InlineData("transmit set tunepower=10", null, 10, false)]
+    [InlineData("transmit set rfpower=0 tunepower=0", 0, 0, false)]
+    [InlineData("transmit set max_power_level=100", null, null, true)]
+    [InlineData("transmit set rfpower=abc", null, null, true)]
+    [InlineData("transmit bandset 7 rfpower=40", null, null, true)]
+    [InlineData("transmit bandset 7 tunepower=10", null, null, true)]
+    [InlineData("xvtr set 0 max_power=-10.00", null, null, true)]
+    [InlineData("profile global load \"Contest\"", null, null, true)]
+    [InlineData("profile tx load \"Default\"", null, null, true)]
+    [InlineData("profile transmit load \"Default\"", null, null, true)]
+    [InlineData("profile mic load \"Default\"", null, null, true)]
+    public void A_power_route_is_seen_with_what_it_writes(string command, int? rf, int? tune, bool whatever)
+    {
+        var change = CheckPowerClaim.PowerRoute.Classify(command);
+        Assert.NotNull(change);
+        Assert.Equal(rf, change!.Value.Rf);
+        Assert.Equal(tune, change.Value.Tune);
+        Assert.Equal(whatever, change.Value.Other != null);
+    }
+
+    [Theory]
+    [InlineData("transmit set mon=1")]
+    [InlineData("transmit set speech_processor_enable=0")]
+    [InlineData("xmit 1")]
+    [InlineData("profile display load \"Default\"")]
+    [InlineData("profile global save \"Contest\"")]
+    [InlineData("xvtr set 0 name=2m")]
+    [InlineData("transmit bandset 7 inhibit=1")]
+    public void Anything_else_is_not_a_power_route(string command)
+    {
+        Assert.Null(CheckPowerClaim.PowerRoute.Classify(command));
+    }
+}

@@ -560,6 +560,9 @@ namespace Radios
             int seq;
             try
             {
+                // A power route (#1444, repair round three): a raw power, profile
+                // or drive command breaks a check's power claim as it is sent.
+                CheckPowerClaim.CommandGoingOut(radio, command, "a raw command with its reply");
                 seq = radio.SendReplyCommand((s, code, text) =>
                 {
                     try { onReply?.Invoke(new CommandReply(command, code, text)); }

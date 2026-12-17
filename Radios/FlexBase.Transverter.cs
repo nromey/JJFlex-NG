@@ -146,7 +146,13 @@ namespace Radios
                 var x = ActiveXvtr;
                 if (x == null) return;
                 double dbm = value / 100.0;
-                q.Enqueue((FunctionDel)(() => { x.MaxPower = dbm; }), "XvtrDrive");
+                q.Enqueue((FunctionDel)(() =>
+                {
+                    // A power route (#1444, repair round three): seen as it is sent.
+                    CheckPowerClaim.CommandGoingOut(theRadio, "xvtr set " + x.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + " max_power", "the transverter drive setter");
+                    x.MaxPower = dbm;
+                }), "XvtrDrive");
             }
         }
 
