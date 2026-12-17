@@ -140,6 +140,9 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 Thread.Sleep(10);
             }
             Assert.True(start.IsCompleted, "StartAsync did not finish");
+            // A start that never waited finished before the queue ran at all:
+            // what it queued goes out now, in the order it was queued.
+            R.RunQueued();
             return start.GetAwaiter().GetResult();
         }
 
