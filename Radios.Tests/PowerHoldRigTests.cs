@@ -897,6 +897,64 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Equal(9, _c.F.Rig.XmitPower);
     }
 
+    /// <summary>
+    /// Codex's round 2 re-check (repair round 3, item 4): the radio repeats
+    /// <c>tx_rf_power_changes_allowed=1</c> in ordinary transmit status, and every
+    /// repeat asked the refused lowering again. Asked again only when permission
+    /// changes to allowed.
+    /// </summary>
+    [Fact]
+    public void A_refused_lowering_is_not_asked_again_on_every_repeat_of_changes_allowed()
+    {
+        RadioRefuses("transmit set rfpower");
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=1");   // the connection's first word
+        _c.F.Vendor.Status("transmit rfpower=80");
+        Drain();
+        Assert.Single(PowerCommands, c => c == "transmit set rfpower=9");
+        for (int i = 0; i < 3; i++) _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=1");
+        Drain();
+        Assert.Single(PowerCommands, c => c == "transmit set rfpower=9");
+        // Control: the permission really changing does ask again.
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=1");
+        Drain();
+        Assert.Equal(2, PowerCommands.Count(c => c == "transmit set rfpower=9"));
+    }
+
+    /// <summary>
+    /// Codex's late acknowledgement (repair round 3, item 4): the hold writes 9, the
+    /// radio reports a newer 7 before it answers, then accepts the 9. Saying
+    /// "lowered to 9 watts" then announces older news over the radio's own word.
+    /// </summary>
+    [Fact]
+    public void A_late_acceptance_after_a_newer_report_is_not_announced()
+    {
+        TransmitSliceTo(5.357);
+        var held = HoldPowerReplies();
+        _c.F.Vendor.Status("transmit rfpower=80");
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        _c.F.Vendor.Status("transmit rfpower=7");      // a newer word, before the answer
+        Drain();
+        foreach (int seq in held) _c.F.Vendor.ReplyOk(seq);
+        Drain();
+        Assert.DoesNotContain(_said, s => s.Contains("lowered", StringComparison.Ordinal));
+        Assert.Equal(7, _c.F.Rig.RfPowerRadioWord);
+    }
+
+    [Fact]
+    public void Control_an_acceptance_with_no_newer_report_is_announced()
+    {
+        TransmitSliceTo(5.357);
+        var held = HoldPowerReplies();
+        _c.F.Vendor.Status("transmit rfpower=80");
+        Drain();
+        foreach (int seq in held) _c.F.Vendor.ReplyOk(seq);
+        Drain();
+        Assert.Contains(_said, s => s.Contains("lowered", StringComparison.Ordinal));
+    }
+
     // ---- repair round 2, item 4: Dummy Load mode's failures and warning ----
 
     private int DummyLoadWarnings => _said.Count(s => s.Contains("could not keep the power down", StringComparison.Ordinal));

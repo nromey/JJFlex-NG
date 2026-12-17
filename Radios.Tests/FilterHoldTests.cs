@@ -801,6 +801,30 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Single(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
     }
 
+    /// <summary>Repair round 3, item 4, for the filter: a repeat of
+    /// <c>tx_filter_changes_allowed=1</c> does not ask a refused write again; a
+    /// change to allowed does.</summary>
+    [Fact]
+    public void A_refused_filter_write_is_not_asked_again_on_every_repeat_of_changes_allowed()
+    {
+        var c = OnTwentyAt3300();
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");   // the connection's first word
+        Drain(c);
+        RadioRefuses(c, "transmit set filter_");
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        int Sent() => c.F.Vendor.Transport.Commands.Count(x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        Assert.Equal(1, Sent());
+        for (int i = 0; i < 3; i++) c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(1, Sent());
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(2, Sent());
+    }
+
     [Fact]
     public void A_filter_write_the_radio_never_answers_is_never_said_as_narrowed()
     {

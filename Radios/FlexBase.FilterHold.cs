@@ -20,6 +20,11 @@ namespace Radios
         /// <summary>The radio reported <c>tx_filter_changes_allowed</c> on this connection.</summary>
         private volatile bool _txFilterChangesAllowedReported;
 
+        /// <summary>The value of that last report: a refused filter write is asked
+        /// again only when permission CHANGES to allowed, as power's is (repair
+        /// round 3, item 4).</summary>
+        private volatile bool _txFilterChangesAllowedLastWord;
+
         /// <summary>The radio reported its transmit filter on this connection (an unmarked change).</summary>
         private volatile bool _txFilterHeard;
 
@@ -362,12 +367,18 @@ namespace Radios
                     EvaluateTransmitHolds("unmarked " + name + " report", null, HeldFilter.Transmit);
                     break;
                 case "TXFilterChangesAllowed":
+                {
+                    bool allowed = r.TXFilterChangesAllowed;
+                    bool becameAllowed = allowed && !(_txFilterChangesAllowedReported && _txFilterChangesAllowedLastWord);
                     _txFilterChangesAllowedReported = true;
-                    // A write the radio refused may be asked again now (repair round 2, item 8).
-                    lock (_transmitHoldLock) _filterHold.AskRefusedAgain();
-                    Tracing.TraceLine("TXFilterChangesAllowed:" + r.TXFilterChangesAllowed, TraceLevel.Info);
-                    EvaluateTransmitHolds("transmit filter changes allowed " + r.TXFilterChangesAllowed, null);
+                    _txFilterChangesAllowedLastWord = allowed;
+                    // A write the radio refused may be asked again once permission
+                    // changes to allowed (repair round 2, item 8; round 3, item 4).
+                    if (becameAllowed) lock (_transmitHoldLock) _filterHold.AskRefusedAgain();
+                    Tracing.TraceLine("TXFilterChangesAllowed:" + allowed + (becameAllowed ? " (changed)" : ""), TraceLevel.Info);
+                    EvaluateTransmitHolds("transmit filter changes allowed " + allowed, null);
                     break;
+                }
                 case "InterlockReason":
                     // The radio sends an empty reason on the 8600 (the 2026-12-15 reading);
                     // traced so a refusal by the radio itself is visible beside ours.

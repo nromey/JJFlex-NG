@@ -31,6 +31,12 @@ namespace Radios
         /// FlexLib's own value starts false, which is not a report.</summary>
         private volatile bool _rfPowerChangesAllowedReported;
 
+        /// <summary>The value of that last report. The radio repeats
+        /// <c>tx_rf_power_changes_allowed=1</c> in ordinary transmit status, so a
+        /// refused write is asked again only when the permission CHANGES to allowed
+        /// (repair round 3, item 4), not on every repeat.</summary>
+        private volatile bool _rfPowerChangesAllowedLastWord;
+
         private System.Threading.Timer? _transmitHoldTimer;
 
         /// <summary>The app's confirmed power writes out and not yet answered
@@ -545,7 +551,22 @@ namespace Radios
                     else if (d.Ceiling.Reason == PowerCeilingReason.DummyLoad) dlFailed = true;
                 }, settled: failure =>
                 {
-                    if (failure == null) { Part(d); return; }
+                    if (failure == null)
+                    {
+                        // Accepted, but a newer report from the radio came before the
+                        // answer and says another power (repair round 3, item 4): the
+                        // acceptance is older news, so the change is not said; the hold
+                        // decides again from the radio's word.
+                        if (NewerReportReplacedHoldWrite(d) is string newer)
+                        {
+                            Tracing.TraceLine("PowerHold: the radio accepted the hold's write, but " + newer + ", so it is not said", TraceLevel.Info);
+                            Part(d with { Say = PowerHoldSay.None });
+                            EvaluateTransmitHolds("a newer power report came before the hold write's answer", null);
+                            return;
+                        }
+                        Part(d);
+                        return;
+                    }
                     // Dummy Load mode never speaks from here (repair round 2, item 4):
                     // the hold evaluates again, which says the real power once
                     // through the episode's latch, with the readings as they are
@@ -570,6 +591,21 @@ namespace Radios
         }
 
         private const string PowerChangedFirst = "the power changed before the write ran";
+
+        /// <summary>
+        /// A hold write the radio accepted, where the radio's own word is now another
+        /// value: a genuine report arrived between the send and the answer, and the
+        /// acceptance did not overwrite it (<see cref="NoteRadioTookPower"/>). Null
+        /// when the radio's word is what the hold wrote, or when it has none.
+        /// </summary>
+        private string? NewerReportReplacedHoldWrite(PowerHoldDecision d)
+        {
+            if (d.WriteRf is int rf && RfPowerRadioWord is int rfWord && rfWord != rf)
+                return "the radio reported transmit power " + rfWord + " before answering the write of " + rf;
+            if (d.WriteTune is int tune && TunePowerRadioWord is int tuneWord && tuneWord != tune)
+                return "the radio reported tune power " + tuneWord + " before answering the write of " + tune;
+            return null;
+        }
 
         private int? ReportedRfOrNull() => TransmitPowerReported ? _XmitPower : null;
         private int? ReportedTuneOrNull() => TunePowerReported ? _TunePower : null;
@@ -847,6 +883,8 @@ namespace Radios
                 _ceilingFigures = null;
                 _reportedPaMaxWatts = 0;
                 _rfPowerChangesAllowedReported = false;
+                _rfPowerChangesAllowedLastWord = false;
+                _txFilterChangesAllowedLastWord = false;
                 _lastTransmitHoldTrace = "";
                 System.Threading.Interlocked.Exchange(ref _amplifierNoteSaid, 0);
                 System.Threading.Interlocked.Increment(ref _powerWriteGeneration);
@@ -862,12 +900,20 @@ namespace Radios
             switch (name)
             {
                 case "TXRFPowerChangesAllowed":
+                {
+                    bool allowed = r.TXRFPowerChangesAllowed;
+                    // Allowed now, and not allowed (or not said) before: the first report
+                    // of a connection counts, a repeat of "allowed" does not.
+                    bool becameAllowed = allowed && !(_rfPowerChangesAllowedReported && _rfPowerChangesAllowedLastWord);
                     _rfPowerChangesAllowedReported = true;
-                    Tracing.TraceLine("TXRFPowerChangesAllowed:" + r.TXRFPowerChangesAllowed, TraceLevel.Info);
-                    // A write the radio refused may be asked again now (repair round 2, item 3).
-                    lock (_transmitHoldLock) _powerHold.AskRefusedAgain();
-                    EvaluateTransmitHolds("power changes allowed " + r.TXRFPowerChangesAllowed, null);
+                    _rfPowerChangesAllowedLastWord = allowed;
+                    Tracing.TraceLine("TXRFPowerChangesAllowed:" + allowed + (becameAllowed ? " (changed)" : ""), TraceLevel.Info);
+                    // A write the radio refused may be asked again once permission
+                    // changes to allowed (repair round 2, item 3; round 3, item 4).
+                    if (becameAllowed) lock (_transmitHoldLock) _powerHold.AskRefusedAgain();
+                    EvaluateTransmitHolds("power changes allowed " + allowed, null);
                     break;
+                }
                 case "MaxInternalPaPowerWatts":
                     NoteReportedPaMax(r.MaxInternalPaPowerWatts, "radio");
                     break;
