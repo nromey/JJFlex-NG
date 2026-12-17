@@ -17,7 +17,8 @@ namespace Radios.Tests;
 /// the setter is asked, before the radio has taken any power change, and where the
 /// radio allows no power changes the power stays up (the hold warns later). So the
 /// receipt says only that the mode is on; what the power came to is the transmit
-/// hold's own sentences.
+/// hold's own sentences. Repair round 9 (#1449): the receipt for turning it off,
+/// likewise, says only that the mode is off.
 /// </summary>
 [Collection(RadioConfigStaticsCollection.Name)]
 public sealed class DummyLoadReceiptTests : IDisposable
@@ -92,6 +93,68 @@ public sealed class DummyLoadReceiptTests : IDisposable
         Assert.True(held.F.Rig.DummyLoadMode);
         Assert.Empty(PowerCommands(held));
         Assert.Equal(100, held.F.Rig.XmitPower);
+    }
+
+    // ------------------------------------------------------------ turning it off (repair round 9, #1449)
+
+    /// <summary>
+    /// The receipt for turning Dummy Load mode off says only that the mode is off.
+    /// It said "Dummy load mode off. Power restored to {power}." with the power read
+    /// before the put-back had run (Codex's words re-check of round 8).
+    /// </summary>
+    [Fact]
+    public void The_off_receipt_says_the_mode_is_off_and_claims_nothing_about_the_power()
+    {
+        string receipt = Lexicon.Get("settings.dummy_load.off", ("power", "80 watts"));
+        Assert.StartsWith("Dummy load mode off", receipt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotMatch(new Regex(@"(?i)\bpower\b|\brestored\b|\bzero\b|\bwatts?\b|\d"), receipt);
+    }
+
+    /// <summary>Every caller of the off key: one, the Transmit menu, on the branch where
+    /// the mode came out off, with no power argument.</summary>
+    [Fact]
+    public void The_off_receipt_has_one_caller_the_Transmit_menu_with_no_power_argument()
+    {
+        var callers = new List<string>();
+        foreach (string file in IntegrationPassTree.AuthoredSource)
+        {
+            if (IntegrationPassTree.IsTest(file)) continue;
+            if (IntegrationPassTree.Read(file).Contains("\"settings.dummy_load.off\"", StringComparison.Ordinal))
+                callers.Add(IntegrationPassTree.Relative(file).Replace('\\', '/'));
+        }
+        Assert.Equal(new[] { "JJFlexWpf/NativeMenuBar.cs" }, callers);
+
+        string menu = File.ReadAllText(IntegrationPassTree.At("JJFlexWpf/NativeMenuBar.cs"));
+        int setter = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode;", StringComparison.Ordinal);
+        // Split so the Lexicon key coverage scan does not read this line of code as a key.
+        int said = menu.IndexOf("SpeakAfterMenuClose(Radios.Lexicon" + ".Get(\"settings.dummy_load.off\"));", StringComparison.Ordinal);
+        Assert.True(setter > 0 && said > setter && said - setter < 800,
+            "the off receipt no longer follows the setter with no power argument; re-read what it may claim");
+    }
+
+    /// <summary>
+    /// The reachability control: when the off receipt is said, the power the rig reads
+    /// is still the one Dummy Load mode held (zero), not the one the radio goes back
+    /// to. The put-back has only been queued when the setter returns; it reaches the
+    /// radio once the command loop runs. So any power the receipt named there was the
+    /// held one, as Codex measured ("0 watts" while the radio went back to 80).
+    /// </summary>
+    [Fact]
+    public void When_the_off_receipt_is_said_the_put_back_has_not_reached_the_radio()
+    {
+        var c = Rig("FLEX-8600", "transmit rfpower=80 tunepower=10");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=0");    // the radio took the zero
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+
+        c.F.Rig.DummyLoadMode = false;
+        Assert.False(c.F.Rig.DummyLoadMode);
+        Assert.Equal(0, c.F.Rig.XmitPower);              // the setter has returned: the receipt is said now
+        Assert.Empty(PowerCommands(c));                  // the put-back is not on the wire yet
+        Drain(c);
+        Assert.Contains("transmit set rfpower=80", PowerCommands(c));
     }
 
     // ------------------------------------------------------------ helpers (as DummyLoadCeilingTests)

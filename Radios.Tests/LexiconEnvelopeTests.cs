@@ -3477,6 +3477,9 @@ namespace Radios.Tests
                 // ...and #1390 (lane B repair round 8): the Transmit menu's Dummy
                 // Load receipt no longer claims the power is zero. DRAFT.
                 "settings.dummy_load.on",
+                // ...and #1449 (lane B repair round 9): the receipt for turning it
+                // off no longer claims a power it read before the put-back. DRAFT.
+                "settings.dummy_load.off",
                 // ...and #1161 (lane B repair round 9): a power setting said as a
                 // percent where its watts are not known. DRAFT.
                 "audio.transmit_hold.percent",
@@ -3588,7 +3591,9 @@ namespace Radios.Tests
             // settings.offset entries that say the direction and the size.
             // One fewer (3017 to 3016): junk box batch 34 lane B repair round 8
             // (#1390) reworded and classified settings.dummy_load.on.
-            Assert.Equal(3016, unclassified);
+            // One fewer (3016 to 3015): repair round 9 (#1449) reworded and
+            // classified settings.dummy_load.off.
+            Assert.Equal(3015, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,
