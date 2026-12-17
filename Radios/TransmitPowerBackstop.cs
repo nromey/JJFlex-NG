@@ -12,11 +12,18 @@ namespace Radios
     /// <para>The hold normally keeps power at the ceiling before any key, so this
     /// refuses only when the hold could not: the radio allows no power changes,
     /// the write-war guard gave up, or a key came before the hold's write landed.</para>
-    /// <para><b>Never refuses</b>: in Dummy Load mode (a ceiling of its own, which
-    /// never refuses a key, ruled 19:36); before the radio has reported its
-    /// transmit power on this connection (fail open, as every rule here does);
-    /// and for tune power, which is held at the ceiling and never refused (Q3).
-    /// The antenna tuner's cycle runs at tune power, so nothing here asks it.</para>
+    /// <para><b>Never refuses</b>: on Dummy Load mode's own account (a ceiling of
+    /// its own, which never refuses a key, ruled 19:36); before the radio has
+    /// reported its transmit power on this connection (fail open, as every rule
+    /// here does); and for tune power, which is held at the ceiling and never
+    /// refused (Q3). The antenna tuner's cycle runs at tune power, so nothing here
+    /// asks it.</para>
+    /// <para><b>Dummy Load mode never hides another limit</b> (repair round 6, item
+    /// 1): the caller passes <see cref="PowerCeiling.IndependentOfDummyLoad"/>, the
+    /// 60 and 30 meter figures and the class limit judged as if Dummy Load mode
+    /// were off, so a radio that will not lower under Dummy Load mode is refused
+    /// above them exactly as it is with Dummy Load mode off. Until this round a
+    /// Dummy Load flag admitted everything here.</para>
     /// <para>The 60 m caps and the 30 m limit are under "Enforce 60 meter transmit
     /// rules" (<see cref="SixtyMeterReason"/>); the Novice and Technician limit is
     /// under the TX band lockout (<see cref="LockoutReason"/>): the placement the
@@ -30,10 +37,13 @@ namespace Radios
         /// names; <see cref="TransmitVerdict.Allowed"/> when power is under it or
         /// nothing may be judged.
         /// </summary>
-        public static TransmitVerdict Judge(PowerCeiling ceiling, PowerScale scale, bool dummyLoad,
+        public static TransmitVerdict Judge(PowerCeiling ceiling, PowerScale scale,
             bool transmitPowerReported, int rfUnits)
         {
-            if (dummyLoad || ceiling.Reason == PowerCeilingReason.DummyLoad) return TransmitVerdict.Allowed;
+            // Dummy Load mode's own ceiling never refuses (ruled 19:36). Whether it
+            // is on says nothing about any other limit: those arrive here as their
+            // own reasons (repair round 6, item 1).
+            if (ceiling.Reason == PowerCeilingReason.DummyLoad) return TransmitVerdict.Allowed;
             if (!transmitPowerReported) return TransmitVerdict.Allowed;
             if (!ceiling.IsExceededBy(rfUnits)) return TransmitVerdict.Allowed;
             var (lockout, sixty) = ceiling.Reason switch

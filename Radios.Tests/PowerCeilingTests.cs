@@ -194,6 +194,83 @@ public sealed class PowerCeilingTests
         Assert.Equal(PowerCeilingReason.DummyLoad, Judge(At(5_357_000), dummyLoad: true).Reason);
     }
 
+    // ---- Dummy Load mode never hides an independent limit (repair round 6, item 1) ----
+
+    private static PowerCeiling Independent(TransmitSliceReading? transmit, LicenseConfig? license = null,
+        PowerCeilingFigures? figures = null, string? model = "FLEX-8600", bool dummyLoad = true, bool atZero = false) =>
+        PowerCeiling.IndependentOfDummyLoad(new PowerCeilingInputs
+        {
+            DummyLoad = dummyLoad,
+            DummyLoadAtZero = atZero,
+            Model = model,
+            Scale = PowerScale.For(model, null),
+            License = license ?? Us(),
+            Transmit = transmit,
+            Figures = figures ?? PowerCeilingFigures.Part97,
+        });
+
+    /// <summary>
+    /// What the key-down backstop judges: every limit beside Dummy Load mode, as
+    /// if Dummy Load mode were off. Codex's re-check of round 5 had the segment's
+    /// 9 W hidden behind the Dummy Load reason.
+    /// </summary>
+    [Fact]
+    public void Beside_dummy_load_mode_the_segment_figure_and_the_class_limit_are_still_judged()
+    {
+        var segment = Independent(At(5_357_000));
+        Assert.Equal(PowerCeilingReason.SixtyMeterSegment, segment.Reason);
+        Assert.Equal(9, segment.Units);
+        Assert.Equal(PowerCeilingReason.ThirtyMeter, Independent(At(10_120_000, "CW"), model: "AU-520").Reason);
+        Assert.Equal(PowerCeilingReason.ClassSegment,
+            Independent(At(7_100_000, "CW"), Us(Bands.Licenses.technition, lockout: true), model: "AU-520").Reason);
+        // Zero through Test your microphone's way changes nothing beside it.
+        Assert.Equal(PowerCeilingReason.SixtyMeterSegment, Independent(At(5_357_000), model: "FLEX-6300", atZero: true).Reason);
+        // Control: with no band or class limit where the slice is, nothing beside Dummy Load mode.
+        Assert.False(Independent(At(14_200_000)).Applies);
+        Assert.False(Independent(null).Applies);
+        // And the same reading with Dummy Load mode off is the same limit.
+        Assert.Equal(segment, Independent(At(5_357_000), dummyLoad: false));
+    }
+
+    /// <summary>
+    /// The stricter ceiling wins for the hold's target: Dummy Load mode's is never
+    /// above the limit beside it, on any model, place, figure or class, because
+    /// every limit is floored at the same floor (a FLEX-6300's 1 watt). If this ever
+    /// fails, <see cref="PowerCeiling.For"/>'s Dummy Load branch must take the lower.
+    /// </summary>
+    [Fact]
+    public void Dummy_load_modes_ceiling_is_never_above_the_limit_beside_it()
+    {
+        var places = new[]
+        {
+            At(14_200_000), At(5_330_500), At(5_357_000), At(5_357_000, "DIGU"), At(5_380_000),
+            At(10_120_000, "CW"), At(7_100_000, "CW"), At(28_400_000),
+        };
+        var figures = new int?[] { null, 0, 1, 4, 5, 9, 100, 500 };
+        var licences = new[] { Us(), Us(Bands.Licenses.technition, lockout: true), Us(rules: false) };
+        int compared = 0;
+        foreach (var model in new[] { "FLEX-8600", "FLEX-6300", "AU-510", "AU-520", "" })
+            foreach (var place in places)
+                foreach (int? channel in figures)
+                    foreach (int? segment in figures)
+                        foreach (var licence in licences)
+                        {
+                            var inputs = new PowerCeilingInputs
+                            {
+                                DummyLoad = true, Model = model, Scale = PowerScale.For(model, null),
+                                License = licence, Transmit = place, Figures = new PowerCeilingFigures(channel, segment),
+                            };
+                            var held = PowerCeiling.For(inputs);
+                            var beside = PowerCeiling.IndependentOfDummyLoad(inputs);
+                            Assert.Equal(PowerCeilingReason.DummyLoad, held.Reason);
+                            if (!beside.Applies) continue;
+                            compared++;
+                            Assert.True(held.Units <= beside.Units,
+                                model + " " + place.Hz + " " + channel + "/" + segment + ": Dummy Load " + held.Units + " above " + beside.Units);
+                        }
+        Assert.True(compared > 1000, "the matrix compared only " + compared);
+    }
+
     // ---- 30 m and the class limits ----
 
     [Fact]

@@ -212,8 +212,13 @@ namespace Radios
         /// <para><b>Dummy Load mode first</b> (ruled by Noel 2026-12-15 19:36): the
         /// lowest power this radio allows, 0 where the radio runs at 0 and its
         /// floor where one applies (<see cref="RadioPowerFloor"/>). It needs no
-        /// rules box and no transmit slice, and nothing lower exists, so no other
-        /// cap is asked.</para>
+        /// rules box and no transmit slice, and nothing lower exists, so it is the
+        /// hold's target: every other cap is floored at the same floor, so Dummy
+        /// Load mode's is never above it and the stricter wins. That makes this the
+        /// HOLD's ceiling only. The key-down backstop asks
+        /// <see cref="IndependentOfDummyLoad"/>, because Dummy Load mode never
+        /// refuses on its own account and must not hide a limit that does
+        /// (repair round 6, item 1).</para>
         /// <para><b>Only the transmit slice is judged,</b> never the selected one:
         /// a split with the receive slice in the segment and the transmit slice on
         /// 20 m does not lower 20 m power. With no transmit slice of ours (another
@@ -268,6 +273,29 @@ namespace Radios
             if (units < floorUnits)
                 return best with { Units = floorUnits, AtFloor = true };
             return best with { Units = units };
+        }
+
+        /// <summary>
+        /// The ceiling every limit beside Dummy Load mode gives (the 60 and 30
+        /// meter figures and the licence class), judged as if Dummy Load mode were
+        /// off. What the key-down backstop judges (repair round 6, item 1).
+        /// </summary>
+        /// <remarks>
+        /// Codex's re-check of round 5: on a FLEX-8600 at 80 W with Dummy Load mode
+        /// on and power changes not allowed, a move into the 60 meter segment with
+        /// its 9 W figure was admitted at the key, because <see cref="For"/> answers
+        /// Dummy Load mode before it looks at a band or a class, and the backstop
+        /// admitted that reason unconditionally. With Dummy Load mode off the same
+        /// reading was refused. Both rulings hold here: Dummy Load mode never
+        /// refuses on its own account ("I'd lower it to the lowest possible power,
+        /// tell the user what it is on 'dummy load' mode and keep going", 2026-12-15
+        /// 19:36), and a configured cap keeps its key-down backstop ("Hodl it down",
+        /// Q1; and the design's "no exemption for a dummy load").
+        /// </remarks>
+        public static PowerCeiling IndependentOfDummyLoad(PowerCeilingInputs inputs)
+        {
+            if (inputs == null) throw new ArgumentNullException(nameof(inputs));
+            return For(inputs with { DummyLoad = false, DummyLoadAtZero = false });
         }
 
         private static System.Collections.Generic.IEnumerable<ulong> Frequencies(TransmitSliceReading t)

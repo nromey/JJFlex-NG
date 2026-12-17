@@ -1365,4 +1365,104 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.True(_said.Count(s => s.Contains("could not keep the power down", StringComparison.Ordinal)
                                && s.Contains("Transmit power is at zero", StringComparison.Ordinal)) == 1, string.Join(" || ", _said));
     }
+
+    // ---- repair round 6, item 1: Dummy Load mode never hides an independent limit ----
+
+    private TransmitVerdict KeyVerdict() => _c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal());
+
+    /// <summary>Dummy Load mode turned on at 80 W on 20 m while the radio allows no power changes.</summary>
+    private void DummyLoadThatCannotLowerFrom80(string model)
+    {
+        Property(_c.F.Vendor.Radio, "Model", model);
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=80 tunepower=10");
+        Drain();
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        Assert.True(_c.F.Rig.DummyLoadMode);
+        Assert.Equal(80, _c.F.Rig.RfPowerRadioWord);
+    }
+
+    /// <summary>
+    /// Codex's re-check of round 5: a FLEX-8600 at a reported 80 W, Dummy Load mode
+    /// on and power changes not allowed, moved to a valid USB position in the 60
+    /// meter segment with its 9 W figure and the rules on. The key was admitted at
+    /// 80, because the Dummy Load reason came first and the backstop admitted it;
+    /// with Dummy Load mode off the same reading was refused. Dummy Load mode never
+    /// refuses on its own account, and never sets the segment's figure aside.
+    /// </summary>
+    [Fact]
+    public void Dummy_load_mode_that_cannot_lower_never_hides_the_segment_figure_from_the_key()
+    {
+        DummyLoadThatCannotLowerFrom80("FLEX-8600");
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        var v = KeyVerdict();
+        Assert.False(v.IsAllowed);
+        Assert.Equal(SixtyMeterReason.PowerAboveCap, v.SixtyMeter);
+        Assert.Equal(PowerCeilingReason.SixtyMeterSegment, v.PowerCap.Reason);
+        Assert.Equal(9, v.PowerCap.Units);
+        Assert.Contains("9 watts", v.RefusalSentence()!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Control_dummy_load_mode_that_cannot_lower_with_no_band_limit_keys_through_and_says_so()
+    {
+        // No band or class limit on 20 m: Dummy Load mode's own floor not reached
+        // is said, once, and the key goes through (ruled 2026-12-15 19:36).
+        DummyLoadThatCannotLowerFrom80("FLEX-8600");
+        _c.F.Rig.EvaluateTransmitHolds("test: still on 20 m", null);
+        Drain();
+        Assert.True(KeyVerdict().IsAllowed);
+        Assert.Single(_said, s => s.Contains("could not keep the power down", StringComparison.Ordinal)
+                               && s.Contains("Transmit power is at 80 watts", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Dummy_load_mode_on_60_metres_is_held_to_the_stricter_ceiling_and_keys()
+    {
+        // Power changes allowed: band memory brings 80 into the segment, and the hold
+        // writes Dummy Load mode's zero, the stricter of zero and the segment's 9.
+        Property(_c.F.Vendor.Radio, "Model", "FLEX-8600");
+        TransmitSliceTo(5.357);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        _c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        _c.F.Vendor.Transport.Written.Clear();
+        _c.F.Vendor.Status("transmit rfpower=80 tunepower=10");
+        Drain();
+        Assert.Equal(new[] { "transmit set rfpower=0", "transmit set tunepower=0" }, PowerCommands);
+        Assert.Equal(0, _c.F.Rig.RfPowerRadioWord);
+        Assert.True(KeyVerdict().IsAllowed);
+    }
+
+    /// <summary>
+    /// The 6300 floor case: Dummy Load mode holds the rig's 1 W floor, which is
+    /// never refused on its own account, even with a segment figure of zero (the
+    /// figure's limit is that floor too). When the radio stops allowing power
+    /// changes and band memory brings 80, the segment's limit refuses the key.
+    /// </summary>
+    [Fact]
+    public void On_a_6300_dummy_load_modes_floor_keys_and_80_it_cannot_lower_is_refused()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "FLEX-6300");
+        Assert.True(RadioConfig.Update(_c.F.Vendor.Radio.Serial, cfg => cfg.SixtyMeterSegmentCapWatts = 0));
+        _c.F.Rig.ReevaluateTransmitHolds("test: a zero segment figure");
+        TransmitSliceTo(5.357);
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        Assert.Contains("transmit set rfpower=1", PowerCommands);
+        Assert.Equal(1, _c.F.Rig.RfPowerRadioWord);
+        Assert.True(KeyVerdict().IsAllowed);
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        _c.F.Vendor.Status("transmit rfpower=80 tunepower=10");
+        Drain();
+        var v = KeyVerdict();
+        Assert.False(v.IsAllowed);
+        Assert.Equal(SixtyMeterReason.PowerAboveCap, v.SixtyMeter);
+        Assert.Equal(1, v.PowerCap.Units);
+        Assert.True(v.PowerCap.AtFloor);
+    }
 }

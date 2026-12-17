@@ -886,8 +886,10 @@ namespace Radios
         /// The power backstop's verdict for a key now (<see cref="TransmitPowerBackstop"/>):
         /// asked by the app's one transmit-rules judge, <c>FreqOutHandlers.JudgeTransmitHere</c>,
         /// with the operator's licence and the transmit slice reading it judged, so every
-        /// door that asks the rules asks this too. Fails open: no licence, no reading, the
-        /// power not yet reported, or Dummy Load mode admit.
+        /// door that asks the rules asks this too. Fails open: no licence, no reading, or the
+        /// power not yet reported admit. Dummy Load mode's own ceiling never refuses, and
+        /// never stands in for another limit: the 60 and 30 meter figures and the class
+        /// limit are judged as if it were off (repair round 6, item 1).
         /// </summary>
         /// <param name="sixtyMeterRule">Whether the 60 m box's reasons (the 60 m caps and the
         /// 30 m limit) are asked, as for the rules themselves.</param>
@@ -895,7 +897,11 @@ namespace Radios
         {
             if (license == null) return TransmitVerdict.Allowed;
             var scale = CurrentPowerScale();
-            var ceiling = PowerCeiling.For(new PowerCeilingInputs
+            // Codex's re-check of round 5: with Dummy Load mode on and the radio not
+            // allowing power changes, the 60 m segment admitted a key at 80 W, because
+            // the Dummy Load reason came first and the backstop admitted it. The hold
+            // still targets Dummy Load mode's lower ceiling; the key is judged on the rest.
+            var ceiling = PowerCeiling.IndependentOfDummyLoad(new PowerCeilingInputs
             {
                 DummyLoad = _dummyLoadMode,
                 DummyLoadAtZero = _dummyLoadAtZero,
@@ -910,12 +916,13 @@ namespace Radios
             // the radio may be at (repair round 3, item 1): a write of ours not yet
             // answered may already be on it, and a newer acceptance is never lost.
             int units = RfPowerMayBeAt ?? _XmitPower;
-            var v = TransmitPowerBackstop.Judge(ceiling, scale, _dummyLoadMode, TransmitPowerReported, units);
+            var v = TransmitPowerBackstop.Judge(ceiling, scale, TransmitPowerReported, units);
             if (!sixtyMeterRule && v.SixtyMeter != SixtyMeterReason.None)
                 v = v.Lockout == LockoutReason.None ? TransmitVerdict.Allowed : v with { SixtyMeter = SixtyMeterReason.None };
             if (!v.IsAllowed)
                 Tracing.TraceLine("PowerBackstop: transmit power " + units + " units is above "
-                    + PowerHold.Describe(ceiling) + "; refused (lockout " + v.Lockout + ", 60 m " + v.SixtyMeter + ")", TraceLevel.Info);
+                    + PowerHold.Describe(ceiling) + "; refused (lockout " + v.Lockout + ", 60 m " + v.SixtyMeter + ")"
+                    + (_dummyLoadMode ? "; Dummy Load mode is on, above its own limit too, and does not set this one aside" : ""), TraceLevel.Info);
             return v;
         }
 

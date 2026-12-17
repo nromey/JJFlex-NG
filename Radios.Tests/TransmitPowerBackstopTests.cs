@@ -24,7 +24,7 @@ public sealed class TransmitPowerBackstopTests
     [Fact]
     public void Power_above_the_segment_cap_is_refused_under_the_60_metre_box()
     {
-        var v = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, true, 100);
+        var v = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, 100);
         Assert.Equal(LockoutReason.None, v.Lockout);
         Assert.Equal(SixtyMeterReason.PowerAboveCap, v.SixtyMeter);
         Assert.Equal(Segment, v.PowerCap);
@@ -33,45 +33,55 @@ public sealed class TransmitPowerBackstopTests
     [Fact]
     public void Power_at_the_cap_is_admitted()
     {
-        Assert.True(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, true, 9).IsAllowed);
-        Assert.True(TransmitPowerBackstop.Judge(Channel, PowerScale.Standard, false, true, 100).IsAllowed);
+        Assert.True(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, 9).IsAllowed);
+        Assert.True(TransmitPowerBackstop.Judge(Channel, PowerScale.Standard, true, 100).IsAllowed);
     }
 
     [Fact]
     public void Thirty_metres_is_under_the_60_metre_box_and_the_class_limit_under_the_lockout()
     {
         Assert.Equal(SixtyMeterReason.PowerAboveThirtyMeterLimit,
-            TransmitPowerBackstop.Judge(Thirty, Aurora, false, true, 100).SixtyMeter);
-        var c = TransmitPowerBackstop.Judge(Class, Aurora, false, true, 41);
+            TransmitPowerBackstop.Judge(Thirty, Aurora, true, 100).SixtyMeter);
+        var c = TransmitPowerBackstop.Judge(Class, Aurora, true, 41);
         Assert.Equal(LockoutReason.PowerAboveClassLimit, c.Lockout);
         Assert.Equal(SixtyMeterReason.None, c.SixtyMeter);
     }
 
+    /// <summary>
+    /// Dummy Load mode's own ceiling never refuses a key (ruled by Noel 2026-12-15
+    /// 19:36). Until repair round 6 this test also pinned the segment's 9 W
+    /// figure admitting 100 with Dummy Load mode on, which was the defect Codex's
+    /// re-check of round 5 found: a flag in the judge set every other limit aside.
+    /// </summary>
     [Fact]
-    public void Dummy_load_mode_never_refuses()
+    public void Dummy_load_modes_own_ceiling_never_refuses()
     {
-        Assert.True(TransmitPowerBackstop.Judge(Dummy, PowerScale.Standard, true, true, 100).IsAllowed);
-        Assert.True(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, true, 100).IsAllowed);
+        Assert.True(TransmitPowerBackstop.Judge(Dummy, PowerScale.Standard, true, 100).IsAllowed);
+        Assert.True(TransmitPowerBackstop.Judge(new PowerCeiling(PowerCeilingReason.DummyLoad, 1, 1, AtFloor: true),
+            PowerScale.Standard, true, 100).IsAllowed);
+        // The segment's figure is judged whatever Dummy Load mode does: the caller
+        // hands it over as its own reason (PowerCeiling.IndependentOfDummyLoad).
+        Assert.False(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, 100).IsAllowed);
     }
 
     [Fact]
     public void Before_the_radio_reports_its_power_nothing_is_refused()
     {
-        Assert.True(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, false, 100).IsAllowed);
+        Assert.True(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, 100).IsAllowed);
         // Positive control.
-        Assert.False(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, true, 100).IsAllowed);
+        Assert.False(TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, 100).IsAllowed);
     }
 
     [Fact]
     public void No_ceiling_admits()
     {
-        Assert.True(TransmitPowerBackstop.Judge(PowerCeiling.None, PowerScale.Standard, false, true, 100).IsAllowed);
+        Assert.True(TransmitPowerBackstop.Judge(PowerCeiling.None, PowerScale.Standard, true, 100).IsAllowed);
     }
 
     [Fact]
     public void A_frequency_or_emission_refusal_outranks_power_under_the_same_box()
     {
-        var power = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, true, 100);
+        var power = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, 100);
         var rules = new TransmitVerdict(LockoutReason.None, SixtyMeterReason.Emission);
         Assert.Equal(rules, TransmitPowerBackstop.Merge(rules, power));
         // With nothing else refused, power is the reason.
@@ -85,13 +95,13 @@ public sealed class TransmitPowerBackstopTests
     [Fact]
     public void Each_power_refusal_names_the_limit_in_watts_and_the_setting()
     {
-        string sixty = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, false, true, 100).RefusalSentence()!;
+        string sixty = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, 100).RefusalSentence()!;
         Assert.Contains("9 watts", sixty, StringComparison.Ordinal);
         Assert.Contains(Lexicon.Get("settings.license.enforce_tx_rules_label"), sixty, StringComparison.Ordinal);
-        string thirty = TransmitPowerBackstop.Judge(Thirty, Aurora, false, true, 100).RefusalSentence()!;
+        string thirty = TransmitPowerBackstop.Judge(Thirty, Aurora, true, 100).RefusalSentence()!;
         Assert.Contains("200 watts", thirty, StringComparison.Ordinal);
         Assert.Contains(Lexicon.Get("settings.license.enforce_tx_rules_label"), thirty, StringComparison.Ordinal);
-        string cls = TransmitPowerBackstop.Judge(Class, Aurora, false, true, 100).RefusalSentence()!;
+        string cls = TransmitPowerBackstop.Judge(Class, Aurora, true, 100).RefusalSentence()!;
         Assert.Contains("200 watts", cls, StringComparison.Ordinal);
         Assert.Contains("TX band lockout", cls, StringComparison.Ordinal);
         foreach (var s in new[] { sixty, thirty, cls })
