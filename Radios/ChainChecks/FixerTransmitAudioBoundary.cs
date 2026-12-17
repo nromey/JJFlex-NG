@@ -1649,9 +1649,10 @@ namespace Radios.ChainChecks
         {
             if (rig == null) return;
 
-            // Through the switch, which never refuses and never throws — the
-            // same drop the kill uses, so there is one unkey and not two.
-            TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
+            // Through the switch, which never throws: our own release, which
+            // never goes out over another station's carrier (#1442, repair
+            // round 8). The kill's unconditional drop is for safety stops.
+            TransmitKillSwitch.ReleaseCarrier(rig, TransmitKillSwitch.Carrier.Mox);
 
             if (!WaitForMox(rig, wantKeyed: false))
             {

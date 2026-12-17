@@ -1214,7 +1214,15 @@ namespace JJFlexWpf
         /// transmission by construction, and a future state that calls this
         /// cannot start a new episode by accident.
         /// </summary>
-        private void SetTx(bool on)
+        private void SetTx(bool on) => SetTx(on, safetyStop: false);
+
+        /// <param name="safetyStop">A hard kill or a reflected-power cut
+        /// (#1442, repair round 8): the one unkey here that is DELIBERATELY
+        /// UNCONDITIONAL, through <see cref="TransmitKillSwitch.DropCarrier"/>,
+        /// because a stop for safety must work over a radio report we cannot
+        /// trust. Every other unkey is our own release, which the rig refuses,
+        /// then owes, while another station's carrier is up.</param>
+        private void SetTx(bool on, bool safetyStop)
         {
             _rfCommandedOn = on;
             NoteRf();
@@ -1224,11 +1232,14 @@ namespace JJFlexWpf
             // round 2): a later one means the carrier fell because something
             // let go of our key, not because the radio ended it.
             if (on) { try { _releasesAtKey = rig.KeyReleasesAsked; } catch { _releasesAtKey = null; } }
-            // A release at teardown or at a dropped connection unkeys only
-            // this client's own carrier, checked as the write goes out (#596
-            // N1, #861 B2; Codex's re-check). Every other unkey stays the
-            // unconditional one.
-            if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
+            // A safety stop asks nothing (the named list in
+            // OwnReleaseInventoryTests). A release at teardown or at a dropped
+            // connection unkeys only this client's own carrier on the
+            // connection it was asked on (#596 N1, #861 B2). Every other unkey
+            // is the setter's, our own release on the current connection
+            // (#1442, repair round 8).
+            if (!on && safetyStop) TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
+            else if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
             else rig.Transmit = on;
         }
 
@@ -2366,8 +2377,11 @@ namespace JJFlexWpf
         /// <param name="noLevelAdvice">True when the microphone level advice is
         /// not about this ending (the radio ended the transmission itself,
         /// #1419 repair round 1).</param>
+        /// <param name="safetyStop">A hard kill or a reflected-power cut: the
+        /// unkey asks nothing (<see cref="SetTx(bool, bool)"/>; #1442, repair
+        /// round 8).</param>
         private void GoIdle(string speechMessage, bool forceSpeech = false, string subject = null, bool confirmReceive = false,
-                            bool noLevelAdvice = false)
+                            bool noLevelAdvice = false, bool safetyStop = false)
         {
             var wasState = State;
             // Asked before anything changes: the check's own keying, or the one
@@ -2379,7 +2393,7 @@ namespace JJFlexWpf
             EndReleaseWatch(null);
             _stuckRelease = null;
             State = PttState.Idle;
-            SetTx(false);
+            SetTx(false, safetyStop);
             // Our transmission is over: a restart of the audio sample it made
             // and no rising edge claimed is retired (#651 follow-up).
             try { _getRigControl()?.RetireOwnAudioSampleClaim(); } catch { }
@@ -3467,7 +3481,7 @@ namespace JJFlexWpf
             // incident's outcome, and it covers the warning's fact rather than
             // queueing behind it.
             GoIdle(Lexicon.Get("audio.ptt.timed_out"), forceSpeech: true,
-                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit);
+                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit, safetyStop: true);
         }
 
         /// <summary>
@@ -3518,7 +3532,7 @@ namespace JJFlexWpf
                 {
                     Tracing.TraceLine("PTT: HARD KILL (15 min absolute)", TraceLevel.Warning);
                     EarconPlayer.HardKillTone();
-                    GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true);
+                    GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true, safetyStop: true);
                 }
             };
             _hardKillTimer.Start();
@@ -3695,7 +3709,7 @@ namespace JJFlexWpf
                 + " s from its first press)", TraceLevel.Warning);
             EarconPlayer.HardKillTone();
             GoIdle(Lexicon.Get("audio.ptt.hold_limit_released"), forceSpeech: true,
-                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit);
+                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit, safetyStop: true);
             try { HoldEndedByApp?.Invoke("the held push to talk reached its " + (PttConfig.HardKillSeconds / 60) + "-minute limit"); }
             catch (Exception ex)
             {
@@ -4090,7 +4104,7 @@ namespace JJFlexWpf
                 GoIdle(TransmitSafety.ReflectedCutTextFor(cut, reading, cutAntenna,
                            rig.CurrentVoxSettingIfOn() == FlexBase.VoxSetting.SimpleVox),
                        forceSpeech: true,
-                       subject: Radios.Speech.SpeechSubject.ReflectedPowerCut);
+                       subject: Radios.Speech.SpeechSubject.ReflectedPowerCut, safetyStop: true);
                 // A cut that ends a HELD push to talk ends a hold the operator
                 // may still be pressing, as the limit (#1020) and the kill
                 // (#1089) do: MainWindow latches it, so a screen reader's next

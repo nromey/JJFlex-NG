@@ -294,6 +294,7 @@ public partial class FlexBase
         Radio? owner = a.Radio;
         object? connection = a.Connection;
         var offFor = LatestOwnKey;   // the key this release ends (round 12, F5)
+        long asked = TransmissionsAsked;   // an owed release ends only this key (#1442, repair round 8)
         void Release()
         {
             // Whose carrier it is, asked before, at the transport's admission
@@ -312,7 +313,7 @@ public partial class FlexBase
             string? why = ReleaseOwnCarrier(owner, connection, "a send's own release (" + what + ")", null,
                 () => off = WriteOwnOff(owner!, r => r.SendMoxOff(), out offMark),
                 stillOwed: () => _ownKeyRequested && ReferenceEquals(LatestOwnKey, offFor),
-                again: Release);
+                again: Release, debtIdentity: offFor, transmissionsAtAsk: asked);
             if (why == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); return; }
             Tracing.TraceLine("TransmitAdmission: " + what + " NOT sent at its write - " + (why ?? "the transport did not take it"),
                 TraceLevel.Warning);

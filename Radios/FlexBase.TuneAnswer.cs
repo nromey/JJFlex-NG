@@ -134,8 +134,18 @@ namespace Radios
         /// client's carrier (a teardown's, #596 repair round 2): at the write it
         /// re-reads the radio's transmitting client and its connection, and
         /// sends nothing when either has changed to someone else's.</param>
-        private void EnqueueTuneWrite(bool value, string what, Action held, bool ownCarrierOnly)
+        private void EnqueueTuneWrite(bool value, string what, Action held, bool ownCarrierOnly) =>
+            EnqueueTuneWrite(value, what, held, ownCarrierOnly, unconditional: false);
+
+        /// <param name="unconditional">DELIBERATELY UNCONDITIONAL (#1442, repair
+        /// round 8): an OFF that asks nothing, for the safety stops only
+        /// (<see cref="DropCarrierUnconditionally"/>). Every other OFF is our
+        /// own release, refused and owed while another station's carrier is up.</param>
+        private void EnqueueTuneWrite(bool value, string what, Action held, bool ownCarrierOnly, bool unconditional)
         {
+            // The rig's transmissions asked as this write is: an owed tune off
+            // ends only the tune it was asked for (repair round 8).
+            long askedAtThisWrite = TransmissionsAsked;
             Radio owner = theRadio;
             object connection = owner?.CurrentCommandConnection;
             long gen;
@@ -197,7 +207,7 @@ namespace Radios
                     }
                     if (!value && ownCarrierOnly)
                     {
-                        OwnTuneOffAtTeardown(owner, connection, what, gen, tuneOffFor);
+                        OwnTuneOffAtTeardown(owner, connection, what, gen, tuneOffFor, askedAtThisWrite);
                         if (latest) _tuneOnQueued = false;
                         return;
                     }
@@ -278,13 +288,21 @@ namespace Radios
                         }
                         else if (!wasOn) _ownTuneRequested = true;
                     }
-                    // An ordinary OFF, the emergency kill's included
-                    // (TransmitKillSwitch.DropCarrier), is forced whenever a tune
-                    // may be up, whatever FlexLib's cache reads (round 8, B14).
+                    // An ordinary OFF is forced whenever a tune may be up,
+                    // whatever FlexLib's cache reads (round 8, B14). It is our
+                    // own release (#1442, repair round 8): refused, then owed,
+                    // while another station's carrier is up. Only the safety
+                    // stops' OFF (TransmitKillSwitch.DropCarrier) asks nothing.
                     else if (radio.TXTune || _ownTuneRequested)
                     {
-                        if (WriteOwnOff(radio, r => r.SendTuneOff(), out long offMark)) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); }
-                        else radio.TXTune = false;
+                        if (unconditional)
+                        {
+                            // Unconditional: a safety stop never asks whose carrier it is.
+                            if (WriteOwnOff(radio, r => r.SendTuneOff(), out long offMark)) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); }
+                            // A link that is down takes nothing; the cache falls.
+                            else radio.TXTune = false;
+                        }
+                        else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite);
                     }
                     if (latest) _tuneOnQueued = false;
                 }
@@ -359,7 +377,7 @@ namespace Radios
         /// it, unless a newer tune write of ours comes first. Call it holding
         /// the tune write lock.
         /// </summary>
-        private void OwnTuneOffAtTeardown(Radio owner, object connection, string what, long gen, OwnKey tuneOffFor)
+        private void OwnTuneOffAtTeardown(Radio owner, object connection, string what, long gen, OwnKey tuneOffFor, long asked)
         {
             bool off = false;
             long offMark = 0;
@@ -371,9 +389,10 @@ namespace Radios
                 {
                     lock (_tuneWriteGate)
                     {
-                        if (OwnTuneOffOwed(gen)) OwnTuneOffAtTeardown(owner, connection, what, gen, tuneOffFor);
+                        if (OwnTuneOffOwed(gen)) OwnTuneOffAtTeardown(owner, connection, what, gen, tuneOffFor, asked);
                     }
-                });
+                },
+                debtIdentity: tuneOffFor, transmissionsAtAsk: asked);
             if (refused == null && off) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); }
             else if (refused != NotOurs)
                 JJTrace.Tracing.TraceLine("TuneWrite: the " + what + " off NOT sent at its write - "

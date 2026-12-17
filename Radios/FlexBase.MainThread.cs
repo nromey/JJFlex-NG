@@ -831,6 +831,7 @@ namespace Radios
             if (!Transmit & (Vox == OffOnValues.off)) return;
 
             _cwSentThisConnection = true;
+            System.Threading.Interlocked.Increment(ref _cwSends);   // an owed clear from before this is void (#1442, repair round 8)
             cwx.Send(c.ToString());
 #if CWMonitor
             if (useCWMon)
@@ -864,6 +865,7 @@ namespace Radios
             }
 
             _cwSentThisConnection = true;
+            System.Threading.Interlocked.Increment(ref _cwSends);   // an owed clear from before this is void (#1442, repair round 8)
             cwx.Send(str);
 #if CWMonitor
             //sentChars.Append(str);
@@ -876,7 +878,9 @@ namespace Radios
 
         private void stopCW()
         {
-            cwx.ClearBuffer();
+            // Our own clear (#1442, repair round 8): refused, then owed, while
+            // another station's carrier is up (FlexBase.OwnRelease.cs).
+            ClearOwnCwQueue("a stop");
 #if CWMonitor
             if (useCWMon)
             {

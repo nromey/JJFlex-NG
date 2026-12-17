@@ -9132,37 +9132,12 @@ namespace Radios
                     EnqueueKeyOn(keyedOn, keyedOn?.CurrentCommandConnection, "a key-on");
                     return;
                 }
-                CancelSlicePlayback();
-                // A key-on still waiting in the queue is void from here, and one
-                // already at its bytes is written before this goes on (#1419,
-                // repair rounds 2 and 3): released before it reached the radio,
-                // it must not key the radio late. Counted BEFORE this OFF is
-                // queued (round 3), so the receive the OFF provokes is never read
-                // before the release is counted.
-                NoteKeyOffAsked();
-                // The key this OFF ends (round 12, Codex's #596 F5): the one
-                // current when it was asked, not whichever is latest when it runs.
-                var offFor = LatestOwnKey;
-                // An ordinary unkey is unconditional, as the emergency kill's
-                // is (TransmitKillSwitch.DropCarrier comes here). Only a
-                // send's own release is pinned (TransmitAdmitted).
-                q.Enqueue((FunctionDel)(() =>
-                {
-                    var radio = theRadio;
-                    if (radio == null) return;
-                    // The OFF is forced whenever a carrier may be up, whatever
-                    // FlexLib's cache reads (repair round 8, MIGRATION.md item 22;
-                    // Codex's #596 B13). The emergency kill comes here
-                    // (TransmitKillSwitch.DropCarrier) and is never swallowed.
-                    if (radio.Mox || _ownKeyRequested || RadioInterlockReportsTransmit)
-                    {
-                        if (WriteOwnOff(radio, r => r.SendMoxOff(), out long offMark)) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); }
-                        // A link that is down takes nothing: the setter then lets
-                        // the cache fall as it always did, so our side's transmit
-                        // state ends with the connection.
-                        else radio.Mox = false;
-                    }
-                }), "Mox");
+                // Our key's release: refused, then owed, while another
+                // station's carrier is up, asked at the bytes (#1442, repair
+                // round 8; FlexBase.OwnRelease.cs). The safety stops' own
+                // unconditional unkey is DropCarrierUnconditionally, reached
+                // only from TransmitKillSwitch.DropCarrier.
+                EnqueueOwnKeyRelease();
             }
         }
 
