@@ -172,11 +172,22 @@ namespace Radios
         // nothing, so no raise is dropped for being old: an unanswered write
         // counts until it is answered or a newer write of ours is accepted.
 
+        //
+        // And no report retires an unanswered write, not even one equal to it
+        // (repair round 5, item 2). Codex's re-check of round 4: 80 goes out and
+        // is not answered; five seconds on, a genuine 80 arrives and then a 5,
+        // both before the answer. The 80 report retired the 80 as "no raise above
+        // this report", and the 5 then left the backstop admitting at 5 with the
+        // 80 still out. A matching status can describe a value something else
+        // set before our command took effect; it proves nothing about the write.
+        // So an unanswered write keeps counting until its own answer, a newer
+        // write of ours accepted, or the disconnect.
+
         private sealed class RadioPowerWordState
         {
             public int Word = -1;
             public long Reports, Sends, AcceptedSend;
-            public readonly System.Collections.Generic.Dictionary<long, (int Value, long SentMs)> Out = new();
+            public readonly System.Collections.Generic.Dictionary<long, int> Out = new();
             /// <summary>Writes accepted with a genuine report between their send and
             /// their acceptance: possibly on the radio, by send order (repair round 4, item 1).</summary>
             public readonly System.Collections.Generic.Dictionary<long, int> Unsettled = new();
@@ -186,18 +197,6 @@ namespace Radios
         /// value, its place in the send order, and the genuine reports counted when it went out.</summary>
         internal sealed record PowerWriteTicket(bool Rf, int Value, long Send, long ReportsAtSend);
 
-        /// <summary>
-        /// How long an unanswered write may go before a genuine report lets it go,
-        /// and then only when it is NOT a raise above that report (repair round 4,
-        /// item 1): a lower or equal write changes nothing the backstop reads, so
-        /// it may be forgotten. A raise is never dropped for its age; a status that
-        /// may predate the write proves nothing about it. A raise the radio never
-        /// answers is settled by a newer write of ours that it accepts, which the
-        /// hold makes on a capped place, because it reads the raise too
-        /// (<see cref="PowerTheHoldReads"/>).
-        /// </summary>
-        internal const int UnansweredPowerWriteMs = 5_000;
-
         private readonly RadioPowerWordState _rfWord = new(), _tuneWord = new();
 
         private RadioPowerWordState WordOf(bool rf) => rf ? _rfWord : _tuneWord;
@@ -206,18 +205,14 @@ namespace Radios
         private void NoteRadioPowerWord(bool rf, int value)
         {
             var s = WordOf(rf);
-            long now = PowerReportClock();
             lock (s)
             {
                 s.Word = value;
                 s.Reports++;
                 // After every acceptance already counted: newer than all of them.
+                // Never after a write still unanswered, whatever this value (repair
+                // round 5, item 2): it stays out until its own answer.
                 s.Unsettled.Clear();
-                // A write long unanswered may go only when it is no raise above this
-                // report (repair round 4, item 1): a raise may still land.
-                foreach (var stale in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(s.Out,
-                             o => now - o.Value.SentMs >= UnansweredPowerWriteMs && o.Value.Value <= value)))
-                    s.Out.Remove(stale.Key);
             }
         }
 
@@ -254,7 +249,7 @@ namespace Radios
         private static int HighestUnsettled(RadioPowerWordState s)
         {
             int best = -1;
-            foreach (var o in s.Out.Values) best = Math.Max(best, o.Value);
+            foreach (int o in s.Out.Values) best = Math.Max(best, o);
             foreach (int v in s.Unsettled.Values) best = Math.Max(best, v);
             return best;
         }
@@ -300,11 +295,10 @@ namespace Radios
             if (!int.TryParse(write.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int value)) return null;
             bool rf = write.StatusKey == "rfpower";
             var s = WordOf(rf);
-            long now = PowerReportClock();
             lock (s)
             {
                 long send = ++s.Sends;
-                s.Out[send] = (value, now);
+                s.Out[send] = value;
                 return new PowerWriteTicket(rf, value, send, s.Reports);
             }
         }

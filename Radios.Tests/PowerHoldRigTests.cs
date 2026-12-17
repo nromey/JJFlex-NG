@@ -858,7 +858,7 @@ public sealed class PowerHoldRigTests : IDisposable
         _c.F.Rig.XmitPower = 80;
         Drain();
         Assert.Equal(80, _c.F.Rig.RfPowerMayBeAt);
-        now += FlexBase.UnansweredPowerWriteMs;
+        now += 5_000;
         _c.F.Vendor.Status("transmit rfpower=5");
         Drain();
         Assert.Equal(80, _c.F.Rig.RfPowerMayBeAt);
@@ -951,6 +951,59 @@ public sealed class PowerHoldRigTests : IDisposable
         Drain();
         Assert.Equal(6, _c.F.Rig.RfPowerRadioWord);
         Assert.Equal(6, _c.F.Rig.RfPowerMayBeAt);
+    }
+
+    // ---- repair round 5, item 2: a matching report does not retire an unanswered raise ----
+
+    /// <summary>
+    /// Codex's re-check of round 4, second blocker: 80 goes out on 20 m and is not
+    /// answered; five seconds on, a genuine 80 and then a 5 arrive, both before the
+    /// answer. The 80 report retired the 80 because it matched, and the backstop
+    /// then allowed at 5 in the segment with the 80 still unanswered.
+    /// </summary>
+    [Fact]
+    public void A_matching_report_then_a_lower_one_does_not_retire_an_unanswered_raise()
+    {
+        long now = 1_000_000;
+        _c.F.Rig.PowerReportClock = () => now;
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=5");
+        Drain();
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        now += 5_000;
+        _c.F.Vendor.Status("transmit rfpower=80");     // matches the write: proves nothing about it
+        _c.F.Vendor.Status("transmit rfpower=5");
+        Drain();
+        Assert.Equal(5, _c.F.Rig.RfPowerRadioWord);
+        Assert.Equal(80, _c.F.Rig.RfPowerMayBeAt);
+        TransmitSliceTo(5.357);
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
+    [Fact]
+    public void Control_the_raises_own_refusal_ends_its_bound()
+    {
+        // The same, and then the 80's own answer: refused, so it is not on the radio,
+        // and the radio's word, 5, is all there is.
+        long now = 1_000_000;
+        _c.F.Rig.PowerReportClock = () => now;
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=5");
+        Drain();
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        now += 5_000;
+        _c.F.Vendor.Status("transmit rfpower=80");
+        _c.F.Vendor.Status("transmit rfpower=5");
+        Drain();
+        _c.F.Vendor.Reply(held[0], 0x50000016, "refused");
+        Drain();
+        Assert.Equal(5, _c.F.Rig.RfPowerMayBeAt);
+        TransmitSliceTo(5.357);
+        Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
     }
 
     // ---- repair round 5, item 1: the app's own cache publication is never a radio report ----
