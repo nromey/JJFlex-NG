@@ -137,14 +137,24 @@ public sealed class TransmitRulesGateTests : IDisposable
         Assert.True(At(5_357_000, "USB").IsAllowed);
     }
 
+    /// <summary>
+    /// Fails open before the power is reported and with the box off. Dummy Load
+    /// mode's own limit never refuses a key, but it never sets the segment's figure
+    /// aside either (repair round 6, item 1): until then this test asserted 100 W
+    /// admitted in the 9 W segment with Dummy Load mode on, which was the defect
+    /// Codex's re-check of round 5 found.
+    /// </summary>
     [Fact]
-    public void Power_never_refuses_before_it_is_reported_or_in_Dummy_Load_mode_or_with_the_box_off()
+    public void Power_never_refuses_before_it_is_reported_or_with_the_box_off_and_Dummy_Load_mode_never_sets_the_segment_aside()
     {
         Assert.True(At(5_357_000, "USB").IsAllowed);   // not reported on this connection: fail open
         ReportedPower(100);
         typeof(FlexBase).GetField("_dummyLoadMode", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .SetValue(_rig, true);
-        Assert.True(At(5_357_000, "USB").IsAllowed);
+        Assert.True(At(14_200_000, "USB").IsAllowed);  // Dummy Load mode's own limit: never refused
+        var v = At(5_357_000, "USB");                  // the segment's 9 W: still refused
+        Assert.Equal(SixtyMeterReason.PowerAboveCap, v.SixtyMeter);
+        Assert.Contains("9 watts", v.RefusalSentence(), StringComparison.Ordinal);
         typeof(FlexBase).GetField("_dummyLoadMode", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .SetValue(_rig, false);
         _handlers.License!.EnforceTxRules = false;
