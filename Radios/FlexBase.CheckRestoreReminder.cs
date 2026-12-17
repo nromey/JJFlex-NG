@@ -87,6 +87,11 @@ namespace Radios
         public void DescribeCheckPutBack(CheckRestorations.Entry? entry, params CheckPutBack[] items)
         {
             if (entry == null || items == null) return;
+            // What the release will really put back (repair round 6, item 2): under
+            // the operator's Dummy Load mode on a floored radio, the floor, not a
+            // displayed zero below it. Read before the gate, and never throws.
+            int floor = DummyLoadFloorThePutBackKeeps();
+            items = items.Select(i => AsThePutBackWritesIt(i, floor)).ToArray();
             lock (_checkPutBackGate)
             {
                 // An entry that has put its setting back owes nothing any more.
@@ -104,6 +109,46 @@ namespace Radios
                 // repair TD, D2), so it is never "a restore nobody can name".
                 _checkPutBackDescribed.Add(entry);
             }
+        }
+
+        /// <summary>
+        /// The floor the operator's Dummy Load mode holds, which a check's power
+        /// put-back is never written below (<see cref="PutBackAtLeastDummyLoadsFloor"/>);
+        /// 0 off Dummy Load mode, on a radio that runs at zero, or when it cannot be read.
+        /// </summary>
+        private int DummyLoadFloorThePutBackKeeps()
+        {
+            if (!_dummyLoadMode) return 0;
+            try
+            {
+                var c = CurrentPowerCeilingForBoth();
+                return c.Reason == PowerCeilingReason.DummyLoad && c.Units > 0 ? c.Units : 0;
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("Check put-back: Dummy Load mode's floor unreadable: " + ex.Message, TraceLevel.Warning);
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// A power item as the release will write it back (repair round 6, item 2).
+        /// Codex's re-check of round 5: on a FLEX-6300 under the operator's own Dummy
+        /// Load mode with the display at zero, Test your microphone recorded
+        /// <c>Power(0, 0)</c>, a change of nothing, so a link dropped before the
+        /// put-back left no debt, and the reconnect owed nothing, while the release
+        /// would have written the 1 watt floor. The original is raised to that floor,
+        /// so the debt names the value the put-back really owes.
+        /// </summary>
+        private static CheckPutBack AsThePutBackWritesIt(CheckPutBack item, int floor)
+        {
+            if (item == null || floor <= 0) return item!;
+            if (item.Setting != CheckPutBack.RfPower && item.Setting != CheckPutBack.TunePower) return item;
+            if (!int.TryParse(item.Original, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int original) || original >= floor) return item;
+            Tracing.TraceLine("Check put-back: " + item + " is owed as " + floor
+                + ", the floor Dummy Load mode holds, which the put-back writes", TraceLevel.Info);
+            return item with { Original = CheckPutBack.Num(floor) };
         }
 
         /// <summary>

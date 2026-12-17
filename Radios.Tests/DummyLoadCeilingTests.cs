@@ -497,4 +497,83 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.False(c.F.Rig.DummyLoadMode);
         Assert.Equal(new[] { "transmit set rfpower=100", "transmit set tunepower=10" }, PowerCommands(c));
     }
+
+    // ---- repair round 6, item 2: the floor owed after Test your microphone survives a dropped link ----
+
+    /// <summary>
+    /// Test your microphone started from a displayed zero under the operator's own
+    /// Dummy Load mode on a FLEX-6300, run the way the dialog runs it, and still
+    /// holding the key. Returns the entry, its put-back not yet run.
+    /// </summary>
+    private static CheckRestorations.Entry MicTestFromADisplayedZero(RadioCase c, bool dummyLoad = true)
+    {
+        if (dummyLoad) { c.F.Rig.DummyLoadMode = true; Drain(c); }
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");    // the display reads zero
+        Drain(c);
+        var rig = c.F.Rig;
+        int saved = rig.XmitPower;
+        Assert.Equal(0, saved);
+        using (rig.AppInitiatedSettingChanges()) rig.XmitPower = 0;
+        var entry = rig.CheckRestorations.Register("audio check: power",
+            () => rig.RestoreWritesAtReceiveAsync("audio check: power", () => rig.XmitPower = saved), held: true);
+        rig.DescribeCheckPutBack(entry, CheckPutBack.Power(saved, 0));
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        return entry;
+    }
+
+    /// <summary>
+    /// Codex's re-check of round 5: the release would write the 1 watt floor, but
+    /// the record said <c>Power(0, 0)</c>, a change of nothing, so a link dropped
+    /// before the receive-gated put-back left no debt and the reconnect owed nothing,
+    /// leaving the radio at the test's zero. The debt now names the floor.
+    /// </summary>
+    [Fact]
+    public async Task A_link_dropped_before_the_put_back_leaves_the_floor_owed_and_the_next_connect_writes_it()
+    {
+        var c = Rig("FLEX-6300");
+        string serial = c.F.Vendor.Radio.Serial;
+        MicTestFromADisplayedZero(c);
+        Assert.Contains(CheckPutBack.Power(1, 0), c.F.Rig.CheckPutBacksOwed());
+        // The link drops while the test holds the key: the teardown keeps the reminder.
+        var store = new CheckRestoreReminderStore(System.IO.Path.Combine(RadioConfig.AppDataRoot, "dl-drop-" + Guid.NewGuid().ToString("N")));
+        c.F.Rig.CheckRestoreRemindersOverride = store;
+        c.F.Rig.NoteCheckRestoreReminder(FlexBase.CheckRestoreUnconfirmed);
+        Assert.Equal(new[] { CheckPutBack.Power(1, 0) }, store.PutBacksFor(serial));
+
+        // The next connect finds the radio still at the test's zero and puts the floor back.
+        using var next = new RadioCase(serial);
+        next.F.Rig.CheckRestoreRemindersOverride = store;
+        next.F.Rig.CheckRestoreBriefingOverride = new ConnectBriefing(_ => { }, () => { });
+        next.F.Rig.RestoreWriteWait = TimeSpan.FromSeconds(2);
+        Field(next.F.Vendor.Radio, "_rfPower", 0);
+        next.F.Vendor.Transport.Written.Clear();
+        typeof(FlexBase).GetMethod("AnnounceCheckRestoreReminder", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(next.F.Rig, null);
+        Task task = next.F.Rig.CheckPutBackTask;
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!task.IsCompleted && DateTime.UtcNow < deadline) { Drain(next); await Task.Delay(5); }
+        await task.WaitAsync(TimeSpan.FromSeconds(1));
+        Drain(next);
+        Assert.Contains("transmit set rfpower=1", next.F.Vendor.Transport.Commands);
+    }
+
+    [Fact]
+    public async Task Control_a_put_back_that_ran_while_connected_leaves_nothing_owed()
+    {
+        var c = Rig("FLEX-6300");
+        var entry = MicTestFromADisplayedZero(c);
+        c.F.Rig.CheckRestorations.Release(entry);
+        await Pump(c, () => entry.Finished);
+        Assert.Contains("transmit set rfpower=1", PowerCommands(c));
+        Assert.Empty(c.F.Rig.CheckPutBacksOwed());
+    }
+
+    [Fact]
+    public void Control_with_Dummy_Load_mode_off_a_zero_put_back_owes_nothing()
+    {
+        // Nothing raises a put-back off Dummy Load mode, so zero to zero is no change.
+        var c = Rig("FLEX-6300");
+        MicTestFromADisplayedZero(c, dummyLoad: false);
+        Assert.Empty(c.F.Rig.CheckPutBacksOwed());
+    }
 }
