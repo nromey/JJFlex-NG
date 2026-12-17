@@ -1013,14 +1013,95 @@ public partial class FlexBase
     private static CheckPowerClaim? KeyPowerClaimOf(OwnKey key) => s_keyClaims.TryGetValue(key, out var claim) ? claim : null;
 
     /// <summary>
-    /// The radio's answer to a check's raw <c>xmit 1</c> (repair round four),
-    /// for the trace only: whether the radio keys is its interlock report's to
-    /// say, which is what raises FlexLib's Mox and our transmit edge.
+    /// The radio's answer to a check's raw <c>xmit 1</c> (repair round four):
+    /// recorded on the key (repair round five), where
+    /// <see cref="OwnKeyConfirmedAsync"/> reads it. A non-zero answer is the
+    /// radio refusing to key, and the check refuses with it.
     /// </summary>
-    private static ReplyHandler CheckKeyReply(string what) => (seq, code, text) =>
+    private ReplyHandler CheckKeyReply(string what, OwnKey key) => (seq, code, text) =>
+    {
         Tracing.TraceLine("TransmitWork: " + what + ": the radio answered the check's xmit 1 (" + seq + ") with "
             + code.ToString("X8", CultureInfo.InvariantCulture) + (string.IsNullOrEmpty(text) ? "" : " " + text),
             code == 0 ? System.Diagnostics.TraceLevel.Info : System.Diagnostics.TraceLevel.Warning);
+        key.NoteReply(code);
+        RaiseOwnKeyChanged();
+    };
+
+    /// <summary>
+    /// "Transmitting" is said only on the radio's own report (#1444, repair
+    /// round five; #1419, ruled by Noel 2026-12-16 13:59): true once
+    /// <paramref name="key"/>'s ON went out, the radio answered its
+    /// <c>xmit 1</c> with 0 (when it was sent with a reply), and the radio has
+    /// reported <c>TRANSMITTING</c> on the connection the key went out on,
+    /// after it went out (<see cref="InterlockReports.TransmittingReportedSince"/>).
+    /// False at once for a non-zero answer or a key that never went out; false
+    /// when that has not happened within <see cref="CheckKeyConfirmWait"/>.
+    /// Never throws. Asked after <see cref="OwnKeyWrittenAsync"/>.
+    /// </summary>
+    /// <remarks>
+    /// A false answer is a refusal: the check lets its own keying go, which
+    /// writes the OFF (forced, as every check key's is), and puts back what it
+    /// changed. <c>PTT_REQUESTED</c> never confirms: FlexLib's Mox and the
+    /// rig's <see cref="Transmit"/> rise on that request, before anything is
+    /// transmitted, which is why neither is asked here.
+    /// </remarks>
+    public async System.Threading.Tasks.Task<bool> OwnKeyConfirmedAsync(OwnKey? key)
+    {
+        if (key == null) return false;
+        long deadline = Environment.TickCount64 + (long)CheckKeyConfirmWait.TotalMilliseconds;
+        using var wake = new SemaphoreSlim(0);
+        Action onKey = () => { try { wake.Release(); } catch (ObjectDisposedException) { } };
+        Action<CommandConnection> onReport = _ => onKey();
+        OwnKeyChanged += onKey;
+        InterlockReports.Reported += onReport;
+        try
+        {
+            while (true)
+            {
+                int state = key.State;
+                if (state == OwnKey.NeverWentState)
+                {
+                    Tracing.TraceLine("Check key: never went out, so the radio cannot report it transmitting", System.Diagnostics.TraceLevel.Warning);
+                    return false;
+                }
+                if (key.Reply is uint code && code != 0)
+                {
+                    Tracing.TraceLine("Check key: the radio answered its xmit 1 with " + code.ToString("X8", CultureInfo.InvariantCulture)
+                        + ", a refusal; not confirmed", System.Diagnostics.TraceLevel.Warning);
+                    return false;
+                }
+                long mark = key.ConfirmMark;
+                if (state != OwnKey.Asked && mark >= 0 && (!key.ExpectsReply || key.Reply == 0)
+                    && InterlockReports.TransmittingReportedSince(key.Connection, mark, clientHandle))
+                    return true;
+                long left = deadline - Environment.TickCount64;
+                if (left <= 0)
+                {
+                    Tracing.TraceLine("Check key: the radio did not report TRANSMITTING within "
+                        + CheckKeyConfirmWait.TotalMilliseconds + " ms of the key"
+                        + (key.ExpectsReply && key.Reply == null ? " (nor answered its xmit 1)" : "")
+                        + "; not confirmed", System.Diagnostics.TraceLevel.Warning);
+                    return false;
+                }
+                await wake.WaitAsync(TimeSpan.FromMilliseconds(Math.Min(left, 100))).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            OwnKeyChanged -= onKey;
+            InterlockReports.Reported -= onReport;
+        }
+    }
+
+    /// <summary>
+    /// How long a check waits for the radio to report its key transmitting
+    /// (repair round five). The ruling measured about 0.1 s on a LAN; a
+    /// SmartLink round trip can take several times that, and lane A chose
+    /// 1.5 s. Three seconds is the app's own long-standing bound for "the
+    /// radio did not key" (the check's keyed tick), so a radio that answers
+    /// slower than that was already reported as not keying.
+    /// </summary>
+    internal TimeSpan CheckKeyConfirmWait { get; set; } = TimeSpan.FromSeconds(3);
 
     /// <summary>How long a check waits for its queued key to be written or withheld (repair round three).</summary>
     internal TimeSpan CheckKeySettleWait { get; set; } = TimeSpan.FromSeconds(5);

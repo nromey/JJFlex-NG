@@ -346,6 +346,8 @@ public class FlexBase
     // Its key is always written (#1444, repair round three).
     public object KeyAskedOnThisThread => null;
     public Task<bool> OwnKeyWrittenAsync(object key) => Task.FromResult(true);
+    // And the radio reports it transmitting (#1444, repair round five).
+    public Task<bool> OwnKeyConfirmedAsync(object key) => Task.FromResult(true);
     // Its accepted power keeps every promise (#1444, repair round three).
     public string CheckPowerKeepsPromise(CheckPowerClaim claim, Radios.AudioCheckPowerPromise promise) => null;
     // The model's power scale (#1444, repair round four).

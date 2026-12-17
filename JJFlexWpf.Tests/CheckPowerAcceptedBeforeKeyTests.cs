@@ -75,6 +75,13 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         /// <summary>Asked by the controller as the check's key is admitted (its power-on question), before the key is queued.</summary>
         public Func<bool>? AtAdmission;
 
+        /// <summary>
+        /// What the radio reports once it has accepted the check's <c>xmit 1</c>
+        /// (repair round five): by default that it is transmitting, as a radio
+        /// that keys does. A test of a radio that does not report it replaces this.
+        /// </summary>
+        public Action? RadioKeys;
+
         /// <summary>Commands whose answer is held, with their sequence numbers, for <see cref="Reply"/>.</summary>
         public readonly List<(string Command, int Seq)> Held = new();
 
@@ -95,6 +102,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.True(Rig.CheckPowersReported, "the bench's power reports did not take, so the start would refuse for that instead");
 
             R.Transport.AfterWrite = Respond;
+            RadioKeys = () => R.Interlock(InterlockState.Transmitting);
 
             Ptt = new PttSafetyController(() => Rig, () => AtAdmission?.Invoke() ?? true,
                 new PttConfig { ChirpEnabled = false, SpeechEnabled = true });
@@ -125,6 +133,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return;
             }
             Send(seq, answer == Answer.Refuse);
+            if (answer != Answer.Refuse && command == "xmit 1") RadioKeys?.Invoke();
         }
 
         private void SendCode(int seq, uint code) =>
@@ -1438,6 +1447,173 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    // ── Repair round five (#1444, #1419): "Transmitting" on the radio's word ──
+
+    /// <summary>
+    /// The confirmation bound, short for a test (the production bound is
+    /// 3 s), and what the check said, wrote and left keyed once its start ended.
+    /// </summary>
+    private static void ShortConfirmation(Bench b, int ms = 400)
+    {
+        var wait = typeof(FlexBase).GetProperty("CheckKeyConfirmWait", Any);
+        Assert.True(wait != null, "production member FlexBase.CheckKeyConfirmWait is missing");
+        wait!.SetValue(b.Rig, TimeSpan.FromMilliseconds(ms));
+    }
+
+    /// <summary>The key went out, the radio did not take it, and the check refused: no "Transmitting", its OFF written after its ON, nothing left keyed.</summary>
+    private static void RefusedAfterTheKey(Bench b, List<string> said)
+    {
+        b.R.RunQueued();
+        Assert.True(b.KeyWritten, "positive control: the check's key was not written");
+        Assert.DoesNotContain("Transmitting", said);
+        Assert.Contains(CouldNotStart, said);
+        var commands = b.Commands.ToList();
+        int on = commands.FindIndex(c => c == "xmit 1");
+        int off = commands.FindLastIndex(c => c == "xmit 0");
+        Assert.True(off > on, "the check's OFF was not forced after its key: " + string.Join(" / ", commands));
+        Assert.False(b.Ptt.IsTransmitting, "the check's lock was left on");
+    }
+
+    [Theory]
+    [InlineData(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower)]
+    [InlineData(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad)]
+    public void A_key_the_radio_answers_with_a_refusal_is_never_confirmed_and_its_off_is_forced(
+        AudioCheckListenMethods method, AudioCheckPowerModes mode)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(method, mode);
+            b.Answers["xmit 1"] = Answer.Refuse;
+            var said = Listen();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+
+            Assert.False(b.Start());
+
+            // On the answer itself, not at the 3 s bound.
+            Assert.True(clock.ElapsedMilliseconds < 2000, "the refusal waited for the bound: " + clock.ElapsedMilliseconds + " ms");
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Fact]
+    public void A_refused_key_stays_refused_whatever_the_radio_reports_after_it()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The ruling: a non-zero answer to the check's xmit 1 is a refusal.
+            // A TRANSMITTING report after it (another key's, in flight) does not
+            // turn it into a confirmation.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            b.Answers["xmit 1"] = Answer.Refuse;
+            var respond = b.R.Transport.AfterWrite;
+            b.R.Transport.AfterWrite = msg =>
+            {
+                respond?.Invoke(msg);
+                if (msg.Contains("|xmit 1", StringComparison.Ordinal)) b.R.Transport.Deliver("S0|interlock state=TRANSMITTING");
+            };
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Fact]
+    public void A_key_the_radio_never_reports_transmitting_is_refused_at_the_bound()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = null;   // answered 0, and no report at all
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Fact]
+    public void PTT_REQUESTED_alone_does_not_confirm_the_key()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            bool moxRose = false;
+            b.RadioKeys = () => { b.R.Interlock(InterlockState.PTTRequested); moxRose = b.R.Radio.Mox; };
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            Assert.True(moxRose, "positive control: FlexLib's Mox rose on the request");
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Fact]
+    public void Another_clients_TRANSMITTING_does_not_confirm_the_checks_key()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = () => b.R.Transport.Deliver("S0|interlock state=TRANSMITTING source=SW tx_client_handle=0x7E57C11E");
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Fact]
+    public void A_TRANSMITTING_reported_before_the_key_went_out_does_not_confirm_it()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = null;
+            // A transmission reported before this start (another key, long over).
+            b.R.Transport.Deliver("S0|interlock state=TRANSMITTING");
+            b.R.Transport.Deliver("S0|interlock state=READY");
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Theory]
+    [InlineData(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower)]
+    [InlineData(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad)]
+    [InlineData(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.DummyLoad)]
+    public void Control_an_accepted_untouched_8600_start_says_Transmitting_only_after_the_radio_reports_it(
+        AudioCheckListenMethods method, AudioCheckPowerModes mode)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(method, mode);
+            var said = Listen();
+            bool saidBeforeReport = true;
+            b.RadioKeys = () =>
+            {
+                saidBeforeReport = said().Contains("Transmitting");
+                b.R.Transport.Deliver("S0|interlock state=TRANSMITTING source=SW tx_client_handle=0x"
+                    + ((uint)typeof(FlexBase).GetField("clientHandle", Any)!.GetValue(b.Rig)!).ToString("X8"));
+            };
+
+            Assert.True(b.Start(), "an accepted, untouched start did not key: " + string.Join(" / ", b.Commands));
+
+            Assert.False(saidBeforeReport, "\"Transmitting\" was said before the radio reported transmitting");
+            Assert.Contains("Transmitting", said());
+        });
+    }
+
     /// <summary>
     /// The off-air take's claim as its arrangement leaves it once the radio has
     /// accepted the raw 1 W: opened before the write, marked at its send, then
@@ -1520,13 +1696,20 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             // transmits raises FlexLib's Mox, and with it the rig's edge.
             using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
             var edges = WireTheMoxBridge(b);
+            // The radio answers the key, and only then reports it transmitting
+            // (repair round five: the check's start now waits for that report).
+            int edgesBeforeReport = -1;
+            b.RadioKeys = () =>
+            {
+                lock (edges) edgesBeforeReport = edges.Count;
+                b.R.Interlock(InterlockState.Transmitting);
+            };
 
             Assert.True(b.Start());
             b.R.RunQueued();
 
             Assert.True(b.KeyWritten, "the check's key was not written");
-            lock (edges) Assert.Empty(edges);
-            b.R.Interlock(InterlockState.Transmitting);
+            Assert.Equal(0, edgesBeforeReport);
             Assert.True(b.R.Radio.Mox, "the radio's report did not raise FlexLib's Mox");
             lock (edges) Assert.Equal(new[] { true }, edges);
             Assert.True(b.Rig.Transmit);

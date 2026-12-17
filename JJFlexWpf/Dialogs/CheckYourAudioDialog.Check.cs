@@ -2066,14 +2066,21 @@ public partial class CheckYourAudioDialog
                 // with nothing keyed. Awaited, never blocked on; the queued key's
                 // own record answers within one pass of the command loop.
                 bool keyWritten = await rig.OwnKeyWrittenAsync(askedKey);
+                // Written is not transmitting (#1444, repair round five; #1419,
+                // ruled 2026-12-16): the radio must answer the key with 0 and
+                // report TRANSMITTING for it, within a bound, or the check
+                // refuses below, its OFF forced, and never says "Transmitting".
+                bool keyConfirmed = keyWritten && await rig.OwnKeyConfirmedAsync(askedKey);
                 bool startGone = !start.IsCurrent || _owner._iqClosing || !ReferenceEquals(rig, Rig);
                 // The wait is an await, so the keying is asked again: one the
                 // check did not make since is never confirmed as the check's.
                 bool stillOurs = keyingAtKey.StillCurrent(rig, _ptt);
-                if (!keyWritten || startGone || !stillOurs)
+                if (!keyConfirmed || startGone || !stillOurs)
                 {
                     JJTrace.Tracing.TraceLine("AudioCheck: " + (!keyWritten
                             ? "the check's key was not written (withheld at its write, or never sent), so nothing is confirmed"
+                            : !keyConfirmed
+                            ? "the radio refused the check's key or did not report transmitting for it, so nothing is confirmed and the key is let go"
                             : startGone ? "the start was ended while its key went out; the check's key is let go"
                             : "the check's keying ended while its key went out; nothing is confirmed"),
                         System.Diagnostics.TraceLevel.Warning);
@@ -2504,7 +2511,13 @@ public partial class CheckYourAudioDialog
                 return;
             }
 
-            // Radio never actually keyed (interlock, wiring): say so once.
+            // Radio stopped transmitting under the check's key: say so once.
+            // Since repair round five (#1444) the check keys only on the radio's
+            // own TRANSMITTING report, so this no longer catches a radio that
+            // never keyed (the start refuses that); it is the backstop for a
+            // radio that reported transmitting and then dropped out of it while
+            // the check still holds its key (an interlock opening, a fault).
+            // WORDS ITEM for Codex: its sentence still says the radio "did not key".
             if (!_noKeyWarned && elapsed >= 3 && !rig.Transmit)
             {
                 _noKeyWarned = true;

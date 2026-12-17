@@ -9004,7 +9004,10 @@ namespace Radios
                         // begun, an off-air take's "radio keyed" mark). Raw, FlexLib's
                         // Mox rises only on the radio's own interlock report, and
                         // with it ours. The OFF is forced, as ever, by _ownKeyRequested.
-                        if (powerClaim != null) keyedOn.SendReplyCommand(CheckKeyReply(what), "xmit 1");
+                        // Marked just before it goes out (repair round five): only
+                        // the radio's reports after this can confirm the key.
+                        key.MarkConfirmation(InterlockReports.Sequence, withReply: powerClaim != null);
+                        if (powerClaim != null) keyedOn.SendReplyCommand(CheckKeyReply(what, key), "xmit 1");
                         else keyedOn.Mox = true;
                         on = PinnedWritesSoFar > before;
                         _ownKeyRequested = true;

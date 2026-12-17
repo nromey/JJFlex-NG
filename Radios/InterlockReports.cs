@@ -74,8 +74,16 @@ namespace Radios
         /// <summary>One connection's record: its last report, and the sequence of its last report that was not receive.</summary>
         private sealed class Record
         {
-            public Record(Report last, long lastNotReceive) { Last = last; LastNotReceive = lastNotReceive; }
+            public Record(Report last, long lastNotReceive, long lastTransmitting = 0, uint? transmittingHandle = null)
+            {
+                Last = last; LastNotReceive = lastNotReceive;
+                LastTransmitting = lastTransmitting; TransmittingHandle = transmittingHandle;
+            }
             public Report Last { get; }
+            /// <summary>The sequence of the connection's last TRANSMITTING report (repair round five); 0 when none.</summary>
+            public long LastTransmitting { get; }
+            /// <summary>That report's <c>tx_client_handle</c>; null when it named none.</summary>
+            public uint? TransmittingHandle { get; }
             /// <summary>The <see cref="Report.Sequence"/> of the last report on this connection that was not a receive state; zero when none.</summary>
             public long LastNotReceive { get; }
         }
@@ -294,10 +302,14 @@ namespace Radios
                 // read and the update below are not raced by another line.
                 long sequence = Interlocked.Increment(ref _sequence);
                 var report = new Report(state, recognised, sequence);
-                long lastNotReceive = report.IsReceive
-                    ? (Reports.TryGetValue(data!.Connection, out var previous) ? previous.LastNotReceive : 0)
-                    : sequence;
-                Reports.AddOrUpdate(data!.Connection, new Record(report, lastNotReceive));
+                Reports.TryGetValue(data!.Connection, out var previous);
+                long lastNotReceive = report.IsReceive ? (previous?.LastNotReceive ?? 0) : sequence;
+                // The last TRANSMITTING, with whose it was (#1444, repair round
+                // five): the one report that says the radio is transmitting.
+                bool transmitting = state == "TRANSMITTING";
+                long lastTransmitting = transmitting ? sequence : previous?.LastTransmitting ?? 0;
+                uint? transmittingHandle = transmitting ? HandleIn(text, bar + 11) : previous?.TransmittingHandle;
+                Reports.AddOrUpdate(data!.Connection, new Record(report, lastNotReceive, lastTransmitting, transmittingHandle));
                 // After the record is written, so a waiter woken here reads it.
                 try { Reported?.Invoke(data.Connection); } catch { }
             }
@@ -305,6 +317,45 @@ namespace Radios
             {
                 Tracing.TraceLine("InterlockReports: could not read a status line: " + ex.Message, TraceLevel.Warning);
             }
+        }
+
+        /// <summary>
+        /// THE one reading of "the radio is transmitting" for a key of ours
+        /// (#1444, repair round five, ruled by Noel 2026-12-16 under #1419): true
+        /// only when the radio has reported <c>interlock state=TRANSMITTING</c>
+        /// on <paramref name="connection"/> after <paramref name="mark"/> (a
+        /// <see cref="Sequence"/> taken just before our key went out), naming our
+        /// client (<paramref name="ourHandle"/>) or no client at all.
+        /// <c>PTT_REQUESTED</c> is not it: FlexLib's Mox rises on that request,
+        /// before the radio has transmitted anything.
+        /// </summary>
+        /// <remarks>
+        /// <b>MERGE NOTE (lane A, <c>junkbox/2026-12-15-batch-34</c>):</b> lane A
+        /// builds the same reading as <c>TransmittingReportedAfter(CommandConnection,
+        /// long)</c> on a <c>Record.LastTransmitting</c> of its own, asked by its
+        /// <c>OwnKey.RadioReportsTransmittingFor</c> and <c>TransmitRefusalWatch</c>
+        /// (1.5 s), and its round three gave Check Your Audio its own wait. Keep ONE:
+        /// this one also refuses another client's TRANSMITTING. Fold lane A's
+        /// callers onto it (or lane A's name onto this body), and delete the other
+        /// record field; the duplicate <c>LastTransmitting</c> is the build error.
+        /// </remarks>
+        internal static bool TransmittingReportedSince(CommandConnection? connection, long mark, uint ourHandle)
+        {
+            if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
+            if (record.LastTransmitting <= mark) return false;
+            return record.TransmittingHandle is not uint handle || handle == 0 || handle == ourHandle;
+        }
+
+        /// <summary>The <c>tx_client_handle=0x...</c> in the body from <paramref name="from"/>, or null.</summary>
+        internal static uint? HandleIn(string text, int from)
+        {
+            int at = text.IndexOf("tx_client_handle=", from, StringComparison.Ordinal);
+            if (at < 0) return null;
+            int start = at + 17, end = text.IndexOf(' ', start);
+            string value = (end < 0 ? text.Substring(start) : text.Substring(start, end - start)).TrimEnd('\r', '\n');
+            if (value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) value = value.Substring(2);
+            return uint.TryParse(value, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var h)
+                ? h : null;
         }
 
         /// <summary>The value of the <c>state=</c> token in the body starting at <paramref name="from"/>, or null.</summary>
