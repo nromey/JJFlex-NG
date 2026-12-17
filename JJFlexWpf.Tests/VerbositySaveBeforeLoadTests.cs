@@ -409,6 +409,98 @@ public sealed class VerbositySaveBeforeLoadTests
         finally { ForgetTheChoice(); }
     }
 
+    // ── Repair round 4 (Codex's blocker): a choice is spent by its commit ──
+
+    /// <summary>A Settings dialog's own state, with no window built.</summary>
+    private static Dialogs.SettingsDialog OpenSettings() =>
+        (Dialogs.SettingsDialog)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Dialogs.SettingsDialog));
+
+    /// <summary>The operator moves the verbosity combo in the open dialog.</summary>
+    private static void ChoosesInTheCombo(Dialogs.SettingsDialog d) =>
+        typeof(Dialogs.SettingsDialog).GetMethod("SpeechVerbosityCombo_ChosenHere", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(d, new object?[] { null, null });
+
+    /// <summary>One Apply or OK of the open dialog, as SaveSettings and ApplyAllSettings do it.</summary>
+    private static void Commits(Dialogs.SettingsDialog d, string dir, int comboIndex, bool spendTheChoice = true)
+    {
+        int level = d.VerbosityForThisCommit(comboIndex, ScreenReaderOutput.CurrentVerbosity);
+        if (d.VerbosityForThisCommit(-1, VerbosityLevel.Critical) == -1) KeyCommands.VerbosityChosenElsewhere("Settings");
+        ScreenReaderOutput.CurrentVerbosity = (VerbosityLevel)level;
+        AudioOutputConfig.EngineHoldsSavedConfig = true;
+        AudioOutputConfig.PersistUserScope(new AudioOutputConfig { SpeechVerbosity = level }, dir);
+        if (spendTheChoice) d.VerbosityCommitted();
+    }
+
+    [Fact]
+    public void A_second_commit_with_Settings_still_open_keeps_a_level_the_key_chose_after_the_first()
+    {
+        // Codex: Apply Terse, then the verbosity key to Off with Settings still
+        // open, then Apply or OK for another field wrote Terse back over Off.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: true, VerbosityLevel.Chatty, dir =>
+            {
+                var d = OpenSettings();
+                ChoosesInTheCombo(d);                                          // Terse, in the combo
+                Commits(d, dir, (int)VerbosityLevel.Terse);                    // Apply
+                Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);
+
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical; // the key: Off
+                Press(dir);
+                ArmedSaveFires(dir, ChoiceGen());
+                PendingTimer()?.Dispose();
+                Assert.Equal((int)VerbosityLevel.Critical, AudioOutputConfig.Load(dir).SpeechVerbosity);
+
+                Commits(d, dir, (int)VerbosityLevel.Terse);                    // Apply or OK for another field; the combo still shows Terse
+                Assert.Equal(VerbosityLevel.Critical, ScreenReaderOutput.CurrentVerbosity);
+                Assert.Equal((int)VerbosityLevel.Critical, AudioOutputConfig.Load(dir).SpeechVerbosity);
+
+                ChoosesInTheCombo(d);                                          // control: a choice after the Apply counts
+                Commits(d, dir, (int)VerbosityLevel.Chatty);
+                Assert.Equal((int)VerbosityLevel.Chatty, AudioOutputConfig.Load(dir).SpeechVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void Control_without_spending_the_choice_the_second_commit_writes_the_first_level_back()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: true, VerbosityLevel.Chatty, dir =>
+            {
+                var d = OpenSettings();
+                ChoosesInTheCombo(d);
+                Commits(d, dir, (int)VerbosityLevel.Terse, spendTheChoice: false);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical;
+                Press(dir);
+                ArmedSaveFires(dir, ChoiceGen());
+                PendingTimer()?.Dispose();
+                Commits(d, dir, (int)VerbosityLevel.Terse, spendTheChoice: false);
+                Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);   // Codex's defect, reproduced
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void The_Settings_commit_spends_the_verbosity_choice_once_it_is_applied_and_saved()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")).Replace("\r\n", "\n");
+        int apply = src.IndexOf("private bool ApplyAllSettings(bool closing)", StringComparison.Ordinal);
+        int saved = src.IndexOf("if (!SaveSettings()) return false;", apply, StringComparison.Ordinal);
+        int profiles = src.IndexOf("if (!CommitRadioProfiles(queued, applied, failed)) return false;", apply, StringComparison.Ordinal);
+        int port = src.IndexOf("if (!CommitPortForwardIfDirty(queued, applied, refused, failed)) return false;", apply, StringComparison.Ordinal);
+        int applied = src.IndexOf("SettingsApplied?.Invoke();\n            VerbosityCommitted();", apply, StringComparison.Ordinal);
+        Assert.True(saved > apply && profiles > saved && port > profiles && applied > port,
+            "the choice is spent after the commit's application and save, and never by a commit that stopped short");
+        Assert.Equal(2, src.Split("VerbosityCommitted()").Length - 1);         // its definition and the one commit
+    }
+
     [Fact]
     public void The_Settings_commit_tells_the_verbosity_key_before_it_applies_and_saves()
     {

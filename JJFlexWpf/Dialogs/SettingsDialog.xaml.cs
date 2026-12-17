@@ -139,6 +139,27 @@ namespace JJFlexWpf.Dialogs
         internal static int VerbosityToCommit(bool chosenHere, int comboIndex, VerbosityLevel live) =>
             chosenHere ? comboIndex : (int)live;
 
+        /// <summary>The level this commit writes, from this dialog's own record of a choice (#1014).</summary>
+        internal int VerbosityForThisCommit(int comboIndex, VerbosityLevel live) =>
+            VerbosityToCommit(_verbosityChosenHere, comboIndex, live);
+
+        /// <summary>
+        /// A commit has been applied and saved (#1014, repair round 4, Codex's
+        /// blocker): the choice it carried is spent, so only a level chosen in
+        /// this dialog since then counts at the next Apply or OK. Until this,
+        /// Apply Terse, then the verbosity key to Off with Settings still open,
+        /// then Apply or OK for another field wrote Terse back over Off.
+        /// Called after <see cref="SettingsApplied"/>, the commit's application
+        /// and save; a commit that stops before it leaves the choice standing.
+        /// </summary>
+        internal void VerbosityCommitted()
+        {
+            if (!_verbosityChosenHere) return;
+            _verbosityChosenHere = false;
+            JJTrace.Tracing.TraceLine("Settings: the verbosity chosen here was applied and saved; only a later choice here counts at the next commit",
+                System.Diagnostics.TraceLevel.Info);
+        }
+
         private static readonly string[] MeterPresetOptions =
         {
             "RX Monitor", "TX Monitor", "Full Monitor"
@@ -2013,6 +2034,7 @@ namespace JJFlexWpf.Dialogs
             if (licenseNote != null) failed.Add(licenseNote);
 
             SettingsApplied?.Invoke();
+            VerbosityCommitted();       // #1014 repair 4: the choice is spent; see VerbosityCommitted
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved
