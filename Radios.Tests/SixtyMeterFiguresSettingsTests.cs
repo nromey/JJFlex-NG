@@ -307,6 +307,25 @@ public class SixtyMeterFiguresSettingsTests
         Assert.DoesNotContain("LoadRadioProfileIntoUi(keep!", body, StringComparison.Ordinal);
     }
 
+    /// <summary>Codex: load A, type B, edit B's figures, switch tabs and come back: the
+    /// return stashed B's edits under A, then showed the connected radio. They are
+    /// stashed under the radio being edited, and that radio is shown again.</summary>
+    [Fact]
+    public void A_tab_round_trip_keeps_the_typed_radios_edits_its_own()
+    {
+        ShowProfileRadioBody();
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int loaded = profile.IndexOf("private void RadioProfileSection_Loaded(", StringComparison.Ordinal);
+        string body = profile[loaded..profile.IndexOf("private void PopulateRadioProfilePicker()", loaded, StringComparison.Ordinal)];
+        int owner = body.IndexOf("string? editing = TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId);", StringComparison.Ordinal);
+        int stash = body.IndexOf("StashProfileEditFor(editing);", StringComparison.Ordinal);
+        int populate = body.IndexOf("PopulateRadioProfilePicker();", StringComparison.Ordinal);
+        int shown = body.IndexOf("ShowProfileRadio(editing ?? (RadioProfilePicker.SelectedItem as RadioProfileItem)?.Id);", StringComparison.Ordinal);
+        Assert.True(owner > 0 && stash > owner && populate > stash && shown > populate,
+            "stashed under the radio being edited before the reload, and that radio shown after it");
+        Assert.DoesNotContain("StashCurrentProfileEdit();", body, StringComparison.Ordinal);
+    }
+
     // ---- repair round 2, item 11: Apply is all or nothing ----
 
     /// <summary>The operator checks the rules box and types a bad port: Apply refuses.

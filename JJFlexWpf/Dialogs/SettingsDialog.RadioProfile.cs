@@ -112,7 +112,12 @@ namespace JJFlexWpf.Dialogs
             // tab switch would be clobbered on the way back — the silent-discard
             // defect this track exists to end. (The pre-Track-C tab actually
             // had that bug: switching tabs re-ran the load and lost edits.)
-            StashCurrentProfileEdit();
+            // Under the radio being edited, a typed serial's own while it is the
+            // target, and that radio shown again after the reload (#1161 repair
+            // round 4, item 9): stashed under the loaded radio, a typed serial's
+            // edits moved to it on the way back.
+            string? editing = TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId);
+            StashProfileEditFor(editing);
 
             _suppressRadioProfileEvents = true;
             try
@@ -124,10 +129,7 @@ namespace JJFlexWpf.Dialogs
                 _suppressRadioProfileEvents = false;
             }
 
-            if (RadioProfilePicker.SelectedItem is RadioProfileItem item)
-            {
-                LoadRadioProfileIntoUi(item.Id, announce: false);
-            }
+            ShowProfileRadio(editing ?? (RadioProfilePicker.SelectedItem as RadioProfileItem)?.Id);
         }
 
         private void PopulateRadioProfilePicker()
