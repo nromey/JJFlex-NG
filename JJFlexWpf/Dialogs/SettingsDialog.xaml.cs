@@ -120,6 +120,25 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private int _licenseClassIndexCommitted = -1;
 
+        /// <summary>The operator chose a verbosity in this dialog (#1014, repair round 3).</summary>
+        private bool _verbosityChosenHere;
+        private bool _showingVerbosity;
+
+        private void SpeechVerbosityCombo_ChosenHere(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_showingVerbosity) _verbosityChosenHere = true;
+        }
+
+        /// <summary>
+        /// The verbosity a Settings commit writes (#1014, repair round 3): the
+        /// combo's level when the operator chose one in this dialog, otherwise
+        /// the live level, so an untouched combo showing the level Settings
+        /// opened with never puts it back over a newer choice made with the
+        /// verbosity key. Pure.
+        /// </summary>
+        internal static int VerbosityToCommit(bool chosenHere, int comboIndex, VerbosityLevel live) =>
+            chosenHere ? comboIndex : (int)live;
+
         private static readonly string[] MeterPresetOptions =
         {
             "RX Monitor", "TX Monitor", "Full Monitor"
@@ -453,7 +472,11 @@ namespace JJFlexWpf.Dialogs
             SpeechVerbosityCombo.Items.Add(Lexicon.Get("settings.speech.verbosity_off"));     // 0
             SpeechVerbosityCombo.Items.Add(Lexicon.Get("settings.speech.verbosity_terse"));   // 1
             SpeechVerbosityCombo.Items.Add(Lexicon.Get("settings.speech.verbosity_chatty"));  // 2
+            _showingVerbosity = true;
             SpeechVerbosityCombo.SelectedIndex = Math.Clamp(_audioConfig.SpeechVerbosity, 0, 2);
+            _showingVerbosity = false;
+            SpeechVerbosityCombo.SelectionChanged -= SpeechVerbosityCombo_ChosenHere;
+            SpeechVerbosityCombo.SelectionChanged += SpeechVerbosityCombo_ChosenHere;
 
             // Mic-audio verdict output (Audio Arc Keys Track). Item order
             // matches MicVerdictOutputMode values.
@@ -1797,13 +1820,18 @@ namespace JJFlexWpf.Dialogs
             int bcIdx = BrailleCellsCombo.SelectedIndex;
             _audioConfig.BrailleCellCount = bcIdx >= 0 && bcIdx < cellOpts.Length ? cellOpts[bcIdx] : 40;
 
-            // Verbosity & Notifications tab
-            _audioConfig.SpeechVerbosity = SpeechVerbosityCombo.SelectedIndex;
+            // Verbosity & Notifications tab. Only a level chosen in this
+            // dialog is a choice (#1014, repair round 3, Codex's blocker): an
+            // untouched combo still shows the level Settings opened with, and
+            // the verbosity key may have chosen another since, so the live
+            // level is kept and the key's own save stands.
+            _audioConfig.SpeechVerbosity = VerbosityToCommit(_verbosityChosenHere,
+                SpeechVerbosityCombo.SelectedIndex, ScreenReaderOutput.CurrentVerbosity);
             // The latest choice wins (#1014, repair round 2): a level the
             // verbosity key held for the first power-on, or its save still
             // pending, yields to this one, which Apply below makes live and
             // the commit saves.
-            KeyCommands.VerbosityChosenElsewhere("Settings");
+            if (_verbosityChosenHere) KeyCommands.VerbosityChosenElsewhere("Settings");
             _audioConfig.MicVerdictOutput = Math.Clamp(MicVerdictOutputCombo.SelectedIndex, 0, 2);
             _audioConfig.FrequencyKeyReads = Math.Clamp(FrequencyKeyCombo.SelectedIndex, 0, 2);
             _audioConfig.EarconsEnabled = EarconsEnabledCheck.IsChecked == true;

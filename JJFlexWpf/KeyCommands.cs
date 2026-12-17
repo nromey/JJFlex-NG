@@ -1973,12 +1973,14 @@ public class KeyCommands
 
         lock (_verbositySaveLock)
         {
-            // Before the saved config is in the engine, the choice is held
-            // for the first Apply to keep (#1014, repair round 1); after, a
-            // newer press is the choice and nothing is held.
-            _verbosityChosenBeforeLoad = AudioOutputConfig.EngineHoldsSavedConfig
-                ? null
-                : Radios.ScreenReaderOutput.CurrentVerbosity;
+            // The choice is held for the next power-on's Apply to keep (#1014,
+            // repair round 1). Held whether or not the engine already holds a
+            // saved config (repair round 3, Codex's note): Settings' Apply sets
+            // that flag with no radio, and a power-on that applies the saved
+            // level before this save runs would otherwise undo the choice and
+            // the save would then write the old level. Only a Settings choice
+            // (VerbosityChosenElsewhere) or the put-back ends the hold.
+            _verbosityChosenBeforeLoad = Radios.ScreenReaderOutput.CurrentVerbosity;
             long gen = ++_verbosityChoiceGen;
             _verbositySaveTimer?.Dispose();
             _verbositySaveTimer = new System.Threading.Timer(

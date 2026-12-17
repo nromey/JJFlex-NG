@@ -182,10 +182,14 @@ public sealed class VerbositySaveBeforeLoadTests
     }
 
     [Fact]
-    public void A_press_after_load_holds_nothing_for_a_later_apply()
+    public void A_press_after_load_then_a_Settings_choice_holds_nothing_for_a_later_apply()
     {
-        // Control: once the saved config is in the engine, the press is the
-        // live level and the put-back has nothing to put back.
+        // Control. Repair round 3 changed this test: it said a press after
+        // load holds nothing, with "a later change by another road" standing
+        // in for that road. The only other road that sets the level is a
+        // power-on's Apply of the saved config, which is exactly what must
+        // not undo the press (Codex's re-check), and Settings, which ends the
+        // hold. So the later change is now a Settings choice.
         NoiseReductionPerChannelTests.AssertWindowless();
         try
         {
@@ -193,9 +197,35 @@ public sealed class VerbositySaveBeforeLoadTests
             {
                 Press(dir);
                 PendingTimer()?.Dispose();
-                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical;   // a later change by another road
-                KeyCommands.KeepVerbosityChosenBeforeLoad();
+                SettingsChooses(dir, VerbosityLevel.Critical);
+                Assert.Null(KeyCommands.KeepVerbosityChosenBeforeLoad());
                 Assert.Equal(VerbosityLevel.Critical, ScreenReaderOutput.CurrentVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void A_press_after_load_survives_a_power_on_that_applies_the_saved_level_before_its_save()
+    {
+        // Repair round 3, Codex's note: Settings' Apply with no radio set the
+        // engine-loaded flag, so a later press held nothing, and a power-on
+        // inside the 1.5 s applied the saved level and the save then wrote it.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: true, VerbosityLevel.Terse, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Terse }.Save(dir);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical;   // the key
+                Press(dir);
+                long armed = ChoiceGen();
+                PendingTimer()?.Dispose();
+                FirstApply(VerbosityLevel.Terse);                                 // the power-on, the saved level
+                Assert.Equal(VerbosityLevel.Critical, KeyCommands.KeepVerbosityChosenBeforeLoad());
+                Assert.Equal(VerbosityLevel.Critical, ScreenReaderOutput.CurrentVerbosity);
+                ArmedSaveFires(dir, armed);
+                Assert.Equal((int)VerbosityLevel.Critical, AudioOutputConfig.Load(dir).SpeechVerbosity);
             });
         }
         finally { ForgetTheChoice(); }
@@ -238,11 +268,70 @@ public sealed class VerbositySaveBeforeLoadTests
     }
 
     /// <summary>What a Settings OK or Apply does to the verbosity with no radio: the commit, Apply, and the root save.</summary>
-    private static void SettingsChooses(string dir, VerbosityLevel level)
+    private static void SettingsChooses(string dir, VerbosityLevel level) =>
+        SettingsCommits(dir, chosenHere: true, comboIndex: (int)level);
+
+    /// <summary>
+    /// What a Settings OK or Apply does to the verbosity with no radio: the
+    /// commit's own choice of level (<see cref="Dialogs.SettingsDialog.VerbosityToCommit"/>),
+    /// the key told only for a level chosen here, Apply (which also sets the
+    /// engine-loaded flag, AudioOutputConfig.Apply's last line; repair round 3,
+    /// Codex's note), and the root save.
+    /// </summary>
+    private static void SettingsCommits(string dir, bool chosenHere, int comboIndex)
     {
-        KeyCommands.VerbosityChosenElsewhere("Settings");
-        ScreenReaderOutput.CurrentVerbosity = level;                                  // _audioConfig.Apply()
-        AudioOutputConfig.PersistUserScope(new AudioOutputConfig { SpeechVerbosity = (int)level }, dir);
+        int level = Dialogs.SettingsDialog.VerbosityToCommit(chosenHere, comboIndex, ScreenReaderOutput.CurrentVerbosity);
+        if (chosenHere) KeyCommands.VerbosityChosenElsewhere("Settings");
+        ScreenReaderOutput.CurrentVerbosity = (VerbosityLevel)level;                 // _audioConfig.Apply()
+        AudioOutputConfig.EngineHoldsSavedConfig = true;                            // and so does its last line
+        AudioOutputConfig.PersistUserScope(new AudioOutputConfig { SpeechVerbosity = level }, dir);
+    }
+
+    [Fact]
+    public void An_untouched_Settings_commit_keeps_a_newer_choice_made_with_the_key()
+    {
+        // Repair round 3, Codex's blocker: Settings opened showing Chatty, the
+        // key chose Off and its save ran, and OK without touching the combo
+        // wrote Chatty back.
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: false, VerbosityLevel.Chatty, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
+                int shown = AudioOutputConfig.Load(dir).SpeechVerbosity;      // Settings opens: Chatty
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical; // then the key: Off
+                Press(dir);
+                ArmedSaveFires(dir, ChoiceGen());
+                PendingTimer()?.Dispose();
+                Assert.Equal((int)VerbosityLevel.Critical, AudioOutputConfig.Load(dir).SpeechVerbosity);   // control: saved
+
+                SettingsCommits(dir, chosenHere: false, comboIndex: shown);    // OK, combo untouched
+                Assert.Equal(VerbosityLevel.Critical, ScreenReaderOutput.CurrentVerbosity);
+                Assert.Equal((int)VerbosityLevel.Critical, AudioOutputConfig.Load(dir).SpeechVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
+    }
+
+    [Fact]
+    public void Control_a_Settings_commit_that_chose_the_shown_level_again_writes_it()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        try
+        {
+            With(loaded: false, VerbosityLevel.Chatty, dir =>
+            {
+                new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
+                ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Critical;
+                Press(dir);
+                PendingTimer()?.Dispose();
+                SettingsCommits(dir, chosenHere: true, comboIndex: (int)VerbosityLevel.Chatty);
+                Assert.Equal(VerbosityLevel.Chatty, ScreenReaderOutput.CurrentVerbosity);
+                Assert.Equal((int)VerbosityLevel.Chatty, AudioOutputConfig.Load(dir).SpeechVerbosity);
+            });
+        }
+        finally { ForgetTheChoice(); }
     }
 
     [Fact]
@@ -325,10 +414,16 @@ public sealed class VerbositySaveBeforeLoadTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "Dialogs", "SettingsDialog.xaml.cs")).Replace("\r\n", "\n");
-        int set = src.IndexOf("_audioConfig.SpeechVerbosity = SpeechVerbosityCombo.SelectedIndex;", StringComparison.Ordinal);
-        int told = src.IndexOf("KeyCommands.VerbosityChosenElsewhere(\"Settings\");", StringComparison.Ordinal);
+        int set = src.IndexOf("_audioConfig.SpeechVerbosity = VerbosityToCommit(_verbosityChosenHere,", StringComparison.Ordinal);
+        int told = src.IndexOf("if (_verbosityChosenHere) KeyCommands.VerbosityChosenElsewhere(\"Settings\");", StringComparison.Ordinal);
         int apply = src.IndexOf("_audioConfig.Apply();", set, StringComparison.Ordinal);
         Assert.True(set > 0 && told > set && apply > told, "the Settings commit no longer tells the key before Apply");
+        // Repair round 3: "chosen here" is the operator's own change, never
+        // the dialog showing the level it opened with.
+        int shown = src.IndexOf("_showingVerbosity = true;\n            SpeechVerbosityCombo.SelectedIndex = Math.Clamp(_audioConfig.SpeechVerbosity, 0, 2);\n            _showingVerbosity = false;", StringComparison.Ordinal);
+        int wired = src.IndexOf("SpeechVerbosityCombo.SelectionChanged += SpeechVerbosityCombo_ChosenHere;", StringComparison.Ordinal);
+        Assert.True(shown > 0 && wired > shown, "the combo's own change is not what marks a choice made here");
+        Assert.Contains("if (!_showingVerbosity) _verbosityChosenHere = true;", src);
     }
 
     [Fact]
