@@ -54,6 +54,27 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void The_doors_that_say_transmitting_say_it_on_the_radios_report()
+        {
+            // Repair round 3: push to talk in a dialog and Check your audio
+            // said their own "Transmitting" at the press.
+            string main = Read(Path.Combine("JJFlexWpf", "MainWindow.xaml.cs"));
+            int door = main.IndexOf("private void PttEdgeFromOutsideHome(bool down, PttDoor door)", StringComparison.Ordinal);
+            string body = main.Substring(door, main.IndexOf("private bool PttHeldThroughDrop(bool down)", door, StringComparison.Ordinal) - door);
+            int confirmed = body.IndexOf("_pttController.SayWhenTheRadioConfirms(", StringComparison.Ordinal);
+            int now = body.IndexOf("Radios.TransmitSliceNotice.SayAfterKey(RigControl, \"push to talk in a dialog\")", StringComparison.Ordinal);
+            Assert.True(confirmed > 0 && now > confirmed, "the notice waits for the radio first; said at once only with nothing to wait on");
+            Assert.True(body.IndexOf("return;", confirmed, StringComparison.Ordinal) < now);
+
+            string check = Read(Path.Combine("JJFlexWpf", "Dialogs", "CheckYourAudioDialog.Check.cs"));
+            int fn = check.IndexOf("bool SayConfirmation()", StringComparison.Ordinal);
+            int word = check.IndexOf("ScreenReaderOutput.Speak(\"Transmitting\"", StringComparison.Ordinal);
+            int wait = check.IndexOf("if (!_ptt.SayWhenTheRadioConfirms(SayConfirmation)) SayConfirmation();", StringComparison.Ordinal);
+            Assert.True(fn > 0 && word > fn && wait > word, "Check your audio's Transmitting is said on the radio's report");
+            Assert.Equal(check.LastIndexOf("ScreenReaderOutput.Speak(\"Transmitting\"", StringComparison.Ordinal), word);
+        }
+
+        [Fact]
         public void Out_of_band_the_radio_already_refuses_before_any_key()
         {
             // NotReady, OUT_OF_BAND or PA_RANGE, TXAllowed false: held long before any press.

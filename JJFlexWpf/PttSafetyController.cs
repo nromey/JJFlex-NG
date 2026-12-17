@@ -2815,6 +2815,25 @@ namespace JJFlexWpf
         {
             public int Keying;
             public bool Quiet;
+            /// <summary>A door's own sentence, said after the line when the radio confirms this key; true when it was said (repair round 3).</summary>
+            public Func<bool>? Then;
+        }
+
+        /// <summary>
+        /// A door's own sentence about this key (push to talk in a dialog's
+        /// "Transmitting on slice B, 14.100"), said only when the radio
+        /// confirms the key, after the keying line, never at the press (#1419,
+        /// repair round 3). <paramref name="say"/> returns true when it was
+        /// said; when it was not and the line was quieted for it, the line is
+        /// said after all. A key the radio refuses, or never answers, says
+        /// neither. False when nothing is waiting for the radio (no radio to
+        /// ask), and the door says it at once, as before.
+        /// </summary>
+        internal bool SayWhenTheRadioConfirms(Func<bool> say)
+        {
+            if (say == null || !KeyingLineStillOwed()) return false;
+            _keyingLineOwed!.Then = say;
+            return true;
         }
 
         private OwedKeyingLine? _keyingLineOwed;
@@ -2857,6 +2876,17 @@ namespace JJFlexWpf
             _updateStatusDisplay?.Invoke(Lexicon.Get(held ? "audio.ptt.display_transmitting" : "audio.ptt.display_locked"));
             SpeakKeyDownFirstLine(held ? TransmittingWords() : LockedWords(), owed.Quiet);
             if (!CheckNarratesThisKeying) SpeakKeyDownExtra();
+            if (owed.Then == null) return;
+            bool said;
+            try { said = owed.Then(); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("PTT: the door's sentence on the radio's confirmation failed: " + ex.Message, TraceLevel.Warning);
+                said = false;
+            }
+            // Quieted for a sentence that could not be said: the line after all.
+            if (owed.Quiet && !said && _config.SpeechEnabled && !CheckNarratesThisKeying)
+                ScreenReaderOutput.Speak(held ? TransmittingWords() : LockedWords(), VerbosityLevel.Critical, interrupt: false);
         }
 
         /// <summary>For tests: the keying whose transmission the radio confirmed, 0 for none yet.</summary>

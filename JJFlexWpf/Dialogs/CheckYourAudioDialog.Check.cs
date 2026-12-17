@@ -1856,13 +1856,25 @@ public partial class CheckYourAudioDialog
             // during a check, so this short confirmation is what is heard.
             // Until #835 this method also assembled a longer safety line that
             // nothing has spoken since recorder round 5 (c7c6539b); it is gone.
-            ScreenReaderOutput.Speak("Transmitting", Radios.Speech.SpeechIntent.Queue,
-                VerbosityLevel.Critical);
-            // The cap above the radio's power was a silent no-op (#567); it is
-            // said here, behind the confirmation, once per check.
-            if (capChangesNothing)
-                ScreenReaderOutput.Speak(AudioCheckPowerRule.CapAboveCurrentNotice(_lowPowerWatts, capUnchangedPower),
-                    Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical);
+            // "Transmitting" is a claim (#1419, repair round 3): it waits for the
+            // radio's own report of this key, as push to talk's line does, and
+            // a key the radio refuses or never answers does not say it. Only
+            // with no radio to ask is it said now, as before.
+            int capWatts = _lowPowerWatts;
+            bool sayCap = capChangesNothing;
+            int capPower = capUnchangedPower;
+            bool SayConfirmation()
+            {
+                ScreenReaderOutput.Speak("Transmitting", Radios.Speech.SpeechIntent.Queue,
+                    VerbosityLevel.Critical);
+                // The cap above the radio's power was a silent no-op (#567); it is
+                // said here, behind the confirmation, once per check.
+                if (sayCap)
+                    ScreenReaderOutput.Speak(AudioCheckPowerRule.CapAboveCurrentNotice(capWatts, capPower),
+                        Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical);
+                return true;
+            }
+            if (!_ptt.SayWhenTheRadioConfirms(SayConfirmation)) SayConfirmation();
 
             _keyedAt = DateTime.UtcNow;
             // Which transmission is the check's (7i-2): taken here, with no

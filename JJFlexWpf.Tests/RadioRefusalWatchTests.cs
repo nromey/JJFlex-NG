@@ -481,6 +481,47 @@ public sealed class RadioRefusalWatchTests : IDisposable
     }
 
     [Fact]
+    public void A_doors_own_transmitting_sentence_waits_for_the_radios_report_of_this_key()
+    {
+        // Repair round 3: push to talk in a dialog said "Transmitting on slice
+        // B, 14.100" at the press, and Check your audio its "Transmitting",
+        // before the radio had answered. Both now wait with the keying line.
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        int said = 0;
+        _controller.QuietNextKeyingLine = true;
+        _controller.PttDown();
+        Assert.True(_controller.SayWhenTheRadioConfirms(() => { said++; return true; }));
+        TickAfter(25);
+        Assert.Equal(0, said);                                                // not at the press
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());                      // our ON goes out
+        TickAfter(25);
+        Assert.Equal(0, said);                                                // not on the write either
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.Equal(1, said);                                                // on the radio's report
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);
+        TickAfter(25);
+        Assert.Equal(1, said);                                                // once
+        // Nothing waiting any more: the door says it at once, as before.
+        Assert.False(_controller.SayWhenTheRadioConfirms(() => true));
+    }
+
+    [Fact]
+    public void A_doors_own_transmitting_sentence_is_never_said_for_a_key_the_radio_refuses()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        int said = 0;
+        _controller.PttDown();
+        Assert.True(_controller.SayWhenTheRadioConfirms(() => { said++; return true; }));
+        TheRadioRefuses();
+        TickAfter(2000);
+        Assert.Equal(new[] { OutOfBand }, _said);                             // control: refused and said why
+        Assert.Equal(0, said);
+    }
+
+    [Fact]
     public void A_quick_re_press_is_not_credited_with_the_last_carriers_transmitting()
     {
         // Repair round 3, Codex's second-press probe: released and pressed again

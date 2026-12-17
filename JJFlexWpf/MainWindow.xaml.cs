@@ -3736,6 +3736,15 @@ public partial class MainWindow : UserControl
             // place when the line was dropped for it. A notice that could not
             // be said after all gets the key-down line back, so this key is
             // never silent.
+            // And "Transmitting on slice B" is a claim (#1419, repair round 3):
+            // it waits with the keying line for the radio's own report of THIS
+            // key, and a key the radio refuses or never answers says neither.
+            // Only with no radio to ask is it said now, as before.
+            FlexBase? keyed = RigControl;
+            if (keyed != null && _pttController.SayWhenTheRadioConfirms(() =>
+                    ReferenceEquals(RigControl, keyed)
+                    && Radios.TransmitSliceNotice.SayAfterKey(keyed, "push to talk in a dialog")))
+                return;
             bool said = RigControl != null
                 && Radios.TransmitSliceNotice.SayAfterKey(RigControl, "push to talk in a dialog");
             if (noticeTakesTheLine && !said) _pttController.SpeakKeyingLineLate();
