@@ -276,6 +276,14 @@ namespace Radios
                     }
                     return;
                 }
+                // A slice's transmit route, per connection (#1444, repair round
+                // five): the antenna and transmit slice a check's power claim
+                // holds, on the radio's own word.
+                if (string.CompareOrdinal(text, bar + 1, "slice ", 0, 6) == 0)
+                {
+                    TransmitRouteReports.Received(data!.Connection, text, bar + 1);
+                    return;
+                }
                 if (string.CompareOrdinal(text, bar + 1, "interlock ", 0, 10) != 0) return;
                 string? state = StateIn(text, bar + 11);
                 if (state == null) return;   // a configuration line: says nothing about the state

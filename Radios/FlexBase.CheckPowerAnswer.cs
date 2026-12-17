@@ -62,13 +62,22 @@ public partial class FlexBase
     /// </remarks>
     /// <param name="name">For the trace.</param>
     /// <param name="writes">The setter calls, made on the caller's thread.</param>
-    public async Task<CheckPowerWriteAnswer> CheckPowerWriteAcceptedAsync(string name, Action writes)
+    public Task<CheckPowerWriteAnswer> CheckPowerWriteAcceptedAsync(string name, Action writes) =>
+        CheckPowerWriteAcceptedAsync(name, writes, null);
+
+    /// <summary>
+    /// <see cref="CheckPowerWriteAcceptedAsync(string, Action)"/> on a claim
+    /// already open (#1444, repair round five): the arrangements open theirs
+    /// before the transmit route is written, so the route and the power are
+    /// held in one claim. Closed here when not accepted, as a fresh one is.
+    /// </summary>
+    private async Task<CheckPowerWriteAnswer> CheckPowerWriteAcceptedAsync(string name, Action writes, CheckPowerClaim? opened)
     {
         // The writes are always made, as they were before this wait existed, so
         // the check's put-back has the same change to put back whatever the
         // answer; only the judging is new.
-        var radio = theRadio;
-        var connection = radio?.CurrentCommandConnection;
+        var radio = opened?.Radio ?? theRadio;
+        var connection = opened != null ? opened.Connection as CommandConnection : radio?.CurrentCommandConnection;
         string? ConnectionGone() =>
             radio == null || !ReferenceEquals(theRadio, radio) || !radio.Connected
                 || !ReferenceEquals(radio.CurrentCommandConnection, connection)
@@ -78,7 +87,7 @@ public partial class FlexBase
         // The claim watches from before the first write (repair round two): the
         // writes made here, on this thread, set what it holds; any other transmit
         // power write from now on breaks it.
-        var claim = radio == null ? null : new CheckPowerClaim(this, radio, connection, name);
+        var claim = opened ?? (radio == null ? null : new CheckPowerClaim(this, radio, connection, name));
         var answer = await WritesAcceptedAsync(name, writes, radio, ConnectionGone, claim).ConfigureAwait(false);
         if (!answer.Accepted || claim == null)
         {

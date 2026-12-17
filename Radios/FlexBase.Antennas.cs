@@ -140,7 +140,13 @@ namespace Radios
                         RadioWrite("tx-antenna", "slice set " + s.Index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " txant=" + value,
                             "slice " + s.Index.ToString(System.Globalization.CultureInfo.InvariantCulture), "txant", value), "TXAntennaName");
                 else
+                {
+                    // FlexLib's setter caches and sends with no reply: its notice
+                    // first, so a check's claim holding another route on this
+                    // slice breaks before the bytes (#1444, repair round five).
+                    CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, "the transmit antenna setter");
                     s.TXAnt = value;
+                }
             }
         }
 

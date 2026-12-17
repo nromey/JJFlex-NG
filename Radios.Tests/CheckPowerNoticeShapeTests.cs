@@ -125,7 +125,41 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
         HoldsTheShape(() => apply!.Invoke(F.Rig, new object[] { F.Vendor.Radio, type, name, false }));
     }
 
+    [Fact]
+    public void The_transmit_antenna_setter_notices_the_route_it_sends()
+    {
+        // #1444, repair round five: FlexLib's Slice.TXAnt setter caches and
+        // sends with no reply; the app's setter gives the route notice first.
+        var s = TransmitSlice();
+        HoldsTheShape(() => F.Rig.TXAntennaName = "XVT-A");
+        Assert.Contains("slice set " + s.Index + " txant=XVT-A", F.Vendor.Transport.Commands);
+    }
+
+    [Fact]
+    public void The_active_slices_transmit_antenna_setter_notices_the_route_it_sends()
+    {
+        var s = TransmitSlice();
+        HoldsTheShape(() => F.Rig.TXAntenna = "XVT-B");
+        Assert.Contains("slice set " + s.Index + " txant=XVT-B", F.Vendor.Transport.Commands);
+    }
+
+    /// <summary>An owned, active transmit slice on ANT1 with the transverter ports listed.</summary>
+    private Slice TransmitSlice()
+    {
+        var s = F.AddOwnSlice(1, 14.2, "USB");
+        typeof(Slice).GetField("_tx_ant_list", Any)!.SetValue(s, new[] { "ANT1", "XVT-A", "XVT-B" });
+        typeof(Slice).GetField("_txant", Any)!.SetValue(s, "ANT1");
+        typeof(Slice).GetField("_active", Any)!.SetValue(s, true);
+        typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(s, true);
+        F.Vendor.Radio.SliceList.Add(s);
+        typeof(FlexBase).GetField("_RXVFO", Any)!.SetValue(F.Rig, 0);
+        typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(F.Rig, 0);
+        return s;
+    }
+
     [Theory]
+    [InlineData("slice set 1 txant=XVT-A")]
+    [InlineData("slice set 2 tx=1")]
     [InlineData("transmit set rfpower=7")]
     [InlineData("transmit set tunepower=3")]
     [InlineData("transmit set max_power_level=40")]
@@ -166,11 +200,9 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
                 || path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
             string text = File.ReadAllText(path);
             string file = Path.GetRelativePath(root, path).Replace('\\', '/');
-            foreach (var name in new[] { "CommandGoingOut", "TransverterDriveGoingOut", "SendReplyCommandNoticed", "LoadProfileOnRadio" })
+            foreach (var name in NoticeNames)
             {
-                // Calls only: not the declarations, not the cref mentions.
-                int n = Regex.Matches(text, @"(?<![\w""=/])" + name + @"\(").Count
-                    - Regex.Matches(text, @"(?:void|int)\s+" + name + @"\(").Count;
+                int n = CallSites(text, name);
                 if (n > 0) sites[file + " " + name] = n;
             }
         }
@@ -178,12 +210,48 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
         {
             // The definitions' own file: the typed routes and the raw helper call it.
             ["Radios/FlexBase.CheckPowerClaim.cs CommandGoingOut"] = 2,
+            // The arrangements' own transmit route write (repair round five),
+            // through the raw helper, which notices the very string it sends.
+            ["Radios/FlexBase.CheckPowerClaim.cs SendReplyCommandNoticed"] = 1,
+            // The transmit antenna's typed route (repair round five), driven above.
+            ["Radios/FlexBase.Antennas.cs TransmitAntennaGoingOut"] = 1,
+            ["Radios/FlexBase.cs TransmitAntennaGoingOut"] = 1,
             ["Radios/FlexBase.Listenback.cs SendReplyCommandNoticed"] = 1,
             ["Radios/FlexBase.StationConnect.cs SendReplyCommandNoticed"] = 1,
             ["Radios/FlexBase.Profiles.cs LoadProfileOnRadio"] = 7,
             ["Radios/FlexBase.Transverter.cs TransverterDriveGoingOut"] = 1,
         };
         Assert.Equal(expected, sites);
+    }
+
+    /// <summary>Every name the census counts: the notice routes, typed and raw.</summary>
+    private static readonly string[] NoticeNames =
+        { "CommandGoingOut", "TransverterDriveGoingOut", "TransmitAntennaGoingOut", "SendReplyCommandNoticed", "LoadProfileOnRadio" };
+
+    /// <summary>
+    /// Calls of <paramref name="name"/> in <paramref name="text"/>: not its
+    /// declarations, not its cref mentions, whatever the spacing before the
+    /// parenthesis (repair round five: <c>Name (</c> used to pass uncounted).
+    /// </summary>
+    internal static int CallSites(string text, string name) =>
+        Regex.Matches(text, @"(?<![\w""=/])" + name + @"\s*\(").Count
+            - Regex.Matches(text, @"(?:void|int)\s+" + name + @"\s*\(").Count;
+
+    [Theory]
+    [InlineData("CheckPowerClaim.CommandGoingOut (radio, command, route);", "CommandGoingOut", 1)]
+    [InlineData("CheckPowerClaim.CommandGoingOut\t(radio, command, route);", "CommandGoingOut", 1)]
+    [InlineData("CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, \"r\");", "TransmitAntennaGoingOut", 1)]
+    [InlineData("internal static void CommandGoingOut (Radio? radio) { }", "CommandGoingOut", 0)]
+    [InlineData("<see cref=\"CommandGoingOut\"/>", "CommandGoingOut", 0)]
+    public void The_census_counts_a_call_whatever_its_spacing(string text, string name, int calls)
+    {
+        Assert.Equal(calls, CallSites(text.Replace("\\t", "\t"), name));
+    }
+
+    [Fact]
+    public void The_census_counts_the_transmit_antenna_route()
+    {
+        Assert.Contains("TransmitAntennaGoingOut", NoticeNames);
     }
 
     private static string RepoRoot()

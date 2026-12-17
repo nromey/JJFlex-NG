@@ -1,0 +1,361 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using Flex.Smoothlake.FlexLib;
+using Xunit;
+using static Radios.Tests.ListenbackRoundTwoTests;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// The transmit route held in the check's power claim (#1444, repair round
+/// five). Loopback and the off-air take hold setting 1 as a SETTING only
+/// because they transmit on a transverter port, where it is a share of the
+/// port's drive; on the amplifier it is a share of the amplifier's maximum,
+/// about 5 W on an Aurora. So the port is part of the claim: selected with a
+/// write that has a reply, confirmed by the radio's own slice report, and
+/// broken by anything that moves it. Codex's eighth recheck found all three
+/// holes these pin: a refused XVT selection that still keyed on ANT1, an
+/// antenna moved back to ANT1 after admission, and a re-used arrangement
+/// that asked again only for its power.
+/// </summary>
+/// <remarks>
+/// On the in-memory 8600 or AU-520 (<see cref="RadioCase"/>), with the real
+/// arrangement, the real claim and the real key path; nothing keys a radio.
+/// </remarks>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class CheckRouteClaimTests : IDisposable
+{
+    private readonly RadioConfigStaticsScope _scope = new(nameof(CheckRouteClaimTests));
+    public void Dispose() => _scope.Dispose();
+
+    private const string Route = "slice set 1 txant=XVT-A";
+    private const uint Refused = 0x50000016;
+
+    /// <summary>The Loopback bench radio (as <c>LoopbackCheckBenchTests</c>), with the radio's answers to the route steerable.</summary>
+    private sealed class RouteRadio : IDisposable
+    {
+        internal readonly RadioCase C;
+        /// <summary>Answer a command here instead, when this returns true.</summary>
+        internal Func<string, bool>? Override;
+        /// <summary>The slices' report to "sub slice all" carries their transmit antenna (a real radio's does).</summary>
+        internal bool ReadbackReportsTxAnt = true;
+
+        internal RouteRadio(string model)
+        {
+            C = new RadioCase("route-" + Guid.NewGuid().ToString("N"));
+            Property(C.F.Vendor.Radio, "Model", model);
+            Field(C.Tx.Panadapter, "_rx_antenna_list", new[] { "ANT1", "XVT-A", "XVT-B" });
+            C.F.Vendor.Status("transmit rfpower=50 sb_monitor=0");
+            C.F.Rig.ListenbackConfirmationWait = TimeSpan.FromMilliseconds(600);
+            C.F.Vendor.Transport.CommandWritten = Answer;
+        }
+
+        private void Answer(string command)
+        {
+            if (Override?.Invoke(command) == true) return;
+            if (command.StartsWith("display panafall create", StringComparison.Ordinal))
+            {
+                C.Ears = C.Add(0, 1.8);
+                Field(C.F.Rig, "mySliceAdded", true);
+                Field(C.F.Rig, "_RXVFO", 1); Field(C.F.Rig, "_TXVFO", 1);
+                C.F.Vendor.Reply(C.F.Vendor.LastSequence, 0, "0x40000000,0x42000000");
+                return;
+            }
+            if (command.StartsWith("display pan rfgain_info 0x", StringComparison.Ordinal))
+            {
+                C.F.Vendor.Reply(C.F.Vendor.LastSequence, 0, "0,32,8");
+                return;
+            }
+            if (command == "sub slice all" && !ReadbackReportsTxAnt)
+            {
+                foreach (var slice in C.F.Vendor.Radio.SliceList)
+                    C.F.Vendor.Status($"slice {slice.Index} audio_mute={(slice.Mute ? 1 : 0)}");
+                C.F.Vendor.ReplyOk(C.F.Vendor.LastSequence);
+                return;
+            }
+            C.Respond(command);
+        }
+
+        internal FlexBase Rig => C.F.Rig;
+        internal IReadOnlyList<string> Commands => C.F.Vendor.Transport.Commands;
+
+        internal Task<bool> Loopback() => C.Pump(Rig.StartLoopbackArrangementAsync());
+
+        /// <summary>The off-air take's arrangement (raw writes, the prior full duplex already confirmed off).</summary>
+        internal Task<bool> OffAir()
+        {
+            var arrange = typeof(FlexBase).GetMethod("ArrangeLoopbackAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            return C.Pump((Task<bool>)arrange.Invoke(Rig, new object?[] { false, false })!);
+        }
+
+        /// <summary>The radio refuses the XVT route and leaves ANT1 where it was.</summary>
+        internal void RefuseTheRoute() => Override = command =>
+        {
+            if (command != Route) return false;
+            C.F.Vendor.Reply(C.F.Vendor.LastSequence, Refused, "");
+            return true;
+        };
+
+        /// <summary>The radio takes <paramref name="command"/> with its reply and sends no status (its echo is late, or never).</summary>
+        internal void AnswerWithoutEcho(string command) => Override = c =>
+        {
+            if (c != command) return false;
+            C.F.Vendor.ReplyOk(C.F.Vendor.LastSequence);
+            return true;
+        };
+
+        internal void Drain()
+        {
+            while (Rig.q.Count > 0) if (Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+        }
+
+        /// <summary>
+        /// Key the session as the window does: refused at its admission when the
+        /// claim no longer holds; otherwise the key is queued bound to the claim,
+        /// <paramref name="afterAdmission"/> runs, and the queue writes it or
+        /// withholds it. True when "xmit 1" went out.
+        /// </summary>
+        internal bool Keys(CheckPowerClaim? claim, Action? afterAdmission = null)
+        {
+            if (Rig.CheckPowerClaimRefusal(claim) != null) return false;
+            int before = Commands.Count;
+            using (Rig.KeyBoundToPowerClaim(claim)) Rig.Transmit = true;
+            afterAdmission?.Invoke();
+            Drain();
+            bool keyed = Commands.Skip(before).Contains("xmit 1");
+            Rig.Transmit = false;
+            Drain();
+            return keyed;
+        }
+
+        public void Dispose() => C.Dispose();
+    }
+
+    // ── Codex's AU-520 Loopback: the XVT selection refused ─────────────────
+
+    [Fact]
+    public async Task An_Aurora_Loopback_whose_XVT_selection_is_refused_writes_no_power_and_never_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.RefuseTheRoute();
+
+        Assert.False(await r.Loopback());
+
+        Assert.Contains(Route, r.Commands); // positive control: the route was asked for, with its reply
+        Assert.DoesNotContain("transmit set rfpower=1", r.Commands);
+        Assert.Equal("ANT1", r.C.Tx.TXAnt); // the radio's word, not FlexLib's optimistic cache
+        Assert.Null(r.Rig.LoopbackPowerClaim);
+        Assert.False(r.Keys(r.Rig.LoopbackPowerClaim));
+    }
+
+    [Fact]
+    public async Task Control_an_Aurora_Loopback_whose_route_the_radio_confirms_keys_at_setting_1()
+    {
+        using var r = new RouteRadio("AU-520");
+
+        Assert.True(await r.Loopback());
+
+        Assert.Contains(Route, r.Commands);
+        Assert.Contains("transmit set rfpower=1", r.Commands);
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim);
+        Assert.True(claim!.RouteHeld, "the radio's report of XVT-A did not confirm the route");
+        Assert.True(r.Keys(claim), "a confirmed route at setting 1 must key: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task An_Aurora_route_the_radio_took_but_never_reported_is_no_route_and_keys_nothing()
+    {
+        // Without the radio's word on the port, setting 1 is a share of the
+        // amplifier's 500 W: about 5 W, which no 1 W promise keeps.
+        using var r = new RouteRadio("AU-520");
+        r.ReadbackReportsTxAnt = false;
+        r.Override = command =>
+        {
+            if (command != Route) return false;
+            r.C.F.Vendor.ReplyOk(r.C.F.Vendor.LastSequence);   // accepted, and no status at all
+            return true;
+        };
+
+        Assert.True(await r.Loopback());
+
+        Assert.DoesNotContain("transmit set rfpower=1", r.Commands);
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim);
+        Assert.False(claim!.RouteHeld);
+        Assert.Contains("no setting", r.Rig.CheckPowerClaimRefusal(claim));
+        Assert.False(r.Keys(claim));
+    }
+
+    [Fact]
+    public async Task Control_an_8600_route_never_reported_keys_at_setting_1_which_is_1_watt_on_its_scale()
+    {
+        using var r = new RouteRadio("FLEX-8600");
+        r.ReadbackReportsTxAnt = false;
+        r.Override = command =>
+        {
+            if (command != Route) return false;
+            r.C.F.Vendor.ReplyOk(r.C.F.Vendor.LastSequence);
+            return true;
+        };
+
+        Assert.True(await r.Loopback());
+
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.False(claim!.RouteHeld);
+        Assert.Contains("transmit set rfpower=1", r.Commands);
+        Assert.True(r.Keys(claim));
+    }
+
+    // ── The off-air take, its antenna moved back after admission ──────────
+
+    [Fact]
+    public async Task An_off_air_take_whose_antenna_the_app_setter_moves_back_to_ANT1_after_admission_never_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim);
+        Assert.True(claim!.RouteHeld); // positive control: the take holds its route
+        r.AnswerWithoutEcho("slice set 1 txant=ANT1");
+
+        bool keyed = r.Keys(claim, afterAdmission: () => r.Rig.TXAntennaName = "ANT1");
+
+        Assert.Contains("slice set 1 txant=ANT1", r.Commands); // the move really went out
+        Assert.False(keyed, "the key went out on ANT1 at setting 1: " + string.Join(" / ", r.Commands));
+        Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));
+    }
+
+    [Fact]
+    public async Task Control_an_off_air_take_left_alone_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        Assert.True(r.Keys(r.Rig.LoopbackPowerClaim));
+    }
+
+    [Fact]
+    public async Task A_route_moved_by_a_raw_command_or_by_FlexLibs_own_setter_or_by_the_radio_breaks_the_claim()
+    {
+        // The radio's own echo of a local move is held back, so each local
+        // path is caught by its own guard: the notice at the send, or the
+        // at-the-bytes read of FlexLib's record (which its setter writes first).
+        foreach (var move in new Action<RouteRadio>[]
+        {
+            r => r.C.F.Rig.TXAntennaName = "ANT1",                                   // the app's setter: notice, and the cache
+            r => r.C.Tx.TXAnt = "ANT1",                                              // FlexLib's, no notice: the cache
+            r => FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice set 1 txant=ANT1", "a raw command"), // the notice
+            r => r.C.F.Vendor.Status("slice 1 txant=ANT1"),                           // another client, on the radio's word
+            r => r.C.F.Vendor.Status("slice 0 tx=1"),                                 // another slice now transmits
+        })
+        {
+            using var r = new RouteRadio("AU-520");
+            Assert.True(await r.OffAir());
+            r.AnswerWithoutEcho("slice set 1 txant=ANT1");
+            var claim = r.Rig.LoopbackPowerClaim;
+            Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+            move(r);
+            r.Drain();
+            Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));
+            Assert.False(r.Keys(claim));
+        }
+    }
+
+    [Fact]
+    public async Task Control_a_route_command_that_keeps_the_route_breaks_nothing()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice set 1 txant=XVT-A", "the same route");
+        r.C.F.Vendor.Status("slice 1 txant=XVT-A");
+        r.C.F.Vendor.Status("slice 0 rxant=XVT-B");
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+        Assert.True(r.Keys(claim));
+    }
+
+    // ── The re-used arrangement asks for its route again ──────────────────
+
+    [Fact]
+    public async Task An_arranged_Loopback_whose_route_moved_and_is_refused_on_reuse_never_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        // Another client moves the transmit antenna back to ANT1 between sessions.
+        r.C.F.Vendor.Status("slice 1 txant=ANT1");
+        r.RefuseTheRoute();
+
+        Assert.False(await r.Loopback());
+
+        Assert.Equal(2, r.Commands.Count(c => c == Route)); // asked for again on reuse
+        Assert.Null(r.Rig.LoopbackPowerClaim);
+        Assert.False(r.Keys(r.Rig.LoopbackPowerClaim));
+    }
+
+    [Fact]
+    public async Task Control_an_arranged_Loopback_whose_route_moved_is_routed_again_on_reuse_and_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        r.C.F.Vendor.Status("slice 1 txant=ANT1");
+
+        Assert.True(await r.Loopback());
+
+        Assert.Equal(2, r.Commands.Count(c => c == Route));
+        Assert.Equal("XVT-A", r.C.Tx.TXAnt);
+        Assert.True(r.Rig.LoopbackPowerClaim!.RouteHeld);
+        Assert.True(r.Keys(r.Rig.LoopbackPowerClaim));
+    }
+
+    // ── Codex's reply-to-claim race ────────────────────────────────────────
+
+    [Fact]
+    public async Task A_power_reported_after_the_off_air_1_watt_was_accepted_and_before_the_claim_armed_keys_nothing()
+    {
+        using var r = new RouteRadio("FLEX-8600");
+        r.Override = command =>
+        {
+            if (command != "transmit set rfpower=1") return false;
+            // Accepted at 1; then, on the same connection, the radio reports 50.
+            r.C.F.Vendor.ReplyOk(r.C.F.Vendor.LastSequence);
+            r.C.F.Vendor.Status("transmit rfpower=50");
+            return true;
+        };
+
+        await r.OffAir();
+
+        Assert.Contains("transmit set rfpower=1", r.Commands); // positive control
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim == null || r.Rig.CheckPowerClaimRefusal(claim) != null,
+            "the take holds a 1 W claim the radio has since reported as 50");
+        Assert.False(r.Keys(claim));
+    }
+
+    // ── What a route command is ───────────────────────────────────────────
+
+    [Theory]
+    [InlineData("slice set 1 txant=XVT-A", 1, "XVT-A", null)]
+    [InlineData("slice set 0 tx=1", 0, null, true)]
+    [InlineData("slice set 2 tx=0 txant=ANT1", 2, "ANT1", false)]
+    public void A_transmit_route_command_is_seen_with_what_it_moves(string command, int slice, string? ant, bool? tx)
+    {
+        var change = CheckPowerClaim.PowerRoute.Classify(command);
+        Assert.NotNull(change);
+        Assert.Equal(slice, change!.Value.RouteSlice);
+        Assert.Equal(ant, change.Value.RouteAnt);
+        Assert.Equal(tx, change.Value.RouteTransmit);
+        Assert.Null(change.Value.Rf);
+        Assert.Null(change.Value.Other);
+    }
+
+    [Theory]
+    [InlineData("slice set 1 audio_mute=1")]
+    [InlineData("slice set 1 rxant=XVT-B")]
+    public void A_slice_command_that_moves_no_route_is_no_route(string command)
+    {
+        Assert.Null(CheckPowerClaim.PowerRoute.Classify(command));
+    }
+}

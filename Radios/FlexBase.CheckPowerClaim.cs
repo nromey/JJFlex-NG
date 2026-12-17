@@ -71,9 +71,16 @@ public sealed class CheckPowerClaim
     private readonly Action<string> _onOperatorWrite;
     private readonly PropertyChangedEventHandler _onReport;
     private readonly Action<CommandConnection, TransmitPowerReports.Report> _onRadioReport;
+    private readonly Action<CommandConnection, TransmitRouteReports.Report> _onRouteReport;
     // The last transport report before the claim opened (repair round four):
     // only later ones are the radio's word about this claim.
     private readonly long _reportMark;
+    // The last transport report before the check's own transmit power command
+    // was SENT (repair round five), or null before it is: a later report of a
+    // different power breaks the claim whether or not it is armed yet, so a
+    // power reported between the radio's acceptance and the claim's arming is
+    // never lost (Codex's reply-to-claim sequence).
+    private long? _rfSentMark;
 
     internal Radio Radio { get; }
     internal object? Connection { get; }
@@ -92,6 +99,7 @@ public sealed class CheckPowerClaim
         _onOperatorWrite = what => OnWritten(what, null);
         _onReport = OnReport;
         _onRadioReport = OnRadioReport;
+        _onRouteReport = OnRouteReport;
         _tune = radio.TunePower;
         // The radio's own reports, off the transport (repair round four): the
         // hook is the one the interlock record already has; installed here too,
@@ -103,6 +111,7 @@ public sealed class CheckPowerClaim
         rig.OperatorChangedRadioSetting += _onOperatorWrite;
         radio.PropertyChanged += _onReport;
         TransmitPowerReports.Reported += _onRadioReport;
+        TransmitRouteReports.Reported += _onRouteReport;
     }
 
     /// <summary>The writes the check makes on this thread from now until <see cref="EndOwnWrites"/> are its own: they set what the claim holds.</summary>
@@ -212,6 +221,20 @@ public sealed class CheckPowerClaim
         Notice(radio, PowerRoute.TransverterDriveCommand(index, dbm), PowerRoute.TransverterDrive, route, false);
 
     /// <summary>
+    /// A slice's transmit antenna is about to be sent through FlexLib's setter
+    /// (#1444, repair round five): it moves the transmit route, so it breaks
+    /// every check's power claim on <paramref name="radio"/> that holds a
+    /// different route on that slice. Typed, like the drive's; the text is
+    /// FlexLib's own shape (<see cref="PowerRoute.TransmitAntennaCommand"/>).
+    /// </summary>
+    internal static void TransmitAntennaGoingOut(Radio? radio, int index, string? antenna, string route)
+    {
+        if (antenna == null) return;
+        Notice(radio, PowerRoute.TransmitAntennaCommand(index, antenna),
+            new PowerRoute.Change(null, null, null, index, antenna, null), route, false);
+    }
+
+    /// <summary>
     /// For tests only (#1444, repair round four): each power notice as it is
     /// given, with the radio, the command and its classification (null when
     /// the command is not a power route), so a test can hold it to the command
@@ -242,13 +265,56 @@ public sealed class CheckPowerClaim
         lock (_gate)
         {
             if (_state == 2) return;
+            if (change.RouteSlice is int slice)
+            {
+                // A transmit route command (repair round five): it changes what
+                // a setting MEANS, never the setting, so it matters only to a
+                // claim that holds a route. A claim on the amplifier's scale is
+                // already bounded by that scale's maximum, whatever the antenna.
+                if (_routeAnt == null || _routeSlice == null) return;
+                bool sameSlice = slice == _routeSlice.Index;
+                bool moves = whateverItWrites
+                    || (sameSlice && change.RouteAnt != null && !string.Equals(change.RouteAnt, _routeAnt, StringComparison.Ordinal))
+                    || (sameSlice && change.RouteTransmit == false)
+                    || (!sameSlice && change.RouteTransmit == true);
+                if (!moves) return;
+                BreakLocked("'" + command + "' was sent (" + route + "), which moves the transmit route the check holds ("
+                    + _routeAnt + " on slice " + _routeSlice.Index.ToString(CultureInfo.InvariantCulture) + ")");
+                return;
+            }
             if (!whateverItWrites && change.Other == null)
             {
                 bool rfHeld = change.Rf == null || (!_rfUnseen && _rf == change.Rf);
                 bool tuneHeld = change.Tune == null || _tune == change.Tune;
-                if (rfHeld && tuneHeld) return;
+                if (rfHeld && tuneHeld)
+                {
+                    // The held transmit power going out (repair round five): the
+                    // report sequence is marked at the send, so a different power
+                    // the radio reports from here breaks the claim even before it
+                    // is armed. See _rfSentMark.
+                    if (change.Rf != null) _rfSentMark = TransmitPowerReports.Sequence;
+                    return;
+                }
             }
             BreakLocked("'" + command + "' was sent (" + route + ") after the check asked for its power");
+        }
+    }
+
+    /// <summary>
+    /// A raw transmit power command of the check's own, <paramref name="setting"/>,
+    /// is about to be handed to the transport (#1444, repair round five): the
+    /// claim holds it, and marks the report sequence at the send, so any later
+    /// report of a different power breaks the claim even before it is armed.
+    /// For a raw write no setter saw (the off-air take's 1 W).
+    /// </summary>
+    internal void OwnPowerSent(int setting)
+    {
+        lock (_gate)
+        {
+            if (_state == 2) return;
+            _rf = Math.Clamp(setting, 0, 100);
+            _rfUnseen = false;
+            _rfSentMark = TransmitPowerReports.Sequence;
         }
     }
 
@@ -296,7 +362,23 @@ public sealed class CheckPowerClaim
     internal static class PowerRoute
     {
         /// <summary>A power route's command: the transmit or tune power it writes, or why it changes power whatever it writes.</summary>
-        internal readonly record struct Change(int? Rf, int? Tune, string? Other);
+        /// <remarks>
+        /// <c>RouteSlice</c>, <c>RouteAnt</c> and <c>RouteTransmit</c> (repair
+        /// round five): a slice command that moves a transmit route, the antenna
+        /// (<c>txant=</c>) or which slice transmits (<c>tx=</c>). It writes no
+        /// power; it changes what a power setting means, which a claim holding
+        /// a route must see.
+        /// </remarks>
+        internal readonly record struct Change(int? Rf, int? Tune, string? Other,
+            int? RouteSlice = null, string? RouteAnt = null, bool? RouteTransmit = null);
+
+        /// <summary>
+        /// The command FlexLib's <c>Slice.TXAnt</c> setter sends to put slice
+        /// <paramref name="index"/>'s transmit on <paramref name="antenna"/>
+        /// (repair round five): <c>slice set N txant=X</c>.
+        /// </summary>
+        internal static string TransmitAntennaCommand(int index, string antenna) =>
+            "slice set " + index.ToString(CultureInfo.InvariantCulture) + " txant=" + antenna;
 
         /// <summary>A transverter's drive: a power change whatever it writes (repair round four).</summary>
         internal static readonly Change TransverterDrive = new(null, null, "a transverter's drive");
@@ -337,6 +419,7 @@ public sealed class CheckPowerClaim
         internal static Change? Classify(string command)
         {
             string c = command.Trim().ToLowerInvariant();
+            if (c.StartsWith("slice set ", StringComparison.Ordinal)) return ClassifySlice(command.Trim());
             if (c.StartsWith("profile ", StringComparison.Ordinal))
             {
                 foreach (var kind in new[] { "global", "tx", "transmit", "mic" })
@@ -377,6 +460,29 @@ public sealed class CheckPowerClaim
             }
             return any ? new Change(rf, tune, other) : null;
         }
+
+        /// <summary>
+        /// A <c>slice set N ...</c> command (repair round five): a route change
+        /// when it sets the transmit antenna or the transmit slice, else null.
+        /// The antenna keeps its case, as the radio and FlexLib name it.
+        /// </summary>
+        private static Change? ClassifySlice(string command)
+        {
+            string[] tokens = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length < 4 || !int.TryParse(tokens[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+                return null;
+            string? ant = null;
+            bool? transmit = null;
+            for (int i = 3; i < tokens.Length; i++)
+            {
+                int eq = tokens[i].IndexOf('=');
+                if (eq <= 0) continue;
+                string key = tokens[i].Substring(0, eq).ToLowerInvariant(), value = tokens[i].Substring(eq + 1);
+                if (key == "txant") ant = value;
+                else if (key == "tx") transmit = value != "0";
+            }
+            return ant == null && transmit == null ? null : new Change(null, null, null, index, ant, transmit);
+        }
     }
 
     // The last transmit and tune power the RADIO reported on the claim's own
@@ -404,10 +510,14 @@ public sealed class CheckPowerClaim
             if (report.Tune is int tune) _tuneReported = tune;
             if (report.Rf is not int rf) return;
             _rfReported = rf;
-            if (_state == 2 || !_armed || _rf == null) return;
-            if (rf != _rf)
+            if (_state == 2 || _rf == null) return;
+            // Armed, or reported after the check's own power command went out
+            // (repair round five): either way the radio's word on this claim.
+            bool counts = _armed || (_rfSentMark is long sent && report.Sequence > sent);
+            if (counts && rf != _rf)
                 BreakLocked("the radio reported transmit power " + rf.ToString(CultureInfo.InvariantCulture)
-                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture) + " it accepted for the check");
+                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture)
+                    + (_armed ? " it accepted for the check" : " the check's command asked for, after that command went out"));
         }
     }
 
@@ -431,16 +541,148 @@ public sealed class CheckPowerClaim
         }
     }
 
+    // ── The transmit route, held in the claim (repair round five) ─────────
+
+    // The slice and the XVT antenna the check's route write asked for; null
+    // when the claim holds no route (a claim on the amplifier's scale, or a
+    // route the radio's own word never established).
+    private Slice? _routeSlice;
+    private string? _routeAnt;
+    // The route report sequence at the route write's send, and at the radio's
+    // acceptance of it: a report counts only after the acceptance, so a line
+    // the radio sent before it took the write is never read as its answer.
+    private long _routeAskedMark;
+    private long? _routeAcceptedMark;
+    // Confirmed by the radio's own report after its acceptance; written once.
+    private volatile bool _routeHeld;
+    private readonly System.Threading.Tasks.TaskCompletionSource<bool> _routeSettled =
+        new(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// The check's own route write, <c>slice set N txant=XVT..</c>, is about to
+    /// be sent (repair round five). Called on the sending thread immediately
+    /// before the bytes, so the route is the claim's before its own notice is
+    /// given, and the report sequence is marked at the send.
+    /// </summary>
+    internal void RouteAsked(Slice slice, string antenna)
+    {
+        lock (_gate)
+        {
+            if (_state == 2) return;
+            _routeSlice = slice;
+            _routeAnt = antenna;
+            _routeAskedMark = TransmitRouteReports.Sequence;
+            _routeAcceptedMark = null;
+        }
+    }
+
+    /// <summary>The radio's reply to the route write: success marks where its reports start counting; anything else breaks the claim.</summary>
+    internal void RouteAnswered(uint code)
+    {
+        lock (_gate)
+        {
+            if (_state == 2 || _routeAnt == null) return;
+            if (code == 0) { _routeAcceptedMark = TransmitRouteReports.Sequence; return; }
+            BreakLocked("the radio refused the check's transmit route " + _routeAnt + " (0x"
+                + code.ToString("X8", CultureInfo.InvariantCulture) + ")");
+        }
+    }
+
+    /// <summary>
+    /// The route was accepted but the radio never reported it (repair round
+    /// five): the claim holds no route, so its promise must be converted on
+    /// the amplifier's scale. Traced with <paramref name="why"/>.
+    /// </summary>
+    internal void RouteUnproven(string why)
+    {
+        lock (_gate)
+        {
+            if (_routeHeld) return;
+            _routeSlice = null;
+            _routeAnt = null;
+            Tracing.TraceLine("Check power " + Name + ": no transmit route is held (" + why
+                + "), so its promise is on the amplifier's scale", System.Diagnostics.TraceLevel.Warning);
+        }
+    }
+
+    /// <summary>True once the radio has reported, after accepting it, the very route the check asked for.</summary>
+    internal bool RouteHeld => _routeHeld;
+
+    /// <summary>Completes true when the route is confirmed, false when the claim breaks.</summary>
+    internal System.Threading.Tasks.Task<bool> RouteSettled => _routeSettled.Task;
+
+    /// <summary>
+    /// A slice status line from the radio, off the transport (repair round
+    /// five): on the claim's own connection, for the route's slice, after the
+    /// radio accepted the route write, the antenna it reports confirms the
+    /// route or breaks the claim; the slice's removal, its losing the transmit,
+    /// or another slice taking it breaks the claim too.
+    /// </summary>
+    private void OnRouteReport(CommandConnection connection, TransmitRouteReports.Report report)
+    {
+        if (!ReferenceEquals(connection, Connection)) return;
+        lock (_gate)
+        {
+            if (_state == 2 || _routeAnt == null || _routeSlice == null) return;
+            if (report.Sequence <= _routeAskedMark) return;
+            if (_routeAcceptedMark is not long accepted || report.Sequence <= accepted) return;
+            bool sameSlice = report.Slice == _routeSlice.Index;
+            string where = " (the check holds " + _routeAnt + " on slice " + _routeSlice.Index.ToString(CultureInfo.InvariantCulture) + ")";
+            if (sameSlice && report.Removed) { BreakLocked("the radio removed the slice the check's transmit route is on" + where); return; }
+            if (sameSlice && report.Transmit == false) { BreakLocked("the radio reported the route's slice is no longer the transmit slice" + where); return; }
+            if (!sameSlice && report.Transmit == true)
+            {
+                BreakLocked("the radio reported slice " + report.Slice.ToString(CultureInfo.InvariantCulture) + " as the transmit slice" + where);
+                return;
+            }
+            if (!sameSlice || report.TxAnt == null) return;
+            if (!string.Equals(report.TxAnt, _routeAnt, StringComparison.Ordinal))
+            {
+                BreakLocked("the radio reported transmit antenna " + report.TxAnt + where);
+                return;
+            }
+            if (_routeHeld) return;
+            _routeHeld = true;
+            Tracing.TraceLine("Check power " + Name + ": the radio reported transmit antenna " + _routeAnt + " on slice "
+                + _routeSlice.Index.ToString(CultureInfo.InvariantCulture) + " after accepting it; the route is held",
+                System.Diagnostics.TraceLevel.Info);
+            _routeSettled.TrySetResult(true);
+        }
+    }
+
+    /// <summary>
+    /// The held route, asked with nothing but memory (repair round five): null
+    /// while FlexLib's own record of the route's slice still says the route
+    /// (its antenna, and that it transmits); otherwise why not. FlexLib's
+    /// setters cache before they send, so a route moved by this client through
+    /// any path is in that record before its bytes; the radio's own reports
+    /// break the claim above.
+    /// </summary>
+    private string? RouteRefusalNow()
+    {
+        if (!_routeHeld) return null;
+        var slice = Volatile.Read(ref _routeSlice);
+        string? antenna = Volatile.Read(ref _routeAnt);
+        if (slice == null || antenna == null) return "the check's transmit route is no longer recorded";
+        if (!string.Equals(slice.TXAnt, antenna, StringComparison.Ordinal))
+            return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture) + " now transmits on " + slice.TXAnt
+                + ", not the check's " + antenna;
+        if (!slice.IsTransmitSlice)
+            return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture) + ", which holds the check's route, no longer transmits";
+        return null;
+    }
+
     private void BreakLocked(string why)
     {
         if (_broken != null) return;
         _broken = why;
+        _routeSettled.TrySetResult(false);
         Tracing.TraceLine("Check power " + Name + ": the power the radio accepted no longer stands, so nothing keys on it: " + why,
             System.Diagnostics.TraceLevel.Warning);
     }
 
     /// <summary>Why the claim no longer holds by its own record, or null.</summary>
-    internal string? Broken { get { lock (_gate) return _broken ?? (_state == 2 ? "the check's power claim was released" : null); } }
+    internal string? Broken { get { lock (_gate) return _broken ?? (_state == 2 ? "the check's power claim was released" : null) ?? RouteRefusalNow(); } }
 
     /// <summary>
     /// <see cref="Broken"/> with no lock (#1444, repair round three), for the
@@ -480,7 +722,8 @@ public sealed class CheckPowerClaim
     }
 
     internal string? BrokenNow =>
-        Volatile.Read(ref _broken) ?? (Volatile.Read(ref _state) == 2 ? "the check's power claim was released" : null);
+        Volatile.Read(ref _broken) ?? (Volatile.Read(ref _state) == 2 ? "the check's power claim was released" : null)
+            ?? RouteRefusalNow();
 
     /// <summary>
     /// The check's promise, held against the power the radio accepted (#1444,
@@ -512,6 +755,9 @@ public sealed class CheckPowerClaim
         }
     }
 
+    /// <summary>Break the claim for good, for <paramref name="why"/> (repair round five).</summary>
+    internal void Refuse(string why) { lock (_gate) BreakLocked(why); }
+
     /// <summary>The check's queued key takes the claim: from now only it closes it.</summary>
     internal bool TryTake() => Interlocked.CompareExchange(ref _state, 1, 0) == 0;
 
@@ -534,6 +780,7 @@ public sealed class CheckPowerClaim
         _rig.OperatorChangedRadioSetting -= _onOperatorWrite;
         Radio.PropertyChanged -= _onReport;
         TransmitPowerReports.Reported -= _onRadioReport;
+        TransmitRouteReports.Reported -= _onRouteReport;
     }
 }
 
@@ -814,24 +1061,26 @@ public partial class FlexBase
     /// What Loopback and the off-air take promise to key at: 1 W, or the
     /// nearest the radio allows, which is the lowest setting above zero, 1
     /// (#1444, repairs three and four). Held as a SETTING, not converted
-    /// through the PA's scale: the arrangements transmit on a transverter
-    /// port (<c>txant=XVT...</c>), where the setting is a fraction of the
-    /// port's drive ceiling, not of the PA (see
-    /// <see cref="AudioCheckPowerSettings.LowestStep"/>).
+    /// through the PA's scale, ONLY while the claim holds the transverter
+    /// route on the radio's own word (repair round five,
+    /// <see cref="CheckPowerClaim.RouteHeld"/>): on a transverter port
+    /// (<c>txant=XVT...</c>) the setting is a fraction of the port's drive
+    /// ceiling, not of the PA (see <see cref="AudioCheckPowerSettings.LowestStep"/>).
+    /// With no route held, the 1 W is converted on the amplifier's scale
+    /// (<see cref="UnroutedLoopbackPromise"/>).
     /// </summary>
     private static readonly AudioCheckPowerSettings LoopbackPowerPromise = AudioCheckPowerSettings.LowestStep;
 
     private const string LoopbackPowerPromiseWords = "1 W, the lowest step above zero, on the transverter port";
 
-    private CheckPowerClaim OpenAcceptedRawPowerClaim(string name, Radio radio, object? connection, int watts)
-    {
-        var claim = new CheckPowerClaim(this, radio, connection, name);
-        claim.Hold(watts);
-        claim.Arm(readingMustAgree: false);
-        // The off-air take promises 1 W (#1444, repair round three).
-        claim.Promise(LoopbackPowerPromise, LoopbackPowerPromiseWords);
-        return claim;
-    }
+    /// <summary>
+    /// The arrangements' 1 W with no transverter route held (repair round
+    /// five): converted on this radio's amplifier scale like every other
+    /// method's promise, so an Aurora, whose lowest step is about 5 W, has no
+    /// setting that keeps it and the check refuses.
+    /// </summary>
+    private AudioCheckPowerSettings UnroutedLoopbackPromise =>
+        AudioCheckPowerRule.Settings(new AudioCheckPowerPromise(1, 1), CheckPowerScale);
 }
 
 public partial class FlexBase
@@ -853,7 +1102,10 @@ public partial class FlexBase
                 System.Diagnostics.TraceLevel.Warning);
             return false;
         }
-        return await ArrangeLoopbackPowerAsync("loopback arranged already: 1 W again").ConfigureAwait(false);
+        // The route is asked for again too (repair round five): it may have
+        // moved since the arrangement, and the 1 W means 1 W only on it.
+        return await ArrangeRouteAndPowerAsync("loopback arranged already: 1 W again", radio, connection,
+            SliceForTransmitSetting(), _lbArrangedTxAnt, rawPower: false).ConfigureAwait(false) == null;
     }
 
     /// <summary>
@@ -862,15 +1114,182 @@ public partial class FlexBase
     /// acceptance for the session's key. The setter writes it (so the power caps'
     /// own handling of the setter applies), as the app's own act, not the operator's.
     /// </summary>
-    private async System.Threading.Tasks.Task<bool> ArrangeLoopbackPowerAsync(string name)
+    private async System.Threading.Tasks.Task<bool> ArrangeLoopbackPowerAsync(string name) =>
+        await ArrangeRouteAndPowerAsync(name, theRadio, theRadio?.CurrentCommandConnection, null, null, rawPower: false)
+            .ConfigureAwait(false) == null;
+
+    /// <summary>
+    /// The arrangement's transmit route and its 1 W, held in ONE claim from
+    /// before either is written (#1444, repair round five), and held as the
+    /// arrangement's for the session's key. Null when it stands; otherwise the
+    /// arrangement's failure word: <c>tx-antenna-setup-unconfirmed</c> when the
+    /// radio did not take the route (nothing more is written), or
+    /// <c>rf-power-setup-unconfirmed</c> when it did not take the 1 W.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The route.</b> <paramref name="xvt"/> on <paramref name="tx"/> is
+    /// written raw, with its reply, never through FlexLib's setter, which caches
+    /// it and sends it with no reply (Codex's AU-520 sequence: a refused XVT
+    /// selection still keyed setting 1 on ANT1). It is confirmed only by the
+    /// radio's own slice report on the claim's connection after it accepted the
+    /// write (<see cref="TransmitRouteReports"/>), asked for with a fresh
+    /// <c>sub slice all</c>; whether the radio echoes a <c>txant</c> write to
+    /// the writer is not measured, so the confirmation does not depend on it.
+    /// </para>
+    /// <para>
+    /// <b>No route held</b> (no slice or port to route to, or the radio took
+    /// the write and never reported it): the 1 W is converted on the
+    /// amplifier's scale (<see cref="UnroutedLoopbackPromise"/>). On an Aurora
+    /// no setting keeps it, so the power is not written and the claim is held
+    /// broken: the session's key is refused at its admission, with round one's
+    /// sentence.
+    /// </para>
+    /// <para>
+    /// <b>The power.</b> Raw for the off-air take (<paramref name="rawPower"/>),
+    /// through the setter for Loopback, as before; either way on the claim
+    /// already open, which marks the report sequence at the send.
+    /// </para>
+    /// </remarks>
+    private async System.Threading.Tasks.Task<string?> ArrangeRouteAndPowerAsync(string name, Radio? radio,
+        CommandConnection? connection, Slice? tx, string? xvt, bool rawPower)
     {
-        var power = await CheckPowerWriteAcceptedAsync(name, () =>
+        if (radio == null) { HoldLoopbackPowerClaim(null); return "rf-power-setup-unconfirmed"; }
+        var claim = new CheckPowerClaim(this, radio, connection, name);
+        try
         {
-            using (AppInitiatedSettingChanges()) XmitPower = 1;
+            if (tx != null && !string.IsNullOrEmpty(xvt))
+            {
+                if (await CheckRouteWriteAsync(claim, radio, connection, tx, xvt).ConfigureAwait(false) == RouteAnswer.Refused)
+                {
+                    claim.Close();
+                    HoldLoopbackPowerClaim(null);
+                    return "tx-antenna-setup-unconfirmed";
+                }
+            }
+            else claim.RouteUnproven(tx == null ? "no transmit slice to route" : "no transverter port to route to");
+
+            bool routed = claim.RouteHeld;
+            var settings = routed ? LoopbackPowerPromise : UnroutedLoopbackPromise;
+            string words = routed ? LoopbackPowerPromiseWords
+                : "1 W on the amplifier's scale (" + CheckPowerScale.Source + "), with no transverter route held";
+            if (settings.IsEmpty)
+            {
+                // Nothing written: no setting keeps the promise here, and the
+                // claim refuses the session's key at its admission.
+                claim.Refuse("no setting of this radio keeps " + words);
+                HoldLoopbackPowerClaim(claim);
+                return null;
+            }
+            bool accepted = rawPower
+                ? await RawCheckPowerAsync(claim, radio, connection, settings.Min, name).ConfigureAwait(false)
+                : (await CheckPowerWriteAcceptedAsync(name, () =>
+                    {
+                        using (AppInitiatedSettingChanges()) XmitPower = settings.Min;
+                    }, claim).ConfigureAwait(false)).Accepted;
+            if (!accepted)
+            {
+                claim.Close();
+                HoldLoopbackPowerClaim(null);
+                return "rf-power-setup-unconfirmed";
+            }
+            claim.Promise(settings, words);
+            HoldLoopbackPowerClaim(claim);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("Check power " + name + ": the route and power setup failed: " + ex.Message,
+                System.Diagnostics.TraceLevel.Warning);
+            claim.Close();
+            HoldLoopbackPowerClaim(null);
+            return "rf-power-setup-unconfirmed";
+        }
+    }
+
+    private enum RouteAnswer { Held, Unproven, Refused }
+
+    /// <summary>
+    /// The check's transmit route, written raw with its reply on the claim's
+    /// connection, then confirmed by the radio's own report (repair round
+    /// five). Refused: the radio refused or never answered the write, or
+    /// reported another antenna after accepting it. Unproven: it accepted and
+    /// reported nothing for the slice within the wait.
+    /// </summary>
+    private async System.Threading.Tasks.Task<RouteAnswer> CheckRouteWriteAsync(CheckPowerClaim claim, Radio radio,
+        CommandConnection? connection, Slice tx, string xvt)
+    {
+        string command = CheckPowerClaim.PowerRoute.TransmitAntennaCommand(tx.Index, xvt);
+        var reply = new System.Threading.Tasks.TaskCompletionSource<uint>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        bool Live() => ReferenceEquals(theRadio, radio) && radio.Connected && ReferenceEquals(radio.CurrentCommandConnection, connection);
+        await IqQueue(() =>
+        {
+            if (!Live() || !radio.SliceList.Contains(tx) || !mySlices.Contains(tx))
+                throw new InvalidOperationException("loopback-connection-or-slice-changed");
+            // The route is the claim's before its own notice, and the report
+            // sequence is marked at the send.
+            claim.RouteAsked(tx, xvt);
+            int sent = SendReplyCommandNoticed(radio, (sequence, code, text) =>
+            {
+                Tracing.TraceLine("Check route " + claim.Name + ": reply " + sequence + " "
+                    + code.ToString("X8", CultureInfo.InvariantCulture) + " " + text, System.Diagnostics.TraceLevel.Info);
+                claim.RouteAnswered(code);
+                reply.TrySetResult(code);
+            }, command, "the check's transmit route");
+            Tracing.TraceLine("Check route " + claim.Name + ": sent " + sent + " " + command, System.Diagnostics.TraceLevel.Info);
         }).ConfigureAwait(false);
-        // Loopback promises 1 W (#1444, repair round three), held like a check's.
-        if (power.Accepted) power.Claim?.Promise(LoopbackPowerPromise, LoopbackPowerPromiseWords);
-        HoldLoopbackPowerClaim(power.Accepted ? power.Claim : null);
-        return power.Accepted;
+        uint answer;
+        using (var timeout = new CancellationTokenSource(ListenbackConfirmationWait))
+        {
+            try { answer = await reply.Task.WaitAsync(timeout.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                claim.Refuse("the radio did not answer the check's transmit route " + command);
+                return RouteAnswer.Refused;
+            }
+        }
+        if (answer != 0 || claim.Broken != null) return RouteAnswer.Refused;
+        if (claim.RouteHeld) return RouteAnswer.Held;
+        // Its own word, freshly asked: the slices' status, whose txant for
+        // this slice confirms the route or breaks the claim.
+        await IqQueue(() =>
+        {
+            if (!Live()) throw new InvalidOperationException("loopback-connection-changed");
+            radio.SendReplyCommand((sequence, code, text) =>
+                Tracing.TraceLine("Check route " + claim.Name + ": readback reply " + sequence + " "
+                    + code.ToString("X8", CultureInfo.InvariantCulture), System.Diagnostics.TraceLevel.Info), "sub slice all");
+        }).ConfigureAwait(false);
+        using (var timeout = new CancellationTokenSource(ListenbackConfirmationWait))
+        {
+            try { return await claim.RouteSettled.WaitAsync(timeout.Token).ConfigureAwait(false) ? RouteAnswer.Held : RouteAnswer.Refused; }
+            catch (OperationCanceledException)
+            {
+                if (claim.Broken != null) return RouteAnswer.Refused;
+                claim.RouteUnproven("the radio accepted " + command + " and reported no transmit antenna for slice "
+                    + tx.Index.ToString(CultureInfo.InvariantCulture) + " after it");
+                return RouteAnswer.Unproven;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The off-air take's raw 1 W on <paramref name="claim"/> (repair round
+    /// five): marked at its send, accepted by its reply, then armed. True only
+    /// when the radio accepted it and the claim still holds.
+    /// </summary>
+    private async System.Threading.Tasks.Task<bool> RawCheckPowerAsync(CheckPowerClaim claim, Radio radio,
+        CommandConnection? connection, int setting, string purpose)
+    {
+        if (!await LoopbackRadioCommandAsync(radio, connection, "transmit set rfpower="
+                + setting.ToString(CultureInfo.InvariantCulture), "RF power setup",
+                beforeSend: () => claim.OwnPowerSent(setting)).ConfigureAwait(false))
+            return false;
+        claim.Arm(readingMustAgree: false);
+        if (CheckPowerClaimRefusal(claim) is { } broken)
+        {
+            Tracing.TraceLine("Check power " + purpose + ": NOT accepted, so nothing keys: " + broken, System.Diagnostics.TraceLevel.Warning);
+            return false;
+        }
+        return true;
     }
 }

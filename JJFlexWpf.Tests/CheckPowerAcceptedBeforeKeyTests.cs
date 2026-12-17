@@ -1412,9 +1412,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             // RFPower on every rfpower status, so in production its notification
             // arrives too, just before, and can only break the claim as well.
             using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
-            var open = typeof(FlexBase).GetMethod("OpenAcceptedRawPowerClaim", Any);
-            Assert.True(open != null, "production member FlexBase.OpenAcceptedRawPowerClaim is missing");
-            var claim = (CheckPowerClaim)open!.Invoke(b.Rig, new object?[] { "off-air take: 1 W", b.R.Radio, b.R.Radio.CurrentCommandConnection, 1 })!;
+            var claim = AcceptedRawClaim(b);
             Assert.Null(b.Rig.CheckPowerClaimRefusal(claim));
 
             b.R.Transport.Deliver("S0|transmit rfpower=50");
@@ -1430,8 +1428,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         OnItsOwnThread(() =>
         {
             using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
-            var open = typeof(FlexBase).GetMethod("OpenAcceptedRawPowerClaim", Any)!;
-            var claim = (CheckPowerClaim)open.Invoke(b.Rig, new object?[] { "off-air take: 1 W", b.R.Radio, b.R.Radio.CurrentCommandConnection, 1 })!;
+            var claim = AcceptedRawClaim(b);
 
             b.R.Transport.Deliver("S0|transmit rfpower=1");
             b.R.Transport.Deliver("S0|transmit band 3 rfpower=50");
@@ -1439,6 +1436,24 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.Null(b.Rig.CheckPowerClaimRefusal(claim));
             b.Rig.ReleaseCheckPowerClaim(claim);
         });
+    }
+
+    /// <summary>
+    /// The off-air take's claim as its arrangement leaves it once the radio has
+    /// accepted the raw 1 W: opened before the write, marked at its send, then
+    /// armed (repair round five folded round four's <c>OpenAcceptedRawPowerClaim</c>
+    /// into the arrangement, so its steps are taken here in the same order).
+    /// </summary>
+    private static CheckPowerClaim AcceptedRawClaim(Bench b)
+    {
+        var ctor = typeof(CheckPowerClaim).GetConstructor(Any, new[] { typeof(FlexBase), typeof(Radio), typeof(object), typeof(string) });
+        var sent = typeof(CheckPowerClaim).GetMethod("OwnPowerSent", Any);
+        var arm = typeof(CheckPowerClaim).GetMethod("Arm", Any);
+        Assert.True(ctor != null && sent != null && arm != null, "production members of CheckPowerClaim are missing");
+        var claim = (CheckPowerClaim)ctor!.Invoke(new object?[] { b.Rig, b.R.Radio, b.R.Radio.CurrentCommandConnection, "off-air take: 1 W" });
+        sent!.Invoke(claim, new object[] { 1 });
+        arm!.Invoke(claim, new object[] { false });
+        return claim;
     }
 
     // ── Repair round four (#1444): a withheld key leaves no trace ─────────

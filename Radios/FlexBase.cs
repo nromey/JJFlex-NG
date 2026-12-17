@@ -10665,7 +10665,14 @@ namespace Radios
             {
                 if (theRadio?.ActiveSlice != null)
                 {
-                    q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.TXAnt = value; }), "TXAnt");
+                    q.Enqueue((FunctionDel)(() =>
+                    {
+                        var s = theRadio.ActiveSlice;
+                        if (s == null) return;
+                        // A transmit route change: its notice first (#1444, repair round five).
+                        CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, "the active slice's transmit antenna");
+                        s.TXAnt = value;
+                    }), "TXAnt");
                 }
             }
         }
@@ -12931,27 +12938,28 @@ namespace Radios
             {
                 // Off-air takes restore by raw reply. Cache-sensitive setters
                 // can skip these writes on the very next take.
-                if (tx == null || !await LoopbackSliceCommandAsync(arrangementRadio, arrangementConnection,
-                    tx, $"slice set {tx.Index} txant={xvt}", "tx antenna setup").ConfigureAwait(false))
-                    throw new InvalidOperationException("tx-antenna-setup-unconfirmed");
-                if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
-                    "transmit set rfpower=1", "RF power setup").ConfigureAwait(false))
-                    throw new InvalidOperationException("rf-power-setup-unconfirmed");
-                // The take keys on that 1 W only while it stands (#1444, repair round two).
-                HoldLoopbackPowerClaim(OpenAcceptedRawPowerClaim("off-air take: 1 W", arrangementRadio, arrangementConnection, 1));
+                if (tx == null) throw new InvalidOperationException("tx-antenna-setup-unconfirmed");
+                // The transverter route and the 1 W, in ONE claim opened before
+                // either is written (#1444, repair round five): the route on the
+                // radio's own report, and the 1 W's report sequence marked at its
+                // send. The take keys on them only while both stand.
+                if (await ArrangeRouteAndPowerAsync(OffAirPowerClaimName, arrangementRadio, arrangementConnection,
+                        tx, xvt, rawPower: true).ConfigureAwait(false) is string failed)
+                    throw new InvalidOperationException(failed);
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
                     "transmit set mon=0", "monitor setup").ConfigureAwait(false))
                     throw new InvalidOperationException("monitor-setup-unconfirmed");
             }
             else
             {
-                TXAntennaName = xvt;
-                // The 1 W is written with its reply and must be accepted, as the
-                // off-air take's is above (#1444, repair round two): the session
-                // keys on it, and a refused 1 W used to sit beside a successful
-                // setup. Not accepted: the arrangement fails and is taken down.
-                if (!await ArrangeLoopbackPowerAsync("loopback arrangement: 1 W").ConfigureAwait(false))
-                    throw new InvalidOperationException("rf-power-setup-unconfirmed");
+                // The route and the 1 W, written with their replies and held in
+                // one claim (#1444, repairs two and five): the transmit antenna no
+                // longer goes through FlexLib's setter, which cached the XVT port
+                // and sent it with no reply, so a refused selection keyed on ANT1.
+                // Either refused: the arrangement fails and is taken down.
+                if (await ArrangeRouteAndPowerAsync("loopback arrangement: 1 W", arrangementRadio, arrangementConnection,
+                        tx, xvt, rawPower: false).ConfigureAwait(false) is string failed)
+                    throw new InvalidOperationException(failed);
                 Monitor = OffOnValues.off;
             }
             // Drive management: where a transverter band is defined, start at
@@ -13102,8 +13110,11 @@ namespace Radios
             return gain;
         }
 
+        /// <param name="beforeSend">Run on the command loop immediately before
+        /// the bytes (#1444, repair round five): where the off-air take's power
+        /// claim marks its own power command at its send.</param>
         private async Task<bool> LoopbackRadioCommandAsync(Radio radio, CommandConnection connection,
-            string command, string purpose)
+            string command, string purpose, Action beforeSend = null)
         {
             var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             await IqQueue(() =>
@@ -13111,6 +13122,7 @@ namespace Radios
                 if (!ReferenceEquals(theRadio, radio) || !radio.Connected ||
                     !ReferenceEquals(radio.CurrentCommandConnection, connection))
                     throw new InvalidOperationException("loopback-connection-changed");
+                beforeSend?.Invoke();
                 int sent = radio.SendReplyCommand((sequence, code, response) =>
                 {
                     Tracing.TraceLine($"Loopback {purpose}: reply {sequence} {code:X8} {response}", TraceLevel.Info);
