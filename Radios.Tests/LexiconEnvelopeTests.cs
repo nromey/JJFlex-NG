@@ -3474,6 +3474,9 @@ namespace Radios.Tests
                 "settings.profile.sixty_power_saved_queued",
                 "settings.profile.sixty_power_no_limit",
                 "settings.profile.sixty_power_below_floor",
+                // ...and #1390 (lane B repair round 8): the Transmit menu's Dummy
+                // Load receipt no longer claims the power is zero. DRAFT.
+                "settings.dummy_load.on",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the
@@ -3580,7 +3583,9 @@ namespace Radios.Tests
             // Three fewer (3020 to 3017): junk box batch 32 (#1288) replaced
             // settings.offset.direction, minus and plus with classified
             // settings.offset entries that say the direction and the size.
-            Assert.Equal(3017, unclassified);
+            // One fewer (3017 to 3016): junk box batch 34 lane B repair round 8
+            // (#1390) reworded and classified settings.dummy_load.on.
+            Assert.Equal(3016, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,
