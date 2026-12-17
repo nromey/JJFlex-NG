@@ -336,6 +336,7 @@ public class PttSafetyController { public bool IsTransmitting; public int Keys; 
     public void KeyForCheck() { Keys++; IsTransmitting=true; Keyed?.Invoke(); } public void EscapeUnlock() { IsTransmitting=false; }
     public bool AnotherStation; public bool RefuseWhileAnotherStationTransmits(string door) { if (!AnotherStation) return false; RecorderControls.Spoken++; return true; }
     public bool AwaitingRadioReceive; public bool LastReleaseFoundRadioTransmitting; public bool LastPressRefusedByTheRadio;
+    public bool SayWhenTheRadioConfirms(Func<bool> say) => false;
     public static string RadioStillTransmittingSentence(bool audioCheck, VerbosityLevel level) => audioCheck ? "audio.check.radio_still_transmitting" : "audio.ptt.radio_still_transmitting"; }
 public enum AudioCheckListenMethods { Monitor, RecordPlayback, OffAir, MicTest, Loopback }
 public enum AudioCheckPowerModes { DummyLoad, LowPower }
