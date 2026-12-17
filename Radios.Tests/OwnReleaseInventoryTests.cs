@@ -40,7 +40,11 @@ namespace Radios.Tests
     /// of a <c>ReleaseOwnCarrier</c> call, found by matching its brackets; a
     /// safety stop's or a dead link's reason counts only on the site's own line
     /// or in the comment lines directly above it; and a site's member is the
-    /// member whose body contains it.</para>
+    /// C# method, accessor-bearing property or expression-bodied member,
+    /// declared with at least one modifier, whose body contains it (in VB, the
+    /// nearest Sub or Function above it). Since repair round 10 the write
+    /// argument is bound as the compiler binds it: by name, or by its
+    /// position whatever is named before it.</para>
     /// <para><b>What it cannot see, and does not claim to.</b> A command built
     /// from a variable, a format, an interpolation hole or a method
     /// (<c>"transmit " + what</c>, <c>string.Format</c>, <c>$"{verb} 0"</c>,
@@ -56,6 +60,21 @@ namespace Radios.Tests
     /// generic type written between a call's brackets with no bracket of its
     /// own can shift which argument is read as the write; that fails loudly
     /// (the site reads "other"), never silently.</para>
+    /// <para><b>And three contrived shapes it does not catch (repair round 10,
+    /// Codex's re-check of round 9), each pinned by a test below so this list
+    /// cannot claim less than the truth.</b> A literal behind its own brackets
+    /// (<c>"trans" + ("mit tune 0")</c>): only literals joined directly by
+    /// <c>+</c> are folded. A Unicode escape in a C# literal
+    /// (<c>"\u0078mit 0"</c>): escapes other than <c>\n</c>, <c>\t</c>,
+    /// <c>\r</c> and <c>\0</c> are read as the character after the
+    /// backslash. And a lambda nested inside the write argument and stored for
+    /// later (<c>() =&gt; later = () =&gt; radio.SendMoxOff()</c>): the site lies
+    /// inside the write's text, so it reads "own", although it would run
+    /// after the guard had returned. No ordinary code writes these, and none
+    /// is in the tree. Member naming is likewise only as good as the
+    /// declarations it recognises: a site in a local function declared with
+    /// no modifier is named for the method around it, and one in a field
+    /// initialiser is named "?".</para>
     /// </remarks>
     public class OwnReleaseInventoryTests
     {
@@ -401,6 +420,72 @@ namespace Radios.Tests
             Assert.Contains("ClearOwnCwQueue(", main.Substring(stop, 400));
         }
 
+        // ── Repair round 10: the write argument by its true position, and the stated limits pinned ──
+
+        [Fact]
+        public void A_named_argument_in_its_position_does_not_shift_which_argument_is_the_write()
+        {
+            // Codex's re-check of round 9: the first argument named in its own
+            // position, the write argument left empty, and the off moved into
+            // the still-owed callback (the sixth argument), which runs outside
+            // the guard. Round 9 counted only the unnamed arguments and read
+            // the sixth as the write.
+            string moved = string.Join("\n", new[]
+            {
+                "string r = ReleaseOwnCarrier(radio: radio, c, \"x\", null,",
+                "    () => { },",
+                "    () => { off = WriteOwnOff(radio, r => r.SendMoxOff(), out m); return true; });",
+            });
+            Assert.Equal("other", OneHit(moved).Where);
+
+            // Controls: the same call with the off in the fifth position, and
+            // with the write named after named arguments, is the guarded write.
+            string inPlace = string.Join("\n", new[]
+            {
+                "string r = ReleaseOwnCarrier(radio: radio, c, \"x\", null,",
+                "    () => off = WriteOwnOff(radio, r => r.SendMoxOff(), out m),",
+                "    () => true);",
+            });
+            Assert.Equal("own", OneHit(inPlace).Where);
+            string allNamed = "string r = ReleaseOwnCarrier(radio: radio, connection: c, what: \"x\", before: null,"
+                + " stillOwed: () => true, write: () => radio.SendMoxOff());";
+            Assert.Equal("own", OneHit(allNamed).Where);
+            // And a qualified name in the fifth position is not mistaken for a named argument.
+            Assert.Equal("own", OneHit("string r = ReleaseOwnCarrier(radio, c, \"x\", null, global::Radios.Off.Send(radio.SendMoxOff));").Where);
+        }
+
+        [Fact]
+        public void A_vb_named_argument_binds_by_name_and_a_positional_one_by_its_place()
+        {
+            string named = "Private Sub Y()\n    ReleaseOwnCarrier(radio:=radio, c, \"x\", Nothing, Sub() Nothing(), Function() theRadio.SendMoxOff())\nEnd Sub";
+            Assert.Equal("other", OneHit(named, vb: true).Where);
+            string write = "Private Sub Y()\n    ReleaseOwnCarrier(radio, c, \"x\", Nothing, stillOwed:=Function() True, write:=Sub() theRadio.SendMoxOff())\nEnd Sub";
+            Assert.Equal("own", OneHit(write, vb: true).Where);
+        }
+
+        [Fact]
+        public void The_stated_limits_are_what_the_scan_does()
+        {
+            // Pinned so the comment above claims no more than the scan
+            // catches: each of these is a real off the scan does not see, or
+            // credits wrongly. If one starts failing, the scan has learned the
+            // shape: move it out of the limits in the comment.
+            Assert.Empty(ScanText("Radios/New.cs", "radio.SendCommand(\"trans\" + (\"mit tune 0\"));", vb: false));
+            Assert.Empty(ScanText("Radios/New.cs", "radio.SendCommand(\"\\u0078mit 0\");", vb: false));
+            Assert.Equal("own", OneHit(Guarded("{ later = () => radio.SendMoxOff(); }")).Where);
+
+            // Member naming: a modifierless local function is named for its
+            // outer method, and a field initialiser for no member.
+            string local = "class X {\n    private void Y() {\n        void Local() { TransmitKillSwitch.DropCarrier(rig, c); }\n    }\n}";
+            Assert.Equal("in Y", OneHit(local).Where);
+            Assert.Equal("in ?", OneHit("class X {\n    private static readonly Action A = () => TransmitKillSwitch.DropCarrier(rig, c);\n}").Where);
+
+            // Controls: the same offs in the spellings the scan does read.
+            Assert.Equal("other", OneHit("radio.SendCommand(\"trans\" + \"mit tune 0\");").Where);
+            Assert.Equal("other", OneHit("radio.SendCommand(\"xmit 0\");").Where);
+            Assert.Equal("other", OneHit("later = () => radio.SendMoxOff();").Where);
+        }
+
         internal sealed record Hit(string File, int Line, string Primitive, string Where, string Text);
 
         internal static List<Hit> Scan(string root)
@@ -500,7 +585,18 @@ namespace Radios.Tests
             }
         }
 
-        /// <summary>The extent of the write argument of every ReleaseOwnCarrier call: named write:, or else the fifth positional.</summary>
+        /// <summary>
+        /// The extent of the write argument of every ReleaseOwnCarrier call,
+        /// bound as the compiler binds it (repair round 10): an argument named
+        /// <c>write</c> (C# <c>write:</c>, VB <c>write:=</c>), or the argument
+        /// IN THE FIFTH POSITION when it is not named. A positional argument is
+        /// bound by its position whatever comes before it, and a named argument
+        /// still occupies its position: C# and VB both accept a named argument
+        /// in its own position followed by positional ones
+        /// (<c>radio: radio, c, ...</c>). Round 9 counted only the unnamed
+        /// arguments, so that call shifted the count by one and read the sixth
+        /// argument, the still-owed callback, as the write.
+        /// </summary>
         private static List<(int From, int To)> WriteArguments(string structure, bool vb)
         {
             var result = new List<(int, int)>();
@@ -520,18 +616,19 @@ namespace Radios.Tests
                     else if (c == ',' && depth == 0) { args.Add((from, p)); from = p + 1; }
                 }
                 args.Add((from, close));
-                var named = new Regex(@"^\s*(\w+)\s*:(?!=)", options);
+                // C#'s "name:" (not "::" or a "global::" alias); VB's "name:=".
+                var named = vb ? new Regex(@"^\s*\[?(\w+)\]?\s*:=", options) : new Regex(@"^\s*@?(\w+)\s*:(?![:=])", options);
                 (int, int)? write = null;
-                int positional = 0;
-                foreach (var a in args)
+                for (int index = 0; index < args.Count; index++)
                 {
+                    var a = args[index];
                     var n = named.Match(structure.Substring(a.From, a.To - a.From));
                     if (n.Success)
                     {
                         if (string.Equals(n.Groups[1].Value, "write", vb ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)) write = a;
                         continue;
                     }
-                    if (positional++ == 4) write ??= a;
+                    if (index == 4) write ??= a;
                 }
                 if (write is { } w) result.Add(w);
             }
