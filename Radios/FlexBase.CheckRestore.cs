@@ -313,7 +313,7 @@ public partial class FlexBase
     private static void AcceptIntoFlexLibCache(Radio radio, Listenback.SavedRadioSetting write, string cachedBefore, string who)
     {
         string note;
-        try { note = Listenback.FlexLibRestoreCache.Accept(radio, write, cachedBefore); }
+        try { note = PublishIntoFlexLibCache(radio, write, cachedBefore); }
         catch (Exception ex) { note = "cache-update-failed: " + ex.Message; }
         Tracing.TraceLine(who + " '" + write.RestoreCommand + "' accepted; FlexLib cache " + note, System.Diagnostics.TraceLevel.Info);
     }

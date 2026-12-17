@@ -997,7 +997,7 @@ public partial class FlexBase
                         // restored setting) as it really is.
                         if (code == 0 && setting.StatusKey != "" && Connected())
                             trace.Write("cache", new { setting.Name,
-                                Note = FlexLibRestoreCache.Accept(radio, setting, cachedBefore) });
+                                Note = PublishIntoFlexLibCache(radio, setting, cachedBefore) });
                         reply.TrySetResult(code == 0);
                     }, setting.RestoreCommand);
                     if (sequence == 0) NotePowerWriteAnswered(ticket);

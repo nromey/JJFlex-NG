@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using Flex.Smoothlake.FlexLib;
 
 namespace Radios
 {
@@ -90,6 +91,28 @@ namespace Radios
 
         /// <summary>Around FlexLib's optimistic power setter, whose change event is ours and not the radio's.</summary>
         private static IDisposable OurPowerWrite() => new PowerWriteMark();
+
+        /// <summary>
+        /// The app's own publication of a value into FlexLib's cache (a write the
+        /// radio accepted, or the cache put back after one it refused), marked as
+        /// ours, so its change event is never counted as the radio's report (repair
+        /// round 5, item 1). The one way the app writes FlexLib's cache, and a test
+        /// holds that.
+        /// </summary>
+        /// <remarks>
+        /// Codex's re-check of round 4: 80 is sent on 20 m; in the segment the hold
+        /// sends 9 while the cache reads 80; the 80 is accepted, a genuine 80 arrives,
+        /// and then the 9 is accepted. That status came between the 9's send and its
+        /// answer, so the radio may still be at 80, and the acceptance is rightly
+        /// kept unsettled. But the cache publication after it still read 80, the
+        /// value it was taken at, so FlexLib's parser took the 9 and raised its
+        /// change unmarked; the property handler counted the app's own 9 as a
+        /// genuine report, which settled everything at 9, and the backstop admitted.
+        /// </remarks>
+        private static string PublishIntoFlexLibCache(Radio radio, Listenback.SavedRadioSetting write, string? cachedBefore)
+        {
+            using (OurPowerWrite()) return Listenback.FlexLibRestoreCache.Accept(radio, write, cachedBefore!);
+        }
 
         private void NoteRfPowerEvent(int value)
         {

@@ -205,7 +205,7 @@ namespace Radios
                 if (reply.Acknowledged)
                 {
                     store.Remove(serial);
-                    Tracing.TraceLine("SendMonitor: cache " + Listenback.FlexLibRestoreCache.Accept(radio, monitorOff, cachedBefore), TraceLevel.Info);
+                    Tracing.TraceLine("SendMonitor: cache " + PublishIntoFlexLibCache(radio, monitorOff, cachedBefore), TraceLevel.Info);
                 }
             });
             if (refused != null)

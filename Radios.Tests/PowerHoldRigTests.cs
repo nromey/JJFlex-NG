@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Flex.Smoothlake.FlexLib;
@@ -950,6 +951,76 @@ public sealed class PowerHoldRigTests : IDisposable
         Drain();
         Assert.Equal(6, _c.F.Rig.RfPowerRadioWord);
         Assert.Equal(6, _c.F.Rig.RfPowerMayBeAt);
+    }
+
+    // ---- repair round 5, item 1: the app's own cache publication is never a radio report ----
+
+    /// <summary>
+    /// Codex's re-check of round 4, first blocker: 80 goes out on 20 m; in the
+    /// segment the hold sends 9 while the cache still reads 80; the 80 is accepted,
+    /// a genuine 80 arrives, and then the hold's 9 is accepted. That status came
+    /// between the 9's send and its answer, so the radio may be at 80. The cache
+    /// publication after the acceptance raised FlexLib's change unmarked, and the
+    /// property handler counted the app's own 9 as the radio's report: the backstop
+    /// admitted a key at what may be 80.
+    /// </summary>
+    [Fact]
+    public void The_apps_own_cache_publication_is_never_a_radio_report()
+    {
+        TransmitSliceTo(14.2);
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        Assert.Equal(new[] { "transmit set rfpower=80", "transmit set rfpower=9" }, PowerCommands.Where(c => c.Contains("rfpower")));
+        int holdsNine = held[1];
+        _c.F.Vendor.ReplyOk(held[0]);                  // the 80 is accepted
+        _c.F.Vendor.Status("transmit rfpower=80");     // genuine, between the 9's send and its answer
+        Drain();
+        Assert.Equal(80, _c.F.Rig.RfPowerRadioWord);    // the radio's word immediately before the 9's answer
+        _c.F.Vendor.ReplyOk(holdsNine);                // the hold's first 9 is accepted
+        Drain();
+        Assert.Equal(80, _c.F.Rig.RfPowerRadioWord);
+        Assert.Equal(80, _c.F.Rig.RfPowerMayBeAt);
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
+    [Fact]
+    public void Control_the_same_acceptance_with_no_report_between_settles_at_the_holds_write()
+    {
+        // The positive control: with no genuine status between the 9's send and its
+        // answer, the radio answers in order, so its acceptance of 9 is the word.
+        TransmitSliceTo(14.2);
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        _c.F.Vendor.ReplyOk(held[0]);
+        _c.F.Vendor.ReplyOk(held[1]);
+        Drain();
+        Assert.Equal(9, _c.F.Rig.RfPowerRadioWord);
+        Assert.Equal(9, _c.F.Vendor.Radio.RFPower);     // and the cache was published
+        Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
+    [Fact]
+    public void The_app_writes_FlexLibs_cache_only_through_the_marked_publication()
+    {
+        // The class, not the instance: every write of ours into FlexLib's cache is
+        // marked as ours, so no publication can reach the report ordering.
+        var calls = Directory.GetFiles(Path.Combine(IntegrationPassTree.Root, "Radios"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                     && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
+            .SelectMany(f => File.ReadAllLines(f).Select(l => (File: Path.GetFileName(f), Line: l)))
+            .Where(x => x.Line.Contains("FlexLibRestoreCache.Accept(", StringComparison.Ordinal))
+            .ToList();
+        var only = Assert.Single(calls);
+        Assert.Equal("FlexBase.PowerReports.cs", only.File);
+        Assert.Contains("using (OurPowerWrite())", only.Line, StringComparison.Ordinal);
     }
 
     // ---- repair round 2, item 3: a withheld or refused hold write is asked again ----

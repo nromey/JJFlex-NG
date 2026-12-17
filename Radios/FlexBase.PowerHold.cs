@@ -245,7 +245,7 @@ namespace Radios
             using (OurPowerWrite())
             {
                 // The cache moves now, as FlexLib's setter moves it: ours, not a report.
-                Listenback.FlexLibRestoreCache.Accept(radio, write, cached.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                PublishIntoFlexLibCache(radio, write, cached.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 string? refusal = SendRadioCommandWithReply(radio, write.RestoreCommand, r =>
                 {
                     if (r.Acknowledged) NoteRadioTookPower(write, ticket);
@@ -269,8 +269,7 @@ namespace Radios
             if (word is int w && ReferenceEquals(theRadio, radio))
             {
                 string back = w.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                using (OurPowerWrite())
-                    note = Listenback.FlexLibRestoreCache.Accept(radio, write with { Value = back }, write.Value);
+                note = PublishIntoFlexLibCache(radio, write with { Value = back }, write.Value);
                 note = "the cache back to the radio's " + back + ": " + note;
             }
             Tracing.TraceLine("Power write NOT taken (" + why + "); " + note, TraceLevel.Warning);
