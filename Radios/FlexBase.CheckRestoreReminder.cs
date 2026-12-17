@@ -68,6 +68,14 @@ namespace Radios
         private readonly List<(CheckRestorations.Entry Entry, CheckPutBack Item)> _checkPutBackPlan = new();
 
         /// <summary>
+        /// Restores whose check set transmit power to zero when it already read zero
+        /// (repair round 4, item 3): nothing to put back, so not in the plan above,
+        /// but still the check's zero, which the power hold keeps while the entry is
+        /// held (<c>CheckOwnsZeroTransmitPower</c>). Under <see cref="_checkPutBackGate"/>.
+        /// </summary>
+        private readonly List<CheckRestorations.Entry> _checkZeroAlreadyThere = new();
+
+        /// <summary>
         /// Say what <paramref name="entry"/>, a restore an audio check has
         /// registered with <see cref="CheckRestorations"/>, puts back: each
         /// station-wide setting it changed, with its original value and the
@@ -84,8 +92,13 @@ namespace Radios
                 // An entry that has put its setting back owes nothing any more.
                 _checkPutBackPlan.RemoveAll(p => PutBackDone(p.Entry));
                 _checkPutBackDescribed.RemoveWhere(PutBackDone);
+                _checkZeroAlreadyThere.RemoveAll(PutBackDone);
                 foreach (var item in items)
+                {
                     if (item != null && item.Changed) _checkPutBackPlan.Add((entry, item));
+                    else if (item != null && item.Setting == CheckPutBack.RfPower && item.CheckSet == "0")
+                        _checkZeroAlreadyThere.Add(entry);
+                }
                 // Described, even when nothing in it really changed: what it
                 // owes after a disconnect is exactly the list above (round 1030
                 // repair TD, D2), so it is never "a restore nobody can name".

@@ -243,6 +243,41 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.Equal(new[] { "transmit set rfpower=0", "transmit set tunepower=1" }, PowerCommands(c));
     }
 
+    /// <summary>
+    /// Codex's round 3 re-check (repair round 4, item 3): the same, but the display
+    /// already reads zero when the test starts. The plan used to change nothing, so
+    /// nothing was registered, and band memory during the test brought the 1 W back.
+    /// </summary>
+    [Fact]
+    public void Test_your_microphones_zero_holds_when_the_display_already_read_zero()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");    // the display already at zero
+        Drain(c);
+        var step = AudioCheckPowerRule.Plan(c.F.Rig.RadioModel, AudioCheckListenMethods.MicTest,
+            AudioCheckPowerModes.DummyLoad, 10, c.F.Rig.XmitPower, c.F.Rig.DummyLoadMode);
+        Assert.Equal(new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 0), step);
+        // As the dialog's SetPower branch runs it.
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = step.Watts;
+        var entry = c.F.Rig.CheckRestorations.Register("audio check: power", () => { }, held: true);
+        c.F.Rig.DescribeCheckPutBack(entry, CheckPutBack.Power(0, step.Watts));
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit rfpower=80 tunepower=10");   // band memory, while the test owns the key
+        Drain(c);
+        Assert.DoesNotContain("transmit set rfpower=1", PowerCommands(c));
+        Assert.Equal(new[] { "transmit set rfpower=0", "transmit set tunepower=1" }, PowerCommands(c));
+        // Control: once the test releases, the floor is the limit again.
+        c.F.Rig.CheckRestorations.Release(entry);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit rfpower=80 tunepower=10");
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+    }
+
     [Fact]
     public void A_transmit_power_write_while_Test_your_microphone_owns_the_key_goes_out_at_zero()
     {

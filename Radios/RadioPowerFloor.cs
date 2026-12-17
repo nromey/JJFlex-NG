@@ -167,8 +167,14 @@ namespace Radios
                 // (one watt on a 6300): a method allowed zero lowers to zero for
                 // the check, and the check's own put-back returns the floor
                 // afterwards (Noel 2026-12-15 19:38: "Set it to 0 if it can be done.").
+                // And on such a radio even a display already at zero (repair round 4,
+                // item 3): the check's own zero must be written and registered, or the
+                // hold knows of no zero to keep, and band memory during the test brings
+                // the floor's watt back. A radio with no floor is held at zero by its
+                // own Dummy Load mode, so there a zero needs nothing.
                 if (dummyLoadActive)
-                    return currentPower > 0 ? new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 0) : default;
+                    return currentPower > 0 || RadioPowerFloor.Watts(radioModel) > 0
+                        ? new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 0) : default;
                 return new AudioCheckPowerStep(AudioCheckPowerAct.EngageDummyLoad);
             }
 

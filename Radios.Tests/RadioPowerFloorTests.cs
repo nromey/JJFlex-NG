@@ -57,7 +57,11 @@ public sealed class RadioPowerFloorTests
     public void Test_your_microphone_stays_at_zero_on_a_6300()
     {
         Assert.Equal(Engages, Plan(Six, AudioCheckPowerModes.DummyLoad, 50, false, AudioCheckListenMethods.MicTest));
-        Assert.Equal(Leaves, Plan(Six, AudioCheckPowerModes.DummyLoad, 0, true, AudioCheckListenMethods.MicTest));
+        // Under the operator's own Dummy Load mode a 6300 is held at its floor, so even
+        // a display already at zero is written and registered as the check's zero
+        // (repair round 4, item 3). This pinned "leaves" until then: with nothing
+        // registered, band memory during the test brought the watt back.
+        Assert.Equal(Sets(0), Plan(Six, AudioCheckPowerModes.DummyLoad, 0, true, AudioCheckListenMethods.MicTest));
     }
 
     /// <summary>

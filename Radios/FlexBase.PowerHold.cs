@@ -106,9 +106,15 @@ namespace Radios
         private bool CheckOwnsZeroTransmitPower()
         {
             lock (_checkPutBackGate)
+            {
                 foreach (var (entry, item) in _checkPutBackPlan)
                     if (entry._held && !entry.Finished && item.Setting == CheckPutBack.RfPower && item.CheckSet == "0")
                         return true;
+                // And a zero the check asked for while the display already read zero
+                // (repair round 4, item 3): nothing to put back, the same zero to keep.
+                foreach (var entry in _checkZeroAlreadyThere)
+                    if (entry._held && !entry.Finished) return true;
+            }
             return false;
         }
 
