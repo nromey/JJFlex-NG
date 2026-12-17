@@ -9012,10 +9012,13 @@ namespace Radios
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
-                // Where the radio's reports stood when our ON was written: its
+                // Where the radio's reports stood when our ON's bytes began: its
                 // Transmitting after this is the answer to THIS key (#1419,
-                // repair round 3).
+                // repair round 3). Taken at the bytes (repair round 4), not when
+                // the writer returns: a quick radio's report parsed between the
+                // two is this key's answer, and was being rejected.
                 long onMark = 0;
+                bool markedAtTheBytes = false;
                 try
                 {
                     if (TeardownHeldSilently("transmit")) return;
@@ -9033,7 +9036,13 @@ namespace Radios
                         // raises its Mox notification on this thread.
                         var pin = t_stepPin;
                         var prior = pin?.OnWritten;
-                        if (pin != null) pin.OnWritten = () => { onMark = InterlockReports.Sequence; KeyOnBytesDone(); prior?.Invoke(); };
+                        if (pin != null) pin.OnWritten = () =>
+                        {
+                            // A transport that asked no question at the bytes: the writer's return, as before.
+                            if (!markedAtTheBytes) onMark = InterlockReports.Sequence;
+                            KeyOnBytesDone();
+                            prior?.Invoke();
+                        };
                         try { keyedOn.Mox = true; }
                         finally
                         {
@@ -9049,6 +9058,15 @@ namespace Radios
                     {
                         string why = KeyOnAtTheBytes(offAsks);
                         if (why != null) releasedAtTheBytes = true;
+                        else
+                        {
+                            // Admitted: the writer is next, with nothing between
+                            // that can wait (item 1's decision point). Every report
+                            // numbered after this came after our bytes began, and
+                            // none before it can be credited to this key.
+                            onMark = InterlockReports.Sequence;
+                            markedAtTheBytes = true;
+                        }
                         return why;
                     },
                     // Admitted at its bytes and then not written (no writer, or it

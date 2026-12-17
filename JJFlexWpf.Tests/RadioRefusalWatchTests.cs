@@ -690,6 +690,45 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.Equal(TransmittingStatus, _status[^1]);
     }
 
+    // ── Repair round 4 (Codex's note): a fast genuine report is this press's ──
+
+    [Fact]
+    public void A_Transmitting_report_parsed_while_the_ON_is_being_written_is_credited_to_this_press()
+    {
+        // The mark was taken when the writer returned, so a quick radio's
+        // Transmitting parsed between the bytes going out and that callback was
+        // rejected, and J5 then said "has not reported transmitting" while the
+        // radio was transmitting.
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _r.Transport.AtTheBytes = m => { if (m.Contains("|xmit 1", StringComparison.Ordinal)) _r.Interlock(InterlockState.Transmitting); };
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        _r.Transport.AtTheBytes = null;
+        TickAfter(25);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);
+        Assert.Equal(TransmittingStatus, _status[^1]);
+        TickAfter(2000);
+        Assert.Equal(0, _controller.UnconfirmedKeysSaid);
+    }
+
+    [Fact]
+    public void Control_a_Transmitting_reported_before_the_ON_s_bytes_began_is_not_this_press_s_answer()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _r.Transport.BeforeTheBytes = m => { if (m.Contains("|xmit 1", StringComparison.Ordinal)) _r.Interlock(InterlockState.Transmitting); };
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        _r.Transport.BeforeTheBytes = null;
+        TickAfter(25);
+        TickAfter(25);
+        Assert.Equal(0, _controller.KeyingLinesConfirmed);                    // older than our bytes
+        _r.Interlock(InterlockState.Transmitting);                            // the radio's own answer, after them
+        TickAfter(25);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);
+    }
+
     [Fact]
     public void A_key_the_radio_refuses_after_the_press_never_says_transmitting()
     {
