@@ -486,6 +486,118 @@ namespace Radios.Tests
             return (rig, radio, attempt, socket);
         }
 
+        // ── The open's commit is the decision (#1405, #1436, repair round 7) ──
+
+        private static bool Decide(FlexBase rig) => Call<bool>(rig, "DecideOpenCommit", "a test");
+
+        [Fact]
+        public void An_Escape_before_the_commit_refuses_it_and_one_after_it_leaves_the_open_standing()
+        {
+            var (rig, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            rig.RequestCancel();                                         // Escape first
+            Assert.False(Decide(rig));
+            Assert.True(rig.CancelRequested);
+            Assert.False(rig.OpenCommitted);
+
+            // Control, on a fresh rig: committed first, then the Escape.
+            var (open, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            Assert.True(Decide(open));
+            open.RequestCancel();
+            Assert.False(open.CancelRequested);                          // the open never hears a cancel it outran
+            Assert.True(open.OpenCommitted);
+            Assert.True(Decide(open));                                   // and a decided open stays decided
+        }
+
+        [Fact]
+        public void The_attempts_cancel_refuses_the_commit_and_is_kept_on_the_rig()
+        {
+            var (rig, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            bool attemptCancelled = true;
+            rig.AttemptCancelledByOperator = () => attemptCancelled;    // the window cancels the attempt before the rig
+            Assert.False(Decide(rig));
+            Assert.True(rig.CancelRequested);
+
+            // Control: the attempt's cancel after the commit changes nothing.
+            var (open, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            bool late = false;
+            open.AttemptCancelledByOperator = () => late;
+            Assert.True(Decide(open));
+            late = true;
+            Assert.True(Decide(open));
+            Assert.False(open.CancelRequested);
+        }
+
+        [Fact]
+        public void A_cancelled_commit_tears_the_connection_down_and_starts_nothing()
+        {
+            var (rig, radio, _, _) = AttemptWithTransportUp(SmartLinkConnectionMode.ManualPortForwardOnly, ManualOnly);
+            radio.VitaSock = null;                                        // nothing for FlexLib's own teardown to dispose
+            Assert.True(radio.Connected, "control: a live connection to tear down");
+            rig.RequestCancel();
+
+            Assert.False(Call<bool>(rig, "startCommit"));
+            Assert.Null(typeof(FlexBase).GetField("mainThread", Private)!.GetValue(rig));
+            Assert.Equal("Cancelled by user", rig.LastStartFailureReason);
+            Assert.True(WaitFor(() => !radio.Connected), "the cancelled open's connection was left up");
+            Assert.False(rig.OpenCommitted);
+        }
+
+        [Fact]
+        public void The_rigs_own_proof_after_Escape_is_refused_at_the_decision()
+        {
+            // Codex's schedule on the real radio layer: the open completed, the
+            // operator pressed Escape, and then the radio's first qualifying
+            // packet proved the attempt on the receive path.
+            var (rig, _, attempt, socket) = AttemptWithTransportUp(SmartLinkConnectionMode.ManualPortForwardOnly, ManualOnly);
+            var world = (ISmartLinkLegWorld)typeof(SmartLinkLeg).GetField("_world", Private)!.GetValue(rig.SmartLinkLegInFlight!)!;
+            attempt.NoteOpenCompleted();
+            rig.RequestCancel();
+            socket(new IPEndPoint(RadioAddress, 7604), QualifiedUdpObservationTests.FlexVita(), 16);
+            Assert.True(WaitFor(() => attempt.IsProven), "control: the packet proved the attempt");
+
+            Assert.False(world.DecideOpen(attempt));
+            Assert.False(rig.OpenCommitted);
+
+            // Control: the same on a rig with no Escape decides to commit.
+            var (other, _, otherAttempt, otherSocket) = AttemptWithTransportUp(SmartLinkConnectionMode.ManualPortForwardOnly, ManualOnly);
+            var otherWorld = (ISmartLinkLegWorld)typeof(SmartLinkLeg).GetField("_world", Private)!.GetValue(other.SmartLinkLegInFlight!)!;
+            otherAttempt.NoteOpenCompleted();
+            otherSocket(new IPEndPoint(RadioAddress, 7604), QualifiedUdpObservationTests.FlexVita(), 16);
+            Assert.True(WaitFor(() => otherAttempt.IsProven));
+            Assert.True(otherWorld.DecideOpen(otherAttempt));
+            Assert.True(other.OpenCommitted);
+        }
+
+        [Fact]
+        public void Every_route_to_an_open_meets_the_one_decision()
+        {
+            string flexBase = Src("Radios", "FlexBase.cs");
+            string attempts = Src("Radios", "FlexBase.SmartLinkAttempts.cs");
+            string leg = Src("Radios", "SmartLink", "SmartLinkLeg.cs");
+            // Local: Start commits through startCommit, which decides first.
+            string start = Body(flexBase, "public bool Start()", "private bool startOpenPhase(");
+            Assert.Contains("return startOpenPhase(null, out _) && startCommit();", start);
+            Assert.Contains("_openCommitted = false;", start);
+            string commit = Body(flexBase, "private bool startCommit()", "internal bool Disconnecting");
+            Assert.True(commit.IndexOf("if (!DecideOpenCommit(", StringComparison.Ordinal)
+                < commit.IndexOf("mainThread = new Thread(mainThreadProc)", StringComparison.Ordinal));
+            // SmartLink: the walk decides before it keeps the proof or commits.
+            string open = Body(leg, "public bool RunOpenStage()", "private static void EndIfUndecided(");
+            int decide = open.IndexOf("if (attempt.IsProven && !_world.DecideOpen(attempt))", StringComparison.Ordinal);
+            int proven = open.IndexOf("_world.Proven(attempt, _record);", StringComparison.Ordinal);
+            int commits = open.IndexOf("_world.CommitOpen(attempt);", StringComparison.Ordinal);
+            Assert.True(decide > 0 && proven > decide && commits > proven);
+            Assert.Contains("_rig.DecideOpenCommit(", attempts);
+            // And the Escape is decided under the same gate.
+            string cancel = Body(flexBase, "public void RequestCancel()", "public event Action? GuiClientChanged;");
+            Assert.Contains("lock (_openDecisionGate)", cancel);
+            Assert.Contains("if (_openCommitted)", cancel);
+            // A new connection's dial hears Escape: no earlier commit stands.
+            string connect = Body(flexBase, "public bool Connect(string serial, bool lowBW, bool preferWanPath = false)", "Fresh connection, fresh client identity");
+            Assert.Contains("ForgetOpenCommit();", connect);
+            Assert.Contains("ForgetOpenCommit();", Body(flexBase, "private void teardownDisconnect(string reason)", "CancelStationAttempt(\"teardown: \" + reason);"));
+        }
+
         /// <summary>Takes the never-opened socket object off the radio before anything disposes it.</summary>
         private sealed class Detach : IDisposable
         {

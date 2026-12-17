@@ -1450,6 +1450,7 @@ namespace Radios
         private void teardownDisconnect(string reason)
         {
             Tracing.TraceLine($"teardownDisconnect ({reason})", TraceLevel.Info);
+            ForgetOpenCommit();
             CancelStationAttempt("teardown: " + reason);
             System.Threading.Interlocked.Increment(ref _selfDisconnects);
             try { theRadio?.Disconnect(); }
@@ -2685,6 +2686,9 @@ namespace Radios
             // cancel an earlier pass saw (#1244).
             LastConnectFailureReport = null;
             SignInCancelledByOperator = false;
+            // Nor an open an earlier connection committed (repair round 7):
+            // an Escape during this one's dial must be heard.
+            ForgetOpenCommit();
 
             // Fresh connection, fresh client identity: the previous session's
             // local-PTT observation must not vouch for this one.
@@ -3937,8 +3941,13 @@ namespace Radios
         {
             // The operator's cancel belongs to one Start: cleared here, once,
             // and NOT at the top of each open the method walk may run inside
-            // it, so a cancel during a later method is never wiped.
-            _cancelRequested = false;
+            // it, so a cancel during a later method is never wiped. So does
+            // the open's commit (repair round 7): a new open is undecided.
+            lock (_openDecisionGate)
+            {
+                _cancelRequested = false;
+                _openCommitted = false;
+            }
             // But not the ATTEMPT's (#1405, #1436, repair round 5; Codex's
             // re-check of round 4): an Escape that landed after the app last
             // asked and before the line above was wiped by it, and the radio
@@ -4246,6 +4255,23 @@ namespace Radios
         /// </summary>
         private bool startCommit()
         {
+            // The decision point (#1405, #1436, repair round 7): an Escape
+            // recorded before this ends the open as cancelled, torn down, with
+            // nothing kept; one after it leaves the radio open. Every route
+            // reaches here: a local open from Start, and a SmartLink one from
+            // the method walk, which asked the same question first.
+            if (!DecideOpenCommit("the open's commit"))
+            {
+                LastStartFailureReason = "Cancelled by user";
+                ConnectionProfiler.Current?.RecordAndSave("start_cancelled", new Dictionary<string, object>
+                {
+                    { "phase", "commit" },
+                    { "msSinceStartBegin", Environment.TickCount64 - _startBeginTickCount }
+                });
+                releaseGuiClientRegistration("cancel at the open's commit");
+                teardownDisconnect("cancel at the open's commit");
+                return false;
+            }
             mainThread = new Thread(mainThreadProc);
             mainThread.Name = "mainThread";
             mainThread.Start();
@@ -4397,7 +4423,13 @@ namespace Radios
 
             // Signal the cancel flag too — if Start() is in-flight on another thread
             // (UI thread blocked in the station-name wait), it sees this and exits fast.
-            _cancelRequested = true;
+            // Under the open's decision gate (repair round 7), so an open is
+            // either committed before this or ends as cancelled at its commit.
+            lock (_openDecisionGate)
+            {
+                _cancelRequested = true;
+                _openCommitted = false;
+            }
             Disconnecting = true;
 
             // Final where-you-left-it flush (#226): the debounce may still be
@@ -6187,6 +6219,53 @@ namespace Radios
         // retry path does not re-attempt.
         private volatile bool _cancelRequested = false;
         public bool CancelRequested => _cancelRequested;
+
+        /// <summary>
+        /// The open's decision gate (#1405, #1436, repair round 7). An open is
+        /// decided once, at its commit: cancelled, when the operator's Escape
+        /// (this rig's or its attempt's) came first, or committed, after which
+        /// an Escape leaves the radio open. Held only to read and write the
+        /// two flags below; nothing waits under it.
+        /// </summary>
+        private readonly object _openDecisionGate = new object();
+
+        /// <summary>This open has been committed (<see cref="DecideOpenCommit"/>); cleared by Start, Connect, Disconnect and a teardown.</summary>
+        private bool _openCommitted;
+
+        /// <summary>For tests and traces: whether the current open has been committed.</summary>
+        internal bool OpenCommitted { get { lock (_openDecisionGate) return _openCommitted; } }
+
+        /// <summary>
+        /// The open's one decision point (#1405, #1436, repair round 7). True:
+        /// committed, now or earlier; a later Escape leaves the radio open.
+        /// False: the operator cancelled first, by this rig's flag or its
+        /// attempt's; the open ends as cancelled, and this rig's flag is set so
+        /// every caller after it reads the cancel. The attempt's question only
+        /// reads memory (<see cref="AttemptCancelledByOperator"/>).
+        /// </summary>
+        internal bool DecideOpenCommit(string what)
+        {
+            lock (_openDecisionGate)
+            {
+                if (_openCommitted) return true;
+                if (_cancelRequested || AttemptCancelledElsewhere())
+                {
+                    _cancelRequested = true;
+                    Tracing.TraceLine($"OpenCommit ({what}): the operator cancelled before the open was committed; it ends as cancelled",
+                        TraceLevel.Info);
+                    return false;
+                }
+                _openCommitted = true;
+            }
+            Tracing.TraceLine($"OpenCommit ({what}): committed; an Escape from here on leaves the radio open", TraceLevel.Info);
+            return true;
+        }
+
+        /// <summary>No open stands committed: the connection it belonged to is being made afresh or is gone.</summary>
+        private void ForgetOpenCommit()
+        {
+            lock (_openDecisionGate) _openCommitted = false;
+        }
         /// <summary>
         /// Signal that the in-flight connect/start should abort at its next check
         /// point. Thread-safe, fast, non-blocking. Caller still owns the cleanup
@@ -6195,7 +6274,19 @@ namespace Radios
         /// </summary>
         public void RequestCancel()
         {
-            _cancelRequested = true;
+            lock (_openDecisionGate)
+            {
+                // After the open's commit the Escape is too late to cancel it
+                // (#1405, #1436, repair round 7): the radio stays open, and
+                // nothing later reads a cancel the open never heard.
+                if (_openCommitted)
+                {
+                    Tracing.TraceLine("RequestCancel: the open was already committed; the radio stays open", TraceLevel.Info);
+                    ConnectionProfiler.Current?.RecordEvent("cancel_after_commit");
+                    return;
+                }
+                _cancelRequested = true;
+            }
             Tracing.TraceLine("RequestCancel: cancel flag set", TraceLevel.Info);
             ConnectionProfiler.Current?.RecordEvent("cancel_requested");
             // A SmartLink transport still waiting on its TCP connect or TLS

@@ -93,7 +93,20 @@ namespace Radios.Tests
 
             public int ProofWaits;
             public void ProofWaitBegan(SmartLinkAttempt attempt) => ProofWaits++;
-            public void CommitOpen(SmartLinkAttempt attempt) { Commits++; Log.Add("commit:" + attempt.Method); }
+            /// <summary>The open's decision (repair round 7): asked once proven, before anything is kept. Stands in for the rig's gate: an Escape recorded first refuses, and a decided open stays decided.</summary>
+            public int Decisions;
+            public bool Decided;
+            public Func<SmartLinkAttempt, bool>? OnDecide;
+            public bool DecideOpen(SmartLinkAttempt attempt)
+            {
+                Decisions++;
+                if (Decided) return true;
+                if (OnDecide != null) return Decided = OnDecide(attempt);
+                return Decided = !Cancel;
+            }
+            /// <summary>Called as the open is committed, so a test can press Escape after it.</summary>
+            public Action? OnCommit;
+            public void CommitOpen(SmartLinkAttempt attempt) { Commits++; Log.Add("commit:" + attempt.Method); OnCommit?.Invoke(); }
             public void Teardown(SmartLinkAttempt attempt, string why) => Log.Add("teardown:" + attempt.Method);
             public void AnnounceMove(SmartLinkMethod from, SmartLinkMethod to)
             {
@@ -594,6 +607,97 @@ namespace Radios.Tests
             Assert.Contains("teardown:ManualPorts", world.Log);
             Assert.Empty(world.Moves);
             Assert.Equal(0, world.Commits);
+        }
+
+        // ── The open's commit is the decision (#1405, #1436, repair round 7) ──
+        // Codex's re-check of round 6: Escape during a proof poll's sleep,
+        // then the radio's first qualifying packet before the loop asks again.
+        // The packet proved the attempt on its own, the loop left on IsOver,
+        // and the open was committed over the cancel.
+
+        private static (SmartLinkLeg leg, FakeWorld world) OpenedWithNoDataYet()
+        {
+            var (leg, world) = TwoMethods();
+            world.OnOpen = _ => Completed;                 // setup finishes before any data reaches the socket
+            return (leg, world);
+        }
+
+        [Fact]
+        public void Escape_in_a_proof_sleep_then_the_first_packet_is_a_cancel_and_nothing_is_committed()
+        {
+            var (leg, world) = OpenedWithNoDataYet();
+            world.OnSleep = a =>
+            {
+                if (world.Cancel || a == null) return;
+                world.Cancel = true;                       // Escape, during the sleep...
+                Assert.Equal(SightingVerdict.Counted, world.Sight(a));   // ...then the first qualifying packet
+            };
+
+            Assert.True(leg.RunConnectStage());
+            Assert.False(leg.RunOpenStage());
+
+            var attempt = world.Attempts.Single();
+            Assert.True(attempt.IsProven, "control: the packet proved the attempt, so this is Codex's schedule");
+            Assert.Equal(1, world.Decisions);
+            Assert.Equal(0, world.Commits);                 // never committed
+            Assert.Null(world.ProvenAttempt);               // nothing kept as proven
+            Assert.True(leg.Cancelled);
+            Assert.False(leg.OwesOpen);
+            Assert.Equal(SmartLinkAttemptEnd.Cancelled, leg.Record.LastAttempt!.End);
+            Assert.Null(leg.Record.MethodUsed);
+            Assert.Null(world.InFlight);
+            Assert.Contains("teardown:ManualPorts", world.Log);
+            Assert.Empty(world.Moves);                      // and nothing more is tried
+        }
+
+        [Fact]
+        public void Control_the_first_packet_in_a_proof_sleep_with_no_Escape_commits_once()
+        {
+            var (leg, world) = OpenedWithNoDataYet();
+            world.OnSleep = a => { if (a != null && a.QualifiedUdpAfter == null) world.Sight(a); };
+
+            Assert.True(leg.RunConnectStage());
+            Assert.True(leg.RunOpenStage());
+
+            Assert.Equal(1, world.Commits);
+            Assert.Same(world.Attempts.Single(), world.ProvenAttempt);
+            Assert.False(leg.Cancelled);
+            Assert.Equal(SmartLinkAttemptEnd.Proven, leg.Record.LastAttempt!.End);
+            Assert.DoesNotContain("teardown:ManualPorts", world.Log);
+        }
+
+        [Fact]
+        public void Escape_after_the_open_is_committed_leaves_it_open()
+        {
+            var (leg, world) = TwoMethods();             // the default open: data, then setup
+            world.OnCommit = () => world.Cancel = true;  // Escape, the moment after the commit
+
+            Assert.True(leg.RunConnectStage());
+            Assert.True(leg.RunOpenStage());
+
+            Assert.Equal(1, world.Commits);
+            Assert.False(leg.Cancelled);
+            Assert.Equal(SmartLinkAttemptEnd.Proven, leg.Record.LastAttempt!.End);
+            Assert.DoesNotContain("teardown:ManualPorts", world.Log);
+            Assert.True(world.DecideOpen(world.Attempts.Single()), "a decided open stays decided after the Escape");
+        }
+
+        [Fact]
+        public void An_Escape_the_decision_reads_from_elsewhere_refuses_the_commit_too()
+        {
+            // The rig's gate also asks the connect ATTEMPT's cancel (the
+            // Connecting window cancels the attempt before the rig): the leg
+            // follows whatever the decision says, not only its own flag.
+            var (leg, world) = TwoMethods();
+            world.OnDecide = _ => false;
+
+            Assert.True(leg.RunConnectStage());
+            Assert.False(leg.RunOpenStage());
+
+            Assert.Equal(0, world.Commits);
+            Assert.True(leg.Cancelled);
+            Assert.Equal(SmartLinkAttemptEnd.Cancelled, leg.Record.LastAttempt!.End);
+            Assert.Contains("teardown:ManualPorts", world.Log);
         }
 
         // ── Late events never decide another attempt ────────────────────────

@@ -314,7 +314,7 @@ namespace Radios.Tests
             string show = SourceMember.VisualBasic(globals, "Private Sub ShowConnectingFormOnOwnThread(");
             int made = show.IndexOf("Dim attempt As New ConnectAttempt()\n        _connectAttempt = attempt", StringComparison.Ordinal);
             int cancels = show.IndexOf("attempt.Cancel()", StringComparison.Ordinal);
-            int rigCancel = show.IndexOf("If rc IsNot Nothing Then rc.RequestCancel()", StringComparison.Ordinal);
+            int rigCancel = show.IndexOf("If rc IsNot Nothing AndAlso ReferenceEquals(_connectAttempt, attempt) Then\n                                                   rc.RequestCancel()", StringComparison.Ordinal);
             Assert.True(made > 0 && cancels > made && rigCancel > cancels, "the window's Escape no longer cancels its attempt");
             string walk = SourceMember.VisualBasic(globals, "Private Function WalkCancelled() As Boolean");
             Assert.Contains("If ConnectAttemptCancelled() Then Return True", walk, StringComparison.Ordinal);

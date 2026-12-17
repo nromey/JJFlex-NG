@@ -4633,8 +4633,18 @@ Module globals
         Dim cancelCallback As Action = Sub()
                                            attempt.Cancel()
                                            Try
+                                               ' Only while this window's attempt is still the current one
+                                               ' (repair round 7, Codex's re-check of round 6): a callback
+                                               ' that resumes after its attempt ended and a new connect
+                                               ' installed its own rig must not cancel that rig. The rig is
+                                               ' read first, so a new attempt installed after this question
+                                               ' leaves only the old rig in hand.
                                                Dim rc = RigControl
-                                               If rc IsNot Nothing Then rc.RequestCancel()
+                                               If rc IsNot Nothing AndAlso ReferenceEquals(_connectAttempt, attempt) Then
+                                                   rc.RequestCancel()
+                                               ElseIf rc IsNot Nothing Then
+                                                   Tracing.TraceLine("ConnectingForm cancel callback: its attempt is no longer the current one; the current rig is not cancelled", TraceLevel.Info)
+                                               End If
                                            Catch ex As Exception
                                                Tracing.TraceLine("ConnectingForm cancel callback: " & ex.Message, TraceLevel.Error)
                                            End Try
