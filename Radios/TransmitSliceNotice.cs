@@ -89,13 +89,27 @@ namespace Radios
         /// "Transmit slice B" wording are gone, so there is no first-time
         /// branch any more. When it is said is unchanged: once per split.
         /// </summary>
-        public static string Wording(SliceRoles roles, VerbosityLevel level, Func<ulong, string> format)
+        public static string Wording(SliceRoles roles, VerbosityLevel level, Func<ulong, string> format) =>
+            Wording(roles, level, format, beforeTheKey: false);
+
+        /// <summary>
+        /// The sentence, said BEFORE the key (<paramref name="beforeTheKey"/>,
+        /// #1419 repair round 4) or after the radio confirmed it. A door that
+        /// says it first and then keys (the Check Your Audio tool, a voice
+        /// message or box send) names where it WILL transmit, because nothing
+        /// is on the air yet: "Will transmit on slice B, 14.100" (DRAFT). After
+        /// the radio's own report (push to talk in a window) it stays
+        /// "Transmitting on slice B, 14.100". Terse names only the place, so it
+        /// is the same either way. Pure.
+        /// </summary>
+        public static string Wording(SliceRoles roles, VerbosityLevel level, Func<ulong, string> format, bool beforeTheKey)
         {
             if (!roles.TransmitsElsewhere) return null;
             if (format == null) throw new ArgumentNullException(nameof(format));
             var slice = ("slice", (object)roles.TransmitLetter);
             var freq = ("freq", (object)format(roles.TransmitHz));
             if (level <= VerbosityLevel.Terse) return Lexicon.Get("audio.ptt.transmit_elsewhere_terse", slice, freq);
+            if (beforeTheKey) return Lexicon.Get("audio.ptt.transmit_elsewhere_before", slice, freq);
             return Lexicon.Get("audio.ptt.transmit_elsewhere", slice, freq);
         }
 
@@ -201,7 +215,14 @@ namespace Radios
         /// <param name="rig">The radio about to be keyed.</param>
         /// <param name="door">Which door, for the trace.</param>
         /// <param name="mandatory">Check your audio: speaks whatever the setting, every time.</param>
-        public static Notice Prepare(FlexBase rig, string door, bool mandatory)
+        public static Notice Prepare(FlexBase rig, string door, bool mandatory) =>
+            Prepare(rig, door, mandatory, beforeTheKey: true);
+
+        /// <param name="beforeTheKey">True for a door that says it and then
+        /// keys (every caller of the three-argument form): the sentence names a
+        /// future action (#1419 repair round 4). False only for
+        /// <see cref="SayAfterKey"/>, which speaks once the radio confirmed.</param>
+        private static Notice Prepare(FlexBase rig, string door, bool mandatory, bool beforeTheKey)
         {
             if (rig == null) return null;
             SliceRoles roles;
@@ -219,14 +240,14 @@ namespace Radios
 
             VerbosityLevel level = ScreenReaderOutput.CurrentVerbosity;
             string sentence;
-            try { sentence = Wording(roles, level, FormatterFor(rig)); }
+            try { sentence = Wording(roles, level, FormatterFor(rig), beforeTheKey); }
             catch (Exception ex)
             {
                 Tracing.TraceLine("TransmitSliceNotice (" + door + "): could not word the sentence: " + ex.Message, TraceLevel.Warning);
                 return new Notice(rig, door, roles, mandatory, true, CountdownWords.Undelivered);
             }
             Tracing.TraceLine("TransmitSliceNotice (" + door + "): the transmit slice is not the selected one; saying \""
-                + sentence + "\" before keying", TraceLevel.Info);
+                + sentence + "\" " + (beforeTheKey ? "before keying" : "after the radio confirmed the key"), TraceLevel.Info);
             ICountdownWords words;
             // Ahead of our own ordinary backlog (rulings round two, the bench's
             // Fail 2): stale arrival and salvaged sentences are retired, so the
@@ -618,7 +639,7 @@ namespace Radios
         /// all.</returns>
         public static bool SayAfterKey(FlexBase rig, string door)
         {
-            Notice notice = Prepare(rig, door, mandatory: false);
+            Notice notice = Prepare(rig, door, mandatory: false, beforeTheKey: false);
             if (notice == null) return false;
             Keyed(notice);
             return notice.Spoke && notice.Words != null && !notice.Words.Failed;

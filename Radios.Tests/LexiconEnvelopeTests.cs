@@ -1426,6 +1426,12 @@ namespace Radios.Tests
                 // the watch's window (Noel's ruling of 2026-12-16 15:59). DRAFT
                 // PROSE.
                 "audio.ptt.not_reported_transmitting",
+                // Junk box batch 34 lane A repair round 4: the status while a
+                // key is asked for and not reported, and the lock taken from a
+                // hold the radio never answered. DRAFT PROSE.
+                "audio.ptt.status_hold_unconfirmed",
+                "audio.ptt.status_locked_unconfirmed",
+                "audio.ptt.locked_not_reported_transmitting",
                 // Junk box 2026-11-11, batch 7 (#210): the test tone started on
                 // its own source in a session whose microphone could not be
                 // opened, said once per connection. A local start, not proof
@@ -2795,6 +2801,9 @@ namespace Radios.Tests
                 // its three-way setting. DRAFT prose, awaiting Noel.
                 "audio.ptt.transmit_elsewhere_terse",
                 "audio.ptt.transmit_elsewhere",
+                // Junk box batch 34 lane A repair round 4: the advance notice
+                // before a door keys elsewhere, a future action. DRAFT PROSE.
+                "audio.ptt.transmit_elsewhere_before",
                 "settings.ptt.transmit_elsewhere_label",
                 "settings.ptt.transmit_elsewhere_speak_and_tone",
                 "settings.ptt.transmit_elsewhere_tone_only",

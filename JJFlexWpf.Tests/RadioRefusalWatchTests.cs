@@ -210,6 +210,94 @@ public sealed class RadioRefusalWatchTests : IDisposable
 
     private static string NotReported => Lexicon.Get("audio.ptt.not_reported_transmitting");
 
+    // ── Repair round 4: nothing claims "transmitting" before the radio reports it ──
+    // Codex's re-check: the Speak Status keys said "transmitting, hold" with the
+    // ON still queued and nothing confirmed, and a hold that became the lock
+    // after the unanswered sentence said the locked words with nothing ever
+    // reported.
+
+    [Fact]
+    public void The_status_of_a_key_the_radio_has_not_reported_says_requested_and_after_the_report_says_transmitting()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();                                                // the ON still queued
+        Assert.True(_controller.KeyingUnconfirmed);
+        Assert.Equal(Lexicon.Get("audio.ptt.status_hold_unconfirmed"), _controller.GetSpokenStatus());
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        TickAfter(25);
+        Assert.Equal(Lexicon.Get("audio.ptt.status_hold_unconfirmed"), _controller.GetSpokenStatus());   // written, not reported
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);
+        Assert.Equal(Lexicon.Get("audio.ptt.status_hold"), _controller.GetSpokenStatus());              // control: as before, once reported
+        _controller.PttUp();
+
+        _r.Interlock(InterlockState.Ready);
+        _controller.ToggleLock();
+        string locked = _controller.GetSpokenStatus()!;
+        Assert.StartsWith(Lexicon.Get("audio.ptt.status_locked_unconfirmed", ("timeLeft", "")).Split(',')[0], locked, StringComparison.Ordinal);
+        Assert.Contains("not reported", locked, StringComparison.Ordinal);
+        KeysWritten();
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.DoesNotContain("not reported", _controller.GetSpokenStatus()!, StringComparison.Ordinal);
+        Assert.Equal(Lexicon.Get("audio.ptt.status_locked", ("timeLeft", "")).Split(',')[0], _controller.GetSpokenStatus()!.Split(',')[0]);
+    }
+
+    [Fact]
+    public void A_hold_that_becomes_the_lock_after_the_unanswered_sentence_does_not_say_locked_until_the_radio_reports_it()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        _r.Interlock(InterlockState.PTTRequested);                            // asked, never reported
+        TickAfter(TuneAnswer.WaitMs + 25);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);                     // J5, once
+        _controller.ToggleLock();                                             // the held key becomes the lock
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());                      // the lock continues the hold's carrier
+        Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);
+        Assert.Equal(Lexicon.Get("audio.ptt.locked_not_reported_transmitting"), _status[^1]);
+        Assert.DoesNotContain(LockedStatus, _status);
+        Assert.Equal(0, _controller.KeyingLinesConfirmed);
+        Assert.Contains("not reported", _controller.GetSpokenStatus()!, StringComparison.Ordinal);
+        TickAfter(500);
+        Assert.Equal(0, _controller.KeyingLinesConfirmed);                    // still nothing reported
+        _r.Interlock(InterlockState.Transmitting);                            // a genuine report, after our ON
+        TickAfter(25);
+        Assert.Equal(LockedStatus, _status[^1]);                              // the locked line, now
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);
+        Assert.Equal(1, _controller.LateKeyingLinesConfirmed);
+        TickAfter(1000);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);                    // once
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);
+    }
+
+    [Fact]
+    public void Control_a_hold_left_unanswered_that_the_radio_reports_later_says_transmitting_once()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        KeysWritten();
+        _r.Interlock(InterlockState.PTTRequested);
+        TickAfter(TuneAnswer.WaitMs + 25);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);
+        Assert.Equal(NotReported, _status[^1]);
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.Equal(TransmittingStatus, _status[^1]);
+        Assert.Equal(1, _controller.LateKeyingLinesConfirmed);
+        TickAfter(1000);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);
+        _controller.PttUp();
+        // A later press is its own: the old key's late line does not carry over.
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.True(_controller.KeyingUnconfirmed);
+    }
+
     [Fact]
     public void A_short_press_released_before_the_answer_is_still_answered()
     {

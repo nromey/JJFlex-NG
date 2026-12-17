@@ -1069,8 +1069,14 @@ namespace JJFlexWpf
             if (State == PttState.Idle)
                 return null;
 
+            // Requested, not yet reported (#1419, repair round 4; Codex's
+            // re-check): until the radio has reported transmitting for this
+            // press, the status says the key is asked for and not reported,
+            // never "transmitting". After the report, as before. A key with no
+            // radio watch to wait on keeps the old words.
+            bool unconfirmed = KeyingUnconfirmed;
             if (State == PttState.PttHold)
-                return Lexicon.Get("audio.ptt.status_hold");
+                return Lexicon.Get(unconfirmed ? "audio.ptt.status_hold_unconfirmed" : "audio.ptt.status_hold");
 
             // Locked or warning states — calculate time remaining
             var elapsed = _lockClock.ElapsedSeconds(Environment.TickCount64);
@@ -1097,8 +1103,20 @@ namespace JJFlexWpf
                 timeLeft = Lexicon.Get("audio.ptt.remaining_seconds", ("seconds", (int)remaining));
             }
 
-            return Lexicon.Get("audio.ptt.status_locked", ("timeLeft", timeLeft));
+            return Lexicon.Get(unconfirmed ? "audio.ptt.status_locked_unconfirmed" : "audio.ptt.status_locked", ("timeLeft", timeLeft));
         }
+
+        /// <summary>
+        /// The keying now is one whose line waited for the radio's report, and
+        /// the radio has not yet reported transmitting for it (#1419, repair
+        /// round 4). False when the key had no radio watch to wait on (the old
+        /// words stand) and once it is confirmed.
+        /// </summary>
+        internal bool KeyingUnconfirmed =>
+            State != PttState.Idle && _keyingAskedTheRadio == Keyings && ConfirmedKeying != Keyings;
+
+        /// <summary>The keying whose line was made to wait for the radio's report, 0 for none.</summary>
+        private int _keyingAskedTheRadio;
 
         private bool CanTransmit()
         {
@@ -2295,6 +2313,22 @@ namespace JJFlexWpf
             // lock before the radio has answered it keeps waiting, and the line
             // then says locked; one the radio already confirmed says it now.
             bool waits = fromIdle ? KeyingLineWaitsForTheRadio(quietKeyingLine: false) : KeyingLineStillOwed();
+            // A held key the watch already closed on unanswered (J5) and the
+            // radio has still not reported (repair round 4, Codex's re-check):
+            // the lock must not claim a carrier nobody reported. It says the
+            // unanswered form, and the radio's later report of this key says
+            // the keying line, once, in the lock's words.
+            if (!fromIdle && !waits && LateKeyingLineOwed())
+            {
+                waits = true;
+                string unanswered = Lexicon.Get("audio.ptt.locked_not_reported_transmitting");
+                _updateStatusDisplay?.Invoke(unanswered);
+                if (_config.SpeechEnabled && !CheckNarratesThisKeying)
+                    ScreenReaderOutput.Speak(unanswered, VerbosityLevel.Critical, interrupt: true,
+                        subject: Radios.Speech.SpeechSubject.TransmitUnconfirmed);
+                Tracing.TraceLine("PTT: the held key became the lock with the radio still not reporting it; the lock says so,"
+                    + " and the keying line waits for the radio's report", TraceLevel.Info);
+            }
             if (!waits)
             {
                 _updateStatusDisplay?.Invoke(Lexicon.Get("audio.ptt.display_locked"));
@@ -2853,6 +2887,9 @@ namespace JJFlexWpf
             try { if (_radioRefusalRig?.HasRadioToAsk != true) return false; }
             catch { return false; }
             _keyingLineOwed = new OwedKeyingLine { Keying = Keyings, Quiet = quietKeyingLine };
+            _keyingAskedTheRadio = Keyings;
+            _lateKeyingLine = null;
+            _lateLineRig = null;
             // Nothing stale on the status line while the radio answers.
             _updateStatusDisplay?.Invoke("");
             return true;
@@ -2964,7 +3001,13 @@ namespace JJFlexWpf
         {
             TransmitRefusalWatch? watch = _radioRefusalWatch;
             FlexBase? rig = _radioRefusalRig;
-            if (watch == null || rig == null) { StopRefusalWatchTimer(); return; }
+            if (watch == null || rig == null)
+            {
+                // A key the watch closed on unanswered may still be reported
+                // by the radio later (repair round 4).
+                if (!StepLateKeyingLine()) StopRefusalWatchTimer();
+                return;
+            }
             RefusalWatchStep step = watch.Step();
             if (step == RefusalWatchStep.Wait) return;
             _radioRefusalWatch = null;
@@ -2986,9 +3029,18 @@ namespace JJFlexWpf
             }
             // Never confirmed: the line it owed is not said (an unanswered key
             // stays as it is; a refusal says why below).
+            OwedKeyingLine? owedAtClose = _keyingLineOwed;
             _keyingLineOwed = null;
             if (step == RefusalWatchStep.Unanswered && State != PttState.Idle)
             {
+                // The radio may still report this key after the window (repair
+                // round 4): its line stays owed to that report, said once then.
+                if (owedAtClose != null && owedAtClose.Keying == Keyings)
+                {
+                    _lateKeyingLine = owedAtClose;
+                    _lateLineRig = rig;
+                    StartRefusalWatchTimer();
+                }
                 SayNotReportedTransmitting(watch.Last);
                 return;
             }
@@ -3021,6 +3073,48 @@ namespace JJFlexWpf
 
         /// <summary>For tests: how many keys still down were told the radio had not reported transmitting.</summary>
         internal int UnconfirmedKeysSaid { get; private set; }
+
+        // ── A report after the watch closed unanswered (#1419, repair round 4) ──
+        // J5 leaves the key as it is. If the radio then reports transmitting for
+        // THIS key (the same write-tied evidence the watch uses), the keying
+        // line is said once, in the words of the state then (a hold converted
+        // to the lock says locked). A new keying, a release or another radio
+        // drops it silently.
+
+        private OwedKeyingLine? _lateKeyingLine;
+        private FlexBase? _lateLineRig;
+
+        /// <summary>For tests: keying lines said on a report that came after the watch had closed unanswered.</summary>
+        internal int LateKeyingLinesConfirmed { get; private set; }
+
+        private bool LateKeyingLineOwed() => _lateKeyingLine is { } late && late.Keying == Keyings && State != PttState.Idle;
+
+        /// <summary>One look for a late report of an unanswered key: true while one is still owed.</summary>
+        private bool StepLateKeyingLine()
+        {
+            OwedKeyingLine? late = _lateKeyingLine;
+            FlexBase? rig = _lateLineRig;
+            if (late == null || rig == null) return false;
+            if (!LateKeyingLineOwed() || !ReferenceEquals(SafeRig(), rig))
+            {
+                _lateKeyingLine = null;
+                _lateLineRig = null;
+                return false;
+            }
+            bool ours;
+            try { ours = rig.RadioReportsTransmittingFor(_refusalWatchKey); }
+            catch { ours = false; }
+            if (!ours) return true;
+            _lateKeyingLine = null;
+            _lateLineRig = null;
+            ConfirmedKeying = Keyings;
+            LateKeyingLinesConfirmed++;
+            Tracing.TraceLine("PTT: the radio reports our key transmitting after its watch closed unanswered; the keying line is said now, once",
+                TraceLevel.Info);
+            _keyingLineOwed = late;
+            SayOwedKeyingLine();
+            return false;
+        }
 
         /// <summary>
         /// Our key is still down and the watch's window has closed with the
