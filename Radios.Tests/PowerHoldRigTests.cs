@@ -31,6 +31,9 @@ public sealed class PowerHoldRigTests : IDisposable
     private readonly List<string> _said = new();
     private long _now = 100_000;
     private long? _scheduled;
+    /// <summary>This rig's speech verbosity, through the hold's seam, so these tests
+    /// never read or move the process-wide setting (repair round 7, item 1).</summary>
+    private VerbosityLevel _verbosity = VerbosityLevel.Chatty;
 
     public PowerHoldRigTests()
     {
@@ -45,6 +48,7 @@ public sealed class PowerHoldRigTests : IDisposable
         _c.F.Rig.TransmitHoldClock = () => _now;
         _c.F.Rig.TransmitHoldScheduleForTests = at => _scheduled = at;
         _c.F.Rig.TransmitHoldSaid += s => _said.Add(s);
+        _c.F.Rig.TransmitHoldAdmitsForTests = level => (int)level <= (int)_verbosity;
         // The radio reports its powers: now they are readings, not placeholders.
         _c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
         Drain();
@@ -588,6 +592,51 @@ public sealed class PowerHoldRigTests : IDisposable
         AmplifierInOperate(true);
         TransmitSliceTo(5.357);
         Evaluate("test: into the segment");
+        Assert.Equal(1, AmplifierNotes);
+    }
+
+    /// <summary>Repair round 7, item 1 (Codex's words re-check of round 6): the
+    /// reminder is spent only when it is heard. A first visit at speech verbosity
+    /// Off does not use it up; the next pass at the limit once speech is back says it,
+    /// once.</summary>
+    [Fact]
+    public void The_amplifier_note_held_back_by_speech_verbosity_is_kept_and_said_when_speech_is_back()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        var heard = new List<string>();
+        _c.F.Rig.TransmitHoldSaid += s =>
+        {
+            if (s.StartsWith("An amplifier is in operate.", StringComparison.Ordinal)
+                && (int)VerbosityLevel.Terse <= (int)_verbosity) heard.Add(s);
+        };
+        AmplifierInOperate(true);
+        _verbosity = VerbosityLevel.Critical;   // Off
+        TransmitSliceTo(5.357);
+        Evaluate("test: into the segment at Off");
+        Evaluate("test: again at Off");
+        Assert.Empty(heard);
+
+        _verbosity = VerbosityLevel.Terse;
+        TransmitSliceTo(5.3305);
+        Evaluate("test: onto a channel with speech back");
+        Assert.Single(heard);
+        Evaluate("test: again with speech back");
+        Assert.Single(heard);
+    }
+
+    [Fact]
+    public void Control_the_amplifier_note_heard_at_the_first_visit_is_spent_there()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        AmplifierInOperate(true);
+        _verbosity = VerbosityLevel.Terse;
+        TransmitSliceTo(5.357);
+        Evaluate("test: into the segment at Terse");
+        Assert.Equal(1, AmplifierNotes);
+        _verbosity = VerbosityLevel.Critical;
+        Evaluate("test: at Off");
+        _verbosity = VerbosityLevel.Chatty;
+        Evaluate("test: at Chatty");
         Assert.Equal(1, AmplifierNotes);
     }
 

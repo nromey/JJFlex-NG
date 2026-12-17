@@ -432,6 +432,14 @@ namespace Radios
                 inOperate = inventory.ActiveAmplifier?.IsOperate == true;
             }
             if (!inOperate) return;
+            // Spent only when it is heard (repair round 7, item 1): at a speech
+            // verbosity that holds it back, the once is kept for a later pass at this
+            // limit, so a first visit at Off does not lose it for the connection.
+            if (!TransmitHoldWouldBeHeard(ordinary: true))
+            {
+                Tracing.TraceLine("PowerHold amplifier note (" + cause + "): not said and not spent; speech verbosity holds it back", TraceLevel.Info);
+                return;
+            }
             if (System.Threading.Interlocked.Exchange(ref _amplifierNoteSaid, 1) != 0) return;
             string sentence = AmplifierCapNote.Sentence(ceiling);
             Tracing.TraceLine("PowerHold amplifier note (" + cause + ", " + PowerHold.Describe(ceiling) + "): " + sentence, TraceLevel.Info);
@@ -814,6 +822,21 @@ namespace Radios
             timer = new System.Threading.Timer(_ => Finish("the radio did not answer the power write within "
                 + (int)wait.TotalMilliseconds + " ms"), null, wait, System.Threading.Timeout.InfiniteTimeSpan);
             lock (gate) if (done) timer.Dispose();
+        }
+
+        /// <summary>Test seam: the speech verbosity gate, in place of
+        /// <see cref="ScreenReaderOutput.Admits"/>, so a test can hold one rig's
+        /// sentences back without the process-wide setting. Null in production.</summary>
+        internal Func<VerbosityLevel, bool>? TransmitHoldAdmitsForTests;
+
+        /// <summary>Whether a hold sentence said now at this weight passes the
+        /// operator's speech verbosity: the same level <see cref="SayTransmitHold"/>
+        /// speaks it at, asked of the same gate.</summary>
+        private bool TransmitHoldWouldBeHeard(bool ordinary)
+        {
+            var level = ordinary ? VerbosityLevel.Terse : VerbosityLevel.Critical;
+            var seam = TransmitHoldAdmitsForTests;
+            return seam != null ? seam(level) : ScreenReaderOutput.Admits(level);
         }
 
         private void SayTransmitHold(string sentence, bool ordinary)
