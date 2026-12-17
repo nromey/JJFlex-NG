@@ -718,7 +718,7 @@ public sealed class FixerDialog : JJFlexDialog
         // transmit slice is on (repair rounds 8 and 9): an Aurora's 20 is about
         // 100 W on HF and 40 W on 6 meters, and a percent where the band is not known.
         try { s.PowerWords = rig.TransmitPowerWordsScale(); }
-        catch { s.PowerWords = PowerWordsScale.Unknown("the power scale could not be read"); }
+        catch { s.PowerWords = PowerWordsScale.NotReadable; }
         try { s.AntennaPort = rig.TXAntennaName ?? ""; } catch { }
         try { s.RemoteRadio = rig.RemoteRig; } catch { }
         // Through StationConditions, not by reading TXFrequency here (#399).

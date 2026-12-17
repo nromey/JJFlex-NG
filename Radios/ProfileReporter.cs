@@ -2542,7 +2542,7 @@ namespace Radios
                     ? (ulong)Math.Round(mhz * 1_000_000d) : null;
                 return wordsAt(hz);
             }
-            catch { return PowerWordsScale.Unknown("the memory's power scale could not be read"); }
+            catch { return PowerWordsScale.NotReadable; }
         }
 
         /// <summary>The radio's words scale at a frequency, guarded (repair round 9).</summary>
@@ -2550,7 +2550,7 @@ namespace Radios
         {
             if (rig == null) return PowerWordsScale.Standard;
             try { return rig.PowerWordsScaleAt(hz); }
-            catch { return PowerWordsScale.Unknown("the radio's power scale could not be read"); }
+            catch { return PowerWordsScale.NotReadable; }
         };
 
         /// <summary>

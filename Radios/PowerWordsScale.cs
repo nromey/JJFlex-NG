@@ -81,6 +81,10 @@ namespace Radios
         /// <summary>The watts are not known (<paramref name="why"/>): say the setting as a percent.</summary>
         public static PowerWordsScale Unknown(string why) => new(null, why ?? "not known");
 
+        /// <summary>The scale could not be read (a read threw): the watts are not known.
+        /// One home for the words, so every guard says the same thing.</summary>
+        public static PowerWordsScale NotReadable => Unknown("the power scale could not be read");
+
         /// <summary>Whether the watts a setting gives are known.</summary>
         public bool Known => MaxWatts is int m && m > 0;
 

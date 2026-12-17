@@ -286,7 +286,7 @@ namespace Radios.ChainChecks
         {
             if (rig == null) return PowerWordsScale.Standard;
             try { return rig.TransmitPowerWordsScale(); }
-            catch { return PowerWordsScale.Unknown("the radio's power scale could not be read"); }
+            catch { return PowerWordsScale.NotReadable; }
         }
     }
 }

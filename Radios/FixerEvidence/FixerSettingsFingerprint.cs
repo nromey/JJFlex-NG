@@ -297,7 +297,7 @@ namespace Radios.Fixer.Evidence
             {
                 if (readers.PowerWordsAt == null) return PowerWordsScale.Standard;
                 try { return readers.PowerWordsAt(hz) ?? PowerWordsScale.Unknown("no radio to read the power scale from"); }
-                catch { return PowerWordsScale.Unknown("the power scale could not be read"); }
+                catch { return PowerWordsScale.NotReadable; }
             }
 
             string OnOff(Func<bool?> read)
