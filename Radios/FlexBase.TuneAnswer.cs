@@ -387,8 +387,13 @@ namespace Radios
         /// For a display only (#1442, repair round 6): whether a tune of ours is
         /// asked, queued or up, as <see cref="TuneAskedOrUp"/> reads it, but
         /// without waiting for a tune write in progress, which holds this lock
-        /// across its bytes. Null while one does; that write's own flag change
-        /// is reported again when it finishes.
+        /// across its bytes. Null while one does: unknown, which a display must
+        /// not read as stopped (repair round 7); it asks again once the write
+        /// lets go. A queued ON its NotKeyed answer has already revoked is not
+        /// counted (repair round 7): it is dropped at the latest at its bytes,
+        /// and its drop raises no flag to report. <see cref="TuneAskedOrUp"/>
+        /// itself still counts it until the queue drops it, the safe direction
+        /// for the doors that refuse on it.
         /// </summary>
         public bool? TuneAskedOrUpWithoutWaiting
         {
@@ -397,7 +402,7 @@ namespace Radios
                 Radio radio = theRadio;
                 if (radio == null) return false;
                 if (!System.Threading.Monitor.TryEnter(_tuneWriteGate)) return null;
-                try { return _tuneOnQueued || radio.TXTune; }
+                try { return (_tuneOnQueued && !TuneOnRevoked(_latestQueuedTuneOn)) || radio.TXTune; }
                 finally { System.Threading.Monitor.Exit(_tuneWriteGate); }
             }
         }

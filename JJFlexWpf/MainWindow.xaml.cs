@@ -7994,6 +7994,10 @@ public partial class MainWindow : UserControl
                 // way is dropped, at the latest at its bytes, and never keys
                 // the radio after this sentence.
                 rig.RevokeTuneOnsThrough(thisTuneOn, "the tune's answer was NotKeyed");
+                // The Tune carrier button follows the revocation (#1442, repair
+                // round 7): a queued ON dropped here never raises the flag, so
+                // no falling edge would ever come to uncheck it.
+                TuneToggleFollowsTheFlag();
                 // The on tone stays at the press; a refusal answers it with an
                 // error tone (Noel, 2026-10-31). Only a refusal: "no report
                 // yet" and "transmitting, not provably this tune" are not one.
@@ -8071,11 +8075,20 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
-    /// The tune flag fell: the Tune carrier button is unchecked unless a tune of
-    /// ours is still asked, queued or up (#1442, repair round 6). Posted to the
-    /// button's own thread, never waited for, and it never waits for a tune
-    /// write in progress: that write reports its own change when it finishes.
+    /// The tune flag fell, or a tune's NotKeyed answer revoked its ON: the Tune
+    /// carrier button is unchecked unless a tune of ours is still asked, queued
+    /// or up (#1442, repair rounds 6 and 7). Posted to the button's own thread,
+    /// never waited for, and it never waits for a tune write in progress.
     /// </summary>
+    /// <remarks>
+    /// <b>Unknown is not false</b> (repair round 7, Codex's re-check of round
+    /// 6): while a tune write holds its lock the answer cannot be read, and a
+    /// fresh tune of ours being written then read as stopped, so the button
+    /// unchecked under a carrier that was going up. The button is left as it
+    /// is, and asked again on a short timer until the write lets go: then a
+    /// real fall that came while the lock was held unchecks it, and a fresh
+    /// tune keeps it checked.
+    /// </remarks>
     internal void TuneToggleFollowsTheFlag()
     {
         var button = TuneToggleButton;
@@ -8086,12 +8099,48 @@ public partial class MainWindow : UserControl
             return;
         }
         FlexBase? rig = RigControl;
-        bool? up = rig?.TuneAskedOrUpWithoutWaiting ?? false;
+        bool? up = rig == null ? false : rig.TuneAskedOrUpWithoutWaiting;
+        if (up == null)
+        {
+            SettleTuneToggleLater(button);
+            return;
+        }
+        StopTuneToggleSettle();
         if (up == false && button.IsChecked == true)
         {
             button.IsChecked = false;
-            Tracing.TraceLine("TuneToggle: the tune flag fell with no tune of ours asked or up; the Tune carrier button is unchecked", TraceLevel.Info);
+            Tracing.TraceLine("TuneToggle: no tune of ours is asked or up; the Tune carrier button is unchecked", TraceLevel.Info);
         }
+    }
+
+    /// <summary>The timer that asks the Tune carrier button's question again once a tune write lets go; null when none is pending.</summary>
+    private DispatcherTimer? _tuneToggleSettle;
+
+    /// <summary>A refresh of the Tune carrier button is waiting for a tune write to let go (#1442, repair round 7).</summary>
+    internal bool TuneToggleSettlePending => _tuneToggleSettle != null;
+
+    private void SettleTuneToggleLater(System.Windows.Controls.Primitives.ToggleButton button)
+    {
+        if (_tuneToggleSettle != null) return;
+        var timer = new DispatcherTimer(DispatcherPriority.Background, button.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(50),
+        };
+        timer.Tick += (_, _) =>
+        {
+            StopTuneToggleSettle();
+            TuneToggleFollowsTheFlag();
+        };
+        _tuneToggleSettle = timer;
+        timer.Start();
+        Tracing.TraceLine("TuneToggle: a tune write is in progress; the Tune carrier button is left as it is and asked again when it finishes",
+            TraceLevel.Info);
+    }
+
+    private void StopTuneToggleSettle()
+    {
+        _tuneToggleSettle?.Stop();
+        _tuneToggleSettle = null;
     }
 
     /// <summary>At receive no carrier of ours is up, whoever ended it. As above, on the event's own thread.</summary>

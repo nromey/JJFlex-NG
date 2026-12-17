@@ -1604,6 +1604,192 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.Contains("RefusedTuneSpeech(why, Radios.ScreenReaderOutput.CurrentVerbosity, keyDownOnly)", body, StringComparison.Ordinal);
     }
 
+    // ── The Tune carrier button shows the truth (#1442, repair round 7) ──
+    // Codex's re-check of round 6: a refresh that could not read the tune
+    // write lock read "unknown" as "stopped" and unchecked a fresh tune of
+    // ours; and a NotKeyed answer that revoked a still-queued ON left the
+    // button checked, because a dropped ON raises no flag and so no fall.
+
+    /// <summary>
+    /// <paramref name="run"/> on a private STA thread, with the window's own
+    /// handler on an uninitialized window and its button unhosted (no
+    /// presentation source), checked as the press left it.
+    /// </summary>
+    private void OnAnUnhostedTuneButton(Action<MainWindow, System.Windows.Controls.Primitives.ToggleButton> run)
+    {
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var button = new System.Windows.Controls.Primitives.ToggleButton { IsChecked = true };
+                Assert.Null(System.Windows.PresentationSource.FromVisual(button));
+                var main = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+                typeof(MainWindow).GetField("TuneToggleButton", Any)!.SetValue(main, button);
+                main.RigControl = _r.Rig;
+                run(main, button);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the button test did not finish");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    /// <summary>The tune write lock, held by another thread until the returned action lets it go.</summary>
+    private Action HoldTheTuneWriteLock()
+    {
+        object gate = typeof(FlexBase).GetField("_tuneWriteGate", Any)!.GetValue(_r.Rig)!;
+        var held = new System.Threading.ManualResetEventSlim();
+        var release = new System.Threading.ManualResetEventSlim();
+        var holder = new System.Threading.Thread(() =>
+        {
+            lock (gate) { held.Set(); release.Wait(30_000); }
+        }) { IsBackground = true };
+        holder.Start();
+        Assert.True(held.Wait(10_000), "control: the lock was taken");
+        return () => { release.Set(); Assert.True(holder.Join(10_000)); };
+    }
+
+    [Fact]
+    public void A_refresh_during_a_fresh_tunes_write_leaves_the_button_checked_and_the_tune_keeps_it()
+    {
+        AssertTheDeskIsSafe();
+        // Codex's schedule: the fresh ON in its writer, holding the tune write
+        // lock across its bytes, when a refresh posted by an earlier fall reads.
+        using var admitted = new System.Threading.ManualResetEventSlim();
+        using var go = new System.Threading.ManualResetEventSlim();
+        System.Threading.Tasks.Task? writer = null;
+        try
+        {
+            _r.Interlock(InterlockState.Ready);
+            _r.Rig.TxTune = true;
+            _r.Transport.AtTheBytes = m =>
+            {
+                if (!m.Contains("|transmit tune 1", StringComparison.Ordinal)) return;
+                admitted.Set();
+                go.Wait(10_000);
+            };
+            writer = System.Threading.Tasks.Task.Run(() => _r.RunQueued());
+            Assert.True(admitted.Wait(10_000), "control: the fresh ON is in its writer");
+            Assert.Null(_r.Rig.TuneAskedOrUpWithoutWaiting);                   // unknown while it writes
+            bool? whileWriting = null, pending = null, afterwards = null;
+            OnAnUnhostedTuneButton((main, button) =>
+            {
+                main.TuneToggleFollowsTheFlag();
+                whileWriting = button.IsChecked;
+                pending = main.TuneToggleSettlePending;
+                _r.Transport.AtTheBytes = null;
+                go.Set();
+                Assert.True(writer.Wait(10_000));
+                main.TuneToggleFollowsTheFlag();                                  // the settle timer's own call
+                afterwards = button.IsChecked;
+                Assert.False(main.TuneToggleSettlePending);
+            });
+            Assert.Equal(true, whileWriting);                                   // unknown is not stopped
+            Assert.Equal(true, pending);                                        // asked again once the write lets go
+            Assert.Equal(true, afterwards);                                     // the fresh tune is up
+            Assert.Equal(new[] { "transmit tune 1" }, TunesWritten());
+        }
+        finally
+        {
+            go.Set();
+            _r.Transport.AtTheBytes = null;
+            writer?.Wait(10_000);
+            _r.Rig.TxTune = false;
+            _r.RunQueued();
+        }
+    }
+
+    [Fact]
+    public void A_real_fall_read_while_a_tune_write_holds_the_lock_unchecks_the_button_once_it_lets_go()
+    {
+        AssertTheDeskIsSafe();
+        Assert.False(_r.Rig.TuneAskedOrUp, "control: no tune of ours");
+        bool? whileHeld = null, afterwards = null;
+        OnAnUnhostedTuneButton((main, button) =>
+        {
+            var letGo = HoldTheTuneWriteLock();
+            main.TuneToggleFollowsTheFlag();
+            whileHeld = button.IsChecked;
+            Assert.True(main.TuneToggleSettlePending);
+            letGo();
+            main.TuneToggleFollowsTheFlag();                                      // the settle timer's own call
+            afterwards = button.IsChecked;
+        });
+        Assert.Equal(true, whileHeld);
+        Assert.Equal(false, afterwards);
+    }
+
+    [Fact]
+    public void A_NotKeyed_answer_that_revokes_a_queued_ON_unchecks_the_button()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _r.Rig.TxTune = true;                                                     // queued only
+        long thisTune = _r.Rig.TuneOnsAsked;
+        TheTuneIsAnsweredNotKeyed(revoke: true, thisTune);
+        bool? shown = null;
+        OnAnUnhostedTuneButton((main, button) => { main.TuneToggleFollowsTheFlag(); shown = button.IsChecked; });
+        Assert.Equal(false, shown);
+        _r.RunQueued();
+        Assert.Empty(TunesWritten());
+    }
+
+    [Fact]
+    public void Control_without_the_revocation_a_queued_ON_keeps_the_button_checked()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _r.Rig.TxTune = true;
+        bool? shown = null;
+        OnAnUnhostedTuneButton((main, button) => { main.TuneToggleFollowsTheFlag(); shown = button.IsChecked; });
+        Assert.Equal(true, shown);
+        _r.Rig.TxTune = false;
+        _r.RunQueued();
+    }
+
+    [Fact]
+    public void A_revocation_that_found_the_lock_busy_still_lets_the_button_uncheck()
+    {
+        AssertTheDeskIsSafe();
+        // The revocation could not clear the queued flag (the lock was busy),
+        // so the queue drops the ON later, raising nothing: the display does
+        // not count a revoked ON.
+        _r.Interlock(InterlockState.Ready);
+        _r.Rig.TxTune = true;
+        long thisTune = _r.Rig.TuneOnsAsked;
+        var letGo = HoldTheTuneWriteLock();
+        _r.Rig.RevokeTuneOnsThrough(thisTune, "test: answered while the lock was busy");
+        letGo();
+        Assert.True(_r.Rig.TuneAskedOrUp, "control: the doors still count it until the queue drops it");
+        bool? shown = null;
+        OnAnUnhostedTuneButton((main, button) => { main.TuneToggleFollowsTheFlag(); shown = button.IsChecked; });
+        Assert.Equal(false, shown);
+        _r.RunQueued();
+        Assert.Empty(TunesWritten());
+    }
+
+    [Fact]
+    public void MainWindows_NotKeyed_tune_answer_updates_the_button_after_it_revokes()
+    {
+        AssertTheDeskIsSafe();
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRootForSource(), "JJFlexWpf", "MainWindow.xaml.cs"));
+        int start = src.IndexOf("private void AnnounceTuneWhenTheRadioAnswers()", StringComparison.Ordinal);
+        int end = src.IndexOf("private DispatcherTimer? _tuneAnswerWatch;", start, StringComparison.Ordinal);
+        string body = src.Substring(start, end - start);
+        int revoke = body.IndexOf("rig.RevokeTuneOnsThrough(thisTuneOn,", StringComparison.Ordinal);
+        int follow = body.IndexOf("TuneToggleFollowsTheFlag();", revoke, StringComparison.Ordinal);
+        Assert.True(revoke > 0 && follow > revoke, "the NotKeyed branch updates the button after it revokes");
+        // And a refresh that cannot read the lock is not read as stopped.
+        int method = src.IndexOf("internal void TuneToggleFollowsTheFlag()", StringComparison.Ordinal);
+        string refresh = src.Substring(method, src.IndexOf("private DispatcherTimer? _tuneToggleSettle;", method, StringComparison.Ordinal) - method);
+        Assert.DoesNotContain("TuneAskedOrUpWithoutWaiting ?? false", refresh);
+        Assert.Contains("SettleTuneToggleLater(button);", refresh);
+    }
+
     private static string RepoRootForSource()
     {
         string? dir = AppContext.BaseDirectory;
