@@ -74,10 +74,15 @@ namespace Radios
         /// <summary>One connection's record: its last report, and the sequence of its last report that was not receive.</summary>
         private sealed class Record
         {
-            public Record(Report last, long lastNotReceive) { Last = last; LastNotReceive = lastNotReceive; }
+            public Record(Report last, long lastNotReceive, long lastTransmitting = 0)
+            {
+                Last = last; LastNotReceive = lastNotReceive; LastTransmitting = lastTransmitting;
+            }
             public Report Last { get; }
             /// <summary>The <see cref="Report.Sequence"/> of the last report on this connection that was not a receive state; zero when none.</summary>
             public long LastNotReceive { get; }
+            /// <summary>The <see cref="Report.Sequence"/> of the last TRANSMITTING report on this connection; zero when none (#1419, repair round 3).</summary>
+            public long LastTransmitting { get; }
         }
 
         private static readonly ConditionalWeakTable<CommandConnection, Record> Reports = new();
@@ -216,6 +221,19 @@ namespace Radios
         }
 
         /// <summary>
+        /// True when <paramref name="connection"/> is still up and the radio has
+        /// reported TRANSMITTING on it after <paramref name="mark"/> (#1419,
+        /// repair round 3): a report numbered after our own ON was written is
+        /// the radio's answer to THAT ON, not a carrier still reported from
+        /// before it.
+        /// </summary>
+        internal static bool TransmittingReportedAfter(CommandConnection? connection, long mark)
+        {
+            if (connection == null || connection.State != CommandConnectionState.Connected) return false;
+            return Reports.TryGetValue(connection, out var record) && record.LastTransmitting > mark;
+        }
+
+        /// <summary>
         /// True only when the radio's own last report on its current connection
         /// was a recognised receive state, AND that connection is still up.
         /// Never reported, or something unrecognised since, is not receive.
@@ -282,10 +300,10 @@ namespace Radios
                 // read and the update below are not raced by another line.
                 long sequence = Interlocked.Increment(ref _sequence);
                 var report = new Report(state, recognised, sequence);
-                long lastNotReceive = report.IsReceive
-                    ? (Reports.TryGetValue(data!.Connection, out var previous) ? previous.LastNotReceive : 0)
-                    : sequence;
-                Reports.AddOrUpdate(data!.Connection, new Record(report, lastNotReceive));
+                Reports.TryGetValue(data!.Connection, out var previous);
+                long lastNotReceive = report.IsReceive ? (previous?.LastNotReceive ?? 0) : sequence;
+                long lastTransmitting = state == "TRANSMITTING" ? sequence : (previous?.LastTransmitting ?? 0);
+                Reports.AddOrUpdate(data!.Connection, new Record(report, lastNotReceive, lastTransmitting));
                 // After the record is written, so a waiter woken here reads it.
                 try { Reported?.Invoke(data.Connection); } catch { }
             }

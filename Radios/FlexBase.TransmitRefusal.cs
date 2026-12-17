@@ -59,6 +59,21 @@ namespace Radios
         }
 
         /// <summary>
+        /// The radio's Transmitting belongs to <paramref name="key"/> (#1419,
+        /// repair round 3; Codex's re-check): its ON was written (or it continues
+        /// a carrier of ours whose ON was), the connection that ON went out on is
+        /// still up, and the radio has reported TRANSMITTING there AFTER that
+        /// write. A carrier still reported from before (a quick re-press before
+        /// the previous carrier's receive) is not this key's, and neither is a
+        /// key still waiting in the queue. Read-only.
+        /// </summary>
+        public bool RadioReportsTransmittingFor(OwnKey? key)
+        {
+            if (key == null || key.State != OwnKey.OnWritten) return false;
+            return InterlockReports.TransmittingReportedAfter(key.Connection, key.OnMark);
+        }
+
+        /// <summary>
         /// There is a radio whose interlock can be read: without one, nothing
         /// will report a key of ours, so nothing waits for that report (#1419).
         /// </summary>

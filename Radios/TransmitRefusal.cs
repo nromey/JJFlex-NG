@@ -54,16 +54,23 @@ namespace Radios
         private readonly Func<TuneReading> _read;
         private readonly Func<bool> _stillOwed;
         private readonly Func<long> _elapsedMs;
+        private readonly Func<bool> _transmittingIsOurs;
 
         /// <param name="read">The radio now.</param>
         /// <param name="stillOwed">False once the key this watch belongs to is
         /// over, however it ended.</param>
         /// <param name="elapsedMs">Time since the key was asked for.</param>
-        public TransmitRefusalWatch(Func<TuneReading> read, Func<bool> stillOwed, Func<long> elapsedMs)
+        /// <param name="transmittingIsOurs">True when the radio's Transmitting
+        /// answers THIS key's own write (#1419, repair round 3): its ON was
+        /// written and a Transmitting report came after it. Null for a host
+        /// with no key of its own to tie it to.</param>
+        public TransmitRefusalWatch(Func<TuneReading> read, Func<bool> stillOwed, Func<long> elapsedMs,
+            Func<bool> transmittingIsOurs = null)
         {
             _read = read;
             _stillOwed = stillOwed;
             _elapsedMs = elapsedMs;
+            _transmittingIsOurs = transmittingIsOurs;
         }
 
         /// <summary>The reading the last step decided on.</summary>
@@ -74,7 +81,9 @@ namespace Radios
         {
             if (!_stillOwed()) return RefusalWatchStep.Abandon;
             Last = _read();
-            if (Last.Transmitting && !Last.AnotherClient) return RefusalWatchStep.Keyed;
+            // Keyed only on evidence tied to this key's own write (repair round
+            // 3): a carrier still reported from before it is not its answer.
+            if (Last.Transmitting && !Last.AnotherClient && (_transmittingIsOurs?.Invoke() ?? true)) return RefusalWatchStep.Keyed;
             if (_elapsedMs() < TuneAnswer.WaitMs) return RefusalWatchStep.Wait;
             return Last.RadioRefuses && !Last.AnotherStationTransmitting
                 ? RefusalWatchStep.Refused

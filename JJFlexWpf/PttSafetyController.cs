@@ -1788,7 +1788,18 @@ namespace JJFlexWpf
         private void NoteKeyOrigin()
         {
             try { _key = _getRigControl()?.KeyAskedOnThisThread; } catch { _key = null; }
+            _refusalWatchKey = _key;
         }
+
+        /// <summary>
+        /// The key the open refusal watch answers (#1419, repair round 3): its
+        /// "Transmitting" is credited only on a Transmitting report that came
+        /// after THIS key's own ON was written
+        /// (<see cref="FlexBase.RadioReportsTransmittingFor"/>). Kept apart from
+        /// <see cref="_key"/>, which the release hands to the falling tone, so a
+        /// short press is still answered after its release.
+        /// </summary>
+        private Radios.FlexBase.OwnKey? _refusalWatchKey;
 
         /// <summary>A further ask on a transmission already ours: it carries the release's cue, when the rig took it.</summary>
         private void NoteContinuedKey()
@@ -1796,7 +1807,7 @@ namespace JJFlexWpf
             try
             {
                 var asked = _getRigControl()?.KeyAskedOnThisThread;
-                if (asked != null) _key = asked;
+                if (asked != null) _key = _refusalWatchKey = asked;
             }
             catch { }
         }
@@ -2873,6 +2884,7 @@ namespace JJFlexWpf
             StopRefusalWatchTimer();
             _keyingLineOwed = null;
             LastPressRefusedByTheRadio = false;
+            _refusalWatchKey = null;   // this press's own key is read back after its write is asked
             FlexBase? rig = SafeRig();
             if (rig == null) return;
             // A new key: an unheard refusal of the last one is history.
@@ -2887,7 +2899,11 @@ namespace JJFlexWpf
             _radioRefusalRig = rig;
             _radioRefusalWatch = new TransmitRefusalWatch(rig.ReadTuneStanding,
                 () => Keyings == keying && ReferenceEquals(SafeRig(), rig) && on.SameConnection(ConnectionNow()),
-                () => RadioRefusalClock() - start);
+                () => RadioRefusalClock() - start,
+                // "Transmitting", and "the radio ended it", only on evidence tied
+                // to this press's own write (repair round 3, Codex's re-check): a
+                // quick re-press must not be credited with the last carrier.
+                () => rig.RadioReportsTransmittingFor(_refusalWatchKey));
             StartRefusalWatchTimer();
         }
 

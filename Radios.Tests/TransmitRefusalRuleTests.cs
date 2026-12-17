@@ -34,6 +34,26 @@ namespace Radios.Tests
         // ------------------------------------------------------------------
 
         [Fact]
+        public void A_transmitting_reading_not_tied_to_this_keys_write_is_not_its_answer()
+        {
+            // Repair round 3 (Codex's re-check): a carrier still reported from
+            // before this key's own ON confirmed a quick re-press.
+            bool ours = false;
+            var clock = new Clock();
+            var watch = new TransmitRefusalWatch(() => Reading(transmitting: true), () => true, () => clock.Now, () => ours);
+            Assert.Equal(RefusalWatchStep.Wait, watch.Step());
+            ours = true;                                                        // the radio's Transmitting after our write
+            Assert.Equal(RefusalWatchStep.Keyed, watch.Step());
+            // Never confirmed by the window's end: unanswered, not refused.
+            ours = false;
+            var late = new TransmitRefusalWatch(() => Reading(transmitting: true), () => true, () => clock.Now, () => ours);
+            clock.Now = TuneAnswer.WaitMs;
+            Assert.Equal(RefusalWatchStep.Unanswered, late.Step());
+            // Control: a host with no key of its own keeps the old rule.
+            Assert.Equal(RefusalWatchStep.Keyed, Watch(() => Reading(transmitting: true)).watch.Step());
+        }
+
+        [Fact]
         public void Out_of_band_the_radio_already_refuses_before_any_key()
         {
             // NotReady, OUT_OF_BAND or PA_RANGE, TXAllowed false: held long before any press.

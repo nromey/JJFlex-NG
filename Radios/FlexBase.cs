@@ -8995,6 +8995,10 @@ namespace Radios
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
+                // Where the radio's reports stood when our ON was written: its
+                // Transmitting after this is the answer to THIS key (#1419,
+                // repair round 3).
+                long onMark = 0;
                 try
                 {
                     if (TeardownHeldSilently("transmit")) return;
@@ -9012,7 +9016,7 @@ namespace Radios
                         // raises its Mox notification on this thread.
                         var pin = t_stepPin;
                         var prior = pin?.OnWritten;
-                        if (pin != null) pin.OnWritten = () => { KeyOnBytesDone(); prior?.Invoke(); };
+                        if (pin != null) pin.OnWritten = () => { onMark = InterlockReports.Sequence; KeyOnBytesDone(); prior?.Invoke(); };
                         try { keyedOn.Mox = true; }
                         finally
                         {
@@ -9045,7 +9049,9 @@ namespace Radios
                     // with no ON of ours outstanding did nothing go out.
                     var keyedOnConnection = keyedConnection as CommandConnection;
                     bool continues = !on && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
-                    if (on || continues ? key.NoteOnWritten(keyedOnConnection) : key.NoteNeverWent())
+                    // A continued carrier is answered by the reports after ITS ON.
+                    long mark = on ? onMark : continues ? key.Previous?.CarrierOnMark ?? 0 : 0;
+                    if (on || continues ? key.NoteOnWritten(keyedOnConnection, mark) : key.NoteNeverWent())
                         RaiseOwnKeyChanged();
                     if (continues)
                         Tracing.TraceLine("TransmitWork: " + what + " wrote no ON of its own; it continues the carrier"

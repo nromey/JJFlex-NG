@@ -348,6 +348,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
             _r.Interlock(InterlockState.Ready);
             speaking.ToggleLock();
             Assert.Equal(PttSafetyController.PttState.Locked, speaking.State);   // control
+            _r.RunQueued();                                                      // our ON is written (repair round 3)
             _r.Interlock(InterlockState.Transmitting);                           // the radio really transmitted for us (repair round 2)
             speaking.StepRadioRefusalWatch();
             _r.Interlock(InterlockState.Receive);
@@ -466,11 +467,47 @@ public sealed class RadioRefusalWatchTests : IDisposable
         _controller.ToggleLock();                    // held key becomes the lock, still unanswered
         Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);
         Assert.DoesNotContain(LockedStatus, _status);
+        // Repair round 3 (Codex's re-check): this test supplied Transmitting
+        // with no ON written, so it accepted the weakest evidence. The ON goes
+        // out first; the radio's Transmitting after it answers the key.
+        TickAfter(25);
+        Assert.Equal(0, _controller.KeyingLinesConfirmed);
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());                      // the hold's ON; the lock continues it
         _r.Interlock(InterlockState.Transmitting);
         TickAfter(25);
         Assert.Equal(LockedStatus, _status[^1]);
         Assert.Equal(1, _controller.KeyingLinesConfirmed);
         Assert.DoesNotContain(TransmittingStatus, _status);
+    }
+
+    [Fact]
+    public void A_quick_re_press_is_not_credited_with_the_last_carriers_transmitting()
+    {
+        // Repair round 3, Codex's second-press probe: released and pressed again
+        // before the previous carrier's receive, with the queue held, the new
+        // watch saw the old Transmitting and said "Transmitting" for a key that
+        // was still waiting in the queue.
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);                    // control: the first press is confirmed
+        _controller.PttUp();
+        _controller.PttDown();                                                // its OFF and the new ON both still queued
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
+        TickAfter(25);
+        TickAfter(25);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);                    // the old carrier is not this press's answer
+        Assert.NotEqual(TransmittingStatus, _status[^1]);
+        Assert.Equal(new[] { "xmit 1", "xmit 0", "xmit 1" }, KeysWritten());
+        TickAfter(25);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);                    // written, but the radio has not answered it yet
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.Equal(2, _controller.KeyingLinesConfirmed);                    // the radio's answer to the new ON
+        Assert.Equal(TransmittingStatus, _status[^1]);
     }
 
     [Fact]
