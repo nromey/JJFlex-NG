@@ -519,7 +519,7 @@ namespace Radios
                 // The real power as it is when the sentence is said, not as the
                 // decision read it before its writes (repair round 2, item 4).
                 if (said.Say == PowerHoldSay.DummyLoadAt)
-                    said = said with { ActualRf = ReportedRfOrNull(), ActualTune = ReportedTuneOrNull() };
+                    said = said with { ActualRf = PowerTheRadioIsSurelyAt(rf: true), ActualTune = PowerTheRadioIsSurelyAt(rf: false) };
                 if (said.Say != PowerHoldSay.None && TransmitHoldSentences.ForPower(said, scale) is { } ps)
                 {
                     bool ordinary = said.Say is PowerHoldSay.Lowered or PowerHoldSay.PutBack;
@@ -630,9 +630,6 @@ namespace Radios
                 return "the radio reported tune power " + tuneWord + " before answering the write of " + tune;
             return null;
         }
-
-        private int? ReportedRfOrNull() => TransmitPowerReported ? _XmitPower : null;
-        private int? ReportedTuneOrNull() => TunePowerReported ? _TunePower : null;
 
         /// <summary>
         /// Write transmit and tune power the way a check's restore does, through

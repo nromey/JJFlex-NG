@@ -1006,6 +1006,55 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
     }
 
+    // ---- repair round 5, item 4: no zero claim without the radio's word ----
+
+    /// <summary>
+    /// Codex's re-check of round 4: Dummy Load mode's warning rendered "Transmit
+    /// power is at zero, so nothing goes out" from FlexLib's cache while the radio
+    /// had last said 80. A power is said only on the radio's word with nothing of
+    /// ours higher possibly on it; otherwise it is not known.
+    /// </summary>
+    [Fact]
+    public void The_dummy_load_warning_never_says_zero_while_a_higher_write_may_be_on_the_radio()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=80 tunepower=0");
+        Drain();
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 0;                         // the cache reads zero; the answer is held
+        Drain();
+        Assert.Equal(0, _c.F.Rig.XmitPower);
+        // The radio allows no power changes, so Dummy Load mode warns at once.
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        Assert.Contains(_said, s => s.Contains("could not keep the power down", StringComparison.Ordinal));
+        string said = Assert.Single(_said);
+        // The radio's own word, 80, with our lower write still out: never the cache's zero.
+        Assert.DoesNotContain("Transmit power is at " + Lexicon.Get("audio.transmit_hold.no_rf"), said, StringComparison.Ordinal);
+        Assert.Contains("Transmit power is at 80 watts", said, StringComparison.Ordinal);
+        // Control: tune power, which the radio reported at zero with nothing of ours
+        // out, is still said on the radio's word.
+        Assert.Contains("Tune power is at " + Lexicon.Get("audio.transmit_hold.no_rf"), said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_dummy_load_warning_says_not_known_while_a_higher_write_of_ours_may_be_on_the_radio()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=0 tunepower=0");
+        Drain();
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;                        // not answered
+        Drain();
+        _c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        _c.F.Rig.DummyLoadMode = true;
+        Drain();
+        string said = Assert.Single(_said);
+        Assert.Contains("Transmit power is not known", said, StringComparison.Ordinal);
+        Assert.DoesNotContain("Transmit power is at", said, StringComparison.Ordinal);
+    }
+
     // ---- repair round 5, item 3: the hold gives back the confirmed power and judges the possible one ----
 
     /// <summary>

@@ -95,7 +95,10 @@ namespace Radios
         /// <summary>For a power reason: the radio's power scale, so the sentence says watts.</summary>
         public PowerScale PowerScale { get; init; }
 
-        private string CapWatts() => TransmitHoldSentences.Watts(PowerCap.Units, PowerScale.MaxWatts > 0 ? PowerScale : PowerScale.Standard);
+        /// <summary>The limit in words, said as a limit (repair round 5, item 4): a zero
+        /// limit is "zero", never "zero, so nothing goes out", because the refusal is
+        /// said precisely when the power is above it.</summary>
+        private string CapWatts() => TransmitHoldSentences.LimitWatts(PowerCap.Units, PowerScale.MaxWatts > 0 ? PowerScale : PowerScale.Standard);
 
         /// <summary>
         /// The sentence a door speaks for this refusal; null when nothing was

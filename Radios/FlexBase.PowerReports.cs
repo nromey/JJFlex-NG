@@ -309,6 +309,20 @@ namespace Radios
         }
 
         /// <summary>
+        /// The power the radio is at for a sentence that says so (repair round 5,
+        /// item 4): its own word, when nothing of ours higher may be on it. Null
+        /// otherwise, and the sentence then says the power is not known: Dummy Load
+        /// mode's warning rendered "Transmit power is at zero, so nothing goes out"
+        /// from FlexLib's cache while a higher write might be on the radio (Codex's
+        /// re-check of round 4).
+        /// </summary>
+        private int? PowerTheRadioIsSurelyAt(bool rf)
+        {
+            var s = WordOf(rf);
+            lock (s) return s.Word >= 0 && HighestUnsettled(s) <= s.Word ? s.Word : null;
+        }
+
+        /// <summary>
         /// The power the radio itself last reported or accepted, in units, for a
         /// power field's refusal (repair round 3, item 3): never FlexLib's cache,
         /// which shows a write before the radio has taken it. Null when the radio

@@ -71,8 +71,40 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Equal(Lexicon.Get("settings.profile.sixty_power_no_limit"), PowerFieldLimits.FigureWords(null));
     }
 
+    /// <summary>
+    /// Repair round 5, item 4 (Codex's re-check of round 4): the floor note is worked
+    /// out from the model and the figures alone, so it says what the limit becomes
+    /// and never that power is held there. And the key-down refusal says a zero
+    /// limit as a limit: it is said exactly when power is above it, so "zero, so
+    /// nothing goes out" there was false.
+    /// </summary>
     [Fact]
-    public void A_figure_under_what_the_rig_can_run_at_says_it_is_held_at_the_floor()
+    public void The_floor_note_and_the_power_refusal_say_a_limit_never_a_held_power()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        string note = PowerFieldLimits.BelowFloorNote("FLEX-6300", new PowerCeilingFigures(100, 0))!;
+        Assert.DoesNotContain("held", note, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("1 watt", note, StringComparison.Ordinal);
+        foreach (var (reason, sixty, lockout) in new[]
+        {
+            (PowerCeilingReason.SixtyMeterSegment, SixtyMeterReason.PowerAboveCap, LockoutReason.None),
+            (PowerCeilingReason.SixtyMeterChannel, SixtyMeterReason.PowerAboveCap, LockoutReason.None),
+            (PowerCeilingReason.ThirtyMeter, SixtyMeterReason.PowerAboveThirtyMeterLimit, LockoutReason.None),
+            (PowerCeilingReason.ClassSegment, SixtyMeterReason.None, LockoutReason.PowerAboveClassLimit),
+        })
+        {
+            var zero = new TransmitVerdict(lockout, sixty) { PowerCap = new PowerCeiling(reason, 0, 0), PowerScale = PowerScale.Standard };
+            string said = zero.RefusalSentence()!;
+            Assert.DoesNotContain("nothing goes out", said, StringComparison.Ordinal);
+            Assert.Contains("above " + Lexicon.Get("audio.transmit_hold.limit_zero"), said, StringComparison.Ordinal);
+            // Control: a limit above zero is said in watts, as before.
+            var nine = new TransmitVerdict(lockout, sixty) { PowerCap = new PowerCeiling(reason, 9, 9), PowerScale = PowerScale.Standard };
+            Assert.Contains("above 9 watts", nine.RefusalSentence()!, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_figure_under_what_the_rig_can_run_at_says_the_limit_becomes_the_floor()
     {
         Lexicon.Load(Lexicon.Partitions);
         string? note = PowerFieldLimits.BelowFloorNote("FLEX-6300", new PowerCeilingFigures(100, 0));

@@ -86,16 +86,20 @@ namespace Radios
 
         /// <summary>
         /// The design's sentence for a figure saved under what the rig can run at
-        /// (a FLEX-6300 cannot run below 1 W): the hold holds the floor there, and
-        /// says so when the figure is saved. Null when no figure is under the floor.
+        /// (a FLEX-6300 cannot run below 1 W): the limit there becomes the floor, and
+        /// the receipt says so when the figure is saved. Null when no figure is under
+        /// the floor.
         /// </summary>
+        /// <remarks>Said as a limit, never as a power the radio is held at (repair round
+        /// 5, item 4): it is worked out from the model and the figures alone, and no
+        /// radio has said anything when the figure is saved.</remarks>
         public static string? BelowFloorNote(string? model, PowerCeilingFigures figures)
         {
             int floor = RadioPowerFloor.Watts(model);
             if (floor <= 0) return null;
             bool under = figures.ChannelWatts < floor || figures.SegmentWatts < floor;
             return under
-                ? Lexicon.Get("settings.profile.sixty_power_below_floor", ("floor", TransmitHoldSentences.Watts(floor, PowerScale.Standard)))
+                ? Lexicon.Get("settings.profile.sixty_power_below_floor", ("floor", TransmitHoldSentences.LimitWatts(floor, PowerScale.Standard)))
                 : null;
         }
 
