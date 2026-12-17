@@ -1005,9 +1005,12 @@ namespace Radios.Tests
             Assert.Contains("if (!SuppressSpeech && !_cancelRequested)", legs);
 
             string connect = Body(flexBase, "public bool Connect(string serial, bool lowBW", "public bool TryAutoConnect(");
-            int cancelled = connect.IndexOf("if (RemoteRig && _cancelRequested)", StringComparison.Ordinal);
+            // The rig's cancel or its attempt's, on a LAN dial as on SmartLink
+            // (junk box batch 34, repair round 6): asked before either report.
+            int cancelled = connect.IndexOf("if (ConnectEndedByOperatorCancel())", StringComparison.Ordinal);
             int evidence = connect.IndexOf("RecordConnectFailure(BuildRemoteConnectFailureReport(", StringComparison.Ordinal);
-            Assert.True(cancelled > 0 && cancelled < evidence, "a cancelled connect must not gather failure evidence");
+            int lan = connect.IndexOf("Class = ConnectFailureClass.LocalConnectFailed,", StringComparison.Ordinal);
+            Assert.True(cancelled > 0 && cancelled < evidence && cancelled < lan, "a cancelled connect must not gather failure evidence");
         }
 
         [Fact]

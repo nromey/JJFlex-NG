@@ -197,6 +197,34 @@ namespace Radios
         }
 
         /// <summary>
+        /// The open resolved, and the caller says whether the operator
+        /// cancelled the connect it belongs to (#1405, #1436, repair round 6;
+        /// Codex's re-check of round 5). A cancelled open that did not open is
+        /// no failure: the pending leg is thrown away, never written as
+        /// <see cref="ConnectPathPolicy.OpenFailedOutcome"/>, because the ring
+        /// holds ten entries and a later connect reads any entry as "connected
+        /// before". An open that did open is written as the success it is,
+        /// whatever was pressed after; an uncancelled failure as before.
+        /// </summary>
+        public static void CommitPendingOutcome(bool opened, bool cancelledByOperator)
+        {
+            if (!opened && cancelledByOperator)
+            {
+                bool had;
+                lock (_sync)
+                {
+                    had = _pending != null;
+                    _pending = null;
+                }
+                if (had)
+                    Tracing.TraceLine("ConnectionHistory: the open was cancelled by the operator; its pending leg is not recorded",
+                        System.Diagnostics.TraceLevel.Info);
+                return;
+            }
+            CommitPendingOutcome(opened);
+        }
+
+        /// <summary>
         /// Throw the pending leg away without recording it — for a leg the
         /// walk moved on from, so its outcome is decided by the leg that
         /// followed rather than by this one.

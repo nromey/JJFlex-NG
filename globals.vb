@@ -4610,6 +4610,18 @@ Module globals
         Return attempt IsNot Nothing AndAlso attempt.Cancelled
     End Function
 
+    ''' <summary>
+    ''' The operator cancelled the connect <paramref name="rig"/> serves: the
+    ''' attempt's Escape, or the rig's own (#1405, #1436, repair round 6). Asked
+    ''' where a dial's or an open's answer is written to the connection
+    ''' history, AFTER that answer: a dial or open already under way when Escape
+    ''' was pressed ends as cancelled, not as a failure in the history.
+    ''' </summary>
+    Private Function OperatorCancelledThisConnect(rig As FlexBase) As Boolean
+        If ConnectAttemptCancelled() Then Return True
+        Return rig IsNot Nothing AndAlso rig.CancelRequested
+    End Function
+
     Private Sub ShowConnectingFormOnOwnThread(radioName As String, profiler As Radios.ConnectionProfiler,
                                               Optional lead As String = Nothing)
         Dim ready As New Threading.ManualResetEventSlim(False)
@@ -5380,7 +5392,8 @@ Module globals
                     Radios.ConnectionHistory.ArmPendingOutcome(serial,
                         Radios.ConnectPathKind.SmartLink.ToString(), retrySw.ElapsedMilliseconds,
                         pathForced)
-                Else
+                ElseIf Not OperatorCancelledThisConnect(RigControl) Then
+                    ' A dial the operator cancelled is no failure (repair round 6).
                     Radios.ConnectionHistory.Record(serial, Radios.ConnectPathKind.SmartLink.ToString(),
                         If(RigControl.LastConnectFailureReport?.Class.ToString(), "failed"),
                         retrySw.ElapsedMilliseconds, pathForced)
@@ -5585,7 +5598,8 @@ Module globals
             Radios.ConnectionHistory.ArmPendingOutcome(serial,
                 Radios.ConnectPathKind.SmartLink.ToString(), offerSw.ElapsedMilliseconds,
                 pathForced)
-        Else
+        ElseIf Not OperatorCancelledThisConnect(RigControl) Then
+            ' A dial the operator cancelled is no failure (repair round 6).
             Radios.ConnectionHistory.Record(serial, Radios.ConnectPathKind.SmartLink.ToString(),
                 If(RigControl.LastConnectFailureReport?.Class.ToString(), "failed"),
                 offerSw.ElapsedMilliseconds, pathForced)
@@ -5698,6 +5712,10 @@ Module globals
         If connectOk Then
             Radios.ConnectionHistory.ArmPendingOutcome(serial, legPath.ToString(),
                 legSw.ElapsedMilliseconds, walk.Forced)
+        ElseIf OperatorCancelledThisConnect(RigControl) Then
+            ' Escape while this leg's dial was under way (#1405, #1436, repair
+            ' round 6): the dial's false is the operator's cancel, not a failure.
+            Tracing.TraceLine($"connect walk: leg {legIndex} ({legPath}) cancelled by the operator while the dial was under way; not recorded", TraceLevel.Info)
         Else
             Radios.ConnectionHistory.Record(serial, legPath.ToString(),
                 If(RigControl.LastConnectFailureReport?.Class.ToString(), "failed"),
@@ -5761,7 +5779,7 @@ Module globals
             If OfferTierAndReplanSmartLink(walk.Serial, walk.LowBW, walk.Forced, "connect walk (after failed open)") Then
                 Dim tierRig = RigControl
                 opened = RunConnectPhaseOffUiThread("TierOfferStart", Function() tierRig.Start())
-                Radios.ConnectionHistory.CommitPendingOutcome(opened)
+                Radios.ConnectionHistory.CommitPendingOutcome(opened, OperatorCancelledThisConnect(tierRig))
                 Tracing.TraceLine($"connect walk: SmartLink under the raised tier {If(opened, "opened", "did not open")}", If(opened, TraceLevel.Info, TraceLevel.Warning))
             End If
         End If
@@ -5804,7 +5822,7 @@ Module globals
             ' last leg may raise the interactive sign-in.
             Dim walkRig = RigControl
             opened = RunConnectPhaseOffUiThread("WalkStart", Function() walkRig.Start())
-            Radios.ConnectionHistory.CommitPendingOutcome(opened)
+            Radios.ConnectionHistory.CommitPendingOutcome(opened, OperatorCancelledThisConnect(walkRig))
             If opened Then
                 Tracing.TraceLine($"connect walk: leg {walk.LegIndex} ({walk.Current}) opened", TraceLevel.Info)
                 Exit Do
@@ -6045,7 +6063,11 @@ RadioConnected:
                 ' Committed BEFORE the walk resumes, because a resumed leg arms
                 ' and commits a record of its own and this one must be closed
                 ' first.
-                Radios.ConnectionHistory.CommitPendingOutcome(rv)
+                ' A cancelled open is no failure (#1405, #1436, repair round 6;
+                ' Codex's re-check of round 5): Escape while Start waited for
+                ' its station or its proof ended it as cancelled, and globals
+                ' wrote open_failed. The answer is asked here, after Start.
+                Radios.ConnectionHistory.CommitPendingOutcome(rv, OperatorCancelledThisConnect(startingRig))
 
                 ' ══ SOMEWHERE ELSE, THEN AGAIN HERE ═════════════════════════
                 '
@@ -6228,7 +6250,7 @@ RadioConnected:
                         ' demonstrably did not open. Say so rather than let the
                         ' retry's own arm silently replace it (#286).
                         If Radios.ConnectionHistory.HasPendingOutcome Then
-                            Radios.ConnectionHistory.CommitPendingOutcome(False)
+                            Radios.ConnectionHistory.CommitPendingOutcome(False, OperatorCancelledThisConnect(RigControl))
                         End If
 
                         ' Repair round 1 (Codex's B2): the auto-connect retry
@@ -6306,14 +6328,15 @@ RadioConnected:
                         Function(offer) OfferTierAndReplanSmartLink(offer.Serial, giveUpRig.ConnectedLowBW,
                             giveUpRig.SmartLinkPathForced, "OpenTheRadio (failed open, before giving up)"),
                         Function() RunConnectPhaseOffUiThread("TierOfferGiveUpStart", Function() giveUpRig.Start()),
-                        Sub(opened) Radios.ConnectionHistory.CommitPendingOutcome(opened),
+                        Sub(opened) Radios.ConnectionHistory.CommitPendingOutcome(opened, OperatorCancelledThisConnect(giveUpRig)),
                         Sub(why) giveUpRig.DismissTierOffer(why))
                 End If
 
                 ' Whatever the ladder armed — a RetryConnect that came up, or an
                 ' auto-connect retry's leg — resolves here. A no-op when nothing
-                ' is armed, which is the ordinary case.
-                Radios.ConnectionHistory.CommitPendingOutcome(rv)
+                ' is armed, which is the ordinary case. A cancelled retry's open
+                ' (AutoRetryStart, RetryStart) is no failure either (repair round 6).
+                Radios.ConnectionHistory.CommitPendingOutcome(rv, OperatorCancelledThisConnect(RigControl))
 
                 If Not rv Then
                     radioSelected = DialogResult.Abort

@@ -3093,13 +3093,17 @@ namespace Radios
                 // "connection failed".
                 try
                 {
-                    if (RemoteRig && _cancelRequested)
+                    if (ConnectEndedByOperatorCancel())
                     {
                         // The operator stopped it. Nothing failed, so no
                         // evidence is gathered: composing it runs a TCP check
                         // of the radio's port that can take four seconds, and
-                        // Escape is not to be followed by more waiting.
-                        Tracing.TraceLine("Connect: ended by operator cancel; no failure evidence is gathered", TraceLevel.Info);
+                        // Escape is not to be followed by more waiting. On a
+                        // LAN dial as on SmartLink, and by the attempt's
+                        // Escape as by this rig's (#1405, #1436, repair round
+                        // 6; Codex's re-check of round 5: a LAN transport that
+                        // failed after Escape filed LocalConnectFailed).
+                        Tracing.TraceLine("Connect: ended by operator cancel; no failure evidence is gathered and no failure is filed", TraceLevel.Info);
                     }
                     else if (RemoteRig)
                     {
@@ -3308,6 +3312,21 @@ namespace Radios
                         : Connect(config.RadioSerial, config.LowBandwidth, preferWanPath: wantWan && foundRadio.IsWan);
                     legSw.Stop();
 
+                    // Escape while the dial was under way (#1405, #1436, repair
+                    // round 6; Codex's re-check of round 5). The dial's answer
+                    // is not the operator's outcome: he asked out. A false is no
+                    // failure, so nothing goes in the connection history and
+                    // nothing more is said; a true is no connection either, so
+                    // no open is armed and "Connected" is not said. The walk
+                    // ends cancelled, and its caller's cancel path tears down a
+                    // transport that came up (startup and Try Again dispose the
+                    // rig; the retry's Start is never called).
+                    if (AutoConnectCancelledByOperator())
+                    {
+                        Tracing.TraceLine($"TryAutoConnect: leg {leg} ({path}) cancelled by the operator while the dial was under way; the dial returned {connected}; nothing recorded, nothing said ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                        return false;
+                    }
+
                     // A LEG THAT CONNECTS IS NOT A LEG THAT WORKED (tasks #284,
                     // #286). Connect() returning true means the SESSION came up;
                     // the radio has not opened yet and will not for up to another
@@ -3444,6 +3463,9 @@ namespace Radios
 
         /// <summary>The startup walk's own question: this rig's cancel, or its attempt's (repair round 5).</summary>
         private bool AutoConnectCancelledByOperator() => _cancelRequested || AttemptCancelledElsewhere();
+
+        /// <summary>A failed <see cref="Connect"/> the operator cancelled, by this rig's flag or its attempt's: no failure is filed (repair round 6).</summary>
+        private bool ConnectEndedByOperatorCancel() => _cancelRequested || AttemptCancelledElsewhere();
 
         /// <summary>How often the startup walk looks for its radio while it waits for discovery.</summary>
         internal static int AutoConnectDiscoveryPollMs = 100;
