@@ -516,4 +516,177 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.True(b.Ptt.IsTransmitting, "an accepted dummy load must key");
         });
     }
+
+    [Fact]
+    public void The_operator_turning_dummy_load_off_after_the_zero_was_accepted_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroTune] = Answer.Hold;
+            var said = Listen();
+
+            Assert.False(b.Start(whileWaiting: () =>
+            {
+                // The zero is accepted and the tune reply is still out: the
+                // operator turns Dummy Load off from the Transmit menu, which
+                // writes 50 again, and only then does the tune reply arrive.
+                Assert.True(b.RunUntil(() => b.Held.Any(h => h.Command == ZeroTune)), "the tune write never went out");
+                using (b.Rig.OperatorChoseThisChange())
+                    b.Rig.DummyLoadMode = false;
+                b.R.RunQueued();
+                Assert.True(b.Wrote("transmit set rfpower=50"), "the release did not write the power back");
+                b.Reply(ZeroTune, accept: true);
+            }));
+
+            NeverKeyed(b);
+            Assert.False(b.Rig.DummyLoadMode);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void Another_power_the_radio_reports_after_the_zero_was_accepted_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroTune] = Answer.Hold;
+            var said = Listen();
+
+            Assert.False(b.Start(whileWaiting: () =>
+            {
+                Assert.True(b.RunUntil(() => b.Held.Any(h => h.Command == ZeroTune)), "the tune write never went out");
+                // Another client puts the power back to 50, and the radio says so.
+                b.RadioReports("rfpower=50");
+                b.Reply(ZeroTune, accept: true);
+            }));
+
+            NeverKeyed(b);
+            Assert.True(b.RunUntil(() => !b.Rig.DummyLoadMode), "the check's dummy load was not put back");
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void A_power_write_queued_ahead_of_the_key_after_its_admission_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            bool armed = false;
+            b.AtAdmission = () =>
+            {
+                // Past the window's own look at the claim, before the key is
+                // queued: a power write lands in the queue ahead of it.
+                if (armed)
+                {
+                    armed = false;
+                    using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 50;
+                }
+                return true;
+            };
+
+            b.Start(whileWaiting: () => armed = true);
+
+            b.R.RunQueued();
+            Assert.True(b.Wrote("transmit set rfpower=50"), "the write ahead of the key never went out");
+            Assert.False(b.KeyWritten, "the key went out after another power: " + string.Join(" / ", b.Commands));
+        });
+    }
+
+    [Fact]
+    public void A_power_restored_with_its_reply_ahead_of_the_key_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers["transmit set rfpower=50"] = Answer.Hold;
+            bool armed = false;
+            b.AtAdmission = () =>
+            {
+                // A restore's power write, which goes out with its own reply
+                // and leaves FlexLib's reading alone until the radio answers:
+                // queued ahead of the key, and its answer still out at the key.
+                if (armed)
+                {
+                    armed = false;
+                    _ = b.Rig.CheckPowerWriteAcceptedAsync("a restore", () =>
+                    {
+                        using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 50;
+                    });
+                }
+                return true;
+            };
+
+            b.Start(whileWaiting: () => armed = true);
+
+            b.R.RunQueued();
+            Assert.True(b.Wrote("transmit set rfpower=50"), "the restore's write never went out");
+            Assert.Equal(0, b.R.Radio.RFPower);
+            Assert.False(b.KeyWritten, "the key went out after another power: " + string.Join(" / ", b.Commands));
+        });
+    }
+
+    [Fact]
+    public void A_connection_replaced_as_the_key_is_admitted_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            bool armed = false;
+            b.AtAdmission = () =>
+            {
+                if (armed) { armed = false; b.ReplaceConnection(); }
+                return true;
+            };
+
+            b.Start(whileWaiting: () => armed = true);
+
+            b.R.RunQueued();
+            Assert.False(b.KeyWritten, "the key went out on a connection that never accepted the check's power");
+        });
+    }
+
+    [Fact]
+    public void A_claim_stops_holding_when_the_connection_is_replaced()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            var pending = b.Rig.CheckPowerWriteAcceptedAsync("a claim", () =>
+            {
+                using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 0;
+            });
+            Assert.True(b.RunUntil(() => pending.IsCompleted));
+            var answer = pending.Result;
+            Assert.True(answer.Accepted);
+            object? claim = Member(answer, "Claim");
+            Assert.NotNull(claim);
+            Assert.Null(ClaimRefusal(b, claim));
+
+            b.ReplaceConnection();
+
+            Assert.Contains("connection", ClaimRefusal(b, claim));
+            typeof(FlexBase).GetMethod("ReleaseCheckPowerClaim", Any)!.Invoke(b.Rig, new[] { claim });
+        });
+    }
+
+    // Reached by name, so this class also builds against the code before
+    // repair round two, where these members do not exist (its red run).
+    private static object? Member(object target, string name)
+    {
+        var property = target.GetType().GetProperty(name, Any);
+        Assert.True(property != null, "production member " + target.GetType().Name + "." + name + " is missing");
+        return property!.GetValue(target);
+    }
+
+    private static object? LoopbackClaim(Bench b) => Member(b.Rig, "LoopbackPowerClaim");
+
+    private static string? ClaimRefusal(Bench b, object? claim)
+    {
+        var method = typeof(FlexBase).GetMethod("CheckPowerClaimRefusal", Any);
+        Assert.True(method != null, "production member FlexBase.CheckPowerClaimRefusal is missing");
+        return (string?)method!.Invoke(b.Rig, new[] { claim });
+    }
 }

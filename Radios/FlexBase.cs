@@ -8966,6 +8966,11 @@ namespace Radios
             // that a revocation waits for (repair round 3), and the identity
             // check is made with the write (repair round 5).
             long work = Volatile.Read(ref _transmitWorkGeneration);
+            // An Audio Check's key carries the power the radio accepted for it
+            // (#1444, repair round two), and is written only while that power
+            // still governs it: asked again here, with the write, after
+            // everything queued ahead of the key has run. Null for every other key.
+            var powerClaim = TakeKeyPowerClaim();
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
@@ -8974,6 +8979,12 @@ namespace Radios
                     if (TeardownHeldSilently("transmit")) return;
                     SendIfStillAdmitted(work, keyedOn, keyedConnection, what, () =>
                     {
+                        if (powerClaim != null && ClaimRefusalOn(powerClaim, keyedOn, keyedConnection) is { } notHeld)
+                        {
+                            Tracing.TraceLine("TransmitWork: " + what + " for " + powerClaim.Name + " was not written - " + notHeld,
+                                TraceLevel.Warning);
+                            return;
+                        }
                         // Our ON counts only when it was really written (round 9):
                         // the setter skips a value its cache already holds.
                         int before = PinnedWritesSoFar;
@@ -8984,6 +8995,7 @@ namespace Radios
                 }
                 finally
                 {
+                    powerClaim?.Close();
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only
@@ -9002,6 +9014,7 @@ namespace Radios
             }), "Mox", () =>
             {
                 // Accepted, but the loop ended before it ran (integration fix 2).
+                powerClaim?.Close();
                 if (key.NoteNeverWent()) RaiseOwnKeyChanged();
             });
             // Settled never gone out only on the queue's own answer that it
@@ -9009,6 +9022,7 @@ namespace Radios
             // the loop will still write can never be recorded as never gone out.
             if (!queued)
             {
+                powerClaim?.Close();
                 key.NoteNeverWent();
                 RaiseOwnKeyChanged();
             }

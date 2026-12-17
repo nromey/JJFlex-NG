@@ -305,6 +305,12 @@ public class FlexBase
     // made, and this radio accepts them at once.
     public Task<CheckPowerWriteAnswer> CheckPowerWriteAcceptedAsync(string name, Action writes)
     { writes(); return Task.FromResult(new CheckPowerWriteAnswer(true, null)); }
+    // The accepted power, bound to the key (#1444, repair round two): this
+    // radio's power always still stands.
+    public CheckPowerClaim LoopbackPowerClaim => null;
+    public string CheckPowerClaimRefusal(CheckPowerClaim claim) => null;
+    public IDisposable KeyBoundToPowerClaim(CheckPowerClaim claim) => new Empty();
+    public void ReleaseCheckPowerClaim(CheckPowerClaim claim) { }
     public AudioCheckListenMethods? ZeroWattAsked;
     public string RadioModel = "FLEX-8600";
     public bool CheckPowersReported = true;
