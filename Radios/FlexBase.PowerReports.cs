@@ -309,6 +309,23 @@ namespace Radios
         }
 
         /// <summary>
+        /// The radio's own word is <paramref name="value"/>, and no write of ours
+        /// still out or unsettled may have left it anywhere else (repair round 5,
+        /// item 5): a write of the same value has nothing to do.
+        /// </summary>
+        private bool PowerConfirmedAt(bool rf, int value)
+        {
+            var s = WordOf(rf);
+            lock (s)
+            {
+                if (s.Word != value) return false;
+                foreach (int o in s.Out.Values) if (o != value) return false;
+                foreach (int u in s.Unsettled.Values) if (u != value) return false;
+                return true;
+            }
+        }
+
+        /// <summary>
         /// The power the radio is at for a sentence that says so (repair round 5,
         /// item 4): its own word, when nothing of ours higher may be on it. Null
         /// otherwise, and the sentence then says the power is not known: Dummy Load

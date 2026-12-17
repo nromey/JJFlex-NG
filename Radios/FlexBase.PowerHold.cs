@@ -219,6 +219,8 @@ namespace Radios
             q.Enqueue((FunctionDel)(() =>
             {
                 int value = ClampToPowerCeiling(asked, (rf ? "XmitPower" : "TunePower") + " at its send", rf);
+                if (replies != null && !replies.ForHold)
+                    value = PutBackAtLeastDummyLoadsFloor(value, rf);
                 string v = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (replies != null)
                 {
@@ -231,13 +233,40 @@ namespace Radios
             }));
         }
 
+        /// <summary>
+        /// A check's put-back while the operator's Dummy Load mode holds a floor
+        /// (repair round 5, item 5): never below that floor. Codex's re-check of
+        /// round 4: on a FLEX-6300 under the operator's own Dummy Load mode with
+        /// transmit power displaying zero, Test your microphone saved that zero and
+        /// put it back, so its end left zero behind rather than the floor Dummy Load
+        /// mode holds there. At the send the check has released its zero, so the
+        /// ceiling is the floor again, and the put-back goes out at it. Off Dummy
+        /// Load mode, on a radio with no floor, and while Test your microphone still
+        /// owns zero, the value is written as asked.
+        /// </summary>
+        private int PutBackAtLeastDummyLoadsFloor(int value, bool rf)
+        {
+            PowerCeiling ceiling;
+            try { ceiling = CurrentPowerCeiling(rf); }
+            catch { return value; }
+            if (ceiling.Reason != PowerCeilingReason.DummyLoad || ceiling.Units <= 0 || value >= ceiling.Units) return value;
+            Tracing.TraceLine("PowerCeiling: a check's put-back of " + (rf ? "transmit" : "tune") + " power " + value
+                + " written as " + ceiling.Units + ", the floor Dummy Load mode holds (" + PowerHold.Describe(ceiling) + ")", TraceLevel.Info);
+            return ceiling.Units;
+        }
+
         /// <summary>On the command loop: an ordinary power write, with its reply (repair round 2, item 2).</summary>
         private void SendOrdinaryPowerWrite(bool rf, int value, string v)
         {
             var radio = theRadio;
             if (radio == null) return;
             int cached = rf ? radio.RFPower : radio.TunePower;
-            if (cached == Math.Clamp(value, 0, 100)) return;   // as FlexLib's own setter: nothing to write
+            // Nothing to write only when the radio itself is at the value, with no
+            // write of ours otherwise possibly on it (repair round 5, item 5). FlexLib's
+            // own setter skips a value equal to its cache, which can read our own
+            // write still unanswered or a placeholder, so a check's zero asked over a
+            // displayed zero never reached the radio.
+            if (cached == Math.Clamp(value, 0, 100) && PowerConfirmedAt(rf, cached)) return;
             var write = rf
                 ? RadioWrite("rf-power", "transmit set rfpower=" + v, "transmit", "rfpower", v)
                 : RadioWrite("tune-power", "transmit set tunepower=" + v, "transmit", "tunepower", v);

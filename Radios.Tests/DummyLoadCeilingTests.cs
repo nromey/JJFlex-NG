@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Radios.Tests.StationConnect;
 using Xunit;
 using static Radios.Tests.ListenbackRoundTwoTests;
@@ -276,6 +277,116 @@ public sealed class DummyLoadCeilingTests : IDisposable
         c.F.Vendor.Status("transmit rfpower=80 tunepower=10");
         Drain(c);
         Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+    }
+
+    // ---- repair round 5, item 5: Test your microphone from a displayed zero ----
+
+    private static async Task Pump(RadioCase c, Func<bool> until)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!until() && DateTime.UtcNow < deadline) { Drain(c); await Task.Delay(20); }
+        Drain(c);
+    }
+
+    /// <summary>
+    /// Codex's re-check of round 4: on a FLEX-6300 under the operator's own Dummy
+    /// Load mode, transmit power displaying zero, Test your microphone saved that
+    /// zero and its restore put the zero back, so the test's end left zero rather
+    /// than the floor Dummy Load mode holds. Released the way the dialog releases
+    /// it (Stop, Escape, teardown and exit all release the same entry), with no
+    /// band report after it.
+    /// </summary>
+    [Fact]
+    public async Task Test_your_microphone_released_from_a_displayed_zero_gives_Dummy_Load_mode_its_floor_back()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");    // the display reads zero
+        Drain(c);
+        var rig = c.F.Rig;
+        var step = AudioCheckPowerRule.Plan(rig.RadioModel, AudioCheckListenMethods.MicTest,
+            AudioCheckPowerModes.DummyLoad, 10, rig.XmitPower, rig.DummyLoadMode);
+        Assert.Equal(new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 0), step);
+        // As the dialog's SetPower branch runs it: the saved power, the write, then
+        // the change remembered with its restore and its put-back record.
+        int saved = rig.XmitPower;
+        using (rig.AppInitiatedSettingChanges()) rig.XmitPower = step.Watts;
+        var entry = rig.CheckRestorations.Register("audio check: power",
+            () => rig.RestoreWritesAtReceiveAsync("audio check: power", () =>
+            {
+                if (!rig.DummyLoadMode) return;   // the operator's Dummy Load mode, still on
+                rig.XmitPower = saved;
+            }), held: true);
+        rig.DescribeCheckPutBack(entry, CheckPutBack.Power(saved, step.Watts));
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        rig.CheckRestorations.Release(entry);
+        await Pump(c, () => entry.Finished);
+        Assert.True(entry.Finished);
+        Assert.Contains("transmit set rfpower=1", PowerCommands(c));
+        Assert.DoesNotContain("transmit set rfpower=0", PowerCommands(c));
+    }
+
+    [Fact]
+    public async Task Control_a_check_put_back_with_Dummy_Load_mode_off_is_written_as_saved()
+    {
+        // Without the operator's Dummy Load mode there is no floor to keep: a check's
+        // put-back of a low power goes out as it was saved.
+        var c = Rig("FLEX-6300");
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");
+        Drain(c);
+        var rig = c.F.Rig;
+        using (rig.AppInitiatedSettingChanges()) rig.XmitPower = 20;
+        Drain(c);
+        var entry = rig.CheckRestorations.Register("audio check: power",
+            () => rig.RestoreWritesAtReceiveAsync("audio check: power", () => rig.XmitPower = 0), held: true);
+        c.F.Vendor.Transport.Written.Clear();
+        rig.CheckRestorations.Release(entry);
+        await Pump(c, () => entry.Finished);
+        Assert.Equal(new[] { "transmit set rfpower=0" }, PowerCommands(c));
+    }
+
+    /// <summary>
+    /// And the check's zero reaches the radio (Codex, the same re-check): the
+    /// ordinary write skipped a value equal to FlexLib's cache, which here reads an
+    /// operator's zero the radio has not answered, so the radio never got the
+    /// check's zero. A value is skipped only when the radio's own word is it.
+    /// </summary>
+    [Fact]
+    public void Test_your_microphones_zero_is_sent_when_only_the_cache_reads_zero()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=1 tunepower=1");
+        Drain(c);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("transmit set rfpower=0", StringComparison.Ordinal)) answer!(command);
+        };
+        c.F.Rig.XmitPower = 0;                                    // the display reads zero; the radio has not answered
+        Drain(c);
+        Assert.Equal(0, c.F.Rig.XmitPower);
+        c.F.Vendor.Transport.Written.Clear();
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = 0;   // the check's zero
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=0" }, PowerCommands(c));
+    }
+
+    [Fact]
+    public void Control_a_zero_the_radio_reported_is_not_sent_again()
+    {
+        var c = Rig("FLEX-6300");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = 0;
+        Drain(c);
+        Assert.Empty(PowerCommands(c));
     }
 
     [Fact]

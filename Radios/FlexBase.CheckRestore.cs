@@ -348,6 +348,9 @@ public partial class FlexBase
         /// <summary>Whose writes these are, for the cache trace.</summary>
         internal string Who { get; }
 
+        /// <summary>A transmit hold's own writes, as against a check's put-back.</summary>
+        internal bool ForHold => _observer != null;
+
         private Action<string, StationConnect.CommandReply, string> _observer;
 
         internal void Observe(string command, StationConnect.CommandReply reply, string notSent)
