@@ -265,3 +265,41 @@ public partial class FlexBase
     }
 }
 
+public partial class FlexBase
+{
+    /// <summary>
+    /// The Loopback arrangement is already up (#1444, repair round two): its 1 W
+    /// was accepted for an earlier start, which is no evidence for this one. So the
+    /// 1 W is asked for again, with its reply, on the connection the arrangement
+    /// was made on, and this start goes ahead only on that fresh acceptance.
+    /// </summary>
+    private async System.Threading.Tasks.Task<bool> ReassertArrangedPowerAsync()
+    {
+        var radio = _lbArrangementRadio;
+        var connection = _lbArrangementConnection;
+        if (radio == null || !ReferenceEquals(theRadio, radio) || !radio.Connected
+            || !ReferenceEquals(radio.CurrentCommandConnection, connection))
+        {
+            Tracing.TraceLine("StartLoopbackArrangement: arranged on a radio or connection that is no longer this one; not reused",
+                System.Diagnostics.TraceLevel.Warning);
+            return false;
+        }
+        return await ArrangeLoopbackPowerAsync("loopback arranged already: 1 W again").ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The Loopback Check's 1 W, written with its reply (#1444, repair round two):
+    /// true only when the radio accepted it, and then the arrangement holds that
+    /// acceptance for the session's key. The setter writes it (so the power caps'
+    /// own handling of the setter applies), as the app's own act, not the operator's.
+    /// </summary>
+    private async System.Threading.Tasks.Task<bool> ArrangeLoopbackPowerAsync(string name)
+    {
+        var power = await CheckPowerWriteAcceptedAsync(name, () =>
+        {
+            using (AppInitiatedSettingChanges()) XmitPower = 1;
+        }).ConfigureAwait(false);
+        HoldLoopbackPowerClaim(power.Accepted ? power.Claim : null);
+        return power.Accepted;
+    }
+}

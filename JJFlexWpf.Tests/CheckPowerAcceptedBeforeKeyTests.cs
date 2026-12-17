@@ -689,4 +689,102 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         Assert.True(method != null, "production member FlexBase.CheckPowerClaimRefusal is missing");
         return (string?)method!.Invoke(b.Rig, new[] { claim });
     }
+
+    // ── Loopback's 1 W (#1444, repair round two, step 3) ──────────────────
+
+    private static bool RunArrangement(Bench b, string method, params object?[] args)
+    {
+        var task = (Task<bool>)typeof(FlexBase).GetMethod(method, Any)!.Invoke(b.Rig, args)!;
+        Assert.True(b.RunUntil(() => task.IsCompleted), method + " did not finish");
+        return task.Result;
+    }
+
+    [Fact]
+    public void A_loopback_1_watt_the_radio_refuses_fails_the_arrangement_and_its_session_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.OffAir, AudioCheckPowerModes.LowPower, lowPowerWatts: 1, loopback: true);
+            b.Answers["transmit set rfpower=1"] = Answer.Refuse;
+            var said = Listen();
+
+            Assert.False(RunArrangement(b, "ArrangeLoopbackPowerAsync", "loopback arrangement: 1 W"));
+            Assert.True(b.Wrote("transmit set rfpower=1"));
+            Assert.Null(LoopbackClaim(b));
+
+            // And a session on that arrangement has no power to key on.
+            Assert.False(b.Start());
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void Control_a_loopback_1_watt_the_radio_accepts_keys_its_session()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.OffAir, AudioCheckPowerModes.LowPower, lowPowerWatts: 1, loopback: true);
+
+            Assert.True(RunArrangement(b, "ArrangeLoopbackPowerAsync", "loopback arrangement: 1 W"));
+            Assert.NotNull(LoopbackClaim(b));
+
+            Assert.True(b.Start());
+            b.R.RunQueued();
+            Assert.True(b.KeyWritten, "an accepted 1 W must key: " + string.Join(" / ", b.Commands));
+        });
+    }
+
+    private static void AlreadyArranged(Bench b, bool ending)
+    {
+        Set(typeof(FlexBase), b.Rig, "_loopbackArranged", true);
+        Set(typeof(FlexBase), b.Rig, "_lbArrangementRadio", b.R.Radio);
+        Set(typeof(FlexBase), b.Rig, "_lbArrangementConnection", b.R.Radio.CurrentCommandConnection!);
+        Set(typeof(FlexBase), b.Rig, "_lbArrangementEnding", ending ? 1 : 0);
+    }
+
+    private static void NotArranged(Bench b)
+    {
+        Set(typeof(FlexBase), b.Rig, "_loopbackArranged", false);
+        Set(typeof(FlexBase), b.Rig, "_lbArrangementEnding", 0);
+    }
+
+    [Fact]
+    public void An_arrangement_already_up_asks_for_its_1_watt_again_and_a_refusal_fails_it()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.OffAir, AudioCheckPowerModes.LowPower, lowPowerWatts: 1, loopback: true);
+            AlreadyArranged(b, ending: false);
+            b.Answers["transmit set rfpower=1"] = Answer.Refuse;
+            try
+            {
+                Assert.False(RunArrangement(b, "ArrangeLoopbackAsync", null, true));
+                Assert.True(b.Wrote("transmit set rfpower=1"), "the 1 W was not asked for again");
+                Assert.Null(LoopbackClaim(b));
+
+                b.Answers.Remove("transmit set rfpower=1");
+                Assert.True(RunArrangement(b, "ArrangeLoopbackAsync", null, true));
+                Assert.Equal(2, b.Count("transmit set rfpower=1"));
+                Assert.NotNull(LoopbackClaim(b));
+            }
+            finally { NotArranged(b); }
+        });
+    }
+
+    [Fact]
+    public void An_arrangement_being_taken_down_is_not_one_to_start_on()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.OffAir, AudioCheckPowerModes.LowPower, lowPowerWatts: 1, loopback: true);
+            AlreadyArranged(b, ending: true);
+            try
+            {
+                Assert.False(RunArrangement(b, "ArrangeLoopbackAsync", null, true));
+                Assert.DoesNotContain(b.Commands, c => c.StartsWith("transmit set rfpower", StringComparison.Ordinal));
+            }
+            finally { NotArranged(b); }
+        });
+    }
 }
