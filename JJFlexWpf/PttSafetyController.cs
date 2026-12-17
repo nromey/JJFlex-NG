@@ -2890,6 +2890,8 @@ namespace JJFlexWpf
             _keyingAskedTheRadio = Keyings;
             _lateKeyingLine = null;
             _lateLineRig = null;
+            _lateLineConnection = null;
+            _lateLineLastBlock = null;
             // Nothing stale on the status line while the radio answers.
             _updateStatusDisplay?.Invoke("");
             return true;
@@ -2964,6 +2966,7 @@ namespace JJFlexWpf
             ReleaseConnection on = ConnectionNow();
             rig.RefusalNotice.WatchOpened(start);
             _radioRefusalRig = rig;
+            _radioRefusalConnection = on;
             _radioRefusalWatch = new TransmitRefusalWatch(rig.ReadTuneStanding,
                 () => Keyings == keying && ReferenceEquals(SafeRig(), rig) && on.SameConnection(ConnectionNow()),
                 () => RadioRefusalClock() - start,
@@ -3039,6 +3042,7 @@ namespace JJFlexWpf
                 {
                     _lateKeyingLine = owedAtClose;
                     _lateLineRig = rig;
+                    _lateLineConnection = _radioRefusalConnection;
                     StartRefusalWatchTimer();
                 }
                 SayNotReportedTransmitting(watch.Last);
@@ -3084,8 +3088,29 @@ namespace JJFlexWpf
         private OwedKeyingLine? _lateKeyingLine;
         private FlexBase? _lateLineRig;
 
+        // The connection the pressed key went out on (repair round 5, Codex's
+        // note on round 4): the late look compares it, as the watch does, so a
+        // reconnect on the same rig wrapper cannot answer an old key.
+        private ReleaseConnection? _radioRefusalConnection;
+        private ReleaseConnection? _lateLineConnection;
+
+        /// <summary>
+        /// The radio reports THIS key on the air NOW (repair round 5, Codex's
+        /// blocker on round 4): the watch's own test
+        /// (<see cref="TransmitRefusalWatch.Step"/>), so a late confirmation
+        /// cannot be laxer than a timely one. A current Transmitting reading,
+        /// no known foreign owner of the transmitter, and a Transmitting report
+        /// tied to this key's own write. The write-tied report alone is
+        /// history: it stays true after the reading has moved away, and it
+        /// does not say whose carrier the radio is reporting.
+        /// </summary>
+        internal static bool RadioReportsThisKeyNow(TuneReading now, Func<bool> reportTiedToThisKey) =>
+            now.Transmitting && !now.AnotherClient && reportTiedToThisKey();
+
         /// <summary>For tests: keying lines said on a report that came after the watch had closed unanswered.</summary>
         internal int LateKeyingLinesConfirmed { get; private set; }
+
+        private string? _lateLineLastBlock;
 
         private bool LateKeyingLineOwed() => _lateKeyingLine is { } late && late.Keying == Keyings && State != PttState.Idle;
 
@@ -3095,18 +3120,36 @@ namespace JJFlexWpf
             OwedKeyingLine? late = _lateKeyingLine;
             FlexBase? rig = _lateLineRig;
             if (late == null || rig == null) return false;
-            if (!LateKeyingLineOwed() || !ReferenceEquals(SafeRig(), rig))
+            if (!LateKeyingLineOwed() || !ReferenceEquals(SafeRig(), rig)
+                || _lateLineConnection is not { } pressedOn || !pressedOn.SameConnection(ConnectionNow()))
             {
                 _lateKeyingLine = null;
                 _lateLineRig = null;
+                _lateLineConnection = null;
                 return false;
             }
             bool ours;
-            try { ours = rig.RadioReportsTransmittingFor(_refusalWatchKey); }
+            TuneReading now = TuneReading.Unknown;
+            try
+            {
+                now = rig.ReadTuneStanding();
+                ours = RadioReportsThisKeyNow(now, () => rig.RadioReportsTransmittingFor(_refusalWatchKey));
+            }
             catch { ours = false; }
-            if (!ours) return true;
+            if (!ours)
+            {
+                // Traced once per change of what stands in its way, not each poll.
+                string? why = !now.Transmitting ? null : now.AnotherClient ? "another station" : "a carrier not tied to this key";
+                if (why != null && why != _lateLineLastBlock)
+                    Tracing.TraceLine("PTT: an unanswered key's late line not said: the radio reports " + why + " transmitting",
+                        TraceLevel.Info);
+                _lateLineLastBlock = why;
+                return true;
+            }
             _lateKeyingLine = null;
             _lateLineRig = null;
+            _lateLineConnection = null;
+            _lateLineLastBlock = null;
             ConfirmedKeying = Keyings;
             LateKeyingLinesConfirmed++;
             Tracing.TraceLine("PTT: the radio reports our key transmitting after its watch closed unanswered; the keying line is said now, once",

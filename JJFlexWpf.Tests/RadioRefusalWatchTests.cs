@@ -298,6 +298,93 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.True(_controller.KeyingUnconfirmed);
     }
 
+    // ── Repair round 5: a late answer is ours only when the radio says it is ours ──
+    // Codex's re-check of round 4: after J5, with the operator still holding,
+    // a Transmitting report with a known foreign owner was taken as our key:
+    // one late confirmation, Transmitting on the status line, and the Speak
+    // Status keys said "transmitting, hold".
+
+    /// <summary>Push to talk held, the radio at PTTRequested through J5: the late line is owed.</summary>
+    private void AHeldKeyTheRadioLeftUnanswered()
+    {
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        _r.Interlock(InterlockState.PTTRequested);
+        TickAfter(TuneAnswer.WaitMs + 25);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);                     // control: J5 was said
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
+    }
+
+    [Fact]
+    public void After_J5_another_stations_Transmitting_report_is_not_taken_as_our_key()
+    {
+        AssertTheDeskIsSafe();
+        AHeldKeyTheRadioLeftUnanswered();
+        TxClient(0x7777);                                                     // another station takes the transmitter
+        _r.Interlock(InterlockState.Transmitting);                            // a NEW report, after our ON
+        Assert.True(_r.Rig.ReadTuneStanding().AnotherStationTransmitting, "control: the radio names the other station");
+        TickAfter(25);
+        TickAfter(500);
+        Assert.Equal(0, _controller.LateKeyingLinesConfirmed);
+        Assert.Equal(0, _controller.KeyingLinesConfirmed);
+        Assert.Equal(0, _controller.ConfirmedKeying);
+        Assert.True(_controller.KeyingUnconfirmed);
+        Assert.DoesNotContain(TransmittingStatus, _status);
+        Assert.Equal(Lexicon.Get("audio.ptt.status_hold_unconfirmed"), _controller.GetSpokenStatus());
+
+        // Positive control: the other station lets go and the radio then
+        // reports our own key transmitting: the line, once.
+        TxClient(0);
+        _r.Interlock(InterlockState.PTTRequested);
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.Equal(1, _controller.LateKeyingLinesConfirmed);
+        Assert.Equal(TransmittingStatus, _status[^1]);
+        Assert.Equal(Lexicon.Get("audio.ptt.status_hold"), _controller.GetSpokenStatus());
+        TickAfter(1000);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);                    // once
+    }
+
+    [Fact]
+    public void After_J5_a_Transmitting_report_the_reading_has_already_moved_away_from_is_not_a_confirmation()
+    {
+        AssertTheDeskIsSafe();
+        AHeldKeyTheRadioLeftUnanswered();
+        _r.Interlock(InterlockState.Transmitting);                            // reported after our ON...
+        _r.Interlock(InterlockState.PTTRequested);                            // ...and gone again before the next look
+        TickAfter(25);
+        TickAfter(500);
+        Assert.Equal(0, _controller.LateKeyingLinesConfirmed);                // history is not "now"
+        Assert.True(_controller.KeyingUnconfirmed);
+        Assert.DoesNotContain(TransmittingStatus, _status);
+
+        _r.Interlock(InterlockState.Transmitting);                            // control: a report that stands
+        TickAfter(25);
+        Assert.Equal(1, _controller.LateKeyingLinesConfirmed);
+        Assert.Equal(TransmittingStatus, _status[^1]);
+    }
+
+    [Fact]
+    public void The_late_look_asks_the_watchs_own_question_and_the_pressed_keys_connection()
+    {
+        AssertTheDeskIsSafe();
+        var not = new TuneReading(Transmitting: true, Busy: true, TxAllowed: true, NotReady: false,
+            Reason: InterlockReason.None, Source: PTTSource.SW, AnotherClient: true, RawSource: "SW", TxClient: 0x7777, OwnClient: 1);
+        Assert.False(PttSafetyController.RadioReportsThisKeyNow(not, () => true));                       // foreign owner
+        Assert.False(PttSafetyController.RadioReportsThisKeyNow(not with { AnotherClient = false, Transmitting = false }, () => true)); // history only
+        Assert.False(PttSafetyController.RadioReportsThisKeyNow(not with { AnotherClient = false }, () => false));       // not tied to this key
+        Assert.True(PttSafetyController.RadioReportsThisKeyNow(not with { AnotherClient = false }, () => true));         // ours, now
+
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRootForSource(), "JJFlexWpf", "PttSafetyController.cs"));
+        int start = src.IndexOf("private bool StepLateKeyingLine()", StringComparison.Ordinal);
+        int end = src.IndexOf("private void SayNotReportedTransmitting(", start, StringComparison.Ordinal);
+        string body = src.Substring(start, end - start);
+        Assert.Contains("RadioReportsThisKeyNow(now,", body, StringComparison.Ordinal);
+        Assert.Contains("pressedOn.SameConnection(ConnectionNow())", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ours = rig.RadioReportsTransmittingFor(", body, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_short_press_released_before_the_answer_is_still_answered()
     {
