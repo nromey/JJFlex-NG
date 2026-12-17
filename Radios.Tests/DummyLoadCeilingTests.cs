@@ -626,6 +626,81 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.Equal(new[] { Lexicon.Get("audio.transmit_hold.dummy_load_floor", ("watts", "1 watt")) }, _said);
     }
 
+    // ---- repair round 7, item 2: no floor sentence for a mode already off ----
+
+    /// <summary>Holds the radio's answer to every power write while <paramref name="holding"/>
+    /// says so, keeping their sequence numbers; other commands are answered as usual.</summary>
+    private static List<int> HoldPowerAnswersWhile(RadioCase c, Func<bool> holding)
+    {
+        var held = new List<int>();
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (holding() && command.StartsWith("transmit set", StringComparison.Ordinal)) held.Add(c.F.Vendor.LastSequence);
+            else answer!(command);
+        };
+        return held;
+    }
+
+    /// <summary>
+    /// Codex's re-check of round 6: Dummy Load mode on a FLEX-6300, both floor writes
+    /// out, then the mode turned off and its put-back to 100 accepted, and only then
+    /// the old floor answers. "Dummy Load mode on. This rig cannot run at zero, ..."
+    /// was said with the mode off and the power confirmed at 100.
+    /// </summary>
+    [Fact]
+    public void On_a_6300_the_floors_late_answer_says_nothing_once_Dummy_Load_mode_is_off()
+    {
+        var c = Rig("FLEX-6300");
+        bool holding = true;
+        var held = HoldPowerAnswersWhile(c, () => holding);
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+        holding = false;
+        c.F.Rig.DummyLoadMode = false;                            // the put-back is answered at once
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain(c);
+        Assert.False(c.F.Rig.DummyLoadMode);
+        foreach (int seq in held.ToList()) c.F.Vendor.ReplyOk(seq);   // the floor's late answers
+        Drain(c);
+        Assert.DoesNotContain(_said, s => s.StartsWith("Dummy Load mode", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Control, and the episode half: off and on again before the first episode's
+    /// answers come. Dummy Load mode is on when they arrive, but they answer the
+    /// earlier episode, so only the new episode's own answers say the floor, once.
+    /// </summary>
+    [Fact]
+    public void Control_on_a_6300_only_the_current_episodes_answers_say_the_floor()
+    {
+        var c = Rig("FLEX-6300");
+        bool holding = true;
+        var held = HoldPowerAnswersWhile(c, () => holding);
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        var first = held.ToList();
+        held.Clear();
+        holding = false;
+        c.F.Rig.DummyLoadMode = false;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        Drain(c);
+        holding = true;
+        c.F.Rig.DummyLoadMode = true;                             // a second episode, its writes held too
+        Drain(c);
+        var second = held.ToList();
+        Assert.Equal(2, second.Count);
+        foreach (int seq in first) c.F.Vendor.ReplyOk(seq);       // the first episode's late answers
+        Drain(c);
+        Assert.DoesNotContain(_said, s => s.StartsWith("Dummy Load mode", StringComparison.Ordinal));
+        foreach (int seq in second) c.F.Vendor.ReplyOk(seq);
+        Drain(c);
+        Assert.Single(_said, s => s.StartsWith("Dummy Load mode on", StringComparison.Ordinal));
+    }
+
     /// <summary>A radio that has reported transmit power at 80 and tune power only as zero, with no transmit profile yet.</summary>
     private RadioCase RigWithAPlaceholderTuneZero(bool profileHeard)
     {

@@ -13281,6 +13281,9 @@ namespace Radios
         // A release made inside a check's restore whose power writes have not
         // yet been accepted (Codex round 2, 2026-10-30).
         private volatile bool _dummyLoadReleaseUnconfirmed;
+        // Stepped at every engagement and every release (repair round 7, item 2): an
+        // answer to one episode's floor writes says nothing once that episode is over.
+        private int _dummyLoadEpisode;
 
         public bool DummyLoadMode
         {
@@ -13331,6 +13334,7 @@ namespace Radios
                         // A new episode: the guard and the said-once warning
                         // start fresh (repair round 1, item 2).
                         lock (_transmitHoldLock) _powerHold.DummyLoadEngaged();
+                        int episode = System.Threading.Interlocked.Increment(ref _dummyLoadEpisode);
                         _savedRFPower = XmitPower;
                         _savedTunePower = TunePower;
                         int held = DummyLoadUnitsToHold();
@@ -13352,6 +13356,17 @@ namespace Radios
                             // cache keeps the power the radio reported.
                             WritePowerConfirmed(held, held, "DummyLoadMode", failure =>
                             {
+                                // Only for the episode these writes were made for, and
+                                // only while it is on (repair round 7, item 2): a reply
+                                // that comes after the mode was turned off, or after a
+                                // later engagement, says nothing about the mode now.
+                                if (System.Threading.Volatile.Read(ref _dummyLoadEpisode) != episode)
+                                {
+                                    Tracing.TraceLine("DummyLoadMode: the answer to an earlier episode's power writes ("
+                                        + (failure ?? "accepted") + "); Dummy Load mode is "
+                                        + (_dummyLoadMode ? "on again since" : "off") + ", so nothing is said", TraceLevel.Info);
+                                    return;
+                                }
                                 if (failure == null) { if (held > 0) SayDummyLoadHeldAtFloor(held); }
                                 else SayDummyLoadNotHeld();
                             });
@@ -13364,6 +13379,7 @@ namespace Radios
                     else
                     {
                         _dummyLoadMode = false;
+                        System.Threading.Interlocked.Increment(ref _dummyLoadEpisode);
                         // Written back through the power chokepoint, so capped
                         // by the ceiling that applies where the transmit slice
                         // is now (ruled 2026-12-15 19:38: one release record).
