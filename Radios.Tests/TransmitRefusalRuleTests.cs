@@ -319,6 +319,29 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void Every_release_is_counted_before_its_OFF_is_queued()
+        {
+            // #1419, repair round 3 (Codex's re-check): a release counted after
+            // its OFF was queued let a prompt OFF, and the receive it provoked,
+            // be read before the count moved, so the carrier's fall was taken
+            // for the radio ending the transmission on its own.
+            void CountedFirst(string file, string signature, string enqueue, string? after = null)
+            {
+                string src = Read(file);
+                int from = after == null ? 0 : src.IndexOf(after, StringComparison.Ordinal);
+                Assert.True(from >= 0, file + ": " + after + " not found");
+                string body = SourceMember.CSharp(src, signature, from);
+                int counted = body.IndexOf("NoteKeyOffAsked();", StringComparison.Ordinal);
+                int queued = body.IndexOf(enqueue, StringComparison.Ordinal);
+                Assert.True(queued > 0, signature + ": its OFF is not where this test reads it");
+                Assert.True(counted > 0 && counted < queued, signature + " queues its OFF before counting the release");
+            }
+            CountedFirst("Radios/FlexBase.cs", "public bool Transmit", "q.Enqueue((FunctionDel)", after: "private bool _Transmit;");
+            CountedFirst("Radios/FlexBase.PinnedWrites.cs", "public void TransmitAdmitted(object admission, bool value, string what)", "q.Enqueue((FunctionDel)");
+            CountedFirst("Radios/FlexBase.TeardownUnkey.cs", "public void UnkeyOwnCarrier(string why)", "q.Enqueue((FunctionDel)");
+        }
+
+        [Fact]
         public void The_radios_own_warning_reaches_the_decider()
         {
             string src = Read("Radios/FlexBase.cs");
