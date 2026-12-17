@@ -31,7 +31,7 @@ public sealed class DummyLoadCeilingTests : IDisposable
         _scope.Dispose();
     }
 
-    private RadioCase Rig(string model)
+    private RadioCase Rig(string model, string firstStatus = "transmit rfpower=100 tunepower=10")
     {
         var c = new RadioCase("dummy-load-" + Guid.NewGuid().ToString("N"));
         _cases.Add(c);
@@ -43,7 +43,7 @@ public sealed class DummyLoadCeilingTests : IDisposable
         c.F.Rig.Callouts.OperatorLicense = () => new LicenseConfig();
         c.F.Rig.TransmitHoldScheduleForTests = _ => { };
         c.F.Rig.TransmitHoldSaid += s => _said.Add(s);
-        c.F.Vendor.Status("transmit rfpower=100 tunepower=10");
+        c.F.Vendor.Status(firstStatus);
         Drain(c);
         c.F.Vendor.Transport.Written.Clear();
         return c;
@@ -575,5 +575,123 @@ public sealed class DummyLoadCeilingTests : IDisposable
         var c = Rig("FLEX-6300");
         MicTestFromADisplayedZero(c, dummyLoad: false);
         Assert.Empty(c.F.Rig.CheckPutBacksOwed());
+    }
+
+    // ---- repair round 6, item 3: no power claim from a stale or placeholder reading ----
+
+    /// <summary>
+    /// Codex's re-check of round 5: Dummy Load mode engages on a FLEX-6300, and the
+    /// radio reports transmit power at 80 after the floor's write went out and
+    /// before it answered. Both writes are then accepted, but the transmit one is
+    /// unsettled and the radio's last word is 80: "power is held at 1 watt" is not
+    /// the radio's word, so the limit is said instead.
+    /// </summary>
+    [Fact]
+    public void On_a_6300_the_floor_is_not_said_as_held_when_the_radio_last_said_80()
+    {
+        var c = Rig("FLEX-6300");
+        var held = new List<int>();
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("transmit set", StringComparison.Ordinal)) held.Add(c.F.Vendor.LastSequence);
+            else answer!(command);
+        };
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+        c.F.Vendor.Status("transmit rfpower=80");                 // before the answers
+        foreach (int seq in held.ToList()) c.F.Vendor.ReplyOk(seq);
+        Drain(c);
+        Assert.Equal(80, c.F.Rig.RfPowerRadioWord);
+        Assert.Contains(Lexicon.Get("audio.transmit_hold.dummy_load_floor_limit", ("watts", "1 watt")), _said);
+        Assert.DoesNotContain(_said, s => s.Contains("held at", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Control_on_a_6300_the_floor_the_radio_took_with_nothing_between_is_said_as_held()
+    {
+        var c = Rig("FLEX-6300");
+        var held = new List<int>();
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("transmit set", StringComparison.Ordinal)) held.Add(c.F.Vendor.LastSequence);
+            else answer!(command);
+        };
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        foreach (int seq in held.ToList()) c.F.Vendor.ReplyOk(seq);
+        Drain(c);
+        Assert.Equal(new[] { Lexicon.Get("audio.transmit_hold.dummy_load_floor", ("watts", "1 watt")) }, _said);
+    }
+
+    /// <summary>A radio that has reported transmit power at 80 and tune power only as zero, with no transmit profile yet.</summary>
+    private RadioCase RigWithAPlaceholderTuneZero(bool profileHeard)
+    {
+        var c = Rig("FLEX-8600", "transmit rfpower=80 tunepower=0");
+        long now = 1_000_000;
+        c.F.Rig.PowerReportClock = () => now;
+        Field(c.F.Rig, "_firstPowerReportMs", now);
+        now += FlexBase.PlaceholderWindowMs;                      // the window has closed: a reading, not evidence
+        if (profileHeard) Field(c.F.Rig, "_transmitProfileHeard", true);
+        Assert.True(c.F.Rig.TunePowerReported);
+        return c;
+    }
+
+    /// <summary>
+    /// Codex's re-check of round 5: a provisional startup tune zero, taken as a
+    /// reading once the window closed, became the radio's word, and Dummy Load
+    /// mode's warning said "Tune power is at zero, so nothing goes out" from it.
+    /// </summary>
+    [Fact]
+    public void The_dummy_load_warning_never_says_zero_from_a_startup_placeholder()
+    {
+        var c = RigWithAPlaceholderTuneZero(profileHeard: false);
+        c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        string said = Assert.Single(_said);
+        Assert.Contains("Transmit power is at 80 watts", said, StringComparison.Ordinal);
+        Assert.Contains("Tune power is not known yet", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(Lexicon.Get("audio.transmit_hold.no_rf"), said, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Control_an_established_tune_zero_is_said_as_zero()
+    {
+        var c = RigWithAPlaceholderTuneZero(profileHeard: true);
+        c.F.Vendor.Status("transmit tx_rf_power_changes_allowed=0");
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        string said = Assert.Single(_said);
+        Assert.Contains("Tune power is at " + Lexicon.Get("audio.transmit_hold.no_rf"), said, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// And the equal-value write check never takes a placeholder zero as settled:
+    /// a write of zero is sent, because the radio may not be at zero at all.
+    /// </summary>
+    [Fact]
+    public void A_write_of_zero_over_a_placeholder_zero_is_sent()
+    {
+        var c = RigWithAPlaceholderTuneZero(profileHeard: false);
+        // Nor does a field's refusal claim the power is held at it.
+        Assert.Null(c.F.Rig.PowerTheRadioConfirmed(tune: true));
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.TunePower = 0;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set tunepower=0" }, PowerCommands(c));
+        // The radio accepted it: now zero is its word.
+        Assert.Equal(0, c.F.Rig.PowerTheRadioConfirmed(tune: true));
+    }
+
+    [Fact]
+    public void Control_a_write_of_zero_over_an_established_zero_is_not_sent()
+    {
+        var c = RigWithAPlaceholderTuneZero(profileHeard: true);
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.TunePower = 0;
+        Drain(c);
+        Assert.Empty(PowerCommands(c));
+        Assert.Equal(0, c.F.Rig.PowerTheRadioConfirmed(tune: true));
     }
 }

@@ -3402,6 +3402,7 @@ namespace Radios.Tests
                 "audio.transmit_hold.filter_receive",
                 "audio.transmit_hold.filter_both",
                 "audio.transmit_hold.dummy_load_floor",
+                "audio.transmit_hold.dummy_load_floor_limit",
                 "audio.ptt.blocked_sixty_meter_power",
                 "audio.ptt.blocked_thirty_meter_power",
                 "audio.ptt.blocked_by_license_power",

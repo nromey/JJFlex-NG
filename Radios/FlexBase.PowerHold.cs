@@ -857,11 +857,25 @@ namespace Radios
         }
 
         /// <summary>Dummy Load mode engaged at the radio's floor rather than zero: said
-        /// once, never silenced (ruled 2026-12-15 19:36).</summary>
+        /// once, never silenced (ruled 2026-12-15 19:36). Says the power is HELD only
+        /// when the radio's own word on both powers is the floor; otherwise it says the
+        /// limit and claims nothing (repair round 6, item 3).</summary>
+        /// <remarks>Codex's re-check of round 5: the floor's write was accepted after
+        /// the radio reported 80, so the acceptance is unsettled and the radio's last
+        /// word is 80, yet "power is held at 1 watt" was said from the acceptance
+        /// alone. Inside a check's restore the sentence comes before any answer, so
+        /// it says the limit there too.</remarks>
         private void SayDummyLoadHeldAtFloor(int units)
         {
-            string sentence = Lexicon.Get("audio.transmit_hold.dummy_load_floor",
-                ("watts", TransmitHoldSentences.Watts(units, CurrentPowerScale())));
+            int? rf = PowerTheRadioIsSurelyAt(rf: true), tune = PowerTheRadioIsSurelyAt(rf: false);
+            bool held = rf == units && tune == units;
+            if (!held)
+                Tracing.TraceLine("DummyLoadMode: the floor of " + units + " units is not said as held: the radio's word is transmit "
+                    + (rf?.ToString() ?? "not known") + ", tune " + (tune?.ToString() ?? "not known"), TraceLevel.Info);
+            var scale = CurrentPowerScale();
+            string sentence = held
+                ? Lexicon.Get("audio.transmit_hold.dummy_load_floor", ("watts", TransmitHoldSentences.Watts(units, scale)))
+                : Lexicon.Get("audio.transmit_hold.dummy_load_floor_limit", ("watts", TransmitHoldSentences.LimitWatts(units, scale)));
             Tracing.TraceLine("PowerHold says: " + sentence, TraceLevel.Info);
             SayTransmitHold(sentence, ordinary: false);
         }

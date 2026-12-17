@@ -186,6 +186,9 @@ namespace Radios
         private sealed class RadioPowerWordState
         {
             public int Word = -1;
+            /// <summary>The word is the radio's acceptance of a write of ours, not a
+            /// status report, so a zero in it is no placeholder (repair round 6, item 3).</summary>
+            public bool WordIsAcceptance;
             public long Reports, Sends, AcceptedSend;
             public readonly System.Collections.Generic.Dictionary<long, int> Out = new();
             /// <summary>Writes accepted with a genuine report between their send and
@@ -208,6 +211,7 @@ namespace Radios
             lock (s)
             {
                 s.Word = value;
+                s.WordIsAcceptance = false;
                 s.Reports++;
                 // After every acceptance already counted: newer than all of them.
                 // Never after a write still unanswered, whatever this value (repair
@@ -318,7 +322,7 @@ namespace Radios
             var s = WordOf(rf);
             lock (s)
             {
-                if (s.Word != value) return false;
+                if (s.Word != value || PlaceholderZero(rf, s)) return false;
                 foreach (int o in s.Out.Values) if (o != value) return false;
                 foreach (int u in s.Unsettled.Values) if (u != value) return false;
                 return true;
@@ -336,8 +340,21 @@ namespace Radios
         private int? PowerTheRadioIsSurelyAt(bool rf)
         {
             var s = WordOf(rf);
-            lock (s) return s.Word >= 0 && HighestUnsettled(s) <= s.Word ? s.Word : null;
+            lock (s) return s.Word >= 0 && !PlaceholderZero(rf, s) && HighestUnsettled(s) <= s.Word ? s.Word : null;
         }
+
+        /// <summary>
+        /// The radio's word is a zero that may be one of the connect's placeholders
+        /// (repair round 6, item 3): reported, not accepted from a write of ours, and
+        /// not yet established by evidence (a non-zero seen, or the transmit profile
+        /// heard; never elapsed time). Codex's re-check of round 5: a provisional
+        /// startup tune zero became the radio's word, so Dummy Load mode's warning
+        /// said "zero, so nothing goes out" from it and a write of zero was skipped as
+        /// already there. A placeholder is not the radio's word for a sentence or a
+        /// skipped write. Under the state's lock.
+        /// </summary>
+        private bool PlaceholderZero(bool rf, RadioPowerWordState s) =>
+            s.Word == 0 && !s.WordIsAcceptance && !(rf ? TransmitZeroIsEstablished : TuneZeroIsEstablished);
 
         /// <summary>
         /// The power the radio itself last reported or accepted, in units, for a
@@ -345,7 +362,13 @@ namespace Radios
         /// which shows a write before the radio has taken it. Null when the radio
         /// has said nothing on this connection.
         /// </summary>
-        public int? PowerTheRadioConfirmed(bool tune) => tune ? TunePowerRadioWord : RfPowerRadioWord;
+        public int? PowerTheRadioConfirmed(bool tune)
+        {
+            // A placeholder zero is not the radio's word, so a field's refusal never
+            // says "held at zero" from one (repair round 6, item 3).
+            var s = WordOf(!tune);
+            lock (s) return s.Word >= 0 && !PlaceholderZero(!tune, s) ? s.Word : null;
+        }
 
         /// <summary>The highest the radio may be at, counting writes of ours not yet answered (<see cref="RfPowerMayBeAt"/>).</summary>
         public int? PowerTheRadioMayBeAt(bool tune) => tune ? TunePowerMayBeAt : RfPowerMayBeAt;
@@ -398,6 +421,7 @@ namespace Radios
                     return;
                 }
                 s.Word = ticket.Value;
+                s.WordIsAcceptance = true;
             }
         }
 
@@ -412,7 +436,7 @@ namespace Radios
         private void ForgetRadioPowerWords()
         {
             foreach (var s in new[] { _rfWord, _tuneWord })
-                lock (s) { s.Word = -1; s.Out.Clear(); s.Unsettled.Clear(); s.AcceptedSend = s.Sends; }
+                lock (s) { s.Word = -1; s.WordIsAcceptance = false; s.Out.Clear(); s.Unsettled.Clear(); s.AcceptedSend = s.Sends; }
         }
 
         private void NoteTransmitProfileEvent(string? selection)
