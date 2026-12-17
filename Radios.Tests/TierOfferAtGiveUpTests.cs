@@ -147,7 +147,12 @@ namespace Radios.Tests
             Assert.DoesNotContain("CancelRequested", guardLine); // the helper dismisses a cancel, saying why
 
             // It is handed the real state, and a Yes re-plans through the shared helper.
-            string args = core.Substring(call, 700);
+            // The call's own text, to its closing argument: a fixed 700
+            // characters lost the last one when the open's commit grew its
+            // cancel question (junk box batch 34, repair round 6).
+            int end = core.IndexOf("End If", call, StringComparison.Ordinal);
+            Assert.True(end > call, "the call's block was not found");
+            string args = core.Substring(call, end - call);
             Assert.Contains(".PendingTierOffer", args);
             Assert.Contains(".CancelRequested", args);
             Assert.Contains(".IsConnected", args);
