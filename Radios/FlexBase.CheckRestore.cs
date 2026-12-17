@@ -350,7 +350,11 @@ public partial class FlexBase
         internal void NotSent(string command, string why) { lock (_gate) _notSent ??= "'" + command + "' was not sent: " + why; }
 
         /// <summary>Null when every write was sent and the radio acknowledged each; otherwise the first reason it was not.</summary>
-        internal async Task<string> FirstFailureAsync(TimeSpan bound)
+        /// <param name="alreadySet">Asked of a reply that is not success (#1444,
+        /// repair round three): true counts it as accepted. The check's power
+        /// writes pass their claim's judgement of the radio's "already set"
+        /// answer; null for every other caller.</param>
+        internal async Task<string> FirstFailureAsync(TimeSpan bound, Func<string, uint, bool> alreadySet = null)
         {
             (string Command, Task<StationConnect.CommandReply> Reply)[] sent;
             lock (_gate)
@@ -365,7 +369,7 @@ public partial class FlexBase
                 if (left > TimeSpan.Zero) await Task.WhenAny(reply, Task.Delay(left)).ConfigureAwait(false);
                 if (!reply.IsCompletedSuccessfully) return WriteNotAnswered(command);
                 var r = reply.Result;
-                if (!r.Acknowledged) return WriteRejected(command, r);
+                if (!r.Acknowledged && alreadySet?.Invoke(command, r.Code) != true) return WriteRejected(command, r);
             }
             return null;
         }

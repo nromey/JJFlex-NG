@@ -8971,6 +8971,11 @@ namespace Radios
             // still governs it: asked again here, with the write, after
             // everything queued ahead of the key has run. Null for every other key.
             var powerClaim = TakeKeyPowerClaim();
+            // And asked once more at the bytes (repair round three), under the
+            // transport's write gate, with nothing but memory read: a power route
+            // sent, or a different power reported, while the key waits at the gate
+            // withholds it there.
+            Func<string> claimAtTheBytes = powerClaim == null ? null : () => powerClaim.BrokenNow;
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
@@ -8991,7 +8996,7 @@ namespace Radios
                         keyedOn.Mox = true;
                         on = PinnedWritesSoFar > before;
                         _ownKeyRequested = true;
-                    });
+                    }, claimAtTheBytes);
                 }
                 finally
                 {
@@ -9001,7 +9006,10 @@ namespace Radios
                     // continues that carrier, so its end is this key's end. Only
                     // with no ON of ours outstanding did nothing go out.
                     var keyedOnConnection = keyedConnection as CommandConnection;
-                    bool continues = !on && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
+                    // A check's key never continues an earlier carrier (repair round
+                    // three): withheld for its power, it never went out, whatever
+                    // carrier of ours was up before it.
+                    bool continues = !on && powerClaim == null && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
                     if (on || continues ? key.NoteOnWritten(keyedOnConnection) : key.NoteNeverWent())
                         RaiseOwnKeyChanged();
                     if (continues)

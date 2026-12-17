@@ -139,15 +139,33 @@ internal sealed class ReportingRadio : IDisposable
 
         public override void Disconnect() { }
 
-        // The write-time gate (MIGRATION.md item 21), as the real adapters apply it.
+        // The write-time gate (MIGRATION.md item 21), and the pin's question at
+        // the bytes (item 25), as the real adapters apply them (#1444, repair
+        // round three): until then this fake skipped the question at the bytes,
+        // so a write it would refuse went out here.
         public override void Write(string msg)
         {
             var pin = CurrentPin;
             if (!AdmitWrite(CurrentConnection)) return;
+            // Where a write waits at the adapter's write gate, between its
+            // admission and its question at the bytes: a test plays what lands then.
+            AtTheGate?.Invoke(msg ?? "");
+            if (!AdmitAtTheBytes(pin, out string? refused))
+            {
+                ReportRefusal(pin, refused!);
+                lock (Refused) Refused.Add(msg ?? "");
+                return;
+            }
             ReportWrite(pin, true);
             lock (Written) Written.Add(msg ?? "");
             AfterWrite?.Invoke(msg ?? "");
         }
+
+        /// <summary>Called for each write at the adapter's write gate, before its question at the bytes (#1444, repair round three).</summary>
+        public Action<string>? AtTheGate;
+
+        /// <summary>Every command refused at the bytes, as it would have been sent (#1444, repair round three).</summary>
+        public readonly System.Collections.Generic.List<string> Refused = new();
 
         /// <summary>Every command written, as sent (integration fix 2).</summary>
         public readonly System.Collections.Generic.List<string> Written = new();

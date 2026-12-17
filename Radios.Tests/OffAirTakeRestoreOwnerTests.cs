@@ -40,7 +40,7 @@ public sealed class OffAirTakeRestoreOwnerTests : IDisposable
     /// other transverter input, the transmit antenna on the transverter port,
     /// 1 watt, full duplex on.
     /// </summary>
-    private static async Task<ListenbackRun> StartOffAir(RadioCase c)
+    private static async Task<ListenbackRun> StartOffAir(RadioCase c, bool refuseStream = false)
     {
         var radio = c.F.Vendor.Radio;
         Field(c.Tx.Panadapter, "_rx_antenna_list", new[] { "ANT1", "XVT-A", "XVT-B" });
@@ -56,6 +56,8 @@ public sealed class OffAirTakeRestoreOwnerTests : IDisposable
                 Field(c.F.Rig, "_RXVFO", 1); Field(c.F.Rig, "_TXVFO", 1);
                 c.F.Vendor.Reply(c.F.Vendor.LastSequence, 0, "0x40000000,0x42000000");
             }
+            else if (refuseStream && command.StartsWith("stream create type=dax_iq", StringComparison.Ordinal))
+                c.F.Vendor.Reply(c.F.Vendor.LastSequence, 0x50000001, "");
             else if (command.StartsWith("stream create type=dax_iq", StringComparison.Ordinal))
             {
                 c.F.Vendor.ReplyOk(c.F.Vendor.LastSequence);
@@ -271,5 +273,32 @@ public sealed class OffAirTakeRestoreOwnerTests : IDisposable
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
         return File.ReadAllText(Path.Combine(dir!.FullName, relative));
+    }
+
+    // ── #1444, repair round three: the take's 1 W claim ends with the take ─
+
+    [Fact]
+    public async Task The_take_stopping_releases_its_one_watt_claim_before_its_restore()
+    {
+        using var c = new RadioCase("offair-claim-stop");
+        var run = await StartOffAir(c);
+        var claim = c.F.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim); // positive control: the take holds its 1 W claim while it stands
+        Assert.Null(c.F.Rig.CheckPowerClaimRefusal(claim));
+
+        Assert.True(await c.Pump(Stopped(run, "operator-stop")));
+
+        Assert.Null(c.F.Rig.LoopbackPowerClaim);
+        Assert.NotNull(c.F.Rig.CheckPowerClaimRefusal(claim)); // let go: it keys nothing more
+    }
+
+    [Fact]
+    public async Task A_take_whose_start_is_rolled_back_holds_no_one_watt_claim()
+    {
+        using var c = new RadioCase("offair-claim-rollback");
+        await Assert.ThrowsAnyAsync<Exception>(() => StartOffAir(c, refuseStream: true));
+
+        Assert.Contains("transmit set rfpower=1", c.F.Vendor.Transport.Commands); // positive control: the claim's 1 W was set up
+        Assert.Null(c.F.Rig.LoopbackPowerClaim);
     }
 }

@@ -110,7 +110,14 @@ public sealed class UnifiedTakesReferenceEndTests
         // Round five repair 2 (7i-2): the session takes its own key's identity
         // the moment it keys, and its watcher asks that, not "transmitting".
         string start = Body(Dialog("CheckYourAudioDialog.Check.cs"), "public async Task<bool> StartAsync(");
-        int taken = start.IndexOf("_ownKeying = ReferenceKeying.Now(rig, _ptt);", StringComparison.Ordinal);
+        // #1444 repair round three put an await (the key's own answer) between
+        // the key and Keyed, so the identity is taken with no await since
+        // KeyForCheck and handed to the session between its last await and Keyed.
+        int asked = start.IndexOf("_ptt.KeyForCheck();", StringComparison.Ordinal);
+        int read = start.IndexOf("var keyingAtKey = ReferenceKeying.Now(rig, _ptt);", StringComparison.Ordinal);
+        Assert.True(asked >= 0 && read > asked, "the check's identity is not read after its key");
+        Assert.DoesNotContain("await ", start[asked..read]);
+        int taken = start.IndexOf("_ownKeying = keyingAtKey;", StringComparison.Ordinal);
         int keyed = start.IndexOf("_phase = Phase.Keyed;", StringComparison.Ordinal);
         int lastAwait = start.LastIndexOf("await ", keyed, StringComparison.Ordinal);
         Assert.True(taken > lastAwait && taken < keyed, "the check's identity is not taken between its last await and Keyed");
