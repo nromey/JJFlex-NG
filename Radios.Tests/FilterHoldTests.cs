@@ -1097,6 +1097,35 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 5, item 7: a finished owed put-back does not block the next ----
+
+    /// <summary>
+    /// Codex's re-check of round 4: reconnect off 60 m owing 3,300 from 2,900; the
+    /// radio takes it and the record goes. Then channel 1 narrows to 2,900 again, the
+    /// leave's put-back is denied through the whole settle, and filter changes come
+    /// back off 60 m: the newly owed 3,300 stayed on disk and nothing went out,
+    /// because the first put-back left its in-flight flag set.
+    /// </summary>
+    [Fact]
+    public void Two_owed_put_backs_on_one_connection_both_go()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((100, 3300), (100, 2900)));
+        To(c, 21.195);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+        DeniedThroughTheSettle(c);                       // channel 1 narrows to 2,900; the leave is denied
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+        Assert.Equal(2, c.F.Vendor.Transport.Commands.Count(x => x == "transmit set filter_low=100 filter_high=3300"));
+    }
+
     // ---- repair round 4, item 6: the put-back recovered when filter changes are allowed again ----
 
     /// <summary>Codex: denied through the whole 2 s leave settle on 20 m, then allowed.

@@ -352,7 +352,9 @@ namespace Radios
                     NoteTxFilterAccepted((low, high));
                     Tracing.TraceLine("FilterPutBack: the radio accepted the operator's transmit filter " + low + " to " + high
                         + ", owed from an earlier connection; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info);
-                    lock (_transmitHoldLock) { if (Equals(_owedFilter, owed)) _owedFilter = null; }
+                    // Finished: a later debt on this connection may go too (repair round
+                    // 5, item 7; every other ending already clears it).
+                    lock (_transmitHoldLock) { if (Equals(_owedFilter, owed)) _owedFilter = null; _owedFilterSending = false; }
                     SyncFilterPutBackRecord();
                 },
                 failed: (f, _) =>
