@@ -1225,4 +1225,80 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.Contains(CouldNotStart, said());
         });
     }
+
+    // ── Repair round four (#1444): the promise is in watts ────────────────
+
+    private static void Model(Bench b, string model) => Set(typeof(Radio), b.R.Radio, "_model", model);
+
+    [Fact]
+    public void An_Aurora_low_power_start_at_a_10_watt_cap_keys_at_setting_2_never_10()
+    {
+        OnItsOwnThread(() =>
+        {
+            // An AU-510's setting is a percentage of 500 W: setting 10 is 50 W.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Model(b, "AU-510");
+            Assert.Equal("AU-510", b.Rig.RadioModel);
+
+            Assert.True(b.Start());
+
+            Assert.True(b.Wrote("transmit set rfpower=2"), "the 10 W cap must be setting 2: " + string.Join(" / ", b.Commands));
+            Assert.DoesNotContain(b.Commands, c => c.StartsWith("transmit set rfpower=", StringComparison.Ordinal)
+                && int.Parse(c.Substring("transmit set rfpower=".Length), System.Globalization.CultureInfo.InvariantCulture) is > 2 and < 50);
+            Assert.True(b.Ptt.IsTransmitting, "an accepted cap must key");
+        });
+    }
+
+    [Fact]
+    public void An_Aurora_low_power_cap_under_its_5_watt_step_writes_nothing_and_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 4);
+            Model(b, "AU-510");
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            NeverKeyed(b);
+            Assert.DoesNotContain(b.Commands, c => c.StartsWith("transmit set rfpower", StringComparison.Ordinal));
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void An_Aurora_power_the_radio_accepted_at_10_does_not_keep_a_10_watt_cap()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The promise is held in settings on the radio's scale: an accepted
+            // 10 on an Aurora is 50 W, outside a 10 W cap (settings 0 to 2).
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Model(b, "AU-510");
+            var claim = b.Rig.CheckPowerWriteAcceptedAsync("a claim at 10", () =>
+            {
+                using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 10;
+            });
+            Assert.True(b.RunUntil(() => claim.IsCompleted));
+            var answer = claim.GetAwaiter().GetResult();
+            Assert.True(answer.Accepted);
+            Assert.NotNull(b.Rig.CheckPowerKeepsPromise(answer.Claim, new AudioCheckPowerPromise(0, 10)));
+            b.Rig.ReleaseCheckPowerClaim(answer.Claim);
+        });
+    }
+
+    [Fact]
+    public void Control_a_FLEX_8600_low_power_start_at_a_10_watt_cap_keys_at_10_as_today()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Model(b, "FLEX-8600");
+
+            Assert.True(b.Start());
+
+            Assert.True(b.Wrote("transmit set rfpower=10"));
+            Assert.True(b.Ptt.IsTransmitting, "an accepted cap must key");
+        });
+    }
 }

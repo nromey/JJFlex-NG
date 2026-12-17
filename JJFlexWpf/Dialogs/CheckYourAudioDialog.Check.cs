@@ -1815,19 +1815,45 @@ public partial class CheckYourAudioDialog
                 // still rides the dummy load there (RadioPowerFloor.IsZeroWattException).
                 int currentPower = rig.XmitPower;
                 bool theirDummyLoad = rig.DummyLoadMode;
+                // What a setting means on this radio (#1444, repair round four):
+                // an Aurora's 0 to 100 is a percentage of 500 W, so every watt
+                // below is turned into settings through this one scale.
+                var scale = rig.CheckPowerScale;
                 var power = AudioCheckPowerRule.Plan(rig.RadioModel, _method, _powerMode, _lowPowerWatts,
-                    currentPower, theirDummyLoad);
+                    currentPower, theirDummyLoad, scale);
                 // What this check promises to key at (#1444, repair round three):
-                // zero, the floor, or at or under the cap. Never read from the app.
+                // zero, the floor, or at or under the cap, in watts at the antenna
+                // connector. Never read from the app. And the radio's settings
+                // that keep it (repair round four).
                 var promise = AudioCheckPowerRule.Promise(rig.RadioModel, _method, _powerMode, _lowPowerWatts);
+                var promisedSettings = AudioCheckPowerRule.Settings(promise, scale);
                 // A level above the radio's power changes nothing, and that is
-                // said once the check is on the air (#567).
+                // said once the check is on the air (#567), in watts.
                 capChangesNothing = AudioCheckPowerRule.CapLeavesPowerUnchanged(rig.RadioModel, _method,
-                    _powerMode, _lowPowerWatts, currentPower, theirDummyLoad);
-                if (capChangesNothing) capUnchangedPower = currentPower;
-                JJTrace.Tracing.TraceLine("AudioCheck: power " + _powerMode + " on " + rig.RadioModel + ", at "
-                    + currentPower + (theirDummyLoad ? " in dummy load" : "") + ": " + power,
+                    _powerMode, _lowPowerWatts, currentPower, theirDummyLoad, scale);
+                if (capChangesNothing) capUnchangedPower = (int)Math.Round(scale.WattsAt(currentPower));
+                JJTrace.Tracing.TraceLine("AudioCheck: power " + _powerMode + " on " + rig.RadioModel + " (" + scale.Source
+                    + "), at setting " + currentPower + (theirDummyLoad ? " in dummy load" : "") + ": " + power
+                    + "; promise " + promise + " is " + promisedSettings,
                     System.Diagnostics.TraceLevel.Info);
+                // A promise this radio cannot keep is refused before anything is
+                // written (#1444, repair round four): a Low power level under an
+                // Aurora's 5 W step would have to become no power at all.
+                // WORDS ITEM for Codex (#1444): round one's stopgap again; the
+                // true sentence says the level is under this radio's smallest step.
+                if (AudioCheckPowerRule.Unkeepable(rig.RadioModel, _method, _powerMode, _lowPowerWatts,
+                        currentPower, theirDummyLoad, scale) is { } unkeepable)
+                {
+                    JJTrace.Tracing.TraceLine("AudioCheck: nothing written and nothing keyed: " + unkeepable,
+                        System.Diagnostics.TraceLevel.Warning);
+                    RestoreWhenReceiving(rig);
+                    if (Records && !recorderAlreadyRunning)
+                        await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                    if (start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                        ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                            VerbosityLevel.Critical);
+                    return false;
+                }
                 if (power.Act == AudioCheckPowerAct.EngageDummyLoad)
                 {
                     // The powers the dummy load will put back, kept here too:
@@ -1902,7 +1928,7 @@ public partial class CheckYourAudioDialog
                     // Dummy Load stays theirs (never released, never re-engaged), and
                     // its zero is what it already asks of the radio. Refused, the
                     // radio is as it was and nothing keys.
-                    int asserted = AudioCheckPowerRule.ReassertWatts(promise, currentPower, theirDummyLoad);
+                    int asserted = AudioCheckPowerRule.ReassertSetting(promisedSettings, currentPower, theirDummyLoad);
                     powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
                     {
                         using (rig.AppInitiatedSettingChanges())

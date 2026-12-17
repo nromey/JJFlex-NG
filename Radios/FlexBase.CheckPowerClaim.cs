@@ -346,7 +346,14 @@ public sealed class CheckPowerClaim
     /// are accepted; the check makes no power write of its own after it, and
     /// anything that changes the power later breaks the claim on its own.
     /// </summary>
-    internal void Promise(AudioCheckPowerPromise promise)
+    /// <remarks>
+    /// Held in the radio's own 0 to 100 settings (#1444, repair round four):
+    /// <paramref name="settings"/> are the settings that keep the promise on
+    /// this radio's scale (<see cref="AudioCheckPowerRule.Settings"/>), so an
+    /// Aurora's accepted 10, about 50 W, does not keep a 10 W cap.
+    /// <paramref name="promise"/> says it in words for the trace.
+    /// </remarks>
+    internal void Promise(AudioCheckPowerSettings settings, string promise)
     {
         lock (_gate)
         {
@@ -355,9 +362,9 @@ public sealed class CheckPowerClaim
                 BreakLocked("no transmit power of the check's own was seen to hold against its promise of " + promise);
                 return;
             }
-            if (!promise.Keeps(_rf.Value))
-                BreakLocked("the radio accepted transmit power " + _rf.Value.ToString(CultureInfo.InvariantCulture)
-                    + ", which is not the check's promise of " + promise);
+            if (!settings.Keeps(_rf.Value))
+                BreakLocked("the radio accepted transmit power setting " + _rf.Value.ToString(CultureInfo.InvariantCulture)
+                    + ", which is not the check's promise of " + promise + " (" + settings + ")");
         }
     }
 
@@ -464,9 +471,37 @@ public partial class FlexBase
     public string? CheckPowerKeepsPromise(CheckPowerClaim? claim, AudioCheckPowerPromise promise)
     {
         if (claim == null) return "no power the radio accepted is held for the check";
-        claim.Promise(promise);
+        // The promise is in watts; the claim holds a setting. Turned into
+        // settings on this radio's scale in the one place (#1444, repair round four).
+        var scale = CheckPowerScale;
+        claim.Promise(AudioCheckPowerRule.Settings(promise, scale), promise + " on " + scale.Source);
         return CheckPowerClaimRefusal(claim);
     }
+
+    /// <summary>
+    /// What a 0 to 100 power setting means on this radio, for an Audio Check's
+    /// promise (#1444, repair round four): the MODEL's scale, 100 W, or an
+    /// Aurora's 500 W (<see cref="PowerScale.For"/> with no reported maximum).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>No reported maximum on this branch, on purpose.</b> A reported
+    /// maximum may only RAISE the model's, and every model in the table is
+    /// already at its own (the 8600 reports 100; an AU-510 reports 500, its
+    /// model's). Lane B (<c>junkbox/2026-12-15-power-caps</c>) owns the
+    /// reading of the radio's report, only after a change event was seen
+    /// (FlexLib's own value starts at a default of 100 that is not a report),
+    /// and resets it with the connection. Building a second copy of that here
+    /// would leave two answers to merge.
+    /// </para>
+    /// <para>
+    /// <b>MERGE NOTE:</b> when lane B merges, this becomes lane B's
+    /// <c>CurrentPowerScale()</c>, and <c>Radios/PowerScale.cs</c> is deleted
+    /// in favour of lane B's <c>PowerCeiling.cs</c> (the duplicate type is the
+    /// build error that says so).
+    /// </para>
+    /// </remarks>
+    public PowerScale CheckPowerScale => PowerScale.For(RadioModel, null);
 
     /// <summary>
     /// The 1 W the current Loopback arrangement (the Loopback Check's or an off-air
@@ -553,8 +588,18 @@ public partial class FlexBase
         Tracing.TraceLine("Check power " + held.Name + ": released, " + why, System.Diagnostics.TraceLevel.Info);
     }
 
-    /// <summary>What Loopback and the off-air take promise to key at: 1 W (#1444, repair round three).</summary>
-    private static readonly AudioCheckPowerPromise LoopbackPowerPromise = new(1, 1);
+    /// <summary>
+    /// What Loopback and the off-air take promise to key at: 1 W, or the
+    /// nearest the radio allows, which is the lowest setting above zero, 1
+    /// (#1444, repairs three and four). Held as a SETTING, not converted
+    /// through the PA's scale: the arrangements transmit on a transverter
+    /// port (<c>txant=XVT...</c>), where the setting is a fraction of the
+    /// port's drive ceiling, not of the PA (see
+    /// <see cref="AudioCheckPowerSettings.LowestStep"/>).
+    /// </summary>
+    private static readonly AudioCheckPowerSettings LoopbackPowerPromise = AudioCheckPowerSettings.LowestStep;
+
+    private const string LoopbackPowerPromiseWords = "1 W, the lowest step above zero, on the transverter port";
 
     private CheckPowerClaim OpenAcceptedRawPowerClaim(string name, Radio radio, object? connection, int watts)
     {
@@ -562,7 +607,7 @@ public partial class FlexBase
         claim.Hold(watts);
         claim.Arm(readingMustAgree: false);
         // The off-air take promises 1 W (#1444, repair round three).
-        claim.Promise(LoopbackPowerPromise);
+        claim.Promise(LoopbackPowerPromise, LoopbackPowerPromiseWords);
         return claim;
     }
 }
@@ -602,7 +647,7 @@ public partial class FlexBase
             using (AppInitiatedSettingChanges()) XmitPower = 1;
         }).ConfigureAwait(false);
         // Loopback promises 1 W (#1444, repair round three), held like a check's.
-        if (power.Accepted) power.Claim?.Promise(LoopbackPowerPromise);
+        if (power.Accepted) power.Claim?.Promise(LoopbackPowerPromise, LoopbackPowerPromiseWords);
         HoldLoopbackPowerClaim(power.Accepted ? power.Claim : null);
         return power.Accepted;
     }
