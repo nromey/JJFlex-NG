@@ -49,6 +49,71 @@ namespace Radios
         private long _tuneWriteGen;
         private bool _tuneOnQueued;
 
+        // ── A tune ON whose NotKeyed answer was already said (#1442; #1419
+        // repair round 4) ──
+        //
+        // Codex's re-check held the command queue across the tune's 1.5 s
+        // answer: the radio read NotReady, the watch said the refusal, the
+        // radio then read Ready, and the queue wrote "transmit tune 1" - a
+        // carrier the operator had just been told did not happen. A later
+        // write's generation cannot stand in for this: nothing later is
+        // written. So each tune ON is numbered when asked, the answer revokes
+        // every ON up to its own number, and the ON asks at its bytes, under
+        // the transport's write gate, whether it was revoked: a revocation
+        // either comes first and the ON never goes, or the ON has begun (the
+        // writer is called straight after that question). Nothing here waits:
+        // the revocation is a number, never the write lock, which a write holds
+        // across its bytes.
+        private long _tuneOnsAsked;
+        private long _tuneOnsRevokedThrough;
+        private long _latestQueuedTuneOn;
+
+        /// <summary>
+        /// The number of the latest tune ON asked for (#1442). A door that
+        /// answers a tune reads it right after asking, and revokes through it
+        /// (<see cref="RevokeTuneOnsThrough"/>) when the answer is that the
+        /// tune did not key.
+        /// </summary>
+        public long TuneOnsAsked => System.Threading.Interlocked.Read(ref _tuneOnsAsked);
+
+        /// <summary>For tests and the trace: tune ONs dropped because their NotKeyed answer came first.</summary>
+        internal int TuneOnsDroppedAfterTheirAnswer { get; private set; }
+
+        private bool TuneOnRevoked(long number) =>
+            number != 0 && number <= System.Threading.Interlocked.Read(ref _tuneOnsRevokedThrough);
+
+        /// <summary>
+        /// The tune numbered <paramref name="through"/>, and every tune ON asked
+        /// before it, has been answered NotKeyed and the operator told so
+        /// (#1442): any of them still on its way to the radio is dropped, at
+        /// the latest at its bytes. A tune ON asked after this is untouched,
+        /// and an OFF is never revoked. Never waits.
+        /// </summary>
+        public void RevokeTuneOnsThrough(long through, string why)
+        {
+            if (through <= 0) return;
+            long seen;
+            do
+            {
+                seen = System.Threading.Interlocked.Read(ref _tuneOnsRevokedThrough);
+                if (seen >= through) return;
+            }
+            while (System.Threading.Interlocked.CompareExchange(ref _tuneOnsRevokedThrough, through, seen) != seen);
+            // The queued-ON flag, cleared now when the write lock is free and
+            // the latest queued tune write is one of these ONs; otherwise the
+            // revoked ON clears it when the queue reaches it.
+            if (System.Threading.Monitor.TryEnter(_tuneWriteGate))
+            {
+                try
+                {
+                    if (_tuneOnQueued && _latestQueuedTuneOn != 0 && _latestQueuedTuneOn <= through) _tuneOnQueued = false;
+                }
+                finally { System.Threading.Monitor.Exit(_tuneWriteGate); }
+            }
+            JJTrace.Tracing.TraceLine("TuneWrite: tune ONs through number " + through + " revoked - " + why
+                + "; one still queued is dropped, at the latest at its bytes", System.Diagnostics.TraceLevel.Info);
+        }
+
         /// <summary>
         /// Queue one write of FlexLib's tune flag. A later write revokes an ON
         /// that has not yet run: it is dropped, never sent after a stop. An OFF
@@ -69,10 +134,13 @@ namespace Radios
             Radio owner = theRadio;
             object connection = owner?.CurrentCommandConnection;
             long gen;
+            // Numbered when asked (#1442), so its answer can revoke it.
+            long onNumber = value ? System.Threading.Interlocked.Increment(ref _tuneOnsAsked) : 0;
             lock (_tuneWriteGate)
             {
                 gen = ++_tuneWriteGen;
                 _tuneOnQueued = value;
+                _latestQueuedTuneOn = onNumber;
             }
             NoteTuneRequest(value);
             // A tune carrier is a transmission too (#863 S1, repair round 6).
@@ -101,6 +169,15 @@ namespace Radios
                     if (value && !latest)
                     {
                         JJTrace.Tracing.TraceLine("TuneWrite: an ON for the " + what + " was revoked by a later write before it ran", System.Diagnostics.TraceLevel.Info);
+                        return;
+                    }
+                    // Its answer already said it did not key (#1442).
+                    if (value && TuneOnRevoked(onNumber))
+                    {
+                        TuneOnsDroppedAfterTheirAnswer++;
+                        JJTrace.Tracing.TraceLine("TuneWrite: an ON for the " + what + " (number " + onNumber
+                            + ") was dropped: the radio's NotKeyed answer to it was already said", System.Diagnostics.TraceLevel.Info);
+                        if (latest) _tuneOnQueued = false;
                         return;
                     }
                     if (value && TeardownHeldSilently(what))
@@ -137,15 +214,30 @@ namespace Radios
                         // Our tune ON goes out when the cache read off; a report may
                         // clear the cache again at once, so the request is what counts.
                         bool wasOn = radio.TXTune;
-                        // Whether it really went out (repair round 10, B16): a pin
-                        // with no question of its own, only to read the outcome.
+                        // Whether it really went out (repair round 10, B16), and
+                        // at its bytes whether its NotKeyed answer came first
+                        // (#1442): one decision with the revocation.
                         var tuneConnection = radio.CurrentCommandConnection;
-                        using (var pin = tuneConnection != null ? Flex.Smoothlake.FlexLib.CommandWritePin.Pin(tuneConnection) : null)
+                        bool revokedAtTheBytes = false;
+                        using (var pin = tuneConnection != null ? Flex.Smoothlake.FlexLib.CommandWritePin.Pin(tuneConnection,
+                            atTheBytes: () => TuneOnRevoked(onNumber) ? "the radio's NotKeyed answer to this tune was already said" : null) : null)
                         {
                             radio.TXTune = true;
                             tuneWritten = pin != null && pin.Written > 0;
+                            revokedAtTheBytes = pin != null && !tuneWritten && TuneOnRevoked(onNumber) && pin.Refusal != null;
                         }
-                        if (!wasOn) _ownTuneRequested = true;
+                        if (revokedAtTheBytes)
+                        {
+                            // FlexLib's setter caches before it sends, so its tune
+                            // flag reads on for a line never written; a forced OFF
+                            // puts the radio and the cache back to off.
+                            TuneOnsDroppedAfterTheirAnswer++;
+                            JJTrace.Tracing.TraceLine("TuneWrite: an ON for the " + what + " (number " + onNumber
+                                + ") was refused at its bytes: its NotKeyed answer was already said; a tune off follows",
+                                System.Diagnostics.TraceLevel.Info);
+                            WriteOwnOff(radio, r => r.SendTuneOff(), out _);
+                        }
+                        else if (!wasOn) _ownTuneRequested = true;
                     }
                     // An ordinary OFF, the emergency kill's included
                     // (TransmitKillSwitch.DropCarrier), is forced whenever a tune

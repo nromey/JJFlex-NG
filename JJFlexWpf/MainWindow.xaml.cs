@@ -7949,6 +7949,10 @@ public partial class MainWindow : UserControl
         Radios.TuneReading atPress = rig.ReadTuneStanding();
 
         Tracing.TraceLine("TuneAnswer: asked, the radio reads " + atPress, TraceLevel.Info);
+        // The tune ON this answer is for, numbered when it was asked just now
+        // (#1442): a NotKeyed answer revokes it, so a queued ON cannot go out
+        // after the operator has been told it did not.
+        long thisTuneOn = rig.TuneOnsAsked;
 
         // The tune key's carrier says its own sentence first (#1127), so its
         // "Tune on" waits behind it; from the toggle, "Tune on" is the lead.
@@ -7984,6 +7988,10 @@ public partial class MainWindow : UserControl
             }
             else if (step == Radios.TuneWatchStep.NotKeyed)
             {
+                // Before it is said (#1442): an ON for this tune still on its
+                // way is dropped, at the latest at its bytes, and never keys
+                // the radio after this sentence.
+                rig.RevokeTuneOnsThrough(thisTuneOn, "the tune's answer was NotKeyed");
                 // The on tone stays at the press; a refusal answers it with an
                 // error tone (Noel, 2026-10-31). Only a refusal: "no report
                 // yet" and "transmitting, not provably this tune" are not one.
