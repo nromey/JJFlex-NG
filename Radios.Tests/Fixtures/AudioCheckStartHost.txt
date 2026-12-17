@@ -301,6 +301,10 @@ public class FlexBase
         }
     }
     public IDisposable ZeroWattException(AudioCheckListenMethods method) { ZeroWattAsked = method; return new Empty(); }
+    // The check's power writes and the radio's answer (#1444): the writes are
+    // made, and this radio accepts them at once.
+    public Task<CheckPowerWriteAnswer> CheckPowerWriteAcceptedAsync(string name, Action writes)
+    { writes(); return Task.FromResult(new CheckPowerWriteAnswer(true, null)); }
     public AudioCheckListenMethods? ZeroWattAsked;
     public string RadioModel = "FLEX-8600";
     public bool CheckPowersReported = true;
