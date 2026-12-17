@@ -262,8 +262,12 @@ public sealed class OwedReleaseIdentityTests : IDisposable
     }
 
     [Fact]
-    public void Both_cw_senders_count_what_they_hand_on()
+    public void Both_cw_senders_count_only_text_that_went_out()
     {
+        // Round 8 pinned the count BEFORE the hand-on, so text the transport
+        // refused voided a clear it never followed. Round 9 (Codex's re-check
+        // of round 8: only a request that reached the bytes voids an owed
+        // release) counts it after the send, and only when it was written.
         AssertTheDeskIsSafe();
         var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
@@ -273,10 +277,18 @@ public sealed class OwedReleaseIdentityTests : IDisposable
         {
             int at = src.IndexOf(sender, StringComparison.Ordinal);
             Assert.True(at > 0, sender);
-            int send = src.IndexOf("cwx.Send(", at, StringComparison.Ordinal);
-            int count = src.IndexOf("Interlocked.Increment(ref _cwSends)", at, StringComparison.Ordinal);
-            Assert.True(count > at && count < send, sender + " counts the send before it hands it on");
+            int end = src.IndexOf("\n        }", at, StringComparison.Ordinal);
+            string body = src.Substring(at, end - at);
+            Assert.Contains("SendCwTextCounted(", body);
+            Assert.DoesNotContain("cwx.Send(", body);
+            Assert.DoesNotContain("_cwSends", body);
         }
+        int helper = src.IndexOf("private void SendCwTextCounted(", StringComparison.Ordinal);
+        Assert.True(helper > 0);
+        string h = src.Substring(helper, src.IndexOf("\n        }", helper, StringComparison.Ordinal) - helper);
+        int lastSend = h.LastIndexOf("cwx.Send(", StringComparison.Ordinal);
+        int count = h.IndexOf("if (written) System.Threading.Interlocked.Increment(ref _cwSends);", StringComparison.Ordinal);
+        Assert.True(count > lastSend && lastSend > 0, "counted after the send, and only when it was written");
     }
 
     // ── The Tune carrier button after a revoked ON whose clean-up off was withheld ──

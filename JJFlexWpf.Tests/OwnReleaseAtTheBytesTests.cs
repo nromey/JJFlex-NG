@@ -258,8 +258,17 @@ public sealed class OwnReleaseAtTheBytesTests : IDisposable
     }
 
     [Fact]
-    public void An_owed_release_is_dropped_when_a_newer_key_of_ours_is_asked()
+    public void An_owed_release_queued_ahead_of_a_newer_key_goes_first_and_the_newer_key_follows()
     {
+        // Until repair round 9 this pinned the owed release DROPPED at its run
+        // because the newer key had been ASKED. Codex's re-check of round 8
+        // showed that rule losing the release outright when the newer request
+        // never went out, and round 9's rule is that only a request that
+        // reached the bytes voids one. The newer key here was asked after the
+        // owed release was queued, so it is queued behind it: our OFF goes,
+        // and its ON follows, so it is not cut. The newer key that DOES go out
+        // first voids the release (the test below, and
+        // OwedReleaseNewestTests' controls).
         AssertTheDeskIsSafe();
         object admission = OurSendKeyed();
         AnotherStationReportsTransmitting();
@@ -269,14 +278,17 @@ public sealed class OwnReleaseAtTheBytesTests : IDisposable
 
         _r.Interlock(InterlockState.Ready);
         TxClient(0);
-        // Our newer key, asked before the owed release could run: the owed one
-        // must not cut it. Asked first, then the radio's report arrives.
         object again = _r.Rig.TransmitAdmissionNow();
         Assert.Equal(1, RigInt("OwedOwnReleasesQueuedAgain"));               // the Ready above queued it
         _r.Rig.TransmitAdmitted(again, true, "test: a newer send's key");
         _r.RunQueued();
-        Assert.Equal(0, WrittenCount("xmit 0"));                             // the owed release saw the newer key at its run
-        Assert.Equal(2, WrittenCount("xmit 1"));
+        Assert.Equal(1, WrittenCount("xmit 0"));                             // the owed release went
+        Assert.Equal(2, WrittenCount("xmit 1"));                             // and the newer key after it
+        lock (_r.Transport.Written)
+        {
+            var commands = _r.Transport.Written.Select(w => w.Substring(w.IndexOf('|') + 1).Trim()).ToList();
+            Assert.Equal("xmit 1", commands.Last(c => c is "xmit 0" or "xmit 1"));   // the newer key is not cut
+        }
     }
 
     [Fact]

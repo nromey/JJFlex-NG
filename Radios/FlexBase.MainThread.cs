@@ -831,8 +831,7 @@ namespace Radios
             if (!Transmit & (Vox == OffOnValues.off)) return;
 
             _cwSentThisConnection = true;
-            System.Threading.Interlocked.Increment(ref _cwSends);   // an owed clear from before this is void (#1442, repair round 8)
-            cwx.Send(c.ToString());
+            SendCwTextCounted(c.ToString());
 #if CWMonitor
             if (useCWMon)
             {
@@ -865,8 +864,7 @@ namespace Radios
             }
 
             _cwSentThisConnection = true;
-            System.Threading.Interlocked.Increment(ref _cwSends);   // an owed clear from before this is void (#1442, repair round 8)
-            cwx.Send(str);
+            SendCwTextCounted(str);
 #if CWMonitor
             //sentChars.Append(str);
             if (useCWMon)
@@ -874,6 +872,38 @@ namespace Radios
                 CWMon.Send(str);
             }
 #endif
+        }
+
+        /// <summary>
+        /// CW text handed to the keyer, and counted only when its command went
+        /// out (#1442, repair round 9): an owed clear of our CW queue from
+        /// before it is then void, because that text is what the operator
+        /// wants sent now. Counted as it was handed on until round 9, so text
+        /// the transport refused voided a clear it never followed. The count is
+        /// read from the pinned step this runs in (every admitted CW send runs
+        /// in one), or from a pin of its own.
+        /// </summary>
+        private void SendCwTextCounted(string text)
+        {
+            bool written;
+            if (t_stepPin != null)
+            {
+                int before = PinnedWritesSoFar;
+                cwx.Send(text);
+                written = PinnedWritesSoFar > before;
+            }
+            else if (theRadio?.CurrentCommandConnection is CommandConnection current)
+            {
+                using var pin = CommandWritePin.Pin(current);
+                cwx.Send(text);
+                written = pin.Written > 0 && pin.Refusal == null;
+            }
+            else
+            {
+                cwx.Send(text);
+                written = false;
+            }
+            if (written) System.Threading.Interlocked.Increment(ref _cwSends);
         }
 
         private void stopCW()

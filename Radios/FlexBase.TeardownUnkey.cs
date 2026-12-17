@@ -590,13 +590,13 @@ public partial class FlexBase
             // the bytes (#1442, repair round 7), by ReleaseOwnCarrier. Forced,
             // and retired only when it really went (round 8, #596 B13). Refused
             // for another station's carrier, it is owed until that carrier is
-            // reported gone, unless a newer key of ours is asked first.
+            // reported gone, unless a newer key of ours goes out first (round 9).
             bool off = false;
             long offMark = 0;
             string refused = ReleaseOwnCarrier(owner, connection, "the own-carrier unkey (" + why + ")",
                 () => OurCarrierToUnkey(owner, connection, why) ? null : NotOurs,
                 () => off = WriteOwnOff(owner, r => r.SendMoxOff(), out offMark),
-                stillOwed: () => _ownKeyRequested && ReferenceEquals(LatestOwnKey, offFor),
+                stillOwed: () => OwnKeyReleaseStillOwed(offFor),
                 again: Unkey, debtIdentity: offFor, transmissionsAtAsk: asked);
             if (refused == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); return; }
             refused ??= "the transport did not take it";
@@ -749,16 +749,19 @@ public partial class FlexBase
         Radio owner = radio;
         object connection = radio.CurrentCommandConnection;
         long sends = Interlocked.Read(ref _cwSends);
+        long clears = Interlocked.Read(ref _cwClearsWritten);
         void Clear()
         {
             // Through the one own-release helper (#1442, repair round 7): asked
             // before, at the transport's admission and at the bytes, and owed
             // while another station's carrier refuses it and this connection
-            // still has CW of ours to clear: once per connection, and not
-            // once new CW text has been handed on after it (repair round 8).
+            // still has CW of ours to clear: once per connection (the newest
+            // clear's, round 9), and not once new CW text or another clear has
+            // gone out after it (repair rounds 8 and 9).
             string refused = ReleaseOwnCarrier(owner, connection, "the clear of our CW queue",
-                () => OurCarrierToUnkey(owner, connection, "the CW queue") ? null : NotOurs, () => cwx?.ClearBuffer(),
-                stillOwed: () => _cwSentThisConnection && Interlocked.Read(ref _cwSends) == sends,
+                () => OurCarrierToUnkey(owner, connection, "the CW queue") ? null : NotOurs,
+                () => { int before = PinnedWritesSoFar; cwx?.ClearBuffer(); if (PinnedWritesSoFar > before) Interlocked.Increment(ref _cwClearsWritten); },
+                stillOwed: () => OwnCwClearStillOwed(sends, clears),
                 again: Clear, debtIdentity: CwClearDebt, endsACarrier: false);
             if (refused != null && refused != NotOurs)
                 Tracing.TraceLine("Teardown unkey (the CW queue): not sent; " + refused, TraceLevel.Info);

@@ -307,7 +307,7 @@ namespace Radios
                         if (unconditional)
                         {
                             // Unconditional: a safety stop never asks whose carrier it is.
-                            if (WriteOwnOff(radio, r => r.SendTuneOff(), out long offMark)) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); }
+                            if (WriteOwnOff(radio, r => r.SendTuneOff(), out long offMark)) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); NoteTuneWriteAtTheBytes(gen); }
                             // A link that is down takes nothing; the cache falls.
                             else radio.TXTune = false;
                         }
@@ -324,7 +324,13 @@ namespace Radios
                     if (tuneKey != null)
                     {
                         var tc = connection as Flex.Smoothlake.FlexLib.CommandConnection;
-                        if (tuneWritten || tuneKey.Previous?.OffUnwrittenOn(tc) == true) tuneKey.NoteOnWritten(tc);
+                        if (tuneWritten || tuneKey.Previous?.OffUnwrittenOn(tc) == true)
+                        {
+                            tuneKey.NoteOnWritten(tc);
+                            // It took effect: an owed tune off asked before it is
+                            // void (round 9). One asked and revoked is not.
+                            NoteTuneWriteAtTheBytes(gen);
+                        }
                         else tuneKey.NoteNeverWent();
                         // Its own OFF went out behind it (#1442, repair round 5).
                         if (offAfterItsAnswer) NoteOwnTuneOffWritten(tuneKey, offAfterItsAnswerMark);
@@ -358,7 +364,7 @@ namespace Radios
             bool written = false;
             long mark = 0;
             string refused = ReleaseOwnCarrier(radio, connection, "the tune off behind a refused tune", null,
-                () => written = WriteOwnOff(radio, r => r.SendTuneOff(), out mark),
+                () => { written = WriteOwnOff(radio, r => r.SendTuneOff(), out mark); if (written) NoteTuneWriteAtTheBytes(gen); },
                 stillOwed: () => OwnTuneOffOwed(gen),
                 again: () =>
                 {
@@ -393,7 +399,7 @@ namespace Radios
             long offMark = 0;
             string refused = ReleaseOwnCarrier(owner, connection, "the " + what + " off",
                 () => OurCarrierToUnkey(owner, connection, "the " + what + " off") ? null : NotOurs,
-                () => off = WriteOwnOff(owner, r => r.SendTuneOff(), out offMark),
+                () => { off = WriteOwnOff(owner, r => r.SendTuneOff(), out offMark); if (off) NoteTuneWriteAtTheBytes(gen); },
                 stillOwed: () => OwnTuneOffOwed(gen),
                 again: () =>
                 {
@@ -409,21 +415,51 @@ namespace Radios
                     + (refused ?? "the transport did not take it"), System.Diagnostics.TraceLevel.Info);
         }
 
-        /// <summary>An owed tune off of ours still stands: no tune write has been asked since generation <paramref name="gen"/>. Reads only.</summary>
-        private bool OwnTuneOffOwed(long gen) => System.Threading.Interlocked.Read(ref _tuneWriteGen) == gen;
+        /// <summary>
+        /// An owed tune off of ours still stands: no tune write of ours asked
+        /// after generation <paramref name="gen"/> has reached the bytes (round
+        /// 9, Codex's re-check of round 8). This asked "has any tune write been
+        /// ASKED since" until then, and a second Tune stop, itself refused for
+        /// the same other station's carrier, voided the first stop's debt while
+        /// writing nothing; a Tune asked and dropped before its writer voided a
+        /// queued clean-up the same way. Reads only.
+        /// </summary>
+        private bool OwnTuneOffOwed(long gen) => System.Threading.Interlocked.Read(ref _newestTuneWriteAtTheBytes) <= gen;
+
+        /// <summary>
+        /// The generation of the newest tune write of ours that reached the
+        /// bytes (round 9): an ON written, or continuing a tune of ours still
+        /// up, or an off written by any route, the safety stops' included.
+        /// </summary>
+        private long _newestTuneWriteAtTheBytes;
+
+        /// <summary>The tune write of generation <paramref name="gen"/> reached the bytes (round 9). Never lowers the mark.</summary>
+        private void NoteTuneWriteAtTheBytes(long gen)
+        {
+            long seen;
+            do
+            {
+                seen = System.Threading.Interlocked.Read(ref _newestTuneWriteAtTheBytes);
+                if (seen >= gen) return;
+            }
+            while (System.Threading.Interlocked.CompareExchange(ref _newestTuneWriteAtTheBytes, gen, seen) != seen);
+        }
 
         /// <summary>
         /// The tune write whose ON was revoked at its bytes and whose clean-up
         /// off was withheld, so FlexLib's tune flag reads on for a line never
-        /// written (repair round 8); 0 for none. Read under the tune write
-        /// lock: while it is still the latest write, that flag is not a tune
-        /// of ours.
+        /// written (repair round 8); 0 for none. Until a tune write of ours at
+        /// or after it reaches the bytes (round 9; "while it is still the
+        /// latest write" until then), that flag is not a tune of ours: a Tune
+        /// asked meanwhile that wrote nothing, because FlexLib's setter saw its
+        /// own stale cache, does not make it one.
         /// </summary>
         private long _tuneCacheNotOursForGen;
 
-        /// <summary>FlexLib's tune flag, unless it reads on only for a revoked ON never written (<see cref="_tuneCacheNotOursForGen"/>). Under the tune write lock.</summary>
+        /// <summary>FlexLib's tune flag, unless it reads on only for a revoked ON never written (<see cref="_tuneCacheNotOursForGen"/>) and nothing of ours has reached the bytes since. Under the tune write lock.</summary>
         private bool TuneFlagIsOursLocked(Radio radio) =>
-            radio.TXTune && !(_tuneCacheNotOursForGen != 0 && _tuneCacheNotOursForGen == _tuneWriteGen);
+            radio.TXTune && !(_tuneCacheNotOursForGen != 0
+                && System.Threading.Interlocked.Read(ref _newestTuneWriteAtTheBytes) < _tuneCacheNotOursForGen);
 
         /// <summary>
         /// For a display only (#1442, repair round 6): whether a tune of ours is

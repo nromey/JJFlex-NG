@@ -32,8 +32,10 @@ public partial class FlexBase
     //   clear uses. A release refused because another station is
     //   transmitting is OWED, not forgotten: it is queued again when the
     //   radio next reports, on that connection, that no other station's
-    //   carrier is up, unless a newer key or tune of ours has been asked
-    //   since (which it would otherwise cut).
+    //   carrier is up, unless a newer key or tune of ours has gone out since
+    //   (which it would otherwise cut; "asked since" until round 9). A newer
+    //   one asked after the retry was queued is queued behind it, so its ON
+    //   follows our OFF.
     // - The question needs more than a leftover handle (Codex's note): a
     //   radio that names another client but reports receive (READY,
     //   RECEIVE or NOT_READY) has no carrier of anyone's up, so our release
@@ -76,9 +78,9 @@ public partial class FlexBase
     /// <param name="write">The write itself, run inside the pinned step.</param>
     /// <param name="stillOwed">Asked when the release would be owed, when the retry would be queued AND again when it runs on the command queue: false once a newer key or tune of ours, or an OFF by another route, has made this release unnecessary or harmful. A newer key asked after the run's question is queued behind this release, so its ON follows our OFF. Reads only.</param>
     /// <param name="again">Runs this same release again, from the top, on the command queue's thread.</param>
-    /// <param name="debtIdentity">What an owed release ends (repair round 8): a second debt with an equal identity on the same connection is not added. Null for none.</param>
+    /// <param name="debtIdentity">What an owed release ends (repair round 8): a second debt with an equal identity on the same connection takes the first one's place (round 9; it was not added until then). Null for none.</param>
     /// <param name="endsACarrier">True for an xmit 0 or a tune off, which an owed retry must not send over a transmission it did not ask for (repair round 8); false for the clear of our CW queue, which has its own rule.</param>
-    /// <param name="transmissionsAtAsk">The rig's <see cref="TransmissionsAsked"/> when the release was asked; an owed carrier release is dropped once it moves. Negative: read it now.</param>
+    /// <param name="transmissionsAtAsk">The rig's <see cref="TransmissionsAsked"/> when the release was asked; an owed carrier release is dropped once a transmission of ours asked after it has gone out (round 9; once the count moved, until then). Negative: read it now.</param>
     private string? ReleaseOwnCarrier(Radio? radio, object? connection, string what, Func<string?>? before, Action write,
         Func<bool>? stillOwed = null, Action? again = null, object? debtIdentity = null, bool endsACarrier = true,
         long transmissionsAtAsk = -1)
@@ -176,16 +178,77 @@ public partial class FlexBase
     /// <summary>The identity of the CW queue's clear: one owed per connection (repair round 8).</summary>
     private static readonly object CwClearDebt = new();
 
+    // ── Round 9: an obligation is voided only by what reached the bytes ──
+    //
+    // Codex's re-check of round 8 lost an owed release four ways, all one
+    // class. A second Tune stop moved the tune write generation, so the first
+    // stop's debt failed its own validity, and the second stop's debt, equal
+    // in identity, had been deduplicated away: no tune off at all after Ready.
+    // A second F12 after new CW text lost its clear the same way. A Tune asked
+    // and revoked before its writer voided an owed xmit 0, because "asked
+    // since" counted at the ask. And a Tune asked while the clean-up of a
+    // revoked one was queued voided that clean-up although the new Tune itself
+    // never went out. So, for every debt (key, tune and CW):
+    //
+    // 1. Deduplication keeps the NEWEST obligation, which was valid when it
+    //    was owed (it is owed only then), in place of the older one.
+    // 2. Only a request that reached the bytes voids one: a key or tune of
+    //    ours whose ON was written (or which continues a carrier of ours still
+    //    up), a tune write of ours that went out, an off of ours that went
+    //    out, CW text that went out, a clear that went out. A request that was
+    //    asked and then revoked, refused or withheld voids nothing.
+
+    /// <summary>
+    /// A key or tune of ours asked after <paramref name="asked"/> (its count
+    /// of transmissions asked) has taken effect: its ON was written, or it
+    /// continues a carrier of ours still up, whatever has happened since
+    /// (round 9). Walks <paramref name="latest"/>'s chain of keys asked after
+    /// that point; a key that never went out keeps its predecessor, so the
+    /// walk sees past it. Reads only.
+    /// </summary>
+    private static bool TookEffectSince(OwnKey? latest, long asked)
+    {
+        for (var k = latest; k != null && k.Origin > asked; k = k.Previous)
+            if (k.State is OwnKey.OnWritten or OwnKey.OffWritten) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// The release of our key <paramref name="offFor"/> still stands (round 9):
+    /// our ON is still unreleased, and no newer key of ours has taken effect.
+    /// A newer key that was asked and never went out leaves it standing; this
+    /// asked "is it still the latest key asked" until round 8.
+    /// </summary>
+    private bool OwnKeyReleaseStillOwed(OwnKey? offFor) =>
+        _ownKeyRequested && !TookEffectSince(LatestOwnKey, offFor?.Origin ?? 0);
+
+    /// <summary>Clears of our CW queue that went out on this connection, counted (round 9): an owed clear is void once one has.</summary>
+    private long _cwClearsWritten;
+
+    /// <summary>
+    /// An owed clear of our CW queue still stands (rounds 8 and 9): this
+    /// connection sent CW, no CW text has gone out since it was asked (that
+    /// text is what the operator wants sent now), and no clear has gone out
+    /// since (which already did its work).
+    /// </summary>
+    private bool OwnCwClearStillOwed(long sendsAtAsk, long clearsAtAsk) =>
+        _cwSentThisConnection && Interlocked.Read(ref _cwSends) == sendsAtAsk
+        && Interlocked.Read(ref _cwClearsWritten) == clearsAtAsk;
+
     /// <summary>
     /// Why an owed release of a carrier would now end a transmission it was
     /// not owed for, or null (repair round 8, Codex's re-check of round 7):
-    /// a newer transmission of ours of any kind has been asked since the
-    /// release was (a fresh tune while an xmit 0 is owed, a fresh key while
-    /// a tune off is), or the radio reports a carrier keyed by one of its own
-    /// hardware inputs (a foot switch, a hand microphone: MIC, ACC or RCA),
-    /// which our software key never is. The owed release was for OUR key;
-    /// those are someone's new transmission. Reads only, no locks of ours,
-    /// so it may be asked at the transport's admission and at the bytes.
+    /// a newer transmission of ours of any kind has TAKEN EFFECT since the
+    /// release was asked (round 9: its ON was written, or it continues a
+    /// carrier of ours; a fresh tune while an xmit 0 is owed, a fresh key
+    /// while a tune off is), or the radio reports a carrier keyed by one of
+    /// its own hardware inputs (a foot switch, a hand microphone: MIC, ACC or
+    /// RCA), which our software key never is. The owed release was for OUR
+    /// key; those are someone's new transmission. A newer request that was
+    /// asked and never went out is not one (round 9, Codex's re-check of round
+    /// 8: a Tune revoked before its writer voided an owed xmit 0). Reads only,
+    /// no locks of ours, so it may be asked at the transport's admission and
+    /// at the bytes.
     /// </summary>
     /// <remarks>
     /// What this cannot tell apart, and so leaves to the owed release as
@@ -198,9 +261,10 @@ public partial class FlexBase
     private string? OwedReleaseWouldEndAnotherTransmission(OwedRelease owed)
     {
         if (!owed.EndsACarrier) return null;
-        long now = TransmissionsAsked;
-        if (now != owed.TransmissionsAtAsk)
-            return "a newer transmission of ours has been asked since (" + owed.TransmissionsAtAsk + " then, " + now + " now)";
+        if (TookEffectSince(LatestOwnKey, owed.TransmissionsAtAsk)
+            || TookEffectSince(Volatile.Read(ref _latestOwnTune), owed.TransmissionsAtAsk))
+            return "a newer transmission of ours, asked after this release (" + owed.TransmissionsAtAsk
+                + " then, " + TransmissionsAsked + " now), has gone out";
         return HardwarePttHolds(owed.Radio);
     }
 
@@ -213,7 +277,7 @@ public partial class FlexBase
     /// (<see cref="OwedReleaseWouldEndAnotherTransmission"/>). The retry asks
     /// every question again at its own write, so it can be owed again. Dropped
     /// when the connection ends or changes. One debt per
-    /// <paramref name="identity"/> and connection. Once registered, the state
+    /// <paramref name="identity"/> and connection, the newest (round 9). Once registered, the state
     /// is sampled at once (repair round 8, Codex's re-check of round 7): a
     /// Ready parsed between the refusal and this registration raised its
     /// report before anyone listened, and a quiet radio might never report
@@ -226,14 +290,19 @@ public partial class FlexBase
         {
             if (identity != null)
             {
-                foreach (var existing in _owedReleases)
+                // One debt per thing, and it is the NEWEST obligation (round 9,
+                // Codex's re-check of round 8): this one was valid when it was
+                // owed, while the older one's own question may since have been
+                // voided by this very request (a second Tune stop moves the
+                // tune write generation the first stop's debt asks about).
+                // Keeping the older one lost the off altogether.
+                for (int i = _owedReleases.Count - 1; i >= 0; i--)
                 {
-                    if (ReferenceEquals(existing.Connection, connection) && Equals(existing.Identity, identity))
-                    {
-                        Tracing.TraceLine("OwnRelease: " + what + " was refused because another station is transmitting; the"
-                            + " same release is already owed on this connection, so no second one is added", TraceLevel.Info);
-                        return;
-                    }
+                    var existing = _owedReleases[i];
+                    if (!ReferenceEquals(existing.Connection, connection) || !Equals(existing.Identity, identity)) continue;
+                    _owedReleases.RemoveAt(i);
+                    Tracing.TraceLine("OwnRelease: " + what + " was refused because another station is transmitting; the"
+                        + " same release was already owed on this connection, and this newer one takes its place", TraceLevel.Info);
                 }
             }
             _owedReleases.Add(new OwedRelease(radio, connection, what, stillOwed, again, identity, endsACarrier, transmissionsAtAsk));
@@ -397,7 +466,7 @@ public partial class FlexBase
             long offMark = 0;
             string? why = ReleaseOwnCarrier(radio, connection, "the unkey", null,
                 () => off = WriteOwnOff(radio, r => r.SendMoxOff(), out offMark),
-                stillOwed: () => _ownKeyRequested && ReferenceEquals(LatestOwnKey, offFor),
+                stillOwed: () => OwnKeyReleaseStillOwed(offFor),
                 again: () => Release(radio, connection), debtIdentity: offFor, transmissionsAtAsk: asked);
             if (why == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); return; }
             // A link that is down takes nothing: the cache falls as it always
@@ -424,7 +493,7 @@ public partial class FlexBase
         bool off = false;
         long offMark = 0;
         string? refused = ReleaseOwnCarrier(radio, connection, "the " + what + " off", null,
-            () => off = WriteOwnOff(radio, r => r.SendTuneOff(), out offMark),
+            () => { off = WriteOwnOff(radio, r => r.SendTuneOff(), out offMark); if (off) NoteTuneWriteAtTheBytes(gen); },
             stillOwed: () => _ownTuneRequested && OwnTuneOffOwed(gen),
             again: () =>
             {
@@ -443,8 +512,9 @@ public partial class FlexBase
     /// <see cref="StopCW"/>'s clear of our CW queue (F12, and the hand key
     /// taking over), on the command queue's thread: asked and owed as every
     /// own release is (#1442, repair round 8). Owed at most once per
-    /// connection, and dropped once new CW text is handed on after it: that
-    /// text is what the operator wants sent now.
+    /// connection (the newest stop's, round 9), and dropped once new CW text
+    /// has gone out after it, which is what the operator wants sent now, or
+    /// once a clear has gone out after it.
     /// </summary>
     private void ClearOwnCwQueue(string what)
     {
@@ -452,11 +522,12 @@ public partial class FlexBase
         if (radio == null || cwx == null) return;
         object? connection = radio.CurrentCommandConnection;
         long sends = Interlocked.Read(ref _cwSends);
+        long clears = Interlocked.Read(ref _cwClearsWritten);
         void Clear()
         {
             string? refused = ReleaseOwnCarrier(radio, connection, "the clear of our CW queue (" + what + ")", null,
-                () => cwx?.ClearBuffer(),
-                stillOwed: () => _cwSentThisConnection && Interlocked.Read(ref _cwSends) == sends,
+                () => { int before = PinnedWritesSoFar; cwx?.ClearBuffer(); if (PinnedWritesSoFar > before) Interlocked.Increment(ref _cwClearsWritten); },
+                stillOwed: () => OwnCwClearStillOwed(sends, clears),
                 again: Clear, debtIdentity: CwClearDebt, endsACarrier: false);
             if (refused != null)
                 Tracing.TraceLine("OwnRelease: the clear of our CW queue (" + what + ") NOT sent - " + refused, TraceLevel.Info);
@@ -464,7 +535,7 @@ public partial class FlexBase
         Clear();
     }
 
-    /// <summary>CW text handed to the radio's CWX queue on this connection, counted (repair round 8): an owed clear from before a send is void.</summary>
+    /// <summary>CW text that went out to the radio's CWX queue on this connection, counted (repair round 8; at the bytes since round 9): an owed clear from before it is void.</summary>
     private long _cwSends;
 
     /// <summary>

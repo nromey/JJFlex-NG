@@ -307,12 +307,12 @@ public partial class FlexBase
             // no-op (Codex's #596 B13). Our key counts as released only when the
             // OFF really went. Refused for another station's carrier, it is owed
             // until the radio reports that carrier gone, unless a newer key of
-            // ours is asked first.
+            // ours goes out first (round 9: one asked and never sent does not count).
             bool off = false;
             long offMark = 0;
             string? why = ReleaseOwnCarrier(owner, connection, "a send's own release (" + what + ")", null,
                 () => off = WriteOwnOff(owner!, r => r.SendMoxOff(), out offMark),
-                stillOwed: () => _ownKeyRequested && ReferenceEquals(LatestOwnKey, offFor),
+                stillOwed: () => OwnKeyReleaseStillOwed(offFor),
                 again: Release, debtIdentity: offFor, transmissionsAtAsk: asked);
             if (why == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); return; }
             Tracing.TraceLine("TransmitAdmission: " + what + " NOT sent at its write - " + (why ?? "the transport did not take it"),
