@@ -385,6 +385,81 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.DoesNotContain("ours = rig.RadioReportsTransmittingFor(", body, StringComparison.Ordinal);
     }
 
+    // ── Repair round 5: the full Speak Status agrees with itself ──
+    // Codex's re-check of round 4: with one active slice, the lock on and the
+    // radio not yet reporting it, Ctrl+Shift+S led with "Transmitting on ..."
+    // from the Mox cache and then appended "transmit requested, locked, the
+    // radio has not reported transmitting". The test assembles the whole
+    // sentence as SpeakStatusHandler does, with the real builder and the real
+    // controller, on one transmit slice planted in the vendored radio.
+
+    private const uint OwnHandle = 0x5A5A0042;
+
+    private void OneTransmitSlice()
+    {
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(FlexBase).GetField("clientHandle", Private)!.SetValue(_r.Rig, OwnHandle);
+        var slice = (Slice)Activator.CreateInstance(typeof(Slice), Private, binder: null, args: new object[] { _r.Radio }, culture: null)!;
+        typeof(Slice).GetProperty(nameof(Slice.Index))!.GetSetMethod(nonPublic: true)!.Invoke(slice, new object[] { 0 });
+        typeof(Slice).GetProperty(nameof(Slice.ClientHandle))!.GetSetMethod(nonPublic: true)!.Invoke(slice, new object[] { OwnHandle });
+        typeof(Slice).GetField("_freq", Private)!.SetValue(slice, 14.200);
+        typeof(Slice).GetField("_demodMode", Private)!.SetValue(slice, "USB");
+        typeof(Slice).GetField("_lock", Private)!.SetValue(slice, false);
+        typeof(Slice).GetField("_letter", Private)!.SetValue(slice, "A");
+        typeof(Slice).GetField("_isTransmitSlice", Private)!.SetValue(slice, true);
+        typeof(Slice).GetField("_active", Private)!.SetValue(slice, true);
+        typeof(FlexBase).GetMethod("sliceAdded", Private)!.Invoke(_r.Rig, new object[]
+            { slice, new Radios.StationConnect.ObservationBinding(new object(), new Radios.StationConnect.ConnectionAttempt("test-serial")) });
+        var list = (System.Collections.IList)typeof(Radio).GetField("_slices", Private)!.GetValue(_r.Radio)!;
+        list.Add(slice);
+        typeof(FlexBase).GetField("_RXVFO", Private)!.SetValue(_r.Rig, 0);
+        Assert.Equal(1, _r.Rig.MyNumSlices);
+        Assert.True(_r.Rig.HasActiveSlice, "control: the slice is the active one");
+    }
+
+    private string WholeStatus() => KeyCommands.SpeakStatusRadioAndKey(_r.Rig, _controller);
+
+    [Fact]
+    public void The_whole_Speak_Status_does_not_lead_with_Transmitting_before_the_radio_reports_the_key()
+    {
+        AssertTheDeskIsSafe();
+        OneTransmitSlice();
+        _r.Interlock(InterlockState.Ready);
+
+        // Receiving: as before, and no push to talk part.
+        string receiving = WholeStatus();
+        Assert.StartsWith("Listening on 14.200 megahertz", receiving, StringComparison.Ordinal);
+        Assert.Equal(RadioStatusBuilder.BuildFullSliceStatus(_r.Rig), receiving);
+
+        // The lock, its ON written, the Mox cache up, the radio at PTT requested.
+        _controller.ToggleLock();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        _r.MoxCache(true);
+        _r.Interlock(InterlockState.PTTRequested);
+        Assert.True(_r.Rig.Transmit, "control: the Mox cache says transmitting");
+        Assert.StartsWith("Transmitting on", RadioStatusBuilder.BuildFullSliceStatus(_r.Rig), StringComparison.Ordinal);  // the lead the key used to take
+        Assert.True(_controller.KeyingUnconfirmed);
+        string requested = WholeStatus();
+        Assert.DoesNotContain("Transmitting", requested, StringComparison.Ordinal);
+        Assert.StartsWith("Listening on 14.200 megahertz", requested, StringComparison.Ordinal);
+        Assert.Contains(", " + _controller.GetSpokenStatus(), requested, StringComparison.Ordinal);
+        Assert.Contains("not reported", requested, StringComparison.Ordinal);
+
+        // Still unreported past the watch's window: the same.
+        TickAfter(TuneAnswer.WaitMs + 25);
+        Assert.DoesNotContain("Transmitting", WholeStatus(), StringComparison.Ordinal);
+
+        // Confirmed: the lead says Transmitting and the suffix agrees.
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(25);
+        Assert.Equal(1, _controller.KeyingLinesConfirmed);
+        string confirmed = WholeStatus();
+        Assert.StartsWith("Transmitting on 14.200 megahertz", confirmed, StringComparison.Ordinal);
+        Assert.DoesNotContain("not reported", confirmed, StringComparison.Ordinal);
+        _controller.ToggleLock();
+        _r.MoxCache(false);
+    }
+
     [Fact]
     public void A_short_press_released_before_the_answer_is_still_answered()
     {

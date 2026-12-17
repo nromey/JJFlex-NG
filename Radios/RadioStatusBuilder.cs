@@ -27,6 +27,19 @@ namespace Radios
             BuildFullSliceStatus(radio, ModeWords.Spoken);
 
         /// <summary>
+        /// As <see cref="BuildFullSliceStatus(FlexBase)"/>, for the Speak Status
+        /// key while our own key is down (#1419, repair round 5; Codex's
+        /// re-check of round 4). <paramref name="transmitReported"/> false: the
+        /// radio has not yet reported transmitting for that key, so the lead
+        /// does not say "Transmitting on" from the Mox cache, which FlexLib sets
+        /// on our own write and on the radio's PTT requested echo; it says the
+        /// receive form, and push to talk's own status, appended by the caller,
+        /// says the transmit is requested.
+        /// </summary>
+        public static string BuildFullSliceStatus(FlexBase radio, bool transmitReported) =>
+            BuildFullSliceStatus(radio, ModeWords.Spoken, transmitReported);
+
+        /// <summary>
         /// The same status as <see cref="BuildFullSliceStatus(FlexBase)"/>
         /// with each mode in the radio's own letters, for a surface that shows
         /// it (the Status dialog's rows). The screen and braille keep the
@@ -54,17 +67,18 @@ namespace Radios
         /// <summary>The mode as the screen shows it: the radio's own letters.</summary>
         private static string ModeAsDisplayed(string? mode) => mode ?? "";
 
-        private static string BuildFullSliceStatus(FlexBase radio, System.Func<string?, string> modeText)
+        private static string BuildFullSliceStatus(FlexBase radio, System.Func<string?, string> modeText,
+            bool transmitReported = true)
         {
             if (radio == null)
                 return "No radio connected";
 
             int numSlices = radio.MyNumSlices;
             if (numSlices == 0)
-                return BuildSingleSliceStatus(radio, modeText);
+                return BuildSingleSliceStatus(radio, modeText, transmitReported);
 
             if (numSlices == 1)
-                return BuildSingleSliceStatus(radio, modeText);
+                return BuildSingleSliceStatus(radio, modeText, transmitReported);
 
             var parts = new System.Collections.Generic.List<string>();
             parts.Add($"{numSlices} slices");
@@ -122,12 +136,15 @@ namespace Radios
         public static string BuildSpokenStatus(FlexBase radio) =>
             BuildSingleSliceStatus(radio, ModeWords.Spoken);
 
-        private static string BuildSingleSliceStatus(FlexBase radio, System.Func<string?, string> modeText)
+        private static string BuildSingleSliceStatus(FlexBase radio, System.Func<string?, string> modeText,
+            bool transmitReported = true)
         {
             if (radio == null)
                 return "No radio connected";
 
             var snap = BuildDetailedStatus(radio);
+            // Our key not yet reported by the radio (#1419, repair round 5).
+            if (!transmitReported) snap.IsTransmitting = false;
             if (!snap.IsConnected)
                 return "No radio connected";
 

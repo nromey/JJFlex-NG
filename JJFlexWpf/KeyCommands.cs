@@ -1476,15 +1476,33 @@ public class KeyCommands
 
     #region Status Handlers
 
+    /// <summary>
+    /// The Speak Status key's sentence as far as the radio and push to talk
+    /// (#1419, repair round 5; Codex's re-check of round 4): the slice status,
+    /// then push to talk's own status when a key of ours is down. Until the
+    /// radio has reported transmitting for that key, the lead says the
+    /// receive form rather than "Transmitting on" from the Mox cache, so it
+    /// cannot contradict "transmit requested, ... the radio has not reported
+    /// transmitting" after it. A key with no radio watch, and every press once
+    /// the radio has reported it, read as before. Static, so a windowless test
+    /// can assemble the whole sentence with the real builder and controller.
+    /// </summary>
+    internal static string SpeakStatusRadioAndKey(FlexBase? rig, PttSafetyController? ptt)
+    {
+        bool keyReported = ptt?.KeyingUnconfirmed != true;
+        var msg = RadioStatusBuilder.BuildFullSliceStatus(rig!, transmitReported: keyReported);
+
+        // Append PTT detail if transmitting
+        var pttStatus = ptt?.GetSpokenStatus();
+        if (pttStatus != null) msg = msg + ", " + pttStatus;
+        return msg;
+    }
+
     private void SpeakStatusHandler()
     {
         var rig = _context.GetRigControl();
         var mw = _context.GetMainWindow();
-        var msg = RadioStatusBuilder.BuildFullSliceStatus(rig);
-
-        // Append PTT detail if transmitting
-        var pttStatus = mw?.GetPttStatusText();
-        if (pttStatus != null) msg = msg + ", " + pttStatus;
+        var msg = SpeakStatusRadioAndKey(rig, mw?.PttControllerForStatus);
 
         // Append filter edge mode if active
         var filterEdge = mw?.GetFilterEdgeStatus();

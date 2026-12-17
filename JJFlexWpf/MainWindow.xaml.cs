@@ -1141,6 +1141,8 @@ public partial class MainWindow : UserControl
     /// Returns PTT status text for the Speak Status hotkey, or null if PTT is idle.
     /// </summary>
     public string? GetPttStatusText() => _pttController?.GetSpokenStatus();
+    /// <summary>Push to talk, for the Speak Status key's whole sentence (#1419, repair round 5): its lead follows the radio's report of our key.</summary>
+    internal PttSafetyController? PttControllerForStatus => _pttController;
     public string? GetFilterEdgeStatus() => _freqOutHandlers?.FilterEdgeStatus;
 
     // Menu → handler bridge for the Slice > Tuning submenu. After tuning unity

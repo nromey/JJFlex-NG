@@ -160,7 +160,12 @@ namespace Radios.Tests
             string keys = Read("JJFlexWpf", "KeyCommands.cs");
             int at = keys.IndexOf("private void SpeakStatusHandler()", StringComparison.Ordinal);
             Assert.True(at >= 0, "the status key's handler is gone");
-            Assert.Contains("RadioStatusBuilder.BuildFullSliceStatus(rig)", SourceMember.CSharpAt(keys, at));
+            // Through the assembler the key and its windowless test share
+            // (#1419, repair round 5), which takes the spoken builder.
+            Assert.Contains("SpeakStatusRadioAndKey(rig, mw?.PttControllerForStatus)", SourceMember.CSharpAt(keys, at));
+            int assembler = keys.IndexOf("internal static string SpeakStatusRadioAndKey(", StringComparison.Ordinal);
+            Assert.True(assembler >= 0, "the status key's assembler is gone");
+            Assert.Contains("RadioStatusBuilder.BuildFullSliceStatus(rig!, transmitReported: keyReported)", SourceMember.CSharpAt(keys, assembler));
 
             string main = Read("JJFlexWpf", "MainWindow.xaml.cs");
             Assert.Contains("censusFull = Radios.RadioStatusBuilder.BuildConnectCensusForDisplay(RigControl, model, connType);", main);
