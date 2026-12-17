@@ -60,8 +60,8 @@ namespace Radios.Tests
             Assert.DoesNotContain("UpdateStatus(", lostBranch, StringComparison.Ordinal);
             Assert.Contains("Return", lostBranch, StringComparison.Ordinal);
             // Every route comes through it: Escape, the X and Alt+F4, the slow prompt's No, the ceiling.
-            Assert.Equal(3, form.Split("RequestCancel(Radios.Lexicon.Get(\"connect.connecting.cancelled\"))").Length - 1);
-            Assert.Single(form.Split("RequestCancel(Radios.Lexicon.Get(\"connect.connecting.timed_out\"))").Skip(1));
+            Assert.Equal(3, form.Split("RequestCancel(Radios.Lexicon" + ".Get(\"connect.connecting.cancelled\"))").Length - 1);
+            Assert.Single(form.Split("RequestCancel(Radios.Lexicon" + ".Get(\"connect.connecting.timed_out\"))").Skip(1));
 
             string globals = File.ReadAllText(Path.Combine(root, "globals.vb"));
             string show = Member(globals, "Private Sub ShowConnectingFormOnOwnThread(", "End Sub");

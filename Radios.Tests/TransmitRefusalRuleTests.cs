@@ -377,7 +377,9 @@ namespace Radios.Tests
                 Assert.True(queued > 0, signature + ": its OFF is not where this test reads it");
                 Assert.True(counted > 0 && counted < queued, signature + " queues its OFF before counting the release");
             }
-            CountedFirst("Radios/FlexBase.cs", "public bool Transmit", "q.Enqueue((FunctionDel)", after: "private bool _Transmit;");
+            // The Transmit setter's OFF is EnqueueOwnKeyRelease since repair round 8 (#1442).
+            Assert.Contains("EnqueueOwnKeyRelease();", SourceMember.CSharp(Read("Radios/FlexBase.cs"), "public bool Transmit", Read("Radios/FlexBase.cs").IndexOf("private bool _Transmit;", StringComparison.Ordinal)));
+            CountedFirst("Radios/FlexBase.OwnRelease.cs", "private void EnqueueOwnKeyRelease()", "q.Enqueue((FunctionDel)");
             CountedFirst("Radios/FlexBase.PinnedWrites.cs", "public void TransmitAdmitted(object admission, bool value, string what)", "q.Enqueue((FunctionDel)");
             CountedFirst("Radios/FlexBase.TeardownUnkey.cs", "public void UnkeyOwnCarrier(string why)", "q.Enqueue((FunctionDel)");
         }

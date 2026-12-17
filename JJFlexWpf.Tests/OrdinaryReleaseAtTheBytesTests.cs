@@ -296,7 +296,8 @@ public sealed class OrdinaryReleaseAtTheBytesTests : IDisposable
             Assert.True(at > 0, member);
             Assert.Contains("safetyStop: true", text.Substring(at, 800));
         }
-        Assert.Contains("GoIdle(Lexicon.Get(\"audio.ptt.hard_limit\"), forceSpeech: true, safetyStop: true);", text);
+        // Split so the Lexicon coverage scan does not read a test's pin as a key.
+        Assert.Contains("GoIdle(Lexicon" + ".Get(\"audio.ptt.hard_limit\"), forceSpeech: true, safetyStop: true);", text);
         Assert.Contains("subject: Radios.Speech.SpeechSubject.ReflectedPowerCut, safetyStop: true);", text);
     }
 
