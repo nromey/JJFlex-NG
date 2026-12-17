@@ -161,6 +161,34 @@ namespace JJFlexWpf.Dialogs
             }
         }
 
+        /// <summary>
+        /// Show <paramref name="radioId"/> in the picker and its controls, as the radio
+        /// being edited (#1161 repair round 4, items 8, 9 and 11): a listed radio is
+        /// selected, a serial not in the list is put in the picker's text. Either way
+        /// the typed edit is over, so the picker, the radio the controls were loaded
+        /// for, the edit target and the stash all name the same radio. Not announced.
+        /// </summary>
+        private void ShowProfileRadio(string? radioId)
+        {
+            if (string.IsNullOrEmpty(radioId)) return;
+            EndTypedSerial();
+            var item = (RadioProfilePicker.ItemsSource as IEnumerable<RadioProfileItem>)
+                ?.FirstOrDefault(i => string.Equals(i.Id, radioId, StringComparison.OrdinalIgnoreCase));
+            bool was = _suppressRadioProfileEvents;
+            _suppressRadioProfileEvents = true;
+            try
+            {
+                if (item != null) RadioProfilePicker.SelectedItem = item;
+                else
+                {
+                    RadioProfilePicker.SelectedItem = null;
+                    RadioProfilePicker.Text = radioId;
+                }
+            }
+            finally { _suppressRadioProfileEvents = was; }
+            LoadRadioProfileIntoUi(item?.Id ?? radioId!, announce: false);
+        }
+
         private void RadioProfilePicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppressRadioProfileEvents) return;
@@ -1167,28 +1195,32 @@ namespace JJFlexWpf.Dialogs
                 }
             }
 
+            // The radio being edited stays the one shown, and the typed edit ends
+            // (#1161 repair round 4, item 8): the picker was repopulated and the
+            // loaded radio reloaded while a typed serial stayed the edit target, so
+            // the next stash put the loaded radio's controls under the typed one.
+            string? keep = TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId);
             _pendingProfileEdits.Clear();
 
             if (anySaved)
             {
                 // Refresh the picker (a typed-in radio just became a known one,
-                // nicknames may have changed) without losing the selection or
-                // re-announcing it.
-                string? keep = _currentProfileRadioId;
+                // nicknames may have changed) without losing the radio being
+                // edited or re-announcing it.
                 _suppressRadioProfileEvents = true;
                 try
                 {
                     PopulateRadioProfilePicker();
-                    var again = (RadioProfilePicker.ItemsSource as IEnumerable<RadioProfileItem>)
-                        ?.FirstOrDefault(i => i.Id == keep);
-                    if (again != null) RadioProfilePicker.SelectedItem = again;
                 }
                 finally
                 {
                     _suppressRadioProfileEvents = false;
                 }
-                if (!string.IsNullOrEmpty(keep))
-                    LoadRadioProfileIntoUi(keep!, announce: false);
+                ShowProfileRadio(keep ?? (RadioProfilePicker.SelectedItem as RadioProfileItem)?.Id);
+            }
+            else if (_typedProfileRadioId != null)
+            {
+                ShowProfileRadio(keep);
             }
 
             // The tab's own status line carries the re-readable record while

@@ -268,6 +268,45 @@ public class SixtyMeterFiguresSettingsTests
         Assert.True(changed > 0 && stash > changed && end > stash && load > end);
     }
 
+    // ---- repair round 4, items 8, 9 and 11: the radio shown is the radio being edited ----
+
+    /// <summary>The one way the tab shows a radio after a reload or a refusal: it ends
+    /// the typed edit before loading, so the picker, the loaded radio and the edit
+    /// target name the same radio.</summary>
+    private static string ShowProfileRadioBody()
+    {
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int show = profile.IndexOf("private void ShowProfileRadio(string? radioId)", StringComparison.Ordinal);
+        Assert.True(show > 0, "ShowProfileRadio exists");
+        string body = profile[show..profile.IndexOf("private void RadioProfilePicker_SelectionChanged(", show, StringComparison.Ordinal)];
+        int end = body.IndexOf("EndTypedSerial();", StringComparison.Ordinal);
+        int text = body.IndexOf("RadioProfilePicker.Text = radioId;", StringComparison.Ordinal);
+        int load = body.IndexOf("LoadRadioProfileIntoUi(item?.Id ?? radioId!, announce: false);", StringComparison.Ordinal);
+        Assert.True(end > 0 && text > end && load > text, "typing ended, an unlisted serial put in the picker, then its controls loaded");
+        return body;
+    }
+
+    /// <summary>Codex: load A, type B, edit B, Apply: the picker went back to A and A
+    /// was reloaded, but B stayed the typed target, so the next stash put A's
+    /// controls under B. A successful Apply ends the typed edit and shows the radio
+    /// being edited.</summary>
+    [Fact]
+    public void A_successful_Apply_ends_the_typed_edit_and_shows_the_radio_being_edited()
+    {
+        ShowProfileRadioBody();
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int commit = profile.IndexOf("private bool CommitRadioProfiles(", StringComparison.Ordinal);
+        string body = profile[commit..];
+        int keep = body.IndexOf("string? keep = TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId);", StringComparison.Ordinal);
+        int clear = body.IndexOf("_pendingProfileEdits.Clear();", StringComparison.Ordinal);
+        int populate = body.IndexOf("PopulateRadioProfilePicker();", StringComparison.Ordinal);
+        int shown = body.IndexOf("ShowProfileRadio(keep ?? (RadioProfilePicker.SelectedItem as RadioProfileItem)?.Id);", StringComparison.Ordinal);
+        int typedOnly = body.IndexOf("else if (_typedProfileRadioId != null)", StringComparison.Ordinal);
+        Assert.True(keep > 0 && clear > keep && populate > clear && shown > populate && typedOnly > shown,
+            "the radio being edited is taken before the stash is cleared and shown after every repopulation");
+        Assert.DoesNotContain("LoadRadioProfileIntoUi(keep!", body, StringComparison.Ordinal);
+    }
+
     // ---- repair round 2, item 11: Apply is all or nothing ----
 
     /// <summary>The operator checks the rules box and types a bad port: Apply refuses.
