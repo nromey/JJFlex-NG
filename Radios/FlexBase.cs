@@ -9799,8 +9799,8 @@ namespace Radios
             q.Enqueue((FunctionDel)(() => { outSlice.RTTYShift = inSlice.RTTYShift; }));
             q.Enqueue((FunctionDel)(() => { outSlice.DIGLOffset = inSlice.DIGLOffset; }));
             q.Enqueue((FunctionDel)(() => { outSlice.DIGUOffset = inSlice.DIGUOffset; }));
-            q.Enqueue((FunctionDel)(() => { outSlice.FilterHigh = inSlice.FilterHigh; }));
-            q.Enqueue((FunctionDel)(() => { outSlice.FilterLow = inSlice.FilterLow; }));
+            q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) outSlice.FilterHigh = inSlice.FilterHigh; }));
+            q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) outSlice.FilterLow = inSlice.FilterLow; }));
             q.Enqueue((FunctionDel)(() => { outSlice.ANFOn = inSlice.ANFOn; }));
             q.Enqueue((FunctionDel)(() => { outSlice.APFOn = inSlice.APFOn; }));
             q.Enqueue((FunctionDel)(() => { outSlice.ANFLevel = inSlice.ANFLevel; }));
@@ -10236,7 +10236,7 @@ namespace Radios
                 if (HasActiveSlice)
                 {
                     NoteOperatorChangedRadioSetting("FilterLow");
-                    q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.FilterLow = value; }), "FilterLow");
+                    q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.ActiveSlice.FilterLow = value; }), "FilterLow");
                 }
             }
         }
@@ -10252,7 +10252,7 @@ namespace Radios
                 if (HasActiveSlice)
                 {
                     NoteOperatorChangedRadioSetting("FilterHigh");
-                    q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.FilterHigh = value; }), "FilterHigh");
+                    q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.ActiveSlice.FilterHigh = value; }), "FilterHigh");
                 }
             }
         }
@@ -10268,7 +10268,7 @@ namespace Radios
             if (HasActiveSlice)
             {
                 NoteOperatorChangedRadioSetting("SetFilter");
-                q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.UpdateFilter(low, high); }), "Filter");
+                q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.ActiveSlice.UpdateFilter(low, high); }), "Filter");
             }
         }
 
@@ -10310,7 +10310,7 @@ namespace Radios
                     return;
                 }
                 int beforeLow = slice.FilterLow, beforeHigh = slice.FilterHigh;
-                slice.UpdateFilter(low, high);
+                using (OurLocalFilterSet()) slice.UpdateFilter(low, high);
                 System.Threading.Interlocked.Increment(ref _rxFilterWritesRun);
                 var result = new FilterApplied(slice.DemodMode ?? "", low, high, beforeLow, beforeHigh, slice.FilterLow, slice.FilterHigh);
                 try { applied?.Invoke(result); }
@@ -11998,7 +11998,7 @@ namespace Radios
             set
             {
                 NoteOperatorChangedRadioSetting("TXFilterLow");
-                q.Enqueue((FunctionDel)(() => { theRadio.TXFilterLow = value; }));
+                q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.TXFilterLow = value; }));
             }
         }
 
@@ -12045,15 +12045,18 @@ namespace Radios
                 int beforeLow = r.TXFilterLow, beforeHigh = r.TXFilterHigh;
                 int wantLow = low ?? beforeLow, wantHigh = high ?? beforeHigh;
                 bool lowMoves = wantLow != beforeLow, highMoves = wantHigh != beforeHigh;
-                if (wantLow < beforeLow)
+                using (OurLocalFilterSet())
                 {
-                    if (lowMoves) r.TXFilterLow = wantLow;
-                    if (highMoves) r.TXFilterHigh = wantHigh;
-                }
-                else
-                {
-                    if (highMoves) r.TXFilterHigh = wantHigh;
-                    if (lowMoves) r.TXFilterLow = wantLow;
+                    if (wantLow < beforeLow)
+                    {
+                        if (lowMoves) r.TXFilterLow = wantLow;
+                        if (highMoves) r.TXFilterHigh = wantHigh;
+                    }
+                    else
+                    {
+                        if (highMoves) r.TXFilterHigh = wantHigh;
+                        if (lowMoves) r.TXFilterLow = wantLow;
+                    }
                 }
                 System.Threading.Interlocked.Increment(ref _txFilterWritesRun);
                 var result = new FilterApplied("TX", wantLow, wantHigh, beforeLow, beforeHigh, r.TXFilterLow, r.TXFilterHigh);
@@ -12071,7 +12074,7 @@ namespace Radios
             set
             {
                 NoteOperatorChangedRadioSetting("TXFilterHigh");
-                q.Enqueue((FunctionDel)(() => { theRadio.TXFilterHigh = value; }));
+                q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.TXFilterHigh = value; }));
             }
         }
 

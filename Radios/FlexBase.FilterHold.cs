@@ -40,6 +40,26 @@ namespace Radios
         /// <summary>Around the filter hold's own writes, whose change events are ours, not the radio's.</summary>
         private static IDisposable OurFilterWrite() => new FilterWriteMark();
 
+        [ThreadStatic] private static int _localFilterSets;
+
+        private sealed class LocalFilterSetMark : IDisposable
+        {
+            public LocalFilterSetMark() => _localFilterSets++;
+            public void Dispose() => _localFilterSets--;
+        }
+
+        /// <summary>
+        /// Around the app's own calls of FlexLib's filter setters (the transmit filter's
+        /// edges, a slice's edges and <c>Slice.UpdateFilter</c>), repair round 5, item 8.
+        /// FlexLib caches the value and raises the same change as for the radio's status
+        /// before the radio has said anything, so such a change is never the radio's
+        /// confirmation of a write, nor its report of a pair. Codex's re-check of round
+        /// 4: the operator choosing the target pair while the hold's receive filter write
+        /// was unanswered was said as "Receive filter narrowed" with nothing from the
+        /// radio. The hold still looks at the change, as before.
+        /// </summary>
+        internal static IDisposable OurLocalFilterSet() => new LocalFilterSetMark();
+
         /// <summary>The trace's words when a filter write is withheld because the radio
         /// does not allow transmit filter changes; one home for the hold and the put-back.</summary>
         private const string TxFilterChangesNotAllowedTrace = "the radio does not allow transmit filter changes now";
@@ -213,6 +233,9 @@ namespace Radios
         private void SendFilterWrite(Radio radio, string command, Action accepted, Action<string, bool> failed, Action done,
             FilterWriteConfirmation? confirmedBy = null)
         {
+            // The connection the write goes out on: only a report on it confirms it
+            // (repair round 5, item 8).
+            if (confirmedBy != null) confirmedBy.Connection = radio.CurrentCommandConnection;
             int once = 0;
             System.Threading.Timer? timer = null;
             void Finish(Action outcome)
@@ -254,6 +277,8 @@ namespace Radios
             public (int Low, int High) Pair;
             public bool NeedLow = true, NeedHigh = true;
             public bool LowSeen, HighSeen;
+            /// <summary>The command connection the write went out on (repair round 5, item 8).</summary>
+            public object? Connection;
             public Action Confirmed = () => { };
         }
 
@@ -261,15 +286,16 @@ namespace Radios
         private readonly List<FilterWriteConfirmation> _filterConfirmations = new();
 
         /// <summary>An unmarked filter edge reported by the radio (<paramref name="slice"/>
-        /// null for the transmit filter): a write whose pair is now reported, each edge it
-        /// waits for by the radio itself, is confirmed.</summary>
-        private void NoteFilterWriteConfirmations(Slice? slice, string name, int low, int high)
+        /// null for the transmit filter) on <paramref name="connection"/>: a write whose
+        /// pair is now reported, each edge it waits for by the radio itself, on the
+        /// connection it went out on, is confirmed.</summary>
+        private void NoteFilterWriteConfirmations(Slice? slice, string name, int low, int high, object? connection)
         {
             List<FilterWriteConfirmation>? confirmed = null;
             lock (_filterConfirmGate)
                 foreach (var w in _filterConfirmations)
                 {
-                    if (!ReferenceEquals(w.Slice, slice)) continue;
+                    if (!ReferenceEquals(w.Slice, slice) || !ReferenceEquals(w.Connection, connection)) continue;
                     if (name is "TXFilterLow" or "FilterLow") w.LowSeen = low == w.Pair.Low;
                     else w.HighSeen = high == w.Pair.High;
                     if ((w.LowSeen || !w.NeedLow) && (w.HighSeen || !w.NeedHigh) && (low, high) == w.Pair)
@@ -422,13 +448,21 @@ namespace Radios
                 case "TXFilterLow":
                 case "TXFilterHigh":
                     Tracing.TraceLine(name + ":" + (name == "TXFilterLow" ? r.TXFilterLow : r.TXFilterHigh)
-                        + (_ourFilterWrites > 0 ? " (ours, after the radio accepted it)" : " (the radio reported)"), TraceLevel.Info);
+                        + (_ourFilterWrites > 0 ? " (ours, after the radio accepted it)"
+                            : _localFilterSets > 0 ? " (set here, not yet the radio's report)" : " (the radio reported)"), TraceLevel.Info);
                     if (_ourFilterWrites > 0) return;
+                    if (_localFilterSets > 0)
+                    {
+                        // Our own set: the hold looks at it as before, but it confirms no
+                        // write and is no report of the radio's (repair round 5, item 8).
+                        EvaluateTransmitHolds("our own " + name + " set", null, HeldFilter.Transmit);
+                        break;
+                    }
                     _txFilterHeard = true;
                     // A whole report is the radio's word, and judges an earlier
                     // connection's debt at once (repair round 5, item 6).
                     bool whole = NoteTxFilterEdgeReported(r, name);
-                    NoteFilterWriteConfirmations(null, name, r.TXFilterLow, r.TXFilterHigh);
+                    NoteFilterWriteConfirmations(null, name, r.TXFilterLow, r.TXFilterHigh, r.CurrentCommandConnection);
                     NoteFilterReportForDisconnect(r, name);
                     t_txWholeFilterReport = whole;
                     try { EvaluateTransmitHolds("unmarked " + name + " report" + (whole ? " (the whole pair)" : ""), null, HeldFilter.Transmit); }

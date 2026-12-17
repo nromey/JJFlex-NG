@@ -1275,6 +1275,96 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Contains(_said, s => s.Contains("eceive filter", StringComparison.Ordinal) && s.Contains("narrowed", StringComparison.Ordinal));
     }
 
+    // ---- repair round 5, item 8: our own filter set is not the radio's confirmation ----
+
+    private void WaitForSaid(Func<string, bool> what)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!_said.Any(what) && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(10);
+    }
+
+    /// <summary>
+    /// Codex's re-check of round 4: on channel 1 the hold sends a one-edge receive
+    /// narrowing, 100 to 3,500 to 100 to 2,900, and the radio says nothing. The
+    /// operator chooses that same pair through the app before the hold's deadline;
+    /// FlexLib's setter raised the slice's change at once and it was taken for the
+    /// radio's report, so "Receive filter narrowed" was said with nothing from the radio.
+    /// </summary>
+    [Fact]
+    public void Our_own_receive_filter_set_is_never_the_radios_confirmation_of_the_holds_write()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.Tx.UpdateFilter(100, 3500);
+        Drain(c);
+        c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(200);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("filt ", StringComparison.Ordinal)) answer!(command);   // no reply, no status
+        };
+        _said.Clear();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Contains(c.F.Vendor.Transport.Commands, x => x.StartsWith("filt ", StringComparison.Ordinal) && x.EndsWith(" 100 2900", StringComparison.Ordinal));
+        c.F.Rig.SetFilter(100, 2900);                      // the operator's own choice of the same pair
+        Drain(c);
+        Assert.Equal((100, 2900), (c.Tx.FilterLow, c.Tx.FilterHigh));
+        WaitForSaid(s => s.Contains("did not answer", StringComparison.Ordinal));
+        Assert.DoesNotContain(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+        Assert.Contains(_said, s => s.Contains("did not answer", StringComparison.Ordinal));
+    }
+
+    /// <summary>The transmit filter's equivalent: the radio reports one edge of the
+    /// written pair, and the app's own set supplies the other; that is no report of
+    /// the pair by the radio.</summary>
+    [Fact]
+    public void Our_own_transmit_filter_set_is_never_the_radios_confirmation_of_the_holds_write()
+    {
+        var c = OnTwentyAt3300();
+        c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(200);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("transmit set filter_", StringComparison.Ordinal)) answer!(command);   // no reply
+        };
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        Assert.Contains("transmit set filter_low=100 filter_high=2900", c.F.Vendor.Transport.Commands);
+        c.F.Vendor.Status("transmit lo=100");              // one edge from the radio
+        Drain(c);
+        c.F.Rig.TXFilterHigh = 2900;                       // the other from the app's own set
+        Drain(c);
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        WaitForSaid(s => s.Contains("did not answer", StringComparison.Ordinal));
+        Assert.DoesNotContain(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+        Assert.Contains(_said, s => s.Contains("did not answer", StringComparison.Ordinal));
+    }
+
+    /// <summary>Control: the radio's own report of the same edge confirms it, as before.</summary>
+    [Fact]
+    public void Control_the_radios_own_report_of_the_other_edge_confirms_the_holds_write()
+    {
+        var c = OnTwentyAt3300();
+        c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(200);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("transmit set filter_", StringComparison.Ordinal)) answer!(command);
+        };
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=100");
+        c.F.Vendor.Status("transmit hi=2900");
+        Drain(c);
+        WaitForSaid(s => s.Contains("narrowed", StringComparison.Ordinal));
+        Assert.Contains(_said, s => s.Contains("narrowed", StringComparison.Ordinal));
+        Assert.DoesNotContain(_said, s => s.Contains("did not answer", StringComparison.Ordinal));
+    }
+
     // ---- narrow only where the frequency is lawful (ruled by Noel 2026-12-16) ----
 
     /// <summary>The bench's sequence (2026-12-16, part 2): rules box checked, 5.3320
