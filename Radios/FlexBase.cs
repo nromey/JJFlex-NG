@@ -4800,6 +4800,9 @@ namespace Radios
             // #835: an Audio Check restore still waiting on this radio can no
             // longer happen; the owner says so in the trace and stops polling.
             DisposeCheckRestorations();
+            // An own release still owed to this rig's radio can no longer go
+            // (#1442, repair round 7); its watch on the radio's reports ends.
+            ForgetOwedOwnReleases();
 
             // FIRST, and outside the disposed guard. A rig being torn down must
             // stop consuming presence pushes even if the teardown below throws

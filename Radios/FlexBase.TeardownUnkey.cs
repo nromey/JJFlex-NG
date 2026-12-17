@@ -532,7 +532,12 @@ public partial class FlexBase
     /// No when the radio or its command connection is no longer the one the
     /// unkey was asked on, or when another client is the one transmitting
     /// (#686). Zero means no client is transmitting, and then an unkey can
-    /// touch no one else's carrier.
+    /// touch no one else's carrier. Every caller is an own release made
+    /// through <see cref="ReleaseOwnCarrier"/>, which asks
+    /// <see cref="AnotherStationsCarrier"/> before this, at the transport's
+    /// admission and at the bytes, and owes a release it refuses (#1442,
+    /// repair round 7); this asks the same question, so the two cannot
+    /// disagree, and traces the identity refusals.
     /// </summary>
     private bool OurCarrierToUnkey(Radio owner, object connection, string what)
     {
@@ -549,7 +554,7 @@ public partial class FlexBase
                 TraceLevel.Info);
             return false;
         }
-        string foreign = ForeignCarrier(radio);
+        string foreign = AnotherStationsCarrier(radio);
         if (foreign != null)
         {
             Tracing.TraceLine("Teardown unkey (" + what + "): not sent; " + foreign, TraceLevel.Warning);
@@ -578,21 +583,26 @@ public partial class FlexBase
         Radio owner = theRadio;
         object connection = owner?.CurrentCommandConnection;
         var offFor = LatestOwnKey;   // the key this unkey ends (round 12, F5)
-        q.Enqueue((FunctionDel)(() =>
+        void Unkey()
         {
-            // Ownership checked with the write (repair round 5, rule 1).
-            // Forced, and retired only when it really went (round 8, #596 B13).
+            // Ownership checked with the write (repair round 5, rule 1), and at
+            // the bytes (#1442, repair round 7), by ReleaseOwnCarrier. Forced,
+            // and retired only when it really went (round 8, #596 B13). Refused
+            // for another station's carrier, it is owed until that carrier is
+            // reported gone, unless a newer key of ours is asked first.
             bool off = false;
             long offMark = 0;
-            string refused = WriteOnPinnedTarget(owner, connection,
+            string refused = ReleaseOwnCarrier(owner, connection, "the own-carrier unkey (" + why + ")",
                 () => OurCarrierToUnkey(owner, connection, why) ? null : NotOurs,
                 () => off = WriteOwnOff(owner, r => r.SendMoxOff(), out offMark),
-                () => ForeignCarrier(owner), unkeyOfOurs: true);
+                stillOwed: () => _ownKeyRequested && ReferenceEquals(LatestOwnKey, offFor),
+                again: Unkey);
             if (refused == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); return; }
             refused ??= "the transport did not take it";
             if (refused != NotOurs)
                 Tracing.TraceLine("Teardown unkey (" + why + "): not sent; " + refused, TraceLevel.Info);
-        }), "Mox (own carrier only)");
+        }
+        q.Enqueue((FunctionDel)Unkey, "Mox (own carrier only)");
     }
 
     /// <summary>
@@ -737,14 +747,20 @@ public partial class FlexBase
     {
         Radio owner = radio;
         object connection = radio.CurrentCommandConnection;
-        q.Enqueue((FunctionDel)(() =>
+        void Clear()
         {
-            string refused = WriteOnPinnedTarget(owner, connection,
+            // Through the one own-release helper (#1442, repair round 7): asked
+            // before, at the transport's admission and at the bytes, and owed
+            // while another station's carrier refuses it and this connection
+            // still has CW of ours to clear.
+            string refused = ReleaseOwnCarrier(owner, connection, "the clear of our CW queue",
                 () => OurCarrierToUnkey(owner, connection, "the CW queue") ? null : NotOurs, () => cwx?.ClearBuffer(),
-                () => ForeignCarrier(owner), unkeyOfOurs: true);
+                stillOwed: () => _cwSentThisConnection,
+                again: Clear);
             if (refused != null && refused != NotOurs)
                 Tracing.TraceLine("Teardown unkey (the CW queue): not sent; " + refused, TraceLevel.Info);
-        }), "CWX clear (own carrier only)");
+        }
+        q.Enqueue((FunctionDel)Clear, "CWX clear (own carrier only)");
     }
 
     /// <summary>
