@@ -52,6 +52,13 @@ namespace Radios.Tests
             int status = cancel.IndexOf("connect.connecting.cancel_status", StringComparison.Ordinal);
             Assert.True(decide > 0 && lost > decide && speak > lost && status > lost,
                 "the Connecting window says cancelled before its cancel is decided");
+            // And a cancel that lost says nothing at all: not the sentence, not the status line.
+            int won = cancel.IndexOf("StopTimers()", lost, StringComparison.Ordinal);
+            Assert.True(won > lost, "the winning branch no longer stops the timers");
+            string lostBranch = cancel.Substring(lost, won - lost);
+            Assert.DoesNotContain("Speak(", lostBranch, StringComparison.Ordinal);
+            Assert.DoesNotContain("UpdateStatus(", lostBranch, StringComparison.Ordinal);
+            Assert.Contains("Return", lostBranch, StringComparison.Ordinal);
             // Every route comes through it: Escape, the X and Alt+F4, the slow prompt's No, the ceiling.
             Assert.Equal(3, form.Split("RequestCancel(Radios.Lexicon.Get(\"connect.connecting.cancelled\"))").Length - 1);
             Assert.Single(form.Split("RequestCancel(Radios.Lexicon.Get(\"connect.connecting.timed_out\"))").Skip(1));
