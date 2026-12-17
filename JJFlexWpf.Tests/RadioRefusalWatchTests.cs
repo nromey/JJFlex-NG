@@ -160,6 +160,57 @@ public sealed class RadioRefusalWatchTests : IDisposable
     }
 
     [Fact]
+    public void A_key_still_down_that_the_radio_never_answers_is_told_so_once_and_left_as_it_is()
+    {
+        // Repair round 3, Noel's ruling of 2026-12-16 15:59 ("Yes a short
+        // sentence is fine"): the watch closed with our key down and the radio
+        // neither transmitting nor refusing, and nothing was said.
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        TickAfter(1000);
+        Assert.Equal(0, _controller.UnconfirmedKeysSaid);                     // not inside the window
+        TickAfter(1000);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);
+        Assert.Equal(NotReported, _status[^1]);
+        Assert.Empty(_said);                                                   // not a refusal
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State); // the key left as it is
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        TickAfter(1000);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);                     // once
+    }
+
+    [Fact]
+    public void Control_the_lock_unanswered_is_told_too_but_not_over_another_stations_carrier()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.ToggleLock();
+        TickAfter(2000);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);                     // the lock, likewise
+        _controller.ToggleLock();
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
+
+        _controller.PttDown();
+        TxClient(0x7777);                                                      // another station's carrier
+        _r.Interlock(InterlockState.Transmitting);
+        TickAfter(2000);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);                     // its own door, not this sentence
+        _controller.PttUp();
+
+        // A released key is not told: nothing of ours is down any more.
+        TxClient(0);
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        _controller.PttUp();
+        TickAfter(2000);
+        Assert.Equal(1, _controller.UnconfirmedKeysSaid);
+    }
+
+    private static string NotReported => Lexicon.Get("audio.ptt.not_reported_transmitting");
+
+    [Fact]
     public void A_short_press_released_before_the_answer_is_still_answered()
     {
         // Repair round 1 (the second check's N1): a press shorter than the

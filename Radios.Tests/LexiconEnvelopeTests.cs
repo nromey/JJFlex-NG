@@ -1421,6 +1421,11 @@ namespace Radios.Tests
                 // asked for it (the bench of 2026-12-16: the offset moved the
                 // transmit frequency into the band). DRAFT PROSE.
                 "audio.ptt.radio_ended_transmission",
+                // Junk box 2026-12-15, batch 34 repair round 3 (#1419): our key
+                // still down and the radio neither transmitted nor refused in
+                // the watch's window (Noel's ruling of 2026-12-16 15:59). DRAFT
+                // PROSE.
+                "audio.ptt.not_reported_transmitting",
                 // Junk box 2026-11-11, batch 7 (#210): the test tone started on
                 // its own source in a session whose microphone could not be
                 // opened, said once per connection. A local start, not proof

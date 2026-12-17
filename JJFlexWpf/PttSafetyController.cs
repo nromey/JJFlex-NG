@@ -2987,6 +2987,11 @@ namespace JJFlexWpf
             // Never confirmed: the line it owed is not said (an unanswered key
             // stays as it is; a refusal says why below).
             _keyingLineOwed = null;
+            if (step == RefusalWatchStep.Unanswered && State != PttState.Idle)
+            {
+                SayNotReportedTransmitting(watch.Last);
+                return;
+            }
             if (!refused && heldBack == null) return;
             string sentence = TuneAnswer.NotKeyedSentence(refused ? watch.Last : heldBack!.Value);
             RadioRefusalSaid?.Invoke(sentence);
@@ -3012,6 +3017,40 @@ namespace JJFlexWpf
             ScreenReaderOutput.Speak(sentence, TuneAnswer.NotKeyedIntent, VerbosityLevel.Critical,
                 subject: Radios.Speech.SpeechSubject.TransmitRadioRefused,
                 stillValid: _transmitEpisode.NoTransmissionSince());
+        }
+
+        /// <summary>For tests: how many keys still down were told the radio had not reported transmitting.</summary>
+        internal int UnconfirmedKeysSaid { get; private set; }
+
+        /// <summary>
+        /// Our key is still down and the watch's window has closed with the
+        /// radio neither transmitting for it nor refusing (#1419, repair round
+        /// 3; ruled by Noel 2026-12-16 15:59, "Yes a short sentence is fine"):
+        /// one short sentence, and the key is left as it is. Not when another
+        /// station is transmitting on the radio (that has its own sentence and
+        /// door), and not while the radio reports a carrier the watch could not
+        /// tie to this key, where "has not reported transmitting" would not be
+        /// true. Push to talk's own speech switch does not govern it, as it
+        /// does not govern a refusal.
+        /// </summary>
+        private void SayNotReportedTransmitting(TuneReading last)
+        {
+            if (last.AnotherStationTransmitting || last.Transmitting)
+            {
+                Tracing.TraceLine("PTT: no answer to our key in the watch's window, but the radio reports "
+                    + (last.AnotherStationTransmitting ? "another station" : "a carrier not tied to this key")
+                    + " transmitting; nothing said", TraceLevel.Info);
+                return;
+            }
+            UnconfirmedKeysSaid++;
+            string sentence = Lexicon.Get("audio.ptt.not_reported_transmitting");
+            Tracing.TraceLine("PTT: our key is still down and the radio has neither transmitted nor refused; said once, the key left as it is",
+                TraceLevel.Info);
+            _updateStatusDisplay?.Invoke(sentence);
+            int keying = Keyings;
+            ScreenReaderOutput.Speak(sentence, VerbosityLevel.Critical, interrupt: false,
+                subject: Radios.Speech.SpeechSubject.TransmitUnconfirmed,
+                stillValid: () => Keyings == keying && State != PttState.Idle);
         }
 
         /// <summary>A released key's answer is still owed and the radio reads refusing (#1419, repair round 1).</summary>

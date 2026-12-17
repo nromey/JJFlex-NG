@@ -189,6 +189,15 @@ namespace Radios.Speech
         public const string TransmitRadioEnded = "transmit-radio-ended";
 
         /// <summary>
+        /// Our push to talk or lock is still down, and in the watch's window
+        /// the radio neither reported transmitting nor refused (#1419, repair
+        /// round 3; ruled by Noel 2026-12-16 15:59, "a short sentence is
+        /// fine"). Said once; the key is left as it is. A new key retires an
+        /// unheard one.
+        /// </summary>
+        public const string TransmitUnconfirmed = "transmit-unconfirmed";
+
+        /// <summary>
         /// The tune reminder (#860): the carrier has been up the set length.
         /// Critical, because a carrier left on is RF nobody means to be sending.
         /// Tune going off, however it goes, retires one still unheard, and a
