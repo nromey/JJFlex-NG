@@ -1875,6 +1875,26 @@ public partial class CheckYourAudioDialog
                         using (rig.AppInitiatedSettingChanges()) rig.XmitPower = saved;
                     }, CheckPutBack.Power(saved, checkPower));
                 }
+                else
+                {
+                    // Nothing to change by the rule (#1444, repair round two). The
+                    // rule judged the app's reading, and a reading is not the radio's
+                    // word: the operator's own Dummy Load, the power under a cap, or a
+                    // floor already met may be a value the radio refused (FlexLib
+                    // caches a setter's value before the radio answers). So the power
+                    // the check will key at is asserted again, with its reply, and
+                    // must be accepted like any other. The same value as the reading,
+                    // so by the check's own record nothing changes and nothing is put
+                    // back: accepted, the radio now agrees with what the app said;
+                    // refused, the radio is as it was and nothing keys. The operator's
+                    // Dummy Load stays theirs either way.
+                    int asserted = currentPower;
+                    powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
+                    {
+                        using (rig.AppInitiatedSettingChanges())
+                            rig.XmitPower = asserted;
+                    });
+                }
                 // The take's header says the power the check commanded (not a
                 // power the radio acknowledged; round five repair, 7h-4), not the
                 // power before this block (Unified takes, round five, 7f).
