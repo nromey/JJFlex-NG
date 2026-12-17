@@ -72,6 +72,78 @@ namespace JJFlexWpf
                 config.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(write.After);
             config.NoteNoiseFavouritesOnDisk(write.After);
             NoteFavouritesWrite(write, layerAsked);
+
+            // Every favourite whose last asked-for change was to be present is present on disk, whatever the disk did
+            // in between (repair round five, Codex's fourth recheck). The net write cannot say so for a favourite the
+            // list it starts from already holds: a removal that failed and the re-add after it read as a move, or as
+            // nothing at all, so when another copy took the favourite out meanwhile, the write left it out although
+            // the re-add was announced. The list last known on disk, the list the write found and every change in the
+            // retry are three different things; this compares the last of them with what the write left, and puts
+            // back what was lost by a second write, an add onto the first one's result. A removal needs no such step:
+            // the net write takes out every favourite its starting list holds that the last change wanted gone, and
+            // one that list lacks was only added in this copy and taken back out before it reached the disk, so
+            // another copy's same favourite stays (round three's protection, kept). A favourite last asked to be gone
+            // that another copy renamed is still taken out (removal wins; Noel's question on #736, not changed here).
+            var lost = AskedPresent(queue).Where(k => NoiseFavouritesMerge.Find(write.After, k) == null).ToHashSet();
+            if (lost.Count == 0) return;
+            var putBack = new List<FavouriteRequest>();
+            var from = AudioOutputConfig.CopyNoiseFavourites(write.After);
+            foreach (var f in want.Where(x => x != null && lost.Contains(NoiseFavouritesMerge.Key(x))))
+            {
+                var to = WithFavourite(from, want, NoiseFavouritesMerge.Key(f));
+                putBack.Add(new FavouriteRequest(from, to, layerAsked.Contains(NoiseFavouritesMerge.Key(f)) ? LayerSource : source));
+                from = to;
+            }
+            var again = PersistFavourites == null ? new NoiseFavouritesWrite(write.After, from) : PersistFavourites(write.After, from);
+            if (again == null)
+            {
+                // The put-back did not reach the disk: this copy shows what was announced, the disk is still known as
+                // the first write left it, and the put-back is tried again with the next change.
+                config.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(from);
+                config.NoteNoiseFavouritesOnDisk(write.After);
+                _unsavedFavourites = (config, config.NoiseFavourites, putBack);
+                return;
+            }
+            if (!NoiseFavouritesMerge.Same(again.After, config.NoiseFavourites))
+                config.NoiseFavourites = AudioOutputConfig.CopyNoiseFavourites(again.After);
+            config.NoteNoiseFavouritesOnDisk(again.After);
+            NoteFavouritesWrite(again, layerAsked);
+        }
+
+        /// <summary>
+        /// The favourites whose last change in <paramref name="queue"/> that added or took them out left them present:
+        /// a rename or a move alone asks nothing about whether a favourite is there.
+        /// </summary>
+        private static HashSet<(string Engine, string Model)> AskedPresent(IEnumerable<FavouriteRequest> queue)
+        {
+            var last = new Dictionary<(string Engine, string Model), bool>();
+            foreach (var request in queue)
+                foreach (var key in request.Before.Concat(request.After).Where(f => f != null).Select(NoiseFavouritesMerge.Key).Distinct())
+                {
+                    bool was = NoiseFavouritesMerge.Find(request.Before, key) != null, now = NoiseFavouritesMerge.Find(request.After, key) != null;
+                    if (was != now) last[key] = now;
+                }
+            return last.Where(kv => kv.Value).Select(kv => kv.Key).ToHashSet();
+        }
+
+        /// <summary>
+        /// <paramref name="list"/> with the favourite <paramref name="order"/> holds under <paramref name="key"/> added
+        /// as the merge adds one: before the nearest favourite after it in <paramref name="order"/> that the list holds,
+        /// else at the end. A new list of copies.
+        /// </summary>
+        private static List<NoiseFavourite> WithFavourite(IReadOnlyList<NoiseFavourite> list, IReadOnlyList<NoiseFavourite> order, (string Engine, string Model) key)
+        {
+            var result = AudioOutputConfig.CopyNoiseFavourites(list);
+            int i = order.ToList().FindIndex(x => x != null && NoiseFavouritesMerge.Key(x) == key);
+            int at = result.Count;
+            for (int j = i + 1; j < order.Count; j++)
+            {
+                if (order[j] == null) continue;
+                int k = result.FindIndex(x => NoiseFavouritesMerge.Key(x) == NoiseFavouritesMerge.Key(order[j]));
+                if (k >= 0) { at = k; break; }
+            }
+            result.Insert(at, CopyFavourite(order[i])!);
+            return result;
         }
 
         /// <summary>One change to the favourites a surface asked for: the list before and after it in this copy, and who asked.</summary>

@@ -1187,6 +1187,113 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal(new[] { "nr2//", "nr4//" }, Ids(f.Config.NoiseFavouritesKnownOnDisk!));
     }
 
+    // ── Repair round five, Step 2 (Codex's fourth recheck): an announced re-add is never lost in a net retry. After
+    // a retry, every favourite whose last asked-for change was to be present is present on disk, whatever the disk
+    // did in between; a local add taken back out before it reached the disk still never removes another copy's.
+
+    [Fact]
+    public void A_layer_re_add_after_a_failed_removal_and_another_copys_removal_is_on_disk()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Codex's case: NR2, NR4. The layer takes NR2 out while a read-compatible lock blocks the save. The lock
+        // goes; another copy takes NR2 out and saves. The layer puts NR2 back in, and says so: it must be on disk.
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr2", Layer);                   // out: fails
+        OtherInstanceSets("nr4");                                     // another copy takes NR2 out
+        f.Noise.ToggleFavourite("nr2", Layer);                       // back in, announced as added
+        Assert.Equal(new[] { "nr4", "nr2" }, OnDisk());
+        Assert.Equal(new[] { "nr4", "nr2" }, Engines(f.Config.NoiseFavourites));
+        // The layer's put-back of NR2 is its own latest change to it, so Escape returns NR2 to the entry list's
+        // state and place (Noel 2026-12-16 16:14).
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_Home_re_add_that_restores_the_list_it_started_from_is_on_disk_after_another_copys_removal()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The same class with no move at all: the last favourite out and back in leaves this copy's list exactly
+        // as it started, so the net change reads as nothing.
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr4", "home");                      // an add already there: this copy takes NR2, NR4
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", "home");                  // the last one out: fails
+        OtherInstanceSets("nr2");                                     // another copy takes NR4 out
+        f.Noise.ToggleFavourite("nr4", "home");                      // back in at the end, announced as added
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+    }
+
+    [Fact]
+    public void A_re_add_whose_own_write_then_fails_is_tried_again_with_the_next_change()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2", "nr4");
+        using var f = WiredFixture();
+        var real = f.Noise.PersistFavourites!;
+        f.Noise.ToggleFavourite("nr4", "home");                      // an add already there: this copy takes NR2, NR4
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", "home");                  // out: fails
+        OtherInstanceSets("nr2");                                     // another copy takes NR4 out
+        int calls = 0;
+        f.Noise.PersistFavourites = (before, after) => ++calls == 2 ? null : real(before, after);
+        f.Noise.ToggleFavourite("nr4", "home");                      // the net write lands; putting NR4 back fails
+        Assert.Equal(2, calls);
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+        f.Noise.PersistFavourites = real;
+        f.Noise.ToggleFavourite("nnr", "home");                      // the next change carries it
+        Assert.Equal(new[] { "nr2", "nr4", "nnr" }, OnDisk());
+        Assert.Equal(new[] { "nr2", "nr4", "nnr" }, Engines(f.Config.NoiseFavourites));
+    }
+
+    [Fact]
+    public void A_layer_add_that_failed_and_its_own_removal_still_keep_another_copys_same_favourite()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Control, round three's protection in the layer: the add never reached the disk, so its removal asks
+        // nothing of the disk, and another copy's NR4 stays.
+        OtherInstanceSets("nr2");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr4", Layer);                   // in: fails
+        OtherInstanceSets("nr2", "nr4");                              // another copy adds NR4
+        f.Noise.ToggleFavourite("nr4", Layer);                       // the layer takes its unsaved NR4 back out
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+    }
+
+    [Fact]
+    public void A_queued_layer_removal_still_wins_over_another_copys_rename_made_before_the_retry()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Control, Codex's second noted case, pinned as it stands: whether it should is Noel's question on #736.
+        // NR2; the layer's removal of NR2 fails; another copy renames NR2 "Outside"; the layer adds NR4. The retry
+        // takes the renamed NR2 out; Escape puts NR2 back with its entry name and takes NR4 out.
+        OtherInstanceSets("nr2");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        using (HoldForReadingOnly())
+            f.Noise.ToggleFavourite("nr2", Layer);                   // out: fails
+        var seen = AudioOutputConfig.Load(_root).NoiseFavourites;
+        var renamed = AudioOutputConfig.CopyNoiseFavourites(seen);
+        renamed.Single(x => x.EngineId == "nr2").Name = "Outside";
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, seen, renamed));
+        f.Noise.ToggleFavourite("nr4", Layer);
+        Assert.Equal(new[] { "nr4//" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2//" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+    }
+
     // ── Repair round four, Step 2: the notice says settings stay changed exactly when another writer's change stands ──
     // Its absence in every one-instance case is the sweep below (341 sequences); these are the controls for its presence.
 
