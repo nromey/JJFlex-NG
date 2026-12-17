@@ -151,6 +151,11 @@ namespace Radios
                 // only after a JJFlex patch (MIGRATION.md item 31); stock
                 // FlexLib reported None here.
                 case InterlockReason.PGXL: return Say(tune, "audio.tune.refused_power_amplifier", "audio.transmit_answer.refused_power_amplifier");
+                // The radio's own reasons, each its own sentence rather than the
+                // generic refusal (#1161 repair round 3, item 10). DRAFT words.
+                case InterlockReason.TUNED_TOO_FAR: return Say(tune, "audio.tune.refused_tuned_too_far", "audio.transmit_answer.refused_tuned_too_far");
+                case InterlockReason.RCA_TXREQ: return Say(tune, "audio.tune.refused_rca_request", "audio.transmit_answer.refused_rca_request");
+                case InterlockReason.ACC_TXREQ: return Say(tune, "audio.tune.refused_acc_request", "audio.transmit_answer.refused_acc_request");
                 default: return Say(tune, "audio.tune.refused", "audio.transmit_answer.refused");
             }
         }

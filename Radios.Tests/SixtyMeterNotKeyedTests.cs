@@ -58,6 +58,38 @@ namespace Radios.Tests
             Assert.Equal(Lexicon.Get("audio.tune.refused"), TuneAnswer.NotKeyedSentence(Refused(sixty: SixtyMeterReason.PowerAboveCap)));
         }
 
+        /// <summary>Repair round 3, item 10: with a blank or out of band reason from the
+        /// radio, the dial, outside, channel mode and too wide mode sentences name JJ
+        /// Flexible's verdict as the cause, as the width and edge sentences do.</summary>
+        [Theory]
+        [InlineData("audio.tune.refused_sixty_dial")]
+        [InlineData("audio.tune.refused_sixty_outside")]
+        [InlineData("audio.tune.refused_sixty_channel_mode")]
+        [InlineData("audio.tune.refused_sixty_too_wide_mode")]
+        [InlineData("audio.transmit_answer.refused_sixty_dial")]
+        [InlineData("audio.transmit_answer.refused_sixty_outside")]
+        [InlineData("audio.transmit_answer.refused_sixty_channel_mode")]
+        [InlineData("audio.transmit_answer.refused_sixty_too_wide_mode")]
+        public void Our_own_60_meter_verdict_is_said_as_ours(string key) =>
+            Assert.Contains("By JJ Flexible's 60 meter rules", Lexicon.Get(key), StringComparison.Ordinal);
+
+        /// <summary>Repair round 3, item 10: the radio's own reasons are never the
+        /// generic refusal, and never said as JJ Flexible's verdict.</summary>
+        [Theory]
+        [InlineData(InterlockReason.TUNED_TOO_FAR)]
+        [InlineData(InterlockReason.RCA_TXREQ)]
+        [InlineData(InterlockReason.ACC_TXREQ)]
+        public void The_radios_own_reasons_are_said_as_the_radios(InterlockReason reason)
+        {
+            foreach (bool tune in new[] { true, false })
+            {
+                string s = TuneAnswer.NotKeyedSentence(Refused(reason), tune);
+                Assert.NotEqual(Lexicon.Get(tune ? "audio.tune.refused" : "audio.transmit_answer.refused"), s);
+                Assert.Contains("the radio says", s, StringComparison.Ordinal);
+                Assert.DoesNotContain("JJ Flexible", s, StringComparison.Ordinal);
+            }
+        }
+
         /// <summary>Repair round 2, item 13: our stricter-than-the-radio findings (the
         /// filter, CW's edge, the assumed width) never read as the radio's reason.</summary>
         [Theory]
@@ -108,6 +140,9 @@ namespace Radios.Tests
         [InlineData(InterlockReason.NO_TX_ASSIGNED, "audio.tune.refused_no_tx_slice", "audio.transmit_answer.refused_no_tx_slice")]
         [InlineData(InterlockReason.TGXL, "audio.tune.refused_amplifier", "audio.transmit_answer.refused_amplifier")]
         [InlineData(InterlockReason.PGXL, "audio.tune.refused_power_amplifier", "audio.transmit_answer.refused_power_amplifier")]
+        [InlineData(InterlockReason.TUNED_TOO_FAR, "audio.tune.refused_tuned_too_far", "audio.transmit_answer.refused_tuned_too_far")]
+        [InlineData(InterlockReason.RCA_TXREQ, "audio.tune.refused_rca_request", "audio.transmit_answer.refused_rca_request")]
+        [InlineData(InterlockReason.ACC_TXREQ, "audio.tune.refused_acc_request", "audio.transmit_answer.refused_acc_request")]
         public void Every_refusal_has_a_transmit_form_and_the_default_is_the_tune_form(InterlockReason reason, string tuneKey, string transmitKey)
         {
             Assert.Equal(Lexicon.Get(tuneKey), TuneAnswer.NotKeyedSentence(Refused(reason)));
