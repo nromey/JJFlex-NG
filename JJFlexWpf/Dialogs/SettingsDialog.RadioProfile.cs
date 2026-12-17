@@ -1017,8 +1017,8 @@ namespace JJFlexWpf.Dialogs
                 }
 
                 // The 60 m power figures (#1161; see SettingsDialog.PowerCaps.cs).
-                if (CommitSixtyMeterFigures(cfg, edit, connected, disp, notesQueued, notesApplied))
-                    changed = true;
+                bool figuresChanged = CommitSixtyMeterFigures(cfg, edit, connected, disp, notesQueued, notesApplied);
+                if (figuresChanged) changed = true;
 
                 if (cfg.RemOnOnConnect != edit.RemOn)
                 {
@@ -1151,6 +1151,9 @@ namespace JJFlexWpf.Dialogs
                 }))
                 {
                     anySaved = true;
+                    // The connected radio's holds look again for a figure only once
+                    // it is on disk (#1161 repair round 3, item 9).
+                    if (figuresChanged && connected) _holdsLedger?.FiguresSavedForConnected();
                     queued.AddRange(notesQueued);
                     applied.AddRange(notesApplied);
                     tabNotes.AddRange(notesApplied);

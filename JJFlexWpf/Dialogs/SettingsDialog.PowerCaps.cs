@@ -253,7 +253,8 @@ namespace JJFlexWpf.Dialogs
             if (PowerFieldLimits.BelowFloorNote(model, new PowerCeilingFigures(channel, segment)) is string floor)
                 note += " " + floor;
             (connected ? notesApplied : notesQueued).Add(note);
-            if (connected) _holdsLedger?.FiguresSavedForConnected();
+            // The holds are asked to look again only once the profile write has
+            // succeeded (repair round 3, item 9): see CommitRadioProfiles.
             return true;
         }
     }

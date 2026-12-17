@@ -221,6 +221,24 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Equal(("30", "40"), TypedSerialFigures.For(afterFix, baseline, baseline));
     }
 
+    /// <summary>Codex, noted: a connected radio's figure change was marked for the
+    /// holds before its profile write, so a write that failed still asked them to look
+    /// again at figures that were never saved.</summary>
+    [Fact]
+    public void A_connected_figure_change_is_marked_only_after_its_profile_write_succeeds()
+    {
+        string caps = Source("SettingsDialog.PowerCaps.cs");
+        int commit = caps.IndexOf("private bool CommitSixtyMeterFigures(", StringComparison.Ordinal);
+        Assert.DoesNotContain("FiguresSavedForConnected", caps[commit..], StringComparison.Ordinal);
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int update = profile.IndexOf("if (RadioConfig.Update(radioId, fresh => {", StringComparison.Ordinal);
+        int saved = profile.IndexOf("anySaved = true;", update, StringComparison.Ordinal);
+        int mark = profile.IndexOf("if (figuresChanged && connected) _holdsLedger?.FiguresSavedForConnected();", update, StringComparison.Ordinal);
+        int failed = profile.IndexOf("settings.profile.save_failed", update, StringComparison.Ordinal);
+        Assert.True(update > 0 && saved > update && mark > saved && failed > mark, "marked in the success branch only");
+        Assert.Single(Regex.Matches(profile + caps, @"FiguresSavedForConnected\(\)"));
+    }
+
     /// <summary>Codex: load A, type B, edit a figure for B, choose C: the boxes were
     /// stashed under A.</summary>
     [Fact]
@@ -300,7 +318,7 @@ public class SixtyMeterFiguresSettingsTests
         var key = Regex.Match(caps, @"private string TransmitHoldSettingsKey\(\) => string\.Join\(""\|"", (.*?)\);").Groups[1].Value;
         foreach (var field in new[] { "LicenseClass", "Country", "TxLockout", "EnforceTxRules", "SayTransmitHoldChanges" })
             Assert.Contains("_licenseConfig." + field, key, StringComparison.Ordinal);
-        Assert.Contains("if (connected) _holdsLedger?.FiguresSavedForConnected();", caps, StringComparison.Ordinal);
+        Assert.Contains("if (figuresChanged && connected) _holdsLedger?.FiguresSavedForConnected();", Source("SettingsDialog.RadioProfile.cs"), StringComparison.Ordinal);
         Assert.Contains("_holdsLedger = new TransmitHoldSettingsLedger(TransmitHoldSettingsKey());", caps, StringComparison.Ordinal);
         Assert.Contains("ValidateRadioProfileEdits() && PortForwardPortsValid(out _, out _);", caps, StringComparison.Ordinal);
         Assert.Contains("_rig!.ReevaluateTransmitHolds(why);", caps, StringComparison.Ordinal);
