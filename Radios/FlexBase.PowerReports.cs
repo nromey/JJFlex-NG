@@ -205,13 +205,18 @@ namespace Radios
         private RadioPowerWordState WordOf(bool rf) => rf ? _rfWord : _tuneWord;
 
         /// <summary>A genuine status report of this power: the radio's word now.</summary>
+        /// <remarks>A report equal to a word the radio gave by accepting a write of
+        /// ours confirms that acceptance, and the word keeps its provenance (repair
+        /// round 7, item 3). Codex's re-check of round 6: an uncontested accepted
+        /// zero, then a matching status zero, made the zero a possible placeholder
+        /// again, so the field forgot it and the same zero was sent again.</remarks>
         private void NoteRadioPowerWord(bool rf, int value)
         {
             var s = WordOf(rf);
             lock (s)
             {
+                s.WordIsAcceptance = s.WordIsAcceptance && s.Word == value;
                 s.Word = value;
-                s.WordIsAcceptance = false;
                 s.Reports++;
                 // After every acceptance already counted: newer than all of them.
                 // Never after a write still unanswered, whatever this value (repair

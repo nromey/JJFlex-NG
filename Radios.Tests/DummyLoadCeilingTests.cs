@@ -760,6 +760,41 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.Equal(0, c.F.Rig.PowerTheRadioConfirmed(tune: true));
     }
 
+    /// <summary>
+    /// Repair round 7, item 3 (Codex's power re-check of round 6): after the radio
+    /// accepts the zero, a status report of the same zero confirms it. The field
+    /// still knows the zero, and the same zero is not sent again.
+    /// </summary>
+    [Fact]
+    public void An_accepted_zero_stays_known_after_a_matching_report()
+    {
+        var c = RigWithAPlaceholderTuneZero(profileHeard: false);
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.TunePower = 0;
+        Drain(c);
+        Assert.Equal(0, c.F.Rig.PowerTheRadioConfirmed(tune: true));
+        c.F.Vendor.Status("transmit tunepower=0");                // the radio's report, matching
+        Drain(c);
+        Assert.Equal(0, c.F.Rig.PowerTheRadioConfirmed(tune: true));
+        c.F.Vendor.Transport.Written.Clear();
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.TunePower = 0;
+        Drain(c);
+        Assert.Empty(PowerCommands(c));
+    }
+
+    /// <summary>Control: a matching report confirms an ACCEPTANCE only. A placeholder
+    /// zero reported again is still not the radio's word, and a zero is still sent.</summary>
+    [Fact]
+    public void Control_a_placeholder_zero_reported_again_is_still_not_known()
+    {
+        var c = RigWithAPlaceholderTuneZero(profileHeard: false);
+        c.F.Vendor.Status("transmit tunepower=0");
+        Drain(c);
+        Assert.Null(c.F.Rig.PowerTheRadioConfirmed(tune: true));
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.TunePower = 0;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set tunepower=0" }, PowerCommands(c));
+    }
+
     [Fact]
     public void Control_a_write_of_zero_over_an_established_zero_is_not_sent()
     {
