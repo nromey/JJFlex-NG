@@ -837,6 +837,127 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 4, item 5: a later genuine choice retires the put-back ----
+
+    /// <summary>Codex: 3,300 narrowed to 2,900 on channel 1; off to 20 m; the operator
+    /// chose 2,700 and the settle ended; then chose 2,900; at the disconnect 3,300 was
+    /// sent over the operator's own 2,900. The choice of 2,700 retires the put-back.</summary>
+    [Fact]
+    public void A_choice_after_leaving_retires_the_put_back_at_a_disconnect()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        ChoseAfterLeaving(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Rig.PutTransmitFilterBackBeforeDisconnect("test");
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    /// <summary>The drop variant: the record on disk went with the choice, so the next
+    /// connect, finding the radio at exactly 2,900, sends nothing.</summary>
+    [Fact]
+    public void A_choice_after_leaving_retires_the_record_a_drop_would_find()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        ChoseAfterLeaving(c);
+        typeof(FlexBase).GetMethod("ForgetTransmitHolds", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(c.F.Rig, null);
+        Assert.Null(OwedOnDisk(dir, c));
+        c.F.Vendor.Transport.Written.Clear();
+        To(c, 21.195);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+    }
+
+    private void ChoseAfterLeaving(RadioCase c)
+    {
+        NarrowedOnChannelOneFrom3300(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        c.F.Vendor.Status("transmit lo=100 hi=2700");      // the operator's choice
+        Drain(c);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(2700, c.F.Vendor.Radio.TXFilterHigh);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");      // and a later one
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    /// <summary>The same for a debt an earlier connection left: owed 3,300 from 2,900,
+    /// reconnect on channel 1 at 2,900, the operator chooses 2,700 there, then 2,900,
+    /// then leaves 60 m. Nothing is sent.</summary>
+    [Fact]
+    public void A_choice_retires_an_earlier_connections_debt_too()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((100, 3300), (100, 2900)));
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=100 hi=2700");
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        Assert.Null(OwedOnDisk(dir, c));
+        To(c, 21.195);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    /// <summary>Control: a report of the narrowed pair itself is no choice, and an
+    /// earlier connection's debt still goes back off 60 m.</summary>
+    [Fact]
+    public void Control_a_report_of_the_narrowed_pair_keeps_the_debt()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((100, 3300), (100, 2900)));
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        To(c, 21.195);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    /// <summary>Control: one edge of a status line applied, halfway between the
+    /// narrowed pair and the operator's own, is no choice either.</summary>
+    [Fact]
+    public void Control_a_report_halfway_between_the_narrowed_pair_and_the_own_is_no_choice()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=50 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto channel 1", null);
+        Drain(c);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(new OwedTransmitFilter((50, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        c.F.Vendor.Status("transmit lo=50");               // the first edge of the radio's own report
+        Drain(c);
+        Assert.Equal(new OwedTransmitFilter((50, 3300), (100, 2900)), OwedOnDisk(dir, c));
+    }
+
     // ---- narrow only where the frequency is lawful (ruled by Noel 2026-12-16) ----
 
     /// <summary>The bench's sequence (2026-12-16, part 2): rules box checked, 5.3320

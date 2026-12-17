@@ -104,10 +104,51 @@ namespace Radios
             }
             if (_ownNarrowingRecord is OwedTransmitFilter ours)
             {
-                if (now != ours.Own) return ours;
-                _ownNarrowingRecord = null;   // the radio has the operator's pair
+                if (now == ours.Own) _ownNarrowingRecord = null;   // the radio has the operator's pair
+                else if (_txFilterHeard && !NarrowedOrHalfway(ours, now))
+                {
+                    // A later genuine choice (repair round 4, item 5): the stay is over
+                    // and the radio reports a pair that is neither the one the hold left
+                    // nor the operator's own, so someone chose it, and the put-back is
+                    // retired rather than sent over a later return to the narrowed pair.
+                    _ownNarrowingRecord = null;
+                    Tracing.TraceLine("FilterPutBack: the radio reports " + now.Item1 + " to " + now.Item2
+                        + ", a choice made since the narrowing; the put-back of " + ours.Own.Low + " to " + ours.Own.High
+                        + " is retired", TraceLevel.Info);
+                }
+                else return ours;
             }
             return _owedFilter;
+        }
+
+        /// <summary>The narrowed pair of <paramref name="d"/>, or halfway between it and
+        /// the operator's own (one edge of a status line applied, as FlexLib applies
+        /// them): neither is a choice of anyone's (repair round 4, item 5).</summary>
+        private static bool NarrowedOrHalfway(OwedTransmitFilter d, (int Low, int High) now) =>
+            now == d.Narrowed || now == (d.Own.Low, d.Narrowed.High) || now == (d.Narrowed.Low, d.Own.High);
+
+        /// <summary>
+        /// A debt an earlier connection left, judged against the radio's own report once
+        /// the queue reaches it, when the whole status line has been applied (repair round
+        /// 4, item 5): a pair that is neither the narrowed one nor halfway to the
+        /// operator's own is a choice made since, and the put-back is retired, so a later
+        /// return to the narrowed pair is not overwritten. Not while the hold holds (its
+        /// stay carries the debt) or the put-back is on its way.
+        /// </summary>
+        private void JudgeOwedFilterAgainstReport(Radio r)
+        {
+            lock (_transmitHoldLock)
+            {
+                if (!ReferenceEquals(theRadio, r) || _owedFilter is not OwedTransmitFilter owed || _owedFilterSending
+                    || _filterHoldStoodDown || !_txFilterHeard || _filterHold.Slot(HeldFilter.Transmit).Holding) return;
+                var now = (r.TXFilterLow, r.TXFilterHigh);
+                if (NarrowedOrHalfway(owed, now)) return;
+                _owedFilter = null;
+                Tracing.TraceLine("FilterPutBack: the radio reports " + now.Item1 + " to " + now.Item2 + ", not the narrowed "
+                    + owed.Narrowed.Low + " to " + owed.Narrowed.High + "; a choice made since, so the earlier connection's put-back of "
+                    + owed.Own.Low + " to " + owed.Own.High + " is retired", TraceLevel.Info);
+            }
+            SyncFilterPutBackRecord();
         }
 
         /// <summary>

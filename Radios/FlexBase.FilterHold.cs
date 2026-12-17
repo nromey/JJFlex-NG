@@ -369,6 +369,10 @@ namespace Radios
                     _txFilterHeard = true;
                     NoteFilterReportForDisconnect(r, name);
                     EvaluateTransmitHolds("unmarked " + name + " report", null, HeldFilter.Transmit);
+                    // An earlier connection's debt, judged against this report once the
+                    // whole status line is in (repair round 4, item 5).
+                    if (_owedFilter != null && q != null)
+                        q.Enqueue((FunctionDel)(() => JudgeOwedFilterAgainstReport(r)), "FilterPutBack choice");
                     break;
                 case "TXFilterChangesAllowed":
                 {
