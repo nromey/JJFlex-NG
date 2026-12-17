@@ -585,6 +585,63 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 3, item 7: the disconnect's wait needs both edges from the radio ----
+
+    /// <summary>Codex: one genuine edge beside a cached one ended the wait. Own
+    /// 50 to 3,300 narrowed to 100 to 2,900 (both edges move); the radio's only
+    /// report is the high edge, and the low in FlexLib's cache is the one our
+    /// acceptance put there.</summary>
+    [Fact]
+    public void A_disconnect_wait_is_not_ended_by_one_reported_edge_beside_a_cached_one()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=50 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto channel 1", null);
+        Drain(c);
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Equal(new OwedTransmitFilter((50, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        // The put-back is accepted first (our acceptance puts 50 to 3,300 in the
+        // cache), then the radio reports only its high edge.
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            c.Respond(command);
+            if (command.StartsWith("transmit set filter_", StringComparison.Ordinal)) c.F.Vendor.Status("transmit hi=3300");
+        };
+        c.F.Rig.PutTransmitFilterBackBeforeDisconnect("test");
+        Assert.Equal(new OwedTransmitFilter((50, 3300), (100, 2900)), OwedOnDisk(dir, c));
+    }
+
+    /// <summary>Codex, noted: an owed put-back refused at a reconnect was never asked
+    /// again on that connection. Asked again when filter changes become allowed.</summary>
+    [Fact]
+    public void An_owed_put_back_refused_at_a_reconnect_is_asked_again_when_filter_changes_are_allowed()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((100, 3300), (100, 2900)));
+        var echo = c.F.Vendor.Transport.CommandWritten;
+        RadioRefuses(c, "transmit set filter_");
+        To(c, 21.195);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        int Sent() => c.F.Vendor.Transport.Commands.Count(x => x == "transmit set filter_low=100 filter_high=3300");
+        Assert.Equal(1, Sent());
+        c.F.Rig.EvaluateTransmitHolds("test: nothing new", null);
+        Drain(c);
+        Assert.Equal(1, Sent());                         // not asked on every evaluation
+        c.F.Vendor.Transport.CommandWritten = echo;
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(2, Sent());
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
     [Fact]
     public void Disconnect_puts_the_transmit_filter_back_before_the_profiles()
     {
@@ -940,7 +997,9 @@ public sealed class FilterHoldTests : IDisposable
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (_said.Count == 0 && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(10);
         Assert.Single(_said);
-        Assert.Contains("Transmit filter not changed", _said[0], StringComparison.Ordinal);
+        // Only the reply is missing: never said as refused (repair round 3, item 7).
+        Assert.Equal("Transmit filter may not have changed. The radio did not answer.", _said[0]);
+        Assert.DoesNotContain("did not take", _said[0], StringComparison.Ordinal);
         Assert.DoesNotContain("narrowed", _said[0], StringComparison.Ordinal);
     }
 

@@ -75,6 +75,12 @@ namespace Radios
             ("which", Lexicon.Get(tx && rx ? "audio.transmit_hold.filter_both"
                 : rx ? "audio.transmit_hold.filter_receive" : "audio.transmit_hold.filter_transmit")));
 
+        /// <summary>A filter write of the hold's the radio never answered (repair round 3,
+        /// item 7): not said as refused, since only the reply is missing.</summary>
+        internal static string FilterNotAnswered(bool tx, bool rx) => Lexicon.Get("audio.transmit_hold.filter_not_answered",
+            ("which", Lexicon.Get(tx && rx ? "audio.transmit_hold.filter_both"
+                : rx ? "audio.transmit_hold.filter_receive" : "audio.transmit_hold.filter_transmit")));
+
         /// <summary>"Transmit power", "Tune power", or both.</summary>
         internal static string PowerWords(bool rf, bool tune) =>
             Lexicon.Get(rf && tune ? "audio.transmit_hold.power_both"

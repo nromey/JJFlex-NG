@@ -40,6 +40,10 @@ namespace Radios
         private OwedTransmitFilter? _filterRecordOnDisk;  // what this connection last saw or left on disk
         private OwedTransmitFilter? _ownNarrowingRecord;  // this connection's own narrowing, until the radio has the operator's pair
         private bool _owedFilterSending;
+        /// <summary>The radio refused or never answered the owed put-back on this
+        /// connection: asked again when filter changes become allowed (repair round 3,
+        /// item 7), not on every evaluation.</summary>
+        private bool _owedFilterRefused;
         private string? _owedFilterSerial;
 
         /// <summary>The disconnect has put the filter back (or found nothing to put back):
@@ -52,6 +56,10 @@ namespace Radios
             public (int Low, int High) Pair;
             public readonly ManualResetEventSlim Seen = new();
             public volatile bool Reported;
+            /// <summary>Each edge reported by the radio itself at the put-back value
+            /// (repair round 3, item 7): one genuine edge beside a cached one is not
+            /// the radio's report of the pair.</summary>
+            public volatile bool LowSeen, HighSeen;
         }
         private FilterReportWait? _filterReportWait;
 
@@ -63,6 +71,7 @@ namespace Radios
             _filterRecordOnDisk = null;
             _ownNarrowingRecord = null;
             _owedFilterSending = false;
+            _owedFilterRefused = false;
             _owedFilterSerial = null;
             _filterHoldStoodDown = false;
             _filterReportWait = null;
@@ -142,7 +151,7 @@ namespace Radios
                         + found.Narrowed.Low + " to " + found.Narrowed.High + "; the operator's own is "
                         + found.Own.Low + " to " + found.Own.High + ", put back once off 60 m", TraceLevel.Info);
             }
-            if (_owedFilter is not OwedTransmitFilter owed || _owedFilterSending || _filterHoldStoodDown) return;
+            if (_owedFilter is not OwedTransmitFilter owed || _owedFilterSending || _owedFilterRefused || _filterHoldStoodDown) return;
             if (!_txFilterHeard || q == null || !q.MainLoop) return;
             if (_filterHold.Slot(HeldFilter.Transmit).Holding) return;
             if (license == null || transmit is not TransmitSliceReading t || t.Hz == 0UL) return;
@@ -192,8 +201,12 @@ namespace Radios
                     lock (_transmitHoldLock) { if (Equals(_owedFilter, owed)) _owedFilter = null; }
                     SyncFilterPutBackRecord();
                 },
-                failed: f => Tracing.TraceLine("FilterPutBack: the owed put-back to " + low + " to " + high + " was NOT taken: " + f
-                    + "; kept for the next connect", TraceLevel.Info),
+                failed: (f, _) =>
+                {
+                    lock (_transmitHoldLock) { _owedFilterSending = false; _owedFilterRefused = true; }
+                    Tracing.TraceLine("FilterPutBack: the owed put-back to " + low + " to " + high + " was NOT taken: " + f
+                        + "; asked again when the radio allows filter changes again, and kept for the next connect", TraceLevel.Info);
+                },
                 done: () => { });
         }
 
@@ -269,7 +282,7 @@ namespace Radios
             SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
                 accepted: () => Tracing.TraceLine("FilterPutBack (" + why + "): the radio accepted " + low + " to " + high
                     + "; FlexLib cache " + AcceptTransmitFilter(r, now, low, high), TraceLevel.Info),
-                failed: f => { refused = true; Tracing.TraceLine("FilterPutBack (" + why + "): " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info); wait.Seen.Set(); },
+                failed: (f, _) => { refused = true; Tracing.TraceLine("FilterPutBack (" + why + "): " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info); wait.Seen.Set(); },
                 done: () => { });
             bool reported = wait.Seen.Wait(FilterPutBackAtDisconnectWaitMs) && wait.Reported;
             _filterReportWait = null;
@@ -284,11 +297,15 @@ namespace Radios
                     + " within " + FilterPutBackAtDisconnectWaitMs + " ms") + "; the record stays for the next connect", TraceLevel.Info);
         }
 
-        /// <summary>An unmarked transmit filter report: the disconnect's wait ends when it
-        /// is the put-back pair.</summary>
-        private void NoteFilterReportForDisconnect(Radio r)
+        /// <summary>An unmarked transmit filter report of one edge (<paramref name="name"/>):
+        /// the disconnect's wait ends when the radio has reported BOTH edges at the
+        /// put-back pair since the wait began (repair round 3, item 7).</summary>
+        private void NoteFilterReportForDisconnect(Radio r, string name)
         {
-            if (_filterReportWait is FilterReportWait w && (r.TXFilterLow, r.TXFilterHigh) == w.Pair)
+            if (_filterReportWait is not FilterReportWait w) return;
+            if (name == "TXFilterLow") w.LowSeen = r.TXFilterLow == w.Pair.Low;
+            else if (name == "TXFilterHigh") w.HighSeen = r.TXFilterHigh == w.Pair.High;
+            if (w.LowSeen && w.HighSeen && (r.TXFilterLow, r.TXFilterHigh) == w.Pair)
             {
                 w.Reported = true;
                 w.Seen.Set();

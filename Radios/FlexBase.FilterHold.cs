@@ -148,6 +148,8 @@ namespace Radios
             public volatile bool TxWithheld, RxWithheld;
             /// <summary>The radio refused it or never answered (as against withheld before it was sent).</summary>
             public volatile bool TxRefused, RxRefused;
+            /// <summary>Of those, the radio never answered: not said as refused (repair round 3, item 7).</summary>
+            public volatile bool TxUnanswered, RxUnanswered;
             public bool Queued;
 
             public void Expect() { lock (_gate) _pending++; }
@@ -198,9 +200,11 @@ namespace Radios
         /// the change before the command goes out and discard the reply, so a write the
         /// radio refuses still read as made. Exactly one of <paramref name="accepted"/>
         /// and <paramref name="failed"/> is called, then <paramref name="done"/>; no
-        /// answer within <see cref="RestoreWriteWait"/> is a failure.
+        /// answer within <see cref="RestoreWriteWait"/> is a failure, told with
+        /// <c>unanswered</c> true so a caller does not say the radio refused it
+        /// (repair round 3, item 7).
         /// </summary>
-        private void SendFilterWrite(Radio radio, string command, Action accepted, Action<string> failed, Action done)
+        private void SendFilterWrite(Radio radio, string command, Action accepted, Action<string, bool> failed, Action done)
         {
             int once = 0;
             System.Threading.Timer? timer = null;
@@ -214,11 +218,11 @@ namespace Radios
             }
             Tracing.TraceLine("FilterHold: sent '" + command + "'", TraceLevel.Info);
             string? notSent = SendRadioCommandWithReply(radio, command, r =>
-                Finish(r.Acknowledged ? accepted : () => failed(WriteRejected(command, r))));
-            if (notSent != null) { Finish(() => failed("not sent: " + notSent)); return; }
+                Finish(r.Acknowledged ? accepted : () => failed(WriteRejected(command, r), false)));
+            if (notSent != null) { Finish(() => failed("not sent: " + notSent, false)); return; }
             if (System.Threading.Volatile.Read(ref once) != 0) return;
             timer = new System.Threading.Timer(_ => Finish(() => failed("no answer from the radio within "
-                + (int)RestoreWriteWait.TotalMilliseconds + " ms")), null, RestoreWriteWait, System.Threading.Timeout.InfiniteTimeSpan);
+                + (int)RestoreWriteWait.TotalMilliseconds + " ms", true)), null, RestoreWriteWait, System.Threading.Timeout.InfiniteTimeSpan);
             if (System.Threading.Volatile.Read(ref once) != 0) timer.Dispose();
         }
 
@@ -300,9 +304,9 @@ namespace Radios
                             // The operator's own filter, kept on disk while narrowed (ruled 2026-12-16).
                             SyncFilterPutBackRecord();
                         },
-                        failed: f =>
+                        failed: (f, unanswered) =>
                         {
-                            outcome.TxWithheld = true; outcome.TxRefused = true;
+                            outcome.TxWithheld = true; outcome.TxRefused = true; outcome.TxUnanswered = unanswered;
                             Tracing.TraceLine("FilterHold: transmit filter " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info);
                             if (ReferenceEquals(theRadio, r)) FilterWriteNotLanded(HeldFilter.Transmit, d.TxTicket, f, refused: true, decideAgain: false);
                         },
@@ -341,9 +345,9 @@ namespace Radios
                     SendFilterWrite(r, "filt " + s.Index + " " + low + " " + high,
                         accepted: () => Tracing.TraceLine("FilterHold: the radio accepted receive filter " + low + " to " + high
                             + " on slice " + s.Index + "; FlexLib cache " + AcceptReceiveFilter(s, before, low, high), TraceLevel.Info),
-                        failed: f =>
+                        failed: (f, unanswered) =>
                         {
-                            outcome.RxWithheld = true; outcome.RxRefused = true;
+                            outcome.RxWithheld = true; outcome.RxRefused = true; outcome.RxUnanswered = unanswered;
                             Tracing.TraceLine("FilterHold: receive filter " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info);
                             if (ReferenceEquals(theRadio, r)) FilterWriteNotLanded(HeldFilter.Receive, d.RxTicket, f, refused: true, decideAgain: false);
                         },
@@ -363,7 +367,7 @@ namespace Radios
                         + (_ourFilterWrites > 0 ? " (ours, after the radio accepted it)" : " (the radio reported)"), TraceLevel.Info);
                     if (_ourFilterWrites > 0) return;
                     _txFilterHeard = true;
-                    NoteFilterReportForDisconnect(r);
+                    NoteFilterReportForDisconnect(r, name);
                     EvaluateTransmitHolds("unmarked " + name + " report", null, HeldFilter.Transmit);
                     break;
                 case "TXFilterChangesAllowed":
@@ -374,7 +378,7 @@ namespace Radios
                     _txFilterChangesAllowedLastWord = allowed;
                     // A write the radio refused may be asked again once permission
                     // changes to allowed (repair round 2, item 8; round 3, item 4).
-                    if (becameAllowed) lock (_transmitHoldLock) _filterHold.AskRefusedAgain();
+                    if (becameAllowed) lock (_transmitHoldLock) { _filterHold.AskRefusedAgain(); _owedFilterRefused = false; }
                     Tracing.TraceLine("TXFilterChangesAllowed:" + allowed + (becameAllowed ? " (changed)" : ""), TraceLevel.Info);
                     EvaluateTransmitHolds("transmit filter changes allowed " + allowed, null);
                     break;

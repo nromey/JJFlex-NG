@@ -453,9 +453,16 @@ namespace Radios
                 var said = f;
                 // A write the radio refused or never answered is said as not taken,
                 // never as done (repair round 2, item 8), and never silenced.
-                string? notTaken = (f.SaysTx && written.TxRefused) || (f.SaysRx && written.RxRefused)
-                    ? TransmitHoldSentences.FilterNotTaken(f.SaysTx && written.TxRefused, f.SaysRx && written.RxRefused)
-                    : null;
+                // One the radio never answered is said as unanswered, not as refused
+                // (repair round 3, item 7).
+                bool txRefused = f.SaysTx && written.TxRefused && !written.TxUnanswered;
+                bool rxRefused = f.SaysRx && written.RxRefused && !written.RxUnanswered;
+                bool txUnanswered = f.SaysTx && written.TxRefused && written.TxUnanswered;
+                bool rxUnanswered = f.SaysRx && written.RxRefused && written.RxUnanswered;
+                string? refusedWords = txRefused || rxRefused ? TransmitHoldSentences.FilterNotTaken(txRefused, rxRefused) : null;
+                string? unansweredWords = txUnanswered || rxUnanswered ? TransmitHoldSentences.FilterNotAnswered(txUnanswered, rxUnanswered) : null;
+                string? notTaken = refusedWords != null && unansweredWords != null ? refusedWords + " " + unansweredWords
+                    : refusedWords ?? unansweredWords;
                 if (f.Say is FilterHoldSay.Narrowed or FilterHoldSay.PutBack or FilterHoldSay.Widened)
                 {
                     said = f with { SaysTx = f.SaysTx && !written.TxWithheld, SaysRx = f.SaysRx && !written.RxWithheld };

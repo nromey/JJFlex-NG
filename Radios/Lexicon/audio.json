@@ -716,6 +716,8 @@
   "audio.transmit_hold.filter_widened": { "text": "{which} widened as far as {place} allows.", "delivery": null },
   "_note_1418_filter_not_taken": "DRAFT (junk box batch 34 lane B repair round 2, 2026-12-16): the radio refused the filter hold's write, or did not answer it, so the filter is still what it was. Said after any other transmit hold sentence of the same pass, never silenced. {which} a filter_ key. For Codex to word.",
   "audio.transmit_hold.filter_not_taken": { "text": "{which} not changed. The radio did not take the change.", "delivery": null },
+  "_note_1418_filter_not_answered": "DRAFT (junk box batch 34 lane B repair round 3, 2026-12-16): the radio did not answer the filter hold's write within the wait, so whether it took the change is not known; never said as refused. Said where filter_not_taken is said, never silenced. {which} a filter_ key. For Codex to word.",
+  "audio.transmit_hold.filter_not_answered": { "text": "{which} may not have changed. The radio did not answer.", "delivery": null },
   "audio.transmit_hold.filter_cannot_hold": { "text": "The radio is not allowing transmit filter changes right now, so the transmit filter is not being kept inside {place}.", "delivery": null },
   "audio.transmit_hold.filter_gave_up": { "text": "Something keeps widening the filter, so it is no longer being kept inside {place}. Check it before you transmit.", "delivery": null },
   "audio.transmit_hold.filter_transmit": { "text": "Transmit filter", "delivery": null },
