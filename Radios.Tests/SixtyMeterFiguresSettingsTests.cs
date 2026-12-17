@@ -155,7 +155,8 @@ public class SixtyMeterFiguresSettingsTests
         // that; the Novice and Technician limit carries the same exceptions; the filter
         // narrowing and every put-back are requests the radio can refuse; and the 60
         // meter answer gives JJ Flexible's reading, not the radio's reason.
-        Assert.Contains("unless you have turned those announcements off", piece, StringComparison.Ordinal);
+        // (Repair round 7 drops the lowering's "unless you have turned those
+        // announcements off" with the promise it qualified; see below.)
         Assert.DoesNotContain("holds the power at that lowest setting", piece, StringComparison.Ordinal);
         Assert.Contains("even above that lowest setting", piece, StringComparison.Ordinal);
         Assert.DoesNotContain("power is held to 200 watts", piece, StringComparison.Ordinal);
@@ -177,7 +178,19 @@ public class SixtyMeterFiguresSettingsTests
         Assert.DoesNotContain("and then you hear so", piece, StringComparison.Ordinal);
         Assert.DoesNotContain("even with the announcements turned off", piece, StringComparison.Ordinal);
         Assert.DoesNotContain("what power the radio is really at", piece, StringComparison.Ordinal);
-        Assert.Contains("tells you plainly when it cannot hold it", piece, StringComparison.Ordinal);
+        // Repair round 7, item 4 (Codex's words re-check of round 6), said less: the
+        // lowering and the amplifier reminder go through JJ Flexible's speech, which
+        // speech verbosity Off also holds back, so neither is promised outright; Dummy
+        // Load mode's warning comes once each time the mode is turned on, not every
+        // time it cannot hold; and with the mode on, a key above a 60 meter, 30 meter
+        // or license limit is still refused when the power could not be lowered.
+        Assert.DoesNotContain("When your power is lowered to fit, you hear it", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("you hear it once", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("tells you plainly when it cannot hold it", piece, StringComparison.Ordinal);
+        Assert.Contains("it is not said in Dummy Load mode or while your speech verbosity is set to Off", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("the first time on each connection", piece, StringComparison.Ordinal);
+        Assert.Contains("once each time you turn the mode on", piece, StringComparison.Ordinal);
+        Assert.Contains("pressing to transmit is still refused above a 60 meter, 30 meter or license limit", piece, StringComparison.Ordinal);
     }
 
     [Fact]
