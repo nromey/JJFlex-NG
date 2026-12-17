@@ -175,12 +175,44 @@ public sealed class CheckPowerClaim
     /// <param name="route">Where the command is sent from, for the trace.</param>
     /// <param name="whateverItWrites">True for a route that is never the check's
     /// own and breaks a claim whatever value it writes (a take's restore).</param>
-    internal static void CommandGoingOut(Radio? radio, string? command, string route, bool whateverItWrites = false)
+    /// <remarks>
+    /// <paramref name="command"/> must be the command exactly as it is sent
+    /// (#1444, repair round four): a route whose notice is not the sent string
+    /// itself goes through a typed route instead
+    /// (<see cref="FlexBase.SendReplyCommandNoticed"/>, <c>LoadProfileOnRadio</c>,
+    /// <see cref="TransverterDriveGoingOut"/>), and
+    /// <c>Radios.Tests.CheckPowerNoticeShapeTests</c> holds every call site to
+    /// the command its path really writes.
+    /// </remarks>
+    internal static void CommandGoingOut(Radio? radio, string? command, string route, bool whateverItWrites = false) =>
+        Notice(radio, command, null, route, whateverItWrites);
+
+    /// <summary>
+    /// A transverter's drive is about to be sent through FlexLib's setter
+    /// (#1444, repair round four): a drive change is a power change, and breaks
+    /// every check's power claim on <paramref name="radio"/>. Typed, so it
+    /// cannot be mistyped: the change is <see cref="PowerRoute.TransverterDrive"/>
+    /// whatever the text; the text is FlexLib's own shape
+    /// (<see cref="PowerRoute.TransverterDriveCommand"/>), for the trace.
+    /// </summary>
+    internal static void TransverterDriveGoingOut(Radio? radio, int index, double dbm, string route) =>
+        Notice(radio, PowerRoute.TransverterDriveCommand(index, dbm), PowerRoute.TransverterDrive, route, false);
+
+    /// <summary>
+    /// For tests only (#1444, repair round four): each power notice as it is
+    /// given, with the radio, the command and its classification (null when
+    /// the command is not a power route), so a test can hold it to the command
+    /// the path really writes. Never set in production.
+    /// </summary>
+    internal static Action<Radio, string, PowerRoute.Change?>? NoticeSeen;
+
+    private static void Notice(Radio? radio, string? command, PowerRoute.Change? typed, string route, bool whateverItWrites)
     {
         if (radio == null || string.IsNullOrWhiteSpace(command)) return;
         try
         {
-            var change = PowerRoute.Classify(command);
+            var change = typed ?? PowerRoute.Classify(command);
+            NoticeSeen?.Invoke(radio, command.Trim(), change);
             if (change == null) return;
             CheckPowerClaim[] live;
             lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
@@ -250,6 +282,41 @@ public sealed class CheckPowerClaim
         /// <summary>A power route's command: the transmit or tune power it writes, or why it changes power whatever it writes.</summary>
         internal readonly record struct Change(int? Rf, int? Tune, string? Other);
 
+        /// <summary>A transverter's drive: a power change whatever it writes (repair round four).</summary>
+        internal static readonly Change TransverterDrive = new(null, null, "a transverter's drive");
+
+        /// <summary>
+        /// The command FlexLib's <c>Xvtr.MaxPower</c> setter sends for
+        /// <paramref name="dbm"/> on transverter <paramref name="index"/>: its
+        /// shape, <c>xvtr set N max_power=D.DD</c>. FlexLib clamps the number
+        /// first (at most +15 dBm, at least -10), which changes the digits and
+        /// never the route.
+        /// </summary>
+        internal static string TransverterDriveCommand(int index, double dbm) =>
+            "xvtr set " + index.ToString(CultureInfo.InvariantCulture) + " max_power="
+                + dbm.ToString("f2", CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// The command FlexLib's profile setter sends to load <paramref name="name"/>
+        /// as a <paramref name="type"/> profile (repair round four), or null when
+        /// it sends none (no name, or a type that is not a power route): the
+        /// transmit setter strips every <c>*</c>; the global and microphone
+        /// setters send the name as given. The microphone setter also sends
+        /// nothing when the name is already its selection; the notice is still
+        /// given then, which is conservative (a refusal, never a key).
+        /// </summary>
+        internal static string? ProfileLoadCommand(ProfileTypes type, string? name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            return type switch
+            {
+                ProfileTypes.global => "profile global load \"" + name + "\"",
+                ProfileTypes.tx => "profile tx load \"" + name.Replace("*", "") + "\"",
+                ProfileTypes.mic => "profile mic load \"" + name + "\"",
+                _ => null,
+            };
+        }
+
         /// <summary>Null when <paramref name="command"/> changes no transmit or tune power.</summary>
         internal static Change? Classify(string command)
         {
@@ -265,7 +332,7 @@ public sealed class CheckPowerClaim
                 return c.Contains("rfpower=", StringComparison.Ordinal) || c.Contains("tunepower=", StringComparison.Ordinal)
                     ? new Change(null, null, "a band's power") : null;
             if (c.StartsWith("xvtr set ", StringComparison.Ordinal))
-                return c.Contains("max_power=", StringComparison.Ordinal) ? new Change(null, null, "a transverter's drive") : null;
+                return c.Contains("max_power=", StringComparison.Ordinal) ? TransverterDrive : null;
             if (!c.StartsWith("transmit set ", StringComparison.Ordinal)) return null;
             int? rf = null, tune = null;
             string? other = null;
@@ -454,13 +521,39 @@ public partial class FlexBase
     public void ReleaseCheckPowerClaim(CheckPowerClaim? claim) => claim?.ReleaseUnlessTaken();
 
     /// <summary>
-    /// A global, transmit or microphone profile load through FlexLib's setter is
-    /// about to be sent (#1444, repair round three): it breaks every check's power
-    /// claim on <paramref name="radio"/>, whatever the profile holds. Called just
-    /// before the setter, which writes when its cache differs.
+    /// Load a global, transmit or microphone profile through FlexLib's setter,
+    /// with its power notice given first in the very shape the setter sends
+    /// (#1444, repairs three and four): it breaks every check's power claim on
+    /// <paramref name="radio"/>, whatever the profile holds. The one place the
+    /// notice and the setter meet, so neither can be called without the other.
+    /// The transmit load is our own power write, as it always was.
     /// </summary>
-    private static void ProfileLoadGoingOut(Radio? radio, string kind) =>
-        CheckPowerClaim.CommandGoingOut(radio, "profile " + kind + " load", "the " + kind + " profile setter");
+    private void LoadProfileOnRadio(Radio radio, ProfileTypes type, string name)
+    {
+        string kind = type == ProfileTypes.tx ? "tx" : type.ToString();
+        CheckPowerClaim.CommandGoingOut(radio, CheckPowerClaim.PowerRoute.ProfileLoadCommand(type, name),
+            "the " + kind + " profile setter");
+        switch (type)
+        {
+            case ProfileTypes.global: radio.ProfileGlobalSelection = name; break;
+            case ProfileTypes.tx: using (OurPowerWrite()) radio.ProfileTXSelection = name; break;
+            case ProfileTypes.mic: radio.ProfileMICSelection = name; break;
+            default: throw new ArgumentOutOfRangeException(nameof(type), type, "not a profile a check's power notice covers");
+        }
+    }
+
+    /// <summary>
+    /// Send <paramref name="command"/> through FlexLib's public reply-bearing
+    /// path with its power notice given first, from the one string (#1444,
+    /// repair round four): a raw route's notice cannot differ from what it
+    /// sends. Returns FlexLib's sequence number (0 when not sent).
+    /// </summary>
+    internal static int SendReplyCommandNoticed(Radio radio, ReplyHandler handler, string command,
+        string route, bool whateverItWrites = false)
+    {
+        CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites);
+        return radio.SendReplyCommand(handler, command);
+    }
 
     /// <summary>
     /// Hold <paramref name="claim"/> to the check's <paramref name="promise"/>

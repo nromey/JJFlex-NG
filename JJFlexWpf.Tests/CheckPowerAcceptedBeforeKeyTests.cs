@@ -1301,4 +1301,33 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.True(b.Ptt.IsTransmitting, "an accepted cap must key");
         });
     }
+
+    [Fact]
+    public void A_transverter_drive_the_operator_changes_after_admission_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            // A drive change is a power change (repair round four): until this,
+            // the drive setter's notice had no "=", read as no power route, and
+            // the key went out on a claim nothing had broken.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            var x = new Xvtr(b.R.Radio);
+            Set(typeof(Xvtr), x, "_index", 0);
+            var mine = (List<Xvtr>)Get(typeof(FlexBase), b.Rig, "myXvtrs")!;
+            lock (mine) mine.Add(x);
+            bool armed = false;
+            b.AtAdmission = () =>
+            {
+                // The operator's drive field, through its real setter, queued ahead of the key.
+                if (armed) { armed = false; b.Rig.XvtrDrivePowerCentiDbm = 500; }
+                return true;
+            };
+
+            b.Start(atFirstPowerWrite: () => armed = true);
+
+            b.R.RunQueued();
+            Assert.Contains(b.Commands, c => c.StartsWith("xvtr set 0 max_power=", StringComparison.Ordinal));
+            Assert.False(b.KeyWritten, "the key went out after the drive changed: " + string.Join(" / ", b.Commands));
+        });
+    }
 }
