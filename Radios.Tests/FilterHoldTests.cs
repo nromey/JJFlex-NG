@@ -549,6 +549,34 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    /// <summary>
+    /// Codex's round 2 re-check (repair round 3, item 5): a reconnect on 21.195 with
+    /// an owed record queues the put-back; the slice moves onto channel 1 before the
+    /// queue reaches it, and 3,300 Hz went out on the channel. The place is read
+    /// again when the put-back runs.
+    /// </summary>
+    [Fact]
+    public void An_owed_put_back_queued_off_60_meters_is_not_sent_after_a_move_onto_a_channel()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((100, 3300), (100, 2900)));
+        To(c, 21.195);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");      // the put-back is queued here
+        Assert.True(c.F.Rig.q.Count > 0);
+        To(c, 5.3305);                                     // onto channel 1 before the queue runs
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.Contains("filter_high=3300", StringComparison.Ordinal));
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        // Control: back off 60 m, it goes back.
+        To(c, 21.195);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m again", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
     [Fact]
     public void An_owed_filter_is_not_put_back_over_a_filter_something_else_set()
     {

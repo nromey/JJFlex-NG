@@ -160,7 +160,9 @@ namespace Radios
             string? why = !ReferenceEquals(theRadio, r) || !ReferenceEquals(r.CurrentCommandConnection, connection) ? "the connection changed"
                 : _filterHoldStoodDown ? "the disconnect has begun"
                 : !TxFilterChangesAllowedNow() ? TxFilterChangesNotAllowedTrace
-                : null;
+                : OwedPutBackPlaceNow();
+            // Not sent, or the place moved: the next evaluation decides again (the
+            // record stays on disk until the radio takes the put-back).
             if (why != null)
             {
                 lock (_transmitHoldLock) _owedFilterSending = false;
@@ -180,6 +182,27 @@ namespace Radios
                 failed: f => Tracing.TraceLine("FilterPutBack: the owed put-back to " + low + " to " + high + " was NOT taken: " + f
                     + "; kept for the next connect", TraceLevel.Info),
                 done: () => { });
+        }
+
+        /// <summary>
+        /// Where the transmit slice is when the queue reaches the owed put-back (repair
+        /// round 3, item 5): decided off 60 m, it may have moved onto a channel before
+        /// the queue drained, and then the operator's wide filter must not go out there.
+        /// Null when it is still off 60 m and the hold holds nothing; else why not.
+        /// </summary>
+        private string? OwedPutBackPlaceNow()
+        {
+            lock (_transmitHoldLock)
+            {
+                if (_filterHold.Slot(HeldFilter.Transmit).Holding) return "the filter hold holds the transmit filter now";
+                var license = OperatorLicenseNow();
+                TransmitSliceReading? transmit = null;
+                try { transmit = TransmitSliceSignalOf(DesignatedTransmitSlice()); }
+                catch (Exception ex) { return "the transmit slice is unreadable: " + ex.Message; }
+                if (license == null || transmit is not TransmitSliceReading t || t.Hz == 0UL) return "the transmit slice's place is not known";
+                var place = SixtyMeterChannels.PlaceOf(license.Country ?? "", t.Hz, t.Mode, t.TxFilterLow, t.TxFilterHigh);
+                return place == SixtyMeterPlace.OffBand ? null : "the transmit slice is on 60 meters now (" + place + ")";
+            }
         }
 
         /// <summary>
