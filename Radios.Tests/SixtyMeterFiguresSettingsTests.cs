@@ -150,20 +150,90 @@ public class SixtyMeterFiguresSettingsTests
     }
 
     [Fact]
-    public void The_dialog_notes_the_boxes_when_typing_starts_and_applies_the_rule_to_the_typed_radio()
+    public void The_dialog_shows_the_typed_radios_figures_and_applies_the_rule_to_the_typed_radio()
     {
         string caps = Source("SettingsDialog.PowerCaps.cs");
         Assert.Contains("RadioProfilePicker.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,", caps, StringComparison.Ordinal);
-        Assert.Contains("else _sixtyTextAtTyping ??= SixtyBoxesNow();", caps, StringComparison.Ordinal);
-        Assert.Contains("TypedSerialFigures.For(SixtyBoxesNow(), _sixtyTextAtTyping, own);", caps, StringComparison.Ordinal);
+        // Repair round 3, item 8: the boxes are retargeted to the typed serial's own figures.
+        Assert.Contains("var (show, baseline) = TypedSerialFigures.Retarget(SixtyBoxesNow(), _sixtyTextAtTyping, OwnSixtyFiguresText(id!));", caps, StringComparison.Ordinal);
+        Assert.Contains("SetSixtyBoxes(show);", caps, StringComparison.Ordinal);
+        Assert.Contains("TypedSerialFigures.For(SixtyBoxesNow(), _sixtyTextAtTyping, _sixtyTextAtTyping ?? own);", caps, StringComparison.Ordinal);
+        // The shown radio's edits are stashed under it before the boxes change.
+        int text = caps.IndexOf("private void RadioProfilePickerText_Changed(", StringComparison.Ordinal);
+        int stash = caps.IndexOf("if (_typedProfileRadioId == null) StashCurrentProfileEdit();", text, StringComparison.Ordinal);
+        int retarget = caps.IndexOf("TypedSerialFigures.Retarget(", text, StringComparison.Ordinal);
+        Assert.True(text > 0 && stash > text && retarget > stash, "the loaded radio's edits are stashed before the boxes show the typed one's");
         string profile = Source("SettingsDialog.RadioProfile.cs");
-        int typed = profile.IndexOf("_currentProfileRadioId = typedId;", StringComparison.Ordinal);
-        int rule = profile.IndexOf("TypedRadioKeepsItsOwnFigures(typedId);", StringComparison.Ordinal);
+        int helper = profile.IndexOf("private void StashProfileEditFor(string? radioId)", StringComparison.Ordinal);
+        Assert.True(helper > 0);
+        string body = profile[helper..profile.IndexOf("private void LoadRadioProfileIntoUi(", helper, StringComparison.Ordinal)];
+        Assert.True(body.IndexOf("StashCurrentProfileEdit();", body.IndexOf("_currentProfileRadioId = radioId;", StringComparison.Ordinal), StringComparison.Ordinal)
+            < body.IndexOf("TypedRadioKeepsItsOwnFigures(radioId!);", StringComparison.Ordinal));
+        int typed = profile.IndexOf("StashProfileEditFor(typedId);", StringComparison.Ordinal);
         int validate = profile.IndexOf("if (!SixtyMeterFiguresValid(radioId, edit)) return false;", StringComparison.Ordinal);
-        Assert.True(typed > 0 && rule > typed && validate > rule, "the typed radio's figures are settled before they are checked");
-        // A refusal for a typed serial shows that radio's refused figures in the boxes it focuses.
+        Assert.True(typed > 0 && validate > typed, "the typed radio's figures are settled before they are checked");
+        // A refusal for a typed serial shows that radio's refused figures, and keeps the
+        // baseline it was first shown with (round 3, item 8).
         int valid = caps.IndexOf("private bool SixtyMeterFiguresValid(", StringComparison.Ordinal);
-        Assert.Contains("SixtyMeterChannelCapBox.Text = edit.SixtyChannelText;", caps[valid..], StringComparison.Ordinal);
+        Assert.Contains("SetSixtyBoxes((edit.SixtyChannelText ?? \"\", edit.SixtySegmentText ?? \"\"));", caps[valid..], StringComparison.Ordinal);
+        Assert.DoesNotContain("_sixtyTextAtTyping = SixtyBoxesNow();", caps, StringComparison.Ordinal);
+    }
+
+    // ---- repair round 3, items 8 and 9: box by box, and the right radio's stash ----
+
+    /// <summary>Codex: from a saved profile at 50 and 50, type an unknown serial,
+    /// edit only the channel figure to 40, Apply: the new radio got 40 and 50, not 40
+    /// and its own 9 W default.</summary>
+    [Fact]
+    public void A_one_box_edit_for_a_typed_serial_changes_only_that_box()
+    {
+        var defaults = (PowerCeilingFigures.FigureText(PowerCeilingFigures.Part97ChannelCeilingWatts),
+            PowerCeilingFigures.FigureText(PowerCeilingFigures.Part97SegmentCeilingWatts));
+        // Typing begins: the boxes show the typed radio's own.
+        var (show, baseline) = TypedSerialFigures.Retarget(("50", "50"), null, defaults);
+        Assert.Equal(defaults, show);
+        // The operator edits only the channel box.
+        var boxes = ("40", show.Item2);
+        Assert.Equal(("40", defaults.Item2), TypedSerialFigures.For(boxes, baseline, baseline));
+        // Even judged against the old, whole-pair baseline of the radio shown before.
+        Assert.Equal(("40", defaults.Item2), TypedSerialFigures.For(("40", "50"), ("50", "50"), defaults));
+    }
+
+    [Fact]
+    public void Another_keystroke_keeps_an_edited_box_and_retargets_the_other()
+    {
+        var (show, baseline) = TypedSerialFigures.Retarget(("50", "50"), null, ("9", "100"));
+        Assert.Equal(("9", "100"), show);
+        // Channel edited to 40; one more character typed, a radio whose own are 7 and 60.
+        var again = TypedSerialFigures.Retarget(("40", "100"), baseline, ("7", "60"));
+        Assert.Equal(("40", "60"), again.Show);
+        Assert.Equal(("9", "60"), again.Baseline);   // the channel box still reads as edited
+        Assert.Equal(("40", "60"), TypedSerialFigures.For(again.Show, again.Baseline, again.Baseline));
+    }
+
+    /// <summary>The refused retry: the typed radio's figures were refused (a bad
+    /// channel figure, a good segment edit). Fixing the channel keeps the segment edit.</summary>
+    [Fact]
+    public void A_refused_retry_keeps_the_other_boxs_edit()
+    {
+        var baseline = ("9", "100");                 // the typed radio's own, as first shown
+        var afterFix = ("30", "40");                 // channel fixed; segment edited to 40 before the refusal
+        Assert.Equal(("30", "40"), TypedSerialFigures.For(afterFix, baseline, baseline));
+    }
+
+    /// <summary>Codex: load A, type B, edit a figure for B, choose C: the boxes were
+    /// stashed under A.</summary>
+    [Fact]
+    public void The_stash_belongs_to_the_radio_being_edited()
+    {
+        Assert.Equal("B", TypedSerialFigures.StashOwner("A", "B"));
+        Assert.Equal("A", TypedSerialFigures.StashOwner("A", null));
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int changed = profile.IndexOf("private void RadioProfilePicker_SelectionChanged(", StringComparison.Ordinal);
+        int stash = profile.IndexOf("StashProfileEditFor(TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId));", changed, StringComparison.Ordinal);
+        int end = profile.IndexOf("EndTypedSerial();", changed, StringComparison.Ordinal);
+        int load = profile.IndexOf("LoadRadioProfileIntoUi(item.Id, announce: true);", changed, StringComparison.Ordinal);
+        Assert.True(changed > 0 && stash > changed && end > stash && load > end);
     }
 
     // ---- repair round 2, item 11: Apply is all or nothing ----

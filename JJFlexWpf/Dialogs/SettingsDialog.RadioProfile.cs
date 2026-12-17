@@ -167,10 +167,13 @@ namespace JJFlexWpf.Dialogs
 
             // Moving between radios must not cost the edits made so far —
             // stash them; OK/Apply commits the lot, Cancel discards the lot.
-            StashCurrentProfileEdit();
+            // Under the radio being edited: a typed serial's own while it is the
+            // target (#1161 repair round 3, item 9).
+            StashProfileEditFor(TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId));
 
             if (RadioProfilePicker.SelectedItem is RadioProfileItem item)
             {
+                EndTypedSerial();   // #1161 repair round 3, item 8
                 LoadRadioProfileIntoUi(item.Id, announce: true);
             }
         }
@@ -206,6 +209,27 @@ namespace JJFlexWpf.Dialogs
                 SixtyChannelText = SixtyMeterChannelCapBox.Text?.Trim() ?? "",
                 SixtySegmentText = SixtyMeterSegmentCapBox.Text?.Trim() ?? "",
             };
+        }
+
+        /// <summary>
+        /// Stash the on-screen controls under <paramref name="radioId"/>. For a
+        /// serial typed into the picker (not the radio the controls were loaded for)
+        /// the 60 m figures are then settled box by box (#1161 repair round 2; round 3,
+        /// items 8 and 9): see SettingsDialog.PowerCaps.cs.
+        /// </summary>
+        private void StashProfileEditFor(string? radioId)
+        {
+            if (string.IsNullOrEmpty(radioId)) return;
+            if (string.Equals(radioId, _currentProfileRadioId, StringComparison.OrdinalIgnoreCase))
+            {
+                StashCurrentProfileEdit();
+                return;
+            }
+            var hold = _currentProfileRadioId;
+            _currentProfileRadioId = radioId;
+            StashCurrentProfileEdit();
+            _currentProfileRadioId = hold;
+            TypedRadioKeepsItsOwnFigures(radioId!);
         }
 
         private void LoadRadioProfileIntoUi(string radioId, bool announce)
@@ -808,13 +832,7 @@ namespace JJFlexWpf.Dialogs
             if (!string.IsNullOrEmpty(typedId)
                 && !string.Equals(typedId, _currentProfileRadioId, StringComparison.OrdinalIgnoreCase))
             {
-                var hold = _currentProfileRadioId;
-                _currentProfileRadioId = typedId;
-                StashCurrentProfileEdit();
-                _currentProfileRadioId = hold;
-                // The 60 m figures are not carried over from the radio shown when the
-                // serial was typed (#1161 repair round 2): see SettingsDialog.PowerCaps.cs.
-                TypedRadioKeepsItsOwnFigures(typedId);
+                StashProfileEditFor(typedId);
             }
             else
             {
