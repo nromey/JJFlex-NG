@@ -368,9 +368,18 @@ namespace Radios.Fixer
         /// into a live antenna at a power nobody could read is the exact
         /// gamble this gate exists to prevent.
         /// </param>
+        /// <param name="powerScaleForWords">
+        /// The radio's power scale, for the WORDS of a power refusal only
+        /// (junk box batch 34 lane B, repair round 8): the setting is said as the
+        /// watts it gives on this radio, so an Aurora's setting of 20 is said as
+        /// 100 watts, not 20. It changes nothing this gate admits: the ceiling is
+        /// still compared with <paramref name="transmitPowerWatts"/> as read
+        /// (#1448 waits for Noel's word). Null is the 100 W scale.
+        /// </param>
         public Decision Request(string runId, string stageId, bool stageTransmits,
                                 bool radioReachable, bool rigIsKeyed,
-                                int transmitPowerWatts = -1)
+                                int transmitPowerWatts = -1,
+                                PowerScale? powerScaleForWords = null)
         {
             if (!stageTransmits)
                 return Decision.Refuse(Refusal.StageDoesNotTransmit,
@@ -455,8 +464,8 @@ namespace Radios.Fixer
                     return Decision.Refuse(Refusal.PowerTooHighForLoad,
                         "Nothing was transmitted. The radio's power for this "
                       + "stage is "
-                        + transmitPowerWatts.ToString(CultureInfo.InvariantCulture)
-                        + " watts, and you declared " + into + ". Into " + into
+                        + ChainChecks.TxPowerPhrasing.Setting(transmitPowerWatts, powerScaleForWords ?? PowerScale.Standard)
+                        + ", and you declared " + into + ". Into " + into
                         + " these tests transmit at "
                         + LowPowerCeilingWatts.ToString(CultureInfo.InvariantCulture)
                         + " watts or less — turn the power down, or declare a "
@@ -486,8 +495,8 @@ namespace Radios.Fixer
                     return Decision.Refuse(Refusal.PowerTooHighForLoad,
                         "Nothing was transmitted. The radio's power for this "
                       + "stage is "
-                        + transmitPowerWatts.ToString(CultureInfo.InvariantCulture)
-                        + " watts, and the dummy load was declared over a remote "
+                        + ChainChecks.TxPowerPhrasing.Setting(transmitPowerWatts, powerScaleForWords ?? PowerScale.Standard)
+                        + ", and the dummy load was declared over a remote "
                         + "session — on the word of someone at the station, not "
                         + "your own eyes. On a remote declaration these tests "
                         + "transmit at "

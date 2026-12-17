@@ -246,11 +246,18 @@ namespace Radios.Fixer
         /// </summary>
         public sealed class StationNow
         {
-            /// <summary>Tune power in watts, or -1 when it could not be read.</summary>
+            /// <summary>The tune power SETTING, 0 to 100, or -1 when it could not be
+            /// read. Watts only where a setting of 100 is 100 W; said through
+            /// <see cref="PowerScale"/> (repair round 8).</summary>
             public int TunePowerWatts { get; set; } = -1;
 
-            /// <summary>RF power in watts, or -1 when it could not be read.</summary>
+            /// <summary>The RF power SETTING, 0 to 100, or -1 when it could not be
+            /// read; said through <see cref="PowerScale"/>, as tune power is.</summary>
             public int RfPowerWatts { get; set; } = -1;
+
+            /// <summary>What a power setting is in watts on this radio (an Aurora's
+            /// 20 is 100 W), for the sentence only. Null is the 100 W scale.</summary>
+            public PowerScale? PowerScale { get; set; }
 
             /// <summary>The TX antenna port ("ANT1"), or empty when not known.</summary>
             public string AntennaPort { get; set; } = "";
@@ -321,7 +328,7 @@ namespace Radios.Fixer
                 string t = "";
                 // The unit word is TxPowerPhrasing's, not this file's (#444).
                 if (watts >= 0)
-                    t += " at " + ChainChecks.TxPowerPhrasing.Setting(watts);
+                    t += " at " + ChainChecks.TxPowerPhrasing.Setting(watts, s?.PowerScale ?? Radios.PowerScale.Standard);
                 if (!string.IsNullOrWhiteSpace(port)) t += " into " + port.Trim();
                 // The MODE is omitted for a tune carrier, and that is not
                 // tidiness: a tune carrier is the radio's own unmodulated

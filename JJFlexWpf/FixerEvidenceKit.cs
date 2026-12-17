@@ -240,6 +240,8 @@ public sealed class FixerEvidenceKit
             MicProfileEmpty = () => Rig() is { } r2 ? r2.MicProfileSelectionEmpty : null,
             TunePowerWatts = () => Rig() is { } r3 ? r3.TunePower : null,
             RfPowerWatts = () => Rig() is { } r4 ? r4.XmitPower : null,
+            // What those two settings are in watts on this radio (repair round 8).
+            PowerScale = () => Rig() is { } r7 ? r7.CurrentPowerScale() : null,
             TxAntennaName = () => Rig()?.TXAntennaName ?? "",
             TxFrequencyHz = () => Rig() is { } r5 ? r5.TXFrequency : null,
             ModeName = () => Rig()?.Mode ?? "",

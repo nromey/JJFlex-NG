@@ -385,10 +385,13 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         // the operator's Yes, which asks silently with it and refuses without it; and its key
         // is still rig.Transmit = true, inside a marker set and cleared around that one write.
         // Junk box batch 32 (#1376), changed on purpose: the silent ask also reads the power
-        // setting with its verdict, for the audit line's "at the raise".
+        // setting with its verdict, for the audit line's "at the raise". Junk box batch 34
+        // lane B repair round 8, changed on purpose: and the radio's power scale beside it,
+        // so the audit says that setting in the watts it gave (words only).
         const string silentAsk = "if (carrier == Carrier.Mox && rulesYes != null)\n"
             + "                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true),\n"
-            + "                                        ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false));";
+            + "                                        ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false),\n"
+            + "                                        ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig));";
         string kill = Src("Radios/TransmitKillSwitch.cs");
         Assert.Contains("public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)\n            => RaiseCarrier(rig, carrier, admission, rulesYes: null);", kill, StringComparison.Ordinal);
         int raise = kill.IndexOf("internal static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission,\n                                          TransmitRulesAdmission rulesYes)", StringComparison.Ordinal);

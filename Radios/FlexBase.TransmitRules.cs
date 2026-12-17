@@ -183,7 +183,8 @@ namespace Radios
             // key (#1376): the audit line says "at the key", and the check's wait
             // for the radio to confirm comes after.
             yes.NoteAtTheKey(rig.TransmitRulesVerdict(sixtyMeterRule: true),
-                             ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false));
+                             ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false),
+                             ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig));
             return true;
         }
 

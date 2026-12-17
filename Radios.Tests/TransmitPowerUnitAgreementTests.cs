@@ -84,6 +84,9 @@ namespace Radios.Tests
             string probe = source.Substring(at, end - at);
 
             Assert.Contains("TxPowerPhrasing.SettingUnits", probe);
+            // And the number beside the unit word is the watts the setting gives on
+            // this radio, not the bare setting (junk box batch 34 lane B, round 8).
+            Assert.Contains("TxPowerPhrasing.NominalWatts(rig.XmitPower, rig.CurrentPowerScale())", probe);
             Assert.DoesNotContain("\"percent\"", probe);
             Assert.DoesNotContain("\"watts\"", probe);
         }

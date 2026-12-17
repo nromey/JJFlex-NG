@@ -139,7 +139,10 @@ namespace Radios.ChainChecks
                     // The power THIS transmit would use: the tune probe keys
                     // the radio's tune carrier, so tune power is the number
                     // the low-power ceiling judges (#180).
-                    transmitPowerWatts: ReadTransmitPowerWatts(rig, tuneCarrier: true));
+                    transmitPowerWatts: ReadTransmitPowerWatts(rig, tuneCarrier: true),
+                    // The refusal's words say that setting in watts on this
+                    // radio; the comparison above is unchanged (repair round 8).
+                    powerScaleForWords: ReadPowerScale(rig));
 
                 if (!d.Allowed)
                 {
@@ -255,11 +258,33 @@ namespace Radios.ChainChecks
         /// ceiling, and fail-open is the one direction this reader must not
         /// fail in.
         /// </summary>
+        /// <remarks>
+        /// <b>What it returns is the 0 to 100 SETTING</b>, which is watts only where
+        /// a setting of 100 is 100 W. The gate's comparison with its 10 W ceiling is
+        /// left exactly as it is here (#1448 waits for Noel's word). For WORDS, a
+        /// sentence or an audit line that says this setting in watts, read
+        /// <see cref="ReadPowerScale"/> beside it and say it through
+        /// <see cref="TxPowerPhrasing"/> (junk box batch 34 lane B, repair round 8).
+        /// </remarks>
         internal static int ReadTransmitPowerWatts(FlexBase rig, bool tuneCarrier)
         {
             if (rig == null) return -1;
             try { return tuneCarrier ? rig.TunePower : rig.XmitPower; }
             catch { return -1; }
+        }
+
+        /// <summary>
+        /// The radio's power scale, FOR WORDS ONLY: what a power setting read by
+        /// <see cref="ReadTransmitPowerWatts"/> means in watts on this radio
+        /// (<see cref="FlexBase.CurrentPowerScale"/>, the conversion the power
+        /// ceilings use). Never read by a gate. With no radio, or a radio that
+        /// cannot be asked, the 100 W scale, where a setting is its own watts.
+        /// </summary>
+        internal static PowerScale ReadPowerScale(FlexBase rig)
+        {
+            if (rig == null) return PowerScale.Standard;
+            try { return rig.CurrentPowerScale(); }
+            catch { return PowerScale.Standard; }
         }
     }
 }

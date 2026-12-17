@@ -2138,7 +2138,7 @@ namespace Radios
                 }
             });
 
-            Section(sb, "Transmit settings", () => AppendTransmitSettings(sb, radio));
+            Section(sb, "Transmit settings", () => AppendTransmitSettings(sb, radio, rig.CurrentPowerScale()));
 
             Section(sb, "CW settings", () =>
             {
@@ -2213,11 +2213,16 @@ namespace Radios
         /// its scale ("of 100"), as the restore capture writes the same
         /// quantities; a bare number could be read as watts or decibels.
         /// </summary>
-        internal static void AppendTransmitSettings(StringBuilder sb, Radio radio)
+        /// <remarks>The two powers are SETTINGS, 0 to 100, said as the watts they
+        /// give on <paramref name="scale"/>, with the setting beside the watts where
+        /// the two differ (an Aurora), because a person may set the radio again from
+        /// this file and its control takes the setting (repair round 8).</remarks>
+        internal static void AppendTransmitSettings(StringBuilder sb, Radio radio, PowerScale? scale = null)
         {
             if (radio == null) { sb.AppendLine("Not readable: no radio."); return; }
-            sb.AppendLine($"RF power: {radio.RFPower} watts");
-            sb.AppendLine($"Tune power: {radio.TunePower} watts");
+            PowerScale s = scale ?? PowerScale.Standard;
+            sb.AppendLine($"RF power: {ChainChecks.TxPowerPhrasing.ForTheExport(radio.RFPower, s)}");
+            sb.AppendLine($"Tune power: {ChainChecks.TxPowerPhrasing.ForTheExport(radio.TunePower, s)}");
             sb.AppendLine($"Mic gain: {OfHundred(radio.MicLevel)}");
             sb.AppendLine($"Mic boost: {OnOff(radio.MicBoost)}");
             sb.AppendLine($"Mic bias: {OnOff(radio.MicBias)}");
@@ -2486,8 +2491,9 @@ namespace Radios
         /// one in frequency order. Each read is guarded on its own, as the
         /// settings are.
         /// </summary>
-        internal static void AddMemoryLines(List<SettingLine> memLines, int n, Memory m)
+        internal static void AddMemoryLines(List<SettingLine> memLines, int n, Memory m, PowerScale? scale = null)
         {
+            PowerScale powerScale = scale ?? PowerScale.Standard;
             string p = "memory " + n + " ";
             void Mem(string key, Func<string> read)
             {
@@ -2511,7 +2517,8 @@ namespace Radios
             Mem(p + "tone mode", () => m.ToneMode.ToString());
             Mem(p + "tone value", () => ToneValue(m.ToneMode, m.ToneValue));
             Mem(p + "squelch", () => m.SquelchOn ? "on, level " + OfHundred(m.SquelchLevel) : "off");
-            Mem(p + "rf power", () => m.RFPower + " watts");
+            // A setting, said as the watts it gives on this radio (repair round 8).
+            Mem(p + "rf power", () => ChainChecks.TxPowerPhrasing.ForTheExport(m.RFPower, powerScale));
             Mem(p + "rx filter low", () => m.RXFilterLow + " hertz");
             Mem(p + "rx filter high", () => m.RXFilterHigh + " hertz");
         }
@@ -2551,8 +2558,11 @@ namespace Radios
             Key("mic profile selected", () => radio.ProfileMICSelection);
 
             // Transmit chain.
-            Key("rf power", () => radio.RFPower + " watts");
-            Key("tune power", () => radio.TunePower + " watts");
+            // Settings, said as the watts they give on this radio, with the setting
+            // beside them where the two differ (repair round 8).
+            PowerScale powerScale = ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig);
+            Key("rf power", () => ChainChecks.TxPowerPhrasing.ForTheExport(radio.RFPower, powerScale));
+            Key("tune power", () => ChainChecks.TxPowerPhrasing.ForTheExport(radio.TunePower, powerScale));
             Key("mic input", () => radio.MicInput);
             Key("mic gain", () => OfHundred(radio.MicLevel));
             Key("mic boost", () => OnOff(radio.MicBoost));
@@ -3141,7 +3151,7 @@ namespace Radios
                 foreach (var m in mems ?? new List<Memory>())
                 {
                     n++;
-                    AddMemoryLines(memLines, n, m);
+                    AddMemoryLines(memLines, n, m, ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig));
                 }
             }
             AppendSettingLines(sb, memLines);

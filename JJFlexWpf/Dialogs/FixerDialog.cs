@@ -714,6 +714,9 @@ public sealed class FixerDialog : JJFlexDialog
         var s = new TransmitStageSet.StationNow();
         try { s.TunePowerWatts = rig.TunePower; } catch { }
         try { s.RfPowerWatts = rig.XmitPower; } catch { }
+        // The sentence says those settings in the watts they give on this radio
+        // (repair round 8): an Aurora's 20 is about 100 W.
+        try { s.PowerScale = rig.CurrentPowerScale(); } catch { }
         try { s.AntennaPort = rig.TXAntennaName ?? ""; } catch { }
         try { s.RemoteRadio = rig.RemoteRig; } catch { }
         // Through StationConditions, not by reading TXFrequency here (#399).
@@ -1487,7 +1490,9 @@ document.addEventListener('keydown', function (e) {
 
         Tracing.TraceLine("FixerDialog: the transmit rules question for " + stageId + " was answered "
                           + answer + " (load " + question.LoadKind + ", power setting "
-                          + (question.PowerSettingWatts >= 0 ? question.PowerSettingWatts + " W" : "unreadable")
+                          + (question.PowerSettingWatts >= 0
+                              ? TxPowerPhrasing.ForTheRecord(question.PowerSettingWatts, question.PowerScale)
+                              : "unreadable")
                           + ")", TraceLevel.Info);
         if (answer != FixerRulesPrompt.Answer.Yes)
         {

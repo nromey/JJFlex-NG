@@ -56,23 +56,34 @@ namespace Radios
         /// key's. Null when the key was never asked, -1 when it could not be read.</summary>
         internal int? PowerAtTheKey { get; private set; }
 
+        /// <summary>The radio's power scale read with <see cref="PowerAtTheRaise"/>, so the
+        /// audit line says that setting in the watts it gave (repair round 8; words only).</summary>
+        internal PowerScale ScaleAtTheRaise { get; private set; } = PowerScale.Standard;
+
+        /// <summary>The radio's power scale read with <see cref="PowerAtTheKey"/> (repair round 8; words only).</summary>
+        internal PowerScale ScaleAtTheKey { get; private set; } = PowerScale.Standard;
+
         internal void NoteAtTheCheck(TransmitVerdict v) { AtTheCheck = v; Interlocked.Increment(ref _asks); }
 
         internal void NoteAtTheRaise(TransmitVerdict v) { AtTheRaise = v; Interlocked.Increment(ref _asks); }
 
         internal void NoteAtTheKey(TransmitVerdict v) { AtTheKey = v; Interlocked.Increment(ref _asks); }
 
-        /// <summary>The verdict at the raise and the power setting read with it.</summary>
-        internal void NoteAtTheRaise(TransmitVerdict v, int powerSettingWatts)
+        /// <summary>The verdict at the raise, the power setting read with it, and the
+        /// radio's scale for saying that setting in watts.</summary>
+        internal void NoteAtTheRaise(TransmitVerdict v, int powerSettingWatts, PowerScale scale)
         {
             PowerAtTheRaise = powerSettingWatts;
+            ScaleAtTheRaise = scale;
             NoteAtTheRaise(v);
         }
 
-        /// <summary>The verdict at the key and the power setting read with it.</summary>
-        internal void NoteAtTheKey(TransmitVerdict v, int powerSettingWatts)
+        /// <summary>The verdict at the key, the power setting read with it, and the
+        /// radio's scale for saying that setting in watts.</summary>
+        internal void NoteAtTheKey(TransmitVerdict v, int powerSettingWatts, PowerScale scale)
         {
             PowerAtTheKey = powerSettingWatts;
+            ScaleAtTheKey = scale;
             NoteAtTheKey(v);
         }
     }

@@ -143,8 +143,14 @@ namespace Radios.Fixer.Evidence
         public Func<AudioSetupFacts> AudioSetup;
         public Func<bool?> PcAudioOn;
         public Func<bool?> MicProfileEmpty;
+        /// <summary>The tune power SETTING, 0 to 100 (watts only on a 100 W radio).</summary>
         public Func<int?> TunePowerWatts;
+        /// <summary>The RF power SETTING, 0 to 100 (watts only on a 100 W radio).</summary>
         public Func<int?> RfPowerWatts;
+        /// <summary>What a power setting is in watts on this radio, so the two settings
+        /// above are said as the watts they give (repair round 8). Null, or a read that
+        /// fails, is the 100 W scale.</summary>
+        public Func<PowerScale?> PowerScale;
         public Func<string> TxAntennaName;
         public Func<ulong?> TxFrequencyHz;
         public Func<string> ModeName;
@@ -199,11 +205,15 @@ namespace Radios.Fixer.Evidence
         {
             readers = readers ?? new TransmitSettingReaders();
 
-            // The unit word is TxPowerPhrasing's, not this file's (#444).
+            // The unit word is TxPowerPhrasing's, not this file's (#444), and the
+            // setting is said as the watts it gives on this radio (repair round 8).
             string Watts(Func<int?> read)
             {
                 int? v = SafeRead(read);
-                return v == null ? "" : ChainChecks.TxPowerPhrasing.Setting(v.Value);
+                if (v == null) return "";
+                Radios.PowerScale? scale = null;
+                try { scale = readers.PowerScale?.Invoke(); } catch { }
+                return ChainChecks.TxPowerPhrasing.Setting(v.Value, scale ?? Radios.PowerScale.Standard);
             }
 
             string OnOff(Func<bool?> read)

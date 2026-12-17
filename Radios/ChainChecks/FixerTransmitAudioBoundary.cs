@@ -1010,7 +1010,7 @@ namespace Radios.ChainChecks
             internal RulesQuestion(bool offer, string runId, string stageId, PreflightStep stoppedAt,
                                    TransmitVerdict verdict, FixerLoadKind loadKind,
                                    bool loadDeclaredRemotely, string loadDeclaration,
-                                   int powerSettingWatts)
+                                   int powerSettingWatts, PowerScale? powerScale = null)
             {
                 Offer = offer;
                 RunId = runId ?? "";
@@ -1021,6 +1021,7 @@ namespace Radios.ChainChecks
                 LoadDeclaredRemotely = loadDeclaredRemotely;
                 LoadDeclaration = loadDeclaration ?? "";
                 PowerSettingWatts = powerSettingWatts;
+                PowerScale = powerScale ?? PowerScale.Standard;
             }
 
             /// <summary>True when the operator is to be asked.</summary>
@@ -1048,16 +1049,24 @@ namespace Radios.ChainChecks
             /// <summary>The declared load, in the operator's own words.</summary>
             public string LoadDeclaration { get; }
 
-            /// <summary>The transmit power SETTING (<c>XmitPower</c>), in watts; -1
-            /// when it could not be read. A setting, never a measurement.</summary>
+            /// <summary>The transmit power SETTING (<c>XmitPower</c>), 0 to 100; -1
+            /// when it could not be read. A setting, never a measurement, and watts
+            /// only on a radio where a setting of 100 is 100 W: on an Aurora it is a
+            /// percentage of 500 W, so it is said through <see cref="PowerScale"/>
+            /// (repair round 8), never as this number of watts.</summary>
             public int PowerSettingWatts { get; }
+
+            /// <summary>The radio's power scale, read with the setting, for the words
+            /// only (<see cref="FixerTransmitBoundary.ReadPowerScale"/>).</summary>
+            public PowerScale PowerScale { get; }
 
             /// <summary>The verdict's own sentence: the real reason.</summary>
             public string Reason => Verdict.RefusalSentence() ?? "";
 
-            /// <summary>The power setting as the question says it.</summary>
+            /// <summary>The power setting as the question says it: the watts it gives
+            /// on this radio (#1307's J3, "the question must state the real watts").</summary>
             public string PowerPhrase => PowerSettingWatts >= 0
-                ? Lexicon.Get("audio.fixer.rules_question_power", ("setting", TxPowerPhrasing.Setting(PowerSettingWatts)))
+                ? Lexicon.Get("audio.fixer.rules_question_power", ("setting", TxPowerPhrasing.Setting(PowerSettingWatts, PowerScale)))
                 : Lexicon.Get("audio.fixer.rules_question_power_unread");
 
             /// <summary>The question's window title.</summary>
@@ -1108,7 +1117,7 @@ namespace Radios.ChainChecks
                 return new RulesQuestion(
                     offer: w.StoppedAt == PreflightStep.Rules && dummyLoadHere,
                     _gate.RunId, stageId, w.StoppedAt, w.Verdict, _gate.LoadKind,
-                    _gate.LoadDeclaredRemotely, _gate.LoadDeclaration, w.PowerSettingWatts);
+                    _gate.LoadDeclaredRemotely, _gate.LoadDeclaration, w.PowerSettingWatts, w.PowerScale);
             }
             catch (Exception ex)
             {
@@ -1120,7 +1129,7 @@ namespace Radios.ChainChecks
 
         private RulesQuestion NotAsked(string stageId) =>
             new RulesQuestion(false, _gate.RunId, stageId, PreflightStep.Clear, TransmitVerdict.Allowed,
-                              _gate.LoadKind, _gate.LoadDeclaredRemotely, _gate.LoadDeclaration, -1);
+                              _gate.LoadKind, _gate.LoadDeclaredRemotely, _gate.LoadDeclaration, -1, PowerScale.Standard);
 
         /// <summary>
         /// The operator answered Yes to <paramref name="answeredYes"/>: the NEXT
@@ -1303,17 +1312,18 @@ namespace Radios.ChainChecks
             // setting changed during the wait as the key's, and called a refused raise's
             // reading "at the key".
             int? power;
-            if (a.AtTheKey.HasValue) { where = "at the key"; last = a.AtTheKey; power = a.PowerAtTheKey; }
-            else if (a.AtTheRaise.HasValue) { where = "at the raise"; last = a.AtTheRaise; power = a.PowerAtTheRaise; }
+            PowerScale scale = q.PowerScale;
+            if (a.AtTheKey.HasValue) { where = "at the key"; last = a.AtTheKey; power = a.PowerAtTheKey; scale = a.ScaleAtTheKey; }
+            else if (a.AtTheRaise.HasValue) { where = "at the raise"; last = a.AtTheRaise; power = a.PowerAtTheRaise; scale = a.ScaleAtTheRaise; }
             else if (a.AtTheCheck.HasValue) { where = "at the stage"; last = a.AtTheCheck; power = null; }
             else { where = null; last = null; power = null; }
 
             var line = new StringBuilder("FixerTransmitAudioBoundary: TRANSMIT RULES, THE OPERATOR'S YES: ");
             line.Append(a.What).Append(" into ").Append(DescribeLoad(q))
-                .Append(", transmit power setting ").Append(DescribePower(q.PowerSettingWatts))
+                .Append(", transmit power setting ").Append(DescribePower(q.PowerSettingWatts, q.PowerScale))
                 .Append(" at the question");
             if (power.HasValue)
-                line.Append(" and ").Append(DescribePower(power.Value)).Append(' ').Append(where);
+                line.Append(" and ").Append(DescribePower(power.Value, scale)).Append(' ').Append(where);
             line.Append(where != null
                 ? "; " + where + " the rules " + DescribeVerdict(last.Value)
                 : "; the rules were never asked under the Yes");
@@ -1337,8 +1347,10 @@ namespace Radios.ChainChecks
             "\"" + q.LoadDeclaration + "\" (" + q.LoadKind
             + (q.LoadDeclaredRemotely ? ", declared remotely" : ", declared at the station") + ")";
 
-        private static string DescribePower(int watts) =>
-            watts >= 0 ? watts.ToString(CultureInfo.InvariantCulture) + " W" : "unreadable";
+        // The setting in the watts it gives on the radio's scale, with the setting
+        // itself beside it where the two differ (an Aurora): repair round 8.
+        private static string DescribePower(int setting, PowerScale scale) =>
+            setting >= 0 ? TxPowerPhrasing.ForTheRecord(setting, scale) : "unreadable";
 
         private static string DescribeVerdict(TransmitVerdict v) =>
             v.IsAllowed ? "admitted it"
@@ -1351,6 +1363,7 @@ namespace Radios.ChainChecks
             internal string Detail = "";
             internal TransmitVerdict Verdict = TransmitVerdict.Allowed;
             internal int PowerSettingWatts = -1;
+            internal PowerScale PowerScale = PowerScale.Standard;
             internal string MicSource = "";
 
             internal Walked Stop(PreflightStep step, string detail)
@@ -1452,11 +1465,16 @@ namespace Radios.ChainChecks
             // itself. These stages key MOX, so the transmit power setting, not tune
             // power, is what the low-power ceiling judges (#180).
             w.PowerSettingWatts = FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false);
+            // For the words only (the question, the audit, the gate's sentence):
+            // what the setting is in watts on this radio. The gate compares the
+            // setting itself, as it always has (#1448 waits for Noel).
+            w.PowerScale = FixerTransmitBoundary.ReadPowerScale(rig);
             FixerTransmitGate.Decision d = _gate.Request(
                 _gate.RunId, stageId, stageTransmits: true,
                 radioReachable: rig != null,
                 rigIsKeyed: FixerTransmitBoundary.ReadKeyed(rig),
-                transmitPowerWatts: w.PowerSettingWatts);
+                transmitPowerWatts: w.PowerSettingWatts,
+                powerScaleForWords: w.PowerScale);
             if (!d.Allowed)
             {
                 if (speak)

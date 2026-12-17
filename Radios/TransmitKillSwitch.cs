@@ -456,7 +456,8 @@ namespace Radios
             // and answered Yes.
             if (carrier == Carrier.Mox && rulesYes != null)
                 rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true),
-                                        ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false));
+                                        ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false),
+                                        ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig));
             else if (carrier == Carrier.Mox)
             {
                 string rules = RefusedByTransmitRules(rig, "the " + carrier + " carrier");

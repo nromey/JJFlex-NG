@@ -843,10 +843,14 @@ namespace Radios.ChainChecks
             // report said "at 10 watts into ANT1", off ONE reading of ONE
             // property. Whether watts or percent is the true unit is a bench
             // question and is still open; what is settled is that this document
-            // may not answer it two ways.
+            // may not answer it two ways. And the number is the watts the
+            // setting gives on THIS radio (repair round 8): an Aurora's setting
+            // of 20 is about 100 W, so its unit word may not sit beside the bare
+            // setting. A rule's "above 0" guard reads the same either way.
             Probe(f, "rf-power-setting", "Transmit power setting",
                   () => DiagnosticFact.Measure("rf-power-setting", "Transmit power setting",
-                                               rig.XmitPower, TxPowerPhrasing.SettingUnits,
+                                               TxPowerPhrasing.NominalWatts(rig.XmitPower, rig.CurrentPowerScale()),
+                                               TxPowerPhrasing.SettingUnits,
                                                "the radio"));
             // Stands the power and standing-wave rules down while the tuner is
             // working. A tune cycle transmits into a deliberately bad match and
