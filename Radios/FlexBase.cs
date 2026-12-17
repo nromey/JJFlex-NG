@@ -8974,8 +8974,11 @@ namespace Radios
             // And asked once more at the bytes (repair round three), under the
             // transport's write gate, with nothing but memory read: a power route
             // sent, or a different power reported, while the key waits at the gate
-            // withholds it there.
-            Func<string> claimAtTheBytes = powerClaim == null ? null : () => powerClaim.BrokenNow;
+            // withholds it there. The same question COMMITS the key to its bytes
+            // (repair round four), so a check that stops waiting for it can revoke
+            // it first, and then it is never written (OwnKeyWrittenAsync).
+            Func<string> claimAtTheBytes = powerClaim == null ? null : () => powerClaim.CommitKeyAtTheBytes();
+            if (powerClaim != null) NoteKeyPowerClaim(key, powerClaim);
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
@@ -8993,7 +8996,16 @@ namespace Radios
                         // Our ON counts only when it was really written (round 9):
                         // the setter skips a value its cache already holds.
                         int before = PinnedWritesSoFar;
-                        keyedOn.Mox = true;
+                        // A check's key goes out as the raw command, never through
+                        // FlexLib's Mox setter (#1444, repair round four): the
+                        // setter caches Mox and announces it BEFORE the bytes, so a
+                        // key withheld at the bytes still raised a rising
+                        // TransmitChange (remote audio woken, a transmit episode
+                        // begun, an off-air take's "radio keyed" mark). Raw, FlexLib's
+                        // Mox rises only on the radio's own interlock report, and
+                        // with it ours. The OFF is forced, as ever, by _ownKeyRequested.
+                        if (powerClaim != null) keyedOn.SendReplyCommand(CheckKeyReply(what), "xmit 1");
+                        else keyedOn.Mox = true;
                         on = PinnedWritesSoFar > before;
                         _ownKeyRequested = true;
                     }, claimAtTheBytes);

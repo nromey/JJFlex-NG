@@ -447,6 +447,38 @@ public sealed class CheckPowerClaim
     /// key's question at the bytes, which must only read memory: every break
     /// is recorded in <see cref="_broken"/> once, a reference written whole.
     /// </summary>
+    // A check's key at its bytes (repair round four): 0 not yet, 1 committed at
+    // the bytes, 2 revoked by a check that stopped waiting for it.
+    private int _keyBytes;
+
+    /// <summary>
+    /// The key's question at the bytes, under the transport's write gate (repair
+    /// rounds three and four): null when the claim still holds, and then the
+    /// key is COMMITTED to its bytes in the same step; otherwise why not. A key
+    /// revoked before this is refused here, whatever else holds.
+    /// </summary>
+    internal string? CommitKeyAtTheBytes()
+    {
+        if (BrokenNow is { } broken) return broken;
+        return Interlocked.CompareExchange(ref _keyBytes, 1, 0) == 2
+            ? "the check stopped waiting for its key, so it is never written now"
+            : null;
+    }
+
+    /// <summary>
+    /// A check that stops waiting for its key revokes it (repair round four):
+    /// true when the key had not reached its bytes, and now never will (the
+    /// claim is broken too); false when it was already committed at its bytes,
+    /// so its write is under way.
+    /// </summary>
+    internal bool RevokeKey(string why)
+    {
+        int was = Interlocked.CompareExchange(ref _keyBytes, 2, 0);
+        if (was == 1) return false;
+        lock (_gate) BreakLocked(why);
+        return true;
+    }
+
     internal string? BrokenNow =>
         Volatile.Read(ref _broken) ?? (Volatile.Read(ref _state) == 2 ? "the check's power claim was released" : null);
 
@@ -665,10 +697,25 @@ public partial class FlexBase
     /// if it is written later, the check's own release follows it in the same
     /// queue, and it carries the power the claim still held at its bytes.
     /// </remarks>
+    /// <remarks>
+    /// <para>
+    /// <b>A key given up on is revoked (repair round four).</b> At the bound, a
+    /// key bound to a power claim that has not reached its bytes is revoked
+    /// (<see cref="CheckPowerClaim.RevokeKey"/>), in one step with the key's own
+    /// question at the bytes, so it can never be written after the check has
+    /// refused: Codex's seventh recheck held the write gate past the bound with
+    /// the operator's Dummy Load engaged (no put-back to break the claim), and
+    /// the key went out after the refusal. A key already committed at its bytes
+    /// has its write under way; it is given one more bound to finish, and if it
+    /// still has not, the answer is false and the check's own release follows
+    /// it in the same queue.
+    /// </para>
+    /// </remarks>
     public async System.Threading.Tasks.Task<bool> OwnKeyWrittenAsync(OwnKey? key)
     {
         if (key == null) return false;
         long deadline = Environment.TickCount64 + (long)CheckKeySettleWait.TotalMilliseconds;
+        bool extended = false;
         using var wake = new SemaphoreSlim(0);
         Action onKey = () => { try { wake.Release(); } catch (ObjectDisposedException) { } };
         OwnKeyChanged += onKey;
@@ -682,6 +729,24 @@ public partial class FlexBase
                 long left = deadline - Environment.TickCount64;
                 if (left <= 0)
                 {
+                    if (KeyPowerClaimOf(key) is { } claim)
+                    {
+                        if (claim.RevokeKey("the check stopped waiting for its key after "
+                                + CheckKeySettleWait.TotalMilliseconds + " ms"))
+                        {
+                            Tracing.TraceLine("Check key: not written within " + CheckKeySettleWait.TotalMilliseconds
+                                + " ms; revoked, so it is never written now, and not confirmed", System.Diagnostics.TraceLevel.Warning);
+                            return false;
+                        }
+                        if (!extended)
+                        {
+                            extended = true;
+                            deadline = Environment.TickCount64 + (long)CheckKeySettleWait.TotalMilliseconds;
+                            Tracing.TraceLine("Check key: committed at its bytes when the wait ended, so its write is under way;"
+                                + " waiting one more bound for it", System.Diagnostics.TraceLevel.Warning);
+                            continue;
+                        }
+                    }
                     Tracing.TraceLine("Check key: not written within " + CheckKeySettleWait.TotalMilliseconds
                         + " ms, so it is not confirmed", System.Diagnostics.TraceLevel.Warning);
                     return false;
@@ -691,6 +756,24 @@ public partial class FlexBase
         }
         finally { OwnKeyChanged -= onKey; }
     }
+
+    // Each check key's power claim (repair round four), for the wait that gives
+    // up on it to revoke it. Weak, so a key nobody holds takes its entry with it.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, CheckPowerClaim> s_keyClaims = new();
+
+    private static void NoteKeyPowerClaim(OwnKey key, CheckPowerClaim claim) => s_keyClaims.AddOrUpdate(key, claim);
+
+    private static CheckPowerClaim? KeyPowerClaimOf(OwnKey key) => s_keyClaims.TryGetValue(key, out var claim) ? claim : null;
+
+    /// <summary>
+    /// The radio's answer to a check's raw <c>xmit 1</c> (repair round four),
+    /// for the trace only: whether the radio keys is its interlock report's to
+    /// say, which is what raises FlexLib's Mox and our transmit edge.
+    /// </summary>
+    private static ReplyHandler CheckKeyReply(string what) => (seq, code, text) =>
+        Tracing.TraceLine("TransmitWork: " + what + ": the radio answered the check's xmit 1 (" + seq + ") with "
+            + code.ToString("X8", CultureInfo.InvariantCulture) + (string.IsNullOrEmpty(text) ? "" : " " + text),
+            code == 0 ? System.Diagnostics.TraceLevel.Info : System.Diagnostics.TraceLevel.Warning);
 
     /// <summary>How long a check waits for its queued key to be written or withheld (repair round three).</summary>
     internal TimeSpan CheckKeySettleWait { get; set; } = TimeSpan.FromSeconds(5);

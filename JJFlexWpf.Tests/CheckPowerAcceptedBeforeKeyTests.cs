@@ -1440,4 +1440,118 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             b.Rig.ReleaseCheckPowerClaim(claim);
         });
     }
+
+    // ── Repair round four (#1444): a withheld key leaves no trace ─────────
+
+    /// <summary>
+    /// FlexLib's Mox notification through the PRODUCTION handler, as a
+    /// connected rig is wired (<c>radioPropertyChangedHandler</c>, case "Mox",
+    /// which calls <c>noteRadioMox</c>), and every TransmitChange the rig
+    /// raises, in order. Only the Mox notification is passed on, so the bench's
+    /// other planted readings are left as they were.
+    /// </summary>
+    private static List<bool> WireTheMoxBridge(Bench b)
+    {
+        var bindingFor = typeof(FlexBase).GetMethod("BindingFor", Any);
+        var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", Any);
+        Assert.True(bindingFor != null && handler != null, "production members FlexBase.BindingFor and radioPropertyChangedHandler are missing");
+        object binding = bindingFor!.Invoke(b.Rig, new object[] { b.R.Radio })!;
+        b.R.Radio.PropertyChanged += (sender, e) =>
+        {
+            if (e.PropertyName == "Mox") handler!.Invoke(b.Rig, new object[] { sender!, e, binding });
+        };
+        var edges = new List<bool>();
+        b.Rig.TransmitChange += (_, on) => { lock (edges) edges.Add(on); };
+        return edges;
+    }
+
+    [Fact]
+    public void A_key_withheld_at_the_bytes_raises_no_transmit_edge_through_the_real_Mox_bridge()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Codex's seventh recheck: withheld inside FlexLib's Mox setter, the
+            // key still cached Mox and announced it, so the rig raised a rising
+            // TransmitChange for a key that never went out.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            var edges = WireTheMoxBridge(b);
+            bool reported = false;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                if (!reported && msg.Contains("|xmit 1", StringComparison.Ordinal))
+                {
+                    reported = true;
+                    b.RadioReports("rfpower=50");
+                }
+            };
+
+            Assert.False(b.Start());
+            b.R.RunQueued();
+
+            Assert.True(reported, "the key never reached the write gate");
+            Assert.False(b.KeyWritten);
+            lock (edges) Assert.DoesNotContain(true, edges);
+            Assert.False(b.Rig.Transmit);
+            Assert.False(b.R.Radio.Mox);
+        });
+    }
+
+    [Fact]
+    public void A_written_check_key_rises_only_on_the_radios_own_interlock_report()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The raw key raises nothing by itself; the radio's report that it
+            // transmits raises FlexLib's Mox, and with it the rig's edge.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            var edges = WireTheMoxBridge(b);
+
+            Assert.True(b.Start());
+            b.R.RunQueued();
+
+            Assert.True(b.KeyWritten, "the check's key was not written");
+            lock (edges) Assert.Empty(edges);
+            b.R.Interlock(InterlockState.Transmitting);
+            Assert.True(b.R.Radio.Mox, "the radio's report did not raise FlexLib's Mox");
+            lock (edges) Assert.Equal(new[] { true }, edges);
+            Assert.True(b.Rig.Transmit);
+        });
+    }
+
+    [Fact]
+    public void A_key_the_check_stopped_waiting_for_is_never_written_after_its_refusal()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Codex's seventh recheck: the operator's Dummy Load already engaged,
+            // so no put-back of the check's breaks its claim, and the write gate
+            // held past the wait. The key went out after the refusal was said.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = true;
+            b.R.RunQueued();
+            Assert.True(b.Rig.DummyLoadMode, "the operator's Dummy Load did not engage");
+            Set(typeof(FlexBase), b.Rig, "_XmitPower", 0);
+            Set(typeof(FlexBase), b.Rig, "_TunePower", 0);
+            var wait = typeof(FlexBase).GetProperty("CheckKeySettleWait", Any);
+            Assert.True(wait != null, "production member FlexBase.CheckKeySettleWait is missing");
+            wait!.SetValue(b.Rig, TimeSpan.FromMilliseconds(300));
+            bool held = false;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                // Past every earlier look, held at the adapter's write gate well past the wait.
+                if (!held && msg.Contains("|xmit 1", StringComparison.Ordinal)) { held = true; Thread.Sleep(1500); }
+            };
+            var said = Listen();
+
+            Assert.False(b.Start());
+            b.R.RunQueued();
+
+            Assert.True(held, "the key never reached the write gate");
+            Assert.False(b.KeyWritten, "the key went out after the check refused: " + string.Join(" / ", b.Commands));
+            lock (b.R.Transport.Refused)
+                Assert.Contains(b.R.Transport.Refused, w => w.Contains("|xmit 1", StringComparison.Ordinal));
+            Assert.False(b.Ptt.IsTransmitting, "the check's lock was left on");
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
 }

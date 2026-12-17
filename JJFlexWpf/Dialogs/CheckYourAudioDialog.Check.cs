@@ -2037,7 +2037,9 @@ public partial class CheckYourAudioDialog
             // confirms it.
             var askedKey = admitted ? rig.KeyAskedOnThisThread : null;
             var keyingAtKey = ReferenceKeying.Now(rig, _ptt);
-            if (admitted && _ptt.IsTransmitting) _owner.TransmitSliceNoticeKeyed();
+            // The transmit slice notice is committed as keyed only once the key is
+            // confirmed below (#1444, repair round four): a withheld key leaves the
+            // split's sentence owed, so the next key still says it.
             if (!admitted)
             {
                 if (placeChanged) RefuseTransmit(placeRefusal, _owner._transmitSliceNotice);
@@ -2076,12 +2078,25 @@ public partial class CheckYourAudioDialog
                             : "the check's keying ended while its key went out; nothing is confirmed"),
                         System.Diagnostics.TraceLevel.Warning);
                     // Only the check's own keying is let go, quietly (its
-                    // narration is still on): a key the operator made since is theirs.
-                    if (keyingAtKey.StillCurrent(rig, _ptt)) _ptt.EscapeUnlock();
-                    _ptt.AudioCheckNarration = false;
-                    _ptt.PlannedStopSeconds = null;
-                    _ptt.SessionTimeoutOverrideSeconds = null;
-                    if (_method == AudioCheckListenMethods.OffAir) _owner._iqRun?.OwnKeying(false);
+                    // narration is still on): a key the operator made since is
+                    // theirs, and a controller that keys another radio now is
+                    // not this check's to unkey (#1444, repair round four).
+                    if (stillOurs && _ptt.KeysRadio(rig)) _ptt.EscapeUnlock();
+                    // The controller's check settings and the take's keying mark
+                    // are shared with whichever start is the window's now (repair
+                    // round four): cleared only while this start is still the
+                    // window's, or the keying is still this check's; a newer
+                    // start's own are left alone. Inert otherwise, as both are
+                    // scoped to the check's keying number.
+                    if (start.IsCurrent || stillOurs)
+                    {
+                        _ptt.AudioCheckNarration = false;
+                        _ptt.PlannedStopSeconds = null;
+                        _ptt.SessionTimeoutOverrideSeconds = null;
+                        if (_method == AudioCheckListenMethods.OffAir) _owner._iqRun?.OwnKeying(false);
+                    }
+                    // This session's own put-backs and its own recorder target:
+                    // always its own to undo, whoever holds the window now.
                     RestoreWhenReceiving(rig);
                     if (Records && !recorderAlreadyRunning)
                         await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
@@ -2093,6 +2108,8 @@ public partial class CheckYourAudioDialog
                             VerbosityLevel.Critical);
                     return false;
                 }
+                // Confirmed: the transmit slice notice is committed now.
+                _owner.TransmitSliceNoticeKeyed();
             }
             if (!_ptt.IsTransmitting)
             {
