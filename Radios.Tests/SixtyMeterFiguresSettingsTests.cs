@@ -149,6 +149,24 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Contains("the radio may still transmit", piece, StringComparison.Ordinal);
         Assert.DoesNotContain("With an external amplifier in operate", piece, StringComparison.Ordinal);
         Assert.Contains("An amplifier the radio does not report gets no reminder", piece, StringComparison.Ordinal);
+        // Repair round 5, item 12 (Codex's re-check of round 4): the lowering is heard
+        // only with the announcements on; a limit under the radio's lowest power
+        // becomes that power, and a radio refusing changes can leave power above even
+        // that; the Novice and Technician limit carries the same exceptions; the filter
+        // narrowing and every put-back are requests the radio can refuse; and the 60
+        // meter answer gives JJ Flexible's reading, not the radio's reason.
+        Assert.Contains("unless you have turned those announcements off", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("holds the power at that lowest setting", piece, StringComparison.Ordinal);
+        Assert.Contains("even above that lowest setting", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("power is held to 200 watts", piece, StringComparison.Ordinal);
+        Assert.Contains("with the same exceptions as the other limits", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("your transmit filter is narrowed", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("your own filter is put back", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("your filter is put back", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("it is put back the next time you connect", piece, StringComparison.Ordinal);
+        Assert.Contains("The radio can refuse either request or not answer it", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("often says why", piece, StringComparison.Ordinal);
+        Assert.Contains("not the radio's reason", piece, StringComparison.Ordinal);
     }
 
     [Fact]
