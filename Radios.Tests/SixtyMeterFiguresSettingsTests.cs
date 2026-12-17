@@ -98,6 +98,27 @@ public class SixtyMeterFiguresSettingsTests
         Assert.DoesNotContain("1 watt on a 6300", piece, StringComparison.Ordinal);
     }
 
+    /// <summary>Repair round 4, item 12: the piece promises no more than the holds do.
+    /// A limit is not a guarantee (the radio's own lowest power, a radio refusing power
+    /// changes, the hold giving up), the switch changes only what is heard, the filter's
+    /// put-back waits on the radio allowing filter changes, off a channel's dial the
+    /// radio may still transmit, and the amplifier reminder is for an amplifier the
+    /// radio reports.</summary>
+    [Fact]
+    public void The_changelog_piece_promises_no_more_than_the_holds_do()
+    {
+        string piece = File.ReadAllText(Path.Combine(FieldKeyMapScan.RepoRoot(), "docs", "changelog.d", "junkbox-1161-power-caps.md"));
+        Assert.Contains("not a guarantee", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("The limits still hold", piece, StringComparison.Ordinal);
+        Assert.Contains("changes only what you hear, not what is held", piece, StringComparison.Ordinal);
+        Assert.Contains("once it allows them again", piece, StringComparison.Ordinal);
+        Assert.Contains("and the radio allows filter changes", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("so the radio's own refusal is what you hear", piece, StringComparison.Ordinal);
+        Assert.Contains("the radio may still transmit", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("With an external amplifier in operate", piece, StringComparison.Ordinal);
+        Assert.Contains("An amplifier the radio does not report gets no reminder", piece, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_Part_97_button_fills_in_100_and_9()
     {
