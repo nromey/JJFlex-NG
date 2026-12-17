@@ -1032,6 +1032,81 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 4, item 7: the radio's own whole report is its answer ----
+
+    /// <summary>Codex: the radio reported both edges of the written pair but its reply
+    /// to the command never came, and "may not have changed" was said over a filter
+    /// the radio had just reported.</summary>
+    [Fact]
+    public void The_radios_whole_report_of_the_written_pair_confirms_a_write_it_never_answered()
+    {
+        var c = OnTwentyAt3300();
+        c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(50);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(command, @"^transmit set filter_low=(\d+) filter_high=(\d+)$");
+            if (m.Success) c.F.Vendor.Status("transmit lo=" + m.Groups[1].Value + " hi=" + m.Groups[2].Value);   // no reply
+            else answer!(command);
+        };
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        System.Threading.Thread.Sleep(300);
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Single(_said);
+        Assert.Contains("narrowed", _said[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("did not answer", _said[0], StringComparison.Ordinal);
+    }
+
+    /// <summary>Control: one edge reported is not the radio's report of the pair.</summary>
+    [Fact]
+    public void Control_one_reported_edge_without_a_reply_is_still_unanswered()
+    {
+        var c = OnTwentyAt3300();
+        c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(50);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("transmit set filter_", StringComparison.Ordinal)) c.F.Vendor.Status("transmit hi=2900");
+            else answer!(command);
+        };
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (_said.Count == 0 && DateTime.UtcNow < deadline) System.Threading.Thread.Sleep(10);
+        Assert.Single(_said);
+        Assert.Equal("Transmit filter may not have changed. The radio did not answer.", _said[0]);
+    }
+
+    /// <summary>The same for the transmit slice's receive filter: the slice's own report
+    /// of the written edges (FlexLib reports only an edge that moved) confirms it.</summary>
+    [Fact]
+    public void The_slices_own_report_of_the_written_receive_filter_confirms_a_write_it_never_answered()
+    {
+        var c = Rig();
+        To(c, 14.2);
+        c.Tx.UpdateFilter(0, 3500);
+        Drain(c);
+        c.F.Rig.RestoreWriteWait = TimeSpan.FromMilliseconds(50);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(command, @"^filt \d+ (-?\d+) (-?\d+)$");
+            if (m.Success) c.Tx.StatusUpdate("filter_lo=" + m.Groups[1].Value + " filter_hi=" + m.Groups[2].Value);   // no reply
+            else answer!(command);
+        };
+        _said.Clear();
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto the channel", null);
+        Drain(c);
+        System.Threading.Thread.Sleep(300);
+        Assert.Equal((100, 2900), (c.Tx.FilterLow, c.Tx.FilterHigh));
+        Assert.DoesNotContain(_said, s => s.Contains("did not answer", StringComparison.Ordinal));
+        Assert.Contains(_said, s => s.Contains("eceive filter", StringComparison.Ordinal) && s.Contains("narrowed", StringComparison.Ordinal));
+    }
+
     // ---- narrow only where the frequency is lawful (ruled by Noel 2026-12-16) ----
 
     /// <summary>The bench's sequence (2026-12-16, part 2): rules box checked, 5.3320

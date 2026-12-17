@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using Flex.Smoothlake.FlexLib;
 using JJTrace;
@@ -204,17 +205,33 @@ namespace Radios
         /// <c>unanswered</c> true so a caller does not say the radio refused it
         /// (repair round 3, item 7).
         /// </summary>
-        private void SendFilterWrite(Radio radio, string command, Action accepted, Action<string, bool> failed, Action done)
+        /// <remarks><paramref name="confirmedBy"/>, when given, is the radio's own whole
+        /// report of the written pair, which answers the write as surely as its reply
+        /// (repair round 4, item 7): a write whose pair the radio reports, edge by edge,
+        /// before any reply is accepted, and never said as unanswered.</remarks>
+        private void SendFilterWrite(Radio radio, string command, Action accepted, Action<string, bool> failed, Action done,
+            FilterWriteConfirmation? confirmedBy = null)
         {
             int once = 0;
             System.Threading.Timer? timer = null;
             void Finish(Action outcome)
             {
                 if (System.Threading.Interlocked.Exchange(ref once, 1) != 0) return;
+                if (confirmedBy != null) lock (_filterConfirmGate) _filterConfirmations.Remove(confirmedBy);
                 timer?.Dispose();
                 try { outcome(); }
                 catch (Exception ex) { Tracing.TraceLine("FilterHold: write outcome failed: " + ex.Message, TraceLevel.Error); }
                 done();
+            }
+            if (confirmedBy != null)
+            {
+                confirmedBy.Confirmed = () => Finish(() =>
+                {
+                    Tracing.TraceLine("FilterHold: the radio reported " + confirmedBy.Pair.Low + " to " + confirmedBy.Pair.High
+                        + " itself, its answer to '" + command + "' before any reply", TraceLevel.Info);
+                    accepted();
+                });
+                lock (_filterConfirmGate) _filterConfirmations.Add(confirmedBy);
             }
             Tracing.TraceLine("FilterHold: sent '" + command + "'", TraceLevel.Info);
             string? notSent = SendRadioCommandWithReply(radio, command, r =>
@@ -224,6 +241,40 @@ namespace Radios
             timer = new System.Threading.Timer(_ => Finish(() => failed("no answer from the radio within "
                 + (int)RestoreWriteWait.TotalMilliseconds + " ms", true)), null, RestoreWriteWait, System.Threading.Timeout.InfiniteTimeSpan);
             if (System.Threading.Volatile.Read(ref once) != 0) timer.Dispose();
+        }
+
+        /// <summary>A filter write waiting for the radio's own report of its pair
+        /// (repair round 4, item 7). <see cref="Slice"/> null is the transmit filter,
+        /// whose two edges FlexLib reports on every status line; a slice reports only
+        /// an edge that moved, so an edge the write did not move is not waited for.</summary>
+        private sealed class FilterWriteConfirmation
+        {
+            public Slice? Slice;
+            public (int Low, int High) Pair;
+            public bool NeedLow = true, NeedHigh = true;
+            public bool LowSeen, HighSeen;
+            public Action Confirmed = () => { };
+        }
+
+        private readonly object _filterConfirmGate = new();
+        private readonly List<FilterWriteConfirmation> _filterConfirmations = new();
+
+        /// <summary>An unmarked filter edge reported by the radio (<paramref name="slice"/>
+        /// null for the transmit filter): a write whose pair is now reported, each edge it
+        /// waits for by the radio itself, is confirmed.</summary>
+        private void NoteFilterWriteConfirmations(Slice? slice, string name, int low, int high)
+        {
+            List<FilterWriteConfirmation>? confirmed = null;
+            lock (_filterConfirmGate)
+                foreach (var w in _filterConfirmations)
+                {
+                    if (!ReferenceEquals(w.Slice, slice)) continue;
+                    if (name is "TXFilterLow" or "FilterLow") w.LowSeen = low == w.Pair.Low;
+                    else w.HighSeen = high == w.Pair.High;
+                    if ((w.LowSeen || !w.NeedLow) && (w.HighSeen || !w.NeedHigh) && (low, high) == w.Pair)
+                        (confirmed ??= new()).Add(w);
+                }
+            if (confirmed != null) foreach (var w in confirmed) w.Confirmed();
         }
 
         /// <summary>The radio accepted our transmit filter: into FlexLib's cache through its own
@@ -310,7 +361,8 @@ namespace Radios
                             Tracing.TraceLine("FilterHold: transmit filter " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info);
                             if (ReferenceEquals(theRadio, r)) FilterWriteNotLanded(HeldFilter.Transmit, d.TxTicket, f, refused: true, decideAgain: false);
                         },
-                        done: outcome.Settle);
+                        done: outcome.Settle,
+                        confirmedBy: new FilterWriteConfirmation { Pair = (low, high) });
                 }), "TXFilter");
             }
             if (d.WriteRx is (int rl, int rh) && d.RxOwner is ReceiveFilterOwner owner)
@@ -351,7 +403,11 @@ namespace Radios
                             Tracing.TraceLine("FilterHold: receive filter " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info);
                             if (ReferenceEquals(theRadio, r)) FilterWriteNotLanded(HeldFilter.Receive, d.RxTicket, f, refused: true, decideAgain: false);
                         },
-                        done: outcome.Settle);
+                        done: outcome.Settle,
+                        confirmedBy: new FilterWriteConfirmation
+                        {
+                            Slice = s, Pair = (low, high), NeedLow = before.Item1 != low, NeedHigh = before.Item2 != high,
+                        });
                 }), "FilterHold receive filter");
             }
             return outcome;
@@ -367,6 +423,7 @@ namespace Radios
                         + (_ourFilterWrites > 0 ? " (ours, after the radio accepted it)" : " (the radio reported)"), TraceLevel.Info);
                     if (_ourFilterWrites > 0) return;
                     _txFilterHeard = true;
+                    NoteFilterWriteConfirmations(null, name, r.TXFilterLow, r.TXFilterHigh);
                     NoteFilterReportForDisconnect(r, name);
                     EvaluateTransmitHolds("unmarked " + name + " report", null, HeldFilter.Transmit);
                     // An earlier connection's debt, judged against this report once the

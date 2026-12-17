@@ -991,6 +991,8 @@ namespace Radios
                         break;
                     case "FilterLow":
                     case "FilterHigh":
+                        // The slice's own report of a receive filter write (repair round 4, item 7).
+                        if (_ourFilterWrites == 0) NoteFilterWriteConfirmations(s, e.PropertyName, s.FilterLow, s.FilterHigh);
                         if (_ourFilterWrites == 0 && s.IsTransmitSlice && myClient(s.ClientHandle))
                             EvaluateTransmitHolds("transmit slice " + e.PropertyName, null, HeldFilter.Receive);
                         break;

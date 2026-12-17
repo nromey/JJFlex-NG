@@ -291,7 +291,8 @@ namespace Radios
                     Tracing.TraceLine("FilterPutBack: the owed put-back to " + low + " to " + high + " was NOT taken: " + f
                         + "; asked again when the radio allows filter changes again, and kept for the next connect", TraceLevel.Info);
                 },
-                done: () => { });
+                done: () => { },
+                confirmedBy: new FilterWriteConfirmation { Pair = (low, high) });
         }
 
         /// <summary>
