@@ -152,6 +152,12 @@ Friend Class scan
         Dim low As String = Nothing
         Dim high As String = Nothing
         Dim incstr As String = Nothing
+        ' The connection first (#1364, repair round 4): a dialog whose radio
+        ' has gone closes and says so once it has, before any field is judged.
+        If ScanStartRefused(scanOpenedOn, scanOpenedLink, "Linear scan") Then
+            DialogResult = DialogResult.Cancel
+            Return
+        End If
         If Not checkScan(low, high, incstr) Then
             DialogResult = DialogResult.None
             Return

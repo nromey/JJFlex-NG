@@ -2562,6 +2562,7 @@ Module globals
                         ' Start asks whether this is still the connection (#1364, repair round 3).
                         NoteScanDialogOpening()
                         scan.ShowDialog()
+                        SayOwedScanStartRefusal()
                     End If
                 End If
             End Sub,
@@ -2584,12 +2585,15 @@ Module globals
             End Sub,
             .UseSavedScan = Sub(name)
                 If (RigControl IsNot Nothing) AndAlso Power Then
+                    ' The connection is the one in hand when the picker opens
+                    ' (#1364, repair round 4), not when it returns.
+                    NoteScanDialogOpening()
                     If SelectScan.ShowDialog() = DialogResult.OK Then
                         Dim sd = SavedScans.Item(SelectScan.ItemIndex)
                         Select Case sd.Type
                             Case SavedScanData.ScanTypes.linear
-                                NoteScanDialogOpening()
                                 scan.doPreset(sd, True)
+                                SayOwedScanStartRefusal()
                         End Select
                     End If
                 End If
@@ -2604,10 +2608,12 @@ Module globals
                             ' The scan belongs to this connection (#1364, repair
                             ' round 1). Set before the dialog, whose Start button
                             ' starts the timer before the dialog returns.
+                            scanStartRefusalOwed = Nothing
                             scanLink = ScanLinkNow()
                             scanRadio = RigControl
                             MemoryScan.ShowDialog()
                             If scanstate = scans.none Then scanRadio = Nothing
+                            SayOwedScanStartRefusal()
                         End If
                     End If
                 Catch ex As Exception
@@ -3349,11 +3355,26 @@ Module globals
     Friend scanOpenedOn As FlexBase = Nothing
     Friend scanOpenedLink As Object = Nothing
 
-    ''' <summary>A linear scan's dialog is about to open on the radio in hand.</summary>
+    ''' <summary>
+    ''' A linear scan's dialog is about to open on the radio in hand. The saved
+    ''' scan door calls it before its picker opens (#1364, repair round 4), so a
+    ''' connection that drops and comes back while the picker is open is not
+    ''' taken for the one the scan was chosen on.
+    ''' </summary>
     Friend Sub NoteScanDialogOpening()
         scanOpenedLink = ScanLinkNow()
         scanOpenedOn = RigControl
+        scanStartRefusalOwed = Nothing
     End Sub
+
+    ''' <summary>
+    ''' The scan whose Start was refused inside its dialog, owed its sentence
+    ''' once that dialog has closed (#1364, repair round 4), or Nothing.
+    ''' </summary>
+    Friend scanStartRefusalOwed As String = Nothing
+
+    ''' <summary>How long after the dialog has closed and the dispatcher is idle the refusal is said.</summary>
+    Friend Const ScanRefusalSettleMs As Integer = 300
 
     ''' <summary>
     ''' Start, before anything is written (#1364, repair round 3): True when the
@@ -3361,15 +3382,48 @@ Module globals
     ''' name is no longer the live one in hand, after saying so (DRAFT). Nothing
     ''' has been written by then: no Running status, no tune, no timer.
     ''' </summary>
+    ''' <remarks>Asked FIRST, before the dialog's own field checks (repair round
+    ''' 4): a dialog whose radio has gone says that, not that a field is wrong.
+    ''' The sentence is said by <see cref="SayOwedScanStartRefusal"/> once the
+    ''' dialog has closed and focus has landed, because speech said inside a
+    ''' dialog that is closing is flushed by the window change.</remarks>
     Friend Function ScanStartRefused(startedOn As Object, startedLink As Object, which As String) As Boolean
         If scan.ScanMayTouch(startedOn, RigControl, startedLink, ScanLinkNow(),
                              RigControl IsNot Nothing AndAlso RigControl.IsConnected) Then Return False
-        Tracing.TraceLine(which & " Start: the radio connection its dialog was opened on is gone; nothing tuned, no scan started", TraceLevel.Info)
-        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.scan.start_connection_gone"),
-            Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
-            subject:=Radios.Speech.SpeechSubject.ScanStartRefused)
+        Tracing.TraceLine(which & " Start: the radio connection its dialog was opened on is gone; nothing tuned, no scan started;" &
+                          " the dialog closes and says why once it has", TraceLevel.Info)
+        scanStartRefusalOwed = which
         Return True
     End Function
+
+    ''' <summary>
+    ''' After a scan dialog has returned (#1364, repair round 4): when its Start
+    ''' was refused because the connection had gone, the refusal (DRAFT) is
+    ''' said now, after the window change, once the dispatcher is idle and the
+    ''' reader has announced where focus landed. Traced at both steps, so the
+    ''' order (closed, then said) can be read in the log.
+    ''' </summary>
+    Friend Sub SayOwedScanStartRefusal()
+        Dim which As String = scanStartRefusalOwed
+        scanStartRefusalOwed = Nothing
+        If which Is Nothing Then Return
+        Tracing.TraceLine(which & " Start refused: its dialog has closed; the refusal waits for focus to land", TraceLevel.Info)
+        Dim sayIt As Action = Sub()
+                                  Tracing.TraceLine(which & " Start refused: said now, after its dialog closed", TraceLevel.Info)
+                                  Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.scan.start_connection_gone"),
+                                      Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical,
+                                      subject:=Radios.Speech.SpeechSubject.ScanStartRefused)
+                              End Sub
+        If WpfMainWindow Is Nothing Then
+            sayIt()
+            Return
+        End If
+        WpfMainWindow.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            New Action(Async Sub()
+                           Await System.Threading.Tasks.Task.Delay(ScanRefusalSettleMs)
+                           sayIt()
+                       End Sub))
+    End Sub
 
     ''' <summary>Whether a scan may write to the radio in hand now: its own radio, on its own still-live connection.</summary>
     Friend Function ScanMayTouchNow() As Boolean

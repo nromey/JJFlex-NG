@@ -158,10 +158,54 @@ namespace Radios.Tests
             string globals = Vb("globals.vb");
             string refused = Member(globals, "Friend Function ScanStartRefused(", "End Function");
             Assert.Contains("If scan.ScanMayTouch(startedOn, RigControl, startedLink, ScanLinkNow(),", refused, StringComparison.Ordinal);
-            Assert.Contains("connect.scan.start_connection_gone", refused, StringComparison.Ordinal);   // its own DRAFT sentence
             Assert.Equal(3, CountOf(globals, "NoteScanDialogOpening()"));        // its definition and both linear dialog doors
             Assert.True(globals.IndexOf("NoteScanDialogOpening()\n                        scan.ShowDialog()", StringComparison.Ordinal) > 0);
-            Assert.True(globals.IndexOf("NoteScanDialogOpening()\n                                scan.doPreset(sd, True)", StringComparison.Ordinal) > 0);
+        }
+
+        [Fact]
+        public void A_scan_dialog_whose_connection_has_gone_refuses_before_any_field_check_and_says_so_after_it_has_closed()
+        {
+            // Repair round 4 (Codex's re-check of #1364): both Starts judged
+            // the fields first, so a dialog whose radio had gone answered "the
+            // ending frequency must exceed the starting frequency"; and the
+            // refusal was spoken inside a dialog that was closing, where the
+            // window change flushes it.
+            string scan = Vb("scan.vb");
+            string button = Member(scan, "Private Sub StartButton_Click(", "End Sub");
+            int linearAsk = button.IndexOf("If ScanStartRefused(scanOpenedOn, scanOpenedLink, \"Linear scan\") Then", StringComparison.Ordinal);
+            Assert.True(linearAsk > 0, "the linear Start's button no longer asks first");
+            Assert.True(button.IndexOf("If Not checkScan(low, high, incstr) Then", StringComparison.Ordinal) > linearAsk,
+                "the linear Start judges its fields before the connection");
+            Assert.Contains("DialogResult = DialogResult.Cancel", button.Substring(linearAsk, 160), StringComparison.Ordinal);
+
+            string memory = Member(Vb("MemoryScan.vb"), "Private Sub StartButton_Click(", "End Sub");
+            int memAsk = memory.IndexOf("If ScanStartRefused(scanRadio, scanLink, \"Memory scan\") Then", StringComparison.Ordinal);
+            Assert.True(memAsk > 0, "the memory Start no longer asks");
+            foreach (string check in new[] { "GroupsCheckBox.CheckedIndices.Count = 0", "MsgBox(scan.SpeedError)", "MsgBox(noMemories)" })
+                Assert.True(memory.IndexOf(check, StringComparison.Ordinal) > memAsk, check + " is judged before the connection");
+
+            // Said after the dialog, never inside it.
+            string globals = Vb("globals.vb");
+            string refused = Member(globals, "Friend Function ScanStartRefused(", "End Function");
+            Assert.DoesNotContain("Speak(", refused, StringComparison.Ordinal);
+            Assert.Contains("scanStartRefusalOwed = which", refused, StringComparison.Ordinal);
+            string say = Member(globals, "Friend Sub SayOwedScanStartRefusal()", "\n    End Sub");
+            Assert.Contains("connect.scan.start_connection_gone", say, StringComparison.Ordinal);   // its own DRAFT sentence
+            Assert.Contains("DispatcherPriority.ApplicationIdle", say, StringComparison.Ordinal);
+            Assert.Contains("Task.Delay(ScanRefusalSettleMs)", say, StringComparison.Ordinal);
+            int closed = say.IndexOf("its dialog has closed", StringComparison.Ordinal);
+            int saidNow = say.IndexOf("said now, after its dialog closed", StringComparison.Ordinal);
+            Assert.True(closed > 0 && saidNow > closed, "the trace shows the close, then the sentence");
+            Assert.True(CountOf(globals, "SayOwedScanStartRefusal()") == 4, "its definition and the three doors");
+            Assert.True(globals.IndexOf("scan.ShowDialog()\n                        SayOwedScanStartRefusal()", StringComparison.Ordinal) > 0);
+            Assert.True(globals.IndexOf("scan.doPreset(sd, True)\n                                SayOwedScanStartRefusal()", StringComparison.Ordinal) > 0);
+            Assert.True(globals.IndexOf("If scanstate = scans.none Then scanRadio = Nothing\n                            SayOwedScanStartRefusal()", StringComparison.Ordinal) > 0);
+
+            // The saved scan door records its connection before its picker opens.
+            string useSaved = Member(globals, ".UseSavedScan = Sub(name)", "End Sub,");
+            int note = useSaved.IndexOf("NoteScanDialogOpening()", StringComparison.Ordinal);
+            int picker = useSaved.IndexOf("SelectScan.ShowDialog()", StringComparison.Ordinal);
+            Assert.True(note > 0 && picker > note, "the saved scan's connection is taken when its picker returns");
         }
 
         private static int CountOf(string src, string what)

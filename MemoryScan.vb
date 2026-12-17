@@ -26,6 +26,15 @@ Public Class MemoryScan
 
     Private beepLevel As Integer
     Private Sub StartButton_Click(sender As System.Object, e As System.EventArgs) Handles StartButton.Click
+        ' The connection this dialog was opened on must still be the live one
+        ' in hand (#1364, repair rounds 3 and 4): asked FIRST, before the
+        ' groups or the speed are judged and before anything is written, with
+        ' the owner recorded before the dialog opened. The dialog closes, since
+        ' there is no radio left for it to set up, and says why once it has.
+        If ScanStartRefused(scanRadio, scanLink, "Memory scan") Then
+            DialogResult = System.Windows.Forms.DialogResult.Cancel
+            Return
+        End If
         If MemoryGroupControl.GroupsCheckBox.CheckedIndices.Count = 0 Then
             MsgBox(mustHaveGroups)
             DialogResult = System.Windows.Forms.DialogResult.None
@@ -51,14 +60,6 @@ Public Class MemoryScan
             Return
         End If
 
-        ' The connection this dialog was opened on must still be the live one
-        ' in hand (#1364, repair round 3): asked before anything is written,
-        ' with the owner recorded before the dialog opened. The dialog closes,
-        ' since there is no radio left for it to set up.
-        If ScanStartRefused(scanRadio, scanLink, "Memory scan") Then
-            DialogResult = System.Windows.Forms.DialogResult.Cancel
-            Return
-        End If
         Tracing.TraceLine("Start memory scan", TraceLevel.Info)
         scanstate = scans.memory
 #If 0 Then
