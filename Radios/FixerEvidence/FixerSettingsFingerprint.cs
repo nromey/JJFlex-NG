@@ -14,14 +14,41 @@ namespace Radios.Fixer.Evidence
         public string Key { get; }
         public string Name { get; }
         private readonly Func<string> _read;
+        private readonly Func<string, Func<string, string>, string> _say;
 
-        public FixerSettingProbe(string key, string name, Func<string> read)
+        /// <param name="key">The stable key.</param>
+        /// <param name="name">The name an operator knows the setting by.</param>
+        /// <param name="read">The guarded read of the value that is stored and COMPARED.</param>
+        /// <param name="say">Optional (junk box batch 34 lane B, repair round 9): the
+        /// words for a value where they differ from it, given the value and a lookup
+        /// of the other settings read beside it by key. An Aurora's power is stored
+        /// as its setting, so records compare as they always did, and said as the
+        /// watts it gives on the band of the frequency beside it. Absent: the value
+        /// is its own words.</param>
+        public FixerSettingProbe(string key, string name, Func<string> read,
+                                 Func<string, Func<string, string>, string> say = null)
         {
             if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("a probe needs a key", nameof(key));
             if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("a probe needs the operator's name for the setting", nameof(name));
             Key = key;
             Name = name;
             _read = read ?? throw new ArgumentNullException(nameof(read));
+            _say = say;
+        }
+
+        /// <summary>The words for <paramref name="value"/>, with <paramref name="sibling"/>
+        /// giving the value of another setting by key (empty when it has none). The value
+        /// itself when this probe has no words of its own, when the value is empty, or
+        /// when the words cannot be worked out. Never throws.</summary>
+        public string Say(string value, Func<string, string> sibling)
+        {
+            if (_say == null || string.IsNullOrEmpty(value)) return value ?? "";
+            try
+            {
+                string said = _say(value, sibling ?? (_ => ""));
+                return string.IsNullOrEmpty(said) ? value : said;
+            }
+            catch { return value; }
         }
 
         /// <summary>The current value, or empty when it cannot be read. Never
@@ -101,17 +128,50 @@ namespace Radios.Fixer.Evidence
         public IReadOnlyList<RecordedSetting> CaptureFor(string stageId)
         {
             var captured = new List<RecordedSetting>();
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string key in DeclaredFor(stageId))
             {
                 FixerSettingProbe probe = _probes[key];
+                string value = probe.Read();
+                values[probe.Key] = value;
                 captured.Add(new RecordedSetting
                 {
                     Key = probe.Key,
                     Name = probe.Name,
-                    Value = probe.Read(),
+                    Value = value,
                 });
             }
+            // The words beside a value that is not its own words (an Aurora's power),
+            // said on the other settings captured WITH it, so a record's words agree
+            // with its own frequency (repair round 9).
+            foreach (RecordedSetting r in captured)
+                r.Said = WordsBeside(_probes[r.Key], r.Value, values);
             return captured;
+        }
+
+        /// <summary>The words for a value <paramref name="key"/> stored, worked out the way
+        /// a fresh capture would, from the other values stored beside it
+        /// (<paramref name="storedSibling"/>): how a record written before the words were
+        /// stored is said (repair round 9). The value itself for a key no probe reads.</summary>
+        public string SayStored(string key, string value, Func<string, string> storedSibling)
+        {
+            if (!_probes.TryGetValue(key ?? "", out FixerSettingProbe probe)) return value ?? "";
+            return probe.Say(value, storedSibling);
+        }
+
+        /// <summary>The words for <paramref name="value"/> where they differ from it, else
+        /// empty; a sibling not in <paramref name="values"/> is read now.</summary>
+        private string WordsBeside(FixerSettingProbe probe, string value, IDictionary<string, string> values)
+        {
+            string said = probe.Say(value, k =>
+            {
+                if (values.TryGetValue(k ?? "", out string v)) return v;
+                if (!_probes.TryGetValue(k ?? "", out FixerSettingProbe other)) return "";
+                string read = other.Read();
+                values[other.Key] = read;
+                return read;
+            });
+            return string.Equals(said, value, StringComparison.Ordinal) ? "" : said;
         }
 
         /// <summary>The current value of one setting, by key, or null for a
@@ -119,7 +179,12 @@ namespace Radios.Fixer.Evidence
         public RecordedSetting ReadCurrent(string key)
         {
             if (!_probes.TryGetValue(key ?? "", out FixerSettingProbe probe)) return null;
-            return new RecordedSetting { Key = probe.Key, Name = probe.Name, Value = probe.Read() };
+            string value = probe.Read();
+            return new RecordedSetting
+            {
+                Key = probe.Key, Name = probe.Name, Value = value,
+                Said = WordsBeside(probe, value, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)),
+            };
         }
     }
 
@@ -207,14 +272,25 @@ namespace Radios.Fixer.Evidence
         {
             readers = readers ?? new TransmitSettingReaders();
 
-            // The unit word is TxPowerPhrasing's, not this file's (#444), and the
-            // setting is said as the watts it gives on the band of the frequency read
-            // beside it (repair rounds 8 and 9).
+            // The unit word is TxPowerPhrasing's, not this file's (#444). What is
+            // STORED, and compared, is the setting as every record has stored it
+            // ("20 watts"), so a record from before the words learned the radio's
+            // scale compares equal to a fresh one (repair round 9: round 8 stored the
+            // converted watts, and an Aurora's older runs all read as stale).
             string Watts(Func<int?> read)
             {
                 int? v = SafeRead(read);
-                if (v == null) return "";
-                return ChainChecks.TxPowerPhrasing.Setting(v.Value, WordsAt(SafeRead(readers.TxFrequencyHz)));
+                return v == null ? "" : ChainChecks.TxPowerPhrasing.Setting(v.Value);
+            }
+
+            // What is SAID for that value: the setting as the watts it gives on the band
+            // of the frequency recorded beside it (rounds 8 and 9), or as a percent on
+            // an Aurora where that band is not known. The setting is read back from the
+            // stored text, so a record written before round 9 is said the same way.
+            string SayWatts(string value, Func<string, string> sibling)
+            {
+                if (!TryReadSetting(value, out int setting)) return value;
+                return ChainChecks.TxPowerPhrasing.Setting(setting, WordsAt(ParseMHz(sibling(Frequency))));
             }
 
             PowerWordsScale WordsAt(ulong? hz)
@@ -262,8 +338,8 @@ namespace Radios.Fixer.Evidence
                     bool? empty = SafeRead(readers.MicProfileEmpty);
                     return empty == null ? "" : empty.Value ? "empty" : "has settings";
                 }),
-                new FixerSettingProbe(TunePower, "Tune power", () => Watts(readers.TunePowerWatts)),
-                new FixerSettingProbe(RfPower, "RF power", () => Watts(readers.RfPowerWatts)),
+                new FixerSettingProbe(TunePower, "Tune power", () => Watts(readers.TunePowerWatts), SayWatts),
+                new FixerSettingProbe(RfPower, "RF power", () => Watts(readers.RfPowerWatts), SayWatts),
                 new FixerSettingProbe(TxAntenna, "Transmit antenna", () =>
                 {
                     try { return readers.TxAntennaName?.Invoke() ?? ""; } catch { return ""; }
@@ -304,6 +380,32 @@ namespace Radios.Fixer.Evidence
         private static T? SafeRead<T>(Func<T?> read) where T : struct
         {
             try { return read?.Invoke(); } catch { return null; }
+        }
+
+        /// <summary>The setting in a stored power value ("20 watts", "1 watt"): the
+        /// whole number that leads it. False for anything else, which is then said as
+        /// it was stored.</summary>
+        internal static bool TryReadSetting(string value, out int setting)
+        {
+            setting = 0;
+            if (string.IsNullOrEmpty(value)) return false;
+            int space = value.IndexOf(' ');
+            if (space <= 0
+                || !int.TryParse(value.Substring(0, space), NumberStyles.Integer, CultureInfo.InvariantCulture, out setting))
+                return false;
+            // Only what Watts() above writes: the setting in TxPowerPhrasing's own words.
+            return string.Equals(ChainChecks.TxPowerPhrasing.Setting(setting), value, StringComparison.Ordinal);
+        }
+
+        /// <summary>"14.203 MHz" (<see cref="FormatMHz"/>) back to Hz; null for empty
+        /// or anything else.</summary>
+        internal static ulong? ParseMHz(string text)
+        {
+            if (string.IsNullOrEmpty(text) || !text.EndsWith(" MHz", StringComparison.Ordinal)) return null;
+            if (!double.TryParse(text.Substring(0, text.Length - 4), NumberStyles.Float, CultureInfo.InvariantCulture, out double mhz)
+                || mhz <= 0 || double.IsNaN(mhz) || double.IsInfinity(mhz))
+                return null;
+            return (ulong)Math.Round(mhz * 1_000_000.0);
         }
 
         /// <summary>Hz to "14.203 MHz". Zero — a frequency nothing has set —

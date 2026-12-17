@@ -228,9 +228,13 @@ namespace Radios.Fixer.Evidence
         private static string DescribeSetting(RecordedSetting setting)
         {
             string name = setting.Name.Length > 0 ? setting.Name : setting.Key;
+            // The words where they differ from the compared value: an Aurora's power
+            // as the watts it gave (repair round 9). A record from before then carries
+            // no words, and says its value as it was written.
+            string said = string.IsNullOrEmpty(setting.Said) ? setting.Value : setting.Said;
             return setting.Value.Length == 0
                 ? name + ": could not be read."
-                : name + ": " + setting.Value + ".";
+                : name + ": " + said + ".";
         }
 
         private static EvidenceSection Sittings(FixerRunRecord record)

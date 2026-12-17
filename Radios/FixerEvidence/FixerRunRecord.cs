@@ -421,7 +421,18 @@ namespace Radios.Fixer.Evidence
     {
         public string Key { get; set; } = "";
         public string Name { get; set; } = "";
+        /// <summary>What is COMPARED (<c>FixerStalenessCheck</c>, ordinal): the text
+        /// every record has always stored. For a power that is the setting with the
+        /// unit word ("20 watts"), never converted, so a record written before the
+        /// power words learned the radio's scale and one written after compare equal
+        /// when nothing changed (junk box batch 34 lane B, repair round 9).</summary>
         public string Value { get; set; } = "";
+        /// <summary>What is SAID for <see cref="Value"/> when the two differ: an
+        /// Aurora's power setting as the watts it gave on the band it was used on
+        /// ("100 watts" for a setting of 20 on HF). Empty where the words are the
+        /// value, and on every record written before repair round 9, whose words are
+        /// worked out from <see cref="Value"/> where they are said. Never compared.</summary>
+        public string Said { get; set; } = "";
     }
 
     /// <summary>

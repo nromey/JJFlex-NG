@@ -253,24 +253,29 @@ public sealed class PowerSettingWordsTests
             set.Find(TransmitStageSet.SpokenTransmit).DescribeRunAction(), StringComparison.Ordinal);
     }
 
+    /// <summary>The fingerprint SAYS the setting on the band of the frequency recorded
+    /// beside it, and STORES it as every record has (repair round 9, repair 2;
+    /// <see cref="PowerFingerprintMeaningTests"/>).</summary>
     [Fact]
     public void The_fingerprint_says_the_setting_on_the_band_of_the_frequency_recorded_beside_it()
     {
-        string Rf(ulong? hz, Func<ulong?, PowerWordsScale?>? words) =>
+        RecordedSetting Rf(ulong? hz, Func<ulong?, PowerWordsScale?>? words) =>
             TransmitSettingProbes.Build(new TransmitSettingReaders
             {
                 RfPowerWatts = () => 20,
                 TxFrequencyHz = () => hz,
                 PowerWordsAt = words,
-            }).CaptureFor(TransmitStageSet.SpokenTransmit).Single(p => p.Key == TransmitSettingProbes.RfPower).Value;
+            }).CaptureFor(TransmitStageSet.SpokenTransmit).Single(p => p.Key == TransmitSettingProbes.RfPower);
 
         Func<ulong?, PowerWordsScale?> aurora = hz => PowerWordsScale.For("AU-510", hz, null);
-        Assert.Equal("100 watts", Rf(Hf, aurora));
-        Assert.Equal("40 watts", Rf(Six, aurora));
-        Assert.Equal("20 percent", Rf(null, aurora));
+        Assert.Equal("100 watts", Rf(Hf, aurora).Said);
+        Assert.Equal("40 watts", Rf(Six, aurora).Said);
+        Assert.Equal("20 percent", Rf(null, aurora).Said);
+        Assert.All(new[] { Rf(Hf, aurora), Rf(Six, aurora), Rf(null, aurora) }, r => Assert.Equal("20 watts", r.Value));
         // Controls: no scale reader, and a 100 W radio, say the setting as before.
-        Assert.Equal("20 watts", Rf(Six, null));
-        Assert.Equal("20 watts", Rf(Six, hz => PowerWordsScale.For("FLEX-8600", hz, null)));
+        Assert.Equal("20 watts", Rf(Six, null).Value);
+        Assert.Equal("", Rf(Six, null).Said);
+        Assert.Equal("", Rf(Six, hz => PowerWordsScale.For("FLEX-8600", hz, null)).Said);
     }
 
     // ------------------------------------------------------------ the settings exports
