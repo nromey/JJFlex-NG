@@ -100,7 +100,12 @@ public sealed class CheckPowerClaim
         _onReport = OnReport;
         _onRadioReport = OnRadioReport;
         _onRouteReport = OnRouteReport;
-        _tune = radio.TunePower;
+        // No tune baseline from FlexLib's cache (repair round five): it can be
+        // stale, or an optimistic value a setter cached before the radio
+        // answered, so a write equal to it proved nothing. The baseline is the
+        // radio's own report off the transport (OnRadioReport) or the check's
+        // own tune write; until one of them, any tune write breaks the claim.
+        _tune = null;
         // The radio's own reports, off the transport (repair round four): the
         // hook is the one the interlock record already has; installed here too,
         // so a claim never opens on a radio nobody is listening to.
@@ -174,6 +179,7 @@ public sealed class CheckPowerClaim
             if (_collectingThread != 0 && _collectingThread == Environment.CurrentManagedThreadId)
             {
                 _tune = parsed ? Math.Clamp(watts, 0, 100) : null;
+                _tuneOwn = true;
                 return;
             }
             if (parsed && _tune == Math.Clamp(watts, 0, 100)) return;
@@ -490,6 +496,8 @@ public sealed class CheckPowerClaim
     // "already set" answer to the check's own write. Set only from a status
     // line off the transport (OnRadioReport), never from FlexLib's cache.
     private int? _rfReported, _tuneReported;
+    // The check wrote its own tune power, which is then what the claim holds.
+    private bool _tuneOwn;
 
     /// <summary>
     /// A transmit status line from the radio, off the transport (repair round
@@ -507,7 +515,13 @@ public sealed class CheckPowerClaim
         if (!ReferenceEquals(connection, Connection) || report.Sequence <= _reportMark) return;
         lock (_gate)
         {
-            if (report.Tune is int tune) _tuneReported = tune;
+            if (report.Tune is int tune)
+            {
+                _tuneReported = tune;
+                // The radio's own word is the tune baseline (repair round
+                // five), unless the check has written its own tune power.
+                if (!_tuneOwn) _tune = tune;
+            }
             if (report.Rf is not int rf) return;
             _rfReported = rf;
             if (_state == 2 || _rf == null) return;

@@ -2090,12 +2090,12 @@ public partial class CheckYourAudioDialog
                     // not this check's to unkey (#1444, repair round four).
                     if (stillOurs && _ptt.KeysRadio(rig)) _ptt.EscapeUnlock();
                     // The controller's check settings and the take's keying mark
-                    // are shared with whichever start is the window's now (repair
-                    // round four): cleared only while this start is still the
-                    // window's, or the keying is still this check's; a newer
-                    // start's own are left alone. Inert otherwise, as both are
-                    // scoped to the check's keying number.
-                    if (start.IsCurrent || stillOurs)
+                    // are shared with whatever keys through that controller now
+                    // (repair round four): cleared only while the keying is still
+                    // this check's (repair round five, Codex's eighth recheck).
+                    // A start that is still the window's is not enough: a lock
+                    // made during the wait owns them now, whoever's start this is.
+                    if (stillOurs)
                     {
                         _ptt.AudioCheckNarration = false;
                         _ptt.PlannedStopSeconds = null;

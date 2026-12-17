@@ -72,6 +72,9 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
 
         public FlexBase Rig => R.Rig;
 
+        /// <summary>The rig the controller keys, when a test moves it to another (repair round five); else this bench's.</summary>
+        public Func<FlexBase?>? ControllerRig;
+
         /// <summary>Asked by the controller as the check's key is admitted (its power-on question), before the key is queued.</summary>
         public Func<bool>? AtAdmission;
 
@@ -104,7 +107,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             R.Transport.AfterWrite = Respond;
             RadioKeys = () => R.Interlock(InterlockState.Transmitting);
 
-            Ptt = new PttSafetyController(() => Rig, () => AtAdmission?.Invoke() ?? true,
+            Ptt = new PttSafetyController(() => ControllerRig != null ? ControllerRig() : Rig, () => AtAdmission?.Invoke() ?? true,
                 new PttConfig { ChirpEnabled = false, SpeechEnabled = true });
             Ptt.AnotherStationTransmitting = _ => false;
 
@@ -1612,6 +1615,120 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.False(saidBeforeReport, "\"Transmitting\" was said before the radio reported transmitting");
             Assert.Contains("Transmitting", said());
         });
+    }
+
+    // ── Repair round five: round four's rollback guards, each pinned ──────
+
+    private static void KeyingChangedDuringTheWait(Bench b)
+    {
+        var keyings = typeof(PttSafetyController).GetProperty("Keyings", Any)!;
+        keyings.SetValue(b.Ptt, b.Ptt.Keyings + 1);
+    }
+
+    [Fact]
+    public void A_refusal_after_a_lock_made_during_the_wait_leaves_the_controllers_settings_to_that_lock()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Codex's eighth recheck: the rollback cleared the controller's
+            // shared settings while its start was still the window's, although
+            // the keying was no longer the check's. A lock made during the wait
+            // owns them now.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = () =>
+            {
+                KeyingChangedDuringTheWait(b);
+                b.Ptt.SessionTimeoutOverrideSeconds = 777;
+                b.Ptt.PlannedStopSeconds = 99;
+            };
+
+            Assert.False(b.Start());
+
+            Assert.Equal(777, b.Ptt.SessionTimeoutOverrideSeconds);
+            Assert.Equal(99, b.Ptt.PlannedStopSeconds);
+            Assert.True(b.Ptt.IsTransmitting, "the check let go of a keying that was no longer its own");
+        });
+    }
+
+    [Fact]
+    public void Control_a_refusal_whose_keying_is_still_the_checks_clears_the_checks_own_settings()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = null;
+
+            Assert.False(b.Start());
+
+            Assert.Null(b.Ptt.SessionTimeoutOverrideSeconds);
+            Assert.Null(b.Ptt.PlannedStopSeconds);
+            Assert.False(b.Ptt.AudioCheckNarration);
+            Assert.False(b.Ptt.IsTransmitting);
+        });
+    }
+
+    [Fact]
+    public void A_refusal_after_the_controller_moved_to_another_rig_does_not_unkey_it()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Round four's KeysRadio guard: a controller that keys another radio
+            // now is not this check's to unkey.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = () => b.ControllerRig = () => null;
+
+            Assert.False(b.Start());
+
+            Assert.True(b.Ptt.IsTransmitting, "the check unkeyed a controller that no longer keys its radio");
+        });
+    }
+
+    [Fact]
+    public void A_refusal_after_the_window_closed_during_the_wait_says_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Round four's start check: nobody is there to tell.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = () => Set(typeof(CheckYourAudioDialog), b.Dialog, "_iqClosing", true);
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            Assert.True(b.KeyWritten, "positive control: the key went out");
+            Assert.DoesNotContain(CouldNotStart, said());
+            Assert.DoesNotContain("Transmitting", said());
+        });
+    }
+
+    [Fact]
+    public void A_refused_key_leaves_the_split_notice_owed_and_a_confirmed_one_commits_it()
+    {
+        foreach (bool confirmed in new[] { false, true })
+        {
+            OnItsOwnThread(() =>
+            {
+                // Round four's notice guard: the transmit slice notice is committed
+                // as keyed only once the key is confirmed, so a key the radio did not
+                // take leaves the split's sentence owed and the next key still says it.
+                using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+                ShortConfirmation(b);
+                if (!confirmed) b.RadioKeys = null;
+                var noticeType = typeof(FlexBase).Assembly.GetType("Radios.TransmitSliceNotice+Notice", throwOnError: true)!;
+                object notice = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(noticeType);
+                Set(typeof(CheckYourAudioDialog), b.Dialog, "_transmitSliceNotice", notice);
+
+                Assert.Equal(confirmed, b.Start());
+
+                object? owed = Get(typeof(CheckYourAudioDialog), b.Dialog, "_transmitSliceNotice");
+                if (confirmed) Assert.Null(owed);
+                else Assert.Same(notice, owed);
+            });
+        }
     }
 
     /// <summary>
