@@ -709,6 +709,8 @@
   "audio.transmit_hold.watts": { "text": "{watts} watts", "delivery": null },
   "audio.transmit_hold.one_watt": { "text": "1 watt", "delivery": null },
   "audio.transmit_hold.no_rf": { "text": "zero, so nothing goes out", "delivery": null },
+  "_note_1161_limit_zero": "DRAFT (junk box batch 34 lane B repair round 4, 2026-12-17, #1161 and #1390): a limit of zero said as a limit, with no promise: in a power field refusal whose radio has not confirmed zero (the limit with the radio above it, the limit not yet confirmed, the end-stop clause naming Dummy Load mode's limit) and in Settings' receipt of a figure. no_rf (zero, so nothing goes out) is said only where the radio has reported or accepted zero. For Codex to word.",
+  "audio.transmit_hold.limit_zero": { "text": "zero", "delivery": null },
   "_note_1418_filter_hold": "DRAFT (junk box batch 34 lane B, 2026-12-15, #1418 F3): what the 60 m filter hold says, in the same utterance as the power hold when both act. filter_narrowed: the transmit filter, the transmit slice's receive filter, or both ({which}) were narrowed to fit the 60 m channel or segment ({place}). filter_put_back: on leaving, or with the 60 m box turned off, what was narrowed was put back. Both under the operator's off switch. filter_cannot_hold: the radio says the transmit filter cannot be changed now (said once per stay). filter_gave_up: something keeps widening it, so the app stopped (said once). For Codex to word.",
   "audio.transmit_hold.filter_narrowed": { "text": "{which} narrowed to fit {place}.", "delivery": null },
   "audio.transmit_hold.filter_put_back": { "text": "{which} put back.", "delivery": null },

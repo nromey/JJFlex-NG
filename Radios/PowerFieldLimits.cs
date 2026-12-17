@@ -49,32 +49,39 @@ namespace Radios
             int? mayBeAt = null)
         {
             if (ceiling is not { Applies: true } c || !c.IsExceededBy(typed)) return null;
-            string watts = TransmitHoldSentences.Watts(c.Units, scale);
+            // The limit in words never promises that nothing goes out (repair round
+            // 4, item 2): only the held form, on the radio's own word of zero, says so.
+            string limit = TransmitHoldSentences.LimitWatts(c.Units, scale);
             string place = TransmitHoldSentences.PlaceWords(c);
             bool holdForm = c.Reason == PowerCeilingReason.DummyLoad || c.AtFloor;
             if (holdForm && confirmed is int now && c.IsExceededBy(now))
                 return c.Reason == PowerCeilingReason.DummyLoad
                     ? Lexicon.Get("audio.transmit_hold.field_refused_dummy_load_not_held",
-                        ("watts", watts), ("actual", TransmitHoldSentences.Watts(now, scale)))
+                        ("watts", limit), ("actual", TransmitHoldSentences.Watts(now, scale)))
                     : Lexicon.Get("audio.transmit_hold.field_refused_floor_not_held",
-                        ("watts", watts), ("place", place), ("actual", TransmitHoldSentences.Watts(now, scale)));
-            bool held = confirmed is int word && !c.IsExceededBy(word) && !(mayBeAt is int may && c.IsExceededBy(may));
+                        ("watts", limit), ("place", place), ("actual", TransmitHoldSentences.Watts(now, scale)));
+            // Held means the radio said it is AT the limit (repair round 4, item 2): a
+            // last word under it (a 6300's test zero) with the floor's put-back not
+            // yet answered is not "held at 1 watt".
+            bool held = confirmed is int word && word == c.Units && !(mayBeAt is int may && c.IsExceededBy(may));
             if (holdForm && !held)
                 return c.Reason == PowerCeilingReason.DummyLoad
-                    ? Lexicon.Get("audio.transmit_hold.field_refused_dummy_load_unconfirmed", ("watts", watts))
-                    : Lexicon.Get("audio.transmit_hold.field_refused_floor_unconfirmed", ("watts", watts), ("place", place));
+                    ? Lexicon.Get("audio.transmit_hold.field_refused_dummy_load_unconfirmed", ("watts", limit))
+                    : Lexicon.Get("audio.transmit_hold.field_refused_floor_unconfirmed", ("watts", limit), ("place", place));
+            // Held: the radio's word is the limit, so zero may be said as zero.
+            string heldAt = TransmitHoldSentences.Watts(c.Units, scale);
             if (c.Reason == PowerCeilingReason.DummyLoad)
-                return Lexicon.Get("audio.transmit_hold.field_refused_dummy_load", ("watts", watts));
+                return Lexicon.Get("audio.transmit_hold.field_refused_dummy_load", ("watts", heldAt));
             if (c.AtFloor)
-                return Lexicon.Get("audio.transmit_hold.field_refused_floor", ("watts", watts), ("place", place));
+                return Lexicon.Get("audio.transmit_hold.field_refused_floor", ("watts", heldAt), ("place", place));
             return Lexicon.Get(c.IsSixtyMeter ? "audio.transmit_hold.field_refused" : "audio.transmit_hold.field_refused_rule",
-                ("watts", watts), ("place", place));
+                ("watts", limit), ("place", place));
         }
 
         /// <summary>A 60 m figure in words for Settings' receipt: "9 watts", "1 watt",
         /// or "no limit" when the box is empty.</summary>
         public static string FigureWords(int? watts) => watts is int w
-            ? TransmitHoldSentences.Watts(w, PowerScale.Standard)
+            ? TransmitHoldSentences.LimitWatts(w, PowerScale.Standard)
             : Lexicon.Get("settings.profile.sixty_power_no_limit");
 
         /// <summary>
@@ -102,7 +109,7 @@ namespace Radios
             if (ceiling is not { Applies: true } c) return null;
             if (c.Reason == PowerCeilingReason.DummyLoad)
                 return Lexicon.Get("audio.transmit_hold.field_reason_dummy_load",
-                    ("watts", TransmitHoldSentences.Watts(c.Units, scale ?? PowerScale.Standard)));
+                    ("watts", TransmitHoldSentences.LimitWatts(c.Units, scale ?? PowerScale.Standard)));
             return Lexicon.Get("audio.transmit_hold.field_reason_place", ("place", TransmitHoldSentences.PlaceWords(c)));
         }
     }

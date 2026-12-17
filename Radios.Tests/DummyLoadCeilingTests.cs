@@ -280,6 +280,38 @@ public sealed class DummyLoadCeilingTests : IDisposable
     }
 
     /// <summary>
+    /// Codex's round 3 re-check (repair round 4, item 2): on a 6300, after Test your
+    /// microphone releases, the radio's last word is the test's zero and the floor's
+    /// put-back of 1 W is not answered yet. A typed refusal must not say "held at 1 watt".
+    /// </summary>
+    [Fact]
+    public void After_the_test_releases_the_floor_is_not_said_as_held_before_the_radio_takes_it()
+    {
+        var c = Rig("FLEX-6300");
+        var entry = MicTestZeroUnderTheOperatorsDummyLoad(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");
+        Drain(c);
+        c.F.Rig.CheckRestorations.Release(entry);
+        var held = new List<int>();
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("transmit set rfpower", StringComparison.Ordinal)) held.Add(c.F.Vendor.LastSequence);
+            else answer!(command);
+        };
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = 1;   // the put-back of the floor
+        Drain(c);
+        Assert.Contains("transmit set rfpower=1", PowerCommands(c));
+        string? Refusal() => PowerFieldLimits.TypedRefusal(c.F.Rig.RadioModel, c.F.Rig.CurrentPowerCeiling(), c.F.Rig.CurrentPowerScale(), 5,
+            c.F.Rig.PowerTheRadioConfirmed(tune: false), c.F.Rig.PowerTheRadioMayBeAt(tune: false));
+        Assert.Equal("Dummy Load mode is on. Its limit is 1 watt.", Refusal());
+        // Control: once the radio accepts the watt, it is held.
+        c.F.Vendor.ReplyOk(held.Last());
+        Drain(c);
+        Assert.Equal("Dummy Load mode is on. Power is held at 1 watt.", Refusal());
+    }
+
+    /// <summary>
     /// Codex's sequence (repair round 3, item 3): Dummy Load mode on and the radio
     /// not answering its writes, the field asks for the limit, and the ordinary
     /// write moves the display to it before any reply. A typed value above the
@@ -301,7 +333,7 @@ public sealed class DummyLoadCeilingTests : IDisposable
         var scale = c.F.Rig.CurrentPowerScale();
         string? said = PowerFieldLimits.TypedRefusal(c.F.Rig.RadioModel, c.F.Rig.CurrentPowerCeiling(), scale, 50,
             c.F.Rig.PowerTheRadioConfirmed(tune: false), c.F.Rig.PowerTheRadioMayBeAt(tune: false));
-        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out, but the radio is at 100 watts.", said);
+        Assert.Equal("Dummy Load mode is on. Its limit is zero, but the radio is at 100 watts.", said);
         // Control: the display, which the field read until this repair, says held.
         Assert.Contains("held", PowerFieldLimits.TypedRefusal(c.F.Rig.RadioModel, c.F.Rig.CurrentPowerCeiling(), scale, 50,
             c.F.Rig.XmitPower), StringComparison.Ordinal);

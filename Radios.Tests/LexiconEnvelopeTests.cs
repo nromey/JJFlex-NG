@@ -3391,6 +3391,7 @@ namespace Radios.Tests
                 "audio.transmit_hold.watts",
                 "audio.transmit_hold.one_watt",
                 "audio.transmit_hold.no_rf",
+                "audio.transmit_hold.limit_zero",
                 "audio.transmit_hold.filter_narrowed",
                 "audio.transmit_hold.filter_put_back",
                 "audio.transmit_hold.filter_widened",

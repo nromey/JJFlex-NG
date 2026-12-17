@@ -107,6 +107,16 @@ namespace Radios
         /// and for 0 "zero, so nothing is transmitted" (on an Aurora a figure under
         /// 5 W rounds to 0 units, which is no RF at all, and the sentence must say so).
         /// </summary>
+        /// <summary>
+        /// A LIMIT in words (repair round 4, item 2): as <see cref="Watts"/>, except
+        /// that zero is plain "zero", with no promise that nothing goes out. A limit
+        /// is not the radio's power: a power field says the assurance only once the
+        /// radio has confirmed zero, and a Settings figure of zero is not a promise
+        /// on a rig that cannot run at zero.
+        /// </summary>
+        internal static string LimitWatts(int units, PowerScale scale) =>
+            units <= 0 ? Lexicon.Get("audio.transmit_hold.limit_zero") : Watts(units, scale);
+
         internal static string Watts(int units, PowerScale scale)
         {
             if (units <= 0) return Lexicon.Get("audio.transmit_hold.no_rf");

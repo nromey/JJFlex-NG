@@ -112,7 +112,7 @@ public sealed class PowerFieldLimitsTests
         Assert.Equal(9, PowerFieldLimits.Highest(Segment));
         Assert.Equal(40, PowerFieldLimits.Highest(Thirty));   // an Aurora's 200 W is 40 of 100
         Assert.Equal("the limit for the 60 meter segment", PowerFieldLimits.CeilingReason(Segment));
-        Assert.Equal("Dummy Load mode's limit of zero, so nothing goes out", PowerFieldLimits.CeilingReason(DummyZero));
+        Assert.Equal("Dummy Load mode's limit of zero", PowerFieldLimits.CeilingReason(DummyZero));
     }
 
     // ---- repair round 2, item 6: never "held" above the limit; a collapsed range says why ----
@@ -121,7 +121,7 @@ public sealed class PowerFieldLimitsTests
     public void A_refusal_never_says_held_while_the_field_reads_more_than_the_limit()
     {
         string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, confirmed: 40);
-        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out, but the radio is at 40 watts.", dl);
+        Assert.Equal("Dummy Load mode is on. Its limit is zero, but the radio is at 40 watts.", dl);
         string? floor = PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, confirmed: 50);
         Assert.Equal("The limit for the 60 meter segment is below what this rig can run at, so its lowest is 1 watt, but the radio is at 50 watts.", floor);
         Assert.DoesNotContain("held", dl + floor, StringComparison.Ordinal);
@@ -142,7 +142,7 @@ public sealed class PowerFieldLimitsTests
     public void With_no_word_from_the_radio_the_refusal_says_the_limit_and_never_held()
     {
         string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5);
-        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out.", dl);
+        Assert.Equal("Dummy Load mode is on. Its limit is zero.", dl);
         string? floor = PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5);
         Assert.Equal("The limit for the 60 meter segment is below what this rig can run at, so its lowest is 1 watt.", floor);
         Assert.DoesNotContain("held", dl + floor, StringComparison.Ordinal);
@@ -153,7 +153,7 @@ public sealed class PowerFieldLimitsTests
     {
         // The radio's word is at the limit, but a write that may raise it is not answered yet.
         string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, confirmed: 0, mayBeAt: 40);
-        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out.", dl);
+        Assert.Equal("Dummy Load mode is on. Its limit is zero.", dl);
     }
 
     [Fact]
@@ -164,6 +164,44 @@ public sealed class PowerFieldLimitsTests
         Assert.DoesNotContain("field.Value", src);
         Assert.Contains("PowerFieldFloor.Apply(_tunePowerControl, () => _rig, tune: true);", Src("JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs"));
         Assert.Contains("PowerFieldFloor.Apply(TunePowerField, () => _rig, tune: true);", Src("JJFlexWpf", "Dialogs", "PowerDialog.xaml.cs"));
+    }
+
+    // ---- repair round 4, item 2: "nothing goes out" only on the radio's word of zero ----
+
+    [Fact]
+    public void Nothing_goes_out_is_said_only_when_the_radio_has_confirmed_zero()
+    {
+        // Every combination of the radio's word and a write still out, against Dummy
+        // Load mode's zero: the assurance only where the word is zero and nothing higher is out.
+        int?[] words = { null, 0, 1, 40, 100 };
+        foreach (var confirmed in words)
+            foreach (var may in words)
+            {
+                if (may is int m && confirmed is int w && m < w) continue;   // the highest is never under the word
+                string said = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, confirmed, may)!;
+                bool zeroConfirmed = confirmed == 0 && (may ?? 0) == 0;
+                Assert.Equal(zeroConfirmed, said.Contains("nothing goes out", StringComparison.Ordinal));
+            }
+        // The end-stop clause and a 60 m limit of zero (an Aurora's figure under 5 W) never promise it.
+        Assert.DoesNotContain("nothing goes out", PowerFieldLimits.CeilingReason(DummyZero), StringComparison.Ordinal);
+        var auroraSegmentZero = new PowerCeiling(PowerCeilingReason.SixtyMeterSegment, 0, 0);
+        Assert.DoesNotContain("nothing goes out", PowerFieldLimits.TypedRefusal("AU-510", auroraSegmentZero, Aurora, 5, confirmed: 0)!, StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing goes out", PowerFieldLimits.FigureWords(0), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_word_under_the_floor_with_the_floor_not_yet_answered_is_not_held()
+    {
+        // Codex's 6300 case: Test your microphone's zero was the last word, and the
+        // floor's put-back of 1 W is still out. The radio is not held at 1 watt yet.
+        var dlFloor = new PowerCeiling(PowerCeilingReason.DummyLoad, 1, 1, AtFloor: true);
+        string? said = PowerFieldLimits.TypedRefusal(Six, dlFloor, PowerScale.Standard, 5, confirmed: 0, mayBeAt: 1);
+        Assert.Equal("Dummy Load mode is on. Its limit is 1 watt.", said);
+        string? floor = PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, confirmed: 0, mayBeAt: 1);
+        Assert.DoesNotContain("held", said + floor, StringComparison.Ordinal);
+        // Control: the radio's word at the floor is held.
+        Assert.Equal("Dummy Load mode is on. Power is held at 1 watt.",
+            PowerFieldLimits.TypedRefusal(Six, dlFloor, PowerScale.Standard, 5, confirmed: 1, mayBeAt: 1));
     }
 
     [Fact]
