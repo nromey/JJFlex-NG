@@ -2288,10 +2288,11 @@ public class NativeMenuBar : IDisposable
             if (Rig.DummyLoadMode)
                 SpeakAfterMenuClose(Radios.Lexicon.Get("settings.dummy_load.on"));
             else
-                // The setting said as the watts it gives on this radio: an
-                // Aurora's 20 is about 100 W (junk box batch 34 lane B, round 8).
+                // The setting said as the watts it gives on the transmit band: an
+                // Aurora's 20 is about 100 W on HF, 40 W on 6 meters (junk box batch
+                // 34 lane B, rounds 8 and 9).
                 SpeakAfterMenuClose(Radios.Lexicon.Get("settings.dummy_load.off",
-                    ("power", Radios.ChainChecks.TxPowerPhrasing.Setting(Rig.XmitPower, Rig.CurrentPowerScale()))));
+                    ("power", Radios.ChainChecks.TxPowerPhrasing.Setting(Rig.XmitPower, Rig.TransmitPowerWordsScale()))));
         },
         () => Rig?.DummyLoadMode == true);
     }

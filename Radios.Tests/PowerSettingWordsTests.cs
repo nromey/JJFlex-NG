@@ -13,18 +13,21 @@ using Xunit;
 namespace Radios.Tests;
 
 /// <summary>
-/// Repair round 8 of junk box batch 34 lane B, repair 1: every sentence and record
-/// that says a power SETTING in watts says the watts it gives on THIS radio.
+/// Repair rounds 8 and 9 of junk box batch 34 lane B, repair 1 of each: every
+/// sentence and record that says a power SETTING in watts says the watts it gives
+/// on THIS radio, on the band it is used on.
 /// </summary>
 /// <remarks>
 /// <para>FlexLib's <c>RFPower</c> and <c>TunePower</c> are a 0 to 100 setting. On a
-/// 100 W radio that is watts. On an Aurora it is a percentage of the band's
-/// maximum, 500 W on HF (ruled by Noel 2026-12-12, question 8, and the research
-/// since), so the Fix tool's consent question said "Transmit power is set to 20
-/// watts" at about 100 W (Codex's power re-check of round 7). These pin the one
-/// conversion (<see cref="PowerScale.WattsAt"/>, the one the power ceilings use)
-/// at every surface, the 100 W radio as each one's control, and a scan of the
-/// authored tree that fails on a new site saying the bare setting in watts.</para>
+/// 100 W radio that is watts. On an Aurora it is a percentage of the BAND's
+/// maximum: 500 W from 160 to 10 meters and 200 W on 6 meters (ruled by Noel
+/// 2026-12-12, question 8, and the research since; recorded on #1161). Round 8
+/// said every Aurora setting on the HF scale, so on 6 meters 20 was said as 100
+/// watts where it gives about 40 (both Codex re-checks of round 8). These pin the
+/// words scale (<see cref="PowerWordsScale"/>, beside the caps' untouched
+/// <see cref="PowerScale"/>) at every surface, the 100 W radio as each one's
+/// control, and a scan of the authored tree that fails on a new site saying the
+/// bare setting in watts.</para>
 /// <para><b>Words only.</b> The Fix tool's 10 W ceiling into an antenna still
 /// compares the setting as read (#1448 waits for Noel's word);
 /// <see cref="The_scale_given_for_the_words_changes_no_decision_the_gate_makes"/>
@@ -32,64 +35,140 @@ namespace Radios.Tests;
 /// </remarks>
 public sealed class PowerSettingWordsTests
 {
-    private static readonly PowerScale Aurora = PowerScale.For("AU-510", null);
+    private const ulong Hf = 14_200_000UL;
+    private const ulong Six = 50_125_000UL;
+
+    private static readonly PowerWordsScale AuroraHf = PowerWordsScale.For("AU-510", Hf, null);
+    private static readonly PowerWordsScale AuroraSix = PowerWordsScale.For("AU-510", Six, null);
+
+    // ------------------------------------------------------------ the words scale
+
+    [Fact]
+    public void An_Aurora_setting_is_a_percentage_of_500_watts_on_HF_and_200_on_6_meters()
+    {
+        Assert.Equal(500, AuroraHf.MaxWatts);
+        Assert.Equal(200, AuroraSix.MaxWatts);
+        Assert.Equal(500, PowerWordsScale.For("AU-520M", 1_800_000UL, null).MaxWatts);   // 160 m
+        Assert.Equal(500, PowerWordsScale.For("AU-510", 29_700_000UL, null).MaxWatts);   // 10 m
+        Assert.Equal(200, PowerWordsScale.For("AU-510", 54_000_000UL, null).MaxWatts);
+        Assert.Contains("6 m", AuroraSix.Source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void On_an_Aurora_with_the_band_not_known_the_watts_are_not_guessed()
+    {
+        foreach (ulong? hz in new ulong?[] { null, 0UL, 144_200_000UL, 40_000_000UL })
+        {
+            PowerWordsScale s = PowerWordsScale.For("AU-510", hz, 600);
+            Assert.False(s.Known);
+            Assert.Null(s.WattsAt(20));
+            Assert.Equal("20 percent", TxPowerPhrasing.Setting(20, s));
+        }
+    }
+
+    [Fact]
+    public void A_report_counts_only_on_its_own_band_and_only_ever_raises_the_recorded_figure()
+    {
+        // The radio's own 200 W on 6 meters: the same as the recorded figure.
+        PowerWordsScale reportedSix = PowerWordsScale.For("AU-510", Six, 200);
+        Assert.Equal(200, reportedSix.MaxWatts);
+        Assert.Equal("40 watts", TxPowerPhrasing.Setting(20, reportedSix));
+        // A 200 W report taken on HF does not lower HF: it may belong to the band just left.
+        Assert.Equal(500, PowerWordsScale.For("AU-510", Hf, 200).MaxWatts);
+        // A report above the recorded figure is the radio's word, on its band.
+        PowerWordsScale higher = PowerWordsScale.For("AU-510", Hf, 600);
+        Assert.Equal(600, higher.MaxWatts);
+        Assert.StartsWith("reported 600 W", higher.Source, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Control_on_a_100_watt_radio_a_setting_is_its_own_watts_on_every_band_known_or_not()
+    {
+        foreach (ulong? hz in new ulong?[] { null, Hf, Six, 144_200_000UL })
+        {
+            PowerWordsScale s = PowerWordsScale.For("FLEX-8600", hz, null);
+            Assert.Equal(100, s.MaxWatts);
+            Assert.Equal("20 watts", TxPowerPhrasing.Setting(20, s));
+        }
+        Assert.Equal(100, PowerWordsScale.For(null, Six, null).MaxWatts);
+    }
 
     // ------------------------------------------------------------ the phrasing
 
     [Fact]
-    public void A_setting_is_said_as_the_watts_it_gives_on_the_radios_scale()
+    public void A_setting_is_said_as_the_watts_it_gives_on_the_band_it_is_used_on()
     {
-        Assert.Equal(500, Aurora.MaxWatts);
-        Assert.Equal("100 watts", TxPowerPhrasing.Setting(20, Aurora));
-        Assert.Equal("5 watts", TxPowerPhrasing.Setting(1, Aurora));
-        Assert.Equal("0 watts", TxPowerPhrasing.Setting(0, Aurora));
-        Assert.Equal("500 watts", TxPowerPhrasing.Setting(100, Aurora));
+        Assert.Equal("100 watts", TxPowerPhrasing.Setting(20, AuroraHf));
+        Assert.Equal("40 watts", TxPowerPhrasing.Setting(20, AuroraSix));
+        Assert.Equal("5 watts", TxPowerPhrasing.Setting(1, AuroraHf));
+        Assert.Equal("2 watts", TxPowerPhrasing.Setting(1, AuroraSix));
+        Assert.Equal("0 watts", TxPowerPhrasing.Setting(0, AuroraSix));
+        Assert.Equal("200 watts", TxPowerPhrasing.Setting(100, AuroraSix));
         // A reported maximum that is not a whole number of watts per step.
-        Assert.Equal("5.5 watts", TxPowerPhrasing.Setting(1, PowerScale.For("AU-510", 550)));
-        Assert.Equal(100.0, TxPowerPhrasing.NominalWatts(20, Aurora));
+        Assert.Equal("5.5 watts", TxPowerPhrasing.Setting(1, PowerWordsScale.For("AU-510", Hf, 550)));
+        Assert.Equal(40.0, TxPowerPhrasing.NominalWatts(20, AuroraSix));
     }
 
     [Fact]
     public void Control_on_a_100_watt_radio_the_setting_is_its_own_watts_and_one_is_singular()
     {
-        Assert.Equal("20 watts", TxPowerPhrasing.Setting(20, PowerScale.Standard));
-        Assert.Equal("1 watt", TxPowerPhrasing.Setting(1, PowerScale.Standard));
-        Assert.Equal(TxPowerPhrasing.Setting(37), TxPowerPhrasing.Setting(37, PowerScale.For("FLEX-8600", null)));
+        Assert.Equal("20 watts", TxPowerPhrasing.Setting(20, PowerWordsScale.Standard));
+        Assert.Equal("1 watt", TxPowerPhrasing.Setting(1, PowerWordsScale.Standard));
+        Assert.Equal(TxPowerPhrasing.Setting(37), TxPowerPhrasing.Setting(37, PowerWordsScale.For("FLEX-8600", Six, null)));
         Assert.Equal("1 watt", TxPowerPhrasing.Watts(1.0));
     }
 
     [Fact]
     public void A_record_keeps_the_setting_beside_the_watts_only_where_the_two_differ()
     {
-        Assert.Equal("100 W (setting 20)", TxPowerPhrasing.ForTheRecord(20, Aurora));
-        Assert.Equal("20 W", TxPowerPhrasing.ForTheRecord(20, PowerScale.Standard));
-        Assert.Equal("0 W", TxPowerPhrasing.ForTheRecord(0, Aurora));
+        Assert.Equal("100 W (setting 20)", TxPowerPhrasing.ForTheRecord(20, AuroraHf));
+        Assert.Equal("40 W (setting 20)", TxPowerPhrasing.ForTheRecord(20, AuroraSix));
+        Assert.Equal("20 W", TxPowerPhrasing.ForTheRecord(20, PowerWordsScale.Standard));
+        Assert.Equal("0 W", TxPowerPhrasing.ForTheRecord(0, AuroraHf));
+        Assert.StartsWith("setting 20 of 100 (watts not known",
+            TxPowerPhrasing.ForTheRecord(20, PowerWordsScale.For("AU-510", null, null)), StringComparison.Ordinal);
     }
 
     [Fact]
     public void An_export_puts_the_setting_first_so_a_reader_taking_the_first_number_puts_back_the_setting()
     {
-        Assert.Equal("setting 20 of 100, 100 watts", TxPowerPhrasing.ForTheExport(20, Aurora));
-        Assert.Equal("20 watts", TxPowerPhrasing.ForTheExport(20, PowerScale.Standard));
-        Match first = Regex.Match(TxPowerPhrasing.ForTheExport(20, Aurora), @"\d+");
+        Assert.Equal("setting 20 of 100, 100 watts", TxPowerPhrasing.ForTheExport(20, AuroraHf));
+        Assert.Equal("setting 20 of 100, 40 watts", TxPowerPhrasing.ForTheExport(20, AuroraSix));
+        Assert.Equal("setting 20 of 100", TxPowerPhrasing.ForTheExport(20, PowerWordsScale.For("AU-510", null, null)));
+        Assert.Equal("20 watts", TxPowerPhrasing.ForTheExport(20, PowerWordsScale.Standard));
+        Match first = Regex.Match(TxPowerPhrasing.ForTheExport(20, AuroraSix), @"\d+");
         Assert.Equal("20", first.Value);
+    }
+
+    [Fact]
+    public void The_chain_fact_says_watts_where_known_and_the_setting_where_not()
+    {
+        Assert.Equal(40.0, TxPowerPhrasing.FactValue(20, AuroraSix));
+        Assert.Equal(TxPowerPhrasing.SettingUnits, TxPowerPhrasing.FactUnits(AuroraSix));
+        PowerWordsScale unknown = PowerWordsScale.For("AU-510", null, null);
+        Assert.Equal(20.0, TxPowerPhrasing.FactValue(20, unknown));
+        Assert.Equal(TxPowerPhrasing.PercentUnits, TxPowerPhrasing.FactUnits(unknown));
     }
 
     // ------------------------------------------------------------ the Fix tool's gate
 
     [Fact]
-    public void The_gates_power_refusal_says_the_setting_in_the_watts_it_gives_on_an_Aurora()
+    public void The_gates_power_refusal_says_the_setting_in_the_watts_it_gives_on_the_transmit_band()
     {
         FixerTransmitGate.Decision d = Gate(FixerLoadKind.Antenna, remote: false)
-            .Request(Run, "s", true, true, false, transmitPowerWatts: 11, powerScaleForWords: Aurora);
+            .Request(Run, "s", true, true, false, transmitPowerWatts: 11, powerScaleForWords: AuroraHf);
         Assert.False(d.Allowed);
         Assert.Equal(FixerTransmitGate.Refusal.PowerTooHighForLoad, d.Why);
         Assert.Contains("for this stage is 55 watts, and you declared a real antenna", d.Explanation, StringComparison.Ordinal);
         Assert.DoesNotContain("11 watts", d.Explanation, StringComparison.Ordinal);
 
+        FixerTransmitGate.Decision six = Gate(FixerLoadKind.Antenna, remote: false)
+            .Request(Run, "s", true, true, false, transmitPowerWatts: 11, powerScaleForWords: AuroraSix);
+        Assert.Contains("for this stage is 22 watts, and you declared a real antenna", six.Explanation, StringComparison.Ordinal);
+
         FixerTransmitGate.Decision remote = Gate(FixerLoadKind.DummyLoad, remote: true)
-            .Request(Run, "s", true, true, false, transmitPowerWatts: 20, powerScaleForWords: Aurora);
-        Assert.Contains("for this stage is 100 watts, and the dummy load was declared over a remote",
+            .Request(Run, "s", true, true, false, transmitPowerWatts: 20, powerScaleForWords: AuroraSix);
+        Assert.Contains("for this stage is 40 watts, and the dummy load was declared over a remote",
                         remote.Explanation, StringComparison.Ordinal);
     }
 
@@ -102,9 +181,10 @@ public sealed class PowerSettingWordsTests
     }
 
     /// <summary>
-    /// The scale is for the words: with it or without it, for every setting and every
-    /// load, the gate decides the same. This does not say the decision is right on an
-    /// Aurora (#1448 is the open question); it says round 8 did not move it.
+    /// The scale is for the words: with it or without it, on either band or none, for
+    /// every setting and every load, the gate decides the same. This does not say the
+    /// decision is right on an Aurora (#1448 is the open question); it says rounds 8
+    /// and 9 did not move it.
     /// </summary>
     [Fact]
     public void The_scale_given_for_the_words_changes_no_decision_the_gate_makes()
@@ -115,51 +195,55 @@ public sealed class PowerSettingWordsTests
             (FixerLoadKind.DummyLoad, true), (FixerLoadKind.DummyLoad, false),
             (FixerLoadKind.NothingOrUnsure, false),
         };
+        var scales = new[] { AuroraHf, AuroraSix, PowerWordsScale.For("AU-510", null, null) };
         int compared = 0;
         foreach (var (kind, remote) in loads)
-            for (int setting = -1; setting <= 100; setting++)
-            {
-                FixerTransmitGate.Decision plain = Gate(kind, remote).Request(Run, "s", true, true, false, setting);
-                FixerTransmitGate.Decision worded = Gate(kind, remote).Request(Run, "s", true, true, false, setting, Aurora);
-                Assert.Equal(plain.Allowed, worded.Allowed);
-                Assert.Equal(plain.Why, worded.Why);
-                compared++;
-            }
-        Assert.Equal(5 * 102, compared);
+            foreach (PowerWordsScale scale in scales)
+                for (int setting = -1; setting <= 100; setting++)
+                {
+                    FixerTransmitGate.Decision plain = Gate(kind, remote).Request(Run, "s", true, true, false, setting);
+                    FixerTransmitGate.Decision worded = Gate(kind, remote).Request(Run, "s", true, true, false, setting, scale);
+                    Assert.Equal(plain.Allowed, worded.Allowed);
+                    Assert.Equal(plain.Why, worded.Why);
+                    compared++;
+                }
+        Assert.Equal(5 * 3 * 102, compared);
     }
 
     // ------------------------------------------------------------ the stage sentence and the fingerprint
 
     [Fact]
-    public void The_stage_sentence_and_the_fingerprint_say_an_Aurora_setting_as_its_watts()
+    public void The_stage_sentence_says_an_Aurora_setting_as_its_watts_on_the_transmit_band()
     {
-        var set = TransmitStageSet.Build(new TransmitStageSet.Hosts
+        string Spoken(PowerWordsScale? words, int rf, int tune, out string tuneLine)
         {
-            ReadStation = () => new TransmitStageSet.StationNow
+            var set = TransmitStageSet.Build(new TransmitStageSet.Hosts
             {
-                RfPowerWatts = 20, TunePowerWatts = 2, AntennaPort = "ANT1", PowerScale = Aurora,
-            },
-        });
-        string spoken = set.Find(TransmitStageSet.SpokenTransmit).DescribeRunAction();
-        string tune = set.Find(TransmitStageSet.TransmitterCheck).DescribeRunAction();
-        Assert.Contains(" at 100 watts into ANT1", spoken, StringComparison.Ordinal);
-        Assert.Contains(" at 10 watts into ANT1", tune, StringComparison.Ordinal);
-        Assert.DoesNotContain("20 watts", spoken, StringComparison.Ordinal);
+                ReadStation = () => new TransmitStageSet.StationNow
+                {
+                    RfPowerWatts = rf, TunePowerWatts = tune, AntennaPort = "ANT1", PowerWords = words,
+                },
+            });
+            tuneLine = set.Find(TransmitStageSet.TransmitterCheck).DescribeRunAction();
+            return set.Find(TransmitStageSet.SpokenTransmit).DescribeRunAction();
+        }
 
-        FixerSettingProbeSet probes = TransmitSettingProbes.Build(new TransmitSettingReaders
-        {
-            RfPowerWatts = () => 20,
-            TunePowerWatts = () => 2,
-            PowerScale = () => Aurora,
-        });
-        Assert.Equal("100 watts", probes.CaptureFor(TransmitStageSet.SpokenTransmit)
-            .Single(p => p.Key == TransmitSettingProbes.RfPower).Value);
-        Assert.Equal("10 watts", probes.CaptureFor(TransmitStageSet.TransmitterCheck)
-            .Single(p => p.Key == TransmitSettingProbes.TunePower).Value);
+        string hf = Spoken(AuroraHf, 20, 2, out string hfTune);
+        Assert.Contains(" at 100 watts into ANT1", hf, StringComparison.Ordinal);
+        Assert.Contains(" at 10 watts into ANT1", hfTune, StringComparison.Ordinal);
+
+        string six = Spoken(AuroraSix, 20, 2, out string sixTune);
+        Assert.Contains(" at 40 watts into ANT1", six, StringComparison.Ordinal);
+        Assert.Contains(" at 4 watts into ANT1", sixTune, StringComparison.Ordinal);
+        Assert.DoesNotContain("100 watts", six, StringComparison.Ordinal);
+
+        string unknown = Spoken(PowerWordsScale.For("AU-510", null, null), 20, 2, out _);
+        Assert.Contains(" at 20 percent into ANT1", unknown, StringComparison.Ordinal);
+        Assert.DoesNotContain("watts", unknown, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Control_the_stage_sentence_and_the_fingerprint_with_no_scale_say_the_setting_as_watts()
+    public void Control_the_stage_sentence_with_no_scale_says_the_setting_as_watts()
     {
         var set = TransmitStageSet.Build(new TransmitStageSet.Hosts
         {
@@ -167,41 +251,97 @@ public sealed class PowerSettingWordsTests
         });
         Assert.Contains(" at 20 watts into ANT1",
             set.Find(TransmitStageSet.SpokenTransmit).DescribeRunAction(), StringComparison.Ordinal);
-        FixerSettingProbeSet probes = TransmitSettingProbes.Build(new TransmitSettingReaders
-        {
-            RfPowerWatts = () => 20,
-            PowerScale = () => throw new InvalidOperationException("a scale that cannot be read"),
-        });
-        Assert.Equal("20 watts", probes.CaptureFor(TransmitStageSet.SpokenTransmit)
-            .Single(p => p.Key == TransmitSettingProbes.RfPower).Value);
+    }
+
+    [Fact]
+    public void The_fingerprint_says_the_setting_on_the_band_of_the_frequency_recorded_beside_it()
+    {
+        string Rf(ulong? hz, Func<ulong?, PowerWordsScale?>? words) =>
+            TransmitSettingProbes.Build(new TransmitSettingReaders
+            {
+                RfPowerWatts = () => 20,
+                TxFrequencyHz = () => hz,
+                PowerWordsAt = words,
+            }).CaptureFor(TransmitStageSet.SpokenTransmit).Single(p => p.Key == TransmitSettingProbes.RfPower).Value;
+
+        Func<ulong?, PowerWordsScale?> aurora = hz => PowerWordsScale.For("AU-510", hz, null);
+        Assert.Equal("100 watts", Rf(Hf, aurora));
+        Assert.Equal("40 watts", Rf(Six, aurora));
+        Assert.Equal("20 percent", Rf(null, aurora));
+        // Controls: no scale reader, and a 100 W radio, say the setting as before.
+        Assert.Equal("20 watts", Rf(Six, null));
+        Assert.Equal("20 watts", Rf(Six, hz => PowerWordsScale.For("FLEX-8600", hz, null)));
     }
 
     // ------------------------------------------------------------ the settings exports
 
     [Fact]
-    public void The_settings_export_says_an_Aurora_setting_with_the_setting_first()
+    public void The_settings_export_says_an_Aurora_setting_with_the_setting_first_on_the_transmit_band()
     {
         var vendor = new Radios.Tests.StationConnect.VendorRadioFixture("1111-2222-6300-4501");
         var t = typeof(Flex.Smoothlake.FlexLib.Radio);
-        const System.Reflection.BindingFlags Private =
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         t.GetField("_rfPower", Private)!.SetValue(vendor.Radio, 20);
         t.GetField("_tunePower", Private)!.SetValue(vendor.Radio, 2);
 
-        var aurora = new StringBuilder();
-        ProfileReporter.AppendTransmitSettings(aurora, vendor.Radio, Aurora);
-        Assert.Contains("RF power: setting 20 of 100, 100 watts", aurora.ToString(), StringComparison.Ordinal);
-        Assert.Contains("Tune power: setting 2 of 100, 10 watts", aurora.ToString(), StringComparison.Ordinal);
+        var hf = new StringBuilder();
+        ProfileReporter.AppendTransmitSettings(hf, vendor.Radio, AuroraHf);
+        Assert.Contains("RF power: setting 20 of 100, 100 watts", hf.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Tune power: setting 2 of 100, 10 watts", hf.ToString(), StringComparison.Ordinal);
+
+        var six = new StringBuilder();
+        ProfileReporter.AppendTransmitSettings(six, vendor.Radio, AuroraSix);
+        Assert.Contains("RF power: setting 20 of 100, 40 watts", six.ToString(), StringComparison.Ordinal);
 
         var standard = new StringBuilder();
-        ProfileReporter.AppendTransmitSettings(standard, vendor.Radio, PowerScale.Standard);
+        ProfileReporter.AppendTransmitSettings(standard, vendor.Radio, PowerWordsScale.Standard);
         Assert.Contains("RF power: 20 watts", standard.ToString(), StringComparison.Ordinal);
+    }
 
-        var memory = new Flex.Smoothlake.FlexLib.Memory(vendor.Radio, 0);
-        typeof(Flex.Smoothlake.FlexLib.Memory).GetField("_rfPower", Private)!.SetValue(memory, 20);
-        var lines = new List<ProfileReporter.SettingLine>();
-        ProfileReporter.AddMemoryLines(lines, 1, memory, Aurora);
-        Assert.Equal("setting 20 of 100, 100 watts", lines.Single(l => l.Key == "memory 1 rf power").Value);
+    /// <summary>Each memory is said on its OWN band: a memory on 6 meters beside one
+    /// on 20 meters, same setting, on an Aurora; and the 100 W control.</summary>
+    [Fact]
+    public void Each_memory_is_said_on_its_own_band()
+    {
+        var vendor = new Radios.Tests.StationConnect.VendorRadioFixture("1111-2222-6300-4502");
+        string Line(double mhz, Func<ulong?, PowerWordsScale>? wordsAt)
+        {
+            var memory = new Flex.Smoothlake.FlexLib.Memory(vendor.Radio, 0);
+            typeof(Flex.Smoothlake.FlexLib.Memory).GetField("_rfPower", Private)!.SetValue(memory, 20);
+            typeof(Flex.Smoothlake.FlexLib.Memory).GetField("_freq", Private)!.SetValue(memory, mhz);
+            var lines = new List<ProfileReporter.SettingLine>();
+            ProfileReporter.AddMemoryLines(lines, 1, memory, wordsAt);
+            return lines.Single(l => l.Key == "memory 1 rf power").Value;
+        }
+
+        Func<ulong?, PowerWordsScale> aurora = hz => PowerWordsScale.For("AU-510", hz, null);
+        Assert.Equal("setting 20 of 100, 40 watts", Line(50.125, aurora));
+        Assert.Equal("setting 20 of 100, 100 watts", Line(14.2, aurora));
+        Assert.Equal("setting 20 of 100", Line(0, aurora));
+        Assert.Equal("20 watts", Line(50.125, hz => PowerWordsScale.For("FLEX-8600", hz, null)));
+        Assert.Equal("20 watts", Line(50.125, null));
+    }
+
+    // ------------------------------------------------------------ the hold's sentences
+
+    [Fact]
+    public void A_put_back_is_said_on_the_transmit_band_while_a_lowering_stays_on_the_caps_scale()
+    {
+        PowerScale caps = PowerScale.For("AU-510", null);
+        var putBack = new PowerHoldDecision { Say = PowerHoldSay.PutBack, WriteRf = 20 };
+        Assert.Contains("put back to 40 watts", TransmitHoldSentences.ForPower(putBack, caps, AuroraSix)!, StringComparison.Ordinal);
+        Assert.Contains("put back to 100 watts", TransmitHoldSentences.ForPower(putBack, caps, AuroraHf)!, StringComparison.Ordinal);
+        Assert.Contains("put back to 20 percent",
+            TransmitHoldSentences.ForPower(putBack, caps, PowerWordsScale.For("AU-510", null, null))!, StringComparison.Ordinal);
+        // With no words scale given, the caps' scale, as before round 9.
+        Assert.Contains("put back to 100 watts", TransmitHoldSentences.ForPower(putBack, caps)!, StringComparison.Ordinal);
+        // Control: a 100 W radio.
+        Assert.Contains("put back to 20 watts",
+            TransmitHoldSentences.ForPower(putBack, PowerScale.Standard, PowerWordsScale.Standard)!, StringComparison.Ordinal);
+
+        var dummy = new PowerHoldDecision { Say = PowerHoldSay.DummyLoadAt, ActualRf = 20, ActualTune = 2 };
+        string at = TransmitHoldSentences.ForPower(dummy, caps, AuroraSix)!;
+        Assert.Contains("Transmit power is at 40 watts.", at, StringComparison.Ordinal);
+        Assert.Contains("Tune power is at 4 watts.", at, StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------ the scan
@@ -236,7 +376,7 @@ public sealed class PowerSettingWordsTests
         Assert.True(scanned > 500, "the scan read only " + scanned + " files");
         Assert.True(findings.Count == 0,
             "A power SETTING is said in watts without the radio's scale (on an Aurora it is a "
-            + "percentage of 500 W). Say it through TxPowerPhrasing with the radio's PowerScale:\n"
+            + "percentage of the band's maximum). Say it through TxPowerPhrasing with the radio's PowerWordsScale:\n"
             + string.Join("\n", findings));
     }
 
@@ -290,7 +430,8 @@ public sealed class PowerSettingWordsTests
 
         string[] after =
         {
-            "SpeakAfterMenuClose(Radios." + LexGet + "\"settings.dummy_load.off\",\n (\"power\", Radios.ChainChecks.TxPowerPhrasing.Setting(Rig.XmitPower, Rig.CurrentPowerScale()))));",
+            "SpeakAfterMenuClose(Radios." + LexGet + "\"settings.dummy_load.off\",\n (\"power\", Radios.ChainChecks.TxPowerPhrasing.Setting(Rig.XmitPower, Rig.TransmitPowerWordsScale()))));",
+            "return DiagnosticFact.Measure(\"rf-power-setting\", \"Transmit power setting\",\n TxPowerPhrasing.FactValue(rig.XmitPower, words), TxPowerPhrasing.FactUnits(words), \"the radio\");",
             "Key(\"rf power\", () => ChainChecks.TxPowerPhrasing.ForTheExport(radio.RFPower, powerScale));",
             "int power = rig.XmitPower;",
         };
@@ -309,7 +450,7 @@ public sealed class PowerSettingWordsTests
         new(@"""[^""\r\n]*\bwatts?\b[^""\r\n]*""|""\s*W\s*""|\bSettingUnits\b|Lexicon\.Get\s*\(", RegexOptions.Compiled);
 
     private static readonly Regex Converted =
-        new(@"PowerScale|NominalWatts|ForTheRecord|ForTheExport|TransmitHoldSentences\.|LimitWatts", RegexOptions.Compiled);
+        new(@"Power(Words)?Scale|PowerWords\b|NominalWatts|FactValue|ForTheRecord|ForTheExport|TransmitHoldSentences\.|LimitWatts", RegexOptions.Compiled);
 
     /// <summary>The statements in <paramref name="source"/> that say a power setting in
     /// watts without converting it, comments removed.</summary>
@@ -363,6 +504,9 @@ public sealed class PowerSettingWordsTests
     // ------------------------------------------------------------ helpers
 
     private const string Run = "POWER-WORDS";
+
+    private const System.Reflection.BindingFlags Private =
+        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 
     private static FixerTransmitGate Gate(FixerLoadKind kind, bool remote)
     {

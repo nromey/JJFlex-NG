@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -2138,7 +2138,7 @@ namespace Radios
                 }
             });
 
-            Section(sb, "Transmit settings", () => AppendTransmitSettings(sb, radio, rig.CurrentPowerScale()));
+            Section(sb, "Transmit settings", () => AppendTransmitSettings(sb, radio, ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig)));
 
             Section(sb, "CW settings", () =>
             {
@@ -2214,13 +2214,15 @@ namespace Radios
         /// quantities; a bare number could be read as watts or decibels.
         /// </summary>
         /// <remarks>The two powers are SETTINGS, 0 to 100, said as the watts they
-        /// give on <paramref name="scale"/>, with the setting beside the watts where
-        /// the two differ (an Aurora), because a person may set the radio again from
-        /// this file and its control takes the setting (repair round 8).</remarks>
-        internal static void AppendTransmitSettings(StringBuilder sb, Radio radio, PowerScale? scale = null)
+        /// give on <paramref name="scale"/> (the band the transmit slice is on), with
+        /// the setting beside the watts where the two differ (an Aurora), because a
+        /// person may set the radio again from this file and its control takes the
+        /// setting (repair rounds 8 and 9). Where that band is not known on an Aurora,
+        /// the setting alone.</remarks>
+        internal static void AppendTransmitSettings(StringBuilder sb, Radio radio, PowerWordsScale? scale = null)
         {
             if (radio == null) { sb.AppendLine("Not readable: no radio."); return; }
-            PowerScale s = scale ?? PowerScale.Standard;
+            PowerWordsScale s = scale ?? PowerWordsScale.Standard;
             sb.AppendLine($"RF power: {ChainChecks.TxPowerPhrasing.ForTheExport(radio.RFPower, s)}");
             sb.AppendLine($"Tune power: {ChainChecks.TxPowerPhrasing.ForTheExport(radio.TunePower, s)}");
             sb.AppendLine($"Mic gain: {OfHundred(radio.MicLevel)}");
@@ -2491,9 +2493,14 @@ namespace Radios
         /// one in frequency order. Each read is guarded on its own, as the
         /// settings are.
         /// </summary>
-        internal static void AddMemoryLines(List<SettingLine> memLines, int n, Memory m, PowerScale? scale = null)
+        /// <param name="wordsAt">What a power setting is in watts at a frequency on this
+        /// radio, so the memory's power is said on the memory's OWN band (repair round 9:
+        /// on an Aurora a memory on 6 meters is 200 W at 100, one on HF 500 W). Null is the
+        /// 100 W scale.</param>
+        internal static void AddMemoryLines(List<SettingLine> memLines, int n, Memory m,
+                                            Func<ulong?, PowerWordsScale> wordsAt = null)
         {
-            PowerScale powerScale = scale ?? PowerScale.Standard;
+            PowerWordsScale powerScale = MemoryWords(m, wordsAt);
             string p = "memory " + n + " ";
             void Mem(string key, Func<string> read)
             {
@@ -2522,6 +2529,29 @@ namespace Radios
             Mem(p + "rx filter low", () => m.RXFilterLow + " hertz");
             Mem(p + "rx filter high", () => m.RXFilterHigh + " hertz");
         }
+
+        /// <summary>The words scale on <paramref name="m"/>'s own frequency (repair round 9);
+        /// the 100 W scale with no reader, and not known when the read fails.</summary>
+        private static PowerWordsScale MemoryWords(Memory m, Func<ulong?, PowerWordsScale> wordsAt)
+        {
+            if (wordsAt == null) return PowerWordsScale.Standard;
+            try
+            {
+                double mhz = m.Freq;
+                ulong? hz = mhz > 0 && !double.IsNaN(mhz) && !double.IsInfinity(mhz)
+                    ? (ulong)Math.Round(mhz * 1_000_000d) : null;
+                return wordsAt(hz);
+            }
+            catch { return PowerWordsScale.Unknown("the memory's power scale could not be read"); }
+        }
+
+        /// <summary>The radio's words scale at a frequency, guarded (repair round 9).</summary>
+        private static Func<ulong?, PowerWordsScale> PowerWordsAtOf(FlexBase rig) => hz =>
+        {
+            if (rig == null) return PowerWordsScale.Standard;
+            try { return rig.PowerWordsScaleAt(hz); }
+            catch { return PowerWordsScale.Unknown("the radio's power scale could not be read"); }
+        };
 
         /// <summary>
         /// Read every setting the capture records, from the radio's own
@@ -2558,9 +2588,10 @@ namespace Radios
             Key("mic profile selected", () => radio.ProfileMICSelection);
 
             // Transmit chain.
-            // Settings, said as the watts they give on this radio, with the setting
-            // beside them where the two differ (repair round 8).
-            PowerScale powerScale = ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig);
+            // Settings, said as the watts they give on the band the transmit slice is
+            // on, with the setting beside them where the two differ (repair rounds 8
+            // and 9).
+            PowerWordsScale powerScale = ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig);
             Key("rf power", () => ChainChecks.TxPowerPhrasing.ForTheExport(radio.RFPower, powerScale));
             Key("tune power", () => ChainChecks.TxPowerPhrasing.ForTheExport(radio.TunePower, powerScale));
             Key("mic input", () => radio.MicInput);
@@ -3151,7 +3182,7 @@ namespace Radios
                 foreach (var m in mems ?? new List<Memory>())
                 {
                     n++;
-                    AddMemoryLines(memLines, n, m, ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig));
+                    AddMemoryLines(memLines, n, m, PowerWordsAtOf(rig));
                 }
             }
             AppendSettingLines(sb, memLines);

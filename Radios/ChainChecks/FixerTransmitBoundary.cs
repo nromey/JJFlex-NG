@@ -275,16 +275,18 @@ namespace Radios.ChainChecks
 
         /// <summary>
         /// The radio's power scale, FOR WORDS ONLY: what a power setting read by
-        /// <see cref="ReadTransmitPowerWatts"/> means in watts on this radio
-        /// (<see cref="FlexBase.CurrentPowerScale"/>, the conversion the power
-        /// ceilings use). Never read by a gate. With no radio, or a radio that
-        /// cannot be asked, the 100 W scale, where a setting is its own watts.
+        /// <see cref="ReadTransmitPowerWatts"/> means in watts on the band our transmit
+        /// slice is on (<see cref="FlexBase.TransmitPowerWordsScale"/>; repair round 9:
+        /// on an Aurora 500 W on HF and 200 W on 6 meters, where round 8 said the HF
+        /// figure everywhere). Never read by a gate. With no radio, the 100 W scale (the
+        /// setting is unreadable then anyway); with a radio that cannot be asked, not
+        /// known, so the setting is said as a percent rather than guessed.
         /// </summary>
-        internal static PowerScale ReadPowerScale(FlexBase rig)
+        internal static PowerWordsScale ReadPowerScale(FlexBase rig)
         {
-            if (rig == null) return PowerScale.Standard;
-            try { return rig.CurrentPowerScale(); }
-            catch { return PowerScale.Standard; }
+            if (rig == null) return PowerWordsScale.Standard;
+            try { return rig.TransmitPowerWordsScale(); }
+            catch { return PowerWordsScale.Unknown("the radio's power scale could not be read"); }
         }
     }
 }

@@ -844,14 +844,19 @@ namespace Radios.ChainChecks
             // property. Whether watts or percent is the true unit is a bench
             // question and is still open; what is settled is that this document
             // may not answer it two ways. And the number is the watts the
-            // setting gives on THIS radio (repair round 8): an Aurora's setting
-            // of 20 is about 100 W, so its unit word may not sit beside the bare
-            // setting. A rule's "above 0" guard reads the same either way.
-            Probe(f, "rf-power-setting", "Transmit power setting",
-                  () => DiagnosticFact.Measure("rf-power-setting", "Transmit power setting",
-                                               TxPowerPhrasing.NominalWatts(rig.XmitPower, rig.CurrentPowerScale()),
-                                               TxPowerPhrasing.SettingUnits,
-                                               "the radio"));
+            // setting gives on the band the transmit slice is on (repair rounds 8
+            // and 9): an Aurora's setting of 20 is about 100 W on HF and 40 W on
+            // 6 meters, so its unit word may not sit beside the bare setting, and
+            // where that band is not known the setting is given as a percent. A
+            // rule's "above 0" guard reads the same either way.
+            Probe(f, "rf-power-setting", "Transmit power setting", () =>
+            {
+                PowerWordsScale words = rig.TransmitPowerWordsScale();
+                return DiagnosticFact.Measure("rf-power-setting", "Transmit power setting",
+                                              TxPowerPhrasing.FactValue(rig.XmitPower, words),
+                                              TxPowerPhrasing.FactUnits(words),
+                                              "the radio");
+            });
             // Stands the power and standing-wave rules down while the tuner is
             // working. A tune cycle transmits into a deliberately bad match and
             // walks toward a good one, so high reflected power during one is the

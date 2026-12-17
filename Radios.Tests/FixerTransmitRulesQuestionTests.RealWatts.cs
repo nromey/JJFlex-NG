@@ -15,6 +15,8 @@ namespace Radios.Tests;
 /// watts". On an Aurora the 0 to 100 setting is a percentage of 500 W on HF (ruled
 /// 2026-12-12, question 8), so a setting of 20 is about 100 W. The 100 W radio in the
 /// rest of this class is each test's control. What the Fix tool admits is unchanged.
+/// Repair round 9: on 6 meters an Aurora's maximum is 200 W, so the question says the
+/// setting on the transmit slice's band (20 is about 40 W there).
 /// </summary>
 public sealed partial class FixerTransmitRulesQuestionTests
 {
@@ -52,6 +54,22 @@ public sealed partial class FixerTransmitRulesQuestionTests
         FixerTransmitAudioBoundary.RulesQuestion q =
             Audio(Gate()).PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
         Assert.Contains("Transmit power is set to 20 watts. Run this check once?", q.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void On_an_Aurora_on_6_meters_the_question_says_the_setting_as_the_watts_it_gives_there()
+    {
+        MakeAurora();
+        Radios.Tests.StationConnect.VendorRadioFixture.SetFrequencyCache(_case.Tx, 50.125);
+        _verdict = new TransmitVerdict(LockoutReason.None, SixtyMeterReason.Dial);
+        SetPower(20);
+        FixerTransmitAudioBoundary.RulesQuestion q =
+            Audio(Gate()).PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+
+        Assert.True(q.Offer);
+        Assert.Equal(20, q.PowerSettingWatts);
+        Assert.Contains("Transmit power is set to 40 watts. Run this check once?", q.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("100 watts", q.Text, StringComparison.Ordinal);
     }
 
     /// <summary>

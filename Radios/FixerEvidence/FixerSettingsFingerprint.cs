@@ -147,10 +147,12 @@ namespace Radios.Fixer.Evidence
         public Func<int?> TunePowerWatts;
         /// <summary>The RF power SETTING, 0 to 100 (watts only on a 100 W radio).</summary>
         public Func<int?> RfPowerWatts;
-        /// <summary>What a power setting is in watts on this radio, so the two settings
-        /// above are said as the watts they give (repair round 8). Null, or a read that
-        /// fails, is the 100 W scale.</summary>
-        public Func<PowerScale?> PowerScale;
+        /// <summary>What a power setting is in watts at a frequency on this radio, so the
+        /// two settings above are said as the watts they give on the band they are used
+        /// on (repair rounds 8 and 9; the radio's <c>PowerWordsScaleAt</c>). Absent is the
+        /// 100 W scale, as before round 8; a read that fails or answers null (no radio)
+        /// means not known, and the setting is then said as a percent, never guessed.</summary>
+        public Func<ulong?, PowerWordsScale?> PowerWordsAt;
         public Func<string> TxAntennaName;
         public Func<ulong?> TxFrequencyHz;
         public Func<string> ModeName;
@@ -206,14 +208,20 @@ namespace Radios.Fixer.Evidence
             readers = readers ?? new TransmitSettingReaders();
 
             // The unit word is TxPowerPhrasing's, not this file's (#444), and the
-            // setting is said as the watts it gives on this radio (repair round 8).
+            // setting is said as the watts it gives on the band of the frequency read
+            // beside it (repair rounds 8 and 9).
             string Watts(Func<int?> read)
             {
                 int? v = SafeRead(read);
                 if (v == null) return "";
-                Radios.PowerScale? scale = null;
-                try { scale = readers.PowerScale?.Invoke(); } catch { }
-                return ChainChecks.TxPowerPhrasing.Setting(v.Value, scale ?? Radios.PowerScale.Standard);
+                return ChainChecks.TxPowerPhrasing.Setting(v.Value, WordsAt(SafeRead(readers.TxFrequencyHz)));
+            }
+
+            PowerWordsScale WordsAt(ulong? hz)
+            {
+                if (readers.PowerWordsAt == null) return PowerWordsScale.Standard;
+                try { return readers.PowerWordsAt(hz) ?? PowerWordsScale.Unknown("no radio to read the power scale from"); }
+                catch { return PowerWordsScale.Unknown("the power scale could not be read"); }
             }
 
             string OnOff(Func<bool?> read)

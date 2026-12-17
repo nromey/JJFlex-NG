@@ -12,8 +12,17 @@ namespace Radios
     internal static class TransmitHoldSentences
     {
         /// <summary>The power hold's sentence for <paramref name="d"/>, or null when it says nothing.</summary>
-        public static string? ForPower(PowerHoldDecision d, PowerScale scale)
+        /// <param name="d">The hold's decision.</param>
+        /// <param name="scale">The caps' scale, for a LIMIT said in watts (a lowering):
+        /// every cap lives on HF or is zero, where it is right.</param>
+        /// <param name="words">What a SETTING is in watts on the band the transmit slice
+        /// is on now, for a power that is not a limit: what was put back on leaving a
+        /// capped place, and what the radio is at when Dummy Load mode could not hold
+        /// (repair round 9: an Aurora's 20 is 40 W on 6 meters, where the caps' scale
+        /// says 100). Null takes <paramref name="scale"/>, as before.</param>
+        public static string? ForPower(PowerHoldDecision d, PowerScale scale, PowerWordsScale? words = null)
         {
+            PowerWordsScale w = words ?? new PowerWordsScale(scale.MaxWatts, scale.Source);
             switch (d.Say)
             {
                 case PowerHoldSay.Lowered:
@@ -31,10 +40,10 @@ namespace Radios
                 {
                     if (d.WriteRf is int rf && d.WriteTune is int tune && rf != tune)
                         return Lexicon.Get("audio.transmit_hold.put_back_both",
-                            ("rf", Watts(rf, scale)), ("tune", Watts(tune, scale)));
+                            ("rf", Said(rf, w)), ("tune", Said(tune, w)));
                     int units = d.WriteRf ?? d.WriteTune ?? 0;
                     return Lexicon.Get("audio.transmit_hold.put_back",
-                        ("power", PowerWords(d.WriteRf.HasValue, d.WriteTune.HasValue)), ("watts", Watts(units, scale)));
+                        ("power", PowerWords(d.WriteRf.HasValue, d.WriteTune.HasValue)), ("watts", Said(units, w)));
                 }
                 case PowerHoldSay.CannotHold:
                     return Lexicon.Get("audio.transmit_hold.cannot_hold", ("place", PlaceWords(d.Ceiling)));
@@ -44,7 +53,7 @@ namespace Radios
                     // Each power on its own, and one the radio has not reported
                     // said as not known, never as zero (repair round 1, item 2).
                     return Lexicon.Get("audio.transmit_hold.dummy_load_at",
-                        ("rf", PowerAt(true, d.ActualRf, scale)), ("tune", PowerAt(false, d.ActualTune, scale)));
+                        ("rf", PowerAt(true, d.ActualRf, w)), ("tune", PowerAt(false, d.ActualTune, w)));
                 default:
                     return null;
             }
@@ -87,8 +96,8 @@ namespace Radios
                 : tune ? "audio.transmit_hold.power_tune" : "audio.transmit_hold.power_transmit");
 
         /// <summary>"Transmit power is at 100 watts." or "Tune power is not known yet."</summary>
-        private static string PowerAt(bool rf, int? units, PowerScale scale) => units is int u
-            ? Lexicon.Get("audio.transmit_hold.dummy_load_power_at", ("power", PowerWords(rf, !rf)), ("watts", Watts(u, scale)))
+        private static string PowerAt(bool rf, int? units, PowerWordsScale words) => units is int u
+            ? Lexicon.Get("audio.transmit_hold.dummy_load_power_at", ("power", PowerWords(rf, !rf)), ("watts", Said(u, words)))
             : Lexicon.Get("audio.transmit_hold.dummy_load_power_unknown", ("power", PowerWords(rf, !rf)));
 
         /// <summary>The place a ceiling names, in words.</summary>
@@ -120,7 +129,25 @@ namespace Radios
         internal static string Watts(int units, PowerScale scale)
         {
             if (units <= 0) return Lexicon.Get("audio.transmit_hold.no_rf");
-            double w = scale.WattsAt(units);
+            return WattsWords(scale.WattsAt(units));
+        }
+
+        /// <summary>
+        /// A SETTING in words on the band it is used on (repair round 9): as
+        /// <see cref="Watts"/>, on <paramref name="words"/>; and where the band's
+        /// watts are not known (an Aurora with no transmit slice of ours), the setting
+        /// as the percentage it is, never a guess at the watts.
+        /// </summary>
+        internal static string Said(int units, PowerWordsScale words)
+        {
+            if (units <= 0) return Lexicon.Get("audio.transmit_hold.no_rf");
+            return words.WattsAt(units) is double w
+                ? WattsWords(w)
+                : Lexicon.Get("audio.transmit_hold.percent", ("setting", units.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        private static string WattsWords(double w)
+        {
             if (Math.Abs(w - 1.0) < 0.001) return Lexicon.Get("audio.transmit_hold.one_watt");
             string n = Math.Abs(w - Math.Round(w)) < 0.001
                 ? ((int)Math.Round(w)).ToString(CultureInfo.InvariantCulture)

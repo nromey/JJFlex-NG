@@ -399,6 +399,64 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Contains("transmit set rfpower=4", PowerCommands);
     }
 
+    // ---- the words scale (repair round 9): what a setting is in watts on the transmit band ----
+
+    [Fact]
+    public void On_an_Aurora_the_words_take_the_transmit_bands_maximum_and_the_caps_scale_stays_HF()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "AU-510");
+        TransmitSliceTo(50.125);
+        Assert.Equal(200, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+        Assert.Equal(500, _c.F.Rig.CurrentPowerScale().MaxWatts);   // the caps' scale, untouched
+        TransmitSliceTo(14.2);
+        Assert.Equal(500, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+    }
+
+    [Fact]
+    public void A_reported_200_watt_maximum_on_6_meters_is_the_words_figure_there_and_leaves_HF_alone()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "AU-510");
+        TransmitSliceTo(50.125);
+        _c.F.Vendor.Status("transmit max_internal_pa_power=200");
+        PowerWordsScale six = _c.F.Rig.TransmitPowerWordsScale();
+        Assert.Equal(200, six.MaxWatts);
+        Assert.Contains("report of 200 W", six.Source, StringComparison.Ordinal);
+        Assert.Equal("40 watts", Radios.ChainChecks.TxPowerPhrasing.Setting(20, six));
+        // The report was taken on 6 meters: HF keeps its own figure.
+        TransmitSliceTo(14.2);
+        Assert.Equal(500, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+    }
+
+    [Fact]
+    public void A_reported_maximum_above_the_recorded_one_raises_the_words_on_its_own_band_only()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "AU-510");
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit max_internal_pa_power=600");
+        Assert.Equal(600, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+        TransmitSliceTo(50.125);
+        Assert.Equal(200, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+    }
+
+    [Fact]
+    public void On_an_Aurora_with_no_transmit_slice_of_ours_the_words_do_not_guess_the_watts()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "AU-510");
+        Field(_c.Tx, "_isTransmitSlice", false);
+        PowerWordsScale none = _c.F.Rig.TransmitPowerWordsScale();
+        Assert.False(none.Known);
+        Assert.Equal("20 percent", Radios.ChainChecks.TxPowerPhrasing.Setting(20, none));
+    }
+
+    [Fact]
+    public void Control_a_100_watt_radio_says_a_setting_as_its_own_watts_on_6_meters_and_with_no_transmit_slice()
+    {
+        TransmitSliceTo(50.125);
+        Assert.Equal(100, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+        Field(_c.Tx, "_isTransmitSlice", false);
+        Assert.Equal(100, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+    }
+
     [Fact]
     public void Dummy_load_mode_is_held_after_band_memory_brings_power_back()
     {

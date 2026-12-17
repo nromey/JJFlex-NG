@@ -3477,6 +3477,9 @@ namespace Radios.Tests
                 // ...and #1390 (lane B repair round 8): the Transmit menu's Dummy
                 // Load receipt no longer claims the power is zero. DRAFT.
                 "settings.dummy_load.on",
+                // ...and #1161 (lane B repair round 9): a power setting said as a
+                // percent where its watts are not known. DRAFT.
+                "audio.transmit_hold.percent",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the

@@ -58,10 +58,10 @@ namespace Radios
 
         /// <summary>The radio's power scale read with <see cref="PowerAtTheRaise"/>, so the
         /// audit line says that setting in the watts it gave (repair round 8; words only).</summary>
-        internal PowerScale ScaleAtTheRaise { get; private set; } = PowerScale.Standard;
+        internal PowerWordsScale ScaleAtTheRaise { get; private set; } = PowerWordsScale.Standard;
 
         /// <summary>The radio's power scale read with <see cref="PowerAtTheKey"/> (repair round 8; words only).</summary>
-        internal PowerScale ScaleAtTheKey { get; private set; } = PowerScale.Standard;
+        internal PowerWordsScale ScaleAtTheKey { get; private set; } = PowerWordsScale.Standard;
 
         internal void NoteAtTheCheck(TransmitVerdict v) { AtTheCheck = v; Interlocked.Increment(ref _asks); }
 
@@ -71,7 +71,7 @@ namespace Radios
 
         /// <summary>The verdict at the raise, the power setting read with it, and the
         /// radio's scale for saying that setting in watts.</summary>
-        internal void NoteAtTheRaise(TransmitVerdict v, int powerSettingWatts, PowerScale scale)
+        internal void NoteAtTheRaise(TransmitVerdict v, int powerSettingWatts, PowerWordsScale scale)
         {
             PowerAtTheRaise = powerSettingWatts;
             ScaleAtTheRaise = scale;
@@ -80,7 +80,7 @@ namespace Radios
 
         /// <summary>The verdict at the key, the power setting read with it, and the
         /// radio's scale for saying that setting in watts.</summary>
-        internal void NoteAtTheKey(TransmitVerdict v, int powerSettingWatts, PowerScale scale)
+        internal void NoteAtTheKey(TransmitVerdict v, int powerSettingWatts, PowerWordsScale scale)
         {
             PowerAtTheKey = powerSettingWatts;
             ScaleAtTheKey = scale;
