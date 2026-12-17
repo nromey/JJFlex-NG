@@ -233,11 +233,16 @@ namespace Radios
         /// <paramref name="givesBack"/> what a lowering records to give back (the value
         /// the radio was confirmed at): repair round 5, item 3. A departure always reads
         /// <paramref name="reported"/>.</para>
+        /// <para><paramref name="wholeReport"/>: the evaluation comes from a whole report of
+        /// a setting whose parts arrive as separate reports (a filter's two edges), so its
+        /// value is a choice. After leaving, a whole report of anything but what the hold
+        /// wrote ends the stay at once with nothing to put back, even if the setting later
+        /// returns to what the hold wrote inside the settle (repair round 5, item 6).</para>
         public HoldOutcome<T> Evaluate(T? reported, Func<T, T?>? fit, bool changesAllowed, bool raised, long nowMs,
-            bool moved = true, T? judged = null, T? givesBack = null)
+            bool moved = true, T? judged = null, T? givesBack = null, bool wholeReport = false)
         {
             if (reported is not T v) return Out(HoldStep.None, null, "not reported yet; nothing done");
-            return fit == null ? Uncapped(v, changesAllowed, raised, nowMs)
+            return fit == null ? Uncapped(v, changesAllowed, raised, nowMs, wholeReport)
                 : Capped(judged ?? v, givesBack ?? v, fit, changesAllowed, raised, nowMs, moved);
         }
 
@@ -369,11 +374,17 @@ namespace Radios
             return Wrote(before, outcome, v);
         }
 
-        private HoldOutcome<T> Uncapped(T v, bool changesAllowed, bool raised, long nowMs)
+        private HoldOutcome<T> Uncapped(T v, bool changesAllowed, bool raised, long nowMs, bool wholeReport = false)
         {
             // The stay is over: the guard and the said-once flags go with it.
             _raises.Clear(); _gaveUp = false; _cannotHoldSaid = false;
             if (!_displaced.HasValue) return Out(HoldStep.None, null, "no limit, nothing taken");
+            if (wholeReport && raised && !(_lastWritten is T lw && lw.Equals(v)))
+            {
+                var was = _displaced;
+                ForgetStay();
+                return Out(HoldStep.None, null, "the radio reports " + v + " whole since leaving, a choice; record of " + was + " dropped, nothing put back");
+            }
             if (_leftAtMs == null) { _leftAtMs = nowMs; _foreignSinceLeft = false; }
             // A whole value reported after leaving is the next place's own (its band
             // memory), even when it equals what the hold wrote: equal value is not

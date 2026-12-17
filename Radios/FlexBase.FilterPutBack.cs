@@ -46,6 +46,22 @@ namespace Radios
         private bool _owedFilterRefused;
         private string? _owedFilterSerial;
 
+        // The radio's own word on the transmit filter (repair round 5, item 6): the
+        // pair of its last WHOLE report, both edges reported since the one before, or
+        // the pair it last accepted from us. FlexLib applies a status line's two edges
+        // one at a time, so between them the cache reads a pair nobody chose; a whole
+        // report is a choice even when its value happens to be halfway between the
+        // narrowed pair and the operator's own. Under _transmitHoldLock.
+        private (int Low, int High)? _txFilterWord;
+        private bool _txLowReported, _txHighReported;
+
+        /// <summary>The evaluation running on this thread was caused by the edge that
+        /// completed a whole report of the transmit filter (repair round 5, item 6).</summary>
+        [ThreadStatic] private static bool t_txWholeFilterReport;
+
+        /// <summary>One edge of a transmit filter report is in, the other not yet.</summary>
+        private bool TxFilterEdgeInFlightLocked => _txLowReported != _txHighReported;
+
         /// <summary>The disconnect has put the filter back (or found nothing to put back):
         /// the filter hold writes nothing more on this connection.</summary>
         private volatile bool _filterHoldStoodDown;
@@ -75,6 +91,52 @@ namespace Radios
             _owedFilterSerial = null;
             _filterHoldStoodDown = false;
             _filterReportWait = null;
+            _txFilterWord = null;
+            _txLowReported = false;
+            _txHighReported = false;
+        }
+
+        /// <summary>
+        /// One edge of the radio's own transmit filter report (repair round 5, item 6).
+        /// True when it completes a whole report: both edges reported since the last
+        /// whole one. The pair is then the radio's word, and an earlier connection's
+        /// debt is judged against it at once. Codex's re-check of round 4: owed 50 to
+        /// 3,300 from 100 to 2,900, the operator set 50 and the radio reported 50 to
+        /// 2,900 whole; that was read as halfway and kept, and a later return to 100
+        /// brought an unasked 50 to 3,300 back off 60 m.
+        /// </summary>
+        private bool NoteTxFilterEdgeReported(Radio r, string name)
+        {
+            lock (_transmitHoldLock)
+            {
+                if (name == "TXFilterLow") _txLowReported = true; else _txHighReported = true;
+                if (!_txLowReported || !_txHighReported) return false;
+                _txLowReported = _txHighReported = false;
+                var pair = (r.TXFilterLow, r.TXFilterHigh);
+                _txFilterWord = pair;
+                JudgeOwedFilterOnWholeReportLocked(r, pair);
+                return true;
+            }
+        }
+
+        /// <summary>The radio accepted a transmit filter of ours: that pair is its word.</summary>
+        private void NoteTxFilterAccepted((int Low, int High) pair)
+        {
+            lock (_transmitHoldLock) _txFilterWord = pair;
+        }
+
+        /// <summary>
+        /// A choice since the narrowing (repair round 5, item 6): the radio's word is a
+        /// whole report, or an acceptance, of a pair that is neither the narrowed one
+        /// nor the operator's own. Never on one edge in flight, and never on FlexLib's
+        /// cache alone. Under the lock.
+        /// </summary>
+        private bool ChoiceSinceNarrowingLocked(OwedTransmitFilter d, out (int Low, int High) chosen)
+        {
+            chosen = default;
+            if (TxFilterEdgeInFlightLocked || _txFilterWord is not (int, int) word) return false;
+            chosen = word;
+            return word != d.Narrowed && word != d.Own;
         }
 
         /// <summary>
@@ -105,14 +167,16 @@ namespace Radios
             if (_ownNarrowingRecord is OwedTransmitFilter ours)
             {
                 if (now == ours.Own) _ownNarrowingRecord = null;   // the radio has the operator's pair
-                else if (_txFilterHeard && !NarrowedOrHalfway(ours, now))
+                else if (ChoiceSinceNarrowingLocked(ours, out var chosen))
                 {
                     // A later genuine choice (repair round 4, item 5): the stay is over
-                    // and the radio reports a pair that is neither the one the hold left
-                    // nor the operator's own, so someone chose it, and the put-back is
-                    // retired rather than sent over a later return to the narrowed pair.
+                    // and the radio's whole report is a pair that is neither the one the
+                    // hold left nor the operator's own, so someone chose it, and the
+                    // put-back is retired rather than sent over a later return to the
+                    // narrowed pair. A whole report, never one edge in flight (repair
+                    // round 5, item 6), so a halfway value counts when it is complete.
                     _ownNarrowingRecord = null;
-                    Tracing.TraceLine("FilterPutBack: the radio reports " + now.Item1 + " to " + now.Item2
+                    Tracing.TraceLine("FilterPutBack: the radio reports " + chosen.Low + " to " + chosen.High
                         + ", a choice made since the narrowing; the put-back of " + ours.Own.Low + " to " + ours.Own.High
                         + " is retired", TraceLevel.Info);
                 }
@@ -139,34 +203,25 @@ namespace Radios
                 + " that could not be written is owed again on this connection", TraceLevel.Info);
         }
 
-        /// <summary>The narrowed pair of <paramref name="d"/>, or halfway between it and
-        /// the operator's own (one edge of a status line applied, as FlexLib applies
-        /// them): neither is a choice of anyone's (repair round 4, item 5).</summary>
-        private static bool NarrowedOrHalfway(OwedTransmitFilter d, (int Low, int High) now) =>
-            now == d.Narrowed || now == (d.Own.Low, d.Narrowed.High) || now == (d.Narrowed.Low, d.Own.High);
-
         /// <summary>
-        /// A debt an earlier connection left, judged against the radio's own report once
-        /// the queue reaches it, when the whole status line has been applied (repair round
-        /// 4, item 5): a pair that is neither the narrowed one nor halfway to the
-        /// operator's own is a choice made since, and the put-back is retired, so a later
-        /// return to the narrowed pair is not overwritten. Not while the hold holds (its
-        /// stay carries the debt) or the put-back is on its way.
+        /// A debt an earlier connection left, judged against the radio's whole report
+        /// (repair round 4, item 5; round 5, item 6): a pair that is not the narrowed
+        /// one is a choice made since (or the operator's own, which settles it), and
+        /// the put-back is retired, so a later return to the narrowed pair is not
+        /// overwritten. A whole report counts even at a value halfway between the two
+        /// pairs; one edge in flight never reaches here. Not while the hold holds (its
+        /// stay carries the debt) or the put-back is on its way. Under the lock; the
+        /// evaluation that follows the report brings the record on disk in line.
         /// </summary>
-        private void JudgeOwedFilterAgainstReport(Radio r)
+        private void JudgeOwedFilterOnWholeReportLocked(Radio r, (int Low, int High) whole)
         {
-            lock (_transmitHoldLock)
-            {
-                if (!ReferenceEquals(theRadio, r) || _owedFilter is not OwedTransmitFilter owed || _owedFilterSending
-                    || _filterHoldStoodDown || !_txFilterHeard || _filterHold.Slot(HeldFilter.Transmit).Holding) return;
-                var now = (r.TXFilterLow, r.TXFilterHigh);
-                if (NarrowedOrHalfway(owed, now)) return;
-                _owedFilter = null;
-                Tracing.TraceLine("FilterPutBack: the radio reports " + now.Item1 + " to " + now.Item2 + ", not the narrowed "
-                    + owed.Narrowed.Low + " to " + owed.Narrowed.High + "; a choice made since, so the earlier connection's put-back of "
-                    + owed.Own.Low + " to " + owed.Own.High + " is retired", TraceLevel.Info);
-            }
-            SyncFilterPutBackRecord();
+            if (!ReferenceEquals(theRadio, r) || _owedFilter is not OwedTransmitFilter owed || _owedFilterSending
+                || _filterHoldStoodDown || _filterHold.Slot(HeldFilter.Transmit).Holding) return;
+            if (whole == owed.Narrowed) return;
+            _owedFilter = null;
+            Tracing.TraceLine("FilterPutBack: the radio reports " + whole.Low + " to " + whole.High + " whole, not the narrowed "
+                + owed.Narrowed.Low + " to " + owed.Narrowed.High + "; a choice made since, so the earlier connection's put-back of "
+                + owed.Own.Low + " to " + owed.Own.High + " is retired", TraceLevel.Info);
         }
 
         /// <summary>
@@ -254,15 +309,9 @@ namespace Radios
         /// record cleared only when the radio accepts it.</summary>
         private void PutOwedFilterBack(Radio r, object connection, OwedTransmitFilter owed)
         {
-            var now = (r.TXFilterLow, r.TXFilterHigh);
-            if (ReferenceEquals(theRadio, r) && now != owed.Narrowed)
-            {
-                lock (_transmitHoldLock) { if (Equals(_owedFilter, owed)) _owedFilter = null; _owedFilterSending = false; }
-                Tracing.TraceLine("FilterPutBack: the radio reports " + now.Item1 + " to " + now.Item2 + ", not the narrowed "
-                    + owed.Narrowed.Low + " to " + owed.Narrowed.High + "; something else set it, so the record goes", TraceLevel.Info);
-                SyncFilterPutBackRecord();
-                return;
-            }
+            // The connection and the place first (repair round 5, item 6): a read on
+            // another connection, or off the place the put-back was decided for, judges
+            // nothing about this debt.
             string? why = !ReferenceEquals(theRadio, r) || !ReferenceEquals(r.CurrentCommandConnection, connection) ? "the connection changed"
                 : _filterHoldStoodDown ? "the disconnect has begun"
                 : !TxFilterChangesAllowedNow() ? TxFilterChangesNotAllowedTrace
@@ -275,11 +324,32 @@ namespace Radios
                 Tracing.TraceLine("FilterPutBack: the owed put-back was not sent, " + why, TraceLevel.Info);
                 return;
             }
+            // Then the pair: retired only on the radio's whole word of another pair; one
+            // edge in flight, or a cache the radio has not reported, waits for the next
+            // evaluation.
+            var now = (r.TXFilterLow, r.TXFilterHigh);
+            if (now != owed.Narrowed)
+            {
+                bool whole;
+                lock (_transmitHoldLock)
+                {
+                    whole = !TxFilterEdgeInFlightLocked && _txFilterWord == now;
+                    if (whole && Equals(_owedFilter, owed)) _owedFilter = null;
+                    _owedFilterSending = false;
+                }
+                Tracing.TraceLine("FilterPutBack: the radio reads " + now.Item1 + " to " + now.Item2 + ", not the narrowed "
+                    + owed.Narrowed.Low + " to " + owed.Narrowed.High + (whole
+                        ? "; the radio reported it whole, so something else set it and the record goes"
+                        : "; not yet the radio's whole report, so nothing is sent and the next evaluation decides"), TraceLevel.Info);
+                if (whole) SyncFilterPutBackRecord();
+                return;
+            }
             var before = (r.TXFilterLow, r.TXFilterHigh);
             var (low, high) = owed.Own;
             SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
                 accepted: () =>
                 {
+                    NoteTxFilterAccepted((low, high));
                     Tracing.TraceLine("FilterPutBack: the radio accepted the operator's transmit filter " + low + " to " + high
                         + ", owed from an earlier connection; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info);
                     lock (_transmitHoldLock) { if (Equals(_owedFilter, owed)) _owedFilter = null; }
@@ -365,8 +435,12 @@ namespace Radios
             var (low, high) = owed.Own;
             bool refused = false;
             SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
-                accepted: () => Tracing.TraceLine("FilterPutBack (" + why + "): the radio accepted " + low + " to " + high
-                    + "; FlexLib cache " + AcceptTransmitFilter(r, now, low, high), TraceLevel.Info),
+                accepted: () =>
+                {
+                    NoteTxFilterAccepted((low, high));
+                    Tracing.TraceLine("FilterPutBack (" + why + "): the radio accepted " + low + " to " + high
+                        + "; FlexLib cache " + AcceptTransmitFilter(r, now, low, high), TraceLevel.Info);
+                },
                 failed: (f, _) => { refused = true; Tracing.TraceLine("FilterPutBack (" + why + "): " + low + " to " + high + " NOT taken: " + f, TraceLevel.Info); wait.Seen.Set(); },
                 done: () => { });
             bool reported = wait.Seen.Wait(FilterPutBackAtDisconnectWaitMs) && wait.Reported;

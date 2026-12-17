@@ -958,6 +958,110 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Equal(new OwedTransmitFilter((50, 3300), (100, 2900)), OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 5, item 6: a whole report is a choice, even at the halfway pair ----
+
+    private static bool FilterCommandSent(RadioCase c) =>
+        c.F.Vendor.Transport.Commands.Any(x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Codex's re-check of round 4, first sequence: owed 50 to 3,300 from 100 to
+    /// 2,900; reconnect on channel 1 with the 60 m rules off and the narrowed pair
+    /// reported. The operator sets the low cut to 50 and the radio reports 50 to
+    /// 2,900 whole; later sets it back to 100; then moves to 21.195. The whole 50 to
+    /// 2,900 was read as halfway and kept, so 50 to 3,300 went out unasked.
+    /// </summary>
+    [Fact]
+    public void A_whole_report_at_the_halfway_pair_retires_an_earlier_connections_debt()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((50, 3300), (100, 2900)));
+        _license.EnforceTxRules = false;
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        c.F.Rig.TXFilterLow = 50;                          // the Home field's low cut
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=50 hi=2900");       // the radio's whole report of it
+        Drain(c);
+        _now += 30_000;
+        c.F.Rig.TXFilterLow = 100;
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        _now += 30_000;
+        c.F.Vendor.Transport.Written.Clear();
+        To(c, 21.195);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        Drain(c);
+        Assert.False(FilterCommandSent(c), string.Join(" | ", c.F.Vendor.Transport.Commands));
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    /// <summary>
+    /// Codex's second sequence, on this connection: narrowed from 50 to 3,300 on
+    /// channel 1, then off 60 m; inside the 2 s settle the operator sets 50 and the
+    /// radio reports 50 to 2,900 whole; the settle ends; the operator sets 100 again;
+    /// a clean disconnect sent 50 to 3,300 over it. The whole report inside the
+    /// settle ends the stay as a choice, so nothing is sent.
+    /// </summary>
+    [Fact]
+    public void A_whole_report_at_the_halfway_pair_inside_the_settle_is_a_choice_at_the_disconnect()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=50 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto channel 1", null);
+        Drain(c);
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        c.F.Rig.TXFilterLow = 50;
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=50 hi=2900");       // whole, inside the settle
+        Drain(c);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        c.F.Rig.TXFilterLow = 100;
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Rig.PutTransmitFilterBackBeforeDisconnect("test");
+        Assert.False(FilterCommandSent(c), string.Join(" | ", c.F.Vendor.Transport.Commands));
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    /// <summary>Control: the radio's whole report of the pair the hold wrote, after
+    /// leaving, is no choice; the settle still gives back 50 to 3,300.</summary>
+    [Fact]
+    public void Control_a_whole_report_of_the_narrowed_pair_after_leaving_still_gets_the_put_back()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=50 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto channel 1", null);
+        Drain(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal((50, 3300), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
     // ---- repair round 4, item 6: the put-back recovered when filter changes are allowed again ----
 
     /// <summary>Codex: denied through the whole 2 s leave settle on 20 m, then allowed.

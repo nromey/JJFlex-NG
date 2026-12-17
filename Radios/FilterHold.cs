@@ -65,6 +65,11 @@ namespace Radios
 
         /// <summary>The unmarked report that caused this evaluation, if one did.</summary>
         public HeldFilter? Raised { get; init; }
+
+        /// <summary>That report completed a whole report of the transmit filter, both
+        /// edges from the radio (repair round 5, item 6): its pair is a choice, never
+        /// one edge of a line in flight.</summary>
+        public bool TxWholeReport { get; init; }
     }
 
     /// <summary>What the caller writes and says after one evaluation.</summary>
@@ -151,7 +156,8 @@ namespace Radios
                 return new FilterHoldDecision { Trace = new[] { "FilterHold: on 60 m with no window the filter can fit; nothing narrowed, nothing put back" } };
             }
             Func<(int Low, int High), (int Low, int High)?>? fit = r.Window is TransmitFilterWindow w ? (e => w.Narrow(e.Low, e.High)) : null;
-            var tx = _tx.Evaluate(r.Tx, fit, r.TxChangesAllowed, r.Raised == HeldFilter.Transmit, r.NowMs);
+            var tx = _tx.Evaluate(r.Tx, fit, r.TxChangesAllowed, r.Raised == HeldFilter.Transmit, r.NowMs,
+                wholeReport: r.TxWholeReport);
             string ownerNote = "";
             if (r.Rx.HasValue && !Equals(r.RxOwner, _rxOwner))
             {

@@ -103,6 +103,7 @@ namespace Radios
                 TxChangesAllowed = TxFilterChangesAllowedNow(),
                 NowMs = TransmitHoldClock(),
                 Raised = raised,
+                TxWholeReport = raised == HeldFilter.Transmit && t_txWholeFilterReport,
             };
         }
 
@@ -350,6 +351,7 @@ namespace Radios
                     SendFilterWrite(r, "transmit set filter_low=" + low + " filter_high=" + high,
                         accepted: () =>
                         {
+                            NoteTxFilterAccepted((low, high));
                             Tracing.TraceLine("FilterHold: the radio accepted transmit filter " + low + " to " + high
                                 + "; FlexLib cache " + AcceptTransmitFilter(r, before, low, high), TraceLevel.Info);
                             // The operator's own filter, kept on disk while narrowed (ruled 2026-12-16).
@@ -423,13 +425,14 @@ namespace Radios
                         + (_ourFilterWrites > 0 ? " (ours, after the radio accepted it)" : " (the radio reported)"), TraceLevel.Info);
                     if (_ourFilterWrites > 0) return;
                     _txFilterHeard = true;
+                    // A whole report is the radio's word, and judges an earlier
+                    // connection's debt at once (repair round 5, item 6).
+                    bool whole = NoteTxFilterEdgeReported(r, name);
                     NoteFilterWriteConfirmations(null, name, r.TXFilterLow, r.TXFilterHigh);
                     NoteFilterReportForDisconnect(r, name);
-                    EvaluateTransmitHolds("unmarked " + name + " report", null, HeldFilter.Transmit);
-                    // An earlier connection's debt, judged against this report once the
-                    // whole status line is in (repair round 4, item 5).
-                    if (_owedFilter != null && q != null)
-                        q.Enqueue((FunctionDel)(() => JudgeOwedFilterAgainstReport(r)), "FilterPutBack choice");
+                    t_txWholeFilterReport = whole;
+                    try { EvaluateTransmitHolds("unmarked " + name + " report" + (whole ? " (the whole pair)" : ""), null, HeldFilter.Transmit); }
+                    finally { t_txWholeFilterReport = false; }
                     break;
                 case "TXFilterChangesAllowed":
                 {
