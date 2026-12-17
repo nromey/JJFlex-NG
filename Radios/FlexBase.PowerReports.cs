@@ -273,6 +273,42 @@ namespace Radios
         }
 
         /// <summary>
+        /// The power a capped place judges, in units (repair round 5, item 3): the
+        /// highest the hold reads (<see cref="PowerTheHoldReads"/>) or the radio's
+        /// own word, whichever is higher, which is the backstop's reading. Codex's
+        /// re-check of round 4: after a confirmed 80, an ordinary 5 sent and not yet
+        /// answered while moving into the 9 W segment left the hold reading 5 and
+        /// sending nothing, while the backstop still read 80. Judging the place only;
+        /// what the hold gives back is <see cref="PowerTheHoldGivesBack"/>, and a
+        /// departure still reads <see cref="PowerTheHoldReads"/>, so an operator's
+        /// lowering in flight is never read as the hold's own value. Null while the
+        /// power is not yet a reading.
+        /// </summary>
+        private int? PowerTheHoldJudges(bool rf)
+        {
+            if (PowerTheHoldReads(rf) is not int reads) return null;
+            return WordValue(WordOf(rf)) is int word ? Math.Max(reads, word) : reads;
+        }
+
+        /// <summary>
+        /// The power a lowering records as the one to give back, in units (repair
+        /// round 5, item 3): what the radio was confirmed at, never a write of ours
+        /// that only may be on it. Codex's re-check of round 4: 80 sent and never
+        /// answered while the radio reported 5, then into the segment and the 9
+        /// accepted; leaving with no new status wrote the unconfirmed 80 on the band
+        /// beyond. The radio's word, or FlexLib's cache when that is lower, so an
+        /// operator's lowering already asked for is never undone by a put-back of
+        /// the older word; the cache alone while the radio has said nothing. Null
+        /// while the power is not yet a reading.
+        /// </summary>
+        private int? PowerTheHoldGivesBack(bool rf)
+        {
+            if (!(rf ? TransmitPowerReported : TunePowerReported)) return null;
+            int cached = rf ? _XmitPower : _TunePower;
+            return WordValue(WordOf(rf)) is int word ? Math.Min(word, cached) : cached;
+        }
+
+        /// <summary>
         /// The power the radio itself last reported or accepted, in units, for a
         /// power field's refusal (repair round 3, item 3): never FlexLib's cache,
         /// which shows a write before the radio has taken it. Null when the radio

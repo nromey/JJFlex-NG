@@ -228,11 +228,17 @@ namespace Radios
         /// hold at 80 to 9, saving 15 while in the segment writes nothing; a lower
         /// figure is still held. Only a move into another capped place relaxes
         /// (B2 piece 8c).</para></remarks>
+        /// <para><paramref name="judged"/>, when given, is what a capped place judges in
+        /// place of <paramref name="reported"/> (the highest the setting may be at), and
+        /// <paramref name="givesBack"/> what a lowering records to give back (the value
+        /// the radio was confirmed at): repair round 5, item 3. A departure always reads
+        /// <paramref name="reported"/>.</para>
         public HoldOutcome<T> Evaluate(T? reported, Func<T, T?>? fit, bool changesAllowed, bool raised, long nowMs,
-            bool moved = true)
+            bool moved = true, T? judged = null, T? givesBack = null)
         {
             if (reported is not T v) return Out(HoldStep.None, null, "not reported yet; nothing done");
-            return fit == null ? Uncapped(v, changesAllowed, raised, nowMs) : Capped(v, fit, changesAllowed, raised, nowMs, moved);
+            return fit == null ? Uncapped(v, changesAllowed, raised, nowMs)
+                : Capped(judged ?? v, givesBack ?? v, fit, changesAllowed, raised, nowMs, moved);
         }
 
         /// <summary>The connection ended: the record is the session's only.</summary>
@@ -273,7 +279,7 @@ namespace Radios
                 + (refused ? " (not asked again from the same reading)" : "");
         }
 
-        private HoldOutcome<T> Capped(T v, Func<T, T?> fit, bool changesAllowed, bool raised, long nowMs, bool moved)
+        private HoldOutcome<T> Capped(T v, T confirmed, Func<T, T?> fit, bool changesAllowed, bool raised, long nowMs, bool moved)
         {
             var before = Now();
             _leftAtMs = null;
@@ -319,14 +325,16 @@ namespace Radios
                     // not the stay's first record (Codex, repair round 1, item 3:
                     // a destination report 200 ms after the write was forgotten,
                     // and 80 was later written into the next band over its 20).
-                    if (_atomicReports) { _recentOverride = v; _recentOverrideMs = nowMs; }
+                    if (_atomicReports) { _recentOverride = confirmed; _recentOverrideMs = nowMs; }
                     _pendingFrom = v;
                     return Wrote(before, Out(HoldStep.Rewritten, fitted, "rewrote " + fitted + " over " + v + ", the rest of the same change"), v);
                 }
                 if (RefusedBefore(fitted, v, raised))
                     return Out(HoldStep.None, null, "lowering " + v + " to " + fitted + " was refused by the radio; not asked again until something changes");
-                if (!_displaced.HasValue) _displaced = v;
-                if (raised && _lastWritten.HasValue) { _recentOverride = v; _recentOverrideMs = nowMs; }
+                // What is given back is what the radio was confirmed at, never a
+                // possibility (repair round 5, item 3).
+                if (!_displaced.HasValue) _displaced = confirmed;
+                if (raised && _lastWritten.HasValue) { _recentOverride = confirmed; _recentOverrideMs = nowMs; }
                 _lastWritten = fitted;
                 _lastWriteMs = nowMs;
                 _pendingFrom = v;

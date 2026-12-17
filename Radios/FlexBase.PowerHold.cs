@@ -326,6 +326,12 @@ namespace Radios
                     // higher (repair round 4, item 1).
                     Rf = PowerTheHoldReads(rf: true),
                     Tune = PowerTheHoldReads(rf: false),
+                    // A capped place judges the backstop's reading and records the
+                    // radio's confirmed power to give back (repair round 5, item 3).
+                    RfJudged = PowerTheHoldJudges(rf: true),
+                    TuneJudged = PowerTheHoldJudges(rf: false),
+                    RfGivesBack = PowerTheHoldGivesBack(rf: true),
+                    TuneGivesBack = PowerTheHoldGivesBack(rf: false),
                     ChangesAllowed = RfPowerChangesAllowedNow(),
                     NowMs = TransmitHoldClock(),
                     Raised = raised,

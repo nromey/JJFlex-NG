@@ -1006,6 +1006,109 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
     }
 
+    // ---- repair round 5, item 3: the hold gives back the confirmed power and judges the possible one ----
+
+    /// <summary>
+    /// Codex's re-check of round 4: 80 is sent and never answered while the radio
+    /// reports 5; into the segment the hold sends 9, which the radio accepts.
+    /// Leaving with no new status, the hold wrote the unconfirmed 80 on the band
+    /// beyond, because it recorded the possibility as the power it took.
+    /// </summary>
+    [Fact]
+    public void Leaving_the_segment_gives_back_the_confirmed_power_not_a_write_that_never_landed()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=5");
+        Drain();
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;                       // never answered
+        Drain();
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        Assert.Equal(new[] { "transmit set rfpower=80", "transmit set rfpower=9" }, PowerCommands.Where(c => c.Contains("rfpower")));
+        _c.F.Vendor.ReplyOk(held[1]);                  // the hold's 9 is accepted; the 80 never answers
+        Drain();
+        _c.F.Vendor.Transport.Written.Clear();
+        TransmitSliceTo(14.2);
+        _c.F.Rig.EvaluateTransmitHolds("test: left 60 m", null);
+        _now += HoldSlot<int>.SettleMs;
+        _c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain();
+        Assert.DoesNotContain("transmit set rfpower=80", PowerCommands);
+        Assert.Equal(new[] { "transmit set rfpower=5" }, PowerCommands.Where(c => c.Contains("rfpower")));
+    }
+
+    [Fact]
+    public void Control_a_confirmed_power_is_given_back_on_leaving()
+    {
+        // The same with the 80 confirmed before the move: 80 is what is given back.
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=80");
+        Drain();
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        _c.F.Vendor.Transport.Written.Clear();
+        TransmitSliceTo(14.2);
+        _c.F.Rig.EvaluateTransmitHolds("test: left 60 m", null);
+        _now += HoldSlot<int>.SettleMs;
+        _c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain();
+        Assert.Equal(new[] { "transmit set rfpower=80" }, PowerCommands.Where(c => c.Contains("rfpower")));
+    }
+
+    /// <summary>
+    /// The reverse (Codex, same re-check): after a confirmed 80, an ordinary 5 is
+    /// sent and its answer held while the slice moves into the 9 W segment. The
+    /// hold read the cache's 5 and sent nothing, while the backstop still read 80.
+    /// The hold now judges the place on the backstop's reading; and what it gives
+    /// back on leaving is never above the operator's own lowering.
+    /// </summary>
+    [Fact]
+    public void An_ordinary_lowering_in_flight_does_not_hide_a_confirmed_power_above_the_cap()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=80");
+        Drain();
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 5;                        // answer held
+        Drain();
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        Assert.Equal(new[] { "transmit set rfpower=5", "transmit set rfpower=9" }, PowerCommands.Where(c => c.Contains("rfpower")));
+        // Both accepted, in order: the radio is at 9, and leaving gives back the
+        // operator's 5, not the 80 the radio was at before it.
+        _c.F.Vendor.ReplyOk(held[0]);
+        _c.F.Vendor.ReplyOk(held[1]);
+        Drain();
+        Assert.Equal(9, _c.F.Rig.RfPowerRadioWord);
+        _c.F.Vendor.Transport.Written.Clear();
+        TransmitSliceTo(14.2);
+        _c.F.Rig.EvaluateTransmitHolds("test: left 60 m", null);
+        _now += HoldSlot<int>.SettleMs;
+        _c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain();
+        Assert.Equal(new[] { "transmit set rfpower=5" }, PowerCommands.Where(c => c.Contains("rfpower")));
+    }
+
+    [Fact]
+    public void Control_a_confirmed_lowering_inside_the_cap_leaves_the_hold_with_nothing_to_do()
+    {
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=80");
+        Drain();
+        _c.F.Rig.XmitPower = 5;                        // answered at once
+        Drain();
+        _c.F.Vendor.Transport.Written.Clear();
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        Assert.DoesNotContain(PowerCommands, c => c.Contains("rfpower"));   // tune's 10 is lowered, as ever
+    }
+
     // ---- repair round 5, item 1: the app's own cache publication is never a radio report ----
 
     /// <summary>

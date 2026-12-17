@@ -48,6 +48,20 @@ namespace Radios
         /// <summary>Tune power as the radio reports it, in units; null while it is only a placeholder.</summary>
         public int? Tune { get; init; }
 
+        /// <summary>Transmit power as high as it may be, the backstop's reading, for
+        /// judging a capped place (repair round 5, item 3); null means <see cref="Rf"/>.</summary>
+        public int? RfJudged { get; init; }
+
+        /// <summary>Tune power the same way; null means <see cref="Tune"/>.</summary>
+        public int? TuneJudged { get; init; }
+
+        /// <summary>Transmit power the radio was confirmed at, the value a lowering
+        /// records to give back (repair round 5, item 3); null means <see cref="Rf"/>.</summary>
+        public int? RfGivesBack { get; init; }
+
+        /// <summary>Tune power the same way; null means <see cref="Tune"/>.</summary>
+        public int? TuneGivesBack { get; init; }
+
         /// <summary>The radio allows power changes (FlexLib's <c>TXRFPowerChangesAllowed</c>, when reported).</summary>
         public bool ChangesAllowed { get; init; }
 
@@ -215,8 +229,12 @@ namespace Radios
             // move into another capped place gives back what the hold took.
             bool moved = !clearedInPlace && _capPlace != r.Ceiling.Reason;
             _capPlace = r.Ceiling.Applies ? r.Ceiling.Reason : clearedInPlace ? _capPlace : null;
-            var rf = _rf.Evaluate(r.Rf, fit, r.ChangesAllowed, r.Raised == HeldPower.Transmit, r.NowMs, moved);
-            var tune = _tune.Evaluate(r.Tune, fit, r.ChangesAllowed, r.Raised == HeldPower.Tune, r.NowMs, moved);
+            // A capped place is judged on the backstop's reading and records the
+            // confirmed power to give back (repair round 5, item 3).
+            var rf = _rf.Evaluate(r.Rf, fit, r.ChangesAllowed, r.Raised == HeldPower.Transmit, r.NowMs, moved,
+                r.RfJudged, r.RfGivesBack);
+            var tune = _tune.Evaluate(r.Tune, fit, r.ChangesAllowed, r.Raised == HeldPower.Tune, r.NowMs, moved,
+                r.TuneJudged, r.TuneGivesBack);
 
             PowerHoldSay say = PowerHoldSay.None;
             if (rf.Step == HoldStep.GaveUp || tune.Step == HoldStep.GaveUp) say = PowerHoldSay.GaveUp;
@@ -237,7 +255,8 @@ namespace Radios
                 EvaluateAgainAtMs = again,
                 Trace = new[]
                 {
-                    "PowerHold: ceiling " + Describe(r.Ceiling) + ", transmit " + Units(r.Rf) + ", tune " + Units(r.Tune)
+                    "PowerHold: ceiling " + Describe(r.Ceiling) + ", transmit " + Units(r.Rf) + JudgedNote(r.Rf, r.RfJudged)
+                        + ", tune " + Units(r.Tune) + JudgedNote(r.Tune, r.TuneJudged)
                         + (r.ChangesAllowed ? "" : ", power changes not allowed") + (r.Raised is HeldPower h ? ", unmarked " + h + " report" : ""),
                     "PowerHold: " + rf.Trace,
                     "PowerHold: " + tune.Trace,
@@ -251,11 +270,12 @@ namespace Radios
             int rfCeiling = r.DummyLoadRfZero ? 0 : ceiling;
             var trace = new List<string> { "PowerHold: Dummy Load mode, ceiling " + ceiling + " units"
                 + (r.DummyLoadRfZero ? " (transmit at zero while Test your microphone owns the key)" : "")
-                + ", transmit " + Units(r.Rf) + ", tune " + Units(r.Tune)
+                + ", transmit " + Units(r.Rf) + JudgedNote(r.Rf, r.RfJudged) + ", tune " + Units(r.Tune) + JudgedNote(r.Tune, r.TuneJudged)
                 + (r.ChangesAllowed ? "" : ", power changes not allowed") };
             int? writeRf = null, writeTune = null;
-            bool rfAbove = r.Rf is int rf0 && rf0 > rfCeiling;
-            bool tuneAbove = r.Tune is int t0 && t0 > ceiling;
+            // Judged on the backstop's reading, as a capped place is (repair round 5, item 3).
+            bool rfAbove = (r.RfJudged ?? r.Rf) is int rf0 && rf0 > rfCeiling;
+            bool tuneAbove = (r.TuneJudged ?? r.Tune) is int t0 && t0 > ceiling;
             bool above = rfAbove || tuneAbove;
             // A raise counts toward the guard only after a write of the hold's own
             // in this episode, and one status line carrying both powers (two
@@ -339,6 +359,9 @@ namespace Radios
         private static long? Earliest(long? a, long? b) => a is long x && b is long y ? Math.Min(x, y) : a ?? b;
 
         private static string Units(int? u) => u is int v ? v + " units" : "not reported";
+
+        private static string JudgedNote(int? reads, int? judged) =>
+            judged is int j && reads is int r && j != r ? " (may be at " + j + ")" : "";
 
         internal static string Describe(PowerCeiling c) => c.Applies
             ? c.Reason + " " + c.Watts + " W = " + c.Units + " units" + (c.AtFloor ? " (the floor)" : "")
