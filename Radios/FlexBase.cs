@@ -9237,6 +9237,17 @@ namespace Radios
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
+                // What lets a key that wrote nothing continue a carrier of ours
+                // (#1442, repair round 10): its own setter ran on a pinned
+                // connection and nothing refused its bytes, or a release of
+                // ours asked after it stopped it, before or at its bytes, so
+                // that release's OFF is the end of the carrier this key stood
+                // for and its own debt covers it while another station holds
+                // it (the takeover's falling tone, round 10's S6, rests on
+                // this). A key held by a teardown, or revoked or refused with
+                // no release of ours behind it, continues nothing.
+                bool ownSetterTookIt = false;
+                bool aReleaseOfOursFollows = false;
                 // Where the radio's reports stood when our ON's bytes began: its
                 // Transmitting after this is the answer to THIS key (#1419,
                 // repair round 3). Taken at the bytes (repair round 4), not when
@@ -9252,7 +9263,7 @@ namespace Radios
                     {
                         // Checked with the write, under the same gate as the
                         // revocation check (#1419, repair round 2).
-                        if (KeyOnReleasedBeforeItsWrite(offAsks, what)) return;
+                        if (KeyOnReleasedBeforeItsWrite(offAsks, what)) { aReleaseOfOursFollows = true; return; }
                         // Our ON counts only when it was really written (round 9):
                         // the setter skips a value its cache already holds.
                         int before = PinnedWritesSoFar;
@@ -9275,6 +9286,8 @@ namespace Radios
                             KeyOnBytesDone();
                         }
                         on = PinnedWritesSoFar > before;
+                        ownSetterTookIt = !releasedAtTheBytes && pin != null && pin.Refusal == null;
+                        if (releasedAtTheBytes) aReleaseOfOursFollows = true;
                         if (!releasedAtTheBytes) _ownKeyRequested = true;
                     },
                     // And again at the bytes, under the transport's write gate, as
@@ -9306,9 +9319,14 @@ namespace Radios
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only
-                    // with no ON of ours outstanding did nothing go out.
+                    // with no ON of ours outstanding did nothing go out. And
+                    // only when its own setter ran unrefused, or a release of
+                    // ours stopped it (#1442, repair round 10): a key held by a
+                    // teardown continued nothing, and crediting it with the
+                    // earlier key's carrier voided that key's owed release.
                     var keyedOnConnection = keyedConnection as CommandConnection;
-                    bool continues = !on && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
+                    bool continues = !on && (ownSetterTookIt || aReleaseOfOursFollows)
+                        && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
                     // A continued carrier is answered by the reports after ITS ON.
                     long mark = on ? onMark : continues ? key.Previous?.CarrierOnMark ?? 0 : 0;
                     if (on || continues ? key.NoteOnWritten(keyedOnConnection, mark) : key.NoteNeverWent())

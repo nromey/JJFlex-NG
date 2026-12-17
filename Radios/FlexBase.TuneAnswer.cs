@@ -176,6 +176,12 @@ namespace Radios
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool tuneWritten = false;
+                // This ON's own setter ran on a pinned connection and nothing
+                // refused its bytes (round 10, Codex's re-check of round 9):
+                // only then can an ON that wrote nothing be continuing a tune
+                // of ours still up. One revoked, dropped or held before its
+                // writer continues nothing.
+                bool ownSetterTookIt = false;
                 // Its OFF, written because its answer came while its writer ran
                 // (#1442, repair round 5), dated for the tune's own record.
                 bool offAfterItsAnswer = false;
@@ -228,6 +234,7 @@ namespace Radios
                             radio.TXTune = true;
                             tuneWritten = pin != null && pin.Written > 0;
                             revokedAtTheBytes = pin != null && !tuneWritten && TuneOnRevoked(onNumber) && pin.Refusal != null;
+                            ownSetterTookIt = pin != null && pin.Refusal == null;
                         }
                         if (revokedAtTheBytes)
                         {
@@ -320,11 +327,16 @@ namespace Radios
                 {
                     // Settle the asked tune (round 11): written, or continuing a
                     // tune of ours still on (as a key continues one, round 10's
-                    // S6), or never gone out.
+                    // S6), or never gone out. It continues one only when its
+                    // own setter ran and its bytes were not refused (#1442,
+                    // repair round 10, Codex's re-check of round 9): a Tune
+                    // revoked before its writer returned above, and this block
+                    // credited it with the earlier Tune's ON, moved the bytes
+                    // mark past that Tune's owed off, and the off was lost.
                     if (tuneKey != null)
                     {
                         var tc = connection as Flex.Smoothlake.FlexLib.CommandConnection;
-                        if (tuneWritten || tuneKey.Previous?.OffUnwrittenOn(tc) == true)
+                        if (tuneWritten || (ownSetterTookIt && tuneKey.Previous?.OffUnwrittenOn(tc) == true))
                         {
                             tuneKey.NoteOnWritten(tc);
                             // It took effect: an owed tune off asked before it is

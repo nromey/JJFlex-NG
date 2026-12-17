@@ -318,4 +318,113 @@ public sealed class OwedReleaseNewestTests : IDisposable
         Assert.Equal(1, WrittenCount("transmit tune 0"));                    // the clean-up still stands, and goes
         Assert.Equal(false, _r.Rig.TuneAskedOrUpWithoutWaiting);
     }
+
+    // ── Round 10: a request that never reached its writer continues nothing ──
+    //
+    // Codex's re-check of round 9: a Tune revoked as NotKeyed while it waited
+    // for its writer returned early, and the settle in its finally block then
+    // credited it with the EARLIER Tune's ON still up, moving the bytes mark
+    // past that Tune's owed off. The off was lost. The same credit was given
+    // to a key held before its write. A request continues a carrier of ours
+    // only when its own setter ran and nothing refused its bytes.
+
+    [Fact]
+    public void A_newer_tune_revoked_before_its_writer_leaves_the_earlier_tunes_owed_off_standing()
+    {
+        AssertTheDeskIsSafe();
+        OurTuneIsUp();
+        AnotherStationReportsTransmitting();
+        _r.Rig.TxTune = false;                                                // tune A's stop: refused, owed
+        _r.RunQueued();
+        Assert.Equal(1, Owed);                                                // control: the debt exists before B
+        long asked = _r.Rig.TuneOnsAsked;
+        _r.Rig.TxTune = true;                                                 // tune B, waiting for its writer
+        Assert.Equal(asked + 1, _r.Rig.TuneOnsAsked);                        // control: B was really asked
+        _r.Rig.RevokeTuneOnsThrough(_r.Rig.TuneOnsAsked, "test: B's NotKeyed answer, before its writer ran");
+        TheOtherCarrierEnds();
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("transmit tune 1"));                    // control: B wrote no second ON
+        Assert.Equal(1, WrittenCount("transmit tune 0"));                    // round 9 wrote none: A's off was lost
+        Assert.Equal(0, Owed);
+    }
+
+    [Fact]
+    public void Control_a_newer_tune_whose_setter_ran_over_our_tune_continues_it_and_the_old_off_is_not_sent()
+    {
+        // The other side of the rule: B reaches its setter, FlexLib's cache
+        // still reads our tune A on, so B writes nothing and continues A's
+        // carrier, which is what the operator last asked for. A's owed off
+        // would cut it.
+        AssertTheDeskIsSafe();
+        OurTuneIsUp();
+        AnotherStationReportsTransmitting();
+        _r.Rig.TxTune = false;
+        _r.RunQueued();
+        Assert.Equal(1, Owed);
+        _r.Rig.TxTune = true;                                                 // tune B, not revoked
+        TheOtherCarrierEnds();
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("transmit tune 1"));                    // B's setter saw our tune still on
+        Assert.Equal(0, WrittenCount("transmit tune 0"));                    // A's off does not cut B
+        Assert.Equal(0, Owed);
+        _r.Rig.TxTune = false;
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("transmit tune 0"));                    // and B's own stop ends it
+    }
+
+    [Fact]
+    public void A_newer_key_held_before_its_write_leaves_the_earlier_keys_owed_unkey_standing()
+    {
+        AssertTheDeskIsSafe();
+        OurReleaseIsOwed();
+        _r.Rig.Transmit = true;                                               // key B, queued
+        _r.Rig.BeginCheckTeardown();                                          // held at its run, never written
+        try { _r.RunQueued(); }
+        finally { _r.Rig.EndCheckTeardown(); }
+        Assert.Equal(1, Owed);                                                // control: A's debt still waits
+        TheOtherCarrierEnds();
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("xmit 1"));                             // control: B wrote no ON
+        Assert.Equal(1, WrittenCount("xmit 0"));                             // round 9 credited B with A's carrier, and wrote none
+        Assert.Equal(0, Owed);
+    }
+
+    [Fact]
+    public void Control_a_newer_key_released_before_its_write_still_ends_the_carrier_once()
+    {
+        // The key route kept on purpose: B, stopped by a release of ours
+        // before its write, stands for A's carrier (the takeover's falling
+        // tone rests on it), and that release's own debt ends the carrier.
+        AssertTheDeskIsSafe();
+        OurReleaseIsOwed();
+        _r.Rig.Transmit = true;                                               // key B
+        _r.Rig.Transmit = false;                                              // released before its write
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("xmit 1"));                             // control: B wrote no ON
+        Assert.Equal(0, WrittenCount("xmit 0"));                             // the release is refused too, and owed
+        TheOtherCarrierEnds();
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("xmit 0"));
+        Assert.Equal(0, Owed);
+    }
+
+    [Fact]
+    public void Control_a_newer_key_whose_setter_ran_over_our_key_continues_it_and_the_old_unkey_is_not_sent()
+    {
+        // The key's continuation, as the Tune's above: B runs while the other
+        // station's report still holds, FlexLib's cache still reads our key A
+        // on, and B writes nothing and continues A's carrier.
+        AssertTheDeskIsSafe();
+        OurReleaseIsOwed();
+        _r.Rig.Transmit = true;                                               // key B, reaches its setter
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("xmit 1"));                             // FlexLib's cache still read our key on
+        TheOtherCarrierEnds();
+        _r.RunQueued();
+        Assert.Equal(0, WrittenCount("xmit 0"));                             // A's owed unkey does not cut B
+        Assert.Equal(0, Owed);
+        _r.Rig.Transmit = false;
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("xmit 0"));                             // and B's own release ends it
+    }
 }
