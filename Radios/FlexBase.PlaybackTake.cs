@@ -126,7 +126,10 @@ public partial class FlexBase
 
         // The transmit chain, through the one registry (design section 7).
         string device = PcMicrophoneDeviceName;
-        int power = radio?.RFPower ?? XmitPower;
+        // In watts, as the header's rf-power is everywhere a check writes it and
+        // as the result sentence speaks it (#1444, repair round five): the
+        // setting converted on the model's scale, so an Aurora's 2 is 10 W.
+        int power = (int)Math.Round(CheckPowerScale.WattsAt(radio?.RFPower ?? XmitPower));
         foreach (var fact in TakeSetup.Snapshot(new TakeSetup.SetupSource(
                      AudioChainPreset.CaptureFrom(this, "playback take", device), CurrentMicProfileName ?? "", power, device)))
             facts.Add(fact);
