@@ -79,6 +79,9 @@ namespace Radios
         /// <summary>For tests and the trace: tune ONs dropped because their NotKeyed answer came first.</summary>
         internal int TuneOnsDroppedAfterTheirAnswer { get; private set; }
 
+        /// <summary>For tests and the trace: tune ONs whose writer finished after their NotKeyed answer, and whose OFF was written at once behind them (#1442, repair round 5).</summary>
+        internal int TuneOnsTurnedOffAfterTheirAnswer { get; private set; }
+
         private bool TuneOnRevoked(long number) =>
             number != 0 && number <= System.Threading.Interlocked.Read(ref _tuneOnsRevokedThrough);
 
@@ -86,8 +89,10 @@ namespace Radios
         /// The tune numbered <paramref name="through"/>, and every tune ON asked
         /// before it, has been answered NotKeyed and the operator told so
         /// (#1442): any of them still on its way to the radio is dropped, at
-        /// the latest at its bytes. A tune ON asked after this is untouched,
-        /// and an OFF is never revoked. Never waits.
+        /// the latest at its bytes; one whose writer was already running is
+        /// followed, when that writer returns, by its OFF on the same
+        /// connection (repair round 5). A tune ON asked after this is
+        /// untouched, and an OFF is never revoked. Never waits.
         /// </summary>
         public void RevokeTuneOnsThrough(long through, string why)
         {
@@ -111,7 +116,7 @@ namespace Radios
                 finally { System.Threading.Monitor.Exit(_tuneWriteGate); }
             }
             JJTrace.Tracing.TraceLine("TuneWrite: tune ONs through number " + through + " revoked - " + why
-                + "; one still queued is dropped, at the latest at its bytes", System.Diagnostics.TraceLevel.Info);
+                + "; one still queued is dropped, at the latest at its bytes, and one already in its writer is followed by its tune off", System.Diagnostics.TraceLevel.Info);
         }
 
         /// <summary>
@@ -161,6 +166,10 @@ namespace Radios
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool tuneWritten = false;
+                // Its OFF, written because its answer came while its writer ran
+                // (#1442, repair round 5), dated for the tune's own record.
+                bool offAfterItsAnswer = false;
+                long offAfterItsAnswerMark = 0;
                 try
                 {
                 lock (_tuneWriteGate)
@@ -237,6 +246,37 @@ namespace Radios
                                 System.Diagnostics.TraceLevel.Info);
                             WriteOwnOff(radio, r => r.SendTuneOff(), out _);
                         }
+                        else if (tuneWritten && TuneOnRevoked(onNumber))
+                        {
+                            // Its answer came while its writer was already running
+                            // (#1442, repair round 5; Codex's re-check of round 4):
+                            // admitted at its bytes, the writer stalled, the 1.5 s
+                            // answer said NotKeyed and revoked it, then the writer
+                            // finished. A line already handed to the writer cannot
+                            // be recalled, so its OFF follows at once, here, before
+                            // this item lets go of the tune's write lock: on the
+                            // connection the ON went out on, as an unkey of ours
+                            // (only a positive "another client's carrier" refuses
+                            // it), and forced, so it puts FlexLib's cache back too.
+                            // A revocation that lands after this question finds an
+                            // ON that finished before its answer, which is the
+                            // ordinary refused tune, unchanged.
+                            TuneOnsTurnedOffAfterTheirAnswer++;
+                            JJTrace.Tracing.TraceLine("TuneWrite: an ON for the " + what + " (number " + onNumber
+                                + ") finished writing after its NotKeyed answer was said; its tune off follows at once on the same connection",
+                                System.Diagnostics.TraceLevel.Info);
+                            string offRefused = WriteOnPinnedTarget(radio, tuneConnection, null,
+                                () => offAfterItsAnswer = WriteOwnOff(radio, r => r.SendTuneOff(), out offAfterItsAnswerMark),
+                                () => ForeignCarrier(radio), unkeyOfOurs: true);
+                            if (offRefused == null && offAfterItsAnswer) _ownTuneRequested = false;
+                            else
+                            {
+                                offAfterItsAnswer = false;
+                                if (!wasOn) _ownTuneRequested = true;   // a later OFF is still forced
+                                JJTrace.Tracing.TraceLine("TuneWrite: the tune off after its NotKeyed answer was NOT sent - "
+                                    + (offRefused ?? "the transport did not take it"), System.Diagnostics.TraceLevel.Warning);
+                            }
+                        }
                         else if (!wasOn) _ownTuneRequested = true;
                     }
                     // An ordinary OFF, the emergency kill's included
@@ -260,6 +300,8 @@ namespace Radios
                         var tc = connection as Flex.Smoothlake.FlexLib.CommandConnection;
                         if (tuneWritten || tuneKey.Previous?.OffUnwrittenOn(tc) == true) tuneKey.NoteOnWritten(tc);
                         else tuneKey.NoteNeverWent();
+                        // Its own OFF went out behind it (#1442, repair round 5).
+                        if (offAfterItsAnswer) NoteOwnTuneOffWritten(tuneKey, offAfterItsAnswerMark);
                     }
                 }
             }), "TXTune", () => tuneKey?.NoteNeverWent());

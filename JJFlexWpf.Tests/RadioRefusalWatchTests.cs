@@ -1035,6 +1035,90 @@ public sealed class RadioRefusalWatchTests : IDisposable
         _r.RunQueued();
     }
 
+    // ── Repair round 5 (#1442): an ON whose writer was already running when its answer came ──
+    // Codex's re-check of round 4: the fake writer held after admission, the
+    // real TuneAnswerWatch driven to NotKeyed with the radio NotReady, the
+    // revocation as MainWindow's NotKeyed branch makes it, the radio back to
+    // Ready, the writer let go: the wire held only "transmit tune 1", the
+    // vendor tune cache stayed on and no OFF followed.
+
+    /// <summary>Codex's schedule. Returns after the writer has been let go and the queue drained.</summary>
+    private void TheTuneIsAnsweredWhileItsWriterRuns(bool revoke)
+    {
+        using var admitted = new System.Threading.ManualResetEventSlim();
+        using var go = new System.Threading.ManualResetEventSlim();
+        try
+        {
+            _r.Interlock(InterlockState.Ready);
+            _r.Rig.TxTune = true;                                             // queued only
+            long thisTune = _r.Rig.TuneOnsAsked;
+            _r.Transport.AtTheBytes = m =>
+            {
+                if (!m.Contains("|transmit tune 1", StringComparison.Ordinal)) return;
+                admitted.Set();                                               // past admission: the writer is entered
+                go.Wait(10_000);                                              // and stalls on its link
+            };
+            var writer = System.Threading.Tasks.Task.Run(() => _r.RunQueued());
+            Assert.True(admitted.Wait(10_000), "control: the ON passed its last question at the bytes");
+            Assert.Empty(TunesWritten());                                     // nothing recorded yet
+
+            TheTuneIsAnsweredNotKeyed(revoke, thisTune);                      // the real watch, NotReady at 1.5 s
+            Assert.Empty(TunesWritten());                                     // the refusal is said with the wire empty
+            _r.Interlock(InterlockState.Ready);                               // the radio recovers
+
+            _r.Transport.AtTheBytes = null;
+            go.Set();                                                         // the writer finishes
+            Assert.True(writer.Wait(10_000));
+            _r.RunQueued();
+        }
+        finally { go.Set(); _r.Transport.AtTheBytes = null; }
+    }
+
+    [Fact]
+    public void A_tune_whose_writer_was_running_when_its_NotKeyed_answer_came_is_followed_at_once_by_its_OFF()
+    {
+        AssertTheDeskIsSafe();
+        TheTuneIsAnsweredWhileItsWriterRuns(revoke: true);
+        Assert.Equal(new[] { "transmit tune 1", "transmit tune 0" }, TunesWritten());
+        Assert.False(_r.Radio.TXTune);                                        // the vendor cache is put back
+        Assert.False(_r.Rig.TuneAskedOrUp);
+        Assert.Equal(1, RigCount("TuneOnsTurnedOffAfterTheirAnswer"));
+        Assert.Equal(0, RigCount("TuneOnsDroppedAfterTheirAnswer"));         // not the queued or at-the-bytes road
+        // The OFF is the very next write behind the ON: nothing between.
+        string[] all;
+        lock (_r.Transport.Written) all = _r.Transport.Written.Select(w => w.Substring(w.IndexOf('|') + 1).Trim()).ToArray();
+        int on = Array.IndexOf(all, "transmit tune 1");
+        Assert.Equal("transmit tune 0", all[on + 1]);
+    }
+
+    [Fact]
+    public void Control_without_the_revocation_a_tune_whose_writer_was_running_is_left_on()
+    {
+        AssertTheDeskIsSafe();
+        TheTuneIsAnsweredWhileItsWriterRuns(revoke: false);
+        Assert.Equal(new[] { "transmit tune 1" }, TunesWritten());           // nothing answered it: the tune stands
+        Assert.True(_r.Radio.TXTune);
+        Assert.Equal(0, RigCount("TuneOnsTurnedOffAfterTheirAnswer"));
+        _r.Rig.TxTune = false;
+        _r.RunQueued();
+    }
+
+    [Fact]
+    public void After_a_tune_turned_off_behind_its_answer_a_fresh_tune_still_keys()
+    {
+        AssertTheDeskIsSafe();
+        TheTuneIsAnsweredWhileItsWriterRuns(revoke: true);
+        Assert.Equal(new[] { "transmit tune 1", "transmit tune 0" }, TunesWritten());
+        _r.Interlock(InterlockState.Ready);
+        _r.Rig.TxTune = true;                                                 // a new press
+        _r.RunQueued();
+        Assert.Equal(new[] { "transmit tune 1", "transmit tune 0", "transmit tune 1" }, TunesWritten());
+        Assert.True(_r.Radio.TXTune);
+        _r.Rig.TxTune = false;
+        _r.RunQueued();
+        Assert.Equal("transmit tune 0", TunesWritten().Last());
+    }
+
     [Fact]
     public void MainWindows_NotKeyed_tune_answer_revokes_the_ON_it_was_asked_for_before_it_speaks()
     {
