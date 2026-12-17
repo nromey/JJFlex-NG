@@ -191,6 +191,24 @@ namespace Radios
         /// <summary>The value the hold last wrote in this stay, if any.</summary>
         public T? LastWritten => _lastWritten;
 
+        /// <summary>
+        /// The pair this stay displaced, <paramref name="recorded"/>, is itself what an
+        /// earlier stay narrowed the operator's <paramref name="original"/> to, and that
+        /// is still owed (repair round 4, item 4): the stay displaced the original,
+        /// one continuous obligation, so leaving gives back the original and not the
+        /// earlier narrowing. Only while the stay's record still reads
+        /// <paramref name="recorded"/>; a write decision just made keeps its record for
+        /// <see cref="WriteNotLanded"/>. True when it changed the record.
+        /// </summary>
+        public bool CarryOriginal(T recorded, T original)
+        {
+            if (_displaced is not T d || !d.Equals(recorded) || d.Equals(original)) return false;
+            bool tracked = _afterWrite is Stay a && a.Equals(Now());
+            _displaced = original;
+            if (tracked) _afterWrite = Now();
+            return true;
+        }
+
         /// <summary>The guard ended the hold for this stay.</summary>
         public bool GaveUp => _gaveUp;
 

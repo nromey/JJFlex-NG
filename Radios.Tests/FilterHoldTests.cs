@@ -730,6 +730,84 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 4, item 4: one continuous original across consecutive stays ----
+
+    private void ReconnectOnChannelOneOwing3300(RadioCase c, string dir)
+    {
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((100, 3300), (100, 2900)));
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        To(c, 5.365);                                      // the segment's top: 1,500 Hz of room
+        c.F.Rig.EvaluateTransmitHolds("test: to 5.365", null);
+        Drain(c);
+        Assert.Equal((100, 1500), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+    }
+
+    /// <summary>Codex's blocker 1 (round 3 re-check): owed 100 to 3,300 from a previous
+    /// stay's 100 to 2,900; reconnect on channel 1 at 2,900; 5.365 narrows to 1,500;
+    /// on 20 m the stay gave back 2,900 and the old queued put-back, finding 1,500,
+    /// dropped the older obligation, so 3,300 was lost.</summary>
+    [Fact]
+    public void Consecutive_narrowings_give_back_the_one_original_filter()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        ReconnectOnChannelOneOwing3300(c, dir);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 1500)), OwedOnDisk(dir, c));   // one record
+        c.F.Vendor.Transport.Written.Clear();
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        Drain(c);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal((100, 3300), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Equal(new[] { "transmit set filter_low=100 filter_high=3300" },
+            c.F.Vendor.Transport.Commands.Where(x => x.StartsWith("transmit set filter_", StringComparison.Ordinal)).ToArray());
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    /// <summary>The same, with the link dropping while narrowed to 1,500: the next
+    /// connect finds the one record and gives back 3,300.</summary>
+    [Fact]
+    public void A_drop_after_consecutive_narrowings_still_owes_the_original()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        ReconnectOnChannelOneOwing3300(c, dir);
+        typeof(FlexBase).GetMethod("ForgetTransmitHolds", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(c.F.Rig, null);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 1500)), OwedOnDisk(dir, c));
+        To(c, 21.195);
+        c.F.Vendor.Status("transmit lo=100 hi=1500");
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    /// <summary>Control: within one stay (channel 1, then 5.365, never leaving 60 m)
+    /// the slot's own record already carries 3,300.</summary>
+    [Fact]
+    public void Control_one_stay_across_two_places_gives_back_its_own_original()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        To(c, 5.365);
+        c.F.Rig.EvaluateTransmitHolds("test: to 5.365", null);
+        Drain(c);
+        Assert.Equal(1500, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 1500)), OwedOnDisk(dir, c));
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
     // ---- narrow only where the frequency is lawful (ruled by Noel 2026-12-16) ----
 
     /// <summary>The bench's sequence (2026-12-16, part 2): rules box checked, 5.3320

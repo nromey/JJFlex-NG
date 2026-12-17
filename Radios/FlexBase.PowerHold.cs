@@ -340,6 +340,10 @@ namespace Radios
                     : _filterHold.Evaluate(FilterHoldReadingNow(license, transmit, txSlice, filterRaised));
                 // A transmit filter an earlier connection left narrowed (ruled 2026-12-16).
                 if (theRadio is Radio owedOn) ConsiderOwedFilterPutBackLocked(owedOn, license, transmit);
+                // One obligation (repair round 4, item 4): a stay that narrowed the pair
+                // a debt left narrowed displaced that debt's own filter. After the debt
+                // is read, so a connection's first pass is covered too.
+                CarryOwedOriginalLocked();
                 if (transmit is TransmitSliceReading at && license != null)
                 {
                     mode = at.Mode;

@@ -95,8 +95,11 @@ namespace Radios
             if (slot.Displaced is (int, int) own && slot.LastWritten is (int, int) narrowed)
             {
                 if (now != narrowed) return _filterRecordOnDisk ?? _owedFilter;
-                if (_owedFilter is OwedTransmitFilter older && older.Narrowed == own) own = older.Own;
-                else if (_ownNarrowingRecord is OwedTransmitFilter kept && kept.Narrowed == own) own = kept.Own;
+                // The stay carries an older debt's own filter (CarryOwedOriginalLocked),
+                // so the debt is this record now: one obligation, not two copies, and no
+                // second put-back judges it against a pair the radio has left (repair
+                // round 4, item 4).
+                if (_owedFilter is OwedTransmitFilter older && older.Own == own) _owedFilter = null;
                 return _ownNarrowingRecord = new OwedTransmitFilter(own, narrowed);
             }
             if (_ownNarrowingRecord is OwedTransmitFilter ours)
@@ -105,6 +108,28 @@ namespace Radios
                 _ownNarrowingRecord = null;   // the radio has the operator's pair
             }
             return _owedFilter;
+        }
+
+        /// <summary>
+        /// One continuous original across consecutive stays (repair round 4, item 4):
+        /// when the hold's stay began on the pair a debt left narrowed (an earlier
+        /// connection's, or this one's own after a leave whose put-back did not go),
+        /// what it displaced is that debt's own filter, so leaving gives that back.
+        /// Codex's sequence: owed 100 to 3,300 from 100 to 2,900; reconnect on channel 1
+        /// at 2,900; 5.365 narrows to 1,500; on 20 m the stay gave back 2,900 and the
+        /// queued debt, finding 1,500, was dropped, so 3,300 was lost. Under the lock.
+        /// </summary>
+        private void CarryOwedOriginalLocked()
+        {
+            var slot = _filterHold.Slot(HeldFilter.Transmit);
+            if (slot.Displaced is not (int, int) displaced) return;
+            OwedTransmitFilter? debt = _owedFilter is OwedTransmitFilter o && o.Narrowed == displaced ? o
+                : _ownNarrowingRecord is OwedTransmitFilter k && k.Narrowed == displaced ? k
+                : null;
+            if (debt is OwedTransmitFilter d && slot.CarryOriginal(displaced, d.Own))
+                Tracing.TraceLine("FilterPutBack: the stay narrowed " + displaced.Low + " to " + displaced.High
+                    + ", itself owed back to the operator's " + d.Own.Low + " to " + d.Own.High
+                    + "; the stay gives back " + d.Own.Low + " to " + d.Own.High, TraceLevel.Info);
         }
 
         /// <summary>Bring the record on disk in line with <see cref="FilterRecordWantedLocked"/>;
