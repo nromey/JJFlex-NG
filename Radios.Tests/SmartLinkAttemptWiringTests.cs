@@ -527,6 +527,65 @@ namespace Radios.Tests
             Assert.False(open.CancelRequested);
         }
 
+        // ── The cancel's own answer (#1405, #1436, repair round 8) ──
+
+        [Fact]
+        public void The_cancel_says_whether_it_won_decided_under_the_commits_gate()
+        {
+            var (rig, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            Assert.True(rig.TryCancelOpen());                            // before the commit: the cancel won
+            Assert.False(Decide(rig));
+
+            // Control: committed first, and the cancel says it lost.
+            var (open, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            Assert.True(Decide(open));
+            Assert.False(open.TryCancelOpen());
+            Assert.False(open.CancelRequested);
+        }
+
+        [Fact]
+        public void The_attempts_own_decision_is_taken_inside_the_commit()
+        {
+            // The window's Escape decides the ATTEMPT first, then the rig. The
+            // attempt's answer is asked under the rig's gate, so the two are
+            // one race with one winner.
+            var (rig, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            int asked = 0;
+            rig.AttemptCommitsOpen = () => { asked++; return false; };   // the attempt's cancel won first
+            Assert.False(Decide(rig));
+            Assert.Equal(1, asked);
+            Assert.True(rig.CancelRequested);
+            Assert.True(rig.TryCancelOpen());                            // and the rig agrees: cancelled
+
+            // Control: the attempt agrees, and the open commits; a later cancel loses.
+            var (open, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            open.AttemptCommitsOpen = () => true;
+            Assert.True(Decide(open));
+            Assert.False(open.TryCancelOpen());
+        }
+
+        [Fact]
+        public void A_local_auto_connects_Connected_waits_for_its_open_and_is_dropped_when_the_open_fails()
+        {
+            var owed = typeof(FlexBase).GetField("_connectedSentenceOwedAtLocalOpen", Private)!;
+            var (rig, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            owed.SetValue(rig, "Connected to FLEX-8600");                // the transport came up
+            Assert.False(rig.Start());                                   // no radio here: the open fails
+            Assert.Null(owed.GetValue(rig));                             // never said, and not kept for later
+
+            var (other, _, _) = Setup(SmartLinkConnectionMode.ManualPortForwardOnly);
+            owed.SetValue(other, "Connected to FLEX-8600");
+            other.Disconnect();
+            Assert.Null(owed.GetValue(other));                           // forgotten with the connection
+
+            // And said only after a successful commit, queued, never interrupting.
+            string start = Body(Src("Radios", "FlexBase.cs"), "public bool Start()", "private bool startOpenPhase(");
+            int opened = start.IndexOf("bool opened = startOpenPhase(null, out _) && startCommit();", StringComparison.Ordinal);
+            int said = start.IndexOf("if (opened && !string.IsNullOrEmpty(owedLocal) && !SuppressSpeech)", StringComparison.Ordinal);
+            int speak = start.IndexOf("ScreenReaderOutput.Speak(owedLocal, VerbosityLevel.Critical, false);", StringComparison.Ordinal);
+            Assert.True(opened > 0 && said > opened && speak > said);
+        }
+
         [Fact]
         public void A_cancelled_commit_tears_the_connection_down_and_starts_nothing()
         {
@@ -576,7 +635,7 @@ namespace Radios.Tests
             string leg = Src("Radios", "SmartLink", "SmartLinkLeg.cs");
             // Local: Start commits through startCommit, which decides first.
             string start = Body(flexBase, "public bool Start()", "private bool startOpenPhase(");
-            Assert.Contains("return startOpenPhase(null, out _) && startCommit();", start);
+            Assert.Contains("bool opened = startOpenPhase(null, out _) && startCommit();", start);
             Assert.Contains("_openCommitted = false;", start);
             string commit = Body(flexBase, "private bool startCommit()", "internal bool Disconnecting");
             Assert.True(commit.IndexOf("if (!DecideOpenCommit(", StringComparison.Ordinal)
@@ -947,7 +1006,7 @@ namespace Radios.Tests
             string flexBase = Src("Radios", "FlexBase.cs");
             string start = Body(flexBase, "public bool Start()", "private bool startOpenPhase(");
             Assert.Contains("var leg = SmartLinkLegOwingAnOpen();", start);
-            Assert.Contains("return startOpenPhase(null, out _) && startCommit();", start);
+            Assert.Contains("bool opened = startOpenPhase(null, out _) && startCommit();", start);
             Assert.Contains("return StartUnderSmartLinkLeg(leg);", start);
             // The operator's cancel is cleared once per Start, not at each open inside it.
             Assert.Single(start.Split(new[] { "_cancelRequested = false;" }, StringSplitOptions.None).Skip(1));
@@ -1011,7 +1070,10 @@ namespace Radios.Tests
             string flexBase = Src("Radios", "FlexBase.cs");
             string said = Body(flexBase, "string connectedSentence = Lexicon.Get(\"connect.auto.connected\"", "return true;");
             Assert.Contains("if (SmartLinkLegOwingAnOpen() != null) _connectedSentenceOwedAtProof = connectedSentence;", said);
-            // Exactly one place still says it at once, and that is the local leg's.
+            // Nothing says it at once any more (repair round 8): the local leg's
+            // waits for its open's commit too.
+            Assert.Contains("else _connectedSentenceOwedAtLocalOpen = connectedSentence;", said);
+            Assert.DoesNotContain("ScreenReaderOutput.Speak(connectedSentence", said);
             Assert.Single(flexBase.Split(new[] { "Lexicon.Get(\"connect.auto.connected\"" }, StringSplitOptions.None).Skip(1));
 
             string attempts = Src("Radios", "FlexBase.SmartLinkAttempts.cs");

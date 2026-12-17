@@ -3375,9 +3375,15 @@ namespace Radios
                         // data arrived), not here, where only the transport is
                         // up and the method walk may yet move on; said here it
                         // would also cut across the walk's own sentence.
+                        //
+                        // A local leg's transport is not its open either
+                        // (#1405, #1436, repair round 8): the open can still be
+                        // cancelled at its commit, so its sentence waits for
+                        // the open's successful commit, as SmartLink's waits
+                        // for proof.
                         string connectedSentence = Lexicon.Get("connect.auto.connected", ("radioName", config.RadioName));
                         if (SmartLinkLegOwingAnOpen() != null) _connectedSentenceOwedAtProof = connectedSentence;
-                        else if (!SuppressSpeech) ScreenReaderOutput.Speak(connectedSentence, VerbosityLevel.Critical, true);
+                        else _connectedSentenceOwedAtLocalOpen = connectedSentence;
                         // BT prosign moved to MainWindow.PowerOn so it fires AFTER the CW delegate is
                         // wired and CwNotificationsEnabled is loaded from config. Previous location
                         // (here) raced with MainWindow init -- PlayCwBT was null on first connect.
@@ -3454,6 +3460,27 @@ namespace Radios
         /// only read memory.
         /// </summary>
         public Func<bool> AttemptCancelledByOperator { get; set; }
+
+        /// <summary>
+        /// The connect attempt's half of the open's one decision (#1405,
+        /// #1436, repair round 8): asked by <see cref="DecideOpenCommit"/>,
+        /// under its gate, after this rig's own cancel; false when the
+        /// attempt's Escape won first, and from then on the attempt refuses
+        /// its own cancel (the Connecting window then says nothing about a
+        /// cancel). Set by the app with <see cref="AttemptCancelledByOperator"/>;
+        /// null commits. Must only take the attempt's own lock.
+        /// </summary>
+        public Func<bool> AttemptCommitsOpen { get; set; }
+
+        private bool AttemptAgreesToCommit()
+        {
+            try { return AttemptCommitsOpen?.Invoke() ?? true; }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("AttemptCommitsOpen threw: " + ex.Message, TraceLevel.Error);
+                return !AttemptCancelledElsewhere();
+            }
+        }
 
         private bool AttemptCancelledElsewhere()
         {
@@ -3965,11 +3992,18 @@ namespace Radios
             var leg = SmartLinkLegOwingAnOpen();
             if (leg == null)
             {
-                // Nothing is owed a "Connected" on this route: a local leg says
-                // its own when its transport comes up.
+                // Nothing is owed a "Connected" at proof on this route: a local
+                // auto-connect's is said once its open has committed (repair
+                // round 8), queued, never interrupting, and only then.
                 _connectedSentenceOwedAtProof = null;
-                return startOpenPhase(null, out _) && startCommit();
+                string? owedLocal = _connectedSentenceOwedAtLocalOpen;
+                _connectedSentenceOwedAtLocalOpen = null;
+                bool opened = startOpenPhase(null, out _) && startCommit();
+                if (opened && !string.IsNullOrEmpty(owedLocal) && !SuppressSpeech)
+                    ScreenReaderOutput.Speak(owedLocal, VerbosityLevel.Critical, false);
+                return opened;
             }
+            _connectedSentenceOwedAtLocalOpen = null;
             return StartUnderSmartLinkLeg(leg);
         }
 
@@ -4295,6 +4329,7 @@ namespace Radios
             // A SmartLink method attempt still undecided ends here, so its
             // record never reads "still going" after the connect is gone.
             AbandonSmartLinkLeg("the rig was disconnected", connectIsOver: true);
+            _connectedSentenceOwedAtLocalOpen = null;   // nor is a local one (repair round 8)
             if (theRadio == null) return;
             AttachSliceRecorderStatus(null);
 
@@ -6232,6 +6267,13 @@ namespace Radios
         /// <summary>This open has been committed (<see cref="DecideOpenCommit"/>); cleared by Start, Connect, Disconnect and a teardown.</summary>
         private bool _openCommitted;
 
+        /// <summary>
+        /// A local auto-connect's "Connected", owed to its open's successful
+        /// commit (#1405, #1436, repair round 8): the transport coming up is
+        /// not the open, which an Escape can still cancel. Null when none.
+        /// </summary>
+        private string? _connectedSentenceOwedAtLocalOpen;
+
         /// <summary>For tests and traces: whether the current open has been committed.</summary>
         internal bool OpenCommitted { get { lock (_openDecisionGate) return _openCommitted; } }
 
@@ -6248,7 +6290,10 @@ namespace Radios
             lock (_openDecisionGate)
             {
                 if (_openCommitted) return true;
-                if (_cancelRequested || AttemptCancelledElsewhere())
+                // The attempt's own decision is taken here too (repair round
+                // 8): its Escape and this commit are one race with one winner,
+                // which the Connecting window learns before it says anything.
+                if (_cancelRequested || AttemptCancelledElsewhere() || !AttemptAgreesToCommit())
                 {
                     _cancelRequested = true;
                     Tracing.TraceLine($"OpenCommit ({what}): the operator cancelled before the open was committed; it ends as cancelled",
@@ -6272,7 +6317,15 @@ namespace Radios
         /// path (openTheRadio's Dispose-on-failure already runs when Start returns
         /// false).
         /// </summary>
-        public void RequestCancel()
+        public void RequestCancel() => TryCancelOpen();
+
+        /// <summary>
+        /// <see cref="RequestCancel"/>, with its outcome (#1405, #1436, repair
+        /// round 8): true when the cancel won, decided under the same gate as
+        /// <see cref="DecideOpenCommit"/>; false when the open was already
+        /// committed and the radio stays open.
+        /// </summary>
+        public bool TryCancelOpen()
         {
             lock (_openDecisionGate)
             {
@@ -6283,7 +6336,7 @@ namespace Radios
                 {
                     Tracing.TraceLine("RequestCancel: the open was already committed; the radio stays open", TraceLevel.Info);
                     ConnectionProfiler.Current?.RecordEvent("cancel_after_commit");
-                    return;
+                    return false;
                 }
                 _cancelRequested = true;
             }
@@ -6292,6 +6345,7 @@ namespace Radios
             // A SmartLink transport still waiting on its TCP connect or TLS
             // handshake is ended now, not when its timeout runs out.
             AbortTransportEstablishmentOnCancel();
+            return true;
         }
 
         /// <summary>

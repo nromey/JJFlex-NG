@@ -4344,6 +4344,11 @@ Module globals
             ' task register, and its fix is to raise the dialog first.
             _connectingForm?.CloseForm()
             _connectingForm = Nothing
+            ' Its attempt ends with its window (repair round 8, Codex's re-check
+            ' of round 7): a Try Again installs its new rig before its own
+            ' window exists, and a callback of this window still in flight must
+            ' find its attempt retired, not current, by then.
+            _connectAttempt = Nothing
 
             ' A SmartLink sign-in the operator cancelled is not a failure
             ' (#1244): "Login cancelled" has been said, and a box titled
@@ -4395,6 +4400,7 @@ Module globals
                         End If
                         _connectingForm?.CloseForm()
                         _connectingForm = Nothing
+                        _connectAttempt = Nothing   ' retired with its window, as above (repair round 8)
                         ' As above (#1244, #1436): the operator cancelled the sign-in or the connect.
                         If tryAgainAttempt.Cancelled OrElse tryAgainRig.SignInCancelledByOperator OrElse tryAgainRig.CancelRequested OrElse tryAgainRig.SmartLinkLegCancelled Then
                             Tracing.TraceLine($"TryAutoConnectOnStartup: try again ended by the operator cancelling the {If(tryAgainRig.SignInCancelledByOperator, "SmartLink sign-in", "connect")}", TraceLevel.Info)
@@ -4432,6 +4438,7 @@ Module globals
             Tracing.TraceLine("TryAutoConnectOnStartup exception: " & ex.Message, TraceLevel.Error)
             _connectingForm?.CloseForm()
             _connectingForm = Nothing
+            _connectAttempt = Nothing   ' retired with its window (repair round 8)
             If RigControl IsNot Nothing Then
                 RigControl.Dispose()
                 RigControl = Nothing
@@ -4590,15 +4597,36 @@ Module globals
     ''' outlives every rig it builds; set from the window's own thread.
     ''' </summary>
     Friend NotInheritable Class ConnectAttempt
+        Private ReadOnly _gate As New Object()
         Private _cancelled As Integer
+        Private _committed As Boolean
         Public ReadOnly Property Cancelled As Boolean
             Get
                 Return Threading.Volatile.Read(_cancelled) <> 0
             End Get
         End Property
-        Public Sub Cancel()
-            Threading.Interlocked.Exchange(_cancelled, 1)
-        End Sub
+
+        ''' <summary>
+        ''' The window's cancel, decided (repair round 8): True when it won,
+        ''' False when an open of this attempt was already committed. One race
+        ''' with <see cref="TryCommit"/>, with one winner.
+        ''' </summary>
+        Public Function TryCancel() As Boolean
+            SyncLock _gate
+                If _committed Then Return False
+                Threading.Interlocked.Exchange(_cancelled, 1)
+                Return True
+            End SyncLock
+        End Function
+
+        ''' <summary>An open of this attempt commits, unless its cancel came first. Asked by the rig under its own open gate.</summary>
+        Public Function TryCommit() As Boolean
+            SyncLock _gate
+                If Threading.Volatile.Read(_cancelled) <> 0 Then Return False
+                _committed = True
+                Return True
+            End SyncLock
+        End Function
     End Class
 
     ''' <summary>The attempt whose Connecting window was shown last; ended when that window closes onto the shell.</summary>
@@ -4617,6 +4645,12 @@ Module globals
     ''' history, AFTER that answer: a dial or open already under way when Escape
     ''' was pressed ends as cancelled, not as a failure in the history.
     ''' </summary>
+    ''' <summary>An open commits for the current attempt, unless that attempt's Escape won first (repair round 8). No attempt: nothing to refuse.</summary>
+    Private Function ConnectAttemptCommits() As Boolean
+        Dim attempt = Threading.Volatile.Read(_connectAttempt)
+        Return attempt Is Nothing OrElse attempt.TryCommit()
+    End Function
+
     Private Function OperatorCancelledThisConnect(rig As FlexBase) As Boolean
         If ConnectAttemptCancelled() Then Return True
         Return rig IsNot Nothing AndAlso rig.CancelRequested
@@ -4630,8 +4664,14 @@ Module globals
         ' still cancelled.
         Dim attempt As New ConnectAttempt()
         _connectAttempt = attempt
-        Dim cancelCallback As Action = Sub()
-                                           attempt.Cancel()
+        Dim cancelCallback As Func(Of Boolean) = Function() As Boolean
+                                           ' Decided first (repair round 8): a cancel that
+                                           ' loses to the open's commit cancels nothing and
+                                           ' says nothing; the radio stays open.
+                                           If Not attempt.TryCancel() Then
+                                               Tracing.TraceLine("ConnectingForm cancel callback: the open was already committed; the radio stays open", TraceLevel.Info)
+                                               Return False
+                                           End If
                                            Try
                                                ' Only while this window's attempt is still the current one
                                                ' (repair round 7, Codex's re-check of round 6): a callback
@@ -4640,15 +4680,22 @@ Module globals
                                                ' read first, so a new attempt installed after this question
                                                ' leaves only the old rig in hand.
                                                Dim rc = RigControl
-                                               If rc IsNot Nothing AndAlso ReferenceEquals(_connectAttempt, attempt) Then
-                                                   rc.RequestCancel()
+                                               If rc IsNot Nothing AndAlso ReferenceEquals(Threading.Volatile.Read(_connectAttempt), attempt) Then
+                                                   ' The attempt's cancel won, so this rig's commit,
+                                                   ' which asks the attempt under the rig's gate,
+                                                   ' cannot win after it; the rig's answer agrees.
+                                                   If Not rc.TryCancelOpen() Then
+                                                       Tracing.TraceLine("ConnectingForm cancel callback: the rig had committed an open its attempt never agreed to; the radio stays open", TraceLevel.Warning)
+                                                       Return False
+                                                   End If
                                                ElseIf rc IsNot Nothing Then
                                                    Tracing.TraceLine("ConnectingForm cancel callback: its attempt is no longer the current one; the current rig is not cancelled", TraceLevel.Info)
                                                End If
                                            Catch ex As Exception
                                                Tracing.TraceLine("ConnectingForm cancel callback: " & ex.Message, TraceLevel.Error)
                                            End Try
-                                       End Sub
+                                           Return True
+                                       End Function
 
         ' Owned by the shell when the shell has a window to own it with. On the
         ' menu route it does. On the launch route it has no handle yet - the
@@ -6428,6 +6475,10 @@ RadioConnected:
         ' from a discovery wait, so an Escape on the Connecting window must
         ' reach both through the attempt, which outlives every rig it builds.
         RigControl.AttemptCancelledByOperator = AddressOf ConnectAttemptCancelled
+        ' And its commit is the attempt's to agree to (repair round 8): the
+        ' window's Escape and the open's commit are one race, so the window
+        ' learns which won before it says anything.
+        RigControl.AttemptCommitsOpen = AddressOf ConnectAttemptCommits
         Return RigControl
     End Function
 
