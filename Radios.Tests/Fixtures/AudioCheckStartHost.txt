@@ -256,7 +256,8 @@ public class Host
         // Round five repair 2 (7i-2): StartAsync takes the check's own keying
         // the moment it keys. Nothing here asks it.
         private ReferenceKeying _ownKeying;
-        private sealed class ReferenceKeying { public static ReferenceKeying Now(FlexBase rig, PttSafetyController ptt) => new(); }
+        private sealed class ReferenceKeying { public static ReferenceKeying Now(FlexBase rig, PttSafetyController ptt) => new();
+            public bool StillCurrent(FlexBase rig, PttSafetyController ptt) => true; }
         private enum Phase { Keyed, Done }
         private Phase _phase;
         private Watcher _watcher = new();
@@ -320,6 +321,9 @@ public class FlexBase
     public string CheckPowerClaimRefusal(CheckPowerClaim claim) => null;
     public IDisposable KeyBoundToPowerClaim(CheckPowerClaim claim) => new Empty();
     public void ReleaseCheckPowerClaim(CheckPowerClaim claim) { }
+    // Its key is always written (#1444, repair round three).
+    public object KeyAskedOnThisThread => null;
+    public Task<bool> OwnKeyWrittenAsync(object key) => Task.FromResult(true);
     // Its accepted power keeps every promise (#1444, repair round three).
     public string CheckPowerKeepsPromise(CheckPowerClaim claim, Radios.AudioCheckPowerPromise promise) => null;
     public AudioCheckListenMethods? ZeroWattAsked;

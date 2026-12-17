@@ -2005,6 +2005,11 @@ public partial class CheckYourAudioDialog
             // Taken by the queued key when there was one, which releases it at its
             // write; otherwise released here.
             rig.ReleaseCheckPowerClaim(powerClaim);
+            // The key this start asked for, and which keying is the check's (7i-2),
+            // both taken now, with no await since KeyForCheck (repair round three):
+            // the key's own answer is awaited below, before anything confirms it.
+            var askedKey = admitted ? rig.KeyAskedOnThisThread : null;
+            var keyingAtKey = ReferenceKeying.Now(rig, _ptt);
             if (admitted && _ptt.IsTransmitting) _owner.TransmitSliceNoticeKeyed();
             if (!admitted)
             {
@@ -2022,6 +2027,41 @@ public partial class CheckYourAudioDialog
                     ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
                         VerbosityLevel.Critical);
                 return false;
+            }
+            if (_ptt.IsTransmitting)
+            {
+                // The key is asked its power claim again at the bytes (#1444,
+                // repair round three), under the transport's write gate, and a key
+                // withheld there must never be confirmed: no "Transmitting", the
+                // check's lock let go, and the start ended as a refusal, put back
+                // with nothing keyed. Awaited, never blocked on; the queued key's
+                // own record answers within one pass of the command loop.
+                bool keyWritten = await rig.OwnKeyWrittenAsync(askedKey);
+                bool startGone = !start.IsCurrent || _owner._iqClosing || !ReferenceEquals(rig, Rig);
+                if (!keyWritten || startGone)
+                {
+                    JJTrace.Tracing.TraceLine("AudioCheck: " + (!keyWritten
+                            ? "the check's key was not written (withheld at its write, or never sent), so nothing is confirmed"
+                            : "the start was ended while its key went out; the check's key is let go"),
+                        System.Diagnostics.TraceLevel.Warning);
+                    // Only the check's own keying is let go, quietly (its
+                    // narration is still on): a key the operator made since is theirs.
+                    if (keyingAtKey.StillCurrent(rig, _ptt)) _ptt.EscapeUnlock();
+                    _ptt.AudioCheckNarration = false;
+                    _ptt.PlannedStopSeconds = null;
+                    _ptt.SessionTimeoutOverrideSeconds = null;
+                    if (_method == AudioCheckListenMethods.OffAir) _owner._iqRun?.OwnKeying(false);
+                    RestoreWhenReceiving(rig);
+                    if (Records && !recorderAlreadyRunning)
+                        await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                    // Round one's stopgap sentence, as for a power the radio did
+                    // not take (WORDS ITEM for Codex, #1444); nobody to tell when
+                    // the start itself has gone.
+                    if (!keyWritten && !startGone)
+                        ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                            VerbosityLevel.Critical);
+                    return false;
+                }
             }
             if (!_ptt.IsTransmitting)
             {
@@ -2066,9 +2106,10 @@ public partial class CheckYourAudioDialog
                     Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical);
 
             _keyedAt = DateTime.UtcNow;
-            // Which transmission is the check's (7i-2): taken here, with no
-            // await since KeyForCheck, so nothing can have keyed in between.
-            _ownKeying = ReferenceKeying.Now(rig, _ptt);
+            // Which transmission is the check's (7i-2): taken with no await since
+            // KeyForCheck, so nothing can have keyed in between (repair round
+            // three moved the taking above the wait for the key's own answer).
+            _ownKeying = keyingAtKey;
             _phase = Phase.Keyed;
             Active = true;
             _watcher.Start();

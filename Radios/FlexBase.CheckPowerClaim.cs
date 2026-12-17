@@ -426,6 +426,54 @@ public partial class FlexBase
     /// take's) had accepted, bound to the session's key the way a check's own
     /// power is. Null when no arrangement holds one.
     /// </summary>
+    /// <summary>
+    /// The key's own answer, for a check that must not confirm a key the
+    /// transport withheld (#1444, repair round three): true once
+    /// <paramref name="key"/>'s ON has really been written (it may already be
+    /// off again); false when it never went out (withheld at the bytes, dropped,
+    /// refused before it was queued: a null key), or when it has not been
+    /// written within <see cref="CheckKeySettleWait"/>. Never throws.
+    /// </summary>
+    /// <remarks>
+    /// The withholding is decided HERE, in this client, at the transport's write
+    /// gate, so the queued key's own record is definitive and arrives within one
+    /// pass of the command loop; waiting for the radio's keyed report instead
+    /// would add a round trip and confuse a withheld key with one the radio itself
+    /// refused, which the check already handles as the radio not keying. A key
+    /// still unwritten at the bound is answered false, so nothing is confirmed;
+    /// if it is written later, the check's own release follows it in the same
+    /// queue, and it carries the power the claim still held at its bytes.
+    /// </remarks>
+    public async System.Threading.Tasks.Task<bool> OwnKeyWrittenAsync(OwnKey? key)
+    {
+        if (key == null) return false;
+        long deadline = Environment.TickCount64 + (long)CheckKeySettleWait.TotalMilliseconds;
+        using var wake = new SemaphoreSlim(0);
+        Action onKey = () => { try { wake.Release(); } catch (ObjectDisposedException) { } };
+        OwnKeyChanged += onKey;
+        try
+        {
+            while (true)
+            {
+                int state = key.State;
+                if (state == OwnKey.OnWritten || state == OwnKey.OffWritten) return true;
+                if (state == OwnKey.NeverWentState) return false;
+                long left = deadline - Environment.TickCount64;
+                if (left <= 0)
+                {
+                    Tracing.TraceLine("Check key: not written within " + CheckKeySettleWait.TotalMilliseconds
+                        + " ms, so it is not confirmed", System.Diagnostics.TraceLevel.Warning);
+                    return false;
+                }
+                await wake.WaitAsync(TimeSpan.FromMilliseconds(Math.Min(left, 250))).ConfigureAwait(false);
+            }
+        }
+        finally { OwnKeyChanged -= onKey; }
+    }
+
+    /// <summary>How long a check waits for its queued key to be written or withheld (repair round three).</summary>
+    internal TimeSpan CheckKeySettleWait { get; set; } = TimeSpan.FromSeconds(5);
+
     public CheckPowerClaim? LoopbackPowerClaim => Volatile.Read(ref _lbPowerClaim);
 
     private CheckPowerClaim? _lbPowerClaim;

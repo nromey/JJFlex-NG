@@ -1048,4 +1048,65 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.True(b.KeyWritten, "a command that changes no power must not stop the key: " + string.Join(" / ", b.Commands));
         });
     }
+
+    // ── Repair round three, step 3: the claim asked again at the bytes ─────
+
+    [Fact]
+    public void A_different_power_reported_while_the_key_waits_at_the_write_gate_withholds_it_and_ends_the_check_as_a_refusal()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            bool reported = false;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                // The key is past every earlier look and waits at the adapter's
+                // write gate: the radio reports 50 from another client then.
+                if (!reported && msg.Contains("|xmit 1", StringComparison.Ordinal))
+                {
+                    reported = true;
+                    b.RadioReports("rfpower=50");
+                }
+            };
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            b.R.RunQueued();
+            Assert.True(reported, "the key never reached the write gate");
+            Assert.False(b.KeyWritten, "the key went out after the radio reported another power: " + string.Join(" / ", b.Commands));
+            lock (b.R.Transport.Refused)
+                Assert.Contains(b.R.Transport.Refused, w => w.Contains("|xmit 1", StringComparison.Ordinal));
+            // Withheld, never confirmed: the check's lock let go, ended as a refusal.
+            Assert.False(b.Ptt.IsTransmitting, "the check's lock was left on");
+            Assert.False(b.Rig.Transmit, "the app still reads a key");
+            Assert.False(b.R.Radio.Mox, "FlexLib's cache was left reading a key that never went out");
+            var words = said();
+            Assert.DoesNotContain("Transmitting", words);
+            Assert.Contains(CouldNotStart, words);
+            Assert.True(b.RunUntil(() => !b.Rig.DummyLoadMode), "the check's dummy load was not put back");
+        });
+    }
+
+    [Theory]
+    [InlineData(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad)]
+    [InlineData(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.DummyLoad)]
+    [InlineData(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower)]
+    public void Control_an_accepted_untouched_start_keys_and_is_confirmed_as_today(AudioCheckListenMethods method, AudioCheckPowerModes mode)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(method, mode, lowPowerWatts: 10);
+            int gates = 0;
+            b.R.Transport.AtTheGate = msg => { if (msg.Contains("|xmit 1", StringComparison.Ordinal)) gates++; };
+            var said = Listen();
+
+            Assert.True(b.Start());
+
+            Assert.True(b.KeyWritten, "an accepted start must key: " + string.Join(" / ", b.Commands));
+            Assert.Equal(1, gates);
+            Assert.True(b.Ptt.IsTransmitting);
+            Assert.Contains("Transmitting", said());
+        });
+    }
 }

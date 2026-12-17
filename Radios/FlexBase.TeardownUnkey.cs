@@ -129,7 +129,12 @@ public partial class FlexBase
     /// <see cref="RevokeAdmittedTransmitWork"/> takes too, so once a revocation
     /// returns, no work admitted before it is part-way to the radio.
     /// </summary>
-    private bool SendIfStillAdmitted(long generation, Radio owner, object connection, string what, Action send)
+    /// <param name="atTheBytes">The work's own last question, asked again under
+    /// the transport's write gate immediately before each command's bytes
+    /// (#1444, repair round three; CommandWritePin's existing hook): a refusal
+    /// there writes nothing. It must only read memory. Null for none, as for CW.</param>
+    private bool SendIfStillAdmitted(long generation, Radio owner, object connection, string what, Action send,
+        Func<string> atTheBytes = null)
     {
         lock (_transmitWorkGate)
         {
@@ -138,7 +143,8 @@ public partial class FlexBase
             // new connection waits for it, and work admitted with no radio is
             // never upgraded into authority over one attached later (Codex's
             // #596 re-check: the no-radio admission keyed a later radio).
-            string why = WriteOnPinnedTarget(owner, connection, null, send);
+            string why = StepOnPinnedTarget(owner, connection, () => { send(); return null; },
+                atTheWrite: null, onRefused: null, unkeyOfOurs: false, atTheBytes: atTheBytes);
             if (why == null) return true;
             Tracing.TraceLine("TransmitWork: " + what + " was dropped, not sent - " + why, TraceLevel.Warning);
             return false;
