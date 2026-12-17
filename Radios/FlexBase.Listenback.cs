@@ -132,7 +132,7 @@ public partial class FlexBase
     /// </summary>
     private string OffAirSetupPowerAtSend()
     {
-        string value = ClampToPowerCeiling(1, "off-air take setup XmitPower at its send").ToString(CultureInfo.InvariantCulture);
+        string value = ClampToPowerCeiling(1, "off-air take setup XmitPower at its send", rf: true).ToString(CultureInfo.InvariantCulture);
         if (_offAirPowerRecord is { } record)
         {
             var (snapshot, store) = record;
@@ -360,7 +360,7 @@ public partial class FlexBase
                 string priorMonitor = ListenbackPrior("monitor", radio.TXMonitor ? "1" : "0");
                 // The take's setup writes 1, or the power ceiling when that is
                 // lower (a 60 m cap below one unit), so the value requested is that one.
-                string requestedPower = ClampToPowerCeiling(1, "off-air take record XmitPower").ToString(CultureInfo.InvariantCulture);
+                string requestedPower = ClampToPowerCeiling(1, "off-air take record XmitPower", rf: true).ToString(CultureInfo.InvariantCulture);
                 snapshot.Settings.Add(new("rf-power", priorPower, $"transmit set rfpower={priorPower}", "transmit", "rfpower", RequestedValue: requestedPower));
                 snapshot.Settings.Add(new("monitor", priorMonitor, "transmit set mon=" + priorMonitor, "transmit", "sb_monitor", RequestedValue: "0"));
                 var band = findAnyValidXvtr();
@@ -969,7 +969,7 @@ public partial class FlexBase
                     // the ceiling (#1161 repair 1).
                     if (setting.Name == "rf-power" && int.TryParse(setting.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int priorRf))
                     {
-                        int cappedRf = ClampToPowerCeiling(priorRf, "off-air restore XmitPower");
+                        int cappedRf = ClampToPowerCeiling(priorRf, "off-air restore XmitPower", rf: true);
                         if (cappedRf != priorRf)
                         {
                             string capped = cappedRf.ToString(CultureInfo.InvariantCulture);

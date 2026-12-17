@@ -68,6 +68,11 @@ namespace Radios
 
         /// <summary>The same for tune power.</summary>
         public bool TuneWriteInFlight { get; init; }
+
+        /// <summary>Dummy Load mode is on and Test your microphone owns the key with
+        /// transmit power at zero (repair round 3, item 2): transmit power is held at
+        /// zero, whoever started the episode; tune power keeps the ceiling.</summary>
+        public bool DummyLoadRfZero { get; init; }
     }
 
     /// <summary>What the caller writes, says and traces after one evaluation.</summary>
@@ -243,10 +248,13 @@ namespace Radios
         private PowerHoldDecision DummyLoad(PowerHoldReading r)
         {
             int ceiling = r.Ceiling.Units;
-            var trace = new List<string> { "PowerHold: Dummy Load mode, ceiling " + ceiling + " units, transmit " + Units(r.Rf) + ", tune " + Units(r.Tune)
+            int rfCeiling = r.DummyLoadRfZero ? 0 : ceiling;
+            var trace = new List<string> { "PowerHold: Dummy Load mode, ceiling " + ceiling + " units"
+                + (r.DummyLoadRfZero ? " (transmit at zero while Test your microphone owns the key)" : "")
+                + ", transmit " + Units(r.Rf) + ", tune " + Units(r.Tune)
                 + (r.ChangesAllowed ? "" : ", power changes not allowed") };
             int? writeRf = null, writeTune = null;
-            bool rfAbove = r.Rf is int rf0 && rf0 > ceiling;
+            bool rfAbove = r.Rf is int rf0 && rf0 > rfCeiling;
             bool tuneAbove = r.Tune is int t0 && t0 > ceiling;
             bool above = rfAbove || tuneAbove;
             // A raise counts toward the guard only after a write of the hold's own
@@ -287,7 +295,7 @@ namespace Radios
                 {
                     if (!spaced || _dlLastWriteRfMs is not long lr || r.NowMs - lr >= HoldSlot<int>.WarWindowMs)
                     {
-                        writeRf = ceiling; _dlLastWriteRfMs = r.NowMs;
+                        writeRf = rfCeiling; _dlLastWriteRfMs = r.NowMs;
                     }
                     else again = Earliest(again, lr + HoldSlot<int>.WarWindowMs);
                 }

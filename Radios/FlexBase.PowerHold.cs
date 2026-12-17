@@ -66,7 +66,47 @@ namespace Radios
         /// The power ceiling that applies now (<see cref="PowerCeiling.For"/>): Dummy
         /// Load mode, then the caps for where our transmit slice is.
         /// </summary>
-        public PowerCeiling CurrentPowerCeiling()
+        public PowerCeiling CurrentPowerCeiling() => CurrentPowerCeiling(rf: false);
+
+        /// <summary>
+        /// The ceiling that applies now to one of the two powers: transmit power
+        /// (<paramref name="rf"/>) is held at zero while Test your microphone owns
+        /// the key under Dummy Load mode (<see cref="CheckOwnsZeroTransmitPower"/>,
+        /// repair round 3, item 2); otherwise both share <see cref="CurrentPowerCeiling()"/>.
+        /// </summary>
+        internal PowerCeiling CurrentPowerCeiling(bool rf)
+        {
+            var c = CurrentPowerCeilingForBoth();
+            return rf && c.Reason == PowerCeilingReason.DummyLoad && c.Units > 0 && CheckOwnsZeroTransmitPower()
+                ? new PowerCeiling(PowerCeilingReason.DummyLoad, 0, 0) : c;
+        }
+
+        /// <summary>
+        /// Test your microphone owns the key with transmit power at zero (repair
+        /// round 3, item 2; Noel 2026-12-15 19:38, "Set it to 0 if it can be done"):
+        /// a check's change that set transmit power to zero is registered and still
+        /// held, which it is from the check's write until it unkeys or tears down
+        /// (<see cref="CheckRestorations.Release"/>). The dialog's own record of the
+        /// change (<see cref="DescribeCheckPutBack"/>) is the evidence, so this holds
+        /// whoever started the Dummy Load episode, the operator or the check.
+        /// </summary>
+        /// <remarks>
+        /// Only a method allowed zero ever asks the check for a zero under Dummy
+        /// Load mode (<see cref="AudioCheckPowerRule.Plan"/>), and on a radio with
+        /// no floor Dummy Load mode is at zero anyway, so this changes something
+        /// only on a floored radio during Test your microphone. Released first and
+        /// put back after, so the operator's floor returns with the check's put-back.
+        /// </remarks>
+        private bool CheckOwnsZeroTransmitPower()
+        {
+            lock (_checkPutBackGate)
+                foreach (var (entry, item) in _checkPutBackPlan)
+                    if (entry._held && !entry.Finished && item.Setting == CheckPutBack.RfPower && item.CheckSet == "0")
+                        return true;
+            return false;
+        }
+
+        private PowerCeiling CurrentPowerCeilingForBoth()
         {
             TransmitSliceReading? transmit = null;
             try { transmit = TransmitSliceSignal(); }
@@ -128,10 +168,10 @@ namespace Radios
         /// that applies now is written AT the ceiling, and traced. Only ever lowers.
         /// Dummy Load mode's own writes (0, or the floor) are under every ceiling.
         /// </summary>
-        private int ClampToPowerCeiling(int value, string setting)
+        private int ClampToPowerCeiling(int value, string setting, bool rf)
         {
             PowerCeiling ceiling;
-            try { ceiling = CurrentPowerCeiling(); }
+            try { ceiling = CurrentPowerCeiling(rf); }
             catch (Exception ex)
             {
                 Tracing.TraceLine("PowerCeiling chokepoint: not judged (" + ex.Message + "); " + setting + " " + value + " written as asked", TraceLevel.Warning);
@@ -166,7 +206,7 @@ namespace Radios
             bool rf = which == HeldPower.Transmit;
             q.Enqueue((FunctionDel)(() =>
             {
-                int value = ClampToPowerCeiling(asked, (rf ? "XmitPower" : "TunePower") + " at its send");
+                int value = ClampToPowerCeiling(asked, (rf ? "XmitPower" : "TunePower") + " at its send", rf);
                 string v = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (replies != null)
                 {
@@ -278,6 +318,7 @@ namespace Radios
                     Raised = raised,
                     RfWriteInFlight = System.Threading.Volatile.Read(ref _rfWritesInFlight) > 0,
                     TuneWriteInFlight = System.Threading.Volatile.Read(ref _tuneWritesInFlight) > 0,
+                    DummyLoadRfZero = ceiling.Reason == PowerCeilingReason.DummyLoad && ceiling.Units > 0 && CheckOwnsZeroTransmitPower(),
                 });
                 // The 60 m filter hold (#1418), on the same reading, in the same pass.
                 // Stood down once a disconnect has put the operator's filter back.
@@ -657,7 +698,7 @@ namespace Radios
                             || !ReferenceEquals(radio.CurrentCommandConnection, connection) ? "the connection changed"
                         : !RfPowerChangesAllowedNow() ? "the radio does not allow power changes now"
                         : (isRf ? _XmitPower != expectRf : _TunePower != expectTune) ? PowerChangedFirst
-                        : CurrentPowerCeiling() is var c && c.IsExceededBy(value) ? "the limit is lower now (" + PowerHold.Describe(c) + ")"
+                        : CurrentPowerCeiling(isRf) is var c && c.IsExceededBy(value) ? "the limit is lower now (" + PowerHold.Describe(c) + ")"
                         : null;
                     if (why != null && !told)
                     {

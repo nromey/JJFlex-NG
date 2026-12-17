@@ -207,6 +207,78 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
     }
 
+    /// <summary>
+    /// The operator's own Dummy Load mode at one watt on a 6300, then Test your
+    /// microphone, driven as the dialog's SetPower branch runs it: the zero is
+    /// written, and the check's change registered and held (repair round 3, item
+    /// 2; Codex's re-check saw the hold write one watt on a band change here).
+    /// </summary>
+    private static CheckRestorations.Entry MicTestZeroUnderTheOperatorsDummyLoad(RadioCase c)
+    {
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=1 tunepower=1");
+        Drain(c);
+        var step = AudioCheckPowerRule.Plan(c.F.Rig.RadioModel, AudioCheckListenMethods.MicTest,
+            AudioCheckPowerModes.DummyLoad, 10, c.F.Rig.XmitPower, c.F.Rig.DummyLoadMode);
+        Assert.Equal(new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 0), step);
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = step.Watts;
+        var entry = c.F.Rig.CheckRestorations.Register("audio check: power", () => { }, held: true);
+        c.F.Rig.DescribeCheckPutBack(entry, CheckPutBack.Power(1, 0));
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0");
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        return entry;
+    }
+
+    [Fact]
+    public void Test_your_microphones_zero_holds_through_a_band_change_under_the_operators_dummy_load()
+    {
+        var c = Rig("FLEX-6300");
+        MicTestZeroUnderTheOperatorsDummyLoad(c);
+        c.F.Vendor.Status("transmit rfpower=80 tunepower=10");   // band memory, while the test owns the key
+        Drain(c);
+        Assert.DoesNotContain("transmit set rfpower=1", PowerCommands(c));
+        Assert.Equal(new[] { "transmit set rfpower=0", "transmit set tunepower=1" }, PowerCommands(c));
+    }
+
+    [Fact]
+    public void A_transmit_power_write_while_Test_your_microphone_owns_the_key_goes_out_at_zero()
+    {
+        var c = Rig("FLEX-6300");
+        MicTestZeroUnderTheOperatorsDummyLoad(c);
+        c.F.Rig.XmitPower = 5;
+        c.F.Rig.TunePower = 5;
+        Drain(c);
+        // Transmit power is already at its zero ceiling and tune at the floor: nothing to write.
+        Assert.Empty(PowerCommands(c));
+        Assert.Equal(0, c.F.Rig.XmitPower);
+        Assert.Equal(1, c.F.Rig.TunePower);
+    }
+
+    [Fact]
+    public void After_Test_your_microphone_releases_the_operators_floor_comes_back_and_is_held()
+    {
+        var c = Rig("FLEX-6300");
+        var entry = MicTestZeroUnderTheOperatorsDummyLoad(c);
+        c.F.Vendor.Status("transmit rfpower=80 tunepower=10");
+        Drain(c);
+        c.F.Vendor.Status("transmit rfpower=0 tunepower=1");
+        // The test unkeys: its change is released, then its put-back writes the floor.
+        c.F.Rig.CheckRestorations.Release(entry);
+        c.F.Vendor.Transport.Written.Clear();
+        using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.XmitPower = 1;
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1" }, PowerCommands(c));
+        // And the floor holds against band memory again, as before the test.
+        c.F.Vendor.Status("transmit rfpower=1");
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit rfpower=80 tunepower=10");
+        Drain(c);
+        Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
+    }
+
     [Fact]
     public void Release_puts_back_the_value_at_engagement()
     {

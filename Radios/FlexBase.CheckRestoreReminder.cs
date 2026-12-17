@@ -605,13 +605,13 @@ namespace Radios
                 // above the ceiling that applies now goes out AT the ceiling
                 // (#1161 repair 1; the setter chokepoint never saw these).
                 case CheckPutBack.RfPower when Int(v, out int power):
-                    string rf = ClampToPowerCeiling(power, "check put-back XmitPower").ToString(CultureInfo.InvariantCulture);
+                    string rf = ClampToPowerCeiling(power, "check put-back XmitPower", rf: true).ToString(CultureInfo.InvariantCulture);
                     command = "transmit set rfpower=" + rf;
                     echo = RadioWrite(item.Setting, command, "transmit", "rfpower", rf);
                     announce = () => NoteRadioSettingWritten("XmitPower", rf);
                     break;
                 case CheckPutBack.TunePower when Int(v, out int tune):
-                    string tp = ClampToPowerCeiling(tune, "check put-back TunePower").ToString(CultureInfo.InvariantCulture);
+                    string tp = ClampToPowerCeiling(tune, "check put-back TunePower", rf: false).ToString(CultureInfo.InvariantCulture);
                     command = "transmit set tunepower=" + tp;
                     echo = RadioWrite(item.Setting, command, "transmit", "tunepower", tp);
                     announce = () => NoteRadioSettingWritten("TunePower", tp);

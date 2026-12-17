@@ -13432,7 +13432,7 @@ namespace Radios
             set
             {
                 // The power caps' chokepoint: never written above the ceiling that applies now.
-                value = ClampToPowerCeiling(value, "XmitPower");
+                value = ClampToPowerCeiling(value, "XmitPower", rf: true);
                 NoteRadioSettingWritten("XmitPower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Formed, and judged against the ceiling again, where it is sent.
                 EnqueuePowerWrite(HeldPower.Transmit, value);
@@ -13499,7 +13499,7 @@ namespace Radios
             set
             {
                 // The power caps' chokepoint: never written above the ceiling that applies now.
-                value = ClampToPowerCeiling(value, "TunePower");
+                value = ClampToPowerCeiling(value, "TunePower", rf: false);
                 NoteRadioSettingWritten("TunePower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Formed, and judged against the ceiling again, where it is sent.
                 EnqueuePowerWrite(HeldPower.Tune, value);
