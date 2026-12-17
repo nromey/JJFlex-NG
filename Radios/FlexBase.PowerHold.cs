@@ -317,8 +317,10 @@ namespace Radios
                     Ceiling = ceiling,
                     Place = PowerCeiling.PlaceOf(inputs),
                     PlaceKnown = license != null && transmit is TransmitSliceReading t && t.Hz > 0UL,
-                    Rf = TransmitPowerReported ? _XmitPower : null,
-                    Tune = TunePowerReported ? _TunePower : null,
+                    // The cache, or a write of ours that may be on the radio and is
+                    // higher (repair round 4, item 1).
+                    Rf = PowerTheHoldReads(rf: true),
+                    Tune = PowerTheHoldReads(rf: false),
                     ChangesAllowed = RfPowerChangesAllowedNow(),
                     NowMs = TransmitHoldClock(),
                     Raised = raised,

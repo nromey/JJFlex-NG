@@ -135,11 +135,28 @@ namespace Radios
         // write still out (an unanswered raise never leaves the word lower than
         // what may be on the radio).
 
+        //
+        // And a report between a write's send and its acceptance does not order
+        // them (repair round 4, item 1). Codex's re-check of round 3: 4 and 80 go
+        // out, 4 is accepted, a genuine 5 arrives, then 80 is accepted with no
+        // further status. The 5 may describe the radio before the 80 took effect,
+        // so the radio may be at 80; the old rule threw the acceptance away and
+        // the backstop admitted a key at 5. Such an acceptance is kept as
+        // UNSETTLED: the word stays the report, but the highest the radio may be
+        // at counts the write too, until something orders the two: a genuine
+        // report after the acceptance (the radio answers in order, so it is newer
+        // than both), or a newer write of ours accepted. Elapsed time orders
+        // nothing, so no raise is dropped for being old: an unanswered write
+        // counts until it is answered or a newer write of ours is accepted.
+
         private sealed class RadioPowerWordState
         {
             public int Word = -1;
             public long Reports, Sends, AcceptedSend;
             public readonly System.Collections.Generic.Dictionary<long, (int Value, long SentMs)> Out = new();
+            /// <summary>Writes accepted with a genuine report between their send and
+            /// their acceptance: possibly on the radio, by send order (repair round 4, item 1).</summary>
+            public readonly System.Collections.Generic.Dictionary<long, int> Unsettled = new();
         }
 
         /// <summary>A power write of ours on its way to the radio: which power, the
@@ -147,11 +164,14 @@ namespace Radios
         internal sealed record PowerWriteTicket(bool Rf, int Value, long Send, long ReportsAtSend);
 
         /// <summary>
-        /// How long an unanswered write still counts as possibly on the radio once a
-        /// genuine report has come in after it. The radio answers in order and in
-        /// milliseconds; a write unanswered this long, with the radio reporting
-        /// since, is taken as superseded by that report, so one lost reply cannot
-        /// hold the backstop against the radio's own word for the rest of the connection.
+        /// How long an unanswered write may go before a genuine report lets it go,
+        /// and then only when it is NOT a raise above that report (repair round 4,
+        /// item 1): a lower or equal write changes nothing the backstop reads, so
+        /// it may be forgotten. A raise is never dropped for its age; a status that
+        /// may predate the write proves nothing about it. A raise the radio never
+        /// answers is settled by a newer write of ours that it accepts, which the
+        /// hold makes on a capped place, because it reads the raise too
+        /// (<see cref="PowerTheHoldReads"/>).
         /// </summary>
         internal const int UnansweredPowerWriteMs = 5_000;
 
@@ -168,8 +188,12 @@ namespace Radios
             {
                 s.Word = value;
                 s.Reports++;
-                // A write long unanswered, with the radio reporting since, is superseded.
-                foreach (var stale in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(s.Out, o => now - o.Value.SentMs >= UnansweredPowerWriteMs)))
+                // After every acceptance already counted: newer than all of them.
+                s.Unsettled.Clear();
+                // A write long unanswered may go only when it is no raise above this
+                // report (repair round 4, item 1): a raise may still land.
+                foreach (var stale in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(s.Out,
+                             o => now - o.Value.SentMs >= UnansweredPowerWriteMs && o.Value.Value <= value)))
                     s.Out.Remove(stale.Key);
             }
         }
@@ -197,10 +221,37 @@ namespace Radios
         {
             lock (s)
             {
-                int best = s.Word;
-                foreach (var o in s.Out.Values) best = Math.Max(best, o.Value);
+                int best = Math.Max(s.Word, HighestUnsettled(s));
                 return best >= 0 ? best : null;
             }
+        }
+
+        /// <summary>The highest write of ours that may be on the radio and is not its
+        /// word: still out, or accepted unsettled. -1 for none. Under the state's lock.</summary>
+        private static int HighestUnsettled(RadioPowerWordState s)
+        {
+            int best = -1;
+            foreach (var o in s.Out.Values) best = Math.Max(best, o.Value);
+            foreach (int v in s.Unsettled.Values) best = Math.Max(best, v);
+            return best;
+        }
+
+        /// <summary>
+        /// The power the hold judges, in units (repair round 4, item 1): FlexLib's
+        /// cache, or a write of ours that may be on the radio and is higher (still
+        /// out, or accepted with a report between that does not order the two). So
+        /// a raise that may have landed after an older report is lowered on a capped
+        /// place, and the hold's accepted lowering, a newer write, settles it. Never
+        /// the radio's word itself: an ordinary lowering of the operator's moves the
+        /// cache at once, and the hold must not read the older word over it. Null
+        /// while the power is not yet a reading.
+        /// </summary>
+        private int? PowerTheHoldReads(bool rf)
+        {
+            if (!(rf ? TransmitPowerReported : TunePowerReported)) return null;
+            int cached = rf ? _XmitPower : _TunePower;
+            var s = WordOf(rf);
+            lock (s) return Math.Max(cached, HighestUnsettled(s));
         }
 
         /// <summary>
@@ -236,11 +287,14 @@ namespace Radios
         }
 
         /// <summary>
-        /// The radio accepted a power write of ours: its value is the radio's word,
-        /// unless a genuine report of the same power arrived since it went out
-        /// (which is newer), or a write sent after it has already been accepted
-        /// (which is newer too). Either way it is no longer out, nor is any older
-        /// write: the radio answers in order, so an earlier one is behind it.
+        /// The radio accepted a power write of ours. It is no longer out, nor is any
+        /// older write: the radio answers in order, so an earlier one is behind it,
+        /// and so is any older acceptance still unsettled. A write sent after it and
+        /// already accepted is newer, and this changes nothing. Otherwise its value
+        /// is the radio's word, unless a genuine report came between its send and
+        /// now: that report may describe the radio before this write took effect,
+        /// so the word stays the report and this value stays possibly on the radio
+        /// until a later report or a newer acceptance orders them (repair round 4, item 1).
         /// </summary>
         private void NoteRadioTookPower(Listenback.SavedRadioSetting write, PowerWriteTicket? ticket)
         {
@@ -250,9 +304,16 @@ namespace Radios
             {
                 foreach (var older in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(s.Out.Keys, k => k <= ticket.Send)))
                     s.Out.Remove(older);
-                if (s.Reports != ticket.ReportsAtSend || ticket.Send <= s.AcceptedSend) return;
-                s.Word = ticket.Value;
+                if (ticket.Send <= s.AcceptedSend) return;
+                foreach (var older in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(s.Unsettled.Keys, k => k < ticket.Send)))
+                    s.Unsettled.Remove(older);
                 s.AcceptedSend = ticket.Send;
+                if (s.Reports != ticket.ReportsAtSend)
+                {
+                    if (ticket.Value != s.Word) s.Unsettled[ticket.Send] = ticket.Value;
+                    return;
+                }
+                s.Word = ticket.Value;
             }
         }
 
@@ -267,7 +328,7 @@ namespace Radios
         private void ForgetRadioPowerWords()
         {
             foreach (var s in new[] { _rfWord, _tuneWord })
-                lock (s) { s.Word = -1; s.Out.Clear(); s.AcceptedSend = s.Sends; }
+                lock (s) { s.Word = -1; s.Out.Clear(); s.Unsettled.Clear(); s.AcceptedSend = s.Sends; }
         }
 
         private void NoteTransmitProfileEvent(string? selection)
