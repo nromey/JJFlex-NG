@@ -286,7 +286,8 @@ namespace Radios.Tests
 
             // The failed-open ladder never retries, and the auto-connect retry says no verdict.
             Assert.Contains("Not RigControl.CancelRequested AndAlso\n                   Not RigControl.SignInCancelledByOperator Then", globals, StringComparison.Ordinal);
-            Assert.Contains("If Not rv AndAlso RigControl IsNot Nothing AndAlso RigControl.SignInCancelledByOperator Then", globals, StringComparison.Ordinal);
+            // WalkCancelled, which asks SignInCancelledByOperator among the three (above); repair round 3 of #1436 widened it from the sign-in alone.
+            Assert.Contains("If Not rv AndAlso WalkCancelled() Then", globals, StringComparison.Ordinal);
             Assert.Contains("giveUpRig.CancelRequested OrElse giveUpRig.SignInCancelledByOperator", globals, StringComparison.Ordinal);
 
             // Startup auto-connect: no Auto-Connect Failed box, on either pass.

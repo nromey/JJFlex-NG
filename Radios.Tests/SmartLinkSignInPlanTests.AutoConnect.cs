@@ -278,6 +278,98 @@ namespace Radios.Tests
             Assert.Equal(0, run.localStarts);                        // the local leg is never walked
         }
 
+        // ── Repair round 3 (#1405, Codex's blocker): Escape during sign-in preparation ──
+
+        /// <summary>A token whose payload's <c>exp</c> is an hour gone.</summary>
+        private static string ExpiredToken()
+        {
+            static string B64(string s) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            long exp = DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeSeconds();
+            return B64("{\"alg\":\"none\"}") + "." + B64("{\"exp\":" + exp + "}") + ".sig";
+        }
+
+        /// <summary>
+        /// The startup leg with an expired id token, the operator's cancel
+        /// already set or not when the refresh returns (no refresh token, so
+        /// the refresh is skipped and the leg is where it would be the moment a
+        /// real one came back). Counts sign-in windows asked for and API
+        /// starts; every sign-in window ends as the operator's own Cancel.
+        /// </summary>
+        private (bool connected, int signIns, int apiStarts) RunExpiredLeg(bool escapeDuringRefresh)
+        {
+            var (rig, account) = PassRig(Operator);
+            account.IdToken = ExpiredToken();
+            Assert.True(SmartLinkAccountManager.IsJwtExpired(account.IdToken), "the expired token reads as unexpired");
+            int signIns = 0, apiStarts = 0;
+            rig.SignInWindowsForTest = _ => { signIns++; return (System.Windows.Forms.DialogResult.Cancel, null, false); };
+            if (escapeDuringRefresh) rig.RequestCancel();
+            rig.ApiInitOverride = _ => apiStarts++;
+            bool connected = RunAutoConnectThroughTheSeam(rig, account);
+            Assert.Null(rig.LastConnectFailureReport);
+            return (connected, signIns, apiStarts);
+        }
+
+        [Fact]
+        public void Escape_during_the_refresh_asks_for_no_sign_in_window_and_dials_nothing()
+        {
+            var run = RunExpiredLeg(escapeDuringRefresh: true);
+            Assert.False(run.connected);
+            Assert.Equal(0, run.signIns);
+            Assert.Equal(0, run.apiStarts);
+        }
+
+        [Fact]
+        public void Control_with_no_Escape_an_expired_token_asks_for_the_sign_in_window()
+        {
+            var run = RunExpiredLeg(escapeDuringRefresh: false);
+            Assert.False(run.connected);          // the window was cancelled
+            Assert.Equal(1, run.signIns);         // but it was reached: the test's road is the real one
+            Assert.Equal(0, run.apiStarts);
+        }
+
+        [Fact]
+        public void Escape_during_the_refresh_with_a_good_token_dials_nothing()
+        {
+            var (rig, account) = PassRig(Operator);
+            int apiStarts = 0;
+            rig.ApiInitOverride = _ => apiStarts++;
+            rig.RequestCancel();
+            Assert.False(RunAutoConnectThroughTheSeam(rig, account));
+            Assert.Equal(0, apiStarts);
+            Assert.Null(rig.LastConnectFailureReport);
+        }
+
+        /// <summary>
+        /// The automatic retries after a failed open are quiet after a cancel
+        /// (#1436, repair round 3, Codex's note), as the startup pass and Try
+        /// Again are: the Connecting window has said the attempt was cancelled.
+        /// Source pin: the retries live in the VB app, which no test runs.
+        /// </summary>
+        [Fact]
+        public void The_retries_after_a_failed_open_say_no_failure_after_a_cancel()
+        {
+            string globals = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "globals.vb"));
+            // Each verdict's own trace line opens the branch that speaks it.
+            foreach (string verdict in new[] { "OpenTheRadio:retry also failed", "OpenTheRadio:all retry attempts failed" })
+            {
+                int said = globals.IndexOf(verdict, StringComparison.Ordinal);
+                Assert.True(said > 0, $"the verdict traced as '{verdict}' is not where this test reads it");
+                int quiet = globals.LastIndexOf("If Not rv AndAlso WalkCancelled() Then", said, StringComparison.Ordinal);
+                int elseIf = globals.LastIndexOf("ElseIf Not rv Then", said, StringComparison.Ordinal);
+                Assert.True(quiet > 0 && elseIf > quiet && said - quiet < 1200,
+                    $"the verdict traced as '{verdict}' is not behind a cancel check");
+            }
+        }
+
+        private static string RepoRoot()
+        {
+            var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "globals.vb"))) dir = dir.Parent;
+            Assert.True(dir != null, "the repository root was not found above the test assembly");
+            return dir!.FullName;
+        }
+
         /// <summary>As <see cref="RunAutoConnect"/>, keeping a seam the test set itself.</summary>
         private static bool RunAutoConnectThroughTheSeam(FlexBase rig, SmartLinkAccount account)
         {

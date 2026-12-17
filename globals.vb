@@ -5998,6 +5998,12 @@ RadioConnected:
                         ' No re-auth, no WebView2, no new FlexBase. Up to 3 attempts total.
                         Dim maxAttempts = 3
                         For attempt = 2 To maxAttempts
+                            ' Escape during an earlier attempt ends the ladder
+                            ' (#1436, repair round 3): the operator asked out.
+                            If WalkCancelled() Then
+                                Tracing.TraceLine($"OpenTheRadio:retry attempt {attempt} not made; the operator cancelled", TraceLevel.Info)
+                                Exit For
+                            End If
                             Tracing.TraceLine($"OpenTheRadio:retry attempt {attempt}/{maxAttempts} (serial={retrySerial})", TraceLevel.Info)
                             TraceSessionContext.AddKeyEvent($"as_retry_attempt_{attempt}_remote")
 
@@ -6058,7 +6064,12 @@ RadioConnected:
                             Tracing.TraceLine($"OpenTheRadio: retry under the raised tier {If(rv, "opened", "did not open")}", If(rv, TraceLevel.Info, TraceLevel.Error))
                         End If
 
-                        If Not rv Then
+                        If Not rv AndAlso WalkCancelled() Then
+                            ' Quiet, as the auto-connect retry below is: the
+                            ' Connecting window has said the attempt was
+                            ' cancelled (#1436, repair round 3).
+                            Tracing.TraceLine("OpenTheRadio:remote retry ended by the operator cancelling — no failure verdict", TraceLevel.Info)
+                        ElseIf Not rv Then
                             Tracing.TraceLine("OpenTheRadio:all retry attempts failed", TraceLevel.Error)
                             TraceSessionContext.MarkOutcome(TraceSessionOutcome.AsRetryFailed,
                                 $"All {maxAttempts} remote retry attempts exhausted")
@@ -6122,11 +6133,15 @@ RadioConnected:
                             autoTierRaised = Not rv AndAlso OfferHigherSmartLinkTier(autoRetryRig, "OpenTheRadio auto-connect retry")
                         Loop While autoTierRaised
 
-                        If Not rv AndAlso RigControl IsNot Nothing AndAlso RigControl.SignInCancelledByOperator Then
+                        If Not rv AndAlso WalkCancelled() Then
                             ' The retry's SmartLink sign-in was cancelled by the
                             ' operator (#1244): "Login cancelled" has been said,
-                            ' and "Connection failed" would contradict it.
-                            Tracing.TraceLine("OpenTheRadio:auto-connect retry ended by the operator cancelling the SmartLink sign-in — no failure verdict", TraceLevel.Info)
+                            ' and "Connection failed" would contradict it. And
+                            ' Escape on Connecting during the retry (#1436,
+                            ' repair round 3, Codex's note): the window has said
+                            ' the attempt was cancelled, so this is quiet too,
+                            ' as the startup pass and Try Again are.
+                            Tracing.TraceLine("OpenTheRadio:auto-connect retry ended by the operator cancelling (the connect or the SmartLink sign-in) — no failure verdict", TraceLevel.Info)
                         ElseIf Not rv Then
                             Tracing.TraceLine("OpenTheRadio:retry also failed", TraceLevel.Error)
                             TraceSessionContext.MarkOutcome(TraceSessionOutcome.AsRetryFailed,

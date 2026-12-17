@@ -3691,6 +3691,15 @@ namespace Radios
                 Tracing.TraceLine("TryAutoConnectRemote: no refresh token, skipping refresh", TraceLevel.Warning);
             }
 
+            // Escape on Connecting while the refresh ran (#1405, repair round
+            // 3, Codex's blocker): the leg ends here, before any sign-in window
+            // and before the first dial. It used to go on to both.
+            if (_cancelRequested)
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator during sign-in preparation; no sign-in window, no dial ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
+            }
+
             string jwt = account.IdToken;
             _currentAccount = account;
 
@@ -3712,6 +3721,14 @@ namespace Radios
                         Tracing.TraceLine($"TryAutoConnectRemote: re-login failed, aborting ({sw.ElapsedMilliseconds}ms)", TraceLevel.Error);
                     return false;
                 }
+            }
+
+            // And asked again after a sign-in window (repair round 3): a
+            // cancel that landed while it was up dials nothing.
+            if (_cancelRequested)
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator before the first dial; nothing dialled ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
             }
 
             // Connect to SmartLink server (this will trigger radio discovery)
