@@ -8102,10 +8102,11 @@ public partial class MainWindow : UserControl
         bool? up = rig == null ? false : rig.TuneAskedOrUpWithoutWaiting;
         if (up == null)
         {
-            SettleTuneToggleLater(button);
+            SettleTuneToggleLater(button, rig);
             return;
         }
         StopTuneToggleSettle();
+        ForgetTuneToggleSettleLimit();
         if (up == false && button.IsChecked == true)
         {
             button.IsChecked = false;
@@ -8119,22 +8120,66 @@ public partial class MainWindow : UserControl
     /// <summary>A refresh of the Tune carrier button is waiting for a tune write to let go (#1442, repair round 7).</summary>
     internal bool TuneToggleSettlePending => _tuneToggleSettle != null;
 
-    private void SettleTuneToggleLater(System.Windows.Controls.Primitives.ToggleButton button)
+    /// <summary>
+    /// The most times the Tune carrier button's question is asked again while
+    /// a tune write holds its lock: 100 at 50 ms, about five seconds (repair
+    /// round 8, Codex's re-check of round 7). A write that holds it longer is
+    /// stalled, not finishing; the button is left as it is, and the next fall
+    /// of the flag asks afresh.
+    /// </summary>
+    internal const int TuneToggleSettleLimit = 100;
+
+    /// <summary>Times asked again for the current unknown answer, and the rig it was asked of; reset once an answer comes, and dropped when the rig changes or disconnects.</summary>
+    private int _tuneToggleSettleAsks;
+    private FlexBase? _tuneToggleSettleRig;
+
+    /// <summary>For tests: the settle was given up, at its limit or because the rig went.</summary>
+    internal int TuneToggleSettlesGivenUp { get; private set; }
+
+    private void ForgetTuneToggleSettleLimit()
+    {
+        _tuneToggleSettleAsks = 0;
+        _tuneToggleSettleRig = null;
+    }
+
+    private void SettleTuneToggleLater(System.Windows.Controls.Primitives.ToggleButton button, FlexBase? rig)
     {
         if (_tuneToggleSettle != null) return;
+        if (!ReferenceEquals(_tuneToggleSettleRig, rig)) { _tuneToggleSettleRig = rig; _tuneToggleSettleAsks = 0; }
+        if (++_tuneToggleSettleAsks > TuneToggleSettleLimit)
+        {
+            ForgetTuneToggleSettleLimit();
+            TuneToggleSettlesGivenUp++;
+            Tracing.TraceLine("TuneToggle: a tune write has held its lock through " + TuneToggleSettleLimit
+                + " asks; the Tune carrier button is left as it is until the tune flag next changes", TraceLevel.Warning);
+            return;
+        }
         var timer = new DispatcherTimer(DispatcherPriority.Background, button.Dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(50),
         };
-        timer.Tick += (_, _) =>
-        {
-            StopTuneToggleSettle();
-            TuneToggleFollowsTheFlag();
-        };
+        timer.Tick += (_, _) => TuneToggleSettleTick();
         _tuneToggleSettle = timer;
         timer.Start();
         Tracing.TraceLine("TuneToggle: a tune write is in progress; the Tune carrier button is left as it is and asked again when it finishes",
             TraceLevel.Info);
+    }
+
+    /// <summary>The settle timer's tick: ask again, unless the rig it was asked of is gone.</summary>
+    internal void TuneToggleSettleTick()
+    {
+        StopTuneToggleSettle();
+        // The rig it was asked of is gone (a disconnect, another radio): the
+        // question is no longer this button's to ask.
+        if (!ReferenceEquals(RigControl, _tuneToggleSettleRig))
+        {
+            ForgetTuneToggleSettleLimit();
+            TuneToggleSettlesGivenUp++;
+            Tracing.TraceLine("TuneToggle: the rig changed while the Tune carrier button waited on a tune write; it is not asked again",
+                TraceLevel.Info);
+            return;
+        }
+        TuneToggleFollowsTheFlag();
     }
 
     private void StopTuneToggleSettle()

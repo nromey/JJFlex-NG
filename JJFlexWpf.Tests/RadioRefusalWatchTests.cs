@@ -1787,7 +1787,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
         int method = src.IndexOf("internal void TuneToggleFollowsTheFlag()", StringComparison.Ordinal);
         string refresh = src.Substring(method, src.IndexOf("private DispatcherTimer? _tuneToggleSettle;", method, StringComparison.Ordinal) - method);
         Assert.DoesNotContain("TuneAskedOrUpWithoutWaiting ?? false", refresh);
-        Assert.Contains("SettleTuneToggleLater(button);", refresh);
+        Assert.Contains("SettleTuneToggleLater(button, rig);", refresh);
     }
 
     private static string RepoRootForSource()

@@ -244,6 +244,15 @@ namespace Radios
                                 + ") was refused at its bytes: its NotKeyed answer was already said; a tune off follows",
                                 System.Diagnostics.TraceLevel.Info);
                             string cleanupRefused = OwnTuneOffOnPinnedTarget(radio, tuneConnection, gen, null, out bool cleanupOff, out _);
+                            // Withheld (another station's carrier, a dead link):
+                            // FlexLib's tune flag still reads on for a line
+                            // never written. The guard holding the wire must
+                            // not make that cache count as a tune of ours
+                            // (repair round 8, Codex's re-check of round 7):
+                            // the display reads this write's request as
+                            // revoked until a later tune write, or the flag
+                            // falls.
+                            if (cleanupRefused != null || !cleanupOff) _tuneCacheNotOursForGen = gen;
                             if (cleanupRefused != null || !cleanupOff)
                                 JJTrace.Tracing.TraceLine("TuneWrite: the tune off behind the refused ON was NOT sent - "
                                     + (cleanupRefused ?? "the transport did not take it")
@@ -362,7 +371,8 @@ namespace Radios
                             if (noteOffFor != null) NoteOwnTuneOffWritten(noteOffFor, owedMark);
                         }
                     }
-                });
+                },
+                debtIdentity: (object)noteOffFor ?? "the tune off behind tune write " + gen);
             off = written && refused == null;
             offMark = mark;
             return refused;
@@ -403,6 +413,19 @@ namespace Radios
         private bool OwnTuneOffOwed(long gen) => System.Threading.Interlocked.Read(ref _tuneWriteGen) == gen;
 
         /// <summary>
+        /// The tune write whose ON was revoked at its bytes and whose clean-up
+        /// off was withheld, so FlexLib's tune flag reads on for a line never
+        /// written (repair round 8); 0 for none. Read under the tune write
+        /// lock: while it is still the latest write, that flag is not a tune
+        /// of ours.
+        /// </summary>
+        private long _tuneCacheNotOursForGen;
+
+        /// <summary>FlexLib's tune flag, unless it reads on only for a revoked ON never written (<see cref="_tuneCacheNotOursForGen"/>). Under the tune write lock.</summary>
+        private bool TuneFlagIsOursLocked(Radio radio) =>
+            radio.TXTune && !(_tuneCacheNotOursForGen != 0 && _tuneCacheNotOursForGen == _tuneWriteGen);
+
+        /// <summary>
         /// For a display only (#1442, repair round 6): whether a tune of ours is
         /// asked, queued or up, as <see cref="TuneAskedOrUp"/> reads it, but
         /// without waiting for a tune write in progress, which holds this lock
@@ -412,7 +435,10 @@ namespace Radios
         /// counted (repair round 7): it is dropped at the latest at its bytes,
         /// and its drop raises no flag to report. <see cref="TuneAskedOrUp"/>
         /// itself still counts it until the queue drops it, the safe direction
-        /// for the doors that refuse on it.
+        /// for the doors that refuse on it. Nor is FlexLib's tune flag counted
+        /// when it reads on only for such an ON refused at its bytes whose
+        /// clean-up off was withheld (repair round 8): the guard holding the
+        /// wire does not make that cache a tune of ours.
         /// </summary>
         public bool? TuneAskedOrUpWithoutWaiting
         {
@@ -421,7 +447,7 @@ namespace Radios
                 Radio radio = theRadio;
                 if (radio == null) return false;
                 if (!System.Threading.Monitor.TryEnter(_tuneWriteGate)) return null;
-                try { return (_tuneOnQueued && !TuneOnRevoked(_latestQueuedTuneOn)) || radio.TXTune; }
+                try { return (_tuneOnQueued && !TuneOnRevoked(_latestQueuedTuneOn)) || TuneFlagIsOursLocked(radio); }
                 finally { System.Threading.Monitor.Exit(_tuneWriteGate); }
             }
         }
