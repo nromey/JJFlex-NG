@@ -1038,6 +1038,41 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    /// <summary>
+    /// The within-settle case (Codex, noted since round 3): after leaving, a whole
+    /// report of another pair and then of the narrowed pair, both inside one 2 s
+    /// settle. The slot used to own the narrowed pair again at the settle's end and
+    /// gave back 50 to 3,300 over the operator's return. The first whole report ends
+    /// the stay and retires the record: nothing at the settle, nothing at a disconnect.
+    /// </summary>
+    [Fact]
+    public void A_choice_then_a_return_to_the_narrowed_pair_inside_one_settle_puts_nothing_back()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        To(c, 14.2);
+        c.F.Vendor.Status("transmit lo=50 hi=3300");
+        Drain(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: onto channel 1", null);
+        Drain(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        c.F.Vendor.Status("transmit lo=100 hi=2700");      // a choice
+        Drain(c);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");      // and back, inside the same settle
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.False(FilterCommandSent(c), string.Join(" | ", c.F.Vendor.Transport.Commands));
+        c.F.Rig.PutTransmitFilterBackBeforeDisconnect("test");
+        Assert.False(FilterCommandSent(c), string.Join(" | ", c.F.Vendor.Transport.Commands));
+        Assert.Equal((100, 2900), (c.F.Vendor.Radio.TXFilterLow, c.F.Vendor.Radio.TXFilterHigh));
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
     /// <summary>Control: the radio's whole report of the pair the hold wrote, after
     /// leaving, is no choice; the settle still gives back 50 to 3,300.</summary>
     [Fact]
