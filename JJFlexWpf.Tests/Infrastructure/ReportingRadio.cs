@@ -157,7 +157,11 @@ internal sealed class ReportingRadio : IDisposable
             {
                 if (AdmitAtTheBytes(pin, out refused))
                 {
-                    // Admitted at the bytes, the writer not yet run.
+                    // Admitted at the bytes: the real adapters call their
+                    // writer next, with nothing between that can wait, so the
+                    // line has begun (repair round 4). A hold here is a writer
+                    // stalled on its link.
+                    lock (Begun) Begun.Add(msg ?? "");
                     AtTheBytes?.Invoke(msg ?? "");
                     lock (Written) Written.Add(msg ?? "");
                 }
@@ -173,6 +177,9 @@ internal sealed class ReportingRadio : IDisposable
 
         /// <summary>Called under the write gate, after the question at the bytes admitted the write and before its writer.</summary>
         public Action<string>? AtTheBytes;
+
+        /// <summary>Every command whose writer was entered, in order (repair round 4): begun, not necessarily out.</summary>
+        public readonly System.Collections.Generic.List<string> Begun = new();
 
         /// <summary>Every command written, as sent (integration fix 2).</summary>
         public readonly System.Collections.Generic.List<string> Written = new();

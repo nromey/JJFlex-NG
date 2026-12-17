@@ -117,11 +117,30 @@ public partial class FlexBase
     /// write gate still let <c>xmit 1</c> out ahead of its <c>xmit 0</c>).
     /// A key-on asks <see cref="KeyOnAtTheBytes"/> under the transport's write
     /// gate, immediately before its bytes, and a release counts itself under
-    /// this lock and then waits for a key-on already past that question to
-    /// finish writing. So once a release has returned, no ON for an older
-    /// request can still be written; an ON already written is followed by the
+    /// this lock. So every release either comes before a key-on's question,
+    /// and that ON is never written, or after it, and that ON has begun: both
+    /// real adapters call their writer straight after the question, with
+    /// nothing between that can wait (TcpCommandCommunication.Write,
+    /// TlsCommandCommunication.Write). Once a release has returned, no ON for
+    /// an older request can BEGIN; an ON that had begun is followed by the
     /// release's OFF, which the command queue runs after it.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>What the release's wait is for, and what it cannot do</b> (#1419,
+    /// repair round 4; Codex's re-check held the writer past the bound). The
+    /// release waits up to <see cref="KeyReleaseWaitMs"/> for a begun ON's
+    /// writer to return, so in the ordinary case its bytes are out before the
+    /// release returns. A writer can stall for as long as the link does (the
+    /// socket's send buffer full), and nothing can take back a line handed to
+    /// it, so a release that waited until those bytes were out would wait
+    /// without bound on the thread that let go of the key. It does not: past
+    /// the bound it returns, the stalled ON's bytes reach the radio when the
+    /// link moves, and the release's OFF is the next key write behind them on
+    /// the same connection. That ON began before the release was counted;
+    /// nothing begins after it.
+    /// </para>
+    /// </remarks>
     private readonly object _keyReleaseGate = new();
 
     /// <summary>The managed thread whose key-on passed <see cref="KeyOnAtTheBytes"/> and has not finished writing; 0 for none.</summary>
@@ -138,9 +157,24 @@ public partial class FlexBase
     internal int ReleasesThatWaitedForAKeyOn { get; private set; }
 
     /// <summary>
+    /// For tests and the trace (repair round 4): how many releases returned
+    /// with a begun ON's writer still stalled past <see cref="KeyReleaseWaitMs"/>.
+    /// That ON began before the release was counted; its OFF follows it.
+    /// </summary>
+    internal int ReleasesPastAStalledKeyOn { get; private set; }
+
+    /// <summary>
+    /// For tests (repair round 4): key-ons that passed their question at the
+    /// bytes, that is, began. A release counted after one began is the only
+    /// kind that can find an ON still on its way.
+    /// </summary>
+    internal int KeyOnsBegun { get; private set; }
+
+    /// <summary>
     /// A release of our key was asked for: every key-on asked before it and
-    /// not yet at its bytes is void, and one already at its bytes is written
-    /// before this returns (repair round 3). Called BEFORE the release's OFF is
+    /// not yet at its bytes is void, and one already at its bytes has begun
+    /// and is waited for up to <see cref="KeyReleaseWaitMs"/> (repair rounds 3
+    /// and 4; see <see cref="_keyReleaseGate"/>). Called BEFORE the release's OFF is
     /// queued, so a receive the OFF provokes can never be read before the
     /// release is counted (Codex's re-check: a prompt OFF raced the count).
     /// </summary>
@@ -159,8 +193,13 @@ public partial class FlexBase
                 long left = until - Environment.TickCount64;
                 if (left <= 0)
                 {
-                    Tracing.TraceLine("TransmitWork: a release waited " + KeyReleaseWaitMs + " ms for a key-on already at its bytes"
-                        + " and went on; that ON's OFF still follows it in the command queue", TraceLevel.Warning);
+                    // Bounded on purpose (repair round 4): the ON began before
+                    // this release was counted, and a stalled writer cannot be
+                    // waited out without bound on the releasing thread.
+                    ReleasesPastAStalledKeyOn++;
+                    Tracing.TraceLine("TransmitWork: a release waited " + KeyReleaseWaitMs + " ms for a key-on that had begun before it"
+                        + " and whose writer is stalled, and went on; that ON's OFF is the next key write behind it, and no older"
+                        + " key-on can begin after this release", TraceLevel.Warning);
                     return;
                 }
                 System.Threading.Monitor.Wait(_keyReleaseGate, (int)left);
@@ -183,7 +222,9 @@ public partial class FlexBase
         {
             if (Volatile.Read(ref _keyOffAsks) != offAsksAtKey)
                 return "a release of our key was asked before its bytes went out";
+            // From here the ON has begun: the adapter calls its writer next.
             _keyOnAtTheBytesThread = Environment.CurrentManagedThreadId;
+            KeyOnsBegun++;
             return null;
         }
     }

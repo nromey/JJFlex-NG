@@ -743,6 +743,75 @@ public sealed class RadioRefusalWatchTests : IDisposable
         }
     }
 
+    // ── Repair round 4: the production bound, and a writer stalled past it ──
+    // Codex's re-check held the writer after admission with the real 250 ms
+    // bound: the release returned with nothing recorded, then "xmit 1",
+    // "xmit 0". The round 3 test above raised the bound to 10 s, so it never
+    // reached the expiry. This one keeps the production bound, synchronises on
+    // the ON's admission at its bytes, and records what had BEGUN (the writer
+    // entered) and what was WRITTEN (the writer returned), before and after the
+    // release returns. Nothing can take back a line already handed to a
+    // writer, so the release either finds the ON not yet begun (and it never
+    // goes: the round 3 test above) or begun, and then its OFF follows it.
+
+    private static string[] Keys(System.Collections.Generic.List<string> lines)
+    {
+        lock (lines)
+            return lines.Where(w => w.Contains("|xmit ", StringComparison.Ordinal))
+                .Select(w => w.Substring(w.IndexOf('|') + 1).Trim()).ToArray();
+    }
+
+    private int RigCount(string name) => (int)typeof(FlexBase).GetProperty(name, Any)!.GetValue(_r.Rig)!;
+
+    [Fact]
+    public void A_release_past_a_stalled_ON_at_the_production_bound_returns_and_that_begun_ON_is_followed_by_its_OFF()
+    {
+        AssertTheDeskIsSafe();
+        int bound = (int)typeof(FlexBase).GetField("KeyReleaseWaitMs", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        Assert.Equal(250, bound);                                             // the production bound, untouched
+        using var admitted = new System.Threading.ManualResetEventSlim();
+        using var go = new System.Threading.ManualResetEventSlim();
+        try
+        {
+            _r.Interlock(InterlockState.Ready);
+            _controller.PttDown();                                            // queued only
+            _r.Transport.AtTheBytes = m =>
+            {
+                if (!m.Contains("|xmit 1", StringComparison.Ordinal)) return;
+                admitted.Set();                                               // synchronised on admission
+                go.Wait(10_000);                                              // the writer stalls on its link
+            };
+            var writer = System.Threading.Tasks.Task.Run(() => _r.RunQueued());
+            Assert.True(admitted.Wait(10_000), "control: the ON was admitted at its bytes");
+            Assert.Equal(new[] { "xmit 1" }, Keys(_r.Transport.Begun));       // it has begun
+            Assert.Empty(Keys(_r.Transport.Written));                         // and is not out
+            Assert.Equal(1, RigCount("KeyOnsBegun"));
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var release = System.Threading.Tasks.Task.Run(() => { _r.Rig.Transmit = false; });
+            Assert.True(release.Wait(5_000), "the release waited without bound for a stalled writer");
+            sw.Stop();
+            Assert.True(sw.ElapsedMilliseconds >= bound - 25, "the release did not wait its bound (" + sw.ElapsedMilliseconds + " ms)");
+
+            // At the release's return: the stalled ON had begun before the
+            // release was counted, and nothing else has begun.
+            Assert.Equal(new[] { "xmit 1" }, Keys(_r.Transport.Begun));
+            Assert.Empty(Keys(_r.Transport.Written));                         // Codex's observation, stated, not hidden
+            Assert.Equal(1, RigCount("KeyOnsBegun"));
+            Assert.Equal(1, RigCount("ReleasesThatWaitedForAKeyOn"));
+            Assert.Equal(1, RigCount("ReleasesPastAStalledKeyOn"));
+
+            go.Set();                                                         // the link moves
+            Assert.True(writer.Wait(10_000));
+            _r.RunQueued();
+            // After: the begun ON goes out and its OFF is the next key write.
+            Assert.Equal(new[] { "xmit 1", "xmit 0" }, Keys(_r.Transport.Begun));
+            Assert.Equal(new[] { "xmit 1", "xmit 0" }, Keys(_r.Transport.Written));
+            Assert.Equal(1, RigCount("KeyOnsBegun"));
+        }
+        finally { go.Set(); }
+    }
+
     // ── Repair round 2: "ended on its own" only for a real transmission the radio ended ──
 
     private void WithSpeakingController(Action<PttSafetyController> run)
