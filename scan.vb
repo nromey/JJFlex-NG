@@ -156,8 +156,13 @@ Friend Class scan
             DialogResult = DialogResult.None
             Return
         End If
-        ' The data is good.
-        StartLinearScan(low, high, incstr, Speed.Text)
+        ' The data is good. Refused when its connection has gone (#1364,
+        ' repair round 3): said, and the dialog closes, since there is no
+        ' radio left for it to set up.
+        If Not StartLinearScan(low, high, incstr, Speed.Text) Then
+            DialogResult = DialogResult.Cancel
+            Return
+        End If
         DialogResult = DialogResult.OK
     End Sub
 
@@ -266,8 +271,11 @@ Friend Class scan
 #Region "scan control"
     Dim startScanFreq, curScanFreq, endScanFreq, scanIncrement As UInt64
 
-    Friend Sub StartLinearScan(ByVal low As String, ByVal high As String, ByVal increment As String, ByVal speed As String)
+    Friend Function StartLinearScan(ByVal low As String, ByVal high As String, ByVal increment As String, ByVal speed As String) As Boolean
         Tracing.TraceLine("StartLinearScan:" & low & " " & high & " " & increment & " " & speed, TraceLevel.Info)
+        ' The connection the dialog was opened on must still be the live one
+        ' in hand (#1364, repair round 3): asked before anything is written.
+        If ScanStartRefused(scanOpenedOn, scanOpenedLink, "Linear scan") Then Return False
         ' LinearScan
         StopScan()
         ' The scan belongs to this connection (#1364, repair round 1).
@@ -295,7 +303,8 @@ Friend Class scan
         ' StartScan
         RigControl.Frequency = curScanFreq
         scanTimer.Start()
-    End Sub
+        Return True
+    End Function
 
     Friend Sub ScanTimer_Tick(ByVal sender As System.Object, ByVal e As System.EventArgs)
         curScanFreq += scanIncrement

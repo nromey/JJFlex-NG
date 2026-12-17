@@ -2559,6 +2559,8 @@ Module globals
                     If scanstate = scans.linear Then
                         If scan IsNot Nothing Then scan.StopScan()
                     Else
+                        ' Start asks whether this is still the connection (#1364, repair round 3).
+                        NoteScanDialogOpening()
                         scan.ShowDialog()
                     End If
                 End If
@@ -2586,6 +2588,7 @@ Module globals
                         Dim sd = SavedScans.Item(SelectScan.ItemIndex)
                         Select Case sd.Type
                             Case SavedScanData.ScanTypes.linear
+                                NoteScanDialogOpening()
                                 scan.doPreset(sd, True)
                         End Select
                     End If
@@ -3335,6 +3338,37 @@ Module globals
     ''' <summary>The connection the radio in hand is on now, or Nothing.</summary>
     Friend Function ScanLinkNow() As Object
         Return If(RigControl Is Nothing, Nothing, CType(RigControl.CurrentConnectionBinding, Object))
+    End Function
+
+    ''' <summary>
+    ''' The radio and connection a linear scan's dialog was opened on (#1364,
+    ''' repair round 3). Start asks whether they are still the ones in hand
+    ''' before it writes anything; the memory scan's dialog records its owner
+    ''' in <see cref="scanRadio"/> and <see cref="scanLink"/> before it opens.
+    ''' </summary>
+    Friend scanOpenedOn As FlexBase = Nothing
+    Friend scanOpenedLink As Object = Nothing
+
+    ''' <summary>A linear scan's dialog is about to open on the radio in hand.</summary>
+    Friend Sub NoteScanDialogOpening()
+        scanOpenedLink = ScanLinkNow()
+        scanOpenedOn = RigControl
+    End Sub
+
+    ''' <summary>
+    ''' Start, before anything is written (#1364, repair round 3): True when the
+    ''' connection <paramref name="startedOn"/> and <paramref name="startedLink"/>
+    ''' name is no longer the live one in hand, after saying so (DRAFT). Nothing
+    ''' has been written by then: no Running status, no tune, no timer.
+    ''' </summary>
+    Friend Function ScanStartRefused(startedOn As Object, startedLink As Object, which As String) As Boolean
+        If scan.ScanMayTouch(startedOn, RigControl, startedLink, ScanLinkNow(),
+                             RigControl IsNot Nothing AndAlso RigControl.IsConnected) Then Return False
+        Tracing.TraceLine(which & " Start: the radio connection its dialog was opened on is gone; nothing tuned, no scan started", TraceLevel.Info)
+        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.scan.start_connection_gone"),
+            Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
+            subject:=Radios.Speech.SpeechSubject.ScanStartRefused)
+        Return True
     End Function
 
     ''' <summary>Whether a scan may write to the radio in hand now: its own radio, on its own still-live connection.</summary>

@@ -51,6 +51,14 @@ Public Class MemoryScan
             Return
         End If
 
+        ' The connection this dialog was opened on must still be the live one
+        ' in hand (#1364, repair round 3): asked before anything is written,
+        ' with the owner recorded before the dialog opened. The dialog closes,
+        ' since there is no radio left for it to set up.
+        If ScanStartRefused(scanRadio, scanLink, "Memory scan") Then
+            DialogResult = System.Windows.Forms.DialogResult.Cancel
+            Return
+        End If
         Tracing.TraceLine("Start memory scan", TraceLevel.Info)
         scanstate = scans.memory
 #If 0 Then

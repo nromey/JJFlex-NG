@@ -198,6 +198,13 @@ namespace Radios.Speech
         public const string TransmitUnconfirmed = "transmit-unconfirmed";
 
         /// <summary>
+        /// A scan's Start was pressed after the connection its dialog was
+        /// opened on had gone (#1364, repair round 3): nothing was tuned and
+        /// no scan started. Critical; said once per press.
+        /// </summary>
+        public const string ScanStartRefused = "scan-start-refused";
+
+        /// <summary>
         /// The tune reminder (#860): the carrier has been up the set length.
         /// Critical, because a carrier left on is RF nobody means to be sending.
         /// Tune going off, however it goes, retires one still unheard, and a

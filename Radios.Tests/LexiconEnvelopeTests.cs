@@ -2439,6 +2439,10 @@ namespace Radios.Tests
                 // under SpeechSubject.UnbuiltKey.
                 "connect.cluster.not_available",
                 "connect.scan.resume_none_paused",
+                // Junk box 2026-12-15, batch 34 repair round 3 (#1364): Start
+                // pressed in a scan dialog after its connection has gone.
+                // DRAFT PROSE.
+                "connect.scan.start_connection_gone",
                 // DRAFT PROSE (#814): the no-log-file choice and the two
                 // standard file dialogs that follow it.
                 "logging.no_log_file.body",

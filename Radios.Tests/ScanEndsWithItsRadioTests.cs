@@ -110,7 +110,7 @@ namespace Radios.Tests
         public void A_scan_records_its_radio_when_it_starts_and_forgets_it_when_it_stops()
         {
             string scan = Vb("scan.vb");
-            string start = Member(scan, "Friend Sub StartLinearScan(", "End Sub");
+            string start = Member(scan, "Friend Function StartLinearScan(", "End Function");
             int stopFirst = start.IndexOf("StopScan()", StringComparison.Ordinal);
             int owner = start.IndexOf("scanRadio = RigControl", StringComparison.Ordinal);
             int link = start.IndexOf("scanLink = ScanLinkNow()", StringComparison.Ordinal);
@@ -129,6 +129,46 @@ namespace Radios.Tests
             string globals = Vb("globals.vb");
             int memOwner = globals.IndexOf("scanLink = ScanLinkNow()\n                            scanRadio = RigControl\n                            MemoryScan.ShowDialog()", StringComparison.Ordinal);
             Assert.True(memOwner > 0, "the memory scan records its radio before its dialog opens");
+        }
+
+        [Fact]
+        public void Start_asks_whether_its_connection_is_still_the_live_one_before_it_writes_anything()
+        {
+            // Repair round 3 (Codex's re-check of #1364): both Starts wrote the
+            // Running status and tuned before any question, so a Start pressed
+            // after the radio dropped tuned no radio, or a radio connected since.
+            string scan = Vb("scan.vb");
+            string linear = Member(scan, "Friend Function StartLinearScan(", "End Function");
+            int ask = linear.IndexOf("If ScanStartRefused(scanOpenedOn, scanOpenedLink, \"Linear scan\") Then Return False", StringComparison.Ordinal);
+            Assert.True(ask > 0, "the linear Start no longer asks");
+            foreach (string write in new[] { "StopScan()", "scanLink = ScanLinkNow()", "StatusBox.Write(\"Scan\", Running)",
+                                             "RigControl.Frequency = curScanFreq", "scanTimer.Start()" })
+                Assert.True(linear.IndexOf(write, StringComparison.Ordinal) > ask, write + " comes before the question");
+            string button = Member(scan, "Private Sub StartButton_Click(", "End Sub");
+            Assert.Contains("If Not StartLinearScan(low, high, incstr, Speed.Text) Then", button, StringComparison.Ordinal);
+
+            string memory = Member(Vb("MemoryScan.vb"), "Private Sub StartButton_Click(", "End Sub");
+            int memAsk = memory.IndexOf("If ScanStartRefused(scanRadio, scanLink, \"Memory scan\") Then", StringComparison.Ordinal);
+            Assert.True(memAsk > 0, "the memory Start no longer asks");
+            foreach (string write in new[] { "scanstate = scans.memory", "StatusBox.Write(\"Scan\", Running)",
+                                             "RigControl.SelectMemoryByName(memories(memoryID))", "scanTimer.Start()" })
+                Assert.True(memory.IndexOf(write, StringComparison.Ordinal) > memAsk, write + " comes before the question");
+
+            // The rule is the ticks' own, on the connection the dialog was opened on.
+            string globals = Vb("globals.vb");
+            string refused = Member(globals, "Friend Function ScanStartRefused(", "End Function");
+            Assert.Contains("If scan.ScanMayTouch(startedOn, RigControl, startedLink, ScanLinkNow(),", refused, StringComparison.Ordinal);
+            Assert.Contains("connect.scan.start_connection_gone", refused, StringComparison.Ordinal);   // its own DRAFT sentence
+            Assert.Equal(3, CountOf(globals, "NoteScanDialogOpening()"));        // its definition and both linear dialog doors
+            Assert.True(globals.IndexOf("NoteScanDialogOpening()\n                        scan.ShowDialog()", StringComparison.Ordinal) > 0);
+            Assert.True(globals.IndexOf("NoteScanDialogOpening()\n                                scan.doPreset(sd, True)", StringComparison.Ordinal) > 0);
+        }
+
+        private static int CountOf(string src, string what)
+        {
+            int n = 0;
+            for (int i = src.IndexOf(what, StringComparison.Ordinal); i >= 0; i = src.IndexOf(what, i + 1, StringComparison.Ordinal)) n++;
+            return n;
         }
 
         private static string Vb(string name) =>

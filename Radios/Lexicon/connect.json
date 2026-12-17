@@ -377,6 +377,8 @@
   "connect.row.unnamed": "Unnamed",
   "connect.scan.caption": "Scan",
   "connect.scan.resume_none_paused": {"text": "There is no paused scan to resume. Pausing a scan isn't available yet.", "delivery": null},
+  "_note_scan_start_connection_gone": "DRAFT (junk box batch 34 lane A repair round 3, 2026-12-16): said when Start is pressed in the scan or memory scan dialog after the radio connection the dialog was opened on has gone (dropped, closed, or replaced by a reconnect). Nothing was tuned and no scan started. For Codex to word.",
+  "connect.scan.start_connection_gone": {"text": "The radio connection this scan was set up on has gone, so the scan did not start.", "delivery": null},
   "connect.scan.end_must_exceed_start": "The ending frequency must exceed the starting frequency.",
   "connect.scan.increment_range": "The increment must be in kHz, 0.01 through 999.99",
   "connect.scan.invalid_end": "Invalid ending frequency.",
