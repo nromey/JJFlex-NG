@@ -47,7 +47,15 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         typeof(CheckYourAudioDialog).GetNestedType("AudioCheckSession", BindingFlags.NonPublic)
         ?? throw new InvalidOperationException("production type CheckYourAudioDialog.AudioCheckSession is missing");
 
-    private enum Answer { Accept, Refuse, Silent, Hold }
+    /// <summary>
+    /// How the radio answers. <see cref="AlreadySet"/> is the radio's 0x50000043,
+    /// as an 8600 answered a repeated, unchanged rfpower=0 (repair round three);
+    /// <see cref="AlreadySetAfterReport"/> sends the status of the value written
+    /// first, as that radio did, 3 ms ahead of the answer.
+    /// </summary>
+    private enum Answer { Accept, Refuse, Silent, Hold, AlreadySet, AlreadySetAfterReport }
+
+    private const uint AlreadySetCode = 0x50000043;
 
     /// <summary>One check start against one fake radio.</summary>
     private sealed class Bench : IDisposable
@@ -109,8 +117,19 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             var answer = Answers.FirstOrDefault(a => command.StartsWith(a.Key, StringComparison.Ordinal)).Value;
             if (answer == Answer.Silent) return;
             if (answer == Answer.Hold) { lock (Held) Held.Add((command, seq)); return; }
+            if (answer is Answer.AlreadySet or Answer.AlreadySetAfterReport)
+            {
+                if (answer == Answer.AlreadySetAfterReport)
+                    RadioReports(command.Substring("transmit set ".Length));
+                SendCode(seq, AlreadySetCode);
+                return;
+            }
             Send(seq, answer == Answer.Refuse);
         }
+
+        private void SendCode(int seq, uint code) =>
+            typeof(Radio).GetMethod("ParseReply", Any)!.Invoke(R.Radio,
+                new object[] { "R" + seq + "|" + code.ToString("X") + "|" });
 
         private void Send(int seq, bool refuse)
         {
@@ -1107,6 +1126,82 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.Equal(1, gates);
             Assert.True(b.Ptt.IsTransmitting);
             Assert.Contains("Transmitting", said());
+        });
+    }
+
+    // ── Repair round three, step 4: the radio's 0x50000043 ────────────────
+
+    [Fact]
+    public void An_already_set_answer_with_the_radios_own_report_of_the_value_counts_as_accepted()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroRf] = Answer.AlreadySetAfterReport;
+            b.Answers[ZeroTune] = Answer.AlreadySetAfterReport;
+
+            Assert.True(b.Start());
+
+            Assert.True(b.KeyWritten, "a zero the radio reported and answered as already set must key: " + string.Join(" / ", b.Commands));
+            Assert.Equal(0, b.R.Radio.RFPower);
+        });
+    }
+
+    [Fact]
+    public void An_already_set_answer_with_no_report_of_the_value_is_a_refusal()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroRf] = Answer.AlreadySet;
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void An_already_set_answer_with_a_report_of_another_value_is_a_refusal()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            b.Answers["transmit set rfpower=10"] = Answer.AlreadySet;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                // The radio reports its 50 again just before it answers the 10.
+                if (msg.Contains("|transmit set rfpower=10", StringComparison.Ordinal)) b.RadioReports("rfpower=50");
+            };
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void An_already_set_answer_is_not_accepted_on_a_reading_FlexLib_cached_before_the_radio_answered()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The operator's Dummy Load whose zero the radio refused: FlexLib's
+            // reading says zero, the radio never did. The check's zero is then
+            // answered 0x50000043, with no report: the code and a cached reading
+            // are not the radio's word.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            b.Answers[ZeroRf] = Answer.AlreadySet;
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
         });
     }
 }

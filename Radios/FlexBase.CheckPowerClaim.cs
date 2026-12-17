@@ -207,6 +207,43 @@ public sealed class CheckPowerClaim
         }
     }
 
+    /// <summary>
+    /// The radio's answer 0x50000043 to a power write (#1444, repair round
+    /// three). FlexLib's error table does not name it, and it has been seen both
+    /// for a repeated, unchanged <c>transmit set rfpower=0</c> on an 8600
+    /// (2026-11-06, the status confirming 0 arriving just before the answer) and
+    /// for a refused key request (AetherSDR's notes), so the code alone is never
+    /// read as "already set".
+    /// </summary>
+    internal const uint AlreadySetAnswer = 0x50000043;
+
+    /// <summary>
+    /// True when the radio's answer to the check's own power write
+    /// <paramref name="command"/> may count as accepted although it is not
+    /// success (repair round three): only the code
+    /// <see cref="AlreadySetAnswer"/>, and only when the radio's own report since
+    /// the claim opened says the very value the command asked for. Never on the
+    /// code alone, and never on a reading FlexLib may have cached before the
+    /// radio answered.
+    /// </summary>
+    internal bool AlreadySetConfirmed(string command, uint code)
+    {
+        if (code != AlreadySetAnswer) return false;
+        var change = PowerRoute.Classify(command);
+        if (change == null || change.Value.Other != null) return false;
+        lock (_gate)
+        {
+            bool rf = change.Value.Rf == null || _rfReported == change.Value.Rf;
+            bool tune = change.Value.Tune == null || _tuneReported == change.Value.Tune;
+            bool confirmed = rf && tune;
+            Tracing.TraceLine("Check power " + Name + ": '" + command + "' answered 0x50000043; "
+                + (confirmed ? "the radio's own report says that value, so it counts as accepted"
+                    : "no report of that value from the radio, so it is not accepted"),
+                confirmed ? System.Diagnostics.TraceLevel.Info : System.Diagnostics.TraceLevel.Warning);
+            return confirmed;
+        }
+    }
+
     /// <summary>Which commands are power routes, and what they write (#1444, repair round three). Pure.</summary>
     internal static class PowerRoute
     {
@@ -259,11 +296,21 @@ public sealed class CheckPowerClaim
         }
     }
 
+    // The last transmit and tune power the radio reported since the claim opened
+    // (repair round three), for an "already set" answer to the check's own write.
+    private int? _rfReported, _tuneReported;
+
     private void OnReport(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == "TunePower")
+        {
+            lock (_gate) _tuneReported = Radio.TunePower;
+            return;
+        }
         if (e.PropertyName != "RFPower") return;
         lock (_gate)
         {
+            _rfReported = Radio.RFPower;
             if (_state == 2 || !_armed || _rf == null) return;
             int now = Radio.RFPower;
             if (now != _rf)

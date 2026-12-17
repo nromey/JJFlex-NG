@@ -122,7 +122,10 @@ public partial class FlexBase
             return TraceCheckPower(name, CheckPowerWriteAnswer.No(gate.FirstRefusal ?? "the power write was withheld"));
         if (gate.Ran == 0)
             return TraceCheckPower(name, CheckPowerWriteAnswer.No("no power write went out"));
-        string? failure = await replies.FirstFailureAsync(RestoreWriteWait).ConfigureAwait(false);
+        // An "already set" answer counts only with the radio's own report of the
+        // value (repair round three), judged by the claim that saw the reports.
+        string? failure = await replies.FirstFailureAsync(RestoreWriteWait,
+            claim == null ? null : claim.AlreadySetConfirmed).ConfigureAwait(false);
         if (failure != null)
             return TraceCheckPower(name, CheckPowerWriteAnswer.No(failure));
         // Accepted on a connection that has since fallen is not a radio to key.
