@@ -1047,6 +1047,146 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Null(new AudioOutputConfig().NoiseFavouritesKnownOnDisk);
     }
 
+    // ── Repair round five, Step 1 (Codex's fourth recheck of d1e847d0): a file that cannot be read is never read
+    // as an empty list. A failed read is unknown: no claim ends, nothing is written from it, no baseline moves.
+
+    /// <summary>Another handle that refuses every read and every write, as Codex's probe held it.</summary>
+    private FileStream HoldExclusively() => new(ConfigFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    /// <summary>The file cut off part way, as a reader can find it while another instance is still writing it.</summary>
+    private void CutTheFileShort()
+    {
+        var bytes = File.ReadAllBytes(ConfigFile);
+        File.WriteAllBytes(ConfigFile, bytes.Take(bytes.Length / 2).ToArray());
+    }
+
+    [Fact]
+    public void Escape_while_the_file_cannot_be_read_says_settings_stay_changed_and_leaves_the_layers_add()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Codex's case: an empty entry list, the layer's add of NR4 saved, the file held with exclusive sharing,
+        // Escape during the hold. The read is unknown, so the layer's NR4 cannot be taken back, and "Noise layer
+        // closed." alone would be false: NR4 is still on disk.
+        OtherInstanceSets("nr2");
+        OtherInstanceSets();                                          // the file exists and holds no favourite
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleFavourite("nr4", Layer);                       // the layer's NR4 in, saved
+        Assert.Equal(new[] { "nr4" }, OnDisk());
+        bool restored;
+        using (HoldExclusively())
+            restored = f.Noise.RestoreSnapshot(snap, Layer);         // Escape during the hold
+        Assert.Equal(new[] { "nr4" }, OnDisk());
+        Assert.Equal(new[] { "nr4" }, Engines(f.Config.NoiseFavourites));
+        Assert.Equal(new[] { "nr4//" }, Ids(f.Config.NoiseFavouritesKnownOnDisk!));   // the baseline did not move
+        Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored_nothing_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_after_a_failed_read_never_writes_from_this_copy_even_when_the_file_reads_again()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The layer adds NR4; another instance renames it, which ends the layer's claim. Escape's read fails, and
+        // the file is readable again a moment later. Judging the claim from this copy (which still shows NR4 as
+        // the layer left it) and writing the put-back would erase the other instance's renamed NR4.
+        OtherInstanceSets("nr2");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleFavourite("nr4", Layer);
+        var seen = AudioOutputConfig.Load(_root).NoiseFavourites;
+        var renamed = AudioOutputConfig.CopyNoiseFavourites(seen);
+        renamed.Single(x => x.EngineId == "nr4").Name = "Other";
+        Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, seen, renamed));
+        bool failNext = true;
+        f.Noise.PersistFavourites = (before, after) =>
+        {
+            if (failNext) { failNext = false; return null; }         // Escape's read finds the file unreadable
+            return AudioOutputConfig.WriteNoiseFavourites(_root, before, after);
+        };
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2//", "nr4//Other" }, Ids(AudioOutputConfig.Load(_root).NoiseFavourites));
+        Assert.Equal("audio.noise_layer.restored_nothing_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_favourite_change_over_a_file_cut_short_writes_nothing_and_is_tried_again_once_it_reads()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // A read that fails for a reason other than a lock, with a write that would succeed: the writer must not
+        // take the defaults it fell back to as the list on disk and write them, with the rest of the config, over
+        // the file.
+        var root = AudioOutputConfig.Load(_root);
+        root.PcOutputVolumeDb = -6;
+        root.Save(_root);
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr2", "home");                      // NR2 in, saved: this copy knows the disk
+        Assert.Equal(new[] { "nr2" }, OnDisk());
+        var good = File.ReadAllBytes(ConfigFile);
+        CutTheFileShort();
+        var cut = File.ReadAllBytes(ConfigFile);
+        f.Noise.ToggleFavourite("nr4", "home");                      // cannot read: writes nothing
+        Assert.Equal(cut, File.ReadAllBytes(ConfigFile));
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+        File.WriteAllBytes(ConfigFile, good);                         // the other writer finishes
+        f.Noise.ToggleFavourite("nnr", "home");                      // the change that could not be written is tried again
+        Assert.Equal(new[] { "nr2", "nr4", "nnr" }, OnDisk());
+        Assert.Equal(-6, AudioOutputConfig.Load(_root).PcOutputVolumeDb);
+    }
+
+    [Fact]
+    public void The_writer_refuses_a_file_it_cannot_read_and_a_load_does_not_know_its_list()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        CutTheFileShort();
+        var cut = File.ReadAllBytes(ConfigFile);
+        Assert.Null(AudioOutputConfig.WriteNoiseFavourites(_root, new List<NoiseFavourite>(), new[] { new NoiseFavourite { EngineId = "nr4" } }));
+        Assert.Null(AudioOutputConfig.ReadNoiseFavourites(_root));
+        Assert.Equal(cut, File.ReadAllBytes(ConfigFile));
+        Assert.Null(AudioOutputConfig.Load(_root).NoiseFavouritesKnownOnDisk);   // the defaults are not the list on disk
+        // With no file at all there is nothing to fail to read: the empty list is the truth.
+        File.Delete(ConfigFile);
+        Assert.NotNull(AudioOutputConfig.ReadNoiseFavourites(_root));
+        Assert.NotNull(AudioOutputConfig.Load(_root).NoiseFavouritesKnownOnDisk);
+    }
+
+    [Fact]
+    public void Settings_Apply_while_the_file_cannot_be_read_moves_nothing()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Settings (no radio, its own copy) opened on NR2; Home since saved NR4. Settings applies with no favourite
+        // edit while the file cannot be read: neither copy may take an empty list, or Settings' older one.
+        OtherInstanceSets("nr2");
+        var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr4", "home");                      // the window's copy takes the list on disk: NR2, NR4
+        Assert.Equal(new[] { "nr2", "nr4" }, OnDisk());
+        var liveList = f.Config.NoiseFavourites;
+        using (HoldExclusively())
+            Assert.Null(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, f.Config, _root));
+        Assert.Same(liveList, f.Config.NoiseFavourites);
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+        Assert.Equal(new[] { "nr2//", "nr4//" }, Ids(f.Config.NoiseFavouritesKnownOnDisk!));
+        Assert.Equal(new[] { "nr2" }, Engines(chosen.NoiseFavourites));
+    }
+
+    [Fact]
+    public void The_layers_entry_while_the_file_cannot_be_read_keeps_this_copys_list()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        OtherInstanceSets("nr2");
+        using var f = WiredFixture();
+        f.Noise.ToggleFavourite("nr4", "home");
+        NoiseSnapshot snap;
+        using (HoldExclusively())
+            snap = f.Noise.TakeSnapshot();
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(snap.Favourites));
+        Assert.Equal(new[] { "nr2", "nr4" }, Engines(f.Config.NoiseFavourites));
+        Assert.Equal(new[] { "nr2//", "nr4//" }, Ids(f.Config.NoiseFavouritesKnownOnDisk!));
+    }
+
     // ── Repair round four, Step 2: the notice says settings stay changed exactly when another writer's change stands ──
     // Its absence in every one-instance case is the sweep below (341 sequences); these are the controls for its presence.
 

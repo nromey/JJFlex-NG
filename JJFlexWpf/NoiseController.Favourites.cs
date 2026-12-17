@@ -169,12 +169,15 @@ namespace JJFlexWpf
         /// <summary>
         /// The list as it stands where every instance reads it, through the one writer with nothing to change, which
         /// writes nothing; this config's own copy when no store is wired (a test) or the file cannot be read.
-        /// <paramref name="read"/> says which.
+        /// <paramref name="read"/> says which. <paramref name="unknown"/> says the store is wired and could not read
+        /// the file (repair round five, Codex's fourth recheck): the copy returned is then only this instance's
+        /// view, never evidence of what is on disk, so no claim may end and nothing may be written from it.
         /// </summary>
-        private List<NoiseFavourite> FavouritesOnDisk(AudioOutputConfig config, out bool read)
+        private List<NoiseFavourite> FavouritesOnDisk(AudioOutputConfig config, out bool read, out bool unknown)
         {
             var found = PersistFavourites?.Invoke(Array.Empty<NoiseFavourite>(), Array.Empty<NoiseFavourite>());
             read = found != null;
+            unknown = PersistFavourites != null && found == null;
             if (found == null) return AudioOutputConfig.CopyNoiseFavourites(config.NoiseFavourites);
             // Every caller makes the copy the list on disk (the layer's entry, Escape), so a change that failed to
             // save is either there by now or gone from the copy too: nothing is left to try again.
@@ -207,9 +210,19 @@ namespace JJFlexWpf
         {
             // Read whether or not the layer owns anything: the closing sentence is chosen from the list that
             // stands after the put-back, and another instance may have changed it (repair round two, Step 2).
-            var start = FavouritesOnDisk(config, out onDisk);
+            var start = FavouritesOnDisk(config, out onDisk, out bool unknown);
             standing = start;
             if (snap.LayerFavourites.Count == 0) return null;
+            if (unknown)
+            {
+                // The file could not be read (repair round five): no claim is judged from this copy, and nothing is
+                // put back, so the layer's own changes stay where they were last known to be. The closing sentence
+                // compares this copy with the entry list: a favourite the layer still owns and could not put back
+                // leaves the copy unlike the entry list (putting back onto the entry list itself changes nothing),
+                // so the close says some noise settings stay changed, and never "closed" alone.
+                snap.LayerFavourites.Clear();
+                return null;
+            }
             ForgetOverwrittenFavourites(snap, start);
             var target = PutBackFromEntry(start, snap.Favourites, snap.LayerFavourites.Keys.ToHashSet());
             snap.LayerFavourites.Clear();

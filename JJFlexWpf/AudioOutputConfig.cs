@@ -667,6 +667,10 @@ namespace JJFlexWpf
         /// changed nothing, and must not become the caller's to take back). Null when there is no root or the
         /// write failed. Nothing is written when the caller changed nothing, or when its change was already there;
         /// so a call whose two lists are the same is a read.
+        /// Null, too, when the file exists and could not be read (repair round five, Codex's fourth recheck): the
+        /// defaults a failed read falls back to are not the list on disk, so they are never returned as a read, and
+        /// never written, with the rest of the default config, over the file. A read that failed is unknown, not
+        /// empty.
         /// </remarks>
         public static NoiseFavouritesWrite? WriteNoiseFavourites(string rootConfigDir,
             IReadOnlyList<NoiseFavourite>? before, IReadOnlyList<NoiseFavourite>? after)
@@ -674,7 +678,12 @@ namespace JJFlexWpf
             if (string.IsNullOrWhiteSpace(rootConfigDir)) return null;
             try
             {
-                var root = Load(rootConfigDir);
+                var root = Load(rootConfigDir, out bool unreadable);
+                if (unreadable)
+                {
+                    Trace.WriteLine("AudioOutputConfig: the noise favourites were not read or written: the settings file could not be read");
+                    return null;
+                }
                 var was = CopyNoiseFavourites(root.NoiseFavourites);
                 if (NoiseFavouritesMerge.Same(before, after)) return new NoiseFavouritesWrite(was, CopyNoiseFavourites(was));
                 root.NoiseFavourites = NoiseFavouritesMerge.Merge(before, after, root.NoiseFavourites);
@@ -731,6 +740,9 @@ namespace JJFlexWpf
             var written = edited ? CommitSettingsFavourites(chosen, atOpen, rootConfigDir) : null;
             if (edited && written == null && !string.IsNullOrWhiteSpace(rootConfigDir)) return null;   // the write failed
             var onDisk = written?.After ?? (edited ? null : ReadNoiseFavourites(rootConfigDir));
+            // The file could not be read (repair round five): what is on disk is unknown, so neither copy takes a
+            // list from the read, and no baseline moves. Settings' own copy is unchanged, as it was not edited.
+            if (onDisk == null && !string.IsNullOrWhiteSpace(rootConfigDir)) return null;
             IReadOnlyList<NoiseFavourite> standing = onDisk ?? chosen.NoiseFavourites;
             if (!NoiseFavouritesMerge.Same(standing, chosen.NoiseFavourites)) chosen.NoiseFavourites = CopyNoiseFavourites(standing);
             if (live != null && !ReferenceEquals(live, chosen) && !NoiseFavouritesMerge.Same(standing, live.NoiseFavourites))
@@ -1089,9 +1101,18 @@ namespace JJFlexWpf
         /// version-stamped, because a config that skipped the migration would
         /// be written back to disk still carrying legacy source keys.
         /// </summary>
-        public static AudioOutputConfig Load(string configDir)
+        public static AudioOutputConfig Load(string configDir) => Load(configDir, out _);
+
+        /// <summary>
+        /// As <see cref="Load(string)"/>, and says whether a settings file exists that could not be read
+        /// (<paramref name="unreadable"/>): locked, cut short by another instance's write still in progress, or
+        /// corrupt. The config returned then is not what the disk holds (it is the defaults, or an older sibling
+        /// copy), so its favourites are not known to be the list on disk (repair round five, Codex's fourth
+        /// recheck: a locked file at Escape was read as an empty list).
+        /// </summary>
+        private static AudioOutputConfig Load(string configDir, out bool unreadable)
         {
-            AudioOutputConfig config = LoadCore(configDir);
+            AudioOutputConfig config = LoadCore(configDir, out unreadable);
             // Idempotent and version-guarded: ReadFrom has usually done this
             // already, and this call is what catches the default-construction
             // paths below.
@@ -1104,8 +1125,10 @@ namespace JJFlexWpf
             {
                 if (!c.WriteTo(canonical)) throw new IOException("the moved config could not be saved");
             });
-            // The favourites it holds are the file's (none when there is no file).
-            config.NoteNoiseFavouritesOnDisk(config.NoiseFavourites);
+            // The favourites it holds are the file's (none when there is no file), unless the file could not be
+            // read: then what the disk holds is unknown, and the defaults must not become the baseline a later
+            // favourite change is applied onto (repair round five).
+            if (!unreadable) config.NoteNoiseFavouritesOnDisk(config.NoiseFavourites);
             return config;
         }
 
@@ -1119,8 +1142,15 @@ namespace JJFlexWpf
                 Trace.WriteLine($"AudioOutputConfig: the countdown was on the old default of {was} beats; it is now {Countdown.Seconds}.");
         }
 
-        private static AudioOutputConfig LoadCore(string configDir)
+        /// <summary>
+        /// The config as the files hold it. <paramref name="unreadable"/> is set when the file the result should
+        /// have come from exists and could not be read: the canonical copy (when no newer legacy copy was read and
+        /// healed forward), or the only copy. The fallbacks below are unchanged for every caller that does not ask;
+        /// only the favourites' one writer refuses to write over a file it could not read (repair round five).
+        /// </summary>
+        private static AudioOutputConfig LoadCore(string configDir, out bool unreadable)
         {
+            unreadable = false;
             string canonicalDir = CanonicalDir(configDir);
             string path = Path.Combine(canonicalDir, FileName);
             string? legDir = LegacyDir(canonicalDir);
@@ -1150,12 +1180,22 @@ namespace JJFlexWpf
                         fromLegacy.WriteTo(canonicalDir);
                         return fromLegacy;
                     }
-                    return ReadFrom(path) ?? new AudioOutputConfig();
+                    var canonical = ReadFrom(path);
+                    unreadable = canonical == null;
+                    return canonical ?? new AudioOutputConfig();
                 }
-                return ReadFrom(path) ?? ReadFrom(legPath!) ?? new AudioOutputConfig();
+                var newest = ReadFrom(path);
+                if (newest != null) return newest;
+                unreadable = true;   // an older legacy copy may stand in, but it is not what the canonical file holds
+                return ReadFrom(legPath!) ?? new AudioOutputConfig();
             }
 
-            if (canonicalExists) return ReadFrom(path) ?? new AudioOutputConfig();
+            if (canonicalExists)
+            {
+                var only = ReadFrom(path);
+                unreadable = only == null;
+                return only ?? new AudioOutputConfig();
+            }
 
             if (legacyExists)
             {
@@ -1167,6 +1207,7 @@ namespace JJFlexWpf
                     fromLegacy.WriteTo(canonicalDir);
                     return fromLegacy;
                 }
+                unreadable = true;
             }
             return new AudioOutputConfig();
         }

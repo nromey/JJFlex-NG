@@ -221,7 +221,7 @@ namespace JJFlexWpf
                 // The favourites as they stand where every instance reads them, not this copy's view of them
                 // (repair round two, Step 2): Escape compares the list after its put-back with this, and the
                 // layer's own favourite key starts from it. This copy takes it too.
-                var onDisk = FavouritesOnDisk(c, out bool read);
+                var onDisk = FavouritesOnDisk(c, out bool read, out _);
                 if (TakeFavourites(c, onDisk, read))
                     PublishSharedDelays();   // the favourites are the shared delay's set (#873)
                 snap.Favourites = AudioOutputConfig.CopyNoiseFavourites(onDisk);
