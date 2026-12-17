@@ -162,12 +162,18 @@ namespace JJFlexWpf.Dialogs
                 // Typing undone: the shown radio's own figures come back.
                 if (_typedProfileRadioId != null && !string.IsNullOrEmpty(_currentProfileRadioId))
                     SetSixtyBoxes(OwnSixtyFiguresText(_currentProfileRadioId!));
-                _typedProfileRadioId = null;
-                _sixtyTextAtTyping = null;
+                EndTypedSerial();
                 return;
             }
             if (string.Equals(id, _typedProfileRadioId, System.StringComparison.OrdinalIgnoreCase)) return;
-            if (_typedProfileRadioId == null) StashCurrentProfileEdit();   // the shown radio's edits stay its own
+            if (_typedProfileRadioId == null)
+            {
+                StashCurrentProfileEdit();   // the shown radio's edits stay its own
+                // ...and are the baseline for what the operator changes for the typed
+                // radio (repair round 4, item 10).
+                _profileEditAtTyping = !string.IsNullOrEmpty(_currentProfileRadioId)
+                    && _pendingProfileEdits.TryGetValue(_currentProfileRadioId!, out var atTyping) ? atTyping.Copy() : null;
+            }
             var (show, baseline) = TypedSerialFigures.Retarget(SixtyBoxesNow(), _sixtyTextAtTyping, OwnSixtyFiguresText(id!));
             _typedProfileRadioId = id;
             _sixtyTextAtTyping = baseline;
@@ -179,6 +185,7 @@ namespace JJFlexWpf.Dialogs
         {
             _typedProfileRadioId = null;
             _sixtyTextAtTyping = null;
+            _profileEditAtTyping = null;
         }
 
         /// <summary>

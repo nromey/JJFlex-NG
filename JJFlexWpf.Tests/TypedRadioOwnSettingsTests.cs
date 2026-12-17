@@ -1,0 +1,113 @@
+using System;
+using System.Linq;
+using System.Reflection;
+using JJFlexWpf.Dialogs;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #1161 repair round 4, item 10: a serial typed into the Per-radio settings picker
+/// got every control's value copied from the radio loaded before it (its connection
+/// preference and fixed port among them), because only the 60 m boxes are
+/// retargeted to the typed radio. Its stash now takes from the screen only what the
+/// operator changed since the typing began, and is otherwise the typed radio's own.
+/// </summary>
+/// <remarks>Windowless: an MTA thread throughout, and only the dialog's plain edit
+/// record, reached by reflection. No SettingsDialog, control or window is built.</remarks>
+public sealed class TypedRadioOwnSettingsTests
+{
+    private static readonly Type EditType =
+        typeof(SettingsDialog).GetNestedType("RadioProfileEdit", BindingFlags.NonPublic)!;
+
+    private static readonly MethodInfo Merge =
+        typeof(SettingsDialog).GetMethod("MergeTypedRadioEdit", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    private static object Edit(Action<dynamic>? set = null)
+    {
+        object e = Activator.CreateInstance(EditType, nonPublic: true)!;
+        set?.Invoke(new EditSetter(e));
+        return e;
+    }
+
+    private static object? Field(object e, string name) => EditType.GetField(name)!.GetValue(e);
+
+    private static object Merged(object screen, object? atTyping, object own) =>
+        Merge.Invoke(null, new[] { screen, atTyping, own })!;
+
+    /// <summary>A's settings at typing: hole punch on a fixed port. B's own: automatic,
+    /// no port. Nothing changed since typing: B keeps its own.</summary>
+    [Fact]
+    public void Switching_rows_does_not_copy_the_loaded_radios_settings_into_the_typed_one()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object a = Edit(e => { e.Preference = RadioConnectionPreference.HolePunch; e.PunchPortText = "4999"; e.AllowRemotePort = true; });
+        object screen = Edit(e => { e.Preference = RadioConnectionPreference.HolePunch; e.PunchPortText = "4999"; e.AllowRemotePort = true; });
+        object b = Edit(e => { e.Preference = RadioConnectionPreference.Auto; e.PunchPortText = ""; e.AllowRemotePort = false; });
+        object m = Merged(screen, a, b);
+        Assert.Equal(RadioConnectionPreference.Auto, Field(m, "Preference"));
+        Assert.Equal("", Field(m, "PunchPortText"));
+        Assert.Equal(false, Field(m, "AllowRemotePort"));
+    }
+
+    [Fact]
+    public void Control_a_setting_changed_after_typing_is_the_typed_radios()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object a = Edit(e => { e.Preference = RadioConnectionPreference.HolePunch; e.NicknameText = "Shack"; e.LoadedNickname = "Shack"; });
+        object screen = Edit(e => { e.Preference = RadioConnectionPreference.ForwardOnly; e.NicknameText = "Field"; e.LoadedNickname = "Shack"; });
+        object b = Edit(e => { e.Preference = RadioConnectionPreference.Auto; e.NicknameText = ""; e.LoadedNickname = ""; });
+        object m = Merged(screen, a, b);
+        Assert.Equal(RadioConnectionPreference.ForwardOnly, Field(m, "Preference"));
+        Assert.Equal("Field", Field(m, "NicknameText"));
+        Assert.Equal("", Field(m, "LoadedNickname"));   // dirty against the typed radio's own name
+    }
+
+    [Fact]
+    public void With_no_typing_seen_the_typed_radio_keeps_all_its_own()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object screen = Edit(e => e.Preference = RadioConnectionPreference.HolePunch);
+        object b = Edit(e => e.Preference = RadioConnectionPreference.Auto);
+        Assert.Equal(RadioConnectionPreference.Auto, Field(Merged(screen, null, b), "Preference"));
+    }
+
+    /// <summary>The class, not the list: every field of the edit record except the
+    /// figures (settled box by box elsewhere) and the loaded name is judged by the
+    /// rule, so a field added later cannot be copied from the loaded radio unnoticed.</summary>
+    [Fact]
+    public void Every_setting_on_the_record_follows_the_rule()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var exempt = new[] { "SixtyChannelText", "SixtySegmentText", "LoadedNickname", "NoPhysicalAccessTouched" };
+        var fields = EditType.GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => !exempt.Contains(f.Name)).ToList();
+        Assert.True(fields.Count >= 11, "the scan sees the record's fields");
+        foreach (var f in fields)
+        {
+            object at = Edit(), own = Edit(), screen = Edit();
+            object v1 = Sample(f.FieldType, 1), v2 = Sample(f.FieldType, 2);
+            f.SetValue(at, v1); f.SetValue(screen, v1); f.SetValue(own, v2);
+            Assert.True(Equals(v2, f.GetValue(Merged(screen, at, own))), f.Name + ": unchanged since typing, so the typed radio's own");
+            f.SetValue(screen, v2); f.SetValue(own, v1);
+            Assert.True(Equals(v2, f.GetValue(Merged(screen, at, own))), f.Name + ": changed since typing, so the operator's");
+        }
+    }
+
+    private static object Sample(Type t, int n) =>
+        t == typeof(string) ? "s" + n
+        : t == typeof(bool) ? n == 2
+        : t.IsEnum ? Enum.GetValues(t).GetValue(n % Enum.GetValues(t).Length)!
+        : throw new InvalidOperationException("no sample for " + t);
+
+    private sealed class EditSetter : System.Dynamic.DynamicObject
+    {
+        private readonly object _e;
+        public EditSetter(object e) => _e = e;
+        public override bool TrySetMember(System.Dynamic.SetMemberBinder binder, object? value)
+        {
+            EditType.GetField(binder.Name)!.SetValue(_e, value);
+            return true;
+        }
+    }
+}

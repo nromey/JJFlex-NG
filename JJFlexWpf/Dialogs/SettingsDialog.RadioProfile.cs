@@ -65,6 +65,87 @@ namespace JJFlexWpf.Dialogs
             /// "the user changed it", not "the stored mirror disagrees with the
             /// radio's live name".</summary>
             public string LoadedNickname = "";
+
+            public RadioProfileEdit Copy() => (RadioProfileEdit)MemberwiseClone();
+        }
+
+        /// <summary>The loaded radio's edits as they stood when a serial was first typed
+        /// into the picker: the baseline that says which controls the operator changed
+        /// for the typed radio (#1161 repair round 4, item 10). Null while no serial is typed.</summary>
+        private RadioProfileEdit? _profileEditAtTyping;
+
+        /// <summary>
+        /// What a typed radio's stash gets (#1161 repair round 4, item 10). While a serial
+        /// is typed, only the 60 m boxes are retargeted to it; every other control still
+        /// shows the radio loaded before. So a control is taken from the screen only when
+        /// the operator changed it since the typing began (it is then their choice for
+        /// the typed radio), and is otherwise the typed radio's own; the same rule as the
+        /// figures, box by box. Until round 4 every control was copied, so switching rows
+        /// gave the typed radio the loaded radio's connection preference and fixed port.
+        /// The figures are settled afterwards by <see cref="TypedRadioKeepsItsOwnFigures"/>,
+        /// and the loaded nickname is always the typed radio's own. With no baseline
+        /// (no typing seen) the typed radio keeps all its own.
+        /// </summary>
+        private static RadioProfileEdit MergeTypedRadioEdit(RadioProfileEdit screen, RadioProfileEdit? atTyping, RadioProfileEdit own)
+        {
+            var merged = own.Copy();
+            if (atTyping == null) return merged;
+            static T Pick<T>(T now, T then, T theirs) => EqualityComparer<T>.Default.Equals(now, then) ? theirs : now;
+            merged.Preference = Pick(screen.Preference, atTyping.Preference, own.Preference);
+            merged.PunchPortText = Pick(screen.PunchPortText, atTyping.PunchPortText, own.PunchPortText);
+            merged.AllowRemotePort = Pick(screen.AllowRemotePort, atTyping.AllowRemotePort, own.AllowRemotePort);
+            merged.AllowRemoteFirmware = Pick(screen.AllowRemoteFirmware, atTyping.AllowRemoteFirmware, own.AllowRemoteFirmware);
+            if (screen.NoPhysicalAccess != atTyping.NoPhysicalAccess || screen.NoPhysicalAccessTouched != atTyping.NoPhysicalAccessTouched)
+            {
+                merged.NoPhysicalAccess = screen.NoPhysicalAccess;
+                merged.NoPhysicalAccessTouched = screen.NoPhysicalAccessTouched;
+            }
+            merged.RemOn = Pick(screen.RemOn, atTyping.RemOn, own.RemOn);
+            merged.SmartLinkIntent = Pick(screen.SmartLinkIntent, atTyping.SmartLinkIntent, own.SmartLinkIntent);
+            merged.Ownership = Pick(screen.Ownership, atTyping.Ownership, own.Ownership);
+            merged.ChangeNothing = Pick(screen.ChangeNothing, atTyping.ChangeNothing, own.ChangeNothing);
+            merged.SmeterInDbm = Pick(screen.SmeterInDbm, atTyping.SmeterInDbm, own.SmeterInDbm);
+            merged.NicknameText = Pick(screen.NicknameText, atTyping.NicknameText, own.NicknameText);
+            return merged;
+        }
+
+        /// <summary>
+        /// One radio's settings as the tab shows them with no edit pending: as saved,
+        /// the no-physical-access box as decided or else guessed from the path, and the
+        /// name the operator chose, else the live name of the radio in front of you,
+        /// else the one last seen. The one reading of a radio's own for the load and
+        /// for a typed radio's stash (#1161 repair round 4, item 10).
+        /// </summary>
+        private RadioProfileEdit ProfileEditFromConfig(string radioId, RadioConfig cfg)
+        {
+            bool guess = cfg.LastSeenRemote || cfg.ConnectionPreference == RadioConnectionPreference.HolePunch;
+            // The operator's chosen name wins when one exists — this box
+            // edits the CHOICE (task #75: choices must not lose to
+            // observations). With no choice made, prefer the live value
+            // over the stored observation when this radio is connected.
+            string nickname = !string.IsNullOrEmpty(cfg.UserNickname)
+                ? cfg.UserNickname
+                : IsConnectedTo(radioId) && !string.IsNullOrEmpty(_rig!.RadioNickname)
+                    ? _rig.RadioNickname
+                    : cfg.Nickname ?? string.Empty;
+            return new RadioProfileEdit
+            {
+                Preference = cfg.ConnectionPreference,
+                PunchPortText = cfg.FixedHolePunchPort > 0 ? cfg.FixedHolePunchPort.ToString() : string.Empty,
+                AllowRemotePort = cfg.AllowRemotePortChanges,
+                AllowRemoteFirmware = cfg.AllowRemoteFirmwareUpdates,
+                NoPhysicalAccess = cfg.NoPhysicalAccessDecided ? cfg.NoPhysicalAccess : guess,
+                NoPhysicalAccessTouched = false,
+                RemOn = cfg.RemOnOnConnect,
+                SmartLinkIntent = cfg.SmartLinkIntent,
+                Ownership = cfg.Ownership,
+                ChangeNothing = cfg.ChangeNothingOnThisRadio,
+                SmeterInDbm = cfg.SmeterInDbm,
+                NicknameText = nickname,
+                LoadedNickname = nickname,
+                SixtyChannelText = PowerCeilingFigures.FigureText(cfg.SixtyMeterChannelCapWatts),
+                SixtySegmentText = PowerCeilingFigures.FigureText(cfg.SixtyMeterSegmentCapWatts),
+            };
         }
 
         /// <summary>
@@ -255,10 +336,15 @@ namespace JJFlexWpf.Dialogs
                 StashCurrentProfileEdit();
                 return;
             }
+            _pendingProfileEdits.TryGetValue(radioId!, out var earlier);
             var hold = _currentProfileRadioId;
             _currentProfileRadioId = radioId;
             StashCurrentProfileEdit();
             _currentProfileRadioId = hold;
+            // Only what the operator changed for the typed radio; the rest is its own
+            // (repair round 4, item 10).
+            _pendingProfileEdits[radioId!] = MergeTypedRadioEdit(_pendingProfileEdits[radioId!], _profileEditAtTyping,
+                earlier ?? ProfileEditFromConfig(radioId!, RadioConfig.LoadForRadio(radioId!)));
             TypedRadioKeepsItsOwnFigures(radioId!);
         }
 
@@ -266,23 +352,24 @@ namespace JJFlexWpf.Dialogs
         {
             var cfg = RadioConfig.LoadForRadio(radioId);
             _pendingProfileEdits.TryGetValue(radioId, out var stashed);
+            // What the controls show: the stash, else the radio's own (one reading,
+            // ProfileEditFromConfig, shared with a typed radio's stash).
+            var shown = stashed ?? ProfileEditFromConfig(radioId, cfg);
 
             bool wasSuppressed = _suppressRadioProfileEvents;
             _suppressRadioProfileEvents = true;
             try
             {
-                var pref = stashed?.Preference ?? cfg.ConnectionPreference;
+                var pref = shown.Preference;
                 RadioProfileAutoRadio.IsChecked = pref == RadioConnectionPreference.Auto;
                 RadioProfileForwardRadio.IsChecked = pref == RadioConnectionPreference.ForwardOnly;
                 RadioProfilePunchRadio.IsChecked = pref == RadioConnectionPreference.HolePunch;
 
-                RadioProfilePunchPortBox.Text = stashed?.PunchPortText
-                    ?? (cfg.FixedHolePunchPort > 0 ? cfg.FixedHolePunchPort.ToString() : string.Empty);
-                RadioProfileAllowRemotePortCheck.IsChecked = stashed?.AllowRemotePort ?? cfg.AllowRemotePortChanges;
-                RadioProfileAllowRemoteFirmwareCheck.IsChecked = stashed?.AllowRemoteFirmware ?? cfg.AllowRemoteFirmwareUpdates;
-                RadioProfileRemOnCombo.SelectedIndex = (int)(stashed?.RemOn ?? cfg.RemOnOnConnect);
-                RadioProfileSmartLinkIntentCombo.SelectedIndex =
-                    (int)(stashed?.SmartLinkIntent ?? cfg.SmartLinkIntent);
+                RadioProfilePunchPortBox.Text = shown.PunchPortText;
+                RadioProfileAllowRemotePortCheck.IsChecked = shown.AllowRemotePort;
+                RadioProfileAllowRemoteFirmwareCheck.IsChecked = shown.AllowRemoteFirmware;
+                RadioProfileRemOnCombo.SelectedIndex = (int)shown.RemOn;
+                RadioProfileSmartLinkIntentCombo.SelectedIndex = (int)shown.SmartLinkIntent;
 
                 // Ownership loads as SAVED, never as a guess (#94). The
                 // no-physical-access box below pre-populates from a guess and
@@ -292,21 +379,18 @@ namespace JJFlexWpf.Dialogs
                 // operator's, so this control shows exactly what was declared
                 // and nothing else. The suggestion has a home: the ask dialog,
                 // where it appears as a sentence saying it is a guess.
-                RadioProfileOwnershipCombo.SelectedIndex =
-                    (int)(stashed?.Ownership ?? cfg.Ownership);
+                RadioProfileOwnershipCombo.SelectedIndex = (int)shown.Ownership;
 
                 // The change-nothing hold (#403). Loads as saved, never as a
                 // guess — pre-arming a hold the operator did not set would be
                 // as wrong here as pre-arming writes would be above.
-                RadioProfileChangeNothingCheck.IsChecked =
-                    stashed?.ChangeNothing ?? cfg.ChangeNothingOnThisRadio;
+                RadioProfileChangeNothingCheck.IsChecked = shown.ChangeNothing;
 
                 // S-meter unit (#337). Index 1 is dBm; the stored default,
                 // false, is S-units and index 0. Loaded from the SAME per-radio
                 // field the leader chord and the Operations menu write, so this
                 // control can never show a unit the meter is not reading in.
-                RadioProfileSmeterUnitsCombo.SelectedIndex =
-                    (stashed?.SmeterInDbm ?? cfg.SmeterInDbm) ? 1 : 0;
+                RadioProfileSmeterUnitsCombo.SelectedIndex = shown.SmeterInDbm ? 1 : 0;
 
                 // The 60 m power figures (#1161), as saved or as stashed.
                 LoadSixtyMeterFigures(cfg, stashed);
@@ -322,9 +406,8 @@ namespace JJFlexWpf.Dialogs
                 bool decided = cfg.NoPhysicalAccessDecided;
                 bool guess = cfg.LastSeenRemote
                              || cfg.ConnectionPreference == RadioConnectionPreference.HolePunch;
-                bool noPhys = stashed?.NoPhysicalAccess ?? (decided ? cfg.NoPhysicalAccess : guess);
-                RadioProfileNoPhysicalAccessCheck.IsChecked = noPhys;
-                _currentProfileNoPhysTouched = stashed?.NoPhysicalAccessTouched ?? false;
+                RadioProfileNoPhysicalAccessCheck.IsChecked = shown.NoPhysicalAccess;
+                _currentProfileNoPhysTouched = shown.NoPhysicalAccessTouched;
                 if (decided || _currentProfileNoPhysTouched)
                 {
                     RadioProfileNoPhysicalAccessHint.Text =
@@ -341,20 +424,12 @@ namespace JJFlexWpf.Dialogs
                         Lexicon.Get("settings.profile.no_physical_access_hint_guess_local");
                 }
 
-                // The operator's chosen name wins when one exists — this box
-                // edits the CHOICE (task #75: choices must not lose to
-                // observations). With no choice made, prefer the live value
-                // over the stored observation when this radio is connected.
-                string loadedNickname = !string.IsNullOrEmpty(cfg.UserNickname)
-                    ? cfg.UserNickname
-                    : IsConnectedTo(radioId) && !string.IsNullOrEmpty(_rig!.RadioNickname)
-                        ? _rig.RadioNickname
-                        : cfg.Nickname ?? string.Empty;
-                // ...and an in-flight edit outranks all of it: a stash held
-                // across a tab switch is the operator mid-sentence, which no
-                // stored or observed value may interrupt.
-                _currentProfileLoadedNickname = stashed?.LoadedNickname ?? loadedNickname;
-                RadioProfileNicknameBox.Text = stashed?.NicknameText ?? loadedNickname;
+                // The name (ProfileEditFromConfig says which one wins), and an
+                // in-flight edit outranks all of it: a stash held across a tab
+                // switch is the operator mid-sentence, which no stored or
+                // observed value may interrupt.
+                _currentProfileLoadedNickname = shown.LoadedNickname;
+                RadioProfileNicknameBox.Text = shown.NicknameText;
             }
             finally
             {

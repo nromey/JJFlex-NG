@@ -174,7 +174,7 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Contains("TypedSerialFigures.For(SixtyBoxesNow(), _sixtyTextAtTyping, _sixtyTextAtTyping ?? own);", caps, StringComparison.Ordinal);
         // The shown radio's edits are stashed under it before the boxes change.
         int text = caps.IndexOf("private void RadioProfilePickerText_Changed(", StringComparison.Ordinal);
-        int stash = caps.IndexOf("if (_typedProfileRadioId == null) StashCurrentProfileEdit();", text, StringComparison.Ordinal);
+        int stash = caps.IndexOf("if (_typedProfileRadioId == null) { StashCurrentProfileEdit();", text, StringComparison.Ordinal);
         int retarget = caps.IndexOf("TypedSerialFigures.Retarget(", text, StringComparison.Ordinal);
         Assert.True(text > 0 && stash > text && retarget > stash, "the loaded radio's edits are stashed before the boxes show the typed one's");
         string profile = Source("SettingsDialog.RadioProfile.cs");
@@ -183,6 +183,14 @@ public class SixtyMeterFiguresSettingsTests
         string body = profile[helper..profile.IndexOf("private void LoadRadioProfileIntoUi(", helper, StringComparison.Ordinal)];
         Assert.True(body.IndexOf("StashCurrentProfileEdit();", body.IndexOf("_currentProfileRadioId = radioId;", StringComparison.Ordinal), StringComparison.Ordinal)
             < body.IndexOf("TypedRadioKeepsItsOwnFigures(radioId!);", StringComparison.Ordinal));
+        // Repair round 4, item 10: only what the operator changed since typing; the
+        // rest is the typed radio's own (JJFlexWpf.Tests/TypedRadioOwnSettingsTests).
+        int merge = body.IndexOf("MergeTypedRadioEdit(_pendingProfileEdits[radioId!], _profileEditAtTyping,", StringComparison.Ordinal);
+        Assert.True(merge > body.IndexOf("_currentProfileRadioId = hold;", StringComparison.Ordinal)
+            && merge < body.IndexOf("TypedRadioKeepsItsOwnFigures(radioId!);", StringComparison.Ordinal), "the typed radio's stash is merged before its figures are settled");
+        Assert.Contains("_profileEditAtTyping = !string.IsNullOrEmpty(_currentProfileRadioId)", caps, StringComparison.Ordinal);
+        int endTyped = caps.IndexOf("private void EndTypedSerial()", StringComparison.Ordinal);
+        Assert.Contains("_profileEditAtTyping = null;", caps[endTyped..caps.IndexOf("}", endTyped, StringComparison.Ordinal)], StringComparison.Ordinal);
         int typed = profile.IndexOf("StashProfileEditFor(typedId);", StringComparison.Ordinal);
         int validate = profile.IndexOf("if (!SixtyMeterFiguresValid(radioId, edit)) return false;", StringComparison.Ordinal);
         Assert.True(typed > 0 && validate > typed, "the typed radio's figures are settled before they are checked");
