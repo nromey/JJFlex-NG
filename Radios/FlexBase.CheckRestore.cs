@@ -297,14 +297,15 @@ public partial class FlexBase
         var reply = new TaskCompletionSource<StationConnect.CommandReply>(TaskCreationOptions.RunContinuationsAsynchronously);
         string command = write.RestoreCommand;
         string cachedBefore = Listenback.FlexLibRestoreCache.Read(radio, write);
-        long reportsAtSend = RadioPowerReportsFor(write);
+        var ticket = PowerWriteGoingOut(write);
         string refusal = SendRadioCommandWithReply(radio, command, r =>
         {
-            if (r.Acknowledged) { NoteRadioTookPower(write, reportsAtSend); AcceptIntoFlexLibCache(radio, write, cachedBefore, replies.Who); }
+            if (r.Acknowledged) { NoteRadioTookPower(write, ticket); AcceptIntoFlexLibCache(radio, write, cachedBefore, replies.Who); }
+            else NotePowerWriteAnswered(ticket);
             replies.Observe(command, r, null);
             reply.TrySetResult(r);
         });
-        if (refusal != null) { replies.NotSent(command, refusal); replies.Observe(command, null, refusal); }
+        if (refusal != null) { NotePowerWriteAnswered(ticket); replies.NotSent(command, refusal); replies.Observe(command, null, refusal); }
         else replies.Sent(command, reply.Task);
     }
 

@@ -767,6 +767,99 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
     }
 
+    // ---- repair round 3, item 1: the backstop never trusts an older word than the radio holds ----
+
+    /// <summary>Power writes go out and are not answered until the test says so.</summary>
+    private List<int> HoldPowerReplies()
+    {
+        var held = new List<int>();
+        var answer = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("transmit set rfpower", StringComparison.Ordinal)) held.Add(_c.F.Vendor.LastSequence);
+            else answer!(command);
+        };
+        return held;
+    }
+
+    [Fact]
+    public void Two_writes_accepted_in_order_leave_the_backstop_at_the_newer_one()
+    {
+        // Codex's sequence: on an uncapped band, 5 and then 80 go out before either
+        // reply; the radio accepts both, in order, with no power status between.
+        TransmitSliceTo(14.2);
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 5;
+        Drain();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        Assert.Equal(new[] { "transmit set rfpower=5", "transmit set rfpower=80" }, PowerCommands);
+        foreach (int seq in held) _c.F.Vendor.ReplyOk(seq);
+        // Into the segment: the radio refuses the hold's correction.
+        RadioRefuses("transmit set rfpower");
+        TransmitSliceTo(5.357);
+        _c.F.Rig.EvaluateTransmitHolds("test: into the segment", null);
+        Drain();
+        Assert.Contains("transmit set rfpower=9", PowerCommands);
+        Assert.Equal(80, _c.F.Rig.RfPowerRadioWord);
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
+    [Fact]
+    public void Control_two_writes_accepted_in_order_leave_the_backstop_free_when_the_newer_is_under_the_cap()
+    {
+        // The same order the other way round: 80, then 5. The newer, 5, is the radio's word.
+        TransmitSliceTo(14.2);
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        _c.F.Rig.XmitPower = 5;
+        Drain();
+        foreach (int seq in held) _c.F.Vendor.ReplyOk(seq);
+        TransmitSliceTo(5.357);
+        Assert.Equal(5, _c.F.Rig.RfPowerRadioWord);
+        Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
+    [Fact]
+    public void An_unanswered_raise_keeps_the_backstop_at_the_raise()
+    {
+        // The radio said 5; a raise to 80 goes out and is not answered. In the
+        // segment the radio may be at 80, so a key is refused although the word says 5.
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=5");
+        Drain();
+        var held = HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        Assert.Contains("transmit set rfpower=80", PowerCommands);
+        TransmitSliceTo(5.357);
+        Assert.Equal(5, _c.F.Rig.RfPowerRadioWord);
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+        // Refused: it is not on the radio, and the word, 5, is all there is.
+        _c.F.Vendor.Reply(held[0], 0x50000016, "refused");
+        Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
+    [Fact]
+    public void A_genuine_report_after_a_long_unanswered_write_is_the_radios_word_again()
+    {
+        // One lost reply must not hold the backstop against the radio's own word for good.
+        long now = 1_000_000;
+        _c.F.Rig.PowerReportClock = () => now;
+        TransmitSliceTo(14.2);
+        _c.F.Vendor.Status("transmit rfpower=5");
+        HoldPowerReplies();
+        _c.F.Rig.XmitPower = 80;
+        Drain();
+        TransmitSliceTo(5.357);
+        _c.F.Vendor.Status("transmit rfpower=5");                 // soon after: the raise may still land
+        Assert.False(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+        now += FlexBase.UnansweredPowerWriteMs;
+        _c.F.Vendor.Status("transmit rfpower=5");                 // long after: the radio's word
+        Assert.True(_c.F.Rig.TransmitPowerVerdict(_license, _c.F.Rig.TransmitSliceSignal()).IsAllowed);
+    }
+
     // ---- repair round 2, item 3: a withheld or refused hold write is asked again ----
 
     [Fact]

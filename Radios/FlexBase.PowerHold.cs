@@ -189,17 +189,17 @@ namespace Radios
             var write = rf
                 ? RadioWrite("rf-power", "transmit set rfpower=" + v, "transmit", "rfpower", v)
                 : RadioWrite("tune-power", "transmit set tunepower=" + v, "transmit", "tunepower", v);
-            long reportsAtSend = RadioPowerReportsFor(write);
+            var ticket = PowerWriteGoingOut(write);
             using (OurPowerWrite())
             {
                 // The cache moves now, as FlexLib's setter moves it: ours, not a report.
                 Listenback.FlexLibRestoreCache.Accept(radio, write, cached.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 string? refusal = SendRadioCommandWithReply(radio, write.RestoreCommand, r =>
                 {
-                    if (r.Acknowledged) NoteRadioTookPower(write, reportsAtSend);
-                    else PowerWriteNotTaken(radio, write, WriteRejected(write.RestoreCommand, r));
+                    if (r.Acknowledged) NoteRadioTookPower(write, ticket);
+                    else { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, WriteRejected(write.RestoreCommand, r)); }
                 });
-                if (refusal != null) PowerWriteNotTaken(radio, write, "'" + write.RestoreCommand + "' was not sent: " + refusal);
+                if (refusal != null) { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, "'" + write.RestoreCommand + "' was not sent: " + refusal); }
             }
         }
 
@@ -779,8 +779,10 @@ namespace Radios
                 Figures = CeilingFigures(),
             });
             // The radio's word, never FlexLib's cache (repair round 2, item 2): a write
-            // the radio refused leaves the cache at the refused value.
-            int units = RfPowerRadioWord ?? _XmitPower;
+            // the radio refused leaves the cache at the refused value. And the highest
+            // the radio may be at (repair round 3, item 1): a write of ours not yet
+            // answered may already be on it, and a newer acceptance is never lost.
+            int units = RfPowerMayBeAt ?? _XmitPower;
             var v = TransmitPowerBackstop.Judge(ceiling, scale, _dummyLoadMode, TransmitPowerReported, units);
             if (!sixtyMeterRule && v.SixtyMeter != SixtyMeterReason.None)
                 v = v.Lockout == LockoutReason.None ? TransmitVerdict.Allowed : v with { SixtyMeter = SixtyMeterReason.None };

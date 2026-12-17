@@ -982,11 +982,12 @@ public partial class FlexBase
                     // before this restore, so the reply can tell whether anything
                     // else wrote the cache while the command was out.
                     string cachedBefore = FlexLibRestoreCache.Read(radio, setting);
-                    long reportsAtSend = RadioPowerReportsFor(setting);
+                    var ticket = PowerWriteGoingOut(setting);
                     int sequence = radio.SendReplyCommand((sequence, code, text) =>
                     {
                         trace.Write("reply", new { setting.Name, Sequence = sequence, Code = code.ToString("X8"), Text = text });
-                        if (code == 0) NoteRadioTookPower(setting, reportsAtSend);
+                        if (code == 0) NoteRadioTookPower(setting, ticket);
+                        else NotePowerWriteAnswered(ticket);
                         if (code != 0 && leaving != null) ClearRemovingSlice(leaving, leavingMark);
                         if (code == 0 && setting.Name == "full-duplex")
                             AcceptFullDuplexReply(radio, connection, setting.Value == "1");
@@ -999,6 +1000,7 @@ public partial class FlexBase
                                 Note = FlexLibRestoreCache.Accept(radio, setting, cachedBefore) });
                         reply.TrySetResult(code == 0);
                     }, setting.RestoreCommand);
+                    if (sequence == 0) NotePowerWriteAnswered(ticket);
                     if (sequence == 0 && leaving != null) ClearRemovingSlice(leaving, leavingMark);
                     trace.Write("sent", new { setting.Name, Sequence = sequence, Command = setting.RestoreCommand });
                 }).ConfigureAwait(false);

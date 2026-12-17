@@ -118,43 +118,144 @@ namespace Radios
         // The backstop reads THIS instead: the last value the radio reported in a
         // status line, or accepted in a reply to a write of ours. -1 is none.
 
-        private int _rfRadioWord = -1, _tuneRadioWord = -1;
-        private long _rfRadioReports, _tuneRadioReports;
+        //
+        // Two orders, kept apart (repair round 3, item 1). Codex's re-check sent 5
+        // and then 80 on an uncapped band before either reply; the radio accepted
+        // both, in order, with no power status between. Both writes had captured
+        // the same report count, the acceptance of 5 counted as a report, and the
+        // acceptance of 80 was then thrown away as "older than a report": the word
+        // read 5 while the radio was at 80, and in the segment, with the hold's
+        // correction refused, the backstop admitted a key at a real 80.
+        //
+        // So the genuine status reports are counted on their own, and the writes
+        // carry their own send order: an acceptance counts when no genuine report
+        // of that power arrived after it went out, and when no NEWER write's
+        // acceptance has already counted. And until a write is answered it may be
+        // on the radio, so the backstop reads the highest of the word and every
+        // write still out (an unanswered raise never leaves the word lower than
+        // what may be on the radio).
 
-        private void NoteRadioPowerWord(bool rf, int value)
+        private sealed class RadioPowerWordState
         {
-            if (rf) { System.Threading.Volatile.Write(ref _rfRadioWord, value); System.Threading.Interlocked.Increment(ref _rfRadioReports); }
-            else { System.Threading.Volatile.Write(ref _tuneRadioWord, value); System.Threading.Interlocked.Increment(ref _tuneRadioReports); }
+            public int Word = -1;
+            public long Reports, Sends, AcceptedSend;
+            public readonly System.Collections.Generic.Dictionary<long, (int Value, long SentMs)> Out = new();
         }
 
-        /// <summary>Transmit power as the radio last reported or accepted it, in units; null when it has said nothing on this connection.</summary>
-        internal int? RfPowerRadioWord => System.Threading.Volatile.Read(ref _rfRadioWord) is int v && v >= 0 ? v : null;
-
-        /// <summary>Tune power, the same way.</summary>
-        internal int? TunePowerRadioWord => System.Threading.Volatile.Read(ref _tuneRadioWord) is int v && v >= 0 ? v : null;
-
-        /// <summary>How many reports of this power have arrived, taken when a write goes out.</summary>
-        private long RadioPowerReports(bool rf) => rf ? System.Threading.Interlocked.Read(ref _rfRadioReports) : System.Threading.Interlocked.Read(ref _tuneRadioReports);
+        /// <summary>A power write of ours on its way to the radio: which power, the
+        /// value, its place in the send order, and the genuine reports counted when it went out.</summary>
+        internal sealed record PowerWriteTicket(bool Rf, int Value, long Send, long ReportsAtSend);
 
         /// <summary>
-        /// The radio accepted a power write of ours (<paramref name="write"/>): its
-        /// value is the radio's word, unless a report of the same power has arrived
-        /// since the write went out (<paramref name="reportsAtSend"/>), which is
-        /// newer. Any other write is ignored.
+        /// How long an unanswered write still counts as possibly on the radio once a
+        /// genuine report has come in after it. The radio answers in order and in
+        /// milliseconds; a write unanswered this long, with the radio reporting
+        /// since, is taken as superseded by that report, so one lost reply cannot
+        /// hold the backstop against the radio's own word for the rest of the connection.
         /// </summary>
-        private void NoteRadioTookPower(Listenback.SavedRadioSetting write, long reportsAtSend)
+        internal const int UnansweredPowerWriteMs = 5_000;
+
+        private readonly RadioPowerWordState _rfWord = new(), _tuneWord = new();
+
+        private RadioPowerWordState WordOf(bool rf) => rf ? _rfWord : _tuneWord;
+
+        /// <summary>A genuine status report of this power: the radio's word now.</summary>
+        private void NoteRadioPowerWord(bool rf, int value)
         {
-            if (write == null || write.StatusPrefix != "transmit") return;
-            bool rf = write.StatusKey == "rfpower";
-            if (!rf && write.StatusKey != "tunepower") return;
-            if (!int.TryParse(write.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int value)) return;
-            if (RadioPowerReports(rf) != reportsAtSend) return;
-            NoteRadioPowerWord(rf, value);
+            var s = WordOf(rf);
+            long now = PowerReportClock();
+            lock (s)
+            {
+                s.Word = value;
+                s.Reports++;
+                // A write long unanswered, with the radio reporting since, is superseded.
+                foreach (var stale in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(s.Out, o => now - o.Value.SentMs >= UnansweredPowerWriteMs)))
+                    s.Out.Remove(stale.Key);
+            }
         }
 
-        /// <summary>For a write about to go out: the report count of the power it writes, or -1 for any other write.</summary>
-        private long RadioPowerReportsFor(Listenback.SavedRadioSetting write) =>
-            write?.StatusPrefix == "transmit" && write.StatusKey is "rfpower" or "tunepower" ? RadioPowerReports(write.StatusKey == "rfpower") : -1;
+        private static int? WordValue(RadioPowerWordState s) { lock (s) return s.Word >= 0 ? s.Word : null; }
+
+        /// <summary>Transmit power as the radio last reported or accepted it, in units; null when it has said nothing on this connection.</summary>
+        internal int? RfPowerRadioWord => WordValue(_rfWord);
+
+        /// <summary>Tune power, the same way.</summary>
+        internal int? TunePowerRadioWord => WordValue(_tuneWord);
+
+        /// <summary>
+        /// Transmit power as high as the radio may be at: the radio's word, or a
+        /// write of ours still out that is higher (repair round 3, item 1). What
+        /// the key-down backstop reads. Null when the radio has said nothing and
+        /// nothing is out.
+        /// </summary>
+        internal int? RfPowerMayBeAt
+        {
+            get
+            {
+                lock (_rfWord)
+                {
+                    int best = _rfWord.Word;
+                    foreach (var o in _rfWord.Out.Values) best = Math.Max(best, o.Value);
+                    return best >= 0 ? best : null;
+                }
+            }
+        }
+
+        /// <summary>
+        /// A power write of ours is going out (<paramref name="write"/>): it gets
+        /// its place in the send order and counts as possibly on the radio until it
+        /// is answered. Null for any other write. Every ticket is ended by
+        /// <see cref="NoteRadioTookPower"/> or <see cref="NotePowerWriteAnswered"/>.
+        /// </summary>
+        private PowerWriteTicket? PowerWriteGoingOut(Listenback.SavedRadioSetting write)
+        {
+            if (write?.StatusPrefix != "transmit" || write.StatusKey is not ("rfpower" or "tunepower")) return null;
+            if (!int.TryParse(write.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int value)) return null;
+            bool rf = write.StatusKey == "rfpower";
+            var s = WordOf(rf);
+            long now = PowerReportClock();
+            lock (s)
+            {
+                long send = ++s.Sends;
+                s.Out[send] = (value, now);
+                return new PowerWriteTicket(rf, value, send, s.Reports);
+            }
+        }
+
+        /// <summary>
+        /// The radio accepted a power write of ours: its value is the radio's word,
+        /// unless a genuine report of the same power arrived since it went out
+        /// (which is newer), or a write sent after it has already been accepted
+        /// (which is newer too). Either way it is no longer out, nor is any older
+        /// write: the radio answers in order, so an earlier one is behind it.
+        /// </summary>
+        private void NoteRadioTookPower(Listenback.SavedRadioSetting write, PowerWriteTicket? ticket)
+        {
+            if (ticket == null) return;
+            var s = WordOf(ticket.Rf);
+            lock (s)
+            {
+                foreach (var older in System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(s.Out.Keys, k => k <= ticket.Send)))
+                    s.Out.Remove(older);
+                if (s.Reports != ticket.ReportsAtSend || ticket.Send <= s.AcceptedSend) return;
+                s.Word = ticket.Value;
+                s.AcceptedSend = ticket.Send;
+            }
+        }
+
+        /// <summary>A power write of ours was refused, or never went out: it is no longer possibly on the radio.</summary>
+        private void NotePowerWriteAnswered(PowerWriteTicket? ticket)
+        {
+            if (ticket == null) return;
+            var s = WordOf(ticket.Rf);
+            lock (s) s.Out.Remove(ticket.Send);
+        }
+
+        private void ForgetRadioPowerWords()
+        {
+            foreach (var s in new[] { _rfWord, _tuneWord })
+                lock (s) { s.Word = -1; s.Out.Clear(); s.AcceptedSend = s.Sends; }
+        }
 
         private void NoteTransmitProfileEvent(string? selection)
         {
@@ -167,8 +268,7 @@ namespace Radios
             _tunePowerHeard = _tunePowerSeenNonZero = false;
             _transmitProfileHeard = false;
             System.Threading.Interlocked.Exchange(ref _firstPowerReportMs, 0);
-            System.Threading.Volatile.Write(ref _rfRadioWord, -1);
-            System.Threading.Volatile.Write(ref _tuneRadioWord, -1);
+            ForgetRadioPowerWords();
             // The transmit holds' records are this connection's only.
             ForgetTransmitHolds();
         }

@@ -650,16 +650,18 @@ namespace Radios
             if (command == null) return (PutBackSend.NotSent, "nothing here can write it");
             if (announce != null) using (AppInitiatedSettingChanges()) announce();
             string? cachedBefore = echo != null ? Listenback.FlexLibRestoreCache.Read(radio, echo) : null;
-            long reportsAtSend = RadioPowerReportsFor(echo!);
+            var ticket = PowerWriteGoingOut(echo!);
             string? refusal = SendRadioCommandWithReply(radio, command, r =>
             {
                 if (r.Acknowledged)
                 {
                     accepted?.Invoke();
-                    if (echo != null) { NoteRadioTookPower(echo, reportsAtSend); AcceptIntoFlexLibCache(radio, echo, cachedBefore!, "Check put-back"); }
+                    if (echo != null) { NoteRadioTookPower(echo, ticket); AcceptIntoFlexLibCache(radio, echo, cachedBefore!, "Check put-back"); }
                 }
+                else NotePowerWriteAnswered(ticket);
                 reply.TrySetResult(r);
             });
+            if (refusal != null) NotePowerWriteAnswered(ticket);
             return refusal == null ? (PutBackSend.Accepted, command) : (PutBackSend.NotSent, "'" + command + "' was not sent: " + refusal);
         }
 
