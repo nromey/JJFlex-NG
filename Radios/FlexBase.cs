@@ -8966,6 +8966,11 @@ namespace Radios
             // that a revocation waits for (repair round 3), and the identity
             // check is made with the write (repair round 5).
             long work = Volatile.Read(ref _transmitWorkGeneration);
+            // An Audio Check's key carries the power the radio accepted for it
+            // (#1444, repair round two), and is written only while that power
+            // still governs it: asked again here, with the write, after
+            // everything queued ahead of the key has run. Null for every other key.
+            var powerClaim = TakeKeyPowerClaim();
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
@@ -8974,6 +8979,12 @@ namespace Radios
                     if (TeardownHeldSilently("transmit")) return;
                     SendIfStillAdmitted(work, keyedOn, keyedConnection, what, () =>
                     {
+                        if (powerClaim != null && ClaimRefusalOn(powerClaim, keyedOn, keyedConnection) is { } notHeld)
+                        {
+                            Tracing.TraceLine("TransmitWork: " + what + " for " + powerClaim.Name + " was not written - " + notHeld,
+                                TraceLevel.Warning);
+                            return;
+                        }
                         // Our ON counts only when it was really written (round 9):
                         // the setter skips a value its cache already holds.
                         int before = PinnedWritesSoFar;
@@ -8984,6 +8995,7 @@ namespace Radios
                 }
                 finally
                 {
+                    powerClaim?.Close();
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only
@@ -9002,6 +9014,7 @@ namespace Radios
             }), "Mox", () =>
             {
                 // Accepted, but the loop ended before it ran (integration fix 2).
+                powerClaim?.Close();
                 if (key.NoteNeverWent()) RaiseOwnKeyChanged();
             });
             // Settled never gone out only on the queue's own answer that it
@@ -9009,6 +9022,7 @@ namespace Radios
             // the loop will still write can never be recorded as never gone out.
             if (!queued)
             {
+                powerClaim?.Close();
                 key.NoteNeverWent();
                 RaiseOwnKeyChanged();
             }
@@ -12803,8 +12817,13 @@ namespace Radios
         /// itself ("Hear yourself during the take", off by default).</param>
         private async Task<bool> ArrangeLoopbackAsync(bool? confirmedPriorFullDuplex, bool earsAudible)
         {
-            if (_loopbackArranged) return true;
+            // An arrangement being taken down is not one to start on (#1444,
+            // repair round two): its ending is putting the operator's power back,
+            // so this is asked before the early success below, which it used to follow.
             if (System.Threading.Volatile.Read(ref _lbArrangementEnding) != 0) return false;
+            // Already arranged: no fresh power evidence, so the 1 W is asked for
+            // again and must be accepted again before anything keys on it.
+            if (_loopbackArranged) return await ReassertArrangedPowerAsync().ConfigureAwait(false);
             if (System.Threading.Interlocked.Exchange(ref _lbArrangementStarting, 1) != 0) return false;
             // #835, fix round 4: a teardown that begins while this is changing
             // the radio waits for it, rollback included, before it reads the
@@ -12898,6 +12917,8 @@ namespace Radios
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
                     "transmit set rfpower=1", "RF power setup").ConfigureAwait(false))
                     throw new InvalidOperationException("rf-power-setup-unconfirmed");
+                // The take keys on that 1 W only while it stands (#1444, repair round two).
+                HoldLoopbackPowerClaim(OpenAcceptedRawPowerClaim("off-air take: 1 W", arrangementRadio, arrangementConnection, 1));
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
                     "transmit set mon=0", "monitor setup").ConfigureAwait(false))
                     throw new InvalidOperationException("monitor-setup-unconfirmed");
@@ -12905,7 +12926,12 @@ namespace Radios
             else
             {
                 TXAntennaName = xvt;
-                XmitPower = 1;
+                // The 1 W is written with its reply and must be accepted, as the
+                // off-air take's is above (#1444, repair round two): the session
+                // keys on it, and a refused 1 W used to sit beside a successful
+                // setup. Not accepted: the arrangement fails and is taken down.
+                if (!await ArrangeLoopbackPowerAsync("loopback arrangement: 1 W").ConfigureAwait(false))
+                    throw new InvalidOperationException("rf-power-setup-unconfirmed");
                 Monitor = OffOnValues.off;
             }
             // Drive management: where a transverter band is defined, start at
@@ -12997,6 +13023,8 @@ namespace Radios
             {
                 _lbSetupFailure = ex.Message;
                 Tracing.TraceLine("StartLoopbackArrangement failed: " + ex, TraceLevel.Error);
+                // A failed arrangement holds no power for a key (#1444, repair round two).
+                HoldLoopbackPowerClaim(null);
                 if (setupChanged)
                     try
                     {
@@ -13169,6 +13197,8 @@ namespace Radios
                 System.Threading.Volatile.Write(ref _lbArrangementEnding, 0);
                 return Task.FromResult(LoopbackEndOutcome.NothingArranged);
             }
+            // Its 1 W keys nothing more (#1444, repair round two).
+            HoldLoopbackPowerClaim(null);
 
             // What this arrangement saved, held here: the last step forgets the
             // fields, and a later arrangement must not be restored by this one.

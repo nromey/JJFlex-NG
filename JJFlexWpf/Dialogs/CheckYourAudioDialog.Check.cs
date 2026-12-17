@@ -1796,6 +1796,10 @@ public partial class CheckYourAudioDialog
             // The radio's answer to the power write below (#1444): nothing keys
             // until it has accepted it. Null when the check writes no power.
             Task<CheckPowerWriteAnswer>? powerAnswer = null;
+            // That power, held until the key goes out (#1444, repair round two):
+            // the key is written only while it still governs it. Loopback and the
+            // off-air take hold their arrangement's 1 W the same way.
+            CheckPowerClaim? powerClaim = _loopback ? rig.LoopbackPowerClaim : null;
             if (!_loopback)
             {
                 // Power handling BEFORE keying, decided by one rule
@@ -1875,6 +1879,26 @@ public partial class CheckYourAudioDialog
                         using (rig.AppInitiatedSettingChanges()) rig.XmitPower = saved;
                     }, CheckPutBack.Power(saved, checkPower));
                 }
+                else
+                {
+                    // Nothing to change by the rule (#1444, repair round two). The
+                    // rule judged the app's reading, and a reading is not the radio's
+                    // word: the operator's own Dummy Load, the power under a cap, or a
+                    // floor already met may be a value the radio refused (FlexLib
+                    // caches a setter's value before the radio answers). So the power
+                    // the check will key at is asserted again, with its reply, and
+                    // must be accepted like any other. The same value as the reading,
+                    // so by the check's own record nothing changes and nothing is put
+                    // back: accepted, the radio now agrees with what the app said;
+                    // refused, the radio is as it was and nothing keys. The operator's
+                    // Dummy Load stays theirs either way.
+                    int asserted = currentPower;
+                    powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
+                    {
+                        using (rig.AppInitiatedSettingChanges())
+                            rig.XmitPower = asserted;
+                    });
+                }
                 // The take's header says the power the check commanded (not a
                 // power the radio acknowledged; round five repair, 7h-4), not the
                 // power before this block (Unified takes, round five, 7f).
@@ -1888,7 +1912,9 @@ public partial class CheckYourAudioDialog
                 // answered in time, or the link fell while waiting: everything
                 // this check changed is put back exactly as a refused key puts
                 // it back, and nothing is keyed. Awaited, never blocked on.
-                if (powerAnswer != null && !(await powerAnswer).Accepted)
+                var answer = powerAnswer == null ? default : await powerAnswer;
+                powerClaim = answer.Claim;
+                if (powerAnswer != null && !answer.Accepted)
                 {
                     RestoreWhenReceiving(rig);
                     if (Records && !recorderAlreadyRunning)
@@ -1924,6 +1950,7 @@ public partial class CheckYourAudioDialog
             _ptt.PlannedStopSeconds = Records ? FlexBase.SliceRecordBufferSeconds : null;
             bool placeChanged = false;
             string? placeRefusal = null;
+            string? powerNotHeld = null;
             bool admitted = start.TryRun(() =>
             {
                 // And the link it set up on must still be up (#596, Codex's
@@ -1932,6 +1959,17 @@ public partial class CheckYourAudioDialog
                 if (_owner._iqClosing || !ReferenceEquals(rig, Rig) || _ptt.IsTransmitting || rig.Transmit
                     || rig.TeardownInProgress || !rig.IsConnected)
                     return false;
+                // And the power the radio accepted for this check still governs
+                // the key (#1444, repair round two): nothing has written or
+                // reported another transmit power since, and the radio and its
+                // command connection are the ones that accepted it. The queued key
+                // asks the same again at its write, after whatever was queued
+                // ahead of it has run.
+                if (rig.CheckPowerClaimRefusal(powerClaim) is { } notHeld)
+                {
+                    powerNotHeld = notHeld;
+                    return false;
+                }
                 // And it keys the place it announced, read again now (#863,
                 // Codex's check, B2): a slice or frequency changed during the
                 // count is refused, never keyed unannounced.
@@ -1940,9 +1978,13 @@ public partial class CheckYourAudioDialog
                     placeChanged = true;
                     return false;
                 }
-                _ptt.KeyForCheck();
+                using (rig.KeyBoundToPowerClaim(powerClaim))
+                    _ptt.KeyForCheck();
                 return true;
             });
+            // Taken by the queued key when there was one, which releases it at its
+            // write; otherwise released here.
+            rig.ReleaseCheckPowerClaim(powerClaim);
             if (admitted && _ptt.IsTransmitting) _owner.TransmitSliceNoticeKeyed();
             if (!admitted)
             {
@@ -1953,6 +1995,12 @@ public partial class CheckYourAudioDialog
                 RestoreWhenReceiving(rig);
                 if (Records && !recorderAlreadyRunning)
                     await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                // The accepted power no longer governs the key: refused as a power
+                // the radio did not take is (#1444), with the same stopgap.
+                // WORDS ITEM for Codex (#1444), as above.
+                if (powerNotHeld != null && start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                    ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                        VerbosityLevel.Critical);
                 return false;
             }
             if (!_ptt.IsTransmitting)

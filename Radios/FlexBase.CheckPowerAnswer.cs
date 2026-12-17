@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Threading.Tasks;
+using Flex.Smoothlake.FlexLib;
 using JJTrace;
 
 namespace Radios;
@@ -15,6 +16,14 @@ public readonly record struct CheckPowerWriteAnswer(bool Accepted, string? NotAc
 {
     internal static CheckPowerWriteAnswer Yes => new(true, null);
     internal static CheckPowerWriteAnswer No(string why) => new(false, why);
+
+    /// <summary>
+    /// On <see cref="Accepted"/>, the power the radio accepted, held until the
+    /// check's key goes out (#1444, repair round two): the check binds its key to
+    /// it (<see cref="FlexBase.KeyBoundToPowerClaim"/>) and releases it if it does
+    /// not key. Null when not accepted.
+    /// </summary>
+    public CheckPowerClaim? Claim { get; init; }
 }
 
 public partial class FlexBase
@@ -66,12 +75,38 @@ public partial class FlexBase
             ? "no radio is connected, or the connection changed before the power write went out"
             : null;
 
+        // The claim watches from before the first write (repair round two): the
+        // writes made here, on this thread, set what it holds; any other transmit
+        // power write from now on breaks it.
+        var claim = radio == null ? null : new CheckPowerClaim(this, radio, connection, name);
+        var answer = await WritesAcceptedAsync(name, writes, radio, ConnectionGone, claim).ConfigureAwait(false);
+        if (!answer.Accepted || claim == null)
+        {
+            claim?.Close();
+            return answer;
+        }
+        // Accepted, and nothing has written another power since the writes: the
+        // radio's own reports count from here on, and its reading must already
+        // agree. Then the one last look before the claim is handed over.
+        claim.Arm(readingMustAgree: true);
+        if (CheckPowerClaimRefusal(claim) is { } changed)
+        {
+            claim.Close();
+            return TraceCheckPower(name, CheckPowerWriteAnswer.No(changed));
+        }
+        return answer with { Claim = claim };
+    }
+
+    private async Task<CheckPowerWriteAnswer> WritesAcceptedAsync(string name, Action writes, Radio? radio,
+        Func<string?> ConnectionGone, CheckPowerClaim? claim)
+    {
         var replies = RestoreWriteReplies.Open();
         var gate = StationConnect.QueuedWriteGate.Open(ConnectionGone);
         string? threw = null;
+        claim?.BeginOwnWrites();
         try { writes(); }
         catch (Exception ex) { threw = ex.Message; }
-        finally { gate.Dispose(); replies.Dispose(); }
+        finally { claim?.EndOwnWrites(); gate.Dispose(); replies.Dispose(); }
 
         // A setter that threw has a put-back registered behind it all the same,
         // so the caller must hear "not accepted" and run it, never an exception.
