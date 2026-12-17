@@ -167,6 +167,17 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Contains("The radio can refuse either request or not answer it", piece, StringComparison.Ordinal);
         Assert.DoesNotContain("often says why", piece, StringComparison.Ordinal);
         Assert.Contains("not the radio's reason", piece, StringComparison.Ordinal);
+        // Repair round 6, item 4 (Codex's DRAFT blockers on round 5), said less rather
+        // than qualified: the floor is said only when JJ Flexible knows the model and
+        // lowers to it; a refused or unanswered filter request is said only for the
+        // narrowing and the leave put-back, not for the disconnect, reconnect or
+        // permission-return put-backs; and Dummy Load mode says "not known yet" when a
+        // power is not known, so it does not always tell you the power it is at.
+        Assert.DoesNotContain("and you are told what it is", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("and then you hear so", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("even with the announcements turned off", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("what power the radio is really at", piece, StringComparison.Ordinal);
+        Assert.Contains("tells you plainly when it cannot hold it", piece, StringComparison.Ordinal);
     }
 
     [Fact]
