@@ -534,6 +534,25 @@ public partial class FlexBase
     /// reply (the off-air take's 1 W): opened once the radio has accepted it, and
     /// armed at once, since FlexLib's cache never saw the raw write.
     /// </summary>
+    /// <summary>The off-air take's claim's name, by which its stop and its rollback find it (repair round three).</summary>
+    private const string OffAirPowerClaimName = "off-air take: 1 W";
+
+    /// <summary>
+    /// The off-air take stopped, or its start was rolled back (#1444, repair
+    /// round three): the 1 W claim its arrangement holds is let go, unsubscribed,
+    /// and keys nothing more. Only the off-air take's own claim: a Loopback
+    /// arrangement's claim held since is left alone. A claim its key has already
+    /// taken is closed by that key.
+    /// </summary>
+    private void ReleaseOffAirPowerClaim(string why)
+    {
+        var held = Volatile.Read(ref _lbPowerClaim);
+        if (held == null || held.Name != OffAirPowerClaimName) return;
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _lbPowerClaim, null, held), held)) return;
+        held.ReleaseUnlessTaken();
+        Tracing.TraceLine("Check power " + held.Name + ": released, " + why, System.Diagnostics.TraceLevel.Info);
+    }
+
     /// <summary>What Loopback and the off-air take promise to key at: 1 W (#1444, repair round three).</summary>
     private static readonly AudioCheckPowerPromise LoopbackPowerPromise = new(1, 1);
 

@@ -678,7 +678,15 @@ public partial class FlexBase
                     return outcome;
                 }
                 finally { if (Interlocked.Exchange(ref leaseReleased, 1) == 0) _iqLease.Release(); }
-            }, () => { TransmitChange -= edge; if (ownedLoopback != null && ReferenceEquals(_lbResources, ownedLoopback)) { _loopbackArranged = false; _lbResources = null; _lbDriveBand = null; } });
+            }, () =>
+            {
+                TransmitChange -= edge;
+                // The take's 1 W keys nothing more once it stops (#1444, repair
+                // round three), released before its capture stops and its restore
+                // runs: until then only an arrangement's own end let it go.
+                if (options.OffAir) ReleaseOffAirPowerClaim("the off-air take stopped");
+                if (ownedLoopback != null && ReferenceEquals(_lbResources, ownedLoopback)) { _loopbackArranged = false; _lbResources = null; _lbDriveBand = null; }
+            });
             if (heardKeying) run.NoteRadioKeying();
             if (joined is { } member)
             {
@@ -703,6 +711,8 @@ public partial class FlexBase
             }
             finally
             {
+                // A start that failed holds no 1 W for a key either (repair round three).
+                if (options.OffAir) ReleaseOffAirPowerClaim("the off-air take's start was rolled back");
                 if (ownedLoopback != null && ReferenceEquals(_lbResources, ownedLoopback)) { _loopbackArranged = false; _lbResources = null; _lbDriveBand = null; }
                 if (snapshot != null)
                 {
