@@ -92,6 +92,53 @@ public sealed class TypedRadioOwnSettingsTests
         Assert.Equal("99", Field(Merged(bad, atTyping, own), "PunchPortText"));
     }
 
+    private static readonly MethodInfo Leave =
+        typeof(SettingsDialog).GetMethod("LeaveTypedEdit", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    private static (object? Stash, object Screen) Left(object merged, object own, bool hadStash, object atTyping)
+    {
+        Assert.NotNull(Leave);
+        var r = Leave.Invoke(null, new[] { merged, own, hadStash, atTyping })!;
+        var t = r.GetType();
+        return (t.GetField("Item1")!.GetValue(r), t.GetField("Item2")!.GetValue(r)!);
+    }
+
+    /// <summary>
+    /// Repair round 5, item 10, Codex's sequence: A loaded on a fixed port 5000; type
+    /// B, enter port 4999 for it; replace the whole serial with C. B keeps 4999 as its
+    /// own, the screen goes back to A's 5000 as the new baseline, and C, untouched
+    /// since, gets its own settings, not B's.
+    /// </summary>
+    [Fact]
+    public void Replacing_a_typed_serial_keeps_each_radios_edits_its_own()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object atTyping = Edit(e => { e.Preference = RadioConnectionPreference.HolePunch; e.PunchPortText = "5000"; });
+        object ownB = Edit(), ownC = Edit(e => e.PunchPortText = "6000");
+        object screenB = Edit(e => { e.Preference = RadioConnectionPreference.HolePunch; e.PunchPortText = "4999"; });
+        object mergedB = Merged(screenB, atTyping, ownB);
+        var (stash, screen) = Left(mergedB, ownB, false, atTyping);
+        Assert.NotNull(stash);
+        Assert.Equal("4999", Field(stash!, "PunchPortText"));
+        Assert.Equal("5000", Field(screen, "PunchPortText"));
+        object c = Merged(screen, screen, ownC);
+        Assert.Equal("6000", Field(c, "PunchPortText"));
+        Assert.Equal(RadioConnectionPreference.Auto, Field(c, "Preference"));
+    }
+
+    /// <summary>Control: a serial passed through on the way to another (one more
+    /// keystroke, nothing entered for it) leaves no stash behind.</summary>
+    [Fact]
+    public void Control_a_typed_serial_left_with_nothing_entered_for_it_is_not_stashed()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object atTyping = Edit(e => e.PunchPortText = "5000");
+        object own = Edit();
+        object merged = Merged(atTyping, atTyping, own);
+        Assert.Null(Left(merged, own, false, atTyping).Stash);
+        Assert.NotNull(Left(merged, own, true, atTyping).Stash);   // a stash it had stays
+    }
+
     /// <summary>The class, not the list: every field of the edit record except the
     /// figures (settled box by box elsewhere) and the loaded name is judged by the
     /// rule, so a field added later cannot be copied from the loaded radio unnoticed.</summary>

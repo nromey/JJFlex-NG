@@ -286,6 +286,47 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Contains("_profileScreenAtTyping = null;", caps[end..caps.IndexOf("}", end, StringComparison.Ordinal)], StringComparison.Ordinal);
     }
 
+    // ---- repair round 5, item 10: replacing a typed serial keeps each radio's edits ----
+
+    /// <summary>
+    /// Codex's re-check of round 4: A, type B, enter 40 W and a port, replace the
+    /// whole text with C in one edit, Apply: B's edits landed in C. Through a blank
+    /// picker instead, B's port stayed on screen for A's next stash. Both now leave B
+    /// first: its edits stashed under it, the screen back to the controls as typing
+    /// began, and the new serial's boxes at its own figures.
+    /// </summary>
+    [Fact]
+    public void Leaving_a_typed_serial_stashes_its_edits_under_it_and_puts_the_screen_back()
+    {
+        string caps = Source("SettingsDialog.PowerCaps.cs");
+        int text = caps.IndexOf("private void RadioProfilePickerText_Changed(", StringComparison.Ordinal);
+        string handler = caps[text..caps.IndexOf("private void EndTypedSerial()", text, StringComparison.Ordinal)];
+        int undone = handler.IndexOf("if (!typing) {", StringComparison.Ordinal);
+        int leaveOnClear = handler.IndexOf("if (_typedProfileRadioId != null) LeaveTypedTarget();", undone, StringComparison.Ordinal);
+        int endOnClear = handler.IndexOf("EndTypedSerial();", leaveOnClear, StringComparison.Ordinal);
+        Assert.True(undone > 0 && leaveOnClear > undone && endOnClear > leaveOnClear, "a cleared picker leaves the typed radio before ending the edit");
+        Assert.DoesNotContain("SetSixtyBoxes(OwnSixtyFiguresText(_currentProfileRadioId!));", handler, StringComparison.Ordinal);
+        int replaced = handler.IndexOf("else { // Another serial replaces the typed one", StringComparison.Ordinal);
+        int leave = handler.IndexOf("LeaveTypedTarget();", replaced, StringComparison.Ordinal);
+        int retarget = handler.IndexOf("TypedSerialFigures.Retarget(", StringComparison.Ordinal);
+        Assert.True(replaced > 0 && leave > replaced && retarget > leave, "another serial leaves the outgoing one before the boxes are retargeted");
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int at = profile.IndexOf("private void LeaveTypedTarget()", StringComparison.Ordinal);
+        Assert.True(at > 0, "LeaveTypedTarget exists");
+        string body = profile[at..profile.IndexOf("private static (RadioProfileEdit? Stash, RadioProfileEdit Screen) LeaveTypedEdit(", at, StringComparison.Ordinal)];
+        int stash = body.IndexOf("StashProfileEditFor(outgoing);", StringComparison.Ordinal);
+        int judged = body.IndexOf("LeaveTypedEdit(_pendingProfileEdits[outgoing], own, hadStash, atTyping);", stash, StringComparison.Ordinal);
+        int screen = body.IndexOf("ShowProfileEditOnScreen(screen,", judged, StringComparison.Ordinal);
+        int boxes = body.IndexOf("SetSixtyBoxes((screen.SixtyChannelText, screen.SixtySegmentText));", screen, StringComparison.Ordinal);
+        int figures = body.IndexOf("_sixtyTextAtTyping = null;", boxes, StringComparison.Ordinal);
+        int baseline = body.IndexOf("_profileEditAtTyping = screen.Copy();", figures, StringComparison.Ordinal);
+        Assert.True(stash > 0 && judged > stash && screen > judged && boxes > screen && figures > boxes && baseline > figures,
+            "stashed under the outgoing radio, then the screen and the baseline put back");
+        // The load and the put-back write the screen one way.
+        int load = profile.IndexOf("private void LoadRadioProfileIntoUi(", StringComparison.Ordinal);
+        Assert.Contains("ShowProfileEditOnScreen(shown, cfg);", profile[load..profile.IndexOf("private void ShowProfileEditOnScreen(", load, StringComparison.Ordinal)], StringComparison.Ordinal);
+    }
+
     // ---- repair round 3, items 8 and 9: box by box, and the right radio's stash ----
 
     /// <summary>Codex: from a saved profile at 50 and 50, type an unknown serial,

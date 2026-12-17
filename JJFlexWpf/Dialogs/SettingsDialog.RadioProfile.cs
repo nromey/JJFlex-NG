@@ -363,7 +363,37 @@ namespace JJFlexWpf.Dialogs
             // What the controls show: the stash, else the radio's own (one reading,
             // ProfileEditFromConfig, shared with a typed radio's stash).
             var shown = stashed ?? ProfileEditFromConfig(radioId, cfg);
+            ShowProfileEditOnScreen(shown, cfg);
 
+            bool wasSuppressed = _suppressRadioProfileEvents;
+            _suppressRadioProfileEvents = true;
+            try
+            {
+                // The 60 m power figures (#1161), as saved or as stashed.
+                LoadSixtyMeterFigures(cfg, stashed);
+            }
+            finally
+            {
+                _suppressRadioProfileEvents = wasSuppressed;
+            }
+
+            _currentProfileRadioId = radioId;
+
+            if (announce)
+            {
+                ScreenReaderOutput.Speak(DescribeRadioProfile(cfg), VerbosityLevel.Terse, interrupt: true);
+            }
+        }
+
+        /// <summary>
+        /// Every control of the tab but the 60 m boxes set from one edit record, not
+        /// announced (the one writer of the screen: a radio's load, and the screen put
+        /// back when a typed serial is left, #1161 repair round 5, item 10).
+        /// <paramref name="cfg"/> is the radio the controls belong to, for the
+        /// no-physical-access hint; null when none is loaded.
+        /// </summary>
+        private void ShowProfileEditOnScreen(RadioProfileEdit shown, RadioConfig? cfg)
+        {
             bool wasSuppressed = _suppressRadioProfileEvents;
             _suppressRadioProfileEvents = true;
             try
@@ -400,9 +430,6 @@ namespace JJFlexWpf.Dialogs
                 // control can never show a unit the meter is not reading in.
                 RadioProfileSmeterUnitsCombo.SelectedIndex = shown.SmeterInDbm ? 1 : 0;
 
-                // The 60 m power figures (#1161), as saved or as stashed.
-                LoadSixtyMeterFigures(cfg, stashed);
-
                 // No-physical-access: an explicit choice loads as saved (or as
                 // stashed). Before any explicit choice, pre-populate from the
                 // path chain — the guess only SHOWS; nothing treats it as a
@@ -411,9 +438,9 @@ namespace JJFlexWpf.Dialogs
                 // "reachable" suppresses a warning that would have saved you;
                 // wrongly guessing "remote" merely shows a prompt you did not
                 // need.
-                bool decided = cfg.NoPhysicalAccessDecided;
-                bool guess = cfg.LastSeenRemote
-                             || cfg.ConnectionPreference == RadioConnectionPreference.HolePunch;
+                bool decided = cfg?.NoPhysicalAccessDecided == true;
+                bool guess = cfg != null && (cfg.LastSeenRemote
+                             || cfg.ConnectionPreference == RadioConnectionPreference.HolePunch);
                 RadioProfileNoPhysicalAccessCheck.IsChecked = shown.NoPhysicalAccess;
                 _currentProfileNoPhysTouched = shown.NoPhysicalAccessTouched;
                 if (decided || _currentProfileNoPhysTouched)
@@ -443,14 +470,43 @@ namespace JJFlexWpf.Dialogs
             {
                 _suppressRadioProfileEvents = wasSuppressed;
             }
-
-            _currentProfileRadioId = radioId;
-
-            if (announce)
-            {
-                ScreenReaderOutput.Speak(DescribeRadioProfile(cfg), VerbosityLevel.Terse, interrupt: true);
-            }
         }
+
+        /// <summary>
+        /// The typed serial is left, for another typed serial or a cleared picker
+        /// (#1161 repair round 5, item 10). Its edits are stashed under it first, but
+        /// only if something of it changed or it had a stash already (round 4: stash
+        /// only what was the typed radio's), and the screen goes back to what it showed
+        /// when the typing began, the new baseline. Until round 5, replacing B with C
+        /// in one edit gave C what was entered for B, and clearing the picker left B's
+        /// port on screen for the loaded radio's next stash.
+        /// </summary>
+        private void LeaveTypedTarget()
+        {
+            if (_typedProfileRadioId is not string outgoing || _profileScreenAtTyping is not RadioProfileEdit atTyping) return;
+            bool hadStash = _pendingProfileEdits.TryGetValue(outgoing, out var earlier);
+            var own = earlier ?? ProfileEditFromConfig(outgoing, RadioConfig.LoadForRadio(outgoing));
+            StashProfileEditFor(outgoing);
+            var (stash, screen) = LeaveTypedEdit(_pendingProfileEdits[outgoing], own, hadStash, atTyping);
+            if (stash == null) _pendingProfileEdits.Remove(outgoing);
+            ShowProfileEditOnScreen(screen,
+                string.IsNullOrEmpty(_currentProfileRadioId) ? null : RadioConfig.LoadForRadio(_currentProfileRadioId!));
+            SetSixtyBoxes((screen.SixtyChannelText, screen.SixtySegmentText));
+            _sixtyTextAtTyping = null;
+            _profileEditAtTyping = screen.Copy();
+        }
+
+        /// <summary>What leaving a typed serial keeps (#1161 repair round 5, item 10):
+        /// the outgoing radio's stash, null when nothing of it changed and it had none,
+        /// and the edit the screen goes back to, the controls as typing began.</summary>
+        private static (RadioProfileEdit? Stash, RadioProfileEdit Screen) LeaveTypedEdit(RadioProfileEdit merged,
+            RadioProfileEdit outgoingOwn, bool hadStash, RadioProfileEdit screenAtTyping) =>
+            (hadStash || !SameProfileEdit(merged, outgoingOwn) ? merged : null, screenAtTyping.Copy());
+
+        /// <summary>Every field of two edit records alike.</summary>
+        private static bool SameProfileEdit(RadioProfileEdit a, RadioProfileEdit b) =>
+            typeof(RadioProfileEdit).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+                .All(f => Equals(f.GetValue(a), f.GetValue(b)));
 
         /// <summary>
         /// The sentence spoken as the picker moves between radios. It LEADS

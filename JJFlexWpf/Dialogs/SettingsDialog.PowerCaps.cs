@@ -164,9 +164,10 @@ namespace JJFlexWpf.Dialogs
                 && !string.Equals(id, _currentProfileRadioId, System.StringComparison.OrdinalIgnoreCase);
             if (!typing)
             {
-                // Typing undone: the shown radio's own figures come back.
-                if (_typedProfileRadioId != null && !string.IsNullOrEmpty(_currentProfileRadioId))
-                    SetSixtyBoxes(OwnSixtyFiguresText(_currentProfileRadioId!));
+                // Typing undone: the typed radio's edits stay its own, and the screen,
+                // the 60 m boxes included, is the shown radio's again (repair round 5,
+                // item 10; until then only the boxes came back).
+                if (_typedProfileRadioId != null) LeaveTypedTarget();
                 EndTypedSerial();
                 return;
             }
@@ -181,6 +182,13 @@ namespace JJFlexWpf.Dialogs
                 // for it outside the 60 m boxes, a bad port included.
                 _profileScreenAtTyping = ProfileEditFromScreen();
                 _profileEditAtTyping = _profileScreenAtTyping.Copy();
+            }
+            else
+            {
+                // Another serial replaces the typed one (repair round 5, item 10): the
+                // outgoing radio's edits are stashed under it, and the new one starts
+                // from the screen as the typing began, its boxes at its own figures.
+                LeaveTypedTarget();
             }
             var (show, baseline) = TypedSerialFigures.Retarget(SixtyBoxesNow(), _sixtyTextAtTyping, OwnSixtyFiguresText(id!));
             _typedProfileRadioId = id;
