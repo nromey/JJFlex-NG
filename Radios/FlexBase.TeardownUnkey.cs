@@ -110,8 +110,94 @@ public partial class FlexBase
     /// </summary>
     private long _keyOffAsks;
 
-    /// <summary>A release of our key was asked for: every key-on asked before it and not yet written is void.</summary>
-    private void NoteKeyOffAsked() => Interlocked.Increment(ref _keyOffAsks);
+    /// <summary>
+    /// The release of our key and a key-on's last admission are ONE decision
+    /// at the byte boundary (#1419, repair round 3; Codex's re-check found a
+    /// release that landed after the app's check and before the transport's
+    /// write gate still let <c>xmit 1</c> out ahead of its <c>xmit 0</c>).
+    /// A key-on asks <see cref="KeyOnAtTheBytes"/> under the transport's write
+    /// gate, immediately before its bytes, and a release counts itself under
+    /// this lock and then waits for a key-on already past that question to
+    /// finish writing. So once a release has returned, no ON for an older
+    /// request can still be written; an ON already written is followed by the
+    /// release's OFF, which the command queue runs after it.
+    /// </summary>
+    private readonly object _keyReleaseGate = new();
+
+    /// <summary>The managed thread whose key-on passed <see cref="KeyOnAtTheBytes"/> and has not finished writing; 0 for none.</summary>
+    private int _keyOnAtTheBytesThread;
+
+    /// <summary>
+    /// How long a release waits for a key-on already at its bytes. One command
+    /// line handed to the kernel takes microseconds; only a stalled link takes
+    /// longer, and then the release's OFF still follows that ON in the queue.
+    /// </summary>
+    internal static int KeyReleaseWaitMs = 250;
+
+    /// <summary>For tests: how many releases have waited for a key-on at its bytes.</summary>
+    internal int ReleasesThatWaitedForAKeyOn { get; private set; }
+
+    /// <summary>
+    /// A release of our key was asked for: every key-on asked before it and
+    /// not yet at its bytes is void, and one already at its bytes is written
+    /// before this returns (repair round 3). Called BEFORE the release's OFF is
+    /// queued, so a receive the OFF provokes can never be read before the
+    /// release is counted (Codex's re-check: a prompt OFF raced the count).
+    /// </summary>
+    private void NoteKeyOffAsked()
+    {
+        lock (_keyReleaseGate)
+        {
+            Interlocked.Increment(ref _keyOffAsks);
+            int writer = _keyOnAtTheBytesThread;
+            // The key-on's own thread (a handler its setter raised) has nothing to wait for.
+            if (writer == 0 || writer == Environment.CurrentManagedThreadId) return;
+            ReleasesThatWaitedForAKeyOn++;
+            long until = Environment.TickCount64 + KeyReleaseWaitMs;
+            while (_keyOnAtTheBytesThread != 0)
+            {
+                long left = until - Environment.TickCount64;
+                if (left <= 0)
+                {
+                    Tracing.TraceLine("TransmitWork: a release waited " + KeyReleaseWaitMs + " ms for a key-on already at its bytes"
+                        + " and went on; that ON's OFF still follows it in the command queue", TraceLevel.Warning);
+                    return;
+                }
+                System.Threading.Monitor.Wait(_keyReleaseGate, (int)left);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A key-on's question at its bytes (repair round 3), asked under the
+    /// transport's write gate immediately before the writer
+    /// (<c>CommandWritePin.AtTheBytes</c>): null to write, when no release has
+    /// been asked since <paramref name="offAsksAtKey"/>, and then the key-on is
+    /// marked as at its bytes until <see cref="KeyOnBytesDone"/>. Reads memory
+    /// and takes only <see cref="_keyReleaseGate"/>, which no holder keeps
+    /// across a wait for the write gate.
+    /// </summary>
+    private string KeyOnAtTheBytes(long offAsksAtKey)
+    {
+        lock (_keyReleaseGate)
+        {
+            if (Volatile.Read(ref _keyOffAsks) != offAsksAtKey)
+                return "a release of our key was asked before its bytes went out";
+            _keyOnAtTheBytesThread = Environment.CurrentManagedThreadId;
+            return null;
+        }
+    }
+
+    /// <summary>The key-on at its bytes has finished, written or not: a release waiting for it goes on.</summary>
+    private void KeyOnBytesDone()
+    {
+        lock (_keyReleaseGate)
+        {
+            if (_keyOnAtTheBytesThread == 0) return;
+            _keyOnAtTheBytesThread = 0;
+            System.Threading.Monitor.PulseAll(_keyReleaseGate);
+        }
+    }
 
     /// <summary>The count a key-on carries from its ask to its write.</summary>
     private long KeyOffAsksNow => Volatile.Read(ref _keyOffAsks);
@@ -169,7 +255,8 @@ public partial class FlexBase
     /// <see cref="RevokeAdmittedTransmitWork"/> takes too, so once a revocation
     /// returns, no work admitted before it is part-way to the radio.
     /// </summary>
-    private bool SendIfStillAdmitted(long generation, Radio owner, object connection, string what, Action send)
+    private bool SendIfStillAdmitted(long generation, Radio owner, object connection, string what, Action send,
+        Func<string> atTheBytes = null, Action<string> onRefused = null)
     {
         lock (_transmitWorkGate)
         {
@@ -178,7 +265,10 @@ public partial class FlexBase
             // new connection waits for it, and work admitted with no radio is
             // never upgraded into authority over one attached later (Codex's
             // #596 re-check: the no-radio admission keyed a later radio).
-            string why = WriteOnPinnedTarget(owner, connection, null, send);
+            // A key-on also asks at its bytes whether it was released (#1419,
+            // repair round 3).
+            string why = StepOnPinnedTarget(owner, connection, () => { send(); return null; },
+                onRefused: onRefused, atTheBytes: atTheBytes);
             if (why == null) return true;
             Tracing.TraceLine("TransmitWork: " + what + " was dropped, not sent - " + why, TraceLevel.Warning);
             return false;

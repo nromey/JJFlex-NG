@@ -245,6 +245,10 @@ public partial class FlexBase
             return;
         }
         CancelSlicePlayback();
+        // A key-on not yet at its bytes is void, and one already there is
+        // written first; counted before this OFF is queued (#1419, repair
+        // rounds 2 and 3).
+        NoteKeyOffAsked();
         Radio? owner = a.Radio;
         object? connection = a.Connection;
         var offFor = LatestOwnKey;   // the key this release ends (round 12, F5)
@@ -266,6 +270,5 @@ public partial class FlexBase
             Tracing.TraceLine("TransmitAdmission: " + what + " NOT sent at its write - " + (why ?? "the transport did not take it"),
                 TraceLevel.Warning);
         }), "Mox (a send's own release)");
-        NoteKeyOffAsked();   // a key-on not yet written is void (#1419, repair round 2)
     }
 }

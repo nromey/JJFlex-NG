@@ -8920,6 +8920,13 @@ namespace Radios
                     return;
                 }
                 CancelSlicePlayback();
+                // A key-on still waiting in the queue is void from here, and one
+                // already at its bytes is written before this goes on (#1419,
+                // repair rounds 2 and 3): released before it reached the radio,
+                // it must not key the radio late. Counted BEFORE this OFF is
+                // queued (round 3), so the receive the OFF provokes is never read
+                // before the release is counted.
+                NoteKeyOffAsked();
                 // The key this OFF ends (round 12, Codex's #596 F5): the one
                 // current when it was asked, not whichever is latest when it runs.
                 var offFor = LatestOwnKey;
@@ -8943,12 +8950,6 @@ namespace Radios
                         else radio.Mox = false;
                     }
                 }), "Mox");
-                // A key-on still waiting in the queue is void from here
-                // (#1419, repair round 2): released before it reached the radio,
-                // it must not key the radio late. Counted after this OFF is
-                // queued, which is harmless: an ON written meanwhile is followed
-                // by this OFF, as it always was.
-                NoteKeyOffAsked();
             }
         }
 
@@ -8997,6 +8998,7 @@ namespace Radios
                 try
                 {
                     if (TeardownHeldSilently("transmit")) return;
+                    bool releasedAtTheBytes = false;
                     SendIfStillAdmitted(work, keyedOn, keyedConnection, what, () =>
                     {
                         // Checked with the write, under the same gate as the
@@ -9005,10 +9007,35 @@ namespace Radios
                         // Our ON counts only when it was really written (round 9):
                         // the setter skips a value its cache already holds.
                         int before = PinnedWritesSoFar;
-                        keyedOn.Mox = true;
+                        // A release waiting for these bytes goes on the moment
+                        // they are written (the writer returned), before FlexLib
+                        // raises its Mox notification on this thread.
+                        var pin = t_stepPin;
+                        var prior = pin?.OnWritten;
+                        if (pin != null) pin.OnWritten = () => { KeyOnBytesDone(); prior?.Invoke(); };
+                        try { keyedOn.Mox = true; }
+                        finally
+                        {
+                            if (pin != null) pin.OnWritten = prior;
+                            KeyOnBytesDone();
+                        }
                         on = PinnedWritesSoFar > before;
-                        _ownKeyRequested = true;
-                    });
+                        if (!releasedAtTheBytes) _ownKeyRequested = true;
+                    },
+                    // And again at the bytes, under the transport's write gate, as
+                    // one decision with the release (#1419, repair round 3).
+                    atTheBytes: () =>
+                    {
+                        string why = KeyOnAtTheBytes(offAsks);
+                        if (why != null) releasedAtTheBytes = true;
+                        return why;
+                    },
+                    // Admitted at its bytes and then not written (no writer, or it
+                    // threw): a release waiting for it goes on at once.
+                    onRefused: _ => KeyOnBytesDone());
+                    if (releasedAtTheBytes)
+                        Tracing.TraceLine("TransmitWork: " + what + " was released at its bytes (release asks " + offAsks
+                            + ", now " + KeyOffAsksNow + "); its ON was not sent, and the release's OFF follows", TraceLevel.Info);
                 }
                 finally
                 {

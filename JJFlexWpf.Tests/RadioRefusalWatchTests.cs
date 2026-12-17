@@ -535,6 +535,85 @@ public sealed class RadioRefusalWatchTests : IDisposable
         Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
     }
 
+    // ── Repair round 3: the release and the ON's last admission are one decision at the bytes ──
+    // Codex's re-check held the ON in the fake adapter between the app's own
+    // check and the adapter's question at the bytes, let push to talk come up,
+    // then let the adapter go on: it wrote "xmit 1", then "xmit 0".
+
+    [Fact]
+    public void A_release_between_the_apps_check_and_the_bytes_keys_nothing()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        bool releasedThere = false;
+        _r.Transport.BeforeTheBytes = m =>
+        {
+            if (releasedThere || !m.Contains("|xmit 1", StringComparison.Ordinal)) return;
+            releasedThere = true;
+            _controller.PttUp();                     // the key comes up while the ON waits for the write gate
+            Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
+        };
+        string[] keys = KeysWritten();
+        Assert.True(releasedThere, "control: the ON reached the window between the app's check and the bytes");
+        Assert.DoesNotContain("xmit 1", keys);
+    }
+
+    [Fact]
+    public void Control_an_ON_written_just_before_the_release_is_followed_by_its_OFF()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        bool releasedThere = false;
+        _r.Transport.AfterWrite = m =>
+        {
+            if (releasedThere || !m.Contains("|xmit 1", StringComparison.Ordinal)) return;
+            releasedThere = true;
+            _controller.PttUp();                     // the bytes went out a moment before the release
+        };
+        Assert.Equal(new[] { "xmit 1", "xmit 0" }, KeysWritten());
+        Assert.True(releasedThere);
+    }
+
+    [Fact]
+    public void A_release_while_an_ON_is_at_its_bytes_returns_only_after_those_bytes_went_out()
+    {
+        AssertTheDeskIsSafe();
+        var waitField = typeof(FlexBase).GetField("KeyReleaseWaitMs", BindingFlags.Static | BindingFlags.NonPublic)!;
+        int oldWait = (int)waitField.GetValue(null)!;
+        waitField.SetValue(null, 10_000);            // the guarantee, not the bound, is under test here
+        using var atTheBytes = new System.Threading.ManualResetEventSlim();
+        using var go = new System.Threading.ManualResetEventSlim();
+        try
+        {
+            _r.Interlock(InterlockState.Ready);
+            _controller.PttDown();                   // queued only
+            _r.Transport.AtTheBytes = m =>
+            {
+                if (!m.Contains("|xmit 1", StringComparison.Ordinal)) return;
+                atTheBytes.Set();
+                go.Wait(10_000);                     // admitted at the bytes, the writer held
+            };
+            var writer = System.Threading.Tasks.Task.Run(() => _r.RunQueued());
+            Assert.True(atTheBytes.Wait(10_000), "control: the ON reached its bytes");
+            var release = System.Threading.Tasks.Task.Run(() => { _r.Rig.Transmit = false; });
+            Assert.False(release.Wait(200), "the release returned while an ON it could not stop was still to be written");
+            go.Set();
+            Assert.True(release.Wait(10_000));
+            lock (_r.Transport.Written)
+                Assert.Contains(_r.Transport.Written, w => w.Contains("|xmit 1", StringComparison.Ordinal));   // written before the release returned
+            Assert.True(writer.Wait(10_000));
+            Assert.Equal(new[] { "xmit 1", "xmit 0" }, KeysWritten());                                      // and its OFF follows
+            Assert.Equal(1, (int)typeof(FlexBase).GetProperty("ReleasesThatWaitedForAKeyOn", Any)!.GetValue(_r.Rig)!);
+        }
+        finally
+        {
+            go.Set();
+            waitField.SetValue(null, oldWait);
+        }
+    }
+
     // ── Repair round 2: "ended on its own" only for a real transmission the radio ended ──
 
     private void WithSpeakingController(Action<PttSafetyController> run)
