@@ -3198,7 +3198,7 @@ namespace Radios
                     // A cancel is never walked on (the tiers work, Track B):
                     // the operator pressed Escape to get OUT. This walk used to
                     // go on to its next path and say so.
-                    if (_cancelRequested)
+                    if (AutoConnectCancelledByOperator())
                     {
                         Tracing.TraceLine($"TryAutoConnect: cancelled by the operator; leg {leg} ({path}) is not tried", TraceLevel.Info);
                         return false;
@@ -3237,13 +3237,29 @@ namespace Radios
                     bool wantWan = path == ConnectPathKind.SmartLink;
                     while ((DateTime.Now - startTime).TotalMilliseconds < timeoutMs)
                     {
+                        // Escape ends the wait at once (#1405, #1436, repair
+                        // round 5; Codex's re-check of round 4): this loop had
+                        // no cancel check, so a radio arriving after Escape and
+                        // before the deadline went straight on to Connect.
+                        if (AutoConnectCancelledByOperator()) break;
                         // Hold out for the leg's OWN identity: on the
                         // SmartLink leg a lingering LAN object must not end
                         // the wait, and vice versa.
-                        foundRadio = myRadioList.FirstOrDefault(x => x.Serial == config.RadioSerial && x.IsWan == wantWan)
-                                     ?? (lastLeg ? findRadioInAPI(config.RadioSerial) : null);
+                        foundRadio = AutoConnectDiscoveryForTest != null
+                            ? AutoConnectDiscoveryForTest(config.RadioSerial, wantWan, lastLeg)
+                            : myRadioList.FirstOrDefault(x => x.Serial == config.RadioSerial && x.IsWan == wantWan)
+                              ?? (lastLeg ? findRadioInAPI(config.RadioSerial) : null);
                         if (foundRadio != null) break;
-                        System.Threading.Thread.Sleep(100);
+                        System.Threading.Thread.Sleep(AutoConnectDiscoveryPollMs);
+                    }
+
+                    // A cancel is no "not found": nothing is recorded in the
+                    // connection history, nothing is filed and nothing is said.
+                    if (AutoConnectCancelledByOperator())
+                    {
+                        Tracing.TraceLine($"TryAutoConnect: leg {leg} ({path}) cancelled by the operator while waiting for radio serial {config.RadioSerial}"
+                            + (foundRadio != null ? ", which had just arrived" : "") + $"; nothing dialled, nothing recorded ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                        return false;
                     }
 
                     if (foundRadio == null)
@@ -3279,8 +3295,17 @@ namespace Radios
 
                     // Connect on this leg.
                     Tracing.TraceLine($"TryAutoConnect: leg {leg} FOUND radio {foundRadio.Serial} ({foundRadio.Nickname}) isWan={foundRadio.IsWan}, connecting with lowBW={config.LowBandwidth} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                    // Asked again immediately before the dial (repair round
+                    // 5), on the LAN leg and the SmartLink leg alike.
+                    if (AutoConnectCancelledByOperator())
+                    {
+                        Tracing.TraceLine($"TryAutoConnect: leg {leg} ({path}) cancelled by the operator before the dial; nothing dialled ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                        return false;
+                    }
                     var legSw = System.Diagnostics.Stopwatch.StartNew();
-                    bool connected = Connect(config.RadioSerial, config.LowBandwidth, preferWanPath: wantWan && foundRadio.IsWan);
+                    bool connected = AutoConnectDialForTest != null
+                        ? AutoConnectDialForTest(config.RadioSerial, config.LowBandwidth, wantWan && foundRadio.IsWan)
+                        : Connect(config.RadioSerial, config.LowBandwidth, preferWanPath: wantWan && foundRadio.IsWan);
                     legSw.Stop();
 
                     // A LEG THAT CONNECTS IS NOT A LEG THAT WORKED (tasks #284,
@@ -3389,10 +3414,45 @@ namespace Radios
         /// </summary>
         private bool AutoConnectEndsQuietly(string where)
         {
-            if (!(_cancelRequested || SmartLinkLegCancelled || SignInCancelledByOperator)) return false;
+            if (!(AutoConnectCancelledByOperator() || SmartLinkLegCancelled || SignInCancelledByOperator)) return false;
             Tracing.TraceLine($"TryAutoConnect: {where}, but the operator cancelled; no failure said", TraceLevel.Info);
             return true;
         }
+
+        /// <summary>
+        /// The connect attempt this rig serves was cancelled by the operator,
+        /// whichever rig was in hand at the time (#1405, #1436, repair round 5;
+        /// Codex's re-check of round 4). Set by the app when it builds the rig:
+        /// the Connecting window's Escape cancels the ATTEMPT, which outlives
+        /// every rig it builds, and then this rig's own flag. Asked by
+        /// <see cref="Start"/> after it clears that flag, so an Escape that
+        /// landed between the app's last question and Start is not forgotten,
+        /// and by the startup walk before each dial. Null asks nothing. Must
+        /// only read memory.
+        /// </summary>
+        public Func<bool> AttemptCancelledByOperator { get; set; }
+
+        private bool AttemptCancelledElsewhere()
+        {
+            try { return AttemptCancelledByOperator?.Invoke() == true; }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("AttemptCancelledByOperator threw: " + ex.Message, TraceLevel.Error);
+                return false;
+            }
+        }
+
+        /// <summary>The startup walk's own question: this rig's cancel, or its attempt's (repair round 5).</summary>
+        private bool AutoConnectCancelledByOperator() => _cancelRequested || AttemptCancelledElsewhere();
+
+        /// <summary>How often the startup walk looks for its radio while it waits for discovery.</summary>
+        internal static int AutoConnectDiscoveryPollMs = 100;
+
+        /// <summary>Test seam (repair round 5): stands in for the startup walk's discovery lookup (serial, wantWan, lastLeg). Null in the app.</summary>
+        internal Func<string, bool, bool, Radio> AutoConnectDiscoveryForTest { get; set; }
+
+        /// <summary>Test seam (repair round 5): stands in for the startup walk's dial, Connect (serial, lowBW, preferWanPath), and counts it. Null in the app.</summary>
+        internal Func<string, bool, bool, bool> AutoConnectDialForTest { get; set; }
 
         /// <summary>
         /// Reconnects to a remote radio after a failed Start() due to SmartLink re-add timeout.
@@ -3734,6 +3794,13 @@ namespace Radios
             // Connect to SmartLink server (this will trigger radio discovery)
             Tracing.TraceLine($"TryAutoConnectRemote: calling apiInit + ConnectToSmartLink ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
             apiInit();
+            // Escape while the API started (repair round 5, Codex's note): no
+            // broker call is made.
+            if (AutoConnectCancelledByOperator())
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator while the API started; no SmartLink call made ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
+            }
             ConnectionProfiler.Current?.RecordEvent("auto_smartlink_connect_begin");
             // The picker's pass's treatment (#1405, reusing #1387's): a session
             // already connected and registered before this call gets the short
@@ -3850,6 +3917,19 @@ namespace Radios
             // and NOT at the top of each open the method walk may run inside
             // it, so a cancel during a later method is never wiped.
             _cancelRequested = false;
+            // But not the ATTEMPT's (#1405, #1436, repair round 5; Codex's
+            // re-check of round 4): an Escape that landed after the app last
+            // asked and before the line above was wiped by it, and the radio
+            // opened. The Connecting window cancels its attempt before this
+            // rig, so either that is seen here, or this rig's flag is set
+            // after the clear; the open below then ends as any cancel does.
+            // The fence keeps the clear from landing after the question.
+            System.Threading.Interlocked.MemoryBarrier();
+            if (AttemptCancelledElsewhere())
+            {
+                _cancelRequested = true;
+                Tracing.TraceLine("Start: the operator cancelled this connect attempt before the open began; it ends as cancelled", TraceLevel.Info);
+            }
 
             var leg = SmartLinkLegOwingAnOpen();
             if (leg == null)

@@ -6390,6 +6390,11 @@ RadioConnected:
     Private Function NewRigControl(why As String) As FlexBase
         ReleaseRigControl(why)
         RigControl = New FlexBase(OpenParms)
+        ' The rig asks its connect attempt too (#1405, #1436, repair round 5):
+        ' Start clears the rig's own cancel flag, and the startup walk dials
+        ' from a discovery wait, so an Escape on the Connecting window must
+        ' reach both through the attempt, which outlives every rig it builds.
+        RigControl.AttemptCancelledByOperator = AddressOf ConnectAttemptCancelled
         Return RigControl
     End Function
 
