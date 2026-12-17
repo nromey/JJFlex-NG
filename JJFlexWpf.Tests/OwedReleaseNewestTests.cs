@@ -175,6 +175,32 @@ public sealed class OwedReleaseNewestTests : IDisposable
     }
 
     [Fact]
+    public void Cw_text_that_never_went_out_does_not_void_an_owed_clear()
+    {
+        // Only a request that reached the bytes voids one: CW text whose
+        // writer failed (a link's socket error) never followed the clear.
+        AssertTheDeskIsSafe();
+        CwSentThisConnection();
+        AnotherStationReportsTransmitting();
+        _r.Rig.StopCW();
+        _r.RunQueued();
+        Assert.Equal(1, Owed);
+        _r.Transport.AtTheBytes = m =>
+        {
+            if (Command(m).StartsWith("cwx send", StringComparison.Ordinal)) throw new System.IO.IOException("test: the link's writer failed");
+        };
+        _r.MoxCache(true);
+        try { typeof(FlexBase).GetMethod("sendCWString", Any)!.Invoke(_r.Rig, new object[] { "TEST" }); }
+        catch (TargetInvocationException) { }
+        finally { _r.MoxCache(false); _r.Transport.AtTheBytes = null; }
+        lock (_r.Transport.Written)
+            Assert.DoesNotContain(_r.Transport.Written, w => Command(w).StartsWith("cwx send", StringComparison.Ordinal));   // control: nothing went
+        TheOtherCarrierEnds();
+        _r.RunQueued();
+        Assert.Equal(1, WrittenCount("cwx clear"));                          // round 8 counted the text at its hand-on, and wrote none
+    }
+
+    [Fact]
     public void An_owed_cw_clear_is_void_once_a_later_clear_has_gone_out()
     {
         // Codex's source-only window: a later clear finishing ahead of the
