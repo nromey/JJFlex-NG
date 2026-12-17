@@ -9,6 +9,31 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-17 (COVERS 2026-12-16 07:00 TO 2026-12-17 07:55, MEASURED FROM `a28ffaeb`) — JUNK BOX BATCH 34 THROUGH TEN REPAIR ROUNDS ON LANE A AND NINE ON LANE B; LANE A CHECKED MERGE-READY; LANE B HELD ON TWO AURORA WORDING FINDINGS; #1444 BUILT THROUGH FIVE ROUNDS ON SPRINT 49; THE SEVENTEENTH NIGHT MODE
+
+*Nap mode from 2026-12-16 14:00, night mode from 23:11 on Noel's word ("run all the checks and repairs on both windows"), ended 06:08 2026-12-17 ("morning, back"). Two windows: junk box (this seal) and sound processing (wrapped up 06:28). Main did not move except the last seal (`a28ffaeb`); all work is on branches.*
+
+**Junk box batch 34, lane A (`junkbox/2026-12-15-batch-34`, `C:\dev\jjflex-jb1215`), `7a21b0a4`-based, now `62490fe4`, 60 commits since the last seal:**
+- #1419 RULED 2026-12-16 13:59: refuse at the press from the radio's own NotReady/TXAllowed, say Transmitting only on confirmation. Built, then hardened round by round.
+- #1442 (an owed own-carrier release): rounds 5 to 10 moved from guarding instances to a class rule. Every ordinary release goes through `ReleaseOwnCarrier`; the newest owed obligation is kept and only a request that reached the bytes voids one; a request continues a carrier only when it reached its writer. `OwnReleaseInventoryTests` lexes the source; contrived shapes are pinned limits (orchestrator's decision, Noel may overrule).
+- The Connecting window speaks only when its cancel wins (`ConnectAttempt.TryCancel`/`TryCommit`).
+- **Codex: MERGE AFTER CHECKS** (own release, words, escape). Orchestrator's baseline at `62490fe4`: Radios.Tests 10,996 of 10,996; windowless filter + nine new classes 2,205 of 2,205. Leftover narrow windows filed as #1451.
+
+**Lane B (`junkbox/2026-12-15-power-caps`, `C:\dev\jjflex-jb1215b`), now `8aa567ad`, 91 commits:**
+- The power caps, the 60 m filter hold (J3, J4 rulings) and the Dummy Load receipts. Rounds 6 to 9 converted every place a power SETTING was said as watts (an Aurora's 0 to 100 setting), then made the figure band-aware through a words-only `PowerWordsScale` beside the untouched caps' `PowerScale`; the Fix tool fingerprint stores the raw setting again; the off receipt says only "Dummy load mode off." (#1449).
+- **Codex round 9: FIX FIRST on two Aurora-only findings, held for Noel per his 07:37 word:** a PA maximum report filed under the band just left (6 m then said at the HF figure until a changed report); Past Runs labels an old Aurora record's raw setting as watts. Orchestrator's baseline at `8aa567ad`: 11,334 and 2,043.
+- New rulings pending: #1448 (Fix tool 10 W gate on an Aurora), #1450 (power fields' units).
+
+**Sound window (Sprint 49, `sprint49/words` `ccb92508`, `sprint49/tx-zero` `8d383fe2`):** #736 (noise favourites, JJ Clarity) merged into words after Codex's fifth recheck; bench on the 8600 receive-only passed every noise-layer case; repair 6 (Settings favourites focus). #1444 (Test your microphone keys only after the radio accepts its power) built through five rounds: one watts conversion shared with lane B, transverter port confirmed, Transmitting said only on the radio's report. Full tests green at `ccb92508` (12,053 and 3,832). Round 5's merge, tests and ninth recheck wait until after this seal.
+
+**Register:** #1448 to #1451 opened; every entry opened since the last seal targeted and prioritized; 345 junk box entries, 0 unprioritized. #1427 RULED (one baseline per lane by the orchestrator; checkers run focused tests).
+
+**Seal checks:** no vulnerable packages; memory drift: candidates as before, nothing new urgent; backups to NAS: memory (10 projects), Claude state (1.5 GB), AppData (601 files, 492 MB: the script now takes everything but WebView2 and dumps, so CLAUDE.md step 3d's "config only, 32 files" is stale), dev mirror, private docs. No nightly promote: no new debug build today.
+
+**Rigmeter:** main moved one commit (the seal, +47 lines .md). The work is on branches since the last seal: lane A 60 commits, 81 files, +10,777 / -582; lane B 91 commits, 84 files, +11,527 / -438; sprint49/words 35 commits, +6,013 / -156; sprint49/tx-zero 39 commits, +7,648 / -178. Snapshot `historical\stats\2026-12-16-a28ffaeb.json`.
+
+**Next:** Noel answers the questions (J1 to J7, S1 to S4, plus lane B's two findings), then lane B round 10, merge both lanes on his word, full tests, the 8600 dummy-load harness check (second client keying while JJ Flexible releases; Escape during connect), then a nightly on his word.
+
 ## END-OF-DAY SEAL — 2026-12-15 (COVERS 2026-12-14 04:40 TO 2026-12-15 21:30, MEASURED FROM `b4f41ef1`; SEALED THE MORNING OF 2026-12-16) — THE TESTER BUILD MERGED, CHECKED KEYED AND PUBLISHED; BATCH 33 AND REPAIR 9 ON MAIN; 60 METERS MEASURED ON THE 8600; JUNK BOX BATCH 34 BUILT IN TWO LANES; SPRINT 49'S WORDS APPLIED AND THE S3 EXPANDER ON THE 4.3 BRANCH
 
 *No night mode ran. Noel worked briefly after the last seal on 2026-12-14 (the words merge, by 05:30), then from about 12:17 to 21:30 on 2026-12-15, across two windows (junk box and sound processing). He said "morning" at 06:57 on 2026-12-16 and asked for this seal, which the junk box window ran.*
