@@ -70,6 +70,10 @@ public sealed class CheckPowerClaim
     private readonly Action<string, string> _onAppWrite;
     private readonly Action<string> _onOperatorWrite;
     private readonly PropertyChangedEventHandler _onReport;
+    private readonly Action<CommandConnection, TransmitPowerReports.Report> _onRadioReport;
+    // The last transport report before the claim opened (repair round four):
+    // only later ones are the radio's word about this claim.
+    private readonly long _reportMark;
 
     internal Radio Radio { get; }
     internal object? Connection { get; }
@@ -87,11 +91,18 @@ public sealed class CheckPowerClaim
         _onAppWrite = (what, value) => OnWritten(what, value);
         _onOperatorWrite = what => OnWritten(what, null);
         _onReport = OnReport;
+        _onRadioReport = OnRadioReport;
         _tune = radio.TunePower;
+        // The radio's own reports, off the transport (repair round four): the
+        // hook is the one the interlock record already has; installed here too,
+        // so a claim never opens on a radio nobody is listening to.
+        InterlockReports.Watch(radio);
+        _reportMark = TransmitPowerReports.Sequence;
         lock (s_live) s_live.Add(this);
         rig.AppInitiatedRadioSettingWritten += _onAppWrite;
         rig.OperatorChangedRadioSetting += _onOperatorWrite;
         radio.PropertyChanged += _onReport;
+        TransmitPowerReports.Reported += _onRadioReport;
     }
 
     /// <summary>The writes the check makes on this thread from now until <see cref="EndOwnWrites"/> are its own: they set what the claim holds.</summary>
@@ -106,6 +117,8 @@ public sealed class CheckPowerClaim
     /// The radio has accepted the check's power: from now its reports count.
     /// FlexLib's reading must already agree, unless the power was confirmed by a
     /// raw command FlexLib's cache never saw (<paramref name="readingMustAgree"/> false).
+    /// The reading can only REFUSE here, never accept (repair round four): the
+    /// acceptance is the radio's reply, or its report off the transport.
     /// </summary>
     internal void Arm(bool readingMustAgree)
     {
@@ -256,7 +269,10 @@ public sealed class CheckPowerClaim
     /// <see cref="AlreadySetAnswer"/>, and only when the radio's own report since
     /// the claim opened says the very value the command asked for. Never on the
     /// code alone, and never on a reading FlexLib may have cached before the
-    /// radio answered.
+    /// radio answered. The report is a status line off the transport, on the
+    /// claim's own connection, after the claim opened (repair round four,
+    /// <see cref="TransmitPowerReports"/>): a FlexLib property notification is
+    /// raised by its setter's optimistic cache too, so it is not the radio's word.
     /// </summary>
     internal bool AlreadySetConfirmed(string command, uint code)
     {
@@ -363,26 +379,55 @@ public sealed class CheckPowerClaim
         }
     }
 
-    // The last transmit and tune power the radio reported since the claim opened
-    // (repair round three), for an "already set" answer to the check's own write.
+    // The last transmit and tune power the RADIO reported on the claim's own
+    // connection since the claim opened (repairs three and four), for an
+    // "already set" answer to the check's own write. Set only from a status
+    // line off the transport (OnRadioReport), never from FlexLib's cache.
     private int? _rfReported, _tuneReported;
 
+    /// <summary>
+    /// A transmit status line from the radio, off the transport (repair round
+    /// four): on the claim's own connection and after the claim opened, it is
+    /// the radio's word, so it is what an "already set" answer is held to, and,
+    /// once the radio has accepted the check's power, a different value breaks
+    /// the claim. Whatever FlexLib's cache holds: a report of a value the cache
+    /// already holds raises no property notification, so a claim that watched
+    /// only the notification missed it (the off-air take's 1 W, confirmed by a
+    /// raw command its cache never saw, then another client's 50 reported
+    /// while the cache read 50 already).
+    /// </summary>
+    private void OnRadioReport(CommandConnection connection, TransmitPowerReports.Report report)
+    {
+        if (!ReferenceEquals(connection, Connection) || report.Sequence <= _reportMark) return;
+        lock (_gate)
+        {
+            if (report.Tune is int tune) _tuneReported = tune;
+            if (report.Rf is not int rf) return;
+            _rfReported = rf;
+            if (_state == 2 || !_armed || _rf == null) return;
+            if (rf != _rf)
+                BreakLocked("the radio reported transmit power " + rf.ToString(CultureInfo.InvariantCulture)
+                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture) + " it accepted for the check");
+        }
+    }
+
+    /// <summary>
+    /// FlexLib's cache moved (repairs three and four). Not the radio's word: the
+    /// vendor setter raises this as it caches a value it was only asked to send,
+    /// and so does the app's own cache update after a raw restore. So it never
+    /// sets what the radio REPORTED; it can only break a claim the radio has
+    /// accepted, which is the conservative direction (a refusal, never a key).
+    /// </summary>
     private void OnReport(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == "TunePower")
-        {
-            lock (_gate) _tuneReported = Radio.TunePower;
-            return;
-        }
         if (e.PropertyName != "RFPower") return;
         lock (_gate)
         {
-            _rfReported = Radio.RFPower;
             if (_state == 2 || !_armed || _rf == null) return;
             int now = Radio.RFPower;
             if (now != _rf)
-                BreakLocked("the radio reported transmit power " + now.ToString(CultureInfo.InvariantCulture)
-                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture) + " it accepted for the check");
+                BreakLocked("FlexLib's reading moved to transmit power " + now.ToString(CultureInfo.InvariantCulture)
+                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture) + " the radio accepted for the check");
         }
     }
 
@@ -456,6 +501,7 @@ public sealed class CheckPowerClaim
         _rig.AppInitiatedRadioSettingWritten -= _onAppWrite;
         _rig.OperatorChangedRadioSetting -= _onOperatorWrite;
         Radio.PropertyChanged -= _onReport;
+        TransmitPowerReports.Reported -= _onRadioReport;
     }
 }
 

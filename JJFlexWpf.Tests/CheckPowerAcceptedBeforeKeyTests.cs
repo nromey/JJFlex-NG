@@ -146,9 +146,25 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Send(held.Seq, !accept);
         }
 
-        /// <summary>The radio reports a transmit status line, through FlexLib's own parser, as another client's change arrives.</summary>
-        public void RadioReports(string status) =>
+        /// <summary>
+        /// The radio reports a transmit status line, as another client's change
+        /// arrives: through FlexLib's own parser first, then on the transport,
+        /// where the app reads the radio's own word (repair round four), in the
+        /// order a real connection delivers it.
+        /// </summary>
+        public void RadioReports(string status)
+        {
             typeof(Radio).GetMethod("ParseTransmitStatus", Any)!.Invoke(R.Radio, new object[] { status });
+            R.Transport.Deliver("S0|transmit " + status);
+        }
+
+        /// <summary>The radio answers the <paramref name="index"/>th held command with <paramref name="code"/>, and no status.</summary>
+        public void AnswerHeld(int index, uint code)
+        {
+            (string Command, int Seq) held;
+            lock (Held) held = Held[index];
+            SendCode(held.Seq, code);
+        }
 
         /// <summary>The command connection is replaced by a new one, on the same radio object, as a reconnect does.</summary>
         public void ReplaceConnection()
@@ -1328,6 +1344,100 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             b.R.RunQueued();
             Assert.Contains(b.Commands, c => c.StartsWith("xvtr set 0 max_power=", StringComparison.Ordinal));
             Assert.False(b.KeyWritten, "the key went out after the drive changed: " + string.Join(" / ", b.Commands));
+        });
+    }
+
+    // ── Repair round four (#1444): the radio's own word, never a cache notification ──
+
+    [Fact]
+    public void An_already_set_answer_is_not_accepted_on_a_cache_notification_from_the_apps_own_setter()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Codex's seventh recheck: the check's zero is held; the same zero
+            // goes out through the ordinary setter, whose FlexLib setter caches
+            // zero and raises RFPower; then the check's zero is answered
+            // 0x50000043 with no status from the radio for either write.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroRf] = Answer.Hold;
+            b.Answers[ZeroTune] = Answer.Hold;
+            var said = Listen();
+
+            Assert.False(b.Start(whileWaiting: () =>
+            {
+                b.R.RunQueued();
+                using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 0;
+                b.R.RunQueued();
+                b.R.Radio.RFPower = 0;   // FlexLib's optimistic setter: caches and notifies, no radio involved
+                Assert.Equal(0, b.R.Radio.RFPower);
+                int rf, tune;
+                lock (b.Held)
+                {
+                    rf = b.Held.FindIndex(h => h.Command == ZeroRf);
+                    tune = b.Held.FindIndex(h => h.Command == ZeroTune);
+                }
+                Assert.True(rf >= 0 && tune >= 0, "the check's own zeros were not both held");
+                // The check's own first zero: "already set", with no status; its tune zero accepted.
+                b.AnswerHeld(rf, AlreadySetCode);
+                b.AnswerHeld(tune, 0);
+            }));
+
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void Control_an_already_set_answer_after_the_radios_own_report_on_the_transport_keys()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroRf] = Answer.AlreadySetAfterReport;
+
+            Assert.True(b.Start());
+
+            Assert.True(b.Ptt.IsTransmitting, "the radio's own report of the zero, then 0x50000043, must key as round three keyed");
+        });
+    }
+
+    [Fact]
+    public void A_report_on_the_transport_alone_breaks_an_accepted_raw_claim()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The radio's word is the status line on the transport (repair round
+            // four). Delivered there alone, with FlexLib's parser left out, so the
+            // claim's own reading of the radio is what is shown: FlexLib raises
+            // RFPower on every rfpower status, so in production its notification
+            // arrives too, just before, and can only break the claim as well.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            var open = typeof(FlexBase).GetMethod("OpenAcceptedRawPowerClaim", Any);
+            Assert.True(open != null, "production member FlexBase.OpenAcceptedRawPowerClaim is missing");
+            var claim = (CheckPowerClaim)open!.Invoke(b.Rig, new object?[] { "off-air take: 1 W", b.R.Radio, b.R.Radio.CurrentCommandConnection, 1 })!;
+            Assert.Null(b.Rig.CheckPowerClaimRefusal(claim));
+
+            b.R.Transport.Deliver("S0|transmit rfpower=50");
+
+            Assert.NotNull(b.Rig.CheckPowerClaimRefusal(claim));
+            b.Rig.ReleaseCheckPowerClaim(claim);
+        });
+    }
+
+    [Fact]
+    public void Control_a_report_of_the_held_value_or_of_a_bands_memory_leaves_the_claim_standing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            var open = typeof(FlexBase).GetMethod("OpenAcceptedRawPowerClaim", Any)!;
+            var claim = (CheckPowerClaim)open.Invoke(b.Rig, new object?[] { "off-air take: 1 W", b.R.Radio, b.R.Radio.CurrentCommandConnection, 1 })!;
+
+            b.R.Transport.Deliver("S0|transmit rfpower=1");
+            b.R.Transport.Deliver("S0|transmit band 3 rfpower=50");
+
+            Assert.Null(b.Rig.CheckPowerClaimRefusal(claim));
+            b.Rig.ReleaseCheckPowerClaim(claim);
         });
     }
 }

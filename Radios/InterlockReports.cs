@@ -245,6 +245,10 @@ namespace Radios
                 // (repair round 7): a transmit status carrying mic_selection=.
                 if (string.CompareOrdinal(text, bar + 1, "transmit ", 0, 9) == 0)
                 {
+                    // The radio's own transmit and tune power, per connection
+                    // (#1444, repair round four): the one report a check's power
+                    // claim believes, never FlexLib's cache notification.
+                    TransmitPowerReports.Received(data!.Connection, text, bar + 1);
                     int at = text.IndexOf("mic_selection=", bar, StringComparison.Ordinal);
                     if (at < 0) return;
                     int from = at + 14, end = text.IndexOf(' ', from);
