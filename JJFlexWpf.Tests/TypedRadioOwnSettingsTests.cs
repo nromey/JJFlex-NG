@@ -139,6 +139,56 @@ public sealed class TypedRadioOwnSettingsTests
         Assert.NotNull(Left(merged, own, true, atTyping).Stash);   // a stash it had stays
     }
 
+    private static readonly MethodInfo Align =
+        typeof(SettingsDialog).GetMethod("AlignCascadeSettingsWithTarget", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    private static void Aligned(object screen, object atTyping, object own)
+    {
+        Assert.NotNull(Align);
+        Align.Invoke(null, new[] { screen, atTyping, own });
+    }
+
+    /// <summary>
+    /// Repair round 5, item 11, Codex's sequence: A loaded with REM ON set to turn on
+    /// and both remote-admin waivers on; B typed, its own all off. Checking No
+    /// physical access read A's three and said they were in place. Aligned, the
+    /// screen shows B's three, so the cascade finds all three needed; once it sets
+    /// them, they are B's on Apply.
+    /// </summary>
+    [Fact]
+    public void No_physical_access_judges_the_typed_radio_not_the_loaded_one()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Action<dynamic> remote = e => { e.RemOn = RemOnOnConnectModes.TurnOn; e.AllowRemotePort = true; e.AllowRemoteFirmware = true; };
+        object atTyping = Edit(remote), screen = Edit(remote), ownB = Edit();
+        Aligned(screen, atTyping, ownB);
+        Assert.NotEqual(RemOnOnConnectModes.TurnOn, Field(screen, "RemOn"));
+        Assert.Equal(false, Field(screen, "AllowRemotePort"));
+        Assert.Equal(false, Field(screen, "AllowRemoteFirmware"));
+        // The cascade sets all three on the screen; Apply merges them into B's.
+        EditType.GetField("RemOn")!.SetValue(screen, RemOnOnConnectModes.TurnOn);
+        EditType.GetField("AllowRemotePort")!.SetValue(screen, true);
+        EditType.GetField("AllowRemoteFirmware")!.SetValue(screen, true);
+        object m = Merged(screen, atTyping, ownB);
+        Assert.Equal(RemOnOnConnectModes.TurnOn, Field(m, "RemOn"));
+        Assert.Equal(true, Field(m, "AllowRemotePort"));
+        Assert.Equal(true, Field(m, "AllowRemoteFirmware"));
+    }
+
+    /// <summary>Control: a setting the operator changed for the typed radio since
+    /// typing stays as they set it.</summary>
+    [Fact]
+    public void Control_a_cascade_setting_changed_for_the_typed_radio_is_kept()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object atTyping = Edit(e => e.AllowRemotePort = true);
+        object screen = Edit(e => e.AllowRemotePort = false);   // unticked for B after typing
+        object ownB = Edit(e => e.AllowRemotePort = true);
+        Aligned(screen, atTyping, ownB);
+        Assert.Equal(false, Field(screen, "AllowRemotePort"));
+        Assert.Equal(false, Field(Merged(screen, atTyping, ownB), "AllowRemotePort"));
+    }
+
     /// <summary>The class, not the list: every field of the edit record except the
     /// figures (settled box by box elsewhere) and the loaded name is judged by the
     /// rule, so a field added later cannot be copied from the loaded radio unnoticed.</summary>

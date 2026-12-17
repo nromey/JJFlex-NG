@@ -761,6 +761,8 @@ namespace JJFlexWpf.Dialogs
         private void RadioProfileNoPhysicalAccess_Click(object sender, RoutedEventArgs e)
         {
             if (_suppressRadioProfileEvents) return;
+            // The cascade judges the radio being edited (#1161 repair round 5, item 11).
+            ShowTypedTargetsCascadeSettings();
             _currentProfileNoPhysTouched = true;
             RadioProfileNoPhysicalAccessHint.Text =
                 Lexicon.Get("settings.profile.no_physical_access_hint_pending");
@@ -770,6 +772,45 @@ namespace JJFlexWpf.Dialogs
                 RunNoPhysicalAccessCascadeOn();
             else
                 RunNoPhysicalAccessCascadeOff();
+        }
+
+        /// <summary>
+        /// While a serial is typed, the three settings the no-physical-access cascade
+        /// reads and sets (REM ON at connect and the two remote-admin waivers) are shown
+        /// as the TYPED radio's, unless the operator changed one since the typing began
+        /// (#1161 repair round 5, item 11). Until then the cascade read the loaded
+        /// radio's controls, so with A set up for remote operation and B typed it said
+        /// the safeguards were already in place and offered B nothing. Each one shown
+        /// becomes its baseline too, so a value the cascade then sets reads as the
+        /// operator's choice for B.
+        /// </summary>
+        private void ShowTypedTargetsCascadeSettings()
+        {
+            if (_typedProfileRadioId is not string typed || _profileEditAtTyping is not RadioProfileEdit atTyping) return;
+            var own = _pendingProfileEdits.TryGetValue(typed, out var stashed)
+                ? stashed : ProfileEditFromConfig(typed, RadioConfig.LoadForRadio(typed));
+            var screen = ProfileEditFromScreen();
+            AlignCascadeSettingsWithTarget(screen, atTyping, own);
+            bool was = _suppressRadioProfileEvents;
+            _suppressRadioProfileEvents = true;
+            try
+            {
+                RadioProfileRemOnCombo.SelectedIndex = (int)screen.RemOn;
+                RadioProfileAllowRemotePortCheck.IsChecked = screen.AllowRemotePort;
+                RadioProfileAllowRemoteFirmwareCheck.IsChecked = screen.AllowRemoteFirmware;
+            }
+            finally { _suppressRadioProfileEvents = was; }
+        }
+
+        /// <summary>The cascade's three settings on <paramref name="screen"/>, each not
+        /// changed since the typing began, set to the typed radio's own, and the
+        /// baseline with them (#1161 repair round 5, item 11).</summary>
+        private static void AlignCascadeSettingsWithTarget(RadioProfileEdit screen, RadioProfileEdit atTyping, RadioProfileEdit own)
+        {
+            if (screen.RemOn == atTyping.RemOn) screen.RemOn = atTyping.RemOn = own.RemOn;
+            if (screen.AllowRemotePort == atTyping.AllowRemotePort) screen.AllowRemotePort = atTyping.AllowRemotePort = own.AllowRemotePort;
+            if (screen.AllowRemoteFirmware == atTyping.AllowRemoteFirmware)
+                screen.AllowRemoteFirmware = atTyping.AllowRemoteFirmware = own.AllowRemoteFirmware;
         }
 
         private void RunNoPhysicalAccessCascadeOn()

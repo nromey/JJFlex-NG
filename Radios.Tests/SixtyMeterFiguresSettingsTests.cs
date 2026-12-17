@@ -327,6 +327,27 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Contains("ShowProfileEditOnScreen(shown, cfg);", profile[load..profile.IndexOf("private void ShowProfileEditOnScreen(", load, StringComparison.Ordinal)], StringComparison.Ordinal);
     }
 
+    // ---- repair round 5, item 11: No physical access judges the radio being edited ----
+
+    /// <summary>Codex's re-check of round 4: with A set up for remote operation and B
+    /// typed, checking No physical access read A's controls and said the safeguards
+    /// were in place for B. The typed radio's three are shown before either cascade
+    /// reads them (the rule itself: JJFlexWpf.Tests/TypedRadioOwnSettingsTests).</summary>
+    [Fact]
+    public void No_physical_access_reads_the_typed_radios_settings_before_the_cascade()
+    {
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int click = profile.IndexOf("private void RadioProfileNoPhysicalAccess_Click(", StringComparison.Ordinal);
+        int show = profile.IndexOf("ShowTypedTargetsCascadeSettings();", click, StringComparison.Ordinal);
+        int on = profile.IndexOf("RunNoPhysicalAccessCascadeOn();", click, StringComparison.Ordinal);
+        int off = profile.IndexOf("RunNoPhysicalAccessCascadeOff();", click, StringComparison.Ordinal);
+        Assert.True(click > 0 && show > click && on > show && off > show, "the typed radio's settings are shown before either cascade reads the controls");
+        int helper = profile.IndexOf("private void ShowTypedTargetsCascadeSettings()", StringComparison.Ordinal);
+        string body = profile[helper..profile.IndexOf("private static void AlignCascadeSettingsWithTarget(", helper, StringComparison.Ordinal)];
+        Assert.Contains("AlignCascadeSettingsWithTarget(screen, atTyping, own);", body, StringComparison.Ordinal);
+        Assert.Contains("RadioProfileRemOnCombo.SelectedIndex = (int)screen.RemOn;", body, StringComparison.Ordinal);
+    }
+
     // ---- repair round 3, items 8 and 9: box by box, and the right radio's stash ----
 
     /// <summary>Codex: from a saved profile at 50 and 50, type an unknown serial,
