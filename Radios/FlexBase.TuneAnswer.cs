@@ -308,7 +308,7 @@ namespace Radios
                         {
                             // Unconditional: a safety stop never asks whose carrier it is.
                             if (WriteOwnOff(radio, r => r.SendTuneOff(), out long offMark)) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); NoteTuneWriteAtTheBytes(gen); }
-                            // A link that is down takes nothing; the cache falls.
+                            // Unconditional: a safety stop never asks. A link that is down takes nothing; the cache falls.
                             else radio.TXTune = false;
                         }
                         else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite);

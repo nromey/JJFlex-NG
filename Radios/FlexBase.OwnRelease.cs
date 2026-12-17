@@ -551,6 +551,7 @@ public partial class FlexBase
         if (connection != null && connection.State == CommandConnectionState.Connected) return false;
         // The link is down, so these setters reach no radio: cache only.
         if (tune) radio.TXTune = false;
+        // The link is down, so these setters reach no radio: the key's cache, the same.
         else radio.Mox = false;
         return true;
     }
@@ -583,7 +584,7 @@ public partial class FlexBase
             {
                 // Unconditional: a safety stop never asks whose carrier it is.
                 if (WriteOwnOff(radio, r => r.SendMoxOff(), out long offMark)) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); }
-                // A link that is down takes nothing; the cache falls.
+                // Unconditional: a safety stop never asks. A link that is down takes nothing; the cache falls.
                 else radio.Mox = false;
             }
         }), "Mox (unconditional stop)");

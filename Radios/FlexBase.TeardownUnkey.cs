@@ -766,7 +766,7 @@ public partial class FlexBase
             if (refused != null && refused != NotOurs)
                 Tracing.TraceLine("Teardown unkey (the CW queue): not sent; " + refused, TraceLevel.Info);
         }
-        q.Enqueue((FunctionDel)Clear, "CWX clear (own carrier only)");
+        q.Enqueue((FunctionDel)Clear, "the CW queue's clear (own carrier only)");
     }
 
     /// <summary>
