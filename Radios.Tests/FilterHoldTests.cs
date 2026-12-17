@@ -786,6 +786,35 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    /// <summary>The carry keeps the write's own record (HoldSlot.CarryOriginal): a
+    /// narrowing over an owed pair that is withheld at its run gives the stay back,
+    /// so it is written once filter changes are allowed again, not left "on its way".</summary>
+    [Fact]
+    public void A_carried_narrowing_withheld_at_its_run_is_written_when_allowed_again()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        new TransmitFilterPutBackStore(_ => dir).Write(c.F.Vendor.Radio.Serial, new OwedTransmitFilter((100, 3300), (100, 2900)));
+        To(c, 5.3305);
+        c.F.Vendor.Status("transmit lo=100 hi=2900");
+        Drain(c);
+        To(c, 5.365);
+        c.F.Rig.EvaluateTransmitHolds("test: to 5.365", null);           // the narrowing is queued
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");        // and withheld at its run
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(1500, c.F.Vendor.Radio.TXFilterHigh);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
     /// <summary>Control: within one stay (channel 1, then 5.365, never leaving 60 m)
     /// the slot's own record already carries 3,300.</summary>
     [Fact]
