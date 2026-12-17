@@ -1817,6 +1817,9 @@ public partial class CheckYourAudioDialog
                 bool theirDummyLoad = rig.DummyLoadMode;
                 var power = AudioCheckPowerRule.Plan(rig.RadioModel, _method, _powerMode, _lowPowerWatts,
                     currentPower, theirDummyLoad);
+                // What this check promises to key at (#1444, repair round three):
+                // zero, the floor, or at or under the cap. Never read from the app.
+                var promise = AudioCheckPowerRule.Promise(rig.RadioModel, _method, _powerMode, _lowPowerWatts);
                 // A level above the radio's power changes nothing, and that is
                 // said once the check is on the air (#567).
                 capChangesNothing = AudioCheckPowerRule.CapLeavesPowerUnchanged(rig.RadioModel, _method,
@@ -1887,12 +1890,19 @@ public partial class CheckYourAudioDialog
                     // floor already met may be a value the radio refused (FlexLib
                     // caches a setter's value before the radio answers). So the power
                     // the check will key at is asserted again, with its reply, and
-                    // must be accepted like any other. The same value as the reading,
-                    // so by the check's own record nothing changes and nothing is put
-                    // back: accepted, the radio now agrees with what the app said;
-                    // refused, the radio is as it was and nothing keys. The operator's
-                    // Dummy Load stays theirs either way.
-                    int asserted = currentPower;
+                    // must be accepted like any other.
+                    //
+                    // The PROMISED power, never "whatever the app reads now"
+                    // (repair round three): under the operator's own Dummy Load
+                    // whose zero the radio refused, the radio's report of 50 makes
+                    // the reading 50, and asserting that keyed Test your microphone
+                    // at 50. Under a Dummy Load it is the promise's lowest (zero, or
+                    // the floor); otherwise the reading, which the plan has already
+                    // found inside the promise. Nothing is put back: the operator's
+                    // Dummy Load stays theirs (never released, never re-engaged), and
+                    // its zero is what it already asks of the radio. Refused, the
+                    // radio is as it was and nothing keys.
+                    int asserted = AudioCheckPowerRule.ReassertWatts(promise, currentPower, theirDummyLoad);
                     powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
                     {
                         using (rig.AppInitiatedSettingChanges())
@@ -1914,8 +1924,18 @@ public partial class CheckYourAudioDialog
                 // it back, and nothing is keyed. Awaited, never blocked on.
                 var answer = powerAnswer == null ? default : await powerAnswer;
                 powerClaim = answer.Claim;
-                if (powerAnswer != null && !answer.Accepted)
+                // Accepted is not enough (repair round three): the power the radio
+                // accepted must keep this check's promise, or nothing keys on it.
+                string? promiseBroken = powerAnswer != null && answer.Accepted
+                    ? rig.CheckPowerKeepsPromise(powerClaim, promise)
+                    : null;
+                if (powerAnswer != null && (!answer.Accepted || promiseBroken != null))
                 {
+                    if (promiseBroken != null)
+                        JJTrace.Tracing.TraceLine("AudioCheck: the power the radio accepted does not keep the check's promise of "
+                            + promise + ", so nothing keys: " + promiseBroken, System.Diagnostics.TraceLevel.Warning);
+                    rig.ReleaseCheckPowerClaim(powerClaim);
+                    powerClaim = null;
                     RestoreWhenReceiving(rig);
                     if (Records && !recorderAlreadyRunning)
                         await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));

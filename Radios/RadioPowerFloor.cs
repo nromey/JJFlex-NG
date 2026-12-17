@@ -236,5 +236,53 @@ namespace Radios
         // DRAFT PROSE (#859): awaiting Noel.
         public static string? TypedWattsRefusal(string? radioModel, int typed) =>
             typed < RadioPowerFloor.Watts(radioModel) ? Lexicon.Get("audio.check.power.refused_zero") : null;
+
+        /// <summary>
+        /// The transmit power a check PROMISES to key at (#1444, repair round
+        /// three): zero for Test your microphone and every Dummy Load mode, the
+        /// floor on a floored radio, and at or under the cap for Low power (never
+        /// below the floor). The accepted power must keep it before anything keys.
+        /// </summary>
+        /// <remarks>
+        /// Separate from <see cref="Plan"/> on purpose: the plan says what to
+        /// WRITE from a reading, and a reading is not the radio's word (the
+        /// operator's own Dummy Load whose zero the radio refused reads 50 once
+        /// the radio says so). The promise never depends on a reading.
+        /// </remarks>
+        public static AudioCheckPowerPromise Promise(string? radioModel, AudioCheckListenMethods method,
+            AudioCheckPowerModes powerMode, int lowPowerWatts)
+        {
+            int floor = RadioPowerFloor.IsZeroWattException(method) ? 0 : RadioPowerFloor.Watts(radioModel);
+            if (powerMode == AudioCheckPowerModes.DummyLoad) return new AudioCheckPowerPromise(floor, floor);
+            return new AudioCheckPowerPromise(floor, Math.Max(lowPowerWatts, floor));
+        }
+
+        /// <summary>
+        /// The power a check asks for again when <see cref="Plan"/> changes
+        /// nothing (#1444, repair round three): the PROMISED power, never
+        /// "whatever the app reads now". Under a Dummy Load (the operator's own)
+        /// that is the promise's lowest, which is zero wherever zero is allowed;
+        /// otherwise the reading, held inside the promise (where the plan changes
+        /// nothing, the reading is already inside it).
+        /// </summary>
+        public static int ReassertWatts(AudioCheckPowerPromise promise, int currentPower, bool dummyLoadActive) =>
+            dummyLoadActive ? promise.MinWatts : Math.Clamp(currentPower, promise.MinWatts, promise.MaxWatts);
+    }
+
+    /// <summary>
+    /// The transmit power a check promised to key at, inclusive at both ends
+    /// (#1444, repair round three): <see cref="AudioCheckPowerRule.Promise"/>.
+    /// </summary>
+    public readonly record struct AudioCheckPowerPromise(int MinWatts, int MaxWatts)
+    {
+        /// <summary>True when <paramref name="watts"/> keeps the promise.</summary>
+        public bool Keeps(int watts) => watts >= MinWatts && watts <= MaxWatts;
+
+        /// <summary>The promise in words for the trace: "0 W", or "1 to 10 W".</summary>
+        public override string ToString() =>
+            MinWatts == MaxWatts
+                ? MinWatts.ToString(System.Globalization.CultureInfo.InvariantCulture) + " W"
+                : MinWatts.ToString(System.Globalization.CultureInfo.InvariantCulture) + " to "
+                    + MaxWatts.ToString(System.Globalization.CultureInfo.InvariantCulture) + " W";
     }
 }

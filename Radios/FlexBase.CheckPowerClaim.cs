@@ -154,6 +154,37 @@ public sealed class CheckPowerClaim
     /// <summary>Why the claim no longer holds by its own record, or null.</summary>
     internal string? Broken { get { lock (_gate) return _broken ?? (_state == 2 ? "the check's power claim was released" : null); } }
 
+    /// <summary>
+    /// <see cref="Broken"/> with no lock (#1444, repair round three), for the
+    /// key's question at the bytes, which must only read memory: every break
+    /// is recorded in <see cref="_broken"/> once, a reference written whole.
+    /// </summary>
+    internal string? BrokenNow =>
+        Volatile.Read(ref _broken) ?? (Volatile.Read(ref _state) == 2 ? "the check's power claim was released" : null);
+
+    /// <summary>
+    /// The check's promise, held against the power the radio accepted (#1444,
+    /// repair round three): zero, the floor, at or under the cap, or 1 W. A
+    /// power outside it breaks the claim here, so the key's last look at the
+    /// window and its question at the bytes both refuse. Asked once the writes
+    /// are accepted; the check makes no power write of its own after it, and
+    /// anything that changes the power later breaks the claim on its own.
+    /// </summary>
+    internal void Promise(AudioCheckPowerPromise promise)
+    {
+        lock (_gate)
+        {
+            if (_rfUnseen || _rf == null)
+            {
+                BreakLocked("no transmit power of the check's own was seen to hold against its promise of " + promise);
+                return;
+            }
+            if (!promise.Keeps(_rf.Value))
+                BreakLocked("the radio accepted transmit power " + _rf.Value.ToString(CultureInfo.InvariantCulture)
+                    + ", which is not the check's promise of " + promise);
+        }
+    }
+
     /// <summary>The check's queued key takes the claim: from now only it closes it.</summary>
     internal bool TryTake() => Interlocked.CompareExchange(ref _state, 1, 0) == 0;
 
@@ -239,6 +270,19 @@ public partial class FlexBase
     public void ReleaseCheckPowerClaim(CheckPowerClaim? claim) => claim?.ReleaseUnlessTaken();
 
     /// <summary>
+    /// Hold <paramref name="claim"/> to the check's <paramref name="promise"/>
+    /// (#1444, repair round three): null when the power the radio accepted keeps
+    /// it and the claim still holds; otherwise why nothing may key on it. A
+    /// broken promise breaks the claim for good.
+    /// </summary>
+    public string? CheckPowerKeepsPromise(CheckPowerClaim? claim, AudioCheckPowerPromise promise)
+    {
+        if (claim == null) return "no power the radio accepted is held for the check";
+        claim.Promise(promise);
+        return CheckPowerClaimRefusal(claim);
+    }
+
+    /// <summary>
     /// The 1 W the current Loopback arrangement (the Loopback Check's or an off-air
     /// take's) had accepted, bound to the session's key the way a check's own
     /// power is. Null when no arrangement holds one.
@@ -256,11 +300,16 @@ public partial class FlexBase
     /// reply (the off-air take's 1 W): opened once the radio has accepted it, and
     /// armed at once, since FlexLib's cache never saw the raw write.
     /// </summary>
+    /// <summary>What Loopback and the off-air take promise to key at: 1 W (#1444, repair round three).</summary>
+    private static readonly AudioCheckPowerPromise LoopbackPowerPromise = new(1, 1);
+
     private CheckPowerClaim OpenAcceptedRawPowerClaim(string name, Radio radio, object? connection, int watts)
     {
         var claim = new CheckPowerClaim(this, radio, connection, name);
         claim.Hold(watts);
         claim.Arm(readingMustAgree: false);
+        // The off-air take promises 1 W (#1444, repair round three).
+        claim.Promise(LoopbackPowerPromise);
         return claim;
     }
 }
@@ -299,6 +348,8 @@ public partial class FlexBase
         {
             using (AppInitiatedSettingChanges()) XmitPower = 1;
         }).ConfigureAwait(false);
+        // Loopback promises 1 W (#1444, repair round three), held like a check's.
+        if (power.Accepted) power.Claim?.Promise(LoopbackPowerPromise);
         HoldLoopbackPowerClaim(power.Accepted ? power.Claim : null);
         return power.Accepted;
     }

@@ -787,4 +787,123 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             finally { NotArranged(b); }
         });
     }
+
+    // ── Repair round three (#1444), step 1: the promise, never the reading ──
+
+    /// <summary>The operator's own Dummy Load whose zero the radio refused, and then the radio's report of 50, which the app reads.</summary>
+    private static void OperatorDummyLoadReportedBackAt50(Bench b)
+    {
+        OperatorDummyLoadWhoseZeroWasRefused(b);
+        b.RadioReports("rfpower=50");
+        Set(typeof(FlexBase), b.Rig, "_XmitPower", 50);
+        Assert.Equal(50, b.R.Radio.RFPower);
+    }
+
+    [Fact]
+    public void Test_your_microphone_under_the_operators_dummy_load_reported_back_at_50_never_keys()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadReportedBackAt50(b);
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            // The check asked for its promised zero, not the 50 the app read,
+            // and the radio refused it again: nothing keyed.
+            Assert.Equal(2, b.Count(ZeroRf));
+            Assert.DoesNotContain("transmit set rfpower=50", b.Commands);
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+            b.RunUntil(() => false);
+            Assert.True(b.Rig.DummyLoadMode, "the check released the operator's own Dummy Load");
+        });
+    }
+
+    [Fact]
+    public void A_low_power_check_under_the_operators_dummy_load_reported_back_at_50_never_keys_above_the_cap()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            OperatorDummyLoadReportedBackAt50(b);
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            Assert.Equal(2, b.Count(ZeroRf));
+            Assert.DoesNotContain("transmit set rfpower=50", b.Commands);
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void Control_under_the_operators_dummy_load_reported_back_at_50_a_zero_the_radio_accepts_keys()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadReportedBackAt50(b);
+            b.Answers.Remove(ZeroRf);
+
+            Assert.True(b.Start());
+
+            Assert.Equal(2, b.Count(ZeroRf));
+            Assert.True(b.Ptt.IsTransmitting);
+            b.R.RunQueued();
+            var commands = b.Commands.ToList();
+            Assert.True(commands.FindIndex(c => c.StartsWith("xmit 1", StringComparison.Ordinal)) > commands.LastIndexOf(ZeroRf),
+                "the key did not follow the check's own zero: " + string.Join(" / ", commands));
+            Assert.Equal(0, b.R.Radio.RFPower);
+            Assert.True(b.Rig.DummyLoadMode, "the operator's own Dummy Load must stay on");
+        });
+    }
+
+    private static object Promise(int min, int max)
+    {
+        var type = typeof(FlexBase).Assembly.GetType("Radios.AudioCheckPowerPromise");
+        Assert.True(type != null, "production type Radios.AudioCheckPowerPromise is missing");
+        return Activator.CreateInstance(type!, min, max)!;
+    }
+
+    private static string? KeepsPromise(Bench b, object? claim, object promise)
+    {
+        var method = typeof(FlexBase).GetMethod("CheckPowerKeepsPromise", Any);
+        Assert.True(method != null, "production member FlexBase.CheckPowerKeepsPromise is missing");
+        return (string?)method!.Invoke(b.Rig, new[] { claim, promise });
+    }
+
+    [Theory]
+    [InlineData(0, 10, false)]
+    [InlineData(0, 0, false)]
+    [InlineData(1, 1, false)]
+    [InlineData(10, 50, true)]
+    [InlineData(50, 50, true)]
+    public void An_accepted_power_outside_the_checks_promise_holds_no_key(int min, int max, bool keeps)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            var pending = b.Rig.CheckPowerWriteAcceptedAsync("a claim at 50", () =>
+            {
+                using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 50;
+            });
+            Assert.True(b.RunUntil(() => pending.IsCompleted));
+            Assert.True(pending.Result.Accepted);
+            object? claim = Member(pending.Result, "Claim");
+
+            string? refusal = KeepsPromise(b, claim, Promise(min, max));
+
+            if (keeps) Assert.Null(refusal);
+            else
+            {
+                Assert.Contains("promise", refusal);
+                // Broken for good: the window's last look refuses it too.
+                Assert.Contains("promise", ClaimRefusal(b, claim));
+            }
+            typeof(FlexBase).GetMethod("ReleaseCheckPowerClaim", Any)!.Invoke(b.Rig, new[] { claim });
+        });
+    }
 }

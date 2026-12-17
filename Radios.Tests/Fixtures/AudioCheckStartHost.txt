@@ -19,6 +19,15 @@ public static class AudioCheckPowerRule
             Enum.Parse<Radios.AudioCheckPowerModes>(mode.ToString()), watts, current, dummyLoad);
 
     public static string CapAboveCurrentNotice(int watts, int current) => "cap above current";
+
+    // The promise and the power asked for again (#1444, repair round three).
+    public static Radios.AudioCheckPowerPromise Promise(string model, AudioCheckListenMethods method, AudioCheckPowerModes mode,
+        int watts) => Radios.AudioCheckPowerRule.Promise(model,
+            Enum.Parse<Radios.AudioCheckListenMethods>(method.ToString()),
+            Enum.Parse<Radios.AudioCheckPowerModes>(mode.ToString()), watts);
+
+    public static int ReassertWatts(Radios.AudioCheckPowerPromise promise, int current, bool dummyLoad) =>
+        Radios.AudioCheckPowerRule.ReassertWatts(promise, current, dummyLoad);
 }
 
 public class Host
@@ -311,6 +320,8 @@ public class FlexBase
     public string CheckPowerClaimRefusal(CheckPowerClaim claim) => null;
     public IDisposable KeyBoundToPowerClaim(CheckPowerClaim claim) => new Empty();
     public void ReleaseCheckPowerClaim(CheckPowerClaim claim) { }
+    // Its accepted power keeps every promise (#1444, repair round three).
+    public string CheckPowerKeepsPromise(CheckPowerClaim claim, Radios.AudioCheckPowerPromise promise) => null;
     public AudioCheckListenMethods? ZeroWattAsked;
     public string RadioModel = "FLEX-8600";
     public bool CheckPowersReported = true;
