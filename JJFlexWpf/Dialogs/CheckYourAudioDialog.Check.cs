@@ -1793,6 +1793,9 @@ public partial class CheckYourAudioDialog
             }
             bool capChangesNothing = false;
             int capUnchangedPower = 0;
+            // The radio's answer to the power write below (#1444): nothing keys
+            // until it has accepted it. Null when the check writes no power.
+            Task<CheckPowerWriteAnswer>? powerAnswer = null;
             if (!_loopback)
             {
                 // Power handling BEFORE keying, decided by one rule
@@ -1826,8 +1829,13 @@ public partial class CheckYourAudioDialog
                     // load is already released, so the retry writes them.
                     int rf = rig.XmitPower, tune = rig.TunePower;
                     bool released = false;
-                    using (rig.ZeroWattException(_method))
-                        rig.DummyLoadMode = true;
+                    // Written with each power's reply (#1444); awaited below,
+                    // once the put-back is registered.
+                    powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: dummy load", () =>
+                    {
+                        using (rig.ZeroWattException(_method))
+                            rig.DummyLoadMode = true;
+                    });
                     // Releasing the dummy load restores transmit AND tune power.
                     Remember(rig, "audio check: dummy load", () =>
                     {
@@ -1852,8 +1860,12 @@ public partial class CheckYourAudioDialog
                     int saved = currentPower, checkPower = power.Watts;
                     // The write is the check's own mechanical act, not an
                     // operator settings change (#225). Same for the restores.
-                    using (rig.AppInitiatedSettingChanges())
-                        rig.XmitPower = checkPower;
+                    // Written with its reply (#1444); awaited below.
+                    powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power", () =>
+                    {
+                        using (rig.AppInitiatedSettingChanges())
+                            rig.XmitPower = checkPower;
+                    });
                     Remember(rig, "audio check: power", () =>
                     {
                         // An operator who released their own dummy load during
@@ -1867,6 +1879,32 @@ public partial class CheckYourAudioDialog
                 // power the radio acknowledged; round five repair, 7h-4), not the
                 // power before this block (Unified takes, round five, 7f).
                 _take?.NoteCheckPower(_powerMode, power, currentPower, theirDummyLoad);
+
+                // Nothing keys until the radio has ACCEPTED that power (#1444).
+                // Test your microphone promises nothing goes on the air, and the
+                // power caps of the other methods promise a ceiling; FlexLib's
+                // setters cache before the radio answers, so a power the radio
+                // refused used to key at the power it still had. Refused, not
+                // answered in time, or the link fell while waiting: everything
+                // this check changed is put back exactly as a refused key puts
+                // it back, and nothing is keyed. Awaited, never blocked on.
+                if (powerAnswer != null && !(await powerAnswer).Accepted)
+                {
+                    RestoreWhenReceiving(rig);
+                    if (Records && !recorderAlreadyRunning)
+                        await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                    // Said only while this start is still the window's, as the
+                    // recorder's refusal above: a closed window or another radio
+                    // has nobody here to tell. No other reason has been said for
+                    // this refusal, so #1023 item 2 does not apply.
+                    // WORDS ITEM for Codex (#1444): a stopgap. It is true but
+                    // vague; the sentence should say the radio did not take the
+                    // check's power, so nothing was keyed.
+                    if (start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                        ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                            VerbosityLevel.Critical);
+                    return false;
+                }
 
                 if (_method == AudioCheckListenMethods.Monitor &&
                     rig.Monitor != FlexBase.OffOnValues.on)
