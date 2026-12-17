@@ -38,6 +38,7 @@ namespace Radios
         private bool _owedFilterLoaded;
         private OwedTransmitFilter? _owedFilter;          // from an earlier connection, not yet resolved
         private OwedTransmitFilter? _filterRecordOnDisk;  // what this connection last saw or left on disk
+        private OwedTransmitFilter? _ownNarrowingRecord;  // this connection's own narrowing, until the radio has the operator's pair
         private bool _owedFilterSending;
         private string? _owedFilterSerial;
 
@@ -60,6 +61,7 @@ namespace Radios
             _owedFilterLoaded = false;
             _owedFilter = null;
             _filterRecordOnDisk = null;
+            _ownNarrowingRecord = null;
             _owedFilterSending = false;
             _owedFilterSerial = null;
             _filterHoldStoodDown = false;
@@ -72,6 +74,11 @@ namespace Radios
         /// hold narrowed the pair that debt left; otherwise the older debt; otherwise none.
         /// While a hold write is between decided and landed, what is there stays.
         /// </summary>
+        /// <remarks>And once the hold's stay is over (its put-back decided, or not
+        /// written because the radio allowed no filter changes), this connection's
+        /// record stays until the radio has the operator's own pair, by its acceptance
+        /// of the put-back or its own report (repair round 3, item 6): a drop, or a
+        /// clean disconnect, in that window still finds it owed.</remarks>
         private OwedTransmitFilter? FilterRecordWantedLocked(Radio r)
         {
             var slot = _filterHold.Slot(HeldFilter.Transmit);
@@ -80,7 +87,13 @@ namespace Radios
             {
                 if (now != narrowed) return _filterRecordOnDisk ?? _owedFilter;
                 if (_owedFilter is OwedTransmitFilter older && older.Narrowed == own) own = older.Own;
-                return new OwedTransmitFilter(own, narrowed);
+                else if (_ownNarrowingRecord is OwedTransmitFilter kept && kept.Narrowed == own) own = kept.Own;
+                return _ownNarrowingRecord = new OwedTransmitFilter(own, narrowed);
+            }
+            if (_ownNarrowingRecord is OwedTransmitFilter ours)
+            {
+                if (now != ours.Own) return ours;
+                _ownNarrowingRecord = null;   // the radio has the operator's pair
             }
             return _owedFilter;
         }
@@ -263,7 +276,7 @@ namespace Radios
             if (reported)
             {
                 if (serial != null) FilterPutBackStore.Write(serial, null);
-                lock (_transmitHoldLock) { _owedFilter = null; _filterRecordOnDisk = null; }
+                lock (_transmitHoldLock) { _owedFilter = null; _filterRecordOnDisk = null; _ownNarrowingRecord = null; }
                 Tracing.TraceLine("FilterPutBack (" + why + "): the radio reports " + low + " to " + high + "; record cleared", TraceLevel.Info);
             }
             else

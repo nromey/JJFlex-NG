@@ -516,6 +516,75 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Null(OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 3, item 6: the record lives until the radio has taken the put-back ----
+
+    /// <summary>Codex's window: narrowed on channel 1, move to 20 m, the settle ends
+    /// and the put-back is queued, and the record was already deleted. A drop now
+    /// left nothing to recover.</summary>
+    [Fact]
+    public void The_record_stays_until_the_radio_takes_the_put_back_and_survives_a_drop_in_that_window()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);    // the put-back is queued, not yet run
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+        // The connection falls before the queue runs.
+        typeof(FlexBase).GetMethod("ForgetTransmitHolds", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(c.F.Rig, null);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+    }
+
+    [Fact]
+    public void Control_once_the_radio_takes_the_put_back_the_record_goes()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    [Fact]
+    public void A_clean_disconnect_in_that_window_still_puts_the_filter_back()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Rig.PutTransmitFilterBackBeforeDisconnect("test");
+        Assert.Contains("transmit set filter_low=100 filter_high=3300", c.F.Vendor.Transport.Commands);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    [Fact]
+    public void A_settle_that_ends_while_filter_changes_are_not_allowed_keeps_the_record()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        NarrowedOnChannelOneFrom3300(c);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 2900)), OwedOnDisk(dir, c));
+    }
+
     [Fact]
     public void Disconnect_puts_the_transmit_filter_back_before_the_profiles()
     {
