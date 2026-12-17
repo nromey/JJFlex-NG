@@ -1439,6 +1439,7 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
             Assert.NotNull(AudioOutputConfig.WriteNoiseFavourites(_root, AudioOutputConfig.Load(_root).NoiseFavourites, entry));
             var snap = f.Noise.TakeSnapshot();
             foreach (var i in seq) f.Noise.ToggleFavourite(SweepToggles[i], Layer);
+            var atEscape = AudioOutputConfig.Load(_root).NoiseFavourites;
             bool restored = f.Noise.RestoreSnapshot(snap, Layer);
             f.Noise.EndSnapshot();
             ran++;
@@ -1446,6 +1447,10 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
             string closing = f.Noise.RestoreClosingKey(restored);
             if (!NoiseFavouritesMerge.Same(disk, entry) || !NoiseFavouritesMerge.Same(f.Config.NoiseFavourites, entry) || KeptKey(closing))
                 failures.Add(Show(seq) + " -> " + string.Join(", ", Ids(disk)) + " / " + closing);
+            // A positive control for the interleaved sweep's placement oracle: with no other writer, it must give
+            // the entry list too.
+            if (!NoiseFavouritesMerge.Same(RuledRestore(atEscape, entry, Toggled(seq)), entry))
+                failures.Add(Show(seq) + ": the placement oracle does not give the entry list");
         }
         Assert.Equal(341, ran);
         Assert.True(failures.Count == 0, failures.Count + " of " + ran + " sequences failed; first: " + string.Join(" | ", failures.Take(5)));
@@ -1461,7 +1466,7 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         var entry = SweepEntry();
         var shelf = new SharedListInMemory();
         var failures = new List<string>();
-        int ran = 0;
+        int ran = 0, placement = 0;
         using var f = new NoiseFixture();
         f.Noise.PersistFavourites = shelf.Write;
         foreach (OutsideWrite kind in Enum.GetValues<OutsideWrite>())
@@ -1476,6 +1481,7 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
                         if (i == at) { ApplyOutside(shelf, kind); outsideLeft = AudioOutputConfig.CopyNoiseFavourites(shelf.List); }
                         if (i < seq.Length) f.Noise.ToggleFavourite(SweepToggles[seq[i]], Layer);
                     }
+                    var atEscape = AudioOutputConfig.CopyNoiseFavourites(shelf.List);
                     bool restored = f.Noise.RestoreSnapshot(snap, Layer);
                     f.Noise.EndSnapshot();
                     ran++;
@@ -1483,11 +1489,52 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
                     string closing = f.Noise.RestoreClosingKey(restored);
                     string? wrong = SweepVerdict(kind, seq, entry, outsideLeft!, disk, closing);
                     if (wrong == null && !NoiseFavouritesMerge.Same(f.Config.NoiseFavourites, disk)) wrong = "this copy is not the list on disk";
+                    // Repair round five, Step 3 (Codex's fourth recheck): the exact list, every favourite in its place,
+                    // from the ruled rule written out separately below. The other instance never touches a favourite
+                    // the layer toggles, so every toggled favourite is the layer's at Escape.
+                    var expected = RuledRestore(atEscape, entry, Toggled(seq));
+                    if (wrong == null && !NoiseFavouritesMerge.Same(disk, expected))
+                    {
+                        wrong = "exact placement, expected " + string.Join(", ", Ids(expected));
+                        placement++;
+                    }
                     if (wrong != null)
                         failures.Add(kind + " after " + at + ": " + Show(seq) + " -> " + string.Join(", ", Ids(disk)) + " / " + closing + " (" + wrong + ")");
                 }
         Assert.Equal(4 * 1593, ran);
-        Assert.True(failures.Count == 0, failures.Count + " of " + ran + " sequences failed; first: " + string.Join(" | ", failures.Take(5)));
+        Assert.True(failures.Count == 0, failures.Count + " of " + ran + " sequences failed (" + placement + " on exact placement alone); first: "
+                                         + string.Join(" | ", failures.Take(5)));
+    }
+
+    /// <summary>The favourites a sequence of layer toggles touched.</summary>
+    private static HashSet<string> Toggled(int[] seq) => seq.Select(i => SweepToggles[i]).ToHashSet();
+
+    /// <summary>
+    /// What Escape must leave, by the ruled rule (Noel 2026-12-16 16:14), written out plainly and apart from
+    /// <c>NoiseController.PutBackFromEntry</c> so that the sweep can compare the two. Start from the list on disk at
+    /// Escape with the layer's favourites taken out. Then, in the entry list's order, put back each of the layer's
+    /// favourites the entry list held, with its entry name: after the nearest favourite before it in the entry list
+    /// that is already in the result; if there is none, before the nearest favourite after it in the entry list that
+    /// is in the result; if there is none, at the front. The layer's favourites the entry list lacked stay out.
+    /// Every other favourite keeps its name and its place on disk.
+    /// </summary>
+    private static List<NoiseFavourite> RuledRestore(IEnumerable<NoiseFavourite> diskAtEscape, List<NoiseFavourite> entry, HashSet<string> layers)
+    {
+        static NoiseFavourite Clone(NoiseFavourite x) => new() { EngineId = x.EngineId, Model = x.Model, Name = x.Name };
+        var result = diskAtEscape.Where(x => !layers.Contains(x.EngineId)).Select(Clone).ToList();
+        int Where(string id) => result.FindIndex(x => x.EngineId == id);
+        for (int e = 0; e < entry.Count; e++)
+        {
+            if (!layers.Contains(entry[e].EngineId)) continue;
+            int position = -1;
+            for (int before = e - 1; before >= 0 && position < 0; before--)
+                if (Where(entry[before].EngineId) is int found && found >= 0) position = found + 1;
+            for (int after = e + 1; after < entry.Count && position < 0; after++)
+                if (Where(entry[after].EngineId) is int found && found >= 0) position = found;
+            if (position < 0) position = 0;
+            result.Insert(position, Clone(entry[e]));
+        }
+        return result;
     }
 
     /// <summary>What is wrong with one interleaved sequence's result, or null.</summary>
