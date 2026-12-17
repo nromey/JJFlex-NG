@@ -293,33 +293,31 @@ namespace JJFlexWpf.Dialogs
                 ("name", Noise?.FavouriteName(f) ?? NoiseEngineName(f.EngineId)));
 
         /// <summary>Fill every control from the config, silently.</summary>
-        private void FillNoiseSettings()
+        /// <remarks>
+        /// <para>
+        /// Updates the favourite boxes and the order rows IN PLACE (Sprint 49
+        /// words, repair round six, #736). It used to clear both and build them
+        /// new, and every check or uncheck refills: the box the operator had just
+        /// pressed was destroyed under the keyboard, focus fell to the Settings
+        /// window, and NVDA read the whole dialog (the bench on <c>065d501e</c>).
+        /// Move up and Move down did the same to the order rows, leaving focus on
+        /// the list with no row. Now a box is only built when the engines
+        /// themselves differ, and a row is only built for a favourite the list
+        /// did not have.
+        /// </para>
+        /// <para>
+        /// <paramref name="select"/> is the favourite whose row to select (a
+        /// move's); otherwise the selected row stays selected, by favourite.
+        /// </para>
+        /// </remarks>
+        private void FillNoiseSettings(NoiseFavourite? select = null)
         {
             if (_noiseFavouriteChecks == null || _noiseFavouriteOrder == null || _noiseSayDelays == null) return;
             _noiseSettingsFilling = true;
             try
             {
-                int selected = _noiseFavouriteOrder.SelectedIndex;
-                _noiseFavouriteChecks.Children.Clear();
-                foreach (var e in NoiseEngines())
-                {
-                    string id = e.Id;
-                    var check = new CheckBox
-                    {
-                        Content = NoiseEngineName(id),
-                        IsChecked = _audioConfig.NoiseFavourites.Any(f => f.EngineId == id),
-                        Margin = new Thickness(2),
-                    };
-                    AutomationProperties.SetName(check, Lexicon.Get("audio.noise_settings.favourite_check", ("engine", NoiseEngineName(id))));
-                    check.Checked += (s, a) => { if (!_noiseSettingsFilling) AddFavourite(id); };
-                    check.Unchecked += (s, a) => { if (!_noiseSettingsFilling) RemoveFavourites(id); };
-                    _noiseFavouriteChecks.Children.Add(check);
-                }
-                _noiseFavouriteOrder.Items.Clear();
-                for (int i = 0; i < _audioConfig.NoiseFavourites.Count; i++)
-                    _noiseFavouriteOrder.Items.Add(FavouriteText(_audioConfig.NoiseFavourites[i], i));
-                if (_noiseFavouriteOrder.Items.Count > 0)
-                    _noiseFavouriteOrder.SelectedIndex = Math.Clamp(selected, 0, _noiseFavouriteOrder.Items.Count - 1);
+                FillFavouriteChecks();
+                FillFavouriteOrder(select);
                 _noiseSayDelays.IsChecked = _audioConfig.NoiseSayDelays;
                 if (_noiseSwitchSpeech != null) _noiseSwitchSpeech.IsChecked = _audioConfig.NoiseSwitchSpeech;
                 if (_noiseSwitchBeep != null) _noiseSwitchBeep.IsChecked = _audioConfig.NoiseSwitchBeep;
@@ -327,6 +325,114 @@ namespace JJFlexWpf.Dialogs
                 ShowSelectedPosition();
             }
             finally { _noiseSettingsFilling = false; }
+        }
+
+        /// <summary>
+        /// One box per engine, each carrying its engine's id: kept and updated
+        /// where the engines are the ones already shown, so the box under the
+        /// keyboard survives a check, an uncheck, and the refill after Apply.
+        /// Built new only when the engines differ (the first fill); then focus,
+        /// if it was on a box, goes back to the same engine's box, by id.
+        /// </summary>
+        private void FillFavouriteChecks()
+        {
+            var checks = _noiseFavouriteChecks!;
+            var engines = NoiseEngines().Select(e => e.Id).ToList();
+            bool sameEngines = checks.Children.Count == engines.Count
+                && checks.Children.Cast<UIElement>().Select(c => (c as CheckBox)?.Tag as string).SequenceEqual(engines);
+            if (!sameEngines)
+            {
+                string? focused = checks.Children.OfType<CheckBox>().FirstOrDefault(c => c.IsKeyboardFocused)?.Tag as string;
+                checks.Children.Clear();
+                foreach (string id in engines) checks.Children.Add(NewFavouriteCheck(id));
+                if (focused != null) FavouriteCheckFor(focused)?.Focus();
+            }
+            foreach (var check in checks.Children.OfType<CheckBox>())
+            {
+                string id = (string)check.Tag;
+                string label = NoiseEngineName(id);
+                if (!Equals(check.Content, label)) check.Content = label;
+                string name = Lexicon.Get("audio.noise_settings.favourite_check", ("engine", label));
+                if (AutomationProperties.GetName(check) != name) AutomationProperties.SetName(check, name);
+                bool on = _audioConfig.NoiseFavourites.Any(f => f.EngineId == id);
+                if (check.IsChecked != on) check.IsChecked = on;
+            }
+        }
+
+        private CheckBox NewFavouriteCheck(string id)
+        {
+            var check = new CheckBox { Tag = id, Margin = new Thickness(2) };
+            check.Checked += (s, a) => { if (!_noiseSettingsFilling) AddFavourite(id); };
+            check.Unchecked += (s, a) => { if (!_noiseSettingsFilling) RemoveFavourites(id); };
+            return check;
+        }
+
+        /// <summary>The favourite box for this engine, found by its id wherever it stands; null when there is none.</summary>
+        private CheckBox? FavouriteCheckFor(string engineId) =>
+            _noiseFavouriteChecks?.Children.OfType<CheckBox>().FirstOrDefault(c => string.Equals(c.Tag as string, engineId, StringComparison.Ordinal));
+
+        /// <summary>A favourite's row identity: its engine and model, as the favourites themselves are told apart.</summary>
+        private static string FavouriteRowKey(NoiseFavourite f) => f.EngineId + "\u001f" + (f.Model ?? "");
+
+        /// <summary>
+        /// One row per favourite, each a <see cref="ListBoxItem"/> carrying its
+        /// favourite's key, so a row is the same object for as long as its
+        /// favourite is in the list: its text (the position) is updated in
+        /// place. When the order changed, the row under the keyboard (or, with
+        /// none, the selected one) is never taken out of the list; the other
+        /// rows are put round it. A row taken out of the list would drop
+        /// keyboard focus to the list itself.
+        /// </summary>
+        private void FillFavouriteOrder(NoiseFavourite? select)
+        {
+            var list = _noiseFavouriteOrder!;
+            var favourites = _audioConfig.NoiseFavourites;
+            int selectedIndex = list.SelectedIndex;
+            var selectedRow = list.SelectedItem as ListBoxItem;
+            var existing = list.Items.OfType<ListBoxItem>().ToList();
+            var pinned = existing.FirstOrDefault(r => r.IsKeyboardFocused) ?? selectedRow;
+
+            var pool = new List<ListBoxItem>(existing);
+            var rows = new List<ListBoxItem>(favourites.Count);
+            for (int i = 0; i < favourites.Count; i++)
+            {
+                string key = FavouriteRowKey(favourites[i]);
+                var row = pool.FirstOrDefault(r => string.Equals(r.Tag as string, key, StringComparison.Ordinal));
+                if (row != null) pool.Remove(row);
+                else row = new ListBoxItem { Tag = key };
+                string text = FavouriteText(favourites[i], i);
+                if (!Equals(row.Content, text)) row.Content = text;
+                rows.Add(row);
+            }
+
+            // Rows whose favourite has gone leave; rows already in their order stay put, and a new
+            // favourite's row is put in its place. Only a change of order moves rows, and then
+            // never the pinned one.
+            foreach (object old in list.Items.Cast<object>().Where(o => !(o is ListBoxItem r && rows.Contains(r))).ToList())
+                list.Items.Remove(old);
+            if (pinned != null && !rows.Contains(pinned)) pinned = null;
+            var kept = rows.Where(r => list.Items.Contains(r)).ToList();
+            if (list.Items.Cast<object>().SequenceEqual(kept))
+            {
+                for (int i = 0; i < rows.Count; i++)
+                    if (i >= list.Items.Count || !ReferenceEquals(list.Items[i], rows[i])) list.Items.Insert(i, rows[i]);
+            }
+            else
+            {
+                foreach (object old in list.Items.Cast<object>().ToList())
+                    if (!ReferenceEquals(old, pinned)) list.Items.Remove(old);
+                for (int i = 0; i < rows.Count; i++)
+                    if (!ReferenceEquals(rows[i], pinned)) list.Items.Insert(i, rows[i]);
+            }
+
+            // The row to select: the moved favourite's; else the one selected before, while its
+            // favourite is still listed; else the same place, as before this round, when it went.
+            int moved = select == null ? -1 : favourites.IndexOf(select);
+            ListBoxItem? want = moved >= 0 ? rows[moved]
+                : selectedRow != null && rows.Contains(selectedRow) ? selectedRow
+                : rows.Count > 0 ? rows[Math.Clamp(selectedIndex, 0, rows.Count - 1)]
+                : null;
+            if (!ReferenceEquals(list.SelectedItem, want)) list.SelectedItem = want;
         }
 
         private void AddFavourite(string id)
@@ -371,8 +477,7 @@ namespace JJFlexWpf.Dialogs
             list.RemoveAt(from);
             int to = Math.Clamp(position - 1, 0, list.Count);
             list.Insert(to, item);
-            FillNoiseSettings();
-            _noiseFavouriteOrder!.SelectedIndex = to;
+            FillNoiseSettings(select: item);   // the moved row stays the same row, selected (repair round six)
             ScreenReaderOutput.Speak(Lexicon.Get("audio.noise_settings.moved", ("name", Noise?.FavouriteName(item) ?? NoiseEngineName(item.EngineId)), ("position", to + 1)),
                 VerbosityLevel.Terse, interrupt: true);
         }
