@@ -22,13 +22,14 @@ namespace Radios.Tests
     /// the rig's API start, its discovery lookup and its dial replaced by
     /// per-rig seams: no discovery runs, no socket is opened, no radio is
     /// dialled, and the dial is counted. Speech is suppressed. The radio's
-    /// stored path chain and connection history are kept in the process's
-    /// throwaway settings tree and put back afterwards.
+    /// stored path chain and connection history are kept in this class's own
+    /// settings tree (<see cref="RadioConfigStaticsScope"/>).
     /// </remarks>
-    [Collection(SmartLinkSingletonCollection.Name)]
+    [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class AutoConnectLateDiscoveryCancelTests : IDisposable
     {
         private const string Serial = "1405-1436-0005-0001";
+        private readonly RadioConfigStaticsScope _scope = new(nameof(AutoConnectLateDiscoveryCancelTests));
         private readonly List<FlexBase> _rigs = new();
 
         public void Dispose()
@@ -38,6 +39,7 @@ namespace Radios.Tests
                 try { rig.Dispose(); } catch { /* disposed already */ }
             }
             ConnectionHistory.Clear(Serial);
+            _scope.Dispose();
         }
 
         private FlexBase NewRig()

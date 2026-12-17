@@ -986,8 +986,9 @@ namespace Radios.Tests
             string flexBase = Src("Radios", "FlexBase.cs");
             string auto = Body(flexBase, "public bool TryAutoConnect(AutoConnectConfig config", "public bool ReconnectRemote(");
             string legs = auto.Substring(auto.IndexOf("for (int leg = 0; leg < chain.Count; leg++)", StringComparison.Ordinal));
-            // Checked before each leg is tried...
-            int top = legs.IndexOf("if (_cancelRequested)", StringComparison.Ordinal);
+            // Checked before each leg is tried (the rig's cancel or its
+            // attempt's since repair round 5 of junk box batch 34)...
+            int top = legs.IndexOf("if (AutoConnectCancelledByOperator())", StringComparison.Ordinal);
             int firstWork = legs.IndexOf("if (path == ConnectPathKind.SmartLink)", StringComparison.Ordinal);
             Assert.True(top > 0 && top < firstWork, "the cancel must be read before a leg is tried");
             // ...and again after a leg's connect fails, before the next path is announced.
