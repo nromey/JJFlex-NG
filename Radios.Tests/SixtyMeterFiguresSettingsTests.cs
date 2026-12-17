@@ -84,6 +84,20 @@ public class SixtyMeterFiguresSettingsTests
         Assert.Null(PowerFieldLimits.BelowFloorNote("FLEX-8600", new PowerCeilingFigures(100, 0)));
     }
 
+    /// <summary>Repair round 3, item 11: the changelog piece gives Part 97's limits as
+    /// the register records them (100 W and 9.15 W ERP), never calls the app's 9 W
+    /// starting figure Part 97's own, and makes no promise for the 6300 while the
+    /// Transmit menu there still refuses Dummy Load mode.</summary>
+    [Fact]
+    public void The_changelog_piece_gives_Part_97s_figures_as_ERP_and_the_9_watts_as_ours()
+    {
+        string piece = File.ReadAllText(Path.Combine(FieldKeyMapScan.RepoRoot(), "docs", "changelog.d", "junkbox-1161-power-caps.md"));
+        Assert.Contains("9.15 watts", piece, StringComparison.Ordinal);
+        Assert.Contains("effective radiated power", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("Part 97's figures for a dipole", piece, StringComparison.Ordinal);
+        Assert.DoesNotContain("1 watt on a 6300", piece, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_Part_97_button_fills_in_100_and_9()
     {
