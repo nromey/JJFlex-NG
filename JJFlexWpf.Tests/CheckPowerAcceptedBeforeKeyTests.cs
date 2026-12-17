@@ -180,8 +180,29 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         /// the writes go out, the radio answers them as <see cref="Answers"/>
         /// says, and <paramref name="whileWaiting"/> runs once the writes are out.
         /// </summary>
-        public bool Start(Action? whileWaiting = null)
+        /// <param name="whileWaiting">Run on the test thread once the check's
+        /// first power write has gone out, between passes of the queue.</param>
+        /// <param name="atFirstPowerWrite">Run at the transport's write gate as
+        /// the check's first power write goes out, before the radio can answer
+        /// it (repair round three): what must be in place before the check
+        /// reaches its admission is armed here, never in whileWaiting, which
+        /// races the start's own continuation on the pool.</param>
+        public bool Start(Action? whileWaiting = null, Action? atFirstPowerWrite = null)
         {
+            if (atFirstPowerWrite != null)
+            {
+                var prior = R.Transport.AtTheGate;
+                bool fired = false;
+                R.Transport.AtTheGate = msg =>
+                {
+                    prior?.Invoke(msg);
+                    if (!fired && msg.Contains("|transmit set rfpower", StringComparison.Ordinal))
+                    {
+                        fired = true;
+                        atFirstPowerWrite();
+                    }
+                };
+            }
             var lease = Gate.TryBegin()!;
             var start = (Task<bool>)SessionType.GetMethod("StartAsync", Any)!.Invoke(Session, new object[] { lease })!;
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
@@ -606,7 +627,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(whileWaiting: () => armed = true);
+            b.Start(atFirstPowerWrite: () => armed = true);
 
             b.R.RunQueued();
             Assert.True(b.Wrote("transmit set rfpower=50"), "the write ahead of the key never went out");
@@ -638,7 +659,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(whileWaiting: () => armed = true);
+            b.Start(atFirstPowerWrite: () => armed = true);
 
             b.R.RunQueued();
             Assert.True(b.Wrote("transmit set rfpower=50"), "the restore's write never went out");
@@ -660,7 +681,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(whileWaiting: () => armed = true);
+            b.Start(atFirstPowerWrite: () => armed = true);
 
             b.R.RunQueued();
             Assert.False(b.KeyWritten, "the key went out on a connection that never accepted the check's power");
@@ -976,7 +997,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(whileWaiting: () => armed = true);
+            b.Start(atFirstPowerWrite: () => armed = true);
 
             b.R.RunQueued();
             Assert.NotNull(restoring);
@@ -1005,7 +1026,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(whileWaiting: () => armed = true);
+            b.Start(atFirstPowerWrite: () => armed = true);
 
             b.R.RunQueued();
             Assert.True(b.Wrote("profile global load \"Contest\""), "the profile load never went out: " + string.Join(" / ", b.Commands));
@@ -1033,7 +1054,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(whileWaiting: () => armed = true);
+            b.Start(atFirstPowerWrite: () => armed = true);
 
             b.R.RunQueued();
             Assert.True(b.Wrote("transmit set tunepower=10"));
@@ -1061,7 +1082,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            Assert.True(b.Start(whileWaiting: () => armed = true));
+            Assert.True(b.Start(atFirstPowerWrite: () => armed = true));
 
             b.R.RunQueued();
             Assert.True(b.KeyWritten, "a command that changes no power must not stop the key: " + string.Join(" / ", b.Commands));

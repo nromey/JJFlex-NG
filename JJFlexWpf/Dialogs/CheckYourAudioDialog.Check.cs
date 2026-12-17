@@ -2006,8 +2006,9 @@ public partial class CheckYourAudioDialog
             // write; otherwise released here.
             rig.ReleaseCheckPowerClaim(powerClaim);
             // The key this start asked for, and which keying is the check's (7i-2),
-            // both taken now, with no await since KeyForCheck (repair round three):
-            // the key's own answer is awaited below, before anything confirms it.
+            // both taken now, with nothing awaited since KeyForCheck (repair round
+            // three): the key's own answer is waited for below, before anything
+            // confirms it.
             var askedKey = admitted ? rig.KeyAskedOnThisThread : null;
             var keyingAtKey = ReferenceKeying.Now(rig, _ptt);
             if (admitted && _ptt.IsTransmitting) _owner.TransmitSliceNoticeKeyed();
@@ -2038,11 +2039,15 @@ public partial class CheckYourAudioDialog
                 // own record answers within one pass of the command loop.
                 bool keyWritten = await rig.OwnKeyWrittenAsync(askedKey);
                 bool startGone = !start.IsCurrent || _owner._iqClosing || !ReferenceEquals(rig, Rig);
-                if (!keyWritten || startGone)
+                // The wait is an await, so the keying is asked again: one the
+                // check did not make since is never confirmed as the check's.
+                bool stillOurs = keyingAtKey.StillCurrent(rig, _ptt);
+                if (!keyWritten || startGone || !stillOurs)
                 {
                     JJTrace.Tracing.TraceLine("AudioCheck: " + (!keyWritten
                             ? "the check's key was not written (withheld at its write, or never sent), so nothing is confirmed"
-                            : "the start was ended while its key went out; the check's key is let go"),
+                            : startGone ? "the start was ended while its key went out; the check's key is let go"
+                            : "the check's keying ended while its key went out; nothing is confirmed"),
                         System.Diagnostics.TraceLevel.Warning);
                     // Only the check's own keying is let go, quietly (its
                     // narration is still on): a key the operator made since is theirs.
@@ -2057,7 +2062,7 @@ public partial class CheckYourAudioDialog
                     // Round one's stopgap sentence, as for a power the radio did
                     // not take (WORDS ITEM for Codex, #1444); nobody to tell when
                     // the start itself has gone.
-                    if (!keyWritten && !startGone)
+                    if (!startGone)
                         ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
                             VerbosityLevel.Critical);
                     return false;
