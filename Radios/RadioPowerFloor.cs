@@ -132,22 +132,47 @@ namespace Radios
     /// <summary>What a check's power choice does on this radio (#859). Pure.</summary>
     public static class AudioCheckPowerRule
     {
-        /// <summary>What a check does to power before it keys.</summary>
+        /// <summary>What a check does to power before it keys, on the scale of <paramref name="radioModel"/>.</summary>
         /// <param name="radioModel">The radio's model, as <c>FlexBase.RadioModel</c> reads.</param>
         /// <param name="method">The method running.</param>
         /// <param name="powerMode">The power the check runs at. Test your microphone is always given dummy load.</param>
-        /// <param name="lowPowerWatts">The low power level.</param>
-        /// <param name="currentPower">Transmit power now.</param>
+        /// <param name="lowPowerWatts">The low power level, in watts.</param>
+        /// <param name="currentPower">Transmit power now: the radio's 0 to 100 setting.</param>
         /// <param name="dummyLoadActive">Dummy load mode is already on.</param>
         /// <remarks>
         /// Everywhere but under a floor, and on a floored radio for any value
         /// above it, Low power is a CAP: it only ever lowers, and it never
-        /// overrides an active dummy load.
+        /// overrides an active dummy load. The scale is the model's
+        /// (<see cref="PowerScale.For"/> with no reported maximum, #1444 repair
+        /// round four): an Aurora's setting is a percentage of 500 W.
         /// </remarks>
         public static AudioCheckPowerStep Plan(string? radioModel, AudioCheckListenMethods method,
-            AudioCheckPowerModes powerMode, int lowPowerWatts, int currentPower, bool dummyLoadActive)
+            AudioCheckPowerModes powerMode, int lowPowerWatts, int currentPower, bool dummyLoadActive) =>
+            Plan(radioModel, method, powerMode, lowPowerWatts, currentPower, dummyLoadActive, PowerScale.For(radioModel, null));
+
+        /// <summary>
+        /// What a check does to power before it keys (#859), in the radio's own
+        /// 0 to 100 SETTINGS on <paramref name="scale"/> (#1444, repair round
+        /// four). The promise is in watts (<see cref="Promise"/>) and is turned
+        /// into settings in one place, <see cref="Settings"/>: on an Aurora a
+        /// 10 W cap is setting 2, never 10, which is about 50 W.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The returned <see cref="AudioCheckPowerStep.Watts"/> is a setting,
+        /// the number the radio is sent; on a 100 W radio the two are the same.
+        /// </para>
+        /// <para>
+        /// A promise no setting keeps (<see cref="Unkeepable"/>) is refused by
+        /// the check before anything is written; this still answers, holding
+        /// the floor, so no caller can be handed a setting above the floor's.
+        /// </para>
+        /// </remarks>
+        public static AudioCheckPowerStep Plan(string? radioModel, AudioCheckListenMethods method,
+            AudioCheckPowerModes powerMode, int lowPowerWatts, int currentPower, bool dummyLoadActive, PowerScale scale)
         {
-            int floor = RadioPowerFloor.IsZeroWattException(method) ? 0 : RadioPowerFloor.Watts(radioModel);
+            var settings = Settings(Promise(radioModel, method, powerMode, lowPowerWatts), scale);
+            int floor = settings.Min;
 
             if (powerMode == AudioCheckPowerModes.DummyLoad)
             {
@@ -163,8 +188,65 @@ namespace Radios
             // Below the floor comes first: a dummy load left on reads zero here.
             if (currentPower < floor) return new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, floor);
             if (dummyLoadActive) return default;
-            int cap = Math.Max(lowPowerWatts, floor);
+            int cap = Math.Max(settings.Max, floor);
             return currentPower > cap ? new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, cap) : default;
+        }
+
+        /// <summary>
+        /// The radio's 0 to 100 settings that keep <paramref name="promise"/>,
+        /// a promise in watts at the antenna connector, on
+        /// <paramref name="scale"/> (#1444, repair round four). The one place a
+        /// check's watts become settings, through <see cref="PowerScale"/>'s own
+        /// conversion and nothing else: the highest setting is
+        /// <see cref="PowerScale.UnitsFor"/> of the promise's top (rounded down,
+        /// so never above it), and the lowest is the first setting whose
+        /// <see cref="PowerScale.WattsAt"/> reaches the promise's bottom.
+        /// Empty (<see cref="AudioCheckPowerSettings.IsEmpty"/>) when no setting
+        /// lies between the two.
+        /// </summary>
+        public static AudioCheckPowerSettings Settings(AudioCheckPowerPromise promise, PowerScale scale)
+        {
+            int max = scale.UnitsFor(promise.MaxWatts);
+            int min = promise.MinWatts <= 0 ? 0 : scale.UnitsFor(promise.MinWatts);
+            if (promise.MinWatts > 0 && scale.WattsAt(min) < promise.MinWatts) min++;
+            return new AudioCheckPowerSettings(min, max);
+        }
+
+        /// <summary>
+        /// Why this check cannot keep its promise on this radio and must refuse
+        /// before anything is written, or null when it can (#1444, repair round
+        /// four). For the trace; the operator hears round one's refusal.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>No setting keeps the promise:</b> a floor whose lowest setting is
+        /// already above the cap. No radio in the table has both today.
+        /// </para>
+        /// <para>
+        /// <b>A Low power level under the radio's lowest step</b> (an Aurora's
+        /// 5 W): the cap becomes setting 0, which is no RF at all. Keying there
+        /// would quietly turn the operator's Low power into Dummy Load; so a
+        /// check that would have to LOWER a nonzero power to zero refuses
+        /// instead. Under the operator's own Dummy Load, or with the radio
+        /// already at zero, nothing is lowered, and the check keys at the zero
+        /// the operator chose, as it always has. WORDS ITEM for Codex: the
+        /// refusal is round one's stopgap; the true sentence says the Low power
+        /// level is under this radio's smallest step, so it would be no power.
+        /// </para>
+        /// </remarks>
+        public static string? Unkeepable(string? radioModel, AudioCheckListenMethods method,
+            AudioCheckPowerModes powerMode, int lowPowerWatts, int currentPower, bool dummyLoadActive, PowerScale scale)
+        {
+            var promise = Promise(radioModel, method, powerMode, lowPowerWatts);
+            var settings = Settings(promise, scale);
+            if (settings.IsEmpty)
+                return "no setting of this radio keeps the check's promise of " + promise + " (" + scale.Source + ")";
+            if (powerMode == AudioCheckPowerModes.LowPower && !dummyLoadActive && settings.Max == 0 && currentPower > 0)
+                return "the Low power level of " + lowPowerWatts.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + " W is under this radio's lowest step of "
+                    + scale.WattsAt(1).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+                    + " W (" + scale.Source + "), so keeping it would be no power at all";
+            return null;
         }
 
         /// <summary>
@@ -189,12 +271,22 @@ namespace Radios
         /// </para>
         /// </remarks>
         public static bool CapLeavesPowerUnchanged(string? radioModel, AudioCheckListenMethods method,
-            AudioCheckPowerModes powerMode, int lowPowerWatts, int currentPower, bool dummyLoadActive)
+            AudioCheckPowerModes powerMode, int lowPowerWatts, int currentPower, bool dummyLoadActive) =>
+            CapLeavesPowerUnchanged(radioModel, method, powerMode, lowPowerWatts, currentPower, dummyLoadActive,
+                PowerScale.For(radioModel, null));
+
+        /// <summary>
+        /// <see cref="CapLeavesPowerUnchanged(string?, AudioCheckListenMethods, AudioCheckPowerModes, int, int, bool)"/>
+        /// on <paramref name="scale"/> (#1444, repair round four): the level, in
+        /// watts, against the watts the radio's setting gives.
+        /// </summary>
+        public static bool CapLeavesPowerUnchanged(string? radioModel, AudioCheckListenMethods method,
+            AudioCheckPowerModes powerMode, int lowPowerWatts, int currentPower, bool dummyLoadActive, PowerScale scale)
         {
             if (powerMode != AudioCheckPowerModes.LowPower || dummyLoadActive || currentPower <= 0) return false;
-            if (Plan(radioModel, method, powerMode, lowPowerWatts, currentPower, dummyLoadActive).Act != AudioCheckPowerAct.None)
+            if (Plan(radioModel, method, powerMode, lowPowerWatts, currentPower, dummyLoadActive, scale).Act != AudioCheckPowerAct.None)
                 return false;
-            return lowPowerWatts > currentPower;
+            return lowPowerWatts > scale.WattsAt(currentPower);
         }
 
         /// <summary>
@@ -267,12 +359,23 @@ namespace Radios
         /// </summary>
         public static int ReassertWatts(AudioCheckPowerPromise promise, int currentPower, bool dummyLoadActive) =>
             dummyLoadActive ? promise.MinWatts : Math.Clamp(currentPower, promise.MinWatts, promise.MaxWatts);
+
+        /// <summary>
+        /// <see cref="ReassertWatts(AudioCheckPowerPromise, int, bool)"/> in the
+        /// radio's settings (#1444, repair round four): the setting asked for
+        /// again, from the settings that keep the promise
+        /// (<see cref="Settings"/>) and the radio's setting now.
+        /// </summary>
+        public static int ReassertSetting(AudioCheckPowerSettings settings, int currentPower, bool dummyLoadActive) =>
+            dummyLoadActive || settings.IsEmpty ? settings.Min : Math.Clamp(currentPower, settings.Min, settings.Max);
     }
 
     /// <summary>
     /// The transmit power a check promised to key at, inclusive at both ends
     /// (#1444, repair round three): <see cref="AudioCheckPowerRule.Promise"/>.
     /// </summary>
+    /// <remarks>In watts at the antenna connector; <see cref="AudioCheckPowerRule.Settings"/>
+    /// turns it into the radio's settings on its scale (#1444, repair round four).</remarks>
     public readonly record struct AudioCheckPowerPromise(int MinWatts, int MaxWatts)
     {
         /// <summary>True when <paramref name="watts"/> keeps the promise.</summary>
@@ -284,5 +387,37 @@ namespace Radios
                 ? MinWatts.ToString(System.Globalization.CultureInfo.InvariantCulture) + " W"
                 : MinWatts.ToString(System.Globalization.CultureInfo.InvariantCulture) + " to "
                     + MaxWatts.ToString(System.Globalization.CultureInfo.InvariantCulture) + " W";
+    }
+
+    /// <summary>
+    /// The radio's 0 to 100 settings, inclusive at both ends, that keep a
+    /// check's promise on one radio's scale (#1444, repair round four):
+    /// <see cref="AudioCheckPowerRule.Settings"/>. What the radio accepted for
+    /// the check is held against these, never against the watts directly.
+    /// </summary>
+    public readonly record struct AudioCheckPowerSettings(int Min, int Max)
+    {
+        /// <summary>
+        /// The lowest setting above zero, which is what Loopback and the
+        /// off-air take promise (#1444, repair round four): their carrier goes
+        /// to a transverter port, whose level is a fraction of that port's
+        /// drive ceiling (FlexLib clamps it to at most +15 dBm, and the
+        /// arrangements lower it to -10 dBm where a transverter is defined),
+        /// not of the PA, so no PA scale applies there.
+        /// </summary>
+        public static AudioCheckPowerSettings LowestStep => new(1, 1);
+
+        /// <summary>True when no setting keeps the promise.</summary>
+        public bool IsEmpty => Max < Min;
+
+        /// <summary>True when <paramref name="setting"/> keeps the promise.</summary>
+        public bool Keeps(int setting) => setting >= Min && setting <= Max;
+
+        /// <summary>For the trace: "setting 0", "settings 0 to 2", or "no setting".</summary>
+        public override string ToString() =>
+            IsEmpty ? "no setting"
+            : Min == Max ? "setting " + Min.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "settings " + Min.ToString(System.Globalization.CultureInfo.InvariantCulture) + " to "
+                + Max.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 }

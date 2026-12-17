@@ -70,6 +70,10 @@ public sealed class CheckPowerClaim
     private readonly Action<string, string> _onAppWrite;
     private readonly Action<string> _onOperatorWrite;
     private readonly PropertyChangedEventHandler _onReport;
+    private readonly Action<CommandConnection, TransmitPowerReports.Report> _onRadioReport;
+    // The last transport report before the claim opened (repair round four):
+    // only later ones are the radio's word about this claim.
+    private readonly long _reportMark;
 
     internal Radio Radio { get; }
     internal object? Connection { get; }
@@ -87,11 +91,18 @@ public sealed class CheckPowerClaim
         _onAppWrite = (what, value) => OnWritten(what, value);
         _onOperatorWrite = what => OnWritten(what, null);
         _onReport = OnReport;
+        _onRadioReport = OnRadioReport;
         _tune = radio.TunePower;
+        // The radio's own reports, off the transport (repair round four): the
+        // hook is the one the interlock record already has; installed here too,
+        // so a claim never opens on a radio nobody is listening to.
+        InterlockReports.Watch(radio);
+        _reportMark = TransmitPowerReports.Sequence;
         lock (s_live) s_live.Add(this);
         rig.AppInitiatedRadioSettingWritten += _onAppWrite;
         rig.OperatorChangedRadioSetting += _onOperatorWrite;
         radio.PropertyChanged += _onReport;
+        TransmitPowerReports.Reported += _onRadioReport;
     }
 
     /// <summary>The writes the check makes on this thread from now until <see cref="EndOwnWrites"/> are its own: they set what the claim holds.</summary>
@@ -106,6 +117,8 @@ public sealed class CheckPowerClaim
     /// The radio has accepted the check's power: from now its reports count.
     /// FlexLib's reading must already agree, unless the power was confirmed by a
     /// raw command FlexLib's cache never saw (<paramref name="readingMustAgree"/> false).
+    /// The reading can only REFUSE here, never accept (repair round four): the
+    /// acceptance is the radio's reply, or its report off the transport.
     /// </summary>
     internal void Arm(bool readingMustAgree)
     {
@@ -175,12 +188,44 @@ public sealed class CheckPowerClaim
     /// <param name="route">Where the command is sent from, for the trace.</param>
     /// <param name="whateverItWrites">True for a route that is never the check's
     /// own and breaks a claim whatever value it writes (a take's restore).</param>
-    internal static void CommandGoingOut(Radio? radio, string? command, string route, bool whateverItWrites = false)
+    /// <remarks>
+    /// <paramref name="command"/> must be the command exactly as it is sent
+    /// (#1444, repair round four): a route whose notice is not the sent string
+    /// itself goes through a typed route instead
+    /// (<see cref="FlexBase.SendReplyCommandNoticed"/>, <c>LoadProfileOnRadio</c>,
+    /// <see cref="TransverterDriveGoingOut"/>), and
+    /// <c>Radios.Tests.CheckPowerNoticeShapeTests</c> holds every call site to
+    /// the command its path really writes.
+    /// </remarks>
+    internal static void CommandGoingOut(Radio? radio, string? command, string route, bool whateverItWrites = false) =>
+        Notice(radio, command, null, route, whateverItWrites);
+
+    /// <summary>
+    /// A transverter's drive is about to be sent through FlexLib's setter
+    /// (#1444, repair round four): a drive change is a power change, and breaks
+    /// every check's power claim on <paramref name="radio"/>. Typed, so it
+    /// cannot be mistyped: the change is <see cref="PowerRoute.TransverterDrive"/>
+    /// whatever the text; the text is FlexLib's own shape
+    /// (<see cref="PowerRoute.TransverterDriveCommand"/>), for the trace.
+    /// </summary>
+    internal static void TransverterDriveGoingOut(Radio? radio, int index, double dbm, string route) =>
+        Notice(radio, PowerRoute.TransverterDriveCommand(index, dbm), PowerRoute.TransverterDrive, route, false);
+
+    /// <summary>
+    /// For tests only (#1444, repair round four): each power notice as it is
+    /// given, with the radio, the command and its classification (null when
+    /// the command is not a power route), so a test can hold it to the command
+    /// the path really writes. Never set in production.
+    /// </summary>
+    internal static Action<Radio, string, PowerRoute.Change?>? NoticeSeen;
+
+    private static void Notice(Radio? radio, string? command, PowerRoute.Change? typed, string route, bool whateverItWrites)
     {
         if (radio == null || string.IsNullOrWhiteSpace(command)) return;
         try
         {
-            var change = PowerRoute.Classify(command);
+            var change = typed ?? PowerRoute.Classify(command);
+            NoticeSeen?.Invoke(radio, command.Trim(), change);
             if (change == null) return;
             CheckPowerClaim[] live;
             lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
@@ -224,7 +269,10 @@ public sealed class CheckPowerClaim
     /// <see cref="AlreadySetAnswer"/>, and only when the radio's own report since
     /// the claim opened says the very value the command asked for. Never on the
     /// code alone, and never on a reading FlexLib may have cached before the
-    /// radio answered.
+    /// radio answered. The report is a status line off the transport, on the
+    /// claim's own connection, after the claim opened (repair round four,
+    /// <see cref="TransmitPowerReports"/>): a FlexLib property notification is
+    /// raised by its setter's optimistic cache too, so it is not the radio's word.
     /// </summary>
     internal bool AlreadySetConfirmed(string command, uint code)
     {
@@ -250,6 +298,41 @@ public sealed class CheckPowerClaim
         /// <summary>A power route's command: the transmit or tune power it writes, or why it changes power whatever it writes.</summary>
         internal readonly record struct Change(int? Rf, int? Tune, string? Other);
 
+        /// <summary>A transverter's drive: a power change whatever it writes (repair round four).</summary>
+        internal static readonly Change TransverterDrive = new(null, null, "a transverter's drive");
+
+        /// <summary>
+        /// The command FlexLib's <c>Xvtr.MaxPower</c> setter sends for
+        /// <paramref name="dbm"/> on transverter <paramref name="index"/>: its
+        /// shape, <c>xvtr set N max_power=D.DD</c>. FlexLib clamps the number
+        /// first (at most +15 dBm, at least -10), which changes the digits and
+        /// never the route.
+        /// </summary>
+        internal static string TransverterDriveCommand(int index, double dbm) =>
+            "xvtr set " + index.ToString(CultureInfo.InvariantCulture) + " max_power="
+                + dbm.ToString("f2", CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// The command FlexLib's profile setter sends to load <paramref name="name"/>
+        /// as a <paramref name="type"/> profile (repair round four), or null when
+        /// it sends none (no name, or a type that is not a power route): the
+        /// transmit setter strips every <c>*</c>; the global and microphone
+        /// setters send the name as given. The microphone setter also sends
+        /// nothing when the name is already its selection; the notice is still
+        /// given then, which is conservative (a refusal, never a key).
+        /// </summary>
+        internal static string? ProfileLoadCommand(ProfileTypes type, string? name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            return type switch
+            {
+                ProfileTypes.global => "profile global load \"" + name + "\"",
+                ProfileTypes.tx => "profile tx load \"" + name.Replace("*", "") + "\"",
+                ProfileTypes.mic => "profile mic load \"" + name + "\"",
+                _ => null,
+            };
+        }
+
         /// <summary>Null when <paramref name="command"/> changes no transmit or tune power.</summary>
         internal static Change? Classify(string command)
         {
@@ -265,7 +348,7 @@ public sealed class CheckPowerClaim
                 return c.Contains("rfpower=", StringComparison.Ordinal) || c.Contains("tunepower=", StringComparison.Ordinal)
                     ? new Change(null, null, "a band's power") : null;
             if (c.StartsWith("xvtr set ", StringComparison.Ordinal))
-                return c.Contains("max_power=", StringComparison.Ordinal) ? new Change(null, null, "a transverter's drive") : null;
+                return c.Contains("max_power=", StringComparison.Ordinal) ? TransverterDrive : null;
             if (!c.StartsWith("transmit set ", StringComparison.Ordinal)) return null;
             int? rf = null, tune = null;
             string? other = null;
@@ -296,26 +379,55 @@ public sealed class CheckPowerClaim
         }
     }
 
-    // The last transmit and tune power the radio reported since the claim opened
-    // (repair round three), for an "already set" answer to the check's own write.
+    // The last transmit and tune power the RADIO reported on the claim's own
+    // connection since the claim opened (repairs three and four), for an
+    // "already set" answer to the check's own write. Set only from a status
+    // line off the transport (OnRadioReport), never from FlexLib's cache.
     private int? _rfReported, _tuneReported;
 
+    /// <summary>
+    /// A transmit status line from the radio, off the transport (repair round
+    /// four): on the claim's own connection and after the claim opened, it is
+    /// the radio's word, so it is what an "already set" answer is held to, and,
+    /// once the radio has accepted the check's power, a different value breaks
+    /// the claim. Whatever FlexLib's cache holds: a report of a value the cache
+    /// already holds raises no property notification, so a claim that watched
+    /// only the notification missed it (the off-air take's 1 W, confirmed by a
+    /// raw command its cache never saw, then another client's 50 reported
+    /// while the cache read 50 already).
+    /// </summary>
+    private void OnRadioReport(CommandConnection connection, TransmitPowerReports.Report report)
+    {
+        if (!ReferenceEquals(connection, Connection) || report.Sequence <= _reportMark) return;
+        lock (_gate)
+        {
+            if (report.Tune is int tune) _tuneReported = tune;
+            if (report.Rf is not int rf) return;
+            _rfReported = rf;
+            if (_state == 2 || !_armed || _rf == null) return;
+            if (rf != _rf)
+                BreakLocked("the radio reported transmit power " + rf.ToString(CultureInfo.InvariantCulture)
+                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture) + " it accepted for the check");
+        }
+    }
+
+    /// <summary>
+    /// FlexLib's cache moved (repairs three and four). Not the radio's word: the
+    /// vendor setter raises this as it caches a value it was only asked to send,
+    /// and so does the app's own cache update after a raw restore. So it never
+    /// sets what the radio REPORTED; it can only break a claim the radio has
+    /// accepted, which is the conservative direction (a refusal, never a key).
+    /// </summary>
     private void OnReport(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == "TunePower")
-        {
-            lock (_gate) _tuneReported = Radio.TunePower;
-            return;
-        }
         if (e.PropertyName != "RFPower") return;
         lock (_gate)
         {
-            _rfReported = Radio.RFPower;
             if (_state == 2 || !_armed || _rf == null) return;
             int now = Radio.RFPower;
             if (now != _rf)
-                BreakLocked("the radio reported transmit power " + now.ToString(CultureInfo.InvariantCulture)
-                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture) + " it accepted for the check");
+                BreakLocked("FlexLib's reading moved to transmit power " + now.ToString(CultureInfo.InvariantCulture)
+                    + ", not the " + _rf.Value.ToString(CultureInfo.InvariantCulture) + " the radio accepted for the check");
         }
     }
 
@@ -335,6 +447,38 @@ public sealed class CheckPowerClaim
     /// key's question at the bytes, which must only read memory: every break
     /// is recorded in <see cref="_broken"/> once, a reference written whole.
     /// </summary>
+    // A check's key at its bytes (repair round four): 0 not yet, 1 committed at
+    // the bytes, 2 revoked by a check that stopped waiting for it.
+    private int _keyBytes;
+
+    /// <summary>
+    /// The key's question at the bytes, under the transport's write gate (repair
+    /// rounds three and four): null when the claim still holds, and then the
+    /// key is COMMITTED to its bytes in the same step; otherwise why not. A key
+    /// revoked before this is refused here, whatever else holds.
+    /// </summary>
+    internal string? CommitKeyAtTheBytes()
+    {
+        if (BrokenNow is { } broken) return broken;
+        return Interlocked.CompareExchange(ref _keyBytes, 1, 0) == 2
+            ? "the check stopped waiting for its key, so it is never written now"
+            : null;
+    }
+
+    /// <summary>
+    /// A check that stops waiting for its key revokes it (repair round four):
+    /// true when the key had not reached its bytes, and now never will (the
+    /// claim is broken too); false when it was already committed at its bytes,
+    /// so its write is under way.
+    /// </summary>
+    internal bool RevokeKey(string why)
+    {
+        int was = Interlocked.CompareExchange(ref _keyBytes, 2, 0);
+        if (was == 1) return false;
+        lock (_gate) BreakLocked(why);
+        return true;
+    }
+
     internal string? BrokenNow =>
         Volatile.Read(ref _broken) ?? (Volatile.Read(ref _state) == 2 ? "the check's power claim was released" : null);
 
@@ -346,7 +490,14 @@ public sealed class CheckPowerClaim
     /// are accepted; the check makes no power write of its own after it, and
     /// anything that changes the power later breaks the claim on its own.
     /// </summary>
-    internal void Promise(AudioCheckPowerPromise promise)
+    /// <remarks>
+    /// Held in the radio's own 0 to 100 settings (#1444, repair round four):
+    /// <paramref name="settings"/> are the settings that keep the promise on
+    /// this radio's scale (<see cref="AudioCheckPowerRule.Settings"/>), so an
+    /// Aurora's accepted 10, about 50 W, does not keep a 10 W cap.
+    /// <paramref name="promise"/> says it in words for the trace.
+    /// </remarks>
+    internal void Promise(AudioCheckPowerSettings settings, string promise)
     {
         lock (_gate)
         {
@@ -355,9 +506,9 @@ public sealed class CheckPowerClaim
                 BreakLocked("no transmit power of the check's own was seen to hold against its promise of " + promise);
                 return;
             }
-            if (!promise.Keeps(_rf.Value))
-                BreakLocked("the radio accepted transmit power " + _rf.Value.ToString(CultureInfo.InvariantCulture)
-                    + ", which is not the check's promise of " + promise);
+            if (!settings.Keeps(_rf.Value))
+                BreakLocked("the radio accepted transmit power setting " + _rf.Value.ToString(CultureInfo.InvariantCulture)
+                    + ", which is not the check's promise of " + promise + " (" + settings + ")");
         }
     }
 
@@ -382,6 +533,7 @@ public sealed class CheckPowerClaim
         _rig.AppInitiatedRadioSettingWritten -= _onAppWrite;
         _rig.OperatorChangedRadioSetting -= _onOperatorWrite;
         Radio.PropertyChanged -= _onReport;
+        TransmitPowerReports.Reported -= _onRadioReport;
     }
 }
 
@@ -447,13 +599,39 @@ public partial class FlexBase
     public void ReleaseCheckPowerClaim(CheckPowerClaim? claim) => claim?.ReleaseUnlessTaken();
 
     /// <summary>
-    /// A global, transmit or microphone profile load through FlexLib's setter is
-    /// about to be sent (#1444, repair round three): it breaks every check's power
-    /// claim on <paramref name="radio"/>, whatever the profile holds. Called just
-    /// before the setter, which writes when its cache differs.
+    /// Load a global, transmit or microphone profile through FlexLib's setter,
+    /// with its power notice given first in the very shape the setter sends
+    /// (#1444, repairs three and four): it breaks every check's power claim on
+    /// <paramref name="radio"/>, whatever the profile holds. The one place the
+    /// notice and the setter meet, so neither can be called without the other.
+    /// The transmit load is our own power write, as it always was.
     /// </summary>
-    private static void ProfileLoadGoingOut(Radio? radio, string kind) =>
-        CheckPowerClaim.CommandGoingOut(radio, "profile " + kind + " load", "the " + kind + " profile setter");
+    private void LoadProfileOnRadio(Radio radio, ProfileTypes type, string name)
+    {
+        string kind = type == ProfileTypes.tx ? "tx" : type.ToString();
+        CheckPowerClaim.CommandGoingOut(radio, CheckPowerClaim.PowerRoute.ProfileLoadCommand(type, name),
+            "the " + kind + " profile setter");
+        switch (type)
+        {
+            case ProfileTypes.global: radio.ProfileGlobalSelection = name; break;
+            case ProfileTypes.tx: using (OurPowerWrite()) radio.ProfileTXSelection = name; break;
+            case ProfileTypes.mic: radio.ProfileMICSelection = name; break;
+            default: throw new ArgumentOutOfRangeException(nameof(type), type, "not a profile a check's power notice covers");
+        }
+    }
+
+    /// <summary>
+    /// Send <paramref name="command"/> through FlexLib's public reply-bearing
+    /// path with its power notice given first, from the one string (#1444,
+    /// repair round four): a raw route's notice cannot differ from what it
+    /// sends. Returns FlexLib's sequence number (0 when not sent).
+    /// </summary>
+    internal static int SendReplyCommandNoticed(Radio radio, ReplyHandler handler, string command,
+        string route, bool whateverItWrites = false)
+    {
+        CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites);
+        return radio.SendReplyCommand(handler, command);
+    }
 
     /// <summary>
     /// Hold <paramref name="claim"/> to the check's <paramref name="promise"/>
@@ -464,9 +642,37 @@ public partial class FlexBase
     public string? CheckPowerKeepsPromise(CheckPowerClaim? claim, AudioCheckPowerPromise promise)
     {
         if (claim == null) return "no power the radio accepted is held for the check";
-        claim.Promise(promise);
+        // The promise is in watts; the claim holds a setting. Turned into
+        // settings on this radio's scale in the one place (#1444, repair round four).
+        var scale = CheckPowerScale;
+        claim.Promise(AudioCheckPowerRule.Settings(promise, scale), promise + " on " + scale.Source);
         return CheckPowerClaimRefusal(claim);
     }
+
+    /// <summary>
+    /// What a 0 to 100 power setting means on this radio, for an Audio Check's
+    /// promise (#1444, repair round four): the MODEL's scale, 100 W, or an
+    /// Aurora's 500 W (<see cref="PowerScale.For"/> with no reported maximum).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>No reported maximum on this branch, on purpose.</b> A reported
+    /// maximum may only RAISE the model's, and every model in the table is
+    /// already at its own (the 8600 reports 100; an AU-510 reports 500, its
+    /// model's). Lane B (<c>junkbox/2026-12-15-power-caps</c>) owns the
+    /// reading of the radio's report, only after a change event was seen
+    /// (FlexLib's own value starts at a default of 100 that is not a report),
+    /// and resets it with the connection. Building a second copy of that here
+    /// would leave two answers to merge.
+    /// </para>
+    /// <para>
+    /// <b>MERGE NOTE:</b> when lane B merges, this becomes lane B's
+    /// <c>CurrentPowerScale()</c>, and <c>Radios/PowerScale.cs</c> is deleted
+    /// in favour of lane B's <c>PowerCeiling.cs</c> (the duplicate type is the
+    /// build error that says so).
+    /// </para>
+    /// </remarks>
+    public PowerScale CheckPowerScale => PowerScale.For(RadioModel, null);
 
     /// <summary>
     /// The 1 W the current Loopback arrangement (the Loopback Check's or an off-air
@@ -491,10 +697,25 @@ public partial class FlexBase
     /// if it is written later, the check's own release follows it in the same
     /// queue, and it carries the power the claim still held at its bytes.
     /// </remarks>
+    /// <remarks>
+    /// <para>
+    /// <b>A key given up on is revoked (repair round four).</b> At the bound, a
+    /// key bound to a power claim that has not reached its bytes is revoked
+    /// (<see cref="CheckPowerClaim.RevokeKey"/>), in one step with the key's own
+    /// question at the bytes, so it can never be written after the check has
+    /// refused: Codex's seventh recheck held the write gate past the bound with
+    /// the operator's Dummy Load engaged (no put-back to break the claim), and
+    /// the key went out after the refusal. A key already committed at its bytes
+    /// has its write under way; it is given one more bound to finish, and if it
+    /// still has not, the answer is false and the check's own release follows
+    /// it in the same queue.
+    /// </para>
+    /// </remarks>
     public async System.Threading.Tasks.Task<bool> OwnKeyWrittenAsync(OwnKey? key)
     {
         if (key == null) return false;
         long deadline = Environment.TickCount64 + (long)CheckKeySettleWait.TotalMilliseconds;
+        bool extended = false;
         using var wake = new SemaphoreSlim(0);
         Action onKey = () => { try { wake.Release(); } catch (ObjectDisposedException) { } };
         OwnKeyChanged += onKey;
@@ -508,6 +729,24 @@ public partial class FlexBase
                 long left = deadline - Environment.TickCount64;
                 if (left <= 0)
                 {
+                    if (KeyPowerClaimOf(key) is { } claim)
+                    {
+                        if (claim.RevokeKey("the check stopped waiting for its key after "
+                                + CheckKeySettleWait.TotalMilliseconds + " ms"))
+                        {
+                            Tracing.TraceLine("Check key: not written within " + CheckKeySettleWait.TotalMilliseconds
+                                + " ms; revoked, so it is never written now, and not confirmed", System.Diagnostics.TraceLevel.Warning);
+                            return false;
+                        }
+                        if (!extended)
+                        {
+                            extended = true;
+                            deadline = Environment.TickCount64 + (long)CheckKeySettleWait.TotalMilliseconds;
+                            Tracing.TraceLine("Check key: committed at its bytes when the wait ended, so its write is under way;"
+                                + " waiting one more bound for it", System.Diagnostics.TraceLevel.Warning);
+                            continue;
+                        }
+                    }
                     Tracing.TraceLine("Check key: not written within " + CheckKeySettleWait.TotalMilliseconds
                         + " ms, so it is not confirmed", System.Diagnostics.TraceLevel.Warning);
                     return false;
@@ -517,6 +756,24 @@ public partial class FlexBase
         }
         finally { OwnKeyChanged -= onKey; }
     }
+
+    // Each check key's power claim (repair round four), for the wait that gives
+    // up on it to revoke it. Weak, so a key nobody holds takes its entry with it.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, CheckPowerClaim> s_keyClaims = new();
+
+    private static void NoteKeyPowerClaim(OwnKey key, CheckPowerClaim claim) => s_keyClaims.AddOrUpdate(key, claim);
+
+    private static CheckPowerClaim? KeyPowerClaimOf(OwnKey key) => s_keyClaims.TryGetValue(key, out var claim) ? claim : null;
+
+    /// <summary>
+    /// The radio's answer to a check's raw <c>xmit 1</c> (repair round four),
+    /// for the trace only: whether the radio keys is its interlock report's to
+    /// say, which is what raises FlexLib's Mox and our transmit edge.
+    /// </summary>
+    private static ReplyHandler CheckKeyReply(string what) => (seq, code, text) =>
+        Tracing.TraceLine("TransmitWork: " + what + ": the radio answered the check's xmit 1 (" + seq + ") with "
+            + code.ToString("X8", CultureInfo.InvariantCulture) + (string.IsNullOrEmpty(text) ? "" : " " + text),
+            code == 0 ? System.Diagnostics.TraceLevel.Info : System.Diagnostics.TraceLevel.Warning);
 
     /// <summary>How long a check waits for its queued key to be written or withheld (repair round three).</summary>
     internal TimeSpan CheckKeySettleWait { get; set; } = TimeSpan.FromSeconds(5);
@@ -553,8 +810,18 @@ public partial class FlexBase
         Tracing.TraceLine("Check power " + held.Name + ": released, " + why, System.Diagnostics.TraceLevel.Info);
     }
 
-    /// <summary>What Loopback and the off-air take promise to key at: 1 W (#1444, repair round three).</summary>
-    private static readonly AudioCheckPowerPromise LoopbackPowerPromise = new(1, 1);
+    /// <summary>
+    /// What Loopback and the off-air take promise to key at: 1 W, or the
+    /// nearest the radio allows, which is the lowest setting above zero, 1
+    /// (#1444, repairs three and four). Held as a SETTING, not converted
+    /// through the PA's scale: the arrangements transmit on a transverter
+    /// port (<c>txant=XVT...</c>), where the setting is a fraction of the
+    /// port's drive ceiling, not of the PA (see
+    /// <see cref="AudioCheckPowerSettings.LowestStep"/>).
+    /// </summary>
+    private static readonly AudioCheckPowerSettings LoopbackPowerPromise = AudioCheckPowerSettings.LowestStep;
+
+    private const string LoopbackPowerPromiseWords = "1 W, the lowest step above zero, on the transverter port";
 
     private CheckPowerClaim OpenAcceptedRawPowerClaim(string name, Radio radio, object? connection, int watts)
     {
@@ -562,7 +829,7 @@ public partial class FlexBase
         claim.Hold(watts);
         claim.Arm(readingMustAgree: false);
         // The off-air take promises 1 W (#1444, repair round three).
-        claim.Promise(LoopbackPowerPromise);
+        claim.Promise(LoopbackPowerPromise, LoopbackPowerPromiseWords);
         return claim;
     }
 }
@@ -602,7 +869,7 @@ public partial class FlexBase
             using (AppInitiatedSettingChanges()) XmitPower = 1;
         }).ConfigureAwait(false);
         // Loopback promises 1 W (#1444, repair round three), held like a check's.
-        if (power.Accepted) power.Claim?.Promise(LoopbackPowerPromise);
+        if (power.Accepted) power.Claim?.Promise(LoopbackPowerPromise, LoopbackPowerPromiseWords);
         HoldLoopbackPowerClaim(power.Accepted ? power.Claim : null);
         return power.Accepted;
     }

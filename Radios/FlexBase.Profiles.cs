@@ -239,7 +239,7 @@ namespace Radios
                     {
                         try
                         {
-                            if (!WriteUnlessHeld(() => { ProfileLoadGoingOut(theRadio, "global"); theRadio.ProfileGlobalSelection = prof.Name; return true; }))
+                            if (!WriteUnlessHeld(() => { LoadProfileOnRadio(theRadio, ProfileTypes.global, prof.Name); return true; }))
                             { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); }
                         }
                         finally { dispatched = true; }
@@ -266,8 +266,7 @@ namespace Radios
                                 if (!WriteUnlessHeld(() =>
                                 {
                                     if (create) theRadio.CreateTXProfile(prof.Name);
-                                    ProfileLoadGoingOut(theRadio, "tx");
-                                    using (OurPowerWrite()) theRadio.ProfileTXSelection = prof.Name;
+                                    LoadProfileOnRadio(theRadio, ProfileTypes.tx, prof.Name);
                                     return true;
                                 }))
                                 { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); return; }
@@ -294,8 +293,7 @@ namespace Radios
                                 if (!WriteUnlessHeld(() =>
                                 {
                                     if (create) theRadio.CreateMICProfile(prof.Name);
-                                    ProfileLoadGoingOut(theRadio, "mic");
-                                    theRadio.ProfileMICSelection = prof.Name;
+                                    LoadProfileOnRadio(theRadio, ProfileTypes.mic, prof.Name);
                                     return true;
                                 }))
                                 { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); return; }
@@ -424,7 +422,7 @@ namespace Radios
             q.Enqueue((FunctionDel)(() =>
             {
                 // Asked again at the write, one step with the hold (#976).
-                if (!WriteUnlessHeld(() => { ProfileLoadGoingOut(theRadio, "mic"); theRadio.ProfileMICSelection = name; return true; }))
+                if (!WriteUnlessHeld(() => { LoadProfileOnRadio(theRadio, ProfileTypes.mic, name); return true; }))
                     SayTheHoldRefused("settings.guard.action.profile_load");
             }), "SelectMicProfileIfPresent", true);
             return GuardedOutcome.Done;
@@ -2923,8 +2921,7 @@ namespace Radios
                         // a withheld selection counts as refused, never as run (round 3).
                         if (TeardownRefusesRestore("the global profile '" + name + "'"))
                         { StationConnect.QueuedWriteGate.WithholdRunning("the global profile was withheld at its write"); return; }
-                        ProfileLoadGoingOut(radio, "global");
-                        radio.ProfileGlobalSelection = name;
+                        LoadProfileOnRadio(radio, ProfileTypes.global, name);
                     }), "stewardship global selection", true);
                     break;
                 case ProfileTypes.tx:
@@ -2937,8 +2934,7 @@ namespace Radios
                             if (!mayCreate) return;
                             radio.CreateTXProfile(name);
                         }
-                        ProfileLoadGoingOut(radio, "tx");
-                        using (OurPowerWrite()) radio.ProfileTXSelection = name;
+                        LoadProfileOnRadio(radio, ProfileTypes.tx, name);
                     }), "stewardship transmit selection", true);
                     break;
                 case ProfileTypes.mic:
@@ -2951,8 +2947,7 @@ namespace Radios
                             if (!mayCreate) return;
                             radio.CreateMICProfile(name);
                         }
-                        ProfileLoadGoingOut(radio, "mic");
-                        radio.ProfileMICSelection = name;
+                        LoadProfileOnRadio(radio, ProfileTypes.mic, name);
                     }), "stewardship microphone selection", true);
                     break;
             }

@@ -1,0 +1,199 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using Flex.Smoothlake.FlexLib;
+using Radios.StationConnect;
+using Radios.Tests.StationConnect;
+using Xunit;
+using static Radios.Tests.ListenbackRoundTwoTests;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// Every power notice is classified in the shape actually sent (#1444, repair
+/// round four). Until this the transverter drive setter's notice read
+/// <c>xvtr set N max_power</c>, with no <c>=</c>, which classifies as no power
+/// route at all, so an operator's drive change after a check's admission broke
+/// nothing. Each real setter and raw path is driven through the vendor
+/// transport here, and the classification of every notice it gave is held to
+/// the classification of the command it really wrote.
+/// </summary>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class CheckPowerNoticeShapeTests : IDisposable
+{
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+    private readonly RadioConfigStaticsScope _scope = new(nameof(CheckPowerNoticeShapeTests));
+    private readonly RigOnVendorRadio F = new("notice-shape-" + Guid.NewGuid().ToString("N"));
+    private readonly List<(string Command, CheckPowerClaim.PowerRoute.Change? Change)> _notices = new();
+    private readonly Action<Radio, string, CheckPowerClaim.PowerRoute.Change?> _seen;
+
+    public CheckPowerNoticeShapeTests()
+    {
+        F.Rig.q.MainLoop = true;
+        _seen = (radio, command, change) =>
+        {
+            if (!ReferenceEquals(radio, F.Vendor.Radio)) return;
+            lock (_notices) _notices.Add((command, change));
+        };
+        CheckPowerClaim.NoticeSeen += _seen;
+        foreach (var list in new[] { "_profileGlobalList", "_profileTXList", "_profileMICList" })
+            typeof(Radio).GetField(list, Any)!.SetValue(F.Vendor.Radio,
+                new ObservableCollection<string> { "Contest", "Rag*chew", "Desk mic" });
+    }
+
+    public void Dispose()
+    {
+        CheckPowerClaim.NoticeSeen -= _seen;
+        F.Dispose();
+        _scope.Dispose();
+    }
+
+    private void Drain()
+    {
+        while (F.Rig.q.Count > 0) F.Rig.RunQueuedItem(F.Rig.q.Dequeue());
+    }
+
+    /// <summary>
+    /// Run <paramref name="act"/> and hold every power command it wrote to a
+    /// notice given before it, classified the same, and every notice to a
+    /// power command written.
+    /// </summary>
+    private void HoldsTheShape(Action act, bool sameText = true)
+    {
+        F.Vendor.Transport.Written.Clear();
+        lock (_notices) _notices.Clear();
+        act();
+        Drain();
+        var written = F.Vendor.Transport.Commands
+            .Select(c => (Command: c, Change: CheckPowerClaim.PowerRoute.Classify(c)))
+            .Where(w => w.Change != null).ToList();
+        List<(string Command, CheckPowerClaim.PowerRoute.Change? Change)> notices;
+        lock (_notices) notices = _notices.ToList();
+        Assert.True(written.Count > 0, "positive control: the path wrote a power command; written: "
+            + string.Join(" / ", F.Vendor.Transport.Commands));
+        Assert.True(written.Count == notices.Count, "one notice per power command written; notices: "
+            + string.Join(" / ", notices.Select(n => n.Command)) + "; written: " + string.Join(" / ", written.Select(w => w.Command)));
+        for (int i = 0; i < written.Count; i++)
+        {
+            Assert.True(notices[i].Change != null, "the notice '" + notices[i].Command + "' was classified as no power route, but '"
+                + written[i].Command + "' was written");
+            Assert.Equal(written[i].Change, notices[i].Change);
+            if (sameText) Assert.Equal(written[i].Command, notices[i].Command);
+        }
+    }
+
+    [Fact]
+    public void The_transverter_drive_setter_notices_a_drive_change()
+    {
+        var x = new Xvtr(F.Vendor.Radio);
+        typeof(Xvtr).GetField("_index", Any)!.SetValue(x, 0);
+        var mine = (List<Xvtr>)typeof(FlexBase).GetField("myXvtrs", Any)!.GetValue(F.Rig)!;
+        lock (mine) mine.Add(x);
+        // The digits are FlexLib's after its clamp; the route is the same.
+        HoldsTheShape(() => F.Rig.XvtrDrivePowerCentiDbm = 500, sameText: false);
+        Assert.Contains(F.Vendor.Transport.Commands, c => c.StartsWith("xvtr set 0 max_power=", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(Radios.ProfileTypes.global, "Contest")]
+    [InlineData(Radios.ProfileTypes.tx, "Rag*chew")]
+    [InlineData(Radios.ProfileTypes.mic, "Desk mic")]
+    public void A_profile_selected_by_the_operator_notices_the_load_it_sends(Radios.ProfileTypes type, string name)
+    {
+        HoldsTheShape(() => Assert.Equal(GuardedOutcome.Done,
+            F.Rig.SelectProfileGuarded(new Profile_t(name, type, false))));
+    }
+
+    [Fact]
+    public void A_microphone_profile_selected_if_present_notices_the_load_it_sends()
+    {
+        HoldsTheShape(() => Assert.Equal(GuardedOutcome.Done, F.Rig.SelectMicProfileIfPresent("Desk mic")));
+    }
+
+    [Theory]
+    [InlineData(Radios.ProfileTypes.global, "Contest")]
+    [InlineData(Radios.ProfileTypes.tx, "Rag*chew")]
+    [InlineData(Radios.ProfileTypes.mic, "Desk mic")]
+    public void A_profile_put_back_by_stewardship_notices_the_load_it_sends(Radios.ProfileTypes type, string name)
+    {
+        var apply = typeof(FlexBase).GetMethod("ApplyProfileSelection", Any);
+        Assert.True(apply != null, "production member FlexBase.ApplyProfileSelection is missing");
+        HoldsTheShape(() => apply!.Invoke(F.Rig, new object[] { F.Vendor.Radio, type, name, false }));
+    }
+
+    [Theory]
+    [InlineData("transmit set rfpower=7")]
+    [InlineData("transmit set tunepower=3")]
+    [InlineData("transmit set max_power_level=40")]
+    [InlineData("xvtr set 0 max_power=1.00")]
+    [InlineData("profile tx load \"Contest\"")]
+    [InlineData("transmit bandset 3 rfpower=20")]
+    public void A_raw_command_with_its_reply_notices_the_very_string_it_sends(string command)
+    {
+        var send = typeof(FlexBase).GetMethod("SendRadioCommandWithReply", Any);
+        Assert.True(send != null, "production member FlexBase.SendRadioCommandWithReply is missing");
+        HoldsTheShape(() => Assert.Null(send!.Invoke(null, new object[] { F.Vendor.Radio, command, (Action<CommandReply>)(_ => { }) })));
+    }
+
+    [Theory]
+    [InlineData("transmit set rfpower=20")]
+    [InlineData("transmit set tunepower=10")]
+    public void A_takes_raw_restore_notices_the_very_string_it_sends(string command)
+    {
+        // The take's restore sends through this one helper (pinned below).
+        HoldsTheShape(() => FlexBase.SendReplyCommandNoticed(F.Vendor.Radio, (_, _, _) => { }, command,
+            "a take's raw restore", whateverItWrites: true));
+    }
+
+    /// <summary>
+    /// Every place a power notice is given, by file, so a new one cannot be
+    /// added without being driven above: <c>CommandGoingOut</c> only inside the
+    /// claim's own file, and each typed route at the call sites driven here.
+    /// </summary>
+    [Fact]
+    public void Every_power_notice_call_site_is_one_this_class_drives()
+    {
+        string root = RepoRoot();
+        var sites = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (var path in Directory.EnumerateFiles(Path.Combine(root, "Radios"), "*.cs", SearchOption.AllDirectories)
+                     .Concat(Directory.EnumerateFiles(Path.Combine(root, "JJFlexWpf"), "*.cs", SearchOption.AllDirectories)))
+        {
+            if (path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                || path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
+            string text = File.ReadAllText(path);
+            string file = Path.GetRelativePath(root, path).Replace('\\', '/');
+            foreach (var name in new[] { "CommandGoingOut", "TransverterDriveGoingOut", "SendReplyCommandNoticed", "LoadProfileOnRadio" })
+            {
+                // Calls only: not the declarations, not the cref mentions.
+                int n = Regex.Matches(text, @"(?<![\w""=/])" + name + @"\(").Count
+                    - Regex.Matches(text, @"(?:void|int)\s+" + name + @"\(").Count;
+                if (n > 0) sites[file + " " + name] = n;
+            }
+        }
+        var expected = new SortedDictionary<string, int>(StringComparer.Ordinal)
+        {
+            // The definitions' own file: the typed routes and the raw helper call it.
+            ["Radios/FlexBase.CheckPowerClaim.cs CommandGoingOut"] = 2,
+            ["Radios/FlexBase.Listenback.cs SendReplyCommandNoticed"] = 1,
+            ["Radios/FlexBase.StationConnect.cs SendReplyCommandNoticed"] = 1,
+            ["Radios/FlexBase.Profiles.cs LoadProfileOnRadio"] = 7,
+            ["Radios/FlexBase.Transverter.cs TransverterDriveGoingOut"] = 1,
+        };
+        Assert.Equal(expected, sites);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "JJFlexRadio.sln"))) return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("repository root not found");
+    }
+}

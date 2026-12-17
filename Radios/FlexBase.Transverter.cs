@@ -148,9 +148,11 @@ namespace Radios
                 double dbm = value / 100.0;
                 q.Enqueue((FunctionDel)(() =>
                 {
-                    // A power route (#1444, repair round three): seen as it is sent.
-                    CheckPowerClaim.CommandGoingOut(theRadio, "xvtr set " + x.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                        + " max_power", "the transverter drive setter");
+                    // A power route (#1444, repairs three and four): a drive change
+                    // is a power change, seen as it is sent, on a typed route
+                    // (until repair four this notice lacked the "=", so it was
+                    // classified as no power route at all and broke nothing).
+                    CheckPowerClaim.TransverterDriveGoingOut(theRadio, x.Index, dbm, "the transverter drive setter");
                     x.MaxPower = dbm;
                 }), "XvtrDrive");
             }

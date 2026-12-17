@@ -146,9 +146,25 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Send(held.Seq, !accept);
         }
 
-        /// <summary>The radio reports a transmit status line, through FlexLib's own parser, as another client's change arrives.</summary>
-        public void RadioReports(string status) =>
+        /// <summary>
+        /// The radio reports a transmit status line, as another client's change
+        /// arrives: through FlexLib's own parser first, then on the transport,
+        /// where the app reads the radio's own word (repair round four), in the
+        /// order a real connection delivers it.
+        /// </summary>
+        public void RadioReports(string status)
+        {
             typeof(Radio).GetMethod("ParseTransmitStatus", Any)!.Invoke(R.Radio, new object[] { status });
+            R.Transport.Deliver("S0|transmit " + status);
+        }
+
+        /// <summary>The radio answers the <paramref name="index"/>th held command with <paramref name="code"/>, and no status.</summary>
+        public void AnswerHeld(int index, uint code)
+        {
+            (string Command, int Seq) held;
+            lock (Held) held = Held[index];
+            SendCode(held.Seq, code);
+        }
 
         /// <summary>The command connection is replaced by a new one, on the same radio object, as a reconnect does.</summary>
         public void ReplaceConnection()
@@ -1222,6 +1238,319 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.False(b.Start());
 
             NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    // ── Repair round four (#1444): the promise is in watts ────────────────
+
+    private static void Model(Bench b, string model) => Set(typeof(Radio), b.R.Radio, "_model", model);
+
+    [Fact]
+    public void An_Aurora_low_power_start_at_a_10_watt_cap_keys_at_setting_2_never_10()
+    {
+        OnItsOwnThread(() =>
+        {
+            // An AU-510's setting is a percentage of 500 W: setting 10 is 50 W.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Model(b, "AU-510");
+            Assert.Equal("AU-510", b.Rig.RadioModel);
+
+            Assert.True(b.Start());
+
+            Assert.True(b.Wrote("transmit set rfpower=2"), "the 10 W cap must be setting 2: " + string.Join(" / ", b.Commands));
+            Assert.DoesNotContain(b.Commands, c => c.StartsWith("transmit set rfpower=", StringComparison.Ordinal)
+                && int.Parse(c.Substring("transmit set rfpower=".Length), System.Globalization.CultureInfo.InvariantCulture) is > 2 and < 50);
+            Assert.True(b.Ptt.IsTransmitting, "an accepted cap must key");
+        });
+    }
+
+    [Fact]
+    public void An_Aurora_low_power_cap_under_its_5_watt_step_writes_nothing_and_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 4);
+            Model(b, "AU-510");
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            NeverKeyed(b);
+            Assert.DoesNotContain(b.Commands, c => c.StartsWith("transmit set rfpower", StringComparison.Ordinal));
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void An_Aurora_power_the_radio_accepted_at_10_does_not_keep_a_10_watt_cap()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The promise is held in settings on the radio's scale: an accepted
+            // 10 on an Aurora is 50 W, outside a 10 W cap (settings 0 to 2).
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Model(b, "AU-510");
+            var claim = b.Rig.CheckPowerWriteAcceptedAsync("a claim at 10", () =>
+            {
+                using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 10;
+            });
+            Assert.True(b.RunUntil(() => claim.IsCompleted));
+            var answer = claim.GetAwaiter().GetResult();
+            Assert.True(answer.Accepted);
+            Assert.NotNull(b.Rig.CheckPowerKeepsPromise(answer.Claim, new AudioCheckPowerPromise(0, 10)));
+            b.Rig.ReleaseCheckPowerClaim(answer.Claim);
+        });
+    }
+
+    [Fact]
+    public void Control_a_FLEX_8600_low_power_start_at_a_10_watt_cap_keys_at_10_as_today()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Model(b, "FLEX-8600");
+
+            Assert.True(b.Start());
+
+            Assert.True(b.Wrote("transmit set rfpower=10"));
+            Assert.True(b.Ptt.IsTransmitting, "an accepted cap must key");
+        });
+    }
+
+    [Fact]
+    public void A_transverter_drive_the_operator_changes_after_admission_keys_nothing()
+    {
+        OnItsOwnThread(() =>
+        {
+            // A drive change is a power change (repair round four): until this,
+            // the drive setter's notice had no "=", read as no power route, and
+            // the key went out on a claim nothing had broken.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            var x = new Xvtr(b.R.Radio);
+            Set(typeof(Xvtr), x, "_index", 0);
+            var mine = (List<Xvtr>)Get(typeof(FlexBase), b.Rig, "myXvtrs")!;
+            lock (mine) mine.Add(x);
+            bool armed = false;
+            b.AtAdmission = () =>
+            {
+                // The operator's drive field, through its real setter, queued ahead of the key.
+                if (armed) { armed = false; b.Rig.XvtrDrivePowerCentiDbm = 500; }
+                return true;
+            };
+
+            b.Start(atFirstPowerWrite: () => armed = true);
+
+            b.R.RunQueued();
+            Assert.Contains(b.Commands, c => c.StartsWith("xvtr set 0 max_power=", StringComparison.Ordinal));
+            Assert.False(b.KeyWritten, "the key went out after the drive changed: " + string.Join(" / ", b.Commands));
+        });
+    }
+
+    // ── Repair round four (#1444): the radio's own word, never a cache notification ──
+
+    [Fact]
+    public void An_already_set_answer_is_not_accepted_on_a_cache_notification_from_the_apps_own_setter()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Codex's seventh recheck: the check's zero is held; the same zero
+            // goes out through the ordinary setter, whose FlexLib setter caches
+            // zero and raises RFPower; then the check's zero is answered
+            // 0x50000043 with no status from the radio for either write.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroRf] = Answer.Hold;
+            b.Answers[ZeroTune] = Answer.Hold;
+            var said = Listen();
+
+            Assert.False(b.Start(whileWaiting: () =>
+            {
+                b.R.RunQueued();
+                using (b.Rig.AppInitiatedSettingChanges()) b.Rig.XmitPower = 0;
+                b.R.RunQueued();
+                b.R.Radio.RFPower = 0;   // FlexLib's optimistic setter: caches and notifies, no radio involved
+                Assert.Equal(0, b.R.Radio.RFPower);
+                int rf, tune;
+                lock (b.Held)
+                {
+                    rf = b.Held.FindIndex(h => h.Command == ZeroRf);
+                    tune = b.Held.FindIndex(h => h.Command == ZeroTune);
+                }
+                Assert.True(rf >= 0 && tune >= 0, "the check's own zeros were not both held");
+                // The check's own first zero: "already set", with no status; its tune zero accepted.
+                b.AnswerHeld(rf, AlreadySetCode);
+                b.AnswerHeld(tune, 0);
+            }));
+
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Fact]
+    public void Control_an_already_set_answer_after_the_radios_own_report_on_the_transport_keys()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            b.Answers[ZeroRf] = Answer.AlreadySetAfterReport;
+
+            Assert.True(b.Start());
+
+            Assert.True(b.Ptt.IsTransmitting, "the radio's own report of the zero, then 0x50000043, must key as round three keyed");
+        });
+    }
+
+    [Fact]
+    public void A_report_on_the_transport_alone_breaks_an_accepted_raw_claim()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The radio's word is the status line on the transport (repair round
+            // four). Delivered there alone, with FlexLib's parser left out, so the
+            // claim's own reading of the radio is what is shown: FlexLib raises
+            // RFPower on every rfpower status, so in production its notification
+            // arrives too, just before, and can only break the claim as well.
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            var open = typeof(FlexBase).GetMethod("OpenAcceptedRawPowerClaim", Any);
+            Assert.True(open != null, "production member FlexBase.OpenAcceptedRawPowerClaim is missing");
+            var claim = (CheckPowerClaim)open!.Invoke(b.Rig, new object?[] { "off-air take: 1 W", b.R.Radio, b.R.Radio.CurrentCommandConnection, 1 })!;
+            Assert.Null(b.Rig.CheckPowerClaimRefusal(claim));
+
+            b.R.Transport.Deliver("S0|transmit rfpower=50");
+
+            Assert.NotNull(b.Rig.CheckPowerClaimRefusal(claim));
+            b.Rig.ReleaseCheckPowerClaim(claim);
+        });
+    }
+
+    [Fact]
+    public void Control_a_report_of_the_held_value_or_of_a_bands_memory_leaves_the_claim_standing()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            var open = typeof(FlexBase).GetMethod("OpenAcceptedRawPowerClaim", Any)!;
+            var claim = (CheckPowerClaim)open.Invoke(b.Rig, new object?[] { "off-air take: 1 W", b.R.Radio, b.R.Radio.CurrentCommandConnection, 1 })!;
+
+            b.R.Transport.Deliver("S0|transmit rfpower=1");
+            b.R.Transport.Deliver("S0|transmit band 3 rfpower=50");
+
+            Assert.Null(b.Rig.CheckPowerClaimRefusal(claim));
+            b.Rig.ReleaseCheckPowerClaim(claim);
+        });
+    }
+
+    // ── Repair round four (#1444): a withheld key leaves no trace ─────────
+
+    /// <summary>
+    /// FlexLib's Mox notification through the PRODUCTION handler, as a
+    /// connected rig is wired (<c>radioPropertyChangedHandler</c>, case "Mox",
+    /// which calls <c>noteRadioMox</c>), and every TransmitChange the rig
+    /// raises, in order. Only the Mox notification is passed on, so the bench's
+    /// other planted readings are left as they were.
+    /// </summary>
+    private static List<bool> WireTheMoxBridge(Bench b)
+    {
+        var bindingFor = typeof(FlexBase).GetMethod("BindingFor", Any);
+        var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", Any);
+        Assert.True(bindingFor != null && handler != null, "production members FlexBase.BindingFor and radioPropertyChangedHandler are missing");
+        object binding = bindingFor!.Invoke(b.Rig, new object[] { b.R.Radio })!;
+        b.R.Radio.PropertyChanged += (sender, e) =>
+        {
+            if (e.PropertyName == "Mox") handler!.Invoke(b.Rig, new object[] { sender!, e, binding });
+        };
+        var edges = new List<bool>();
+        b.Rig.TransmitChange += (_, on) => { lock (edges) edges.Add(on); };
+        return edges;
+    }
+
+    [Fact]
+    public void A_key_withheld_at_the_bytes_raises_no_transmit_edge_through_the_real_Mox_bridge()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Codex's seventh recheck: withheld inside FlexLib's Mox setter, the
+            // key still cached Mox and announced it, so the rig raised a rising
+            // TransmitChange for a key that never went out.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            var edges = WireTheMoxBridge(b);
+            bool reported = false;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                if (!reported && msg.Contains("|xmit 1", StringComparison.Ordinal))
+                {
+                    reported = true;
+                    b.RadioReports("rfpower=50");
+                }
+            };
+
+            Assert.False(b.Start());
+            b.R.RunQueued();
+
+            Assert.True(reported, "the key never reached the write gate");
+            Assert.False(b.KeyWritten);
+            lock (edges) Assert.DoesNotContain(true, edges);
+            Assert.False(b.Rig.Transmit);
+            Assert.False(b.R.Radio.Mox);
+        });
+    }
+
+    [Fact]
+    public void A_written_check_key_rises_only_on_the_radios_own_interlock_report()
+    {
+        OnItsOwnThread(() =>
+        {
+            // The raw key raises nothing by itself; the radio's report that it
+            // transmits raises FlexLib's Mox, and with it the rig's edge.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            var edges = WireTheMoxBridge(b);
+
+            Assert.True(b.Start());
+            b.R.RunQueued();
+
+            Assert.True(b.KeyWritten, "the check's key was not written");
+            lock (edges) Assert.Empty(edges);
+            b.R.Interlock(InterlockState.Transmitting);
+            Assert.True(b.R.Radio.Mox, "the radio's report did not raise FlexLib's Mox");
+            lock (edges) Assert.Equal(new[] { true }, edges);
+            Assert.True(b.Rig.Transmit);
+        });
+    }
+
+    [Fact]
+    public void A_key_the_check_stopped_waiting_for_is_never_written_after_its_refusal()
+    {
+        OnItsOwnThread(() =>
+        {
+            // Codex's seventh recheck: the operator's Dummy Load already engaged,
+            // so no put-back of the check's breaks its claim, and the write gate
+            // held past the wait. The key went out after the refusal was said.
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = true;
+            b.R.RunQueued();
+            Assert.True(b.Rig.DummyLoadMode, "the operator's Dummy Load did not engage");
+            Set(typeof(FlexBase), b.Rig, "_XmitPower", 0);
+            Set(typeof(FlexBase), b.Rig, "_TunePower", 0);
+            var wait = typeof(FlexBase).GetProperty("CheckKeySettleWait", Any);
+            Assert.True(wait != null, "production member FlexBase.CheckKeySettleWait is missing");
+            wait!.SetValue(b.Rig, TimeSpan.FromMilliseconds(300));
+            bool held = false;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                // Past every earlier look, held at the adapter's write gate well past the wait.
+                if (!held && msg.Contains("|xmit 1", StringComparison.Ordinal)) { held = true; Thread.Sleep(1500); }
+            };
+            var said = Listen();
+
+            Assert.False(b.Start());
+            b.R.RunQueued();
+
+            Assert.True(held, "the key never reached the write gate");
+            Assert.False(b.KeyWritten, "the key went out after the check refused: " + string.Join(" / ", b.Commands));
+            lock (b.R.Transport.Refused)
+                Assert.Contains(b.R.Transport.Refused, w => w.Contains("|xmit 1", StringComparison.Ordinal));
+            Assert.False(b.Ptt.IsTransmitting, "the check's lock was left on");
             Assert.Contains(CouldNotStart, said());
         });
     }

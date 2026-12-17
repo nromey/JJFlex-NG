@@ -560,17 +560,17 @@ namespace Radios
             int seq;
             try
             {
-                // A power route (#1444, repair round three): a raw power, profile
-                // or drive command breaks a check's power claim as it is sent.
-                CheckPowerClaim.CommandGoingOut(radio, command, "a raw command with its reply");
-                seq = radio.SendReplyCommand((s, code, text) =>
+                // A power route (#1444, repairs three and four): a raw power, profile
+                // or drive command breaks a check's power claim as it is sent,
+                // noticed from the very string sent.
+                seq = SendReplyCommandNoticed(radio, (s, code, text) =>
                 {
                     try { onReply?.Invoke(new CommandReply(command, code, text)); }
                     catch (Exception ex)
                     {
                         Tracing.TraceLine("StationConnect: reply handler for '" + command + "' threw: " + ex.Message, TraceLevel.Error);
                     }
-                }, command);
+                }, command, "a raw command with its reply");
             }
             catch (Exception ex)
             {

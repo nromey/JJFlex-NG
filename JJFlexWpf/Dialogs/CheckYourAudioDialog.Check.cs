@@ -1815,19 +1815,45 @@ public partial class CheckYourAudioDialog
                 // still rides the dummy load there (RadioPowerFloor.IsZeroWattException).
                 int currentPower = rig.XmitPower;
                 bool theirDummyLoad = rig.DummyLoadMode;
+                // What a setting means on this radio (#1444, repair round four):
+                // an Aurora's 0 to 100 is a percentage of 500 W, so every watt
+                // below is turned into settings through this one scale.
+                var scale = rig.CheckPowerScale;
                 var power = AudioCheckPowerRule.Plan(rig.RadioModel, _method, _powerMode, _lowPowerWatts,
-                    currentPower, theirDummyLoad);
+                    currentPower, theirDummyLoad, scale);
                 // What this check promises to key at (#1444, repair round three):
-                // zero, the floor, or at or under the cap. Never read from the app.
+                // zero, the floor, or at or under the cap, in watts at the antenna
+                // connector. Never read from the app. And the radio's settings
+                // that keep it (repair round four).
                 var promise = AudioCheckPowerRule.Promise(rig.RadioModel, _method, _powerMode, _lowPowerWatts);
+                var promisedSettings = AudioCheckPowerRule.Settings(promise, scale);
                 // A level above the radio's power changes nothing, and that is
-                // said once the check is on the air (#567).
+                // said once the check is on the air (#567), in watts.
                 capChangesNothing = AudioCheckPowerRule.CapLeavesPowerUnchanged(rig.RadioModel, _method,
-                    _powerMode, _lowPowerWatts, currentPower, theirDummyLoad);
-                if (capChangesNothing) capUnchangedPower = currentPower;
-                JJTrace.Tracing.TraceLine("AudioCheck: power " + _powerMode + " on " + rig.RadioModel + ", at "
-                    + currentPower + (theirDummyLoad ? " in dummy load" : "") + ": " + power,
+                    _powerMode, _lowPowerWatts, currentPower, theirDummyLoad, scale);
+                if (capChangesNothing) capUnchangedPower = (int)Math.Round(scale.WattsAt(currentPower));
+                JJTrace.Tracing.TraceLine("AudioCheck: power " + _powerMode + " on " + rig.RadioModel + " (" + scale.Source
+                    + "), at setting " + currentPower + (theirDummyLoad ? " in dummy load" : "") + ": " + power
+                    + "; promise " + promise + " is " + promisedSettings,
                     System.Diagnostics.TraceLevel.Info);
+                // A promise this radio cannot keep is refused before anything is
+                // written (#1444, repair round four): a Low power level under an
+                // Aurora's 5 W step would have to become no power at all.
+                // WORDS ITEM for Codex (#1444): round one's stopgap again; the
+                // true sentence says the level is under this radio's smallest step.
+                if (AudioCheckPowerRule.Unkeepable(rig.RadioModel, _method, _powerMode, _lowPowerWatts,
+                        currentPower, theirDummyLoad, scale) is { } unkeepable)
+                {
+                    JJTrace.Tracing.TraceLine("AudioCheck: nothing written and nothing keyed: " + unkeepable,
+                        System.Diagnostics.TraceLevel.Warning);
+                    RestoreWhenReceiving(rig);
+                    if (Records && !recorderAlreadyRunning)
+                        await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                    if (start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                        ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                            VerbosityLevel.Critical);
+                    return false;
+                }
                 if (power.Act == AudioCheckPowerAct.EngageDummyLoad)
                 {
                     // The powers the dummy load will put back, kept here too:
@@ -1902,7 +1928,7 @@ public partial class CheckYourAudioDialog
                     // Dummy Load stays theirs (never released, never re-engaged), and
                     // its zero is what it already asks of the radio. Refused, the
                     // radio is as it was and nothing keys.
-                    int asserted = AudioCheckPowerRule.ReassertWatts(promise, currentPower, theirDummyLoad);
+                    int asserted = AudioCheckPowerRule.ReassertSetting(promisedSettings, currentPower, theirDummyLoad);
                     powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
                     {
                         using (rig.AppInitiatedSettingChanges())
@@ -2011,7 +2037,9 @@ public partial class CheckYourAudioDialog
             // confirms it.
             var askedKey = admitted ? rig.KeyAskedOnThisThread : null;
             var keyingAtKey = ReferenceKeying.Now(rig, _ptt);
-            if (admitted && _ptt.IsTransmitting) _owner.TransmitSliceNoticeKeyed();
+            // The transmit slice notice is committed as keyed only once the key is
+            // confirmed below (#1444, repair round four): a withheld key leaves the
+            // split's sentence owed, so the next key still says it.
             if (!admitted)
             {
                 if (placeChanged) RefuseTransmit(placeRefusal, _owner._transmitSliceNotice);
@@ -2050,12 +2078,25 @@ public partial class CheckYourAudioDialog
                             : "the check's keying ended while its key went out; nothing is confirmed"),
                         System.Diagnostics.TraceLevel.Warning);
                     // Only the check's own keying is let go, quietly (its
-                    // narration is still on): a key the operator made since is theirs.
-                    if (keyingAtKey.StillCurrent(rig, _ptt)) _ptt.EscapeUnlock();
-                    _ptt.AudioCheckNarration = false;
-                    _ptt.PlannedStopSeconds = null;
-                    _ptt.SessionTimeoutOverrideSeconds = null;
-                    if (_method == AudioCheckListenMethods.OffAir) _owner._iqRun?.OwnKeying(false);
+                    // narration is still on): a key the operator made since is
+                    // theirs, and a controller that keys another radio now is
+                    // not this check's to unkey (#1444, repair round four).
+                    if (stillOurs && _ptt.KeysRadio(rig)) _ptt.EscapeUnlock();
+                    // The controller's check settings and the take's keying mark
+                    // are shared with whichever start is the window's now (repair
+                    // round four): cleared only while this start is still the
+                    // window's, or the keying is still this check's; a newer
+                    // start's own are left alone. Inert otherwise, as both are
+                    // scoped to the check's keying number.
+                    if (start.IsCurrent || stillOurs)
+                    {
+                        _ptt.AudioCheckNarration = false;
+                        _ptt.PlannedStopSeconds = null;
+                        _ptt.SessionTimeoutOverrideSeconds = null;
+                        if (_method == AudioCheckListenMethods.OffAir) _owner._iqRun?.OwnKeying(false);
+                    }
+                    // This session's own put-backs and its own recorder target:
+                    // always its own to undo, whoever holds the window now.
                     RestoreWhenReceiving(rig);
                     if (Records && !recorderAlreadyRunning)
                         await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
@@ -2067,6 +2108,8 @@ public partial class CheckYourAudioDialog
                             VerbosityLevel.Critical);
                     return false;
                 }
+                // Confirmed: the transmit slice notice is committed now.
+                _owner.TransmitSliceNoticeKeyed();
             }
             if (!_ptt.IsTransmitting)
             {

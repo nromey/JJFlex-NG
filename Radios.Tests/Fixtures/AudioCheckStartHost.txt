@@ -28,6 +28,28 @@ public static class AudioCheckPowerRule
 
     public static int ReassertWatts(Radios.AudioCheckPowerPromise promise, int current, bool dummyLoad) =>
         Radios.AudioCheckPowerRule.ReassertWatts(promise, current, dummyLoad);
+
+    // On the radio's scale (#1444, repair round four).
+    public static AudioCheckPowerStep Plan(string model, AudioCheckListenMethods method, AudioCheckPowerModes mode,
+        int watts, int current, bool dummyLoad, Radios.PowerScale scale) => Radios.AudioCheckPowerRule.Plan(model,
+            Enum.Parse<Radios.AudioCheckListenMethods>(method.ToString()),
+            Enum.Parse<Radios.AudioCheckPowerModes>(mode.ToString()), watts, current, dummyLoad, scale);
+
+    public static bool CapLeavesPowerUnchanged(string model, AudioCheckListenMethods method, AudioCheckPowerModes mode,
+        int watts, int current, bool dummyLoad, Radios.PowerScale scale) => Radios.AudioCheckPowerRule.CapLeavesPowerUnchanged(model,
+            Enum.Parse<Radios.AudioCheckListenMethods>(method.ToString()),
+            Enum.Parse<Radios.AudioCheckPowerModes>(mode.ToString()), watts, current, dummyLoad, scale);
+
+    public static Radios.AudioCheckPowerSettings Settings(Radios.AudioCheckPowerPromise promise, Radios.PowerScale scale) =>
+        Radios.AudioCheckPowerRule.Settings(promise, scale);
+
+    public static string Unkeepable(string model, AudioCheckListenMethods method, AudioCheckPowerModes mode,
+        int watts, int current, bool dummyLoad, Radios.PowerScale scale) => Radios.AudioCheckPowerRule.Unkeepable(model,
+            Enum.Parse<Radios.AudioCheckListenMethods>(method.ToString()),
+            Enum.Parse<Radios.AudioCheckPowerModes>(mode.ToString()), watts, current, dummyLoad, scale);
+
+    public static int ReassertSetting(Radios.AudioCheckPowerSettings settings, int current, bool dummyLoad) =>
+        Radios.AudioCheckPowerRule.ReassertSetting(settings, current, dummyLoad);
 }
 
 public class Host
@@ -326,6 +348,8 @@ public class FlexBase
     public Task<bool> OwnKeyWrittenAsync(object key) => Task.FromResult(true);
     // Its accepted power keeps every promise (#1444, repair round three).
     public string CheckPowerKeepsPromise(CheckPowerClaim claim, Radios.AudioCheckPowerPromise promise) => null;
+    // The model's power scale (#1444, repair round four).
+    public Radios.PowerScale CheckPowerScale => Radios.PowerScale.For(RadioModel, null);
     public AudioCheckListenMethods? ZeroWattAsked;
     public string RadioModel = "FLEX-8600";
     public bool CheckPowersReported = true;
@@ -358,7 +382,7 @@ public static class EarconPlayer { public static void FeatureOnTone() { } }
 public static class TuneDoors { public static bool Up(FlexBase rig) => rig.Tuning; public static void RefuseStart() { RecorderControls.Spoken++; } }
 public static class ZeroPowerDoors { public static bool NoCallsign(FlexBase rig) => false; }
 public class PttSafetyController { public bool IsTransmitting; public int Keys; public int? SessionTimeoutOverrideSeconds; public bool AudioCheckNarration; public int? PlannedStopSeconds; public Action Keyed;
-    public void KeyForCheck() { Keys++; IsTransmitting=true; Keyed?.Invoke(); } public void EscapeUnlock() { IsTransmitting=false; }
+    public void KeyForCheck() { Keys++; IsTransmitting=true; Keyed?.Invoke(); } public void EscapeUnlock() { IsTransmitting=false; } public bool KeysRadio(FlexBase rig) => rig != null;
     public bool AnotherStation; public bool RefuseWhileAnotherStationTransmits(string door) { if (!AnotherStation) return false; RecorderControls.Spoken++; return true; }
     public bool AwaitingRadioReceive; public bool LastReleaseFoundRadioTransmitting;
     public static string RadioStillTransmittingSentence(bool audioCheck, VerbosityLevel level) => audioCheck ? "audio.check.radio_still_transmitting" : "audio.ptt.radio_still_transmitting"; }

@@ -930,10 +930,6 @@ public partial class FlexBase
                         evidence.TrySetResult(true); reply.TrySetResult(true); return;
                     }
                     if (!stillSafe()) { trace.Write("no-command", new { setting.Name, Reason = "identity-or-dependency-changed" }); reply.TrySetResult(false); return; }
-                    // A take's restore is never a check's own power write (#1444,
-                    // repair round three): a power it sends breaks any claim,
-                    // whatever value it writes.
-                    CheckPowerClaim.CommandGoingOut(radio, setting.RestoreCommand, "a take's raw restore", whateverItWrites: true);
                     // A slice we remove by raw command is marked first, on this
                     // queue, so a tune of it queued after this is not sent to the
                     // index the radio is about to free (#642, repair round 7).
@@ -949,7 +945,10 @@ public partial class FlexBase
                     // before this restore, so the reply can tell whether anything
                     // else wrote the cache while the command was out.
                     string cachedBefore = FlexLibRestoreCache.Read(radio, setting);
-                    int sequence = radio.SendReplyCommand((sequence, code, text) =>
+                    // A take's restore is never a check's own power write (#1444,
+                    // repairs three and four): a power it sends breaks any claim,
+                    // whatever value it writes, noticed from the very string sent.
+                    int sequence = SendReplyCommandNoticed(radio, (sequence, code, text) =>
                     {
                         trace.Write("reply", new { setting.Name, Sequence = sequence, Code = code.ToString("X8"), Text = text });
                         if (code != 0 && leaving != null) ClearRemovingSlice(leaving, leavingMark);
@@ -963,7 +962,7 @@ public partial class FlexBase
                             trace.Write("cache", new { setting.Name,
                                 Note = FlexLibRestoreCache.Accept(radio, setting, cachedBefore) });
                         reply.TrySetResult(code == 0);
-                    }, setting.RestoreCommand);
+                    }, setting.RestoreCommand, "a take's raw restore", whateverItWrites: true);
                     if (sequence == 0 && leaving != null) ClearRemovingSlice(leaving, leavingMark);
                     trace.Write("sent", new { setting.Name, Sequence = sequence, Command = setting.RestoreCommand });
                 }).ConfigureAwait(false);

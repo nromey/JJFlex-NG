@@ -119,7 +119,9 @@ public sealed class RadioPowerFloorTests
         Assert.Equal(Leaves, Plan(model, AudioCheckPowerModes.LowPower, 0, false));   // only ever lowers
         Assert.Equal(Leaves, Plan(model, AudioCheckPowerModes.LowPower, 0, true));
         Assert.Equal(Leaves, Plan(model, AudioCheckPowerModes.LowPower, 50, true));   // cannot override the load
-        Assert.Equal(Sets(10), Plan(model, AudioCheckPowerModes.LowPower, 50, false));
+        // A 10 W cap, as the radio's setting: 10 on a 100 W radio, 2 on an
+        // Aurora, whose setting is a percentage of 500 W (#1444, repair round four).
+        Assert.Equal(Sets(PowerScale.IsAurora(model) ? 2 : 10), Plan(model, AudioCheckPowerModes.LowPower, 50, false));
     }
 
     [Theory]
