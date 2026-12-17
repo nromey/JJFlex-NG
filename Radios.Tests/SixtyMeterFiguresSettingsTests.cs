@@ -241,7 +241,7 @@ public class SixtyMeterFiguresSettingsTests
         int merge = body.IndexOf("MergeTypedRadioEdit(_pendingProfileEdits[radioId!], _profileEditAtTyping,", StringComparison.Ordinal);
         Assert.True(merge > body.IndexOf("_currentProfileRadioId = hold;", StringComparison.Ordinal)
             && merge < body.IndexOf("TypedRadioKeepsItsOwnFigures(radioId!);", StringComparison.Ordinal), "the typed radio's stash is merged before its figures are settled");
-        Assert.Contains("_profileEditAtTyping = !string.IsNullOrEmpty(_currentProfileRadioId)", caps, StringComparison.Ordinal);
+        Assert.Contains("_profileEditAtTyping = _profileScreenAtTyping.Copy();", caps, StringComparison.Ordinal);
         int endTyped = caps.IndexOf("private void EndTypedSerial()", StringComparison.Ordinal);
         Assert.Contains("_profileEditAtTyping = null;", caps[endTyped..caps.IndexOf("}", endTyped, StringComparison.Ordinal)], StringComparison.Ordinal);
         int typed = profile.IndexOf("StashProfileEditFor(typedId);", StringComparison.Ordinal);
@@ -253,6 +253,37 @@ public class SixtyMeterFiguresSettingsTests
         int valid = caps.IndexOf("private bool SixtyMeterFiguresValid(", StringComparison.Ordinal);
         Assert.Contains("ShowProfileRadio(radioId);", caps[valid..], StringComparison.Ordinal);
         Assert.DoesNotContain("_sixtyTextAtTyping = SixtyBoxesNow();", caps, StringComparison.Ordinal);
+    }
+
+    // ---- repair round 5, item 9: the first typed radio keeps its edits ----
+
+    /// <summary>
+    /// Codex's re-check of round 4: with no known or connected radio, type a serial,
+    /// choose Hole Punch and a fixed port, edit a figure, Apply. Nothing was loaded,
+    /// so the baseline was null and the typed radio took its own defaults for every
+    /// control but the figures: Hole Punch and the port were lost, and a bad port
+    /// escaped the refusal. The baseline is what is on screen when typing begins,
+    /// loaded radio or not (the merge itself: JJFlexWpf.Tests/TypedRadioOwnSettingsTests).
+    /// </summary>
+    [Fact]
+    public void The_first_typed_radio_takes_its_baseline_from_the_screen_with_no_radio_loaded()
+    {
+        string caps = Source("SettingsDialog.PowerCaps.cs");
+        int text = caps.IndexOf("private void RadioProfilePickerText_Changed(", StringComparison.Ordinal);
+        int begins = caps.IndexOf("if (_typedProfileRadioId == null) { StashCurrentProfileEdit();", text, StringComparison.Ordinal);
+        int screen = caps.IndexOf("_profileScreenAtTyping = ProfileEditFromScreen();", begins, StringComparison.Ordinal);
+        int baseline = caps.IndexOf("_profileEditAtTyping = _profileScreenAtTyping.Copy();", screen, StringComparison.Ordinal);
+        int retarget = caps.IndexOf("TypedSerialFigures.Retarget(", text, StringComparison.Ordinal);
+        Assert.True(text > 0 && begins > text && screen > begins && baseline > screen && retarget > baseline,
+            "the screen when typing begins is the baseline, with or without a loaded radio");
+        Assert.DoesNotContain("_currentProfileRadioId!, out var atTyping", caps, StringComparison.Ordinal);
+        string profile = Source("SettingsDialog.RadioProfile.cs");
+        int read = profile.IndexOf("private RadioProfileEdit ProfileEditFromScreen()", StringComparison.Ordinal);
+        int stash = profile.IndexOf("private void StashCurrentProfileEdit()", StringComparison.Ordinal);
+        Assert.True(read > 0 && stash > 0, "one reading of the screen");
+        Assert.Contains("_pendingProfileEdits[_currentProfileRadioId] = ProfileEditFromScreen();", profile, StringComparison.Ordinal);
+        int end = caps.IndexOf("private void EndTypedSerial()", StringComparison.Ordinal);
+        Assert.Contains("_profileScreenAtTyping = null;", caps[end..caps.IndexOf("}", end, StringComparison.Ordinal)], StringComparison.Ordinal);
     }
 
     // ---- repair round 3, items 8 and 9: box by box, and the right radio's stash ----

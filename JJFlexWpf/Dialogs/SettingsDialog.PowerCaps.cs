@@ -118,6 +118,11 @@ namespace JJFlexWpf.Dialogs
         /// while the picker shows a listed radio (repair round 3, items 8 and 9).</summary>
         private string? _typedProfileRadioId;
 
+        /// <summary>The controls as they stood when the typing began, loaded radio or
+        /// not (#1161 repair round 5, item 9): the first baseline for a typed radio's
+        /// edits. Null while no serial is typed.</summary>
+        private RadioProfileEdit? _profileScreenAtTyping;
+
         private (string Channel, string Segment) SixtyBoxesNow() =>
             (SixtyMeterChannelCapBox.Text?.Trim() ?? "", SixtyMeterSegmentCapBox.Text?.Trim() ?? "");
 
@@ -169,10 +174,13 @@ namespace JJFlexWpf.Dialogs
             if (_typedProfileRadioId == null)
             {
                 StashCurrentProfileEdit();   // the shown radio's edits stay its own
-                // ...and are the baseline for what the operator changes for the typed
-                // radio (repair round 4, item 10).
-                _profileEditAtTyping = !string.IsNullOrEmpty(_currentProfileRadioId)
-                    && _pendingProfileEdits.TryGetValue(_currentProfileRadioId!, out var atTyping) ? atTyping.Copy() : null;
+                // ...and what is on screen now is the baseline for what the operator
+                // changes for the typed radio (repair round 4, item 10), whether or
+                // not a radio is loaded (round 5, item 9): with an empty list there
+                // was no baseline, and the first typed radio lost every choice made
+                // for it outside the 60 m boxes, a bad port included.
+                _profileScreenAtTyping = ProfileEditFromScreen();
+                _profileEditAtTyping = _profileScreenAtTyping.Copy();
             }
             var (show, baseline) = TypedSerialFigures.Retarget(SixtyBoxesNow(), _sixtyTextAtTyping, OwnSixtyFiguresText(id!));
             _typedProfileRadioId = id;
@@ -186,6 +194,7 @@ namespace JJFlexWpf.Dialogs
             _typedProfileRadioId = null;
             _sixtyTextAtTyping = null;
             _profileEditAtTyping = null;
+            _profileScreenAtTyping = null;
         }
 
         /// <summary>

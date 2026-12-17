@@ -297,7 +297,15 @@ namespace JJFlexWpf.Dialogs
         private void StashCurrentProfileEdit()
         {
             if (string.IsNullOrEmpty(_currentProfileRadioId)) return;
-            _pendingProfileEdits[_currentProfileRadioId] = new RadioProfileEdit
+            _pendingProfileEdits[_currentProfileRadioId] = ProfileEditFromScreen();
+        }
+
+        /// <summary>The on-screen controls as one edit record, whichever radio they
+        /// belong to, or none (the one reading of the screen; #1161 repair round 5,
+        /// item 9, where it became the typed radio's baseline with no radio loaded).</summary>
+        private RadioProfileEdit ProfileEditFromScreen()
+        {
+            return new RadioProfileEdit
             {
                 Preference =
                     RadioProfilePunchRadio.IsChecked == true ? RadioConnectionPreference.HolePunch :

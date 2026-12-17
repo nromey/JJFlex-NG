@@ -73,6 +73,25 @@ public sealed class TypedRadioOwnSettingsTests
         Assert.Equal(RadioConnectionPreference.Auto, Field(Merged(screen, null, b), "Preference"));
     }
 
+    /// <summary>
+    /// Repair round 5, item 9: with no radio loaded, the screen when typing begins
+    /// (here the defaults) is the baseline, so Hole Punch and a port chosen after
+    /// typing are the typed radio's, and a bad port reaches the refusal.
+    /// </summary>
+    [Fact]
+    public void The_first_typed_radio_keeps_the_settings_chosen_for_it_and_a_bad_port_reaches_the_refusal()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object atTyping = Edit();                      // nothing loaded: the controls' defaults
+        object own = Edit();                           // a radio never seen
+        object screen = Edit(e => { e.Preference = RadioConnectionPreference.HolePunch; e.PunchPortText = "4999"; });
+        object m = Merged(screen, atTyping, own);
+        Assert.Equal(RadioConnectionPreference.HolePunch, Field(m, "Preference"));
+        Assert.Equal("4999", Field(m, "PunchPortText"));
+        object bad = Edit(e => e.PunchPortText = "99");
+        Assert.Equal("99", Field(Merged(bad, atTyping, own), "PunchPortText"));
+    }
+
     /// <summary>The class, not the list: every field of the edit record except the
     /// figures (settled box by box elsewhere) and the loaded name is judged by the
     /// rule, so a field added later cannot be copied from the loaded radio unnoticed.</summary>
