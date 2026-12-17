@@ -958,6 +958,80 @@ public sealed class FilterHoldTests : IDisposable
         Assert.Equal(new OwedTransmitFilter((50, 3300), (100, 2900)), OwedOnDisk(dir, c));
     }
 
+    // ---- repair round 4, item 6: the put-back recovered when filter changes are allowed again ----
+
+    /// <summary>Codex: denied through the whole 2 s leave settle on 20 m, then allowed.
+    /// The owed 3,300 waited for the next connect; now it goes back in this one.</summary>
+    [Fact]
+    public void A_put_back_denied_through_the_settle_goes_when_filter_changes_are_allowed_again()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        DeniedThroughTheSettle(c);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    /// <summary>Control: allowed again while back on a channel, nothing goes out
+    /// there; leaving 60 m afterwards gives back 3,300.</summary>
+    [Fact]
+    public void Control_allowed_again_on_a_channel_waits_until_off_60_meters()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        DeniedThroughTheSettle(c);
+        To(c, 5.3305);
+        c.F.Rig.EvaluateTransmitHolds("test: back on channel 1", null);
+        Drain(c);
+        c.F.Vendor.Transport.Written.Clear();
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.DoesNotContain(c.F.Vendor.Transport.Commands, x => x.StartsWith("transmit set filter_", StringComparison.Ordinal));
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+        To(c, 21.195);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
+    private void DeniedThroughTheSettle(RadioCase c)
+    {
+        NarrowedOnChannelOneFrom3300(c);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(2900, c.F.Vendor.Radio.TXFilterHigh);
+    }
+
+    /// <summary>Both at once: consecutive narrowings over an earlier connection's debt
+    /// (2,900 then 1,500), and the leave's put-back denied through the settle. When
+    /// filter changes are allowed again the one original, 3,300, goes back.</summary>
+    [Fact]
+    public void After_consecutive_narrowings_a_denied_put_back_still_gives_back_the_original()
+    {
+        string dir = PutBackDir();
+        var c = EchoingRig(dir);
+        ReconnectOnChannelOneOwing3300(c, dir);
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=0");
+        To(c, 14.2);
+        c.F.Rig.EvaluateTransmitHolds("test: off 60 m", null);
+        _now += HoldSlot<(int, int)>.SettleMs;
+        c.F.Rig.EvaluateTransmitHolds("test: settle", null);
+        Drain(c);
+        Assert.Equal(1500, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Equal(new OwedTransmitFilter((100, 3300), (100, 1500)), OwedOnDisk(dir, c));
+        c.F.Vendor.Status("transmit tx_filter_changes_allowed=1");
+        Drain(c);
+        Assert.Equal(3300, c.F.Vendor.Radio.TXFilterHigh);
+        Assert.Null(OwedOnDisk(dir, c));
+    }
+
     // ---- narrow only where the frequency is lawful (ruled by Noel 2026-12-16) ----
 
     /// <summary>The bench's sequence (2026-12-16, part 2): rules box checked, 5.3320

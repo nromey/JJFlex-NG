@@ -382,7 +382,7 @@ namespace Radios
                     _txFilterChangesAllowedLastWord = allowed;
                     // A write the radio refused may be asked again once permission
                     // changes to allowed (repair round 2, item 8; round 3, item 4).
-                    if (becameAllowed) lock (_transmitHoldLock) { _filterHold.AskRefusedAgain(); _owedFilterRefused = false; }
+                    if (becameAllowed) lock (_transmitHoldLock) { _filterHold.AskRefusedAgain(); _owedFilterRefused = false; OweOwnPutBackAgainLocked(); }
                     Tracing.TraceLine("TXFilterChangesAllowed:" + allowed + (becameAllowed ? " (changed)" : ""), TraceLevel.Info);
                     EvaluateTransmitHolds("transmit filter changes allowed " + allowed, null);
                     break;

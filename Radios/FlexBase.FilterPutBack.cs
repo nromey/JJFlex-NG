@@ -121,6 +121,24 @@ namespace Radios
             return _owedFilter;
         }
 
+        /// <summary>
+        /// Filter changes became allowed again (repair round 4, item 6): a put-back
+        /// this connection's stay could not write (the radio allowed no filter changes
+        /// through the whole settle after leaving) is owed again now, in this session,
+        /// rather than left for the next connect. It becomes the debt the owed put-back
+        /// sends once off 60 m, with the same checks (the radio still at the narrowed
+        /// pair, the place read again at the run), and stays one record. Under the lock.
+        /// </summary>
+        private void OweOwnPutBackAgainLocked()
+        {
+            if (_owedFilter != null || _filterHold.Slot(HeldFilter.Transmit).Holding) return;
+            if (_ownNarrowingRecord is not OwedTransmitFilter ours) return;
+            _owedFilter = ours;
+            _ownNarrowingRecord = null;
+            Tracing.TraceLine("FilterPutBack: filter changes allowed again; the put-back of " + ours.Own.Low + " to " + ours.Own.High
+                + " that could not be written is owed again on this connection", TraceLevel.Info);
+        }
+
         /// <summary>The narrowed pair of <paramref name="d"/>, or halfway between it and
         /// the operator's own (one edge of a status line applied, as FlexLib applies
         /// them): neither is a choice of anyone's (repair round 4, item 5).</summary>
