@@ -26,28 +26,43 @@ namespace Radios
 
         /// <summary>
         /// A typed value: the floor's refusal first, then the ceiling's; null takes it.
-        /// <paramref name="reported"/> is the power the field reads now, when known.
+        /// <paramref name="confirmed"/> is the power the radio itself last reported or
+        /// accepted, and <paramref name="mayBeAt"/> the highest it may be at counting
+        /// writes not yet answered (<c>FlexBase.PowerTheRadioConfirmed</c> and
+        /// <c>PowerTheRadioMayBeAt</c>); never the field's own display.
         /// </summary>
         public static string? TypedRefusal(string? model, PowerCeiling? ceiling, PowerScale scale, int typed,
-            int? reported = null) =>
-            RadioPowerFloor.TypedPowerRefusal(model, typed) ?? CeilingRefusal(ceiling, scale, typed, reported);
+            int? confirmed = null, int? mayBeAt = null) =>
+            RadioPowerFloor.TypedPowerRefusal(model, typed) ?? CeilingRefusal(ceiling, scale, typed, confirmed, mayBeAt);
 
         /// <summary>The ceiling's refusal of a typed value above it, naming the figure
         /// and where it is set; null when the value is not above it.</summary>
-        /// <remarks>Never says the power is HELD while the field reads more than the
-        /// limit (repair round 2, item 6): Dummy Load mode or a floor that could not
-        /// lower the radio says the limit and the power the radio is really at.</remarks>
-        public static string? CeilingRefusal(PowerCeiling? ceiling, PowerScale scale, int typed, int? reported = null)
+        /// <remarks>Says the power is HELD only on the radio's word (repair round 3,
+        /// item 3): the radio reported or accepted a power at or under the limit, and
+        /// no write of ours that may raise it is still out. Above the limit it says
+        /// the limit and the power the radio is really at (repair round 2, item 6);
+        /// with no word yet, or a raise still unanswered, it says the limit and
+        /// claims nothing. Until this, the field's own display was read, which an
+        /// ordinary write moves the moment it is sent, so an unanswered write said
+        /// "held" while the radio still reported more.</remarks>
+        public static string? CeilingRefusal(PowerCeiling? ceiling, PowerScale scale, int typed, int? confirmed = null,
+            int? mayBeAt = null)
         {
             if (ceiling is not { Applies: true } c || !c.IsExceededBy(typed)) return null;
             string watts = TransmitHoldSentences.Watts(c.Units, scale);
             string place = TransmitHoldSentences.PlaceWords(c);
-            if (reported is int now && c.IsExceededBy(now) && (c.Reason == PowerCeilingReason.DummyLoad || c.AtFloor))
+            bool holdForm = c.Reason == PowerCeilingReason.DummyLoad || c.AtFloor;
+            if (holdForm && confirmed is int now && c.IsExceededBy(now))
                 return c.Reason == PowerCeilingReason.DummyLoad
                     ? Lexicon.Get("audio.transmit_hold.field_refused_dummy_load_not_held",
                         ("watts", watts), ("actual", TransmitHoldSentences.Watts(now, scale)))
                     : Lexicon.Get("audio.transmit_hold.field_refused_floor_not_held",
                         ("watts", watts), ("place", place), ("actual", TransmitHoldSentences.Watts(now, scale)));
+            bool held = confirmed is int word && !c.IsExceededBy(word) && !(mayBeAt is int may && c.IsExceededBy(may));
+            if (holdForm && !held)
+                return c.Reason == PowerCeilingReason.DummyLoad
+                    ? Lexicon.Get("audio.transmit_hold.field_refused_dummy_load_unconfirmed", ("watts", watts))
+                    : Lexicon.Get("audio.transmit_hold.field_refused_floor_unconfirmed", ("watts", watts), ("place", place));
             if (c.Reason == PowerCeilingReason.DummyLoad)
                 return Lexicon.Get("audio.transmit_hold.field_refused_dummy_load", ("watts", watts));
             if (c.AtFloor)
@@ -79,10 +94,15 @@ namespace Radios
 
         /// <summary>Why a field stops at its ceiling, as a clause for the field's own
         /// sentence ("the limit for the 60 meter segment"); null with no ceiling.</summary>
-        public static string? CeilingReason(PowerCeiling? ceiling)
+        /// <remarks>The clause names the ceiling, because the field says it after
+        /// "above" too (repair round 3, item 3): "above held there by Dummy Load
+        /// mode" named no limit at all.</remarks>
+        public static string? CeilingReason(PowerCeiling? ceiling, PowerScale? scale = null)
         {
             if (ceiling is not { Applies: true } c) return null;
-            if (c.Reason == PowerCeilingReason.DummyLoad) return Lexicon.Get("audio.transmit_hold.field_reason_dummy_load");
+            if (c.Reason == PowerCeilingReason.DummyLoad)
+                return Lexicon.Get("audio.transmit_hold.field_reason_dummy_load",
+                    ("watts", TransmitHoldSentences.Watts(c.Units, scale ?? PowerScale.Standard)));
             return Lexicon.Get("audio.transmit_hold.field_reason_place", ("place", TransmitHoldSentences.PlaceWords(c)));
         }
     }

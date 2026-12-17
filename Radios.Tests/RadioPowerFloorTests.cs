@@ -378,9 +378,9 @@ public sealed class RadioPowerFloorTests
 
     [Theory]
     [InlineData("JJFlexWpf/Controls/ScreenFieldsPanel.xaml.cs", "PowerFieldFloor.Apply(_txPowerControl, () => _rig, () => !_txPowerXvtrMode);")]
-    [InlineData("JJFlexWpf/Controls/ScreenFieldsPanel.xaml.cs", "PowerFieldFloor.Apply(_tunePowerControl, () => _rig);")]
+    [InlineData("JJFlexWpf/Controls/ScreenFieldsPanel.xaml.cs", "PowerFieldFloor.Apply(_tunePowerControl, () => _rig, tune: true);")]
     [InlineData("JJFlexWpf/Dialogs/PowerDialog.xaml.cs", "PowerFieldFloor.Apply(RfPowerField, () => _rig, () => !_xvtrMode);")]
-    [InlineData("JJFlexWpf/Dialogs/PowerDialog.xaml.cs", "PowerFieldFloor.Apply(TunePowerField, () => _rig);")]
+    [InlineData("JJFlexWpf/Dialogs/PowerDialog.xaml.cs", "PowerFieldFloor.Apply(TunePowerField, () => _rig, tune: true);")]
     public void Every_live_power_field_takes_the_floor(string file, string line) =>
         Assert.Contains(line, File.ReadAllText(Path.Combine(IntegrationPassTree.Root, file)));
 

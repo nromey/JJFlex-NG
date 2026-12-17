@@ -188,18 +188,31 @@ namespace Radios
         /// the key-down backstop reads. Null when the radio has said nothing and
         /// nothing is out.
         /// </summary>
-        internal int? RfPowerMayBeAt
+        internal int? RfPowerMayBeAt => MayBeAt(_rfWord);
+
+        /// <summary>Tune power, the same way.</summary>
+        internal int? TunePowerMayBeAt => MayBeAt(_tuneWord);
+
+        private static int? MayBeAt(RadioPowerWordState s)
         {
-            get
+            lock (s)
             {
-                lock (_rfWord)
-                {
-                    int best = _rfWord.Word;
-                    foreach (var o in _rfWord.Out.Values) best = Math.Max(best, o.Value);
-                    return best >= 0 ? best : null;
-                }
+                int best = s.Word;
+                foreach (var o in s.Out.Values) best = Math.Max(best, o.Value);
+                return best >= 0 ? best : null;
             }
         }
+
+        /// <summary>
+        /// The power the radio itself last reported or accepted, in units, for a
+        /// power field's refusal (repair round 3, item 3): never FlexLib's cache,
+        /// which shows a write before the radio has taken it. Null when the radio
+        /// has said nothing on this connection.
+        /// </summary>
+        public int? PowerTheRadioConfirmed(bool tune) => tune ? TunePowerRadioWord : RfPowerRadioWord;
+
+        /// <summary>The highest the radio may be at, counting writes of ours not yet answered (<see cref="RfPowerMayBeAt"/>).</summary>
+        public int? PowerTheRadioMayBeAt(bool tune) => tune ? TunePowerMayBeAt : RfPowerMayBeAt;
 
         /// <summary>
         /// A power write of ours is going out (<paramref name="write"/>): it gets

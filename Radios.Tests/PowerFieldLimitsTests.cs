@@ -89,11 +89,11 @@ public sealed class PowerFieldLimitsTests
     public void Dummy_load_and_the_rules_and_the_floor_each_say_their_own_reason()
     {
         Assert.Equal("Dummy Load mode is on. Power is held at zero, so nothing goes out.",
-            PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5));
+            PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, confirmed: 0, mayBeAt: 0));
         Assert.Equal("The limit for 30 meters is 200 watts.",
             PowerFieldLimits.TypedRefusal("AU-520", Thirty, Aurora, 50));
         Assert.Equal("The limit for the 60 meter segment is below what this rig can run at, so it is held at 1 watt.",
-            PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5));
+            PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, confirmed: 1, mayBeAt: 1));
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public sealed class PowerFieldLimitsTests
         Assert.Equal(9, PowerFieldLimits.Highest(Segment));
         Assert.Equal(40, PowerFieldLimits.Highest(Thirty));   // an Aurora's 200 W is 40 of 100
         Assert.Equal("the limit for the 60 meter segment", PowerFieldLimits.CeilingReason(Segment));
-        Assert.Equal("held there by Dummy Load mode", PowerFieldLimits.CeilingReason(DummyZero));
+        Assert.Equal("Dummy Load mode's limit of zero, so nothing goes out", PowerFieldLimits.CeilingReason(DummyZero));
     }
 
     // ---- repair round 2, item 6: never "held" above the limit; a collapsed range says why ----
@@ -120,9 +120,9 @@ public sealed class PowerFieldLimitsTests
     [Fact]
     public void A_refusal_never_says_held_while_the_field_reads_more_than_the_limit()
     {
-        string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, reported: 40);
+        string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, confirmed: 40);
         Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out, but the radio is at 40 watts.", dl);
-        string? floor = PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, reported: 50);
+        string? floor = PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, confirmed: 50);
         Assert.Equal("The limit for the 60 meter segment is below what this rig can run at, so its lowest is 1 watt, but the radio is at 50 watts.", floor);
         Assert.DoesNotContain("held", dl + floor, StringComparison.Ordinal);
     }
@@ -131,16 +131,48 @@ public sealed class PowerFieldLimitsTests
     public void Control_at_or_under_the_limit_the_refusal_says_held()
     {
         Assert.Equal("Dummy Load mode is on. Power is held at zero, so nothing goes out.",
-            PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, reported: 0));
+            PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, confirmed: 0));
         Assert.StartsWith("The limit for the 60 meter segment is below what this rig can run at, so it is held at 1 watt",
-            PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, reported: 1));
+            PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5, confirmed: 1));
+    }
+
+    // ---- repair round 3, item 3: "held" only on the radio's word ----
+
+    [Fact]
+    public void With_no_word_from_the_radio_the_refusal_says_the_limit_and_never_held()
+    {
+        string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5);
+        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out.", dl);
+        string? floor = PowerFieldLimits.TypedRefusal(Six, SegmentAtFloor, PowerScale.Standard, 5);
+        Assert.Equal("The limit for the 60 meter segment is below what this rig can run at, so its lowest is 1 watt.", floor);
+        Assert.DoesNotContain("held", dl + floor, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void The_field_reads_the_power_it_shows_into_its_refusal()
+    public void A_write_of_ours_still_out_above_the_limit_is_not_said_as_held()
+    {
+        // The radio's word is at the limit, but a write that may raise it is not answered yet.
+        string? dl = PowerFieldLimits.TypedRefusal(Eight, DummyZero, PowerScale.Standard, 5, confirmed: 0, mayBeAt: 40);
+        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out.", dl);
+    }
+
+    [Fact]
+    public void The_field_reads_the_radios_word_into_its_refusal_never_its_own_display()
     {
         string src = Src("JJFlexWpf", "Controls", "PowerFieldFloor.cs");
-        Assert.Contains("Scale(rig()), typed, field.Value)", src);
+        Assert.Contains("rig()?.PowerTheRadioConfirmed(tune), rig()?.PowerTheRadioMayBeAt(tune));", src);
+        Assert.DoesNotContain("field.Value", src);
+        Assert.Contains("PowerFieldFloor.Apply(_tunePowerControl, () => _rig, tune: true);", Src("JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs"));
+        Assert.Contains("PowerFieldFloor.Apply(TunePowerField, () => _rig, tune: true);", Src("JJFlexWpf", "Dialogs", "PowerDialog.xaml.cs"));
+    }
+
+    [Fact]
+    public void Above_the_limit_the_fields_own_sentence_names_the_limit()
+    {
+        // Was "Transmit power 40 watts, above held there by Dummy Load mode".
+        string? why = PowerFieldLimits.CeilingReason(new PowerCeiling(PowerCeilingReason.DummyLoad, 1, 1, AtFloor: true));
+        string said = Lexicon.Get("audio.transmit_hold.field_above_cap", ("label", "Transmit power"), ("value", "40"), ("unit", " watts"), ("reason", why!));
+        Assert.Equal("Transmit power 40 watts, above Dummy Load mode's limit of 1 watt", said);
     }
 
     [Theory]
@@ -168,7 +200,7 @@ public sealed class PowerFieldLimitsTests
     {
         string src = Src("JJFlexWpf", "Controls", "PowerFieldFloor.cs");
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(src, @"field\.TypedValueRefusal\s*="));
-        Assert.Contains("PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed, field.Value)", src);
+        Assert.Contains("PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed,", src);
         Assert.Contains("field.OperatorCeiling = () => inWatts?.Invoke() == false ? int.MaxValue : PowerFieldLimits.Highest(Ceiling(rig()));", src);
         Assert.Contains("r?.CurrentPowerCeiling()", src);
     }

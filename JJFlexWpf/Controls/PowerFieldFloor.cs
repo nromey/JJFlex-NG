@@ -27,13 +27,17 @@ internal static class PowerFieldFloor
     /// <param name="field">The power field.</param>
     /// <param name="rig">The radio attached now.</param>
     /// <param name="inWatts">False while the field holds something other than watts. Null: always watts.</param>
-    public static void Apply(ValueFieldControl field, Func<FlexBase?> rig, Func<bool>? inWatts = null)
+    /// <param name="tune">The field is tune power, not transmit power: its refusal reads tune power's word.</param>
+    public static void Apply(ValueFieldControl field, Func<FlexBase?> rig, Func<bool>? inWatts = null, bool tune = false)
     {
         field.OperatorFloor = () => inWatts?.Invoke() == false ? int.MinValue : RadioPowerFloor.Watts(rig()?.RadioModel);
         field.OperatorCeiling = () => inWatts?.Invoke() == false ? int.MaxValue : PowerFieldLimits.Highest(Ceiling(rig()));
-        field.OperatorCeilingReason = () => inWatts?.Invoke() == false ? null : PowerFieldLimits.CeilingReason(Ceiling(rig()));
+        field.OperatorCeilingReason = () => inWatts?.Invoke() == false ? null : PowerFieldLimits.CeilingReason(Ceiling(rig()), Scale(rig()));
+        // The radio's own word, never the field's display (repair round 3, item 3):
+        // an ordinary write moves the display the moment it is sent.
         field.TypedValueRefusal = typed => inWatts?.Invoke() == false
-            ? null : PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed, field.Value);
+            ? null : PowerFieldLimits.TypedRefusal(rig()?.RadioModel, Ceiling(rig()), Scale(rig()), typed,
+                rig()?.PowerTheRadioConfirmed(tune), rig()?.PowerTheRadioMayBeAt(tune));
     }
 
     private static PowerCeiling? Ceiling(FlexBase? r) => r?.CurrentPowerCeiling();

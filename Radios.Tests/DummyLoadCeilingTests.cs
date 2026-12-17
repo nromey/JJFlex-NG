@@ -279,6 +279,34 @@ public sealed class DummyLoadCeilingTests : IDisposable
         Assert.Equal(new[] { "transmit set rfpower=1", "transmit set tunepower=1" }, PowerCommands(c));
     }
 
+    /// <summary>
+    /// Codex's sequence (repair round 3, item 3): Dummy Load mode on and the radio
+    /// not answering its writes, the field asks for the limit, and the ordinary
+    /// write moves the display to it before any reply. A typed value above the
+    /// limit must not say the power is held: the radio still says 100.
+    /// </summary>
+    [Fact]
+    public void A_typed_refusal_after_an_unanswered_write_does_not_say_held()
+    {
+        var c = Rig("FLEX-8600");
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("transmit set", StringComparison.Ordinal)) c.Respond(command);
+        };
+        c.F.Rig.DummyLoadMode = true;
+        Drain(c);
+        c.F.Rig.XmitPower = 0;              // the field asks for the limit
+        Drain(c);
+        Assert.Equal(0, c.F.Rig.XmitPower); // the display moved; the radio has not answered
+        var scale = c.F.Rig.CurrentPowerScale();
+        string? said = PowerFieldLimits.TypedRefusal(c.F.Rig.RadioModel, c.F.Rig.CurrentPowerCeiling(), scale, 50,
+            c.F.Rig.PowerTheRadioConfirmed(tune: false), c.F.Rig.PowerTheRadioMayBeAt(tune: false));
+        Assert.Equal("Dummy Load mode is on. Its limit is zero, so nothing goes out, but the radio is at 100 watts.", said);
+        // Control: the display, which the field read until this repair, says held.
+        Assert.Contains("held", PowerFieldLimits.TypedRefusal(c.F.Rig.RadioModel, c.F.Rig.CurrentPowerCeiling(), scale, 50,
+            c.F.Rig.XmitPower), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Release_puts_back_the_value_at_engagement()
     {

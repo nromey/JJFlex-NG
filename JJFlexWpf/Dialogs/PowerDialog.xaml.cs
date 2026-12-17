@@ -48,7 +48,7 @@ public partial class PowerDialog : JJFlexDialog
         // A radio that cannot run at zero (#859), in watts only: on the
         // transverter port the same field is dBm, where zero is ordinary.
         PowerFieldFloor.Apply(RfPowerField, () => _rig, () => !_xvtrMode);
-        PowerFieldFloor.Apply(TunePowerField, () => _rig);
+        PowerFieldFloor.Apply(TunePowerField, () => _rig, tune: true);
 
         ConfigureForCurrentMode();
 

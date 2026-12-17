@@ -3410,6 +3410,8 @@ namespace Radios.Tests
                 "audio.transmit_hold.field_refused_dummy_load",
                 "audio.transmit_hold.field_refused_dummy_load_not_held",
                 "audio.transmit_hold.field_refused_floor_not_held",
+                "audio.transmit_hold.field_refused_dummy_load_unconfirmed",
+                "audio.transmit_hold.field_refused_floor_unconfirmed",
                 "audio.transmit_hold.field_reason_place",
                 "audio.transmit_hold.field_reason_dummy_load",
                 "audio.transmit_hold.field_at_cap",
