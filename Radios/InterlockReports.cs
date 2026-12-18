@@ -71,17 +71,26 @@ namespace Radios
         }
 
         private static readonly ConditionalWeakTable<Radio, WatchState> Watches = new();
-        /// <summary>One connection's record: its last report, and the sequence of its last report that was not receive.</summary>
-        private sealed class Record
+        /// <summary>
+        /// One connection's record, immutable and replaced whole: its last
+        /// report, and the sequence of its last report that was not receive.
+        /// Internal since repair round twelve, so a check key's mark and its
+        /// earlier-carrier question are both read from ONE of these
+        /// (<see cref="AtTheBytesOn"/>).
+        /// </summary>
+        internal sealed class Record
         {
             public Record(Report last, long lastNotReceive, long lastTransmitting = 0, uint? transmittingHandle = null,
-                string? transmittingSource = null, long lastReceive = 0, long receiveBeforeTransmitting = 0)
+                string? transmittingSource = null, long lastReceive = 0, long receiveBeforeTransmitting = 0, long count = 0)
             {
                 Last = last; LastNotReceive = lastNotReceive;
                 LastTransmitting = lastTransmitting; TransmittingHandle = transmittingHandle;
                 TransmittingSource = transmittingSource;
                 LastReceive = lastReceive; ReceiveBeforeTransmitting = receiveBeforeTransmitting;
+                Count = count;
             }
+            /// <summary>How many interlock reports this connection had numbered when this record was published (repair round twelve).</summary>
+            public long Count { get; }
             /// <summary>The sequence of the connection's last recognised receive report (repair round eleven); 0 when none.</summary>
             public long LastReceive { get; }
             /// <summary>The <see cref="LastReceive"/> standing when the last TRANSMITTING arrived (repair round eleven): the receive it followed.</summary>
@@ -97,7 +106,68 @@ namespace Radios
             public long LastNotReceive { get; }
         }
 
-        private static readonly ConditionalWeakTable<CommandConnection, Record> Reports = new();
+        /// <summary>
+        /// One connection's published record, and how many reports it has
+        /// numbered (repair round twelve). The reader numbers a report BEFORE it
+        /// takes its sequence and publishes the record AFTER, so a count ahead of
+        /// the published record's says a report is being published right now.
+        /// </summary>
+        private sealed class Book
+        {
+            public Record? Current;
+            public long Numbered;
+        }
+
+        private static readonly ConditionalWeakTable<CommandConnection, Book> Reports = new();
+
+        /// <summary>The published record on <paramref name="connection"/>, with one read and no lock; null when none.</summary>
+        internal static Record? RecordOn(CommandConnection? connection) =>
+            connection != null && Reports.TryGetValue(connection, out var book) ? Volatile.Read(ref book.Current) : null;
+
+        /// <summary>
+        /// What a check key's bytes read (#1444, repair round twelve, Codex's
+        /// fifteenth recheck, blocking 3): one published record, the mark taken
+        /// after it, and whether the record holds every report numbered at or
+        /// before the mark on this connection.
+        /// </summary>
+        internal readonly record struct AtTheBytes(Record? Record, long Mark, bool Settled);
+
+        /// <summary>For tests only: runs between reading the record and taking the mark at a check key's bytes. Never set in production.</summary>
+        internal static Action? BetweenRecordAndMarkForTests;
+
+        /// <summary>
+        /// The reports on <paramref name="connection"/> as a check key's bytes
+        /// see them (repair round twelve): the record, read first; the mark,
+        /// read after it, so no report is ever counted after the mark that the
+        /// record already holds; and <see cref="AtTheBytes.Settled"/>, true only
+        /// when no report on this connection was numbered and not yet in the
+        /// record by the time the mark was taken. Not settled means a report was
+        /// being published between the reads, and the caller decides
+        /// conservatively. Memory only, no lock: asked under the write gate,
+        /// where the report dispatch lock must not be taken (MIGRATION.md items
+        /// 21 and 25).
+        /// </summary>
+        /// <remarks>
+        /// Why <c>Settled</c> proves the record complete up to the mark: the reader
+        /// increments the connection's count, then the global sequence, then
+        /// publishes. Here the record is read, then the global sequence, then the
+        /// count, each a full fence. A report on this connection numbered at or
+        /// before the mark took its count before its sequence, so before the
+        /// count is read here; if it is not in the record, the count read here
+        /// is ahead of the record's, and it is not settled.
+        /// </remarks>
+        internal static AtTheBytes AtTheBytesOn(CommandConnection? connection)
+        {
+            if (connection == null) return new AtTheBytes(null, Sequence, false);
+            Reports.TryGetValue(connection, out var book);
+            var record = book == null ? null : Volatile.Read(ref book.Current);
+            BetweenRecordAndMarkForTests?.Invoke();
+            long mark = Sequence;
+            if (book == null && !Reports.TryGetValue(connection, out book))
+                return new AtTheBytes(null, mark, true);   // no report ever numbered here: none can be in flight
+            long numbered = Interlocked.Read(ref book.Numbered);
+            return new AtTheBytes(record, mark, (record?.Count ?? 0) == numbered);
+        }
 
         /// <summary>One connection's shack-speaker reports (round four, S1; round seven).</summary>
         private sealed class SpeakerReports
@@ -186,8 +256,29 @@ namespace Radios
                     return false;
                 }
                 transport.DataReceived += Received;
+                // A connection's start or end, so evidence about a connection can
+                // be retired when it ends rather than at a later report that may
+                // never come (repair round twelve).
+                transport.ConnectionChanged += Changed;
                 watch.Installed = true;
                 return true;
+            }
+        }
+
+        /// <summary>
+        /// A watched radio's command connection began, connected or ended
+        /// (repair round twelve). Raised on whichever thread the transport
+        /// changed state, under its connection lock; keep handlers cheap and
+        /// lock-free.
+        /// </summary>
+        internal static event Action<CommandConnection>? ConnectionChanged;
+
+        private static void Changed(CommandConnectionChanged change)
+        {
+            try { ConnectionChanged?.Invoke(change.Connection); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("InterlockReports: a connection change handler threw: " + ex.Message, TraceLevel.Error);
             }
         }
 
@@ -211,8 +302,7 @@ namespace Radios
         /// <summary>The radio's last interlock report on <paramref name="connection"/>, or null when it has sent none.</summary>
         internal static Report? LastOn(CommandConnection? connection)
         {
-            if (connection == null) return null;
-            return Reports.TryGetValue(connection, out var record) ? record.Last : null;
+            return RecordOn(connection)?.Last;
         }
 
         /// <summary>
@@ -228,7 +318,7 @@ namespace Radios
         internal static bool ConfirmsReceiveFor(CommandConnection? connection, long releaseMark, long episodeMark)
         {
             if (connection == null || connection.State != CommandConnectionState.Connected) return false;
-            if (!Reports.TryGetValue(connection, out var record) || !record.Last.IsReceive) return false;
+            if (RecordOn(connection) is not { } record || !record.Last.IsReceive) return false;
             return record.Last.Sequence > releaseMark || record.LastNotReceive > episodeMark;
         }
 
@@ -319,9 +409,14 @@ namespace Radios
                 // Numbered, and the connection's last non-receive report kept
                 // (repair round 5, #863 N1). One reader per connection, so the
                 // read and the update below are not raced by another line.
+                // Counted on the connection BEFORE it is numbered, and published
+                // after (repair round twelve), so a check key's bytes can tell a
+                // report half published from one not yet begun (AtTheBytesOn).
+                var book = Reports.GetValue(data!.Connection, _ => new Book());
+                var previous = Volatile.Read(ref book.Current);
+                long count = Interlocked.Increment(ref book.Numbered);
                 long sequence = Interlocked.Increment(ref _sequence);
                 var report = new Report(state, recognised, sequence);
-                Reports.TryGetValue(data!.Connection, out var previous);
                 long lastNotReceive = report.IsReceive ? (previous?.LastNotReceive ?? 0) : sequence;
                 // The last TRANSMITTING, with whose it was (#1444, repair round
                 // five): the one report that says the radio is transmitting.
@@ -339,9 +434,9 @@ namespace Radios
                 // TRANSMITTING that follows a receive after its mark.
                 long lastReceive = report.IsReceive ? sequence : previous?.LastReceive ?? 0;
                 long receiveBeforeTransmitting = transmitting ? previous?.LastReceive ?? 0 : previous?.ReceiveBeforeTransmitting ?? 0;
-                Reports.AddOrUpdate(data!.Connection,
+                Volatile.Write(ref book.Current,
                     new Record(report, lastNotReceive, lastTransmitting, transmittingHandle, transmittingSource,
-                        lastReceive, receiveBeforeTransmitting));
+                        lastReceive, receiveBeforeTransmitting, count));
                 // After the record is written, so a waiter woken here reads it.
                 try { Reported?.Invoke(data.Connection); } catch { }
             }
@@ -391,7 +486,7 @@ namespace Radios
         /// </remarks>
         internal static bool TransmittingReportedSince(CommandConnection? connection, long mark, uint ourHandle)
         {
-            if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
+            if (RecordOn(connection) is not { } record) return false;
             return OursTransmittingSince(record, mark, ourHandle);
         }
 
@@ -407,7 +502,7 @@ namespace Radios
         /// </summary>
         internal static bool TransmittingAfterReceiveSince(CommandConnection? connection, long mark, uint ourHandle)
         {
-            if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
+            if (RecordOn(connection) is not { } record) return false;
             return OursTransmittingSince(record, mark, ourHandle) && record.ReceiveBeforeTransmitting > mark;
         }
 
@@ -439,7 +534,7 @@ namespace Radios
         internal static bool CarrierEndedSince(CommandConnection? connection, long mark, uint ourHandle)
         {
             // One record, read once: the shared test, then the end's own requirement.
-            if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
+            if (RecordOn(connection) is not { } record) return false;
             return OursTransmittingSince(record, mark, ourHandle)
                 && record.Last.IsReceive && record.Last.Sequence > record.LastTransmitting;
         }

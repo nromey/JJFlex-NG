@@ -458,4 +458,170 @@ public sealed class CheckHoldKeysTests : IDisposable
         Assert.Equal(0, Sent(c, "xmit 1"));
         Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
     }
+    // ── Repair round twelve, Step 3: one snapshot for the mark and the earlier-carrier question ──
+
+    private static readonly string OurSoftwareKey = "interlock state=TRANSMITTING source=SW tx_client_handle=0x";
+
+    /// <summary>
+    /// Codex's fifteenth recheck, probe
+    /// <c>Round15_prior_tune_carriers_delayed_reports_must_not_end_the_check</c>:
+    /// our own tune carrier, on and off once each, with the radio's last report
+    /// a READY from before it. The check's key asked only its key predecessor
+    /// and the last report, so it was marked unambiguous; the tune's delayed
+    /// TRANSMITTING and READY then read as the check's carrier risen and ended,
+    /// and the hold was lost as the check's own carrier began. Codex injected a
+    /// software source for the tune's report, which no radio was measured to
+    /// send (a tune reports TUNE); the decision here attributes nothing to the
+    /// tune, it only asks whether our own tune carrier was reported ended.
+    /// </summary>
+    [Fact]
+    public void Round15_prior_tune_carriers_delayed_reports_must_not_end_the_check()
+    {
+        using var c = new RadioCase();
+        c.F.Vendor.Status("interlock state=READY");                     // the last report, before our tune
+        c.F.Rig.TxTune = true;
+        Drain(c);
+        c.F.Rig.TxTune = false;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "transmit tune 1"));                    // positive control: one tune carrier of ours
+        Assert.Equal(1, Sent(c, "transmit tune 0"));
+        Assert.NotNull(c.F.Rig.OwnCarrierNotEnded(c.F.Vendor.Radio.CurrentCommandConnection));   // never reported ended
+        using var held = new Held(c);
+        var key = CheckKeyOnTheAir(c, held, radioReportsIt: false);
+        Assert.True(key.EarlierReportsMayFollow, "the check's key was marked unambiguous over our own tune carrier");
+        c.F.Vendor.Status(OurSoftwareKey + RigOnVendorRadio.OurHandle.ToString("X8"));   // delayed, maybe the tune's
+        c.F.Vendor.Status("interlock state=READY");
+        c.F.Vendor.Status(OurSoftwareKey + RigOnVendorRadio.OurHandle.ToString("X8"));   // the check's own
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());
+        c.F.Rig.Transmit = false;
+        Drain(c);
+    }
+
+    [Fact]
+    public void Control_a_tune_carrier_of_ours_reported_ended_leaves_the_check_key_unambiguous()
+    {
+        using var c = new RadioCase();
+        c.F.Rig.TxTune = true;
+        Drain(c);
+        c.F.Rig.TxTune = false;
+        Drain(c);
+        c.F.Vendor.Status("interlock state=READY");                     // the tune's end, after its off
+        Assert.Null(c.F.Rig.OwnCarrierNotEnded(c.F.Vendor.Radio.CurrentCommandConnection));
+        using var held = new Held(c);
+        var key = CheckKeyOnTheAir(c, held, radioReportsIt: false);
+        Assert.False(key.EarlierReportsMayFollow);
+        c.F.Vendor.Status(OurSoftwareKey + RigOnVendorRadio.OurHandle.ToString("X8"));
+        c.F.Vendor.Status("interlock state=READY");
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());             // its own carrier's end ends it
+        c.F.Rig.Transmit = false;
+        Drain(c);
+    }
+
+    /// <summary>
+    /// Codex's fifteenth recheck, blocking 3: an earlier carrier's TRANSMITTING
+    /// and READY published while the check's key is at its bytes, between the
+    /// reads. The record is read first and the mark after it, so those two are
+    /// before the mark and end nothing; read the other way round (the
+    /// mutation this pins), they are after a mark taken before them, the
+    /// record then reads READY, the key is marked unambiguous, and they end the
+    /// check's hold before its own carrier has risen.
+    /// </summary>
+    [Fact]
+    public void Reports_published_between_the_record_and_the_mark_at_the_bytes_never_end_the_checks_hold()
+    {
+        using var c = new RadioCase();
+        c.F.Vendor.Status("interlock state=READY");
+        using var held = new Held(c);
+        int fired = 0;
+        InterlockReports.BetweenRecordAndMarkForTests = () =>
+        {
+            if (fired++ > 0) return;
+            c.F.Vendor.Status(OurSoftwareKey + RigOnVendorRadio.OurHandle.ToString("X8"));   // an earlier carrier's
+            c.F.Vendor.Status("interlock state=READY");
+        };
+        try
+        {
+            CheckKeyOnTheAir(c, held, radioReportsIt: false);
+        }
+        finally { InterlockReports.BetweenRecordAndMarkForTests = null; }
+        Assert.Equal(1, fired);                                         // positive control: published between the reads
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());           // nothing ended
+        c.F.Vendor.Status(OurSoftwareKey + RigOnVendorRadio.OurHandle.ToString("X8"));   // the check's own
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());
+        c.F.Rig.Transmit = false;
+        Drain(c);
+    }
+
+    [Fact]
+    public void A_report_numbered_but_not_yet_in_the_record_makes_the_key_ambiguous()
+    {
+        // The reader numbers a report on the connection before it takes its
+        // sequence and publishes after: a count ahead of the record's is a report
+        // half published, and the key is marked ambiguous rather than guessed.
+        using var c = new RadioCase();
+        c.F.Vendor.Status("interlock state=READY");
+        var connection = (CommandConnection)c.F.Vendor.Radio.CurrentCommandConnection;
+        var settled = InterlockReports.AtTheBytesOn(connection);
+        Assert.True(settled.Settled);                                   // positive control
+        var books = typeof(InterlockReports).GetField("Reports", Any)!.GetValue(null)!;
+        object?[] args = { connection, null };
+        Assert.True((bool)books.GetType().GetMethod("TryGetValue")!.Invoke(books, args)!);
+        var numbered = args[1]!.GetType().GetField("Numbered")!;
+        numbered.SetValue(args[1], (long)numbered.GetValue(args[1])! + 1);   // numbered, not yet published
+        Assert.False(InterlockReports.AtTheBytesOn(connection).Settled);
+        Assert.True(FlexBase.CheckKeyEarlierReportsMayFollow(c.F.Rig.LatestOwnKey ?? NewKey(c), null, connection, out _));
+    }
+
+    private static FlexBase.OwnKey NewKey(RadioCase c)
+    {
+        var conn = c.F.Vendor.Radio.CurrentCommandConnection as CommandConnection;
+        return (FlexBase.OwnKey)Activator.CreateInstance(typeof(FlexBase.OwnKey), BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object?[] { 0L, null, conn }, null)!;
+    }
+
+    // ── Repair round twelve: a check key leaves the early-return set when it settles ──
+
+    private static bool MayStillHold(FlexBase.OwnKey key)
+    {
+        var set = typeof(FlexBase).GetField("s_keysThatMayHold", Any)!.GetValue(null)!;
+        return (bool)set.GetType().GetMethod("ContainsKey")!.Invoke(set, new object[] { key })!;
+    }
+
+    [Fact]
+    public void A_check_key_that_never_went_out_leaves_the_set_at_once()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        using (c.F.Rig.KeyBoundToPowerClaim(held.Claim)) c.F.Rig.Transmit = true;
+        var key = c.F.Rig.KeyAskedOnThisThread!;
+        Assert.True(MayStillHold(key));                                 // positive control: bound, it may hold
+        c.F.Rig.RevokeAdmittedTransmitWork("a test's revocation after admission");
+        Drain(c);
+        Assert.True(key.NeverWent);
+        Assert.False(MayStillHold(key), "a key that never went out stayed in the set with no report to retire it");
+    }
+
+    [Fact]
+    public void A_check_key_whose_OFF_is_written_leaves_the_set_at_once()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var key = CheckKeyOnTheAir(c, held);
+        Assert.True(MayStillHold(key));
+        c.F.Rig.Transmit = false;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xmit 0"));
+        Assert.False(MayStillHold(key));
+    }
+
+    [Fact]
+    public void A_check_key_on_a_connection_that_fell_leaves_the_set_with_no_later_report()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var key = CheckKeyOnTheAir(c, held);
+        Assert.True(MayStillHold(key));
+        c.F.Vendor.Transport.Fall();                                    // and then silence
+        Assert.False(MayStillHold(key), "a key on a fallen connection was kept, with its claim and radio, until a report that never comes");
+    }
 }
