@@ -808,8 +808,12 @@ public sealed class CheckPowerClaim
         string where = "slice " + slice.Index.ToString(CultureInfo.InvariantCulture);
         if (_rig.TransmitDesignationInFlight(slice) is { } inFlight)
             return inFlight + ", so " + where + " may no longer carry the check's route";
-        var roster = Radio.SliceList;
-        if (roster == null) return "the radio's slice roster is gone";
+        // FlexLib's own list, read without its getter (repair round seven): the
+        // getter takes the list's lock with no bound, so a thread holding it
+        // (FlexLib's RemoveAllSlices holds it across its removal callbacks)
+        // would stall this question, and the key's write gate with it.
+        var roster = FlexBase.SliceRosterOf(Radio);
+        if (roster == null) return "the radio's slice roster is gone, or could not be reached";
         Slice[] slices;
         if (!Monitor.TryEnter(roster, 100)) return "the radio's slice roster could not be read at the key";
         try { slices = roster.ToArray(); }
@@ -853,6 +857,9 @@ public sealed class CheckPowerClaim
     {
         if (_broken != null) return;
         _broken = why;
+        // A broken claim holds no route (repair round seven): a take never
+        // labels its power from a claim that stopped holding.
+        _routeHeld = false;
         _routeSettled.TrySetResult(false);
         Tracing.TraceLine("Check power " + Name + ": the power the radio accepted no longer stands, so nothing keys on it: " + why,
             System.Diagnostics.TraceLevel.Warning);
@@ -941,13 +948,20 @@ public sealed class CheckPowerClaim
     /// <summary>Close it, unless a queued key has taken it (that key closes it when it runs).</summary>
     internal void ReleaseUnlessTaken()
     {
-        if (Interlocked.CompareExchange(ref _state, 2, 0) == 0) Unsubscribe();
+        if (Interlocked.CompareExchange(ref _state, 2, 0) == 0) { _routeHeld = false; Unsubscribe(); }
     }
 
-    /// <summary>Close it whoever holds it. Idempotent.</summary>
+    /// <summary>
+    /// Close it whoever holds it. Idempotent. Closed by its own key's run, the
+    /// route it held stays held: that key went out on it, and a take of that
+    /// carrier is labelled by it. Closed with no key, it holds no route (repair
+    /// round seven).
+    /// </summary>
     internal void Close()
     {
-        if (Interlocked.Exchange(ref _state, 2) != 2) Unsubscribe();
+        int was = Interlocked.Exchange(ref _state, 2);
+        if (was == 0) _routeHeld = false;
+        if (was != 2) Unsubscribe();
     }
 
     private void Unsubscribe()
@@ -964,6 +978,23 @@ public sealed class CheckPowerClaim
 public partial class FlexBase
 {
     // ── The transmit designation and a slice's removal, noticed (#1444, repair round six) ──
+
+    private static readonly System.Reflection.FieldInfo? s_slicesField =
+        typeof(Radio).GetField("_slices", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+    /// <summary>
+    /// FlexLib's own slice list for <paramref name="radio"/>, the object its
+    /// <c>SliceList</c> getter locks and returns, read WITHOUT that getter
+    /// (#1444, repair round seven), so a caller can take its lock with a bound
+    /// (<see cref="Monitor.TryEnter(object, int)"/>). Null when the field is not
+    /// found (a FlexLib upgrade that renamed it; a test pins it) or not set:
+    /// every caller then refuses, as for a roster that could not be read.
+    /// </summary>
+    internal static System.Collections.Generic.List<Slice>? SliceRosterOf(Radio radio)
+    {
+        try { return s_slicesField?.GetValue(radio) as System.Collections.Generic.List<Slice>; }
+        catch { return null; }
+    }
 
     /// <summary>The handle value that means "this client's handle is not known yet".</summary>
     internal const uint NoClientHandle = noClient;
@@ -1007,7 +1038,7 @@ public partial class FlexBase
     {
         var pending = PendingTransmitDesignation;
         if (pending == null || (pending.Transmit && ReferenceEquals(pending.Target, routeSlice))) return null;
-        var roster = theRadio?.SliceList;
+        var roster = theRadio is { } radio ? SliceRosterOf(radio) : null;   // bounded (repair round seven)
         bool live;
         if (roster == null || !System.Threading.Monitor.TryEnter(roster, 100)) live = true;   // unreadable: count it
         else try { live = roster.Contains(pending.Target); } finally { System.Threading.Monitor.Exit(roster); }
@@ -1026,11 +1057,16 @@ public partial class FlexBase
     {
         var mine = new PendingDesignation(s, transmit);
         Volatile.Write(ref _txDesignationPending, mine);
-        q.Enqueue((FunctionDel)(() =>
+        // Cleared however the item ends (repair round seven): when it runs, when
+        // the queue drops it unrun, and when the queue refuses it outright. A
+        // record left behind would refuse every check until a later designation.
+        void Clear() => Interlocked.CompareExchange(ref _txDesignationPending, null, mine);
+        bool queued = q.Enqueue((FunctionDel)(() =>
         {
             try { DesignateTransmitSlice(s, transmit, route); }
-            finally { Interlocked.CompareExchange(ref _txDesignationPending, null, mine); }
-        }), transmit ? "IsTransmitSlice" : "ClearTransmitSlice");
+            finally { Clear(); }
+        }), transmit ? "IsTransmitSlice" : "ClearTransmitSlice", Clear);
+        if (!queued) Clear();
     }
 
     /// <summary>

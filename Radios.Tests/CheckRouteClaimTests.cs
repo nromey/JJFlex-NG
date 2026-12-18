@@ -736,6 +736,108 @@ public sealed class CheckRouteClaimTests : IDisposable
     public void What_a_raw_tune_start_is(string command, bool start) =>
         Assert.Equal(start, FlexBase.IsRawTuneStart(command));
 
+    // ── Repair round seven, step 5: three cleanups ─────────────────────────
+
+    private static void QueueDesignation(RouteRadio r, Slice s, bool transmit) =>
+        typeof(FlexBase).GetMethod("QueueTransmitDesignation", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(r.Rig, new object[] { s, transmit, "a test" });
+
+    [Fact]
+    public void A_designation_the_queue_refuses_leaves_no_pending_record()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.Rig.q.MainLoop = false;                        // the queue refuses every item
+        QueueDesignation(r, r.C.Tx, true);
+        Assert.Null(r.Rig.PendingTransmitDesignation);
+    }
+
+    [Fact]
+    public void A_designation_the_queue_drops_unrun_leaves_no_pending_record()
+    {
+        using var r = new RouteRadio("AU-520");
+        QueueDesignation(r, r.C.Tx, true);
+        Assert.NotNull(r.Rig.PendingTransmitDesignation);  // positive control: recorded while it waits
+        r.Rig.CloseCommandQueue();                          // dropped, never run
+        Assert.Null(r.Rig.PendingTransmitDesignation);
+    }
+
+    [Fact]
+    public async Task A_claim_broken_after_its_route_was_held_holds_no_route_and_a_take_is_not_labelled_from_it()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);                      // positive control: the route was held
+        claim.Refuse("a test break");
+        Assert.False(claim.RouteHeld);
+        Field(r.C.Tx, "_txant", "ANT1");                    // and the slice is on the amplifier now
+        Assert.False(r.Rig.TakePowerFactsFor(r.C.Tx, 1).Transverter,
+            "a take was labelled a transverter take from a claim that no longer holds");
+    }
+
+    [Fact]
+    public async Task A_claim_released_with_no_key_holds_no_route()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        r.Rig.ReleaseCheckPowerClaim(claim);
+        Assert.False(claim.RouteHeld);
+    }
+
+    [Fact]
+    public async Task Control_a_claim_closed_by_its_own_key_keeps_its_route_for_the_take_of_that_carrier()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        using (r.Rig.KeyBoundToPowerClaim(claim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        Assert.True(claim!.RouteHeld, "the route the key went out on was dropped from the take's label");
+        Assert.True(r.Rig.TakePowerFactsFor(r.C.Tx, 1).Transverter);
+        r.Rig.Transmit = false;
+        r.Drain();
+    }
+
+    [Fact]
+    public void The_bounded_roster_read_finds_FlexLibs_own_list()
+    {
+        using var r = new RouteRadio("AU-520");
+        var roster = FlexBase.SliceRosterOf(r.C.F.Vendor.Radio);
+        Assert.NotNull(roster);
+        Assert.Same(r.C.F.Vendor.Radio.SliceList, roster);
+    }
+
+    [Fact]
+    public async Task A_roster_held_by_another_thread_is_refused_within_the_bound_not_waited_on()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));   // positive control: it holds
+        var roster = FlexBase.SliceRosterOf(r.C.F.Vendor.Radio)!;
+        using var held = new System.Threading.ManualResetEventSlim();
+        using var release = new System.Threading.ManualResetEventSlim();
+        var holder = new System.Threading.Thread(() =>
+        {
+            lock (roster) { held.Set(); release.Wait(TimeSpan.FromSeconds(5)); }
+        }) { IsBackground = true };
+        holder.Start();
+        Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            string? refusal = r.Rig.CheckPowerClaimRefusal(claim);
+            long ms = clock.ElapsedMilliseconds;
+            Assert.True(ms < 1500, "the claim's question waited " + ms + " ms on a roster another thread held");
+            Assert.NotNull(refusal);
+            Assert.Contains("could not be read", refusal);
+        }
+        finally { release.Set(); holder.Join(TimeSpan.FromSeconds(5)); }
+    }
+
     // ── What a route command is ───────────────────────────────────────────
 
     [Theory]
