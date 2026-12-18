@@ -38,15 +38,20 @@ namespace Radios
         /// <param name="refusal">The owner's refusal, asked before any clamp; null when it has none.</param>
         /// <param name="value">The value to set, for Taken and Clamped.</param>
         /// <param name="refused">The sentence, for Refused.</param>
+        /// <param name="ceiling">The highest an OPERATOR can reach (the transmit power
+        /// caps, #1161); null is the field's maximum. The owner's refusal is asked
+        /// first and normally names it; with no refusal a value above it clamps to it,
+        /// so a field with a ceiling never takes a number past it.</param>
         public static TypedEntry Judge(bool parsed, int typed, int min, int max, Func<int, string?>? refusal,
-            out int value, out string? refused)
+            out int value, out string? refused, int? ceiling = null)
         {
             value = typed;
             refused = null;
             if (!parsed) return TypedEntry.NotANumber;
             refused = refusal?.Invoke(typed);
             if (refused != null) return TypedEntry.Refused;
-            value = Math.Clamp(typed, min, max);
+            int highest = ceiling is int c ? Math.Max(min, Math.Min(max, c)) : max;
+            value = Math.Clamp(typed, min, highest);
             return value == typed ? TypedEntry.Taken : TypedEntry.Clamped;
         }
 
@@ -57,12 +62,28 @@ namespace Radios
         /// the field shows it. A press down from there stays put, so nothing is
         /// written to the radio because of what it reads.
         /// </summary>
-        public static int Adjusted(int value, int delta, int min, int max, int floor)
+        /// <remarks><paramref name="ceiling"/> is the same at the top (the transmit
+        /// power caps, #1161): the highest an operator can reach, which can sit
+        /// below the field's maximum. A radio can report more than the ceiling, and
+        /// a press up from there stays put; a press down lands on the ceiling. The
+        /// floor wins where the two cross.</remarks>
+        public static int Adjusted(int value, int delta, int min, int max, int floor, int ceiling = int.MaxValue)
         {
             int lowest = Math.Max(min, floor);
+            int highest = Math.Max(lowest, Math.Min(max, ceiling));
             if (delta < 0 && value <= lowest) return value;
-            return Math.Clamp(value + delta, lowest, max);
+            if (delta > 0 && value >= highest) return value;
+            return Math.Clamp(value + delta, lowest, highest);
         }
+
+        /// <summary>
+        /// Whether a field at its operator ceiling says why (the transmit power caps):
+        /// at or above a ceiling under the field's own maximum. A range collapsed to
+        /// one value (Dummy Load mode at zero, or a 6300 held at its 1 watt floor) says
+        /// it too, though that value is also the lowest (repair round 2, item 6).
+        /// </summary>
+        public static bool SaysCeilingReason(int value, int lowest, int highest, int max) =>
+            value >= highest && highest < max && (value > lowest || lowest == highest);
 
         /// <summary>
         /// The unit as it reads after this value: "1 watt", "5 watts". A value

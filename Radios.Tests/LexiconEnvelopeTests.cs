@@ -3395,6 +3395,124 @@ namespace Radios.Tests
                 // ...and #1307 repair 6: a declined question refuses the check.
                 // Words approved by Noel 2026-12-11.
                 "audio.fixer.rules_question_declined",
+                // ...and #1161 (junk box batch 34 lane B): what the transmit
+                // power hold says. WORDING PLACEHOLDER: DRAFT.
+                "audio.transmit_hold.lowered",
+                "audio.transmit_hold.lowered_rule",
+                "audio.transmit_hold.lowered_floor",
+                "audio.transmit_hold.put_back",
+                "audio.transmit_hold.put_back_both",
+                "audio.transmit_hold.cannot_hold",
+                "audio.transmit_hold.gave_up",
+                "audio.transmit_hold.dummy_load_at",
+                "audio.transmit_hold.dummy_load_power_at",
+                "audio.transmit_hold.dummy_load_power_unknown",
+                "audio.transmit_hold.power_transmit",
+                "audio.transmit_hold.power_tune",
+                "audio.transmit_hold.power_both",
+                "audio.transmit_hold.place_channels",
+                "audio.transmit_hold.place_segment",
+                "audio.transmit_hold.place_sixty",
+                "audio.transmit_hold.place_thirty",
+                "audio.transmit_hold.place_class",
+                "audio.transmit_hold.watts",
+                "audio.transmit_hold.one_watt",
+                "audio.transmit_hold.no_rf",
+                "audio.transmit_hold.limit_zero",
+                "audio.transmit_hold.filter_narrowed",
+                "audio.transmit_hold.filter_put_back",
+                "audio.transmit_hold.filter_widened",
+                "audio.transmit_hold.filter_not_taken",
+                "audio.transmit_hold.filter_cannot_hold",
+                "audio.transmit_hold.filter_gave_up",
+                "audio.transmit_hold.filter_transmit",
+                "audio.transmit_hold.filter_receive",
+                "audio.transmit_hold.filter_both",
+                "audio.transmit_hold.dummy_load_floor",
+                "audio.transmit_hold.dummy_load_floor_limit",
+                "audio.ptt.blocked_sixty_meter_power",
+                "audio.ptt.blocked_thirty_meter_power",
+                "audio.ptt.blocked_by_license_power",
+                "audio.transmit_hold.field_refused",
+                "audio.transmit_hold.field_refused_rule",
+                "audio.transmit_hold.field_refused_floor",
+                "audio.transmit_hold.field_refused_dummy_load",
+                "audio.transmit_hold.field_refused_dummy_load_not_held",
+                "audio.transmit_hold.field_refused_floor_not_held",
+                "audio.transmit_hold.field_refused_dummy_load_unconfirmed",
+                "audio.transmit_hold.field_refused_floor_unconfirmed",
+                "audio.transmit_hold.filter_not_answered",
+                "audio.tune.refused_tuned_too_far",
+                "audio.tune.refused_rca_request",
+                "audio.tune.refused_acc_request",
+                "audio.transmit_answer.refused_tuned_too_far",
+                "audio.transmit_answer.refused_rca_request",
+                "audio.transmit_answer.refused_acc_request",
+                "audio.transmit_hold.field_reason_place",
+                "audio.transmit_hold.field_reason_dummy_load",
+                "audio.transmit_hold.field_at_cap",
+                "audio.transmit_hold.field_above_cap",
+                // ...and #1161 B2 piece 7: the amplifier note. DRAFT.
+                "audio.transmit_hold.amplifier_note",
+                // ...and #1418 F4 and the transmit form (#1161 B2 pieces 8a, 8b). DRAFT.
+                "audio.tune.refused_sixty_dial",
+                "audio.tune.refused_sixty_channel_mode",
+                "audio.tune.refused_sixty_too_wide_mode",
+                "audio.tune.refused_sixty_emission",
+                "audio.tune.refused_sixty_cw_edge",
+                "audio.tune.refused_sixty_filter_assumed",
+                "audio.tune.refused_sixty_outside",
+                "audio.transmit_answer.unconfirmed",
+                "audio.transmit_answer.transmitting_unconfirmed",
+                "audio.transmit_answer.refused",
+                "audio.transmit_answer.refused_out_of_band",
+                "audio.transmit_answer.refused_bad_mode",
+                "audio.transmit_answer.refused_pa_range",
+                "audio.transmit_answer.refused_inhibited",
+                "audio.transmit_answer.refused_rx_only",
+                "audio.transmit_answer.refused_no_tx_slice",
+                "audio.transmit_answer.refused_amplifier",
+                "audio.transmit_answer.refused_power_amplifier",
+                "audio.transmit_answer.refused_sixty_dial",
+                "audio.transmit_answer.refused_sixty_channel_mode",
+                "audio.transmit_answer.refused_sixty_too_wide_mode",
+                "audio.transmit_answer.refused_sixty_emission",
+                "audio.transmit_answer.refused_sixty_cw_edge",
+                "audio.transmit_answer.refused_sixty_filter_assumed",
+                "audio.transmit_answer.refused_sixty_outside",
+                // ...and #1161 B2 piece 6: the off switch on the License tab, and
+                // the 60 m figures on the Per-radio settings tab. DRAFT.
+                "settings.license.say_transmit_hold_label",
+                "settings.license.say_transmit_hold_help",
+                "settings.profile.sixty_power_group",
+                "settings.profile.sixty_power_intro",
+                "settings.profile.sixty_power_channels_label",
+                "settings.profile.sixty_power_channels_name",
+                "settings.profile.sixty_power_channels_help",
+                "settings.profile.sixty_power_segment_label",
+                "settings.profile.sixty_power_segment_name",
+                "settings.profile.sixty_power_segment_help",
+                "settings.profile.sixty_power_part97_button",
+                "settings.profile.sixty_power_part97_help",
+                "settings.profile.sixty_power_part97_done",
+                "settings.profile.sixty_power_invalid",
+                "settings.profile.sixty_power_invalid_spoken",
+                "settings.profile.sixty_power_saved",
+                "settings.profile.sixty_power_saved_queued",
+                "settings.profile.sixty_power_no_limit",
+                "settings.profile.sixty_power_below_floor",
+                // ...and #1390 (lane B repair round 8): the Transmit menu's Dummy
+                // Load receipt no longer claims the power is zero. DRAFT.
+                "settings.dummy_load.on",
+                // ...and #1449 (lane B repair round 9): the receipt for turning it
+                // off no longer claims a power it read before the put-back. DRAFT.
+                "settings.dummy_load.off",
+                // ...and #1161 (lane B repair round 9): a power setting said as a
+                // percent where its watts are not known. DRAFT.
+                "audio.transmit_hold.percent",
+                // ...and #1418 (lane B repair round 10, J1): Tune refused on 60 m when
+                // its carrier would fall outside every channel and the segment. DRAFT.
+                "audio.ptt.blocked_sixty_meter_tune_outside",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the
@@ -3511,7 +3629,10 @@ namespace Radios.Tests
             // settings.offset entries that say the direction and the size.
             // One fewer (3017 to 3016): junk box batch 34 (#1415) reworded and
             // classified settings.band.entering ("Entering the {band} band").
-            Assert.Equal(3016, unclassified);
+            // Two fewer (3016 to 3014): junk box batch 34 lane B repair rounds 8
+            // and 9 (#1390, #1449) reworded and classified settings.dummy_load.on
+            // and settings.dummy_load.off.
+            Assert.Equal(3014, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

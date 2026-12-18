@@ -29,7 +29,9 @@ namespace Radios
     /// radio only through the message keys (KeyCommands.SendCWMessage). Tune, the
     /// antenna tuner (its door, its setter and its own queued key; ruled by Noel
     /// 2026-12-07, night question J9: "go back to tune's treatment"), the Fix
-    /// tool's tune check and a tune carrier are never asked (ruled 2026-11-18). An
+    /// tool's tune check and a tune carrier are never asked these (ruled 2026-11-18);
+    /// Tune and a tune carrier are asked one 60 m rule of their own instead, the carrier
+    /// outside every channel and the segment (J1, <see cref="TuneRulesVerdict"/>). An
     /// unkey, tune off, tuner off and VOX off are never refused. The Fix tool's
     /// injected and spoken checks, run into a locally declared dummy load, offer the
     /// operator a yes-or-no when the rules would refuse (ruled by Noel 2026-12-11,
@@ -183,7 +185,8 @@ namespace Radios
             // key (#1376): the audit line says "at the key", and the check's wait
             // for the radio to confirm comes after.
             yes.NoteAtTheKey(rig.TransmitRulesVerdict(sixtyMeterRule: true),
-                             ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false));
+                             ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false),
+                             ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig));
             return true;
         }
 

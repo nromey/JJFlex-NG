@@ -4374,6 +4374,14 @@ namespace Radios
             {
                 Tracing.TraceLine("Disconnect: ending the send's holds threw: " + ex.Message, TraceLevel.Error);
             }
+            // The operator's transmit filter, if the 60 m filter hold narrowed it, back
+            // before the profiles: the radio keeps the current filter in its global
+            // profile when the connection ends (ruled by Noel 2026-12-16).
+            try { PutTransmitFilterBackBeforeDisconnect("Disconnect"); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("Disconnect: putting the transmit filter back threw: " + ex.Message, TraceLevel.Error);
+            }
 
             // The deferred create of a global that was definitely missing at
             // connect (#578, design step 11), on the CLEAN disconnect and
@@ -5617,11 +5625,6 @@ namespace Radios
                         NoteInterlockForRefusals();
                     }
                     break;
-                case "InterlockReason":
-                    {
-                        Tracing.TraceLine("InterlockReason:" + r.InterlockReason.ToString(), TraceLevel.Info);
-                    }
-                    break;
                 case "IsMuteLocalAudioWhenRemoteOn":
                     {
                         Tracing.TraceLine("IsMuteLocalAudioWhenRemoteOn:" + r.IsMuteLocalAudioWhenRemoteOn.ToString(), TraceLevel.Info);
@@ -5773,6 +5776,7 @@ namespace Radios
                     Tracing.TraceLine("RFPower:" + theRadio.RFPower, TraceLevel.Info);
                     _XmitPower = theRadio.RFPower;
                     NoteRfPowerEvent(theRadio.RFPower);
+                    PowerHoldOnReport(HeldPower.Transmit);
                     break;
                 case "SimpleVOXEnable":
                     Tracing.TraceLine("SimpleVOXEnable:" + r.SimpleVOXEnable.ToString(), TraceLevel.Info);
@@ -5784,6 +5788,7 @@ namespace Radios
                 case "TransmitSlice":
                     {
                         Slice s = r.TransmitSlice;
+                        EvaluateTransmitHolds("transmit slice changed", null);
                         if (s == null)
                         {
                             Tracing.TraceLine("TransmitSlice:null", TraceLevel.Info);
@@ -5803,6 +5808,22 @@ namespace Radios
                     Tracing.TraceLine("TunePower:" + r.TunePower, TraceLevel.Info);
                     _TunePower = r.TunePower;
                     NoteTunePowerEvent(r.TunePower);
+                    PowerHoldOnReport(HeldPower.Tune);
+                    break;
+                case "TXRFPowerChangesAllowed":
+                case "MaxInternalPaPowerWatts":
+                    NoteTransmitHoldRadioProperty(r, e.PropertyName);
+                    break;
+                case "TXFilterLow":
+                case "TXFilterHigh":
+                case "TXFilterChangesAllowed":
+                    NoteFilterHoldRadioProperty(r, e.PropertyName);
+                    break;
+                case "InterlockReason":
+                    // Two merged lanes each handled this: junk box #1419 traces it, and
+                    // #1418's 60 m filter hold reads it. Both, in that order.
+                    Tracing.TraceLine("InterlockReason:" + r.InterlockReason.ToString(), TraceLevel.Info);
+                    NoteFilterHoldRadioProperty(r, e.PropertyName);
                     break;
                 case "TXAllowed":
                     // See _txAllowedReported: this notification is the proof
@@ -7110,6 +7131,7 @@ namespace Radios
             {
                 mySliceAdded = true;
                 slc.PropertyChanged += new PropertyChangedEventHandler(slicePropertyChangedHandler);
+                slc.PropertyChanged += TransmitHoldSliceChanged;
                 // #1288, decision 8: the transmit offset follows the repeater
                 // direction and size the radio reports, from the moment a slice
                 // of ours arrives (a reconnect brings the direction and size
@@ -7183,6 +7205,7 @@ namespace Radios
                         _TXVFO = SliceToVFO(slc);
                         NoteTransmitSliceAsFound(slc);
                     });
+                    TransmitHoldSliceArrived(slc);   // no property change says it arrived (#1161)
                 }
                 if (slc.Active)
                 {
@@ -9365,6 +9388,7 @@ namespace Radios
                 // #835: as Transmit above; turning tune off is never refused.
                 if (value && RefusedForCheckTeardown("tune")) return;
                 if (value && RefusedForNoCallsign("tune")) return;   // #335
+                if (value && TuneRulesRefusal("tune") != null) return;   // 60 m, carrier outside every channel and the segment (J1)
                 EnqueueTuneWrite(value, "tune", null);
             }
         }
@@ -10179,8 +10203,8 @@ namespace Radios
             q.Enqueue((FunctionDel)(() => { outSlice.RTTYShift = inSlice.RTTYShift; }));
             q.Enqueue((FunctionDel)(() => { outSlice.DIGLOffset = inSlice.DIGLOffset; }));
             q.Enqueue((FunctionDel)(() => { outSlice.DIGUOffset = inSlice.DIGUOffset; }));
-            q.Enqueue((FunctionDel)(() => { outSlice.FilterHigh = inSlice.FilterHigh; }));
-            q.Enqueue((FunctionDel)(() => { outSlice.FilterLow = inSlice.FilterLow; }));
+            q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) outSlice.FilterHigh = inSlice.FilterHigh; }));
+            q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) outSlice.FilterLow = inSlice.FilterLow; }));
             q.Enqueue((FunctionDel)(() => { outSlice.ANFOn = inSlice.ANFOn; }));
             q.Enqueue((FunctionDel)(() => { outSlice.APFOn = inSlice.APFOn; }));
             q.Enqueue((FunctionDel)(() => { outSlice.ANFLevel = inSlice.ANFLevel; }));
@@ -10616,7 +10640,7 @@ namespace Radios
                 if (HasActiveSlice)
                 {
                     NoteOperatorChangedRadioSetting("FilterLow");
-                    q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.FilterLow = value; }), "FilterLow");
+                    q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.ActiveSlice.FilterLow = value; }), "FilterLow");
                 }
             }
         }
@@ -10632,7 +10656,7 @@ namespace Radios
                 if (HasActiveSlice)
                 {
                     NoteOperatorChangedRadioSetting("FilterHigh");
-                    q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.FilterHigh = value; }), "FilterHigh");
+                    q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.ActiveSlice.FilterHigh = value; }), "FilterHigh");
                 }
             }
         }
@@ -10648,7 +10672,7 @@ namespace Radios
             if (HasActiveSlice)
             {
                 NoteOperatorChangedRadioSetting("SetFilter");
-                q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.UpdateFilter(low, high); }), "Filter");
+                q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.ActiveSlice.UpdateFilter(low, high); }), "Filter");
             }
         }
 
@@ -10690,7 +10714,7 @@ namespace Radios
                     return;
                 }
                 int beforeLow = slice.FilterLow, beforeHigh = slice.FilterHigh;
-                slice.UpdateFilter(low, high);
+                using (OurLocalFilterSet()) slice.UpdateFilter(low, high);
                 System.Threading.Interlocked.Increment(ref _rxFilterWritesRun);
                 var result = new FilterApplied(slice.DemodMode ?? "", low, high, beforeLow, beforeHigh, slice.FilterLow, slice.FilterHigh);
                 try { applied?.Invoke(result); }
@@ -12378,7 +12402,7 @@ namespace Radios
             set
             {
                 NoteOperatorChangedRadioSetting("TXFilterLow");
-                q.Enqueue((FunctionDel)(() => { theRadio.TXFilterLow = value; }));
+                q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.TXFilterLow = value; }));
             }
         }
 
@@ -12425,15 +12449,18 @@ namespace Radios
                 int beforeLow = r.TXFilterLow, beforeHigh = r.TXFilterHigh;
                 int wantLow = low ?? beforeLow, wantHigh = high ?? beforeHigh;
                 bool lowMoves = wantLow != beforeLow, highMoves = wantHigh != beforeHigh;
-                if (wantLow < beforeLow)
+                using (OurLocalFilterSet())
                 {
-                    if (lowMoves) r.TXFilterLow = wantLow;
-                    if (highMoves) r.TXFilterHigh = wantHigh;
-                }
-                else
-                {
-                    if (highMoves) r.TXFilterHigh = wantHigh;
-                    if (lowMoves) r.TXFilterLow = wantLow;
+                    if (wantLow < beforeLow)
+                    {
+                        if (lowMoves) r.TXFilterLow = wantLow;
+                        if (highMoves) r.TXFilterHigh = wantHigh;
+                    }
+                    else
+                    {
+                        if (highMoves) r.TXFilterHigh = wantHigh;
+                        if (lowMoves) r.TXFilterLow = wantLow;
+                    }
                 }
                 System.Threading.Interlocked.Increment(ref _txFilterWritesRun);
                 var result = new FilterApplied("TX", wantLow, wantHigh, beforeLow, beforeHigh, r.TXFilterLow, r.TXFilterHigh);
@@ -12451,7 +12478,7 @@ namespace Radios
             set
             {
                 NoteOperatorChangedRadioSetting("TXFilterHigh");
-                q.Enqueue((FunctionDel)(() => { theRadio.TXFilterHigh = value; }));
+                q.Enqueue((FunctionDel)(() => { using (OurLocalFilterSet()) theRadio.TXFilterHigh = value; }));
             }
         }
 
@@ -13080,8 +13107,14 @@ namespace Radios
                 if (tx == null || !await LoopbackSliceCommandAsync(arrangementRadio, arrangementConnection,
                     tx, $"slice set {tx.Index} txant={xvt}", "tx antenna setup").ConfigureAwait(false))
                     throw new InvalidOperationException("tx-antenna-setup-unconfirmed");
+                // A raw command, so it passes the power ceiling here as the
+                // setter in the branch below does (#1161 repair 1): under a 60 m cap
+                // below one unit (an Aurora with a figure under 5 W) the take is
+                // set up at the cap, not at 1. Formed where it is sent, with the
+                // recovery record kept to the value sent (repair round 2, item 1).
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
-                    "transmit set rfpower=1", "RF power setup").ConfigureAwait(false))
+                    () => "transmit set rfpower=" + OffAirSetupPowerAtSend(),
+                    "RF power setup").ConfigureAwait(false))
                     throw new InvalidOperationException("rf-power-setup-unconfirmed");
                 if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
                     "transmit set mon=0", "monitor setup").ConfigureAwait(false))
@@ -13239,8 +13272,12 @@ namespace Radios
             return gain;
         }
 
+        private Task<bool> LoopbackRadioCommandAsync(Radio radio, CommandConnection connection,
+            string command, string purpose) => LoopbackRadioCommandAsync(radio, connection, () => command, purpose);
+
+        /// <param name="form">Forms the command on the queue, where it is sent.</param>
         private async Task<bool> LoopbackRadioCommandAsync(Radio radio, CommandConnection connection,
-            string command, string purpose)
+            Func<string> form, string purpose)
         {
             var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             await IqQueue(() =>
@@ -13248,6 +13285,7 @@ namespace Radios
                 if (!ReferenceEquals(theRadio, radio) || !radio.Connected ||
                     !ReferenceEquals(radio.CurrentCommandConnection, connection))
                     throw new InvalidOperationException("loopback-connection-changed");
+                string command = form();
                 int sent = radio.SendReplyCommand((sequence, code, response) =>
                 {
                     Tracing.TraceLine($"Loopback {purpose}: reply {sequence} {code:X8} {response}", TraceLevel.Info);
@@ -13647,22 +13685,22 @@ namespace Radios
         // A release made inside a check's restore whose power writes have not
         // yet been accepted (Codex round 2, 2026-10-30).
         private volatile bool _dummyLoadReleaseUnconfirmed;
+        // Stepped at every engagement and every release (repair round 7, item 2): an
+        // answer to one episode's floor writes says nothing once that episode is over.
+        private int _dummyLoadEpisode;
 
         public bool DummyLoadMode
         {
             get => _dummyLoadMode;
             set
             {
-                // Dummy load mode IS zero watts, and some radios cannot run at
-                // zero (#859). Refused here so that no route reaches it; the
-                // one way through is ZeroWattException. Turning it off is never
-                // refused.
-                if (value && !_dummyLoadMode && _zeroWattExceptionsOpen == 0 && RadioPowerFloor.Applies(RadioModel))
-                {
-                    Tracing.TraceLine("DummyLoadMode: refused on " + RadioModel + ", which cannot run at zero watts",
-                        TraceLevel.Info);
-                    return;
-                }
+                // Dummy Load mode is a power CEILING: the lowest power the radio
+                // allows, zero or its floor (ruled by Noel 2026-12-15 19:36, the
+                // transmit power caps design, section 11). On a radio that cannot
+                // run at zero (#859) it is no longer refused: it engages and holds
+                // the floor, and says so. Test your microphone, the one way
+                // through ZeroWattException, still runs at zero. Turning it off
+                // is never refused.
                 if (value == _dummyLoadMode)
                 {
                     // A release whose power writes were refused at their run
@@ -13697,17 +13735,62 @@ namespace Radios
                     if (value)
                     {
                         _dummyLoadReleaseUnconfirmed = false;
+                        // A new episode: the guard and the said-once warning
+                        // start fresh (repair round 1, item 2).
+                        lock (_transmitHoldLock) _powerHold.DummyLoadEngaged();
+                        int episode = System.Threading.Interlocked.Increment(ref _dummyLoadEpisode);
                         _savedRFPower = XmitPower;
                         _savedTunePower = TunePower;
-                        XmitPower = 0;
-                        TunePower = 0;
+                        int held = DummyLoadUnitsToHold();
+                        // Zero through Test your microphone's way on a radio with a
+                        // floor holds for the whole episode, band changes included,
+                        // and the floor returns with the release (repair round 2, item 5).
+                        _dummyLoadAtZero = held == 0 && _zeroWattExceptionsOpen > 0;
+                        if (RestoreWriteReplies.Ambient != null)
+                        {
+                            // Inside a check's restore its own replies decide.
+                            XmitPower = held;
+                            TunePower = held;
+                            if (held > 0) SayDummyLoadHeldAtFloor(held);
+                        }
+                        else
+                        {
+                            // The power is claimed held only once the radio accepts
+                            // it (repair round 1, item 4); until then FlexLib's
+                            // cache keeps the power the radio reported.
+                            WritePowerConfirmed(held, held, "DummyLoadMode", failure =>
+                            {
+                                // Only for the episode these writes were made for, and
+                                // only while it is on (repair round 7, item 2): a reply
+                                // that comes after the mode was turned off, or after a
+                                // later engagement, says nothing about the mode now.
+                                if (System.Threading.Volatile.Read(ref _dummyLoadEpisode) != episode)
+                                {
+                                    Tracing.TraceLine("DummyLoadMode: the answer to an earlier episode's power writes ("
+                                        + (failure ?? "accepted") + "); Dummy Load mode is "
+                                        + (_dummyLoadMode ? "on again since" : "off") + ", so nothing is said", TraceLevel.Info);
+                                    return;
+                                }
+                                if (failure == null) { if (held > 0) SayDummyLoadHeldAtFloor(held); }
+                                else SayDummyLoadNotHeld();
+                            });
+                        }
                         _dummyLoadMode = true;
+                        Tracing.TraceLine("DummyLoadMode: on, power held at " + held + " units"
+                            + (held > 0 ? " (this radio's floor)" : "") + "; saved transmit " + _savedRFPower
+                            + ", tune " + _savedTunePower, TraceLevel.Info);
                     }
                     else
                     {
                         _dummyLoadMode = false;
+                        System.Threading.Interlocked.Increment(ref _dummyLoadEpisode);
+                        // Written back through the power chokepoint, so capped
+                        // by the ceiling that applies where the transmit slice
+                        // is now (ruled 2026-12-15 19:38: one release record).
                         XmitPower = _savedRFPower;
                         TunePower = _savedTunePower;
+                        Tracing.TraceLine("DummyLoadMode: off, saved transmit " + _savedRFPower + ", tune "
+                            + _savedTunePower + " written back under the ceiling", TraceLevel.Info);
                         // Inside a restore the release is seen through only when
                         // that restore is Done; until then a retry sends it again.
                         if (RestoreWriteReplies.Ambient is { } replies)
@@ -13725,9 +13808,15 @@ namespace Radios
         // synchronous setter call, like the other setting scopes.
         private int _zeroWattExceptionsOpen;
 
+        // Dummy Load mode engaged at zero through that way: the ceiling stays at
+        // zero for the episode (repair round 2, item 5). Read only while Dummy Load
+        // mode is on, and set again at every engagement, so a release needs no clear.
+        private bool _dummyLoadAtZero;
+
         /// <summary>
-        /// The way past <see cref="DummyLoadMode"/>'s refusal on a radio that
-        /// cannot run at zero, and it opens for one method only:
+        /// The way to zero for <see cref="DummyLoadMode"/> on a radio that cannot
+        /// run at zero (elsewhere it engages at the radio's floor, ruled
+        /// 2026-12-15 19:36), and it opens for one method only:
         /// <see cref="RadioPowerFloor.IsZeroWattException"/>. Any other method
         /// gets a scope that opens nothing. Asked by the check, which holds the
         /// method; nothing else has a method to give it, and a test holds this
@@ -13765,11 +13854,11 @@ namespace Radios
             }
             set
             {
+                // The power caps' chokepoint: never written above the ceiling that applies now.
+                value = ClampToPowerCeiling(value, "XmitPower", rf: true);
                 NoteRadioSettingWritten("XmitPower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
-                // Inside a check's restore the write carries its own reply (round 1030 repairs).
-                string rf = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                EnqueueSettingWrite((FunctionDel)(() => { using (OurPowerWrite()) theRadio.RFPower = value; }),
-                    RadioWrite("rf-power", "transmit set rfpower=" + rf, "transmit", "rfpower", rf));
+                // Formed, and judged against the ceiling again, where it is sent.
+                EnqueuePowerWrite(HeldPower.Transmit, value);
             }
         }
 
@@ -13832,11 +13921,11 @@ namespace Radios
             }
             set
             {
+                // The power caps' chokepoint: never written above the ceiling that applies now.
+                value = ClampToPowerCeiling(value, "TunePower", rf: false);
                 NoteRadioSettingWritten("TunePower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
-                // Inside a check's restore the write carries its own reply (round 1030 repairs).
-                string tune = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                EnqueueSettingWrite((FunctionDel)(() => { using (OurPowerWrite()) theRadio.TunePower = value; }),
-                    RadioWrite("tune-power", "transmit set tunepower=" + tune, "transmit", "tunepower", tune));
+                // Formed, and judged against the ceiling again, where it is sent.
+                EnqueuePowerWrite(HeldPower.Tune, value);
             }
         }
 
@@ -14725,6 +14814,14 @@ namespace Radios
             /// (FlexBase.TransmitRules.cs).
             /// </summary>
             public Func<bool, TransmitVerdict> JudgeTransmitHere;
+            /// <summary>
+            /// The operator's licence settings, for the transmit holds (the power
+            /// caps and the 60 m filter hold, FlexBase.PowerHold.cs): the same
+            /// LicenseConfig the transmit rules judge with. Left unset, or
+            /// returning null, the holds lower nothing and put nothing back
+            /// (Dummy Load mode aside, which needs no licence).
+            /// </summary>
+            public Func<LicenseConfig> OperatorLicense;
             /// <summary>
             /// Station name
             /// </summary>

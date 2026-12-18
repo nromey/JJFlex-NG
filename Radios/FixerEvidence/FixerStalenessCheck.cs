@@ -179,6 +179,16 @@ namespace Radios.Fixer.Evidence
             var changes = new List<string>();
             var cannot = new List<string>();
 
+            // The stored value is compared; the words are said (repair round 9). A
+            // record from before then carries no words, so its value is said the way
+            // a fresh one would be, on what was recorded beside it (an Aurora's power
+            // on the band of the frequency the stage ran on).
+            string StoredSibling(string key) =>
+                result.Settings.FirstOrDefault(x => string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase))?.Value ?? "";
+            string Was(RecordedSetting stored) =>
+                !string.IsNullOrEmpty(stored.Said) ? stored.Said : current.SayStored(stored.Key, stored.Value, StoredSibling);
+            static string Is(RecordedSetting now) => !string.IsNullOrEmpty(now.Said) ? now.Said : now.Value;
+
             foreach (RecordedSetting stored in result.Settings)
             {
                 if (string.IsNullOrEmpty(stored.Value))
@@ -192,14 +202,14 @@ namespace Radios.Fixer.Evidence
                 if (now == null || string.IsNullOrEmpty(now.Value))
                 {
                     cannot.Add(stored.Name + " cannot be checked right now; it was "
-                             + stored.Value + " when this stage ran.");
+                             + Was(stored) + " when this stage ran.");
                     continue;
                 }
 
                 if (!string.Equals(stored.Value, now.Value, StringComparison.Ordinal))
                 {
-                    changes.Add(stored.Name + " changed from " + stored.Value + " to "
-                              + now.Value + ".");
+                    changes.Add(stored.Name + " changed from " + Was(stored) + " to "
+                              + Is(now) + ".");
                 }
             }
 

@@ -133,13 +133,19 @@ namespace Radios.ChainChecks
                 if (noCallsign != null)
                     return TxTuneProbe.Result.NotRun(TxTuneProbe.SkipReason.RefusedByHost, noCallsign);
 
+                int tunePower = ReadTransmitPowerWatts(rig, tuneCarrier: true);
                 FixerTransmitGate.Decision d = gate.Request(
                     gate.RunId, stageId, stageTransmits: true,
                     radioReachable: reachable, rigIsKeyed: keyed,
                     // The power THIS transmit would use: the tune probe keys
                     // the radio's tune carrier, so tune power is the number
                     // the low-power ceiling judges (#180).
-                    transmitPowerWatts: ReadTransmitPowerWatts(rig, tuneCarrier: true));
+                    transmitPowerWatts: tunePower,
+                    // The refusal's words say that setting in watts on this
+                    // radio (repair round 8).
+                    powerScaleForWords: ReadPowerScale(rig),
+                    // ...and the 10 watt limit judges the watts it gives here (J7).
+                    wattsForTheLimit: ReadWattsForTheLimit(rig, tunePower));
 
                 if (!d.Allowed)
                 {
@@ -147,6 +153,16 @@ namespace Radios.ChainChecks
                         + ") — " + d.Explanation, TraceLevel.Warning);
                     return TxTuneProbe.Result.NotRun(SkipFor(d.Why), d.Explanation);
                 }
+
+                // Tune's one transmit rule (ruled by Noel 2026-12-17, night question
+                // J1), asked here as well as at the key (repair round 11, repair 2): a
+                // refusal already known before the countdown sounds no countdown and no
+                // cue, since the count promises RF. The key's own check in RaiseCarrier
+                // stays, for a frequency that moves during the count. Its sentence, said
+                // as it refuses, is the stage's readable result too.
+                string tuneRule = TuneRuleRefusal(rig);
+                if (tuneRule != null)
+                    return TxTuneProbe.Result.NotRun(TxTuneProbe.SkipReason.RefusedByHost, tuneRule);
 
                 // The countdown, UNKEYED, after the grant and before the key
                 // (#255, #261). Stage 2 used to key in total silence while
@@ -236,6 +252,20 @@ namespace Radios.ChainChecks
             try { return radio(); } catch { return null; }
         }
 
+        /// <summary>
+        /// Tune's 60 meter rule for the tune check, before its countdown
+        /// (<see cref="FlexBase.TuneRulesRefusal"/>): null when the tune carrier may
+        /// go ahead, else the sentence it was refused with (traced and spoken as the
+        /// key's check speaks it). A rule that cannot be asked admits, as the rule
+        /// itself does; the key's check still asks.
+        /// </summary>
+        internal static string TuneRuleRefusal(FlexBase rig)
+        {
+            if (rig == null) return null;
+            try { return rig.TuneRulesRefusal("the tune carrier, before the tune check's countdown"); }
+            catch { return null; }
+        }
+
         internal static bool ReadKeyed(FlexBase rig)
         {
             if (rig == null) return false;
@@ -255,10 +285,48 @@ namespace Radios.ChainChecks
         /// ceiling, and fail-open is the one direction this reader must not
         /// fail in.
         /// </summary>
+        /// <remarks>
+        /// <b>What it returns is the 0 to 100 SETTING</b>, which is watts only where
+        /// a setting of 100 is 100 W. The gate's comparison with its 10 W ceiling is
+        /// left exactly as it is here (#1448 waits for Noel's word). For WORDS, a
+        /// sentence or an audit line that says this setting in watts, read
+        /// <see cref="ReadPowerScale"/> beside it and say it through
+        /// <see cref="TxPowerPhrasing"/> (junk box batch 34 lane B, repair round 8).
+        /// </remarks>
         internal static int ReadTransmitPowerWatts(FlexBase rig, bool tuneCarrier)
         {
             if (rig == null) return -1;
             try { return tuneCarrier ? rig.TunePower : rig.XmitPower; }
+            catch { return -1; }
+        }
+
+        /// <summary>
+        /// The radio's power scale, FOR WORDS ONLY: what a power setting read by
+        /// <see cref="ReadTransmitPowerWatts"/> means in watts on the band our transmit
+        /// slice is on (<see cref="FlexBase.TransmitPowerWordsScale"/>; repair round 9:
+        /// on an Aurora 500 W on HF and 200 W on 6 meters, where round 8 said the HF
+        /// figure everywhere). Never read by a gate. With no radio, the 100 W scale (the
+        /// setting is unreadable then anyway); with a radio that cannot be asked, not
+        /// known, so the setting is said as a percent rather than guessed.
+        /// </summary>
+        internal static PowerWordsScale ReadPowerScale(FlexBase rig)
+        {
+            if (rig == null) return PowerWordsScale.Standard;
+            try { return rig.TransmitPowerWordsScale(); }
+            catch { return PowerWordsScale.NotReadable; }
+        }
+
+        /// <summary>
+        /// What a power setting read by <see cref="ReadTransmitPowerWatts"/> is in watts
+        /// for the gate's 10 watt limit (<see cref="FlexBase.WattsForTheLowPowerLimit"/>;
+        /// ruled by Noel 2026-12-17, night question J7): on an Aurora the published
+        /// figure for the band, on a 100 W radio the setting. With no radio, or one that
+        /// cannot be asked, -1, and the gate compares the setting.
+        /// </summary>
+        internal static int ReadWattsForTheLimit(FlexBase rig, int setting)
+        {
+            if (rig == null || setting < 0) return -1;
+            try { return rig.WattsForTheLowPowerLimit(setting); }
             catch { return -1; }
         }
     }

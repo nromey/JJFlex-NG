@@ -78,12 +78,19 @@ namespace Radios.Tests
             int at = source.IndexOf("\"rf-power-setting\"", StringComparison.Ordinal);
             Assert.True(at >= 0, "TxChainFacts no longer collects rf-power-setting");
 
-            // The probe body, up to the end of that statement.
-            int end = source.IndexOf("));", at, StringComparison.Ordinal);
+            // The probe body, up to the end of its fact.
+            int end = source.IndexOf("\"the radio\");", at, StringComparison.Ordinal);
             Assert.True(end > at, "could not find the end of the rf-power-setting probe");
             string probe = source.Substring(at, end - at);
 
-            Assert.Contains("TxPowerPhrasing.SettingUnits", probe);
+            // The number beside the unit word is the watts the setting gives on the
+            // transmit band, not the bare setting (junk box batch 34 lane B, rounds 8
+            // and 9), and its unit word is TxPowerPhrasing's: SettingUnits where the
+            // watts are known, its percent where they are not.
+            Assert.Contains("rig.TransmitPowerWordsScale()", probe);
+            Assert.Contains("TxPowerPhrasing.FactValue(rig.XmitPower, words)", probe);
+            Assert.Contains("TxPowerPhrasing.FactUnits(words)", probe);
+            Assert.Equal(TxPowerPhrasing.SettingUnits, TxPowerPhrasing.FactUnits(PowerWordsScale.Standard));
             Assert.DoesNotContain("\"percent\"", probe);
             Assert.DoesNotContain("\"watts\"", probe);
         }

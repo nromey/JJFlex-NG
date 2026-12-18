@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -2138,7 +2138,7 @@ namespace Radios
                 }
             });
 
-            Section(sb, "Transmit settings", () => AppendTransmitSettings(sb, radio));
+            Section(sb, "Transmit settings", () => AppendTransmitSettings(sb, radio, ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig)));
 
             Section(sb, "CW settings", () =>
             {
@@ -2213,11 +2213,18 @@ namespace Radios
         /// its scale ("of 100"), as the restore capture writes the same
         /// quantities; a bare number could be read as watts or decibels.
         /// </summary>
-        internal static void AppendTransmitSettings(StringBuilder sb, Radio radio)
+        /// <remarks>The two powers are SETTINGS, 0 to 100, said as the watts they
+        /// give on <paramref name="scale"/> (the band the transmit slice is on), with
+        /// the setting beside the watts where the two differ (an Aurora), because a
+        /// person may set the radio again from this file and its control takes the
+        /// setting (repair rounds 8 and 9). Where that band is not known on an Aurora,
+        /// the setting alone.</remarks>
+        internal static void AppendTransmitSettings(StringBuilder sb, Radio radio, PowerWordsScale? scale = null)
         {
             if (radio == null) { sb.AppendLine("Not readable: no radio."); return; }
-            sb.AppendLine($"RF power: {radio.RFPower} watts");
-            sb.AppendLine($"Tune power: {radio.TunePower} watts");
+            PowerWordsScale s = scale ?? PowerWordsScale.Standard;
+            sb.AppendLine($"RF power: {ChainChecks.TxPowerPhrasing.ForTheExport(radio.RFPower, s)}");
+            sb.AppendLine($"Tune power: {ChainChecks.TxPowerPhrasing.ForTheExport(radio.TunePower, s)}");
             sb.AppendLine($"Mic gain: {OfHundred(radio.MicLevel)}");
             sb.AppendLine($"Mic boost: {OnOff(radio.MicBoost)}");
             sb.AppendLine($"Mic bias: {OnOff(radio.MicBias)}");
@@ -2486,8 +2493,14 @@ namespace Radios
         /// one in frequency order. Each read is guarded on its own, as the
         /// settings are.
         /// </summary>
-        internal static void AddMemoryLines(List<SettingLine> memLines, int n, Memory m)
+        /// <param name="wordsAt">What a power setting is in watts at a frequency, in a
+        /// mode, on this radio, so the memory's power is said on the memory's OWN band and
+        /// in its own mode (repair rounds 9 and 10: on an Aurora a memory on 6 meters is
+        /// 200 W at 100, one on HF 500 W, one in AM a percent). Null is the 100 W scale.</param>
+        internal static void AddMemoryLines(List<SettingLine> memLines, int n, Memory m,
+                                            Func<ulong?, string, PowerWordsScale> wordsAt = null)
         {
+            PowerWordsScale powerScale = MemoryWords(m, wordsAt);
             string p = "memory " + n + " ";
             void Mem(string key, Func<string> read)
             {
@@ -2511,10 +2524,36 @@ namespace Radios
             Mem(p + "tone mode", () => m.ToneMode.ToString());
             Mem(p + "tone value", () => ToneValue(m.ToneMode, m.ToneValue));
             Mem(p + "squelch", () => m.SquelchOn ? "on, level " + OfHundred(m.SquelchLevel) : "off");
-            Mem(p + "rf power", () => m.RFPower + " watts");
+            // A setting, said as the watts it gives on this radio (repair round 8).
+            Mem(p + "rf power", () => ChainChecks.TxPowerPhrasing.ForTheExport(m.RFPower, powerScale));
             Mem(p + "rx filter low", () => m.RXFilterLow + " hertz");
             Mem(p + "rx filter high", () => m.RXFilterHigh + " hertz");
         }
+
+        /// <summary>The words scale on <paramref name="m"/>'s own frequency and in its own
+        /// mode (repair rounds 9 and 10); the 100 W scale with no reader, and not known when
+        /// the read fails.</summary>
+        private static PowerWordsScale MemoryWords(Memory m, Func<ulong?, string, PowerWordsScale> wordsAt)
+        {
+            if (wordsAt == null) return PowerWordsScale.Standard;
+            try
+            {
+                double mhz = m.Freq;
+                ulong? hz = mhz > 0 && !double.IsNaN(mhz) && !double.IsInfinity(mhz)
+                    ? (ulong)Math.Round(mhz * 1_000_000d) : null;
+                return wordsAt(hz, m.Mode);
+            }
+            catch { return PowerWordsScale.NotReadable; }
+        }
+
+        /// <summary>The radio's words scale at a frequency in a mode, guarded (repair
+        /// rounds 9 and 10).</summary>
+        private static Func<ulong?, string, PowerWordsScale> PowerWordsAtOf(FlexBase rig) => (hz, mode) =>
+        {
+            if (rig == null) return PowerWordsScale.Standard;
+            try { return rig.PowerWordsScaleAt(hz, mode); }
+            catch { return PowerWordsScale.NotReadable; }
+        };
 
         /// <summary>
         /// Read every setting the capture records, from the radio's own
@@ -2551,8 +2590,12 @@ namespace Radios
             Key("mic profile selected", () => radio.ProfileMICSelection);
 
             // Transmit chain.
-            Key("rf power", () => radio.RFPower + " watts");
-            Key("tune power", () => radio.TunePower + " watts");
+            // Settings, said as the watts they give on the band the transmit slice is
+            // on, with the setting beside them where the two differ (repair rounds 8
+            // and 9).
+            PowerWordsScale powerScale = ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig);
+            Key("rf power", () => ChainChecks.TxPowerPhrasing.ForTheExport(radio.RFPower, powerScale));
+            Key("tune power", () => ChainChecks.TxPowerPhrasing.ForTheExport(radio.TunePower, powerScale));
             Key("mic input", () => radio.MicInput);
             Key("mic gain", () => OfHundred(radio.MicLevel));
             Key("mic boost", () => OnOff(radio.MicBoost));
@@ -3141,7 +3184,7 @@ namespace Radios
                 foreach (var m in mems ?? new List<Memory>())
                 {
                     n++;
-                    AddMemoryLines(memLines, n, m);
+                    AddMemoryLines(memLines, n, m, PowerWordsAtOf(rig));
                 }
             }
             AppendSettingLines(sb, memLines);

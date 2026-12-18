@@ -297,12 +297,15 @@ public partial class FlexBase
         var reply = new TaskCompletionSource<StationConnect.CommandReply>(TaskCreationOptions.RunContinuationsAsynchronously);
         string command = write.RestoreCommand;
         string cachedBefore = Listenback.FlexLibRestoreCache.Read(radio, write);
+        var ticket = PowerWriteGoingOut(write);
         string refusal = SendRadioCommandWithReply(radio, command, r =>
         {
-            if (r.Acknowledged) AcceptIntoFlexLibCache(radio, write, cachedBefore, "Check restore");
+            if (r.Acknowledged) { NoteRadioTookPower(write, ticket); AcceptIntoFlexLibCache(radio, write, cachedBefore, replies.Who); }
+            else NotePowerWriteAnswered(ticket);
+            replies.Observe(command, r, null);
             reply.TrySetResult(r);
         });
-        if (refusal != null) replies.NotSent(command, refusal);
+        if (refusal != null) { NotePowerWriteAnswered(ticket); replies.NotSent(command, refusal); replies.Observe(command, null, refusal); }
         else replies.Sent(command, reply.Task);
     }
 
@@ -310,7 +313,7 @@ public partial class FlexBase
     private static void AcceptIntoFlexLibCache(Radio radio, Listenback.SavedRadioSetting write, string cachedBefore, string who)
     {
         string note;
-        try { note = Listenback.FlexLibRestoreCache.Accept(radio, write, cachedBefore); }
+        try { note = PublishIntoFlexLibCache(radio, write, cachedBefore); }
         catch (Exception ex) { note = "cache-update-failed: " + ex.Message; }
         Tracing.TraceLine(who + " '" + write.RestoreCommand + "' accepted; FlexLib cache " + note, System.Diagnostics.TraceLevel.Info);
     }
@@ -327,9 +330,34 @@ public partial class FlexBase
         private readonly System.Collections.Generic.List<(string Command, Task<StationConnect.CommandReply> Reply)> _sent = new();
         private string _notSent;
 
-        private RestoreWriteReplies() { _previous = t_ambient; t_ambient = this; }
+        private RestoreWriteReplies(string who) { _previous = t_ambient; t_ambient = this; Who = who; }
 
-        internal static RestoreWriteReplies Open() => new();
+        internal static RestoreWriteReplies Open() => new("Check restore");
+
+        /// <summary>
+        /// The same reply-bearing writes for the transmit holds (#1161, repair
+        /// round 1, item 4): a hold's power write leaves FlexLib's cache, and so
+        /// the power the backstop reads, where the radio last reported it until
+        /// the radio accepts the write. <paramref name="observer"/> is told of each
+        /// write's outcome as it happens, on the thread that delivers it: the
+        /// command, then the reply, or null and why it was not sent.
+        /// </summary>
+        internal static RestoreWriteReplies OpenForHold(Action<string, StationConnect.CommandReply, string> observer) =>
+            new("Transmit hold") { _observer = observer };
+
+        /// <summary>Whose writes these are, for the cache trace.</summary>
+        internal string Who { get; }
+
+        /// <summary>A transmit hold's own writes, as against a check's put-back.</summary>
+        internal bool ForHold => _observer != null;
+
+        private Action<string, StationConnect.CommandReply, string> _observer;
+
+        internal void Observe(string command, StationConnect.CommandReply reply, string notSent)
+        {
+            try { _observer?.Invoke(command, reply, notSent); }
+            catch (Exception ex) { Tracing.TraceLine(Who + ": a write's observer threw: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
+        }
         internal static RestoreWriteReplies Ambient => t_ambient;
         public void Dispose() { if (ReferenceEquals(t_ambient, this)) t_ambient = _previous; }
 

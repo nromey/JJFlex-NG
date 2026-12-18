@@ -354,6 +354,12 @@
                          longer promises power limits, which are not built. -->
                     <CheckBox x:Name="EnforceTxRulesCheckbox"
                               Margin="0,8,0,0"/>
+                    <!-- #1161: whether the transmit holds say when they lower
+                         power or narrow a filter, and when they put it back.
+                         Per operator; it silences those sentences only, never
+                         the hold. Words from the Lexicon in code (DRAFT). -->
+                    <CheckBox x:Name="SayTransmitHoldChangesCheckbox"
+                              Margin="0,8,0,0"/>
                 </StackPanel>
             </TabItem>
 
@@ -1154,6 +1160,34 @@
                             <TextBlock TextWrapping="Wrap" Margin="20,0,0,4"
                                        Style="{StaticResource DialogLabel}"
                                        Text="One S-unit is 6 dB — a factor of four in power hiding inside a single reading. S-units are the comfortable everyday scale; dBm is the one to pick when you are comparing antennas, or asking whether a signal really did get stronger. Ctrl+S reads the meter in whichever you choose here, and says the unit either way."/>
+                        </StackPanel>
+                    </GroupBox>
+                    <!-- #1161: this radio's two 60 meter power figures, the
+                         most power the app lets it transmit on the channels and
+                         in the segment. Per radio, because they describe the
+                         station's antenna, not the person. Editable with no
+                         radio connected: settings are intents. Words from the
+                         Lexicon in code (DRAFT). -->
+                    <GroupBox x:Name="SixtyMeterPowerGroup" Margin="0,4,0,8">
+                        <StackPanel Margin="4">
+                            <TextBlock x:Name="SixtyMeterPowerIntro" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <controls:DecorativeText x:Name="SixtyMeterChannelCapLabel"
+                                           VerticalAlignment="Center"
+                                           Style="{StaticResource DialogLabel}" Margin="0,0,8,0"/>
+                                <TextBox x:Name="SixtyMeterChannelCapBox" Width="90"
+                                         Style="{StaticResource DialogTextBox}"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                <controls:DecorativeText x:Name="SixtyMeterSegmentCapLabel"
+                                           VerticalAlignment="Center"
+                                           Style="{StaticResource DialogLabel}" Margin="0,0,8,0"/>
+                                <TextBox x:Name="SixtyMeterSegmentCapBox" Width="90"
+                                         Style="{StaticResource DialogTextBox}"/>
+                            </StackPanel>
+                            <Button x:Name="SixtyMeterPart97Button" HorizontalAlignment="Left"
+                                    Margin="0,4,0,4" Padding="8,2"
+                                    Click="SixtyMeterPart97Button_Click"/>
                         </StackPanel>
                     </GroupBox>
                     <GroupBox Header="Connection over SmartLink" Margin="0,4,0,8"

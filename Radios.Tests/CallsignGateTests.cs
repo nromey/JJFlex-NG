@@ -424,7 +424,10 @@ public sealed class CallsignGateTests : IDisposable
             // (the callsign, then tune power) and then the lockout; pinned just below.
             ("JJFlexWpf/MainWindow.xaml.cs", "ZeroPowerDoors.RefuseTunerStart(RigControl, \"the antenna tuner\")"),
             ("JJFlexWpf/ZeroPowerDoors.cs", "|| RefuseTunePress(rig, door, afterMenu)"),
-            ("JJFlexWpf/MainWindow.xaml.cs", "ZeroPowerDoors.RefuseTunePress(RigControl, \"the tune carrier\")"),
+            // Repair round 10 (J1): the carrier's door asks the callsign and tune power
+            // first, through RefuseTunePress, then Tune's 60 m rule.
+            ("JJFlexWpf/MainWindow.xaml.cs", "ZeroPowerDoors.RefuseTuneCarrierPress(RigControl, \"the tune carrier\")"),
+            ("JJFlexWpf/ZeroPowerDoors.cs", "=> RefuseTunePress(rig, door, afterMenu) || RefuseTuneOnSixtyMeters(rig, door, afterMenu);"),
             ("JJFlexWpf/NativeMenuBar.cs", "ZeroPowerDoors.RefuseTunePress(Rig, \"the tune menu\", afterMenu: true)"),
             ("JJFlexWpf/NativeMenuBar.cs", "ZeroPowerDoors.RefuseTunePress(Rig, \"the ATU menu\", afterMenu: true)"),
             ("JJFlexWpf/VoiceMessageSender.cs", "RefuseSendDoor(rig, \"a message key\")"),

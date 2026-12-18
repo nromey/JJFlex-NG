@@ -117,6 +117,37 @@ public partial class FlexBase
     }
 
     private RadioRecoveryStore IqRecovery =>new(Path.Combine(RadioConfig.AppDataRoot, "listenback-recovery"));
+    /// <summary>The off-air take being arranged and its store, while its setup runs:
+    /// the record its power setup keeps true (repair round 2, item 1).</summary>
+    private (RadioRecoverySnapshot Snapshot, RadioRecoveryStore Store)? _offAirPowerRecord;
+
+    /// <summary>
+    /// The off-air take's power setup, formed on the queue where it is sent: 1
+    /// unit, or the power ceiling that applies then when it is lower (repair round
+    /// 2, item 1). The recovery record names the value requested; when that is not
+    /// the value about to be sent (the ceiling changed after the record was made),
+    /// the record is rewritten first, so no mutating command precedes its durable
+    /// write and a crash recovery never compares the radio with a value it was not
+    /// asked for.
+    /// </summary>
+    private string OffAirSetupPowerAtSend()
+    {
+        string value = ClampToPowerCeiling(1, "off-air take setup XmitPower at its send", rf: true).ToString(CultureInfo.InvariantCulture);
+        if (_offAirPowerRecord is { } record)
+        {
+            var (snapshot, store) = record;
+            int at = snapshot.Settings.FindIndex(s => s.Name == "rf-power");
+            if (at >= 0 && snapshot.Settings[at].RequestedValue != value)
+            {
+                JJTrace.Tracing.TraceLine("Off-air take: the power setup is " + value + ", not the " + snapshot.Settings[at].RequestedValue
+                    + " recorded; the recovery record is rewritten before it is sent", System.Diagnostics.TraceLevel.Info);
+                snapshot.Settings[at] = snapshot.Settings[at] with { RequestedValue = value };
+                store.Save(snapshot);
+            }
+        }
+        return value;
+    }
+
     public RadioRecoverySnapshot PendingListenbackRecovery => theRadio == null ? null : IqRecovery.Find(theRadio.Serial);
     public Func<RadioRecoverySnapshot> CaptureListenbackRecoveryReader()
     {
@@ -327,7 +358,10 @@ public partial class FlexBase
                     }
                 string priorPower = ListenbackPrior("rf-power", radio.RFPower.ToString(CultureInfo.InvariantCulture));
                 string priorMonitor = ListenbackPrior("monitor", radio.TXMonitor ? "1" : "0");
-                snapshot.Settings.Add(new("rf-power", priorPower, $"transmit set rfpower={priorPower}", "transmit", "rfpower", RequestedValue: "1"));
+                // The take's setup writes 1, or the power ceiling when that is
+                // lower (a 60 m cap below one unit), so the value requested is that one.
+                string requestedPower = ClampToPowerCeiling(1, "off-air take record XmitPower", rf: true).ToString(CultureInfo.InvariantCulture);
+                snapshot.Settings.Add(new("rf-power", priorPower, $"transmit set rfpower={priorPower}", "transmit", "rfpower", RequestedValue: requestedPower));
                 snapshot.Settings.Add(new("monitor", priorMonitor, "transmit set mon=" + priorMonitor, "transmit", "sb_monitor", RequestedValue: "0"));
                 var band = findAnyValidXvtr();
                 if (band != null)
@@ -369,7 +403,11 @@ public partial class FlexBase
             var diagnosticResources = new LoopbackSliceResources(before, beforePans);
             if (options.OffAir)
             {
-                if (!await ArrangeLoopbackAsync(priorFullDuplex, earsAudible: false).ConfigureAwait(false))
+                bool arranged;
+                _offAirPowerRecord = (snapshot, store);
+                try { arranged = await ArrangeLoopbackAsync(priorFullDuplex, earsAudible: false).ConfigureAwait(false); }
+                finally { _offAirPowerRecord = null; }
+                if (!arranged)
                 {
                     snapshot.ResourceCreationPending = false; store.Save(snapshot);
                     throw new InvalidOperationException(_lbSetupFailure ?? "arrangement-refused");
@@ -925,14 +963,31 @@ public partial class FlexBase
                         && setting.RestoreCommand.StartsWith("slice remove ", StringComparison.Ordinal)
                         ? Current(setting) as Slice : null;
                     long leavingMark = leaving != null ? NoteRemovingSlice(leaving) : 0;
+                    // The power restore is a raw command, so it passes the power
+                    // ceiling here, at the write's run, as the setter does: a
+                    // value above the ceiling that applies now is restored AT
+                    // the ceiling (#1161 repair 1).
+                    if (setting.Name == "rf-power" && int.TryParse(setting.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int priorRf))
+                    {
+                        int cappedRf = ClampToPowerCeiling(priorRf, "off-air restore XmitPower", rf: true);
+                        if (cappedRf != priorRf)
+                        {
+                            string capped = cappedRf.ToString(CultureInfo.InvariantCulture);
+                            trace.Write("capped", new { setting.Name, From = setting.Value, To = capped });
+                            setting = setting with { Value = capped, RestoreCommand = "transmit set rfpower=" + capped };
+                        }
+                    }
                     trace.Write("sending", new { setting.Name, Command = setting.RestoreCommand });
                     // #835, 2026-10-29 item 1: what FlexLib's cache held just
                     // before this restore, so the reply can tell whether anything
                     // else wrote the cache while the command was out.
                     string cachedBefore = FlexLibRestoreCache.Read(radio, setting);
+                    var ticket = PowerWriteGoingOut(setting);
                     int sequence = radio.SendReplyCommand((sequence, code, text) =>
                     {
                         trace.Write("reply", new { setting.Name, Sequence = sequence, Code = code.ToString("X8"), Text = text });
+                        if (code == 0) NoteRadioTookPower(setting, ticket);
+                        else NotePowerWriteAnswered(ticket);
                         if (code != 0 && leaving != null) ClearRemovingSlice(leaving, leavingMark);
                         if (code == 0 && setting.Name == "full-duplex")
                             AcceptFullDuplexReply(radio, connection, setting.Value == "1");
@@ -942,9 +997,10 @@ public partial class FlexBase
                         // restored setting) as it really is.
                         if (code == 0 && setting.StatusKey != "" && Connected())
                             trace.Write("cache", new { setting.Name,
-                                Note = FlexLibRestoreCache.Accept(radio, setting, cachedBefore) });
+                                Note = PublishIntoFlexLibCache(radio, setting, cachedBefore) });
                         reply.TrySetResult(code == 0);
                     }, setting.RestoreCommand);
+                    if (sequence == 0) NotePowerWriteAnswered(ticket);
                     if (sequence == 0 && leaving != null) ClearRemovingSlice(leaving, leavingMark);
                     trace.Write("sent", new { setting.Name, Sequence = sequence, Command = setting.RestoreCommand });
                 }).ConfigureAwait(false);

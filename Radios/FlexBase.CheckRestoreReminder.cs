@@ -68,6 +68,14 @@ namespace Radios
         private readonly List<(CheckRestorations.Entry Entry, CheckPutBack Item)> _checkPutBackPlan = new();
 
         /// <summary>
+        /// Restores whose check set transmit power to zero when it already read zero
+        /// (repair round 4, item 3): nothing to put back, so not in the plan above,
+        /// but still the check's zero, which the power hold keeps while the entry is
+        /// held (<c>CheckOwnsZeroTransmitPower</c>). Under <see cref="_checkPutBackGate"/>.
+        /// </summary>
+        private readonly List<CheckRestorations.Entry> _checkZeroAlreadyThere = new();
+
+        /// <summary>
         /// Say what <paramref name="entry"/>, a restore an audio check has
         /// registered with <see cref="CheckRestorations"/>, puts back: each
         /// station-wide setting it changed, with its original value and the
@@ -79,18 +87,68 @@ namespace Radios
         public void DescribeCheckPutBack(CheckRestorations.Entry? entry, params CheckPutBack[] items)
         {
             if (entry == null || items == null) return;
+            // What the release will really put back (repair round 6, item 2): under
+            // the operator's Dummy Load mode on a floored radio, the floor, not a
+            // displayed zero below it. Read before the gate, and never throws.
+            int floor = DummyLoadFloorThePutBackKeeps();
+            items = items.Select(i => AsThePutBackWritesIt(i, floor)).ToArray();
             lock (_checkPutBackGate)
             {
                 // An entry that has put its setting back owes nothing any more.
                 _checkPutBackPlan.RemoveAll(p => PutBackDone(p.Entry));
                 _checkPutBackDescribed.RemoveWhere(PutBackDone);
+                _checkZeroAlreadyThere.RemoveAll(PutBackDone);
                 foreach (var item in items)
+                {
                     if (item != null && item.Changed) _checkPutBackPlan.Add((entry, item));
+                    else if (item != null && item.Setting == CheckPutBack.RfPower && item.CheckSet == "0")
+                        _checkZeroAlreadyThere.Add(entry);
+                }
                 // Described, even when nothing in it really changed: what it
                 // owes after a disconnect is exactly the list above (round 1030
                 // repair TD, D2), so it is never "a restore nobody can name".
                 _checkPutBackDescribed.Add(entry);
             }
+        }
+
+        /// <summary>
+        /// The floor the operator's Dummy Load mode holds, which a check's power
+        /// put-back is never written below (<see cref="PutBackAtLeastDummyLoadsFloor"/>);
+        /// 0 off Dummy Load mode, on a radio that runs at zero, or when it cannot be read.
+        /// </summary>
+        private int DummyLoadFloorThePutBackKeeps()
+        {
+            if (!_dummyLoadMode) return 0;
+            try
+            {
+                var c = CurrentPowerCeilingForBoth();
+                return c.Reason == PowerCeilingReason.DummyLoad && c.Units > 0 ? c.Units : 0;
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("Check put-back: Dummy Load mode's floor unreadable: " + ex.Message, TraceLevel.Warning);
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// A power item as the release will write it back (repair round 6, item 2).
+        /// Codex's re-check of round 5: on a FLEX-6300 under the operator's own Dummy
+        /// Load mode with the display at zero, Test your microphone recorded
+        /// <c>Power(0, 0)</c>, a change of nothing, so a link dropped before the
+        /// put-back left no debt, and the reconnect owed nothing, while the release
+        /// would have written the 1 watt floor. The original is raised to that floor,
+        /// so the debt names the value the put-back really owes.
+        /// </summary>
+        private static CheckPutBack AsThePutBackWritesIt(CheckPutBack item, int floor)
+        {
+            if (item == null || floor <= 0) return item!;
+            if (item.Setting != CheckPutBack.RfPower && item.Setting != CheckPutBack.TunePower) return item;
+            if (!int.TryParse(item.Original, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int original) || original >= floor) return item;
+            Tracing.TraceLine("Check put-back: " + item + " is owed as " + floor
+                + ", the floor Dummy Load mode holds, which the put-back writes", TraceLevel.Info);
+            return item with { Original = CheckPutBack.Num(floor) };
         }
 
         /// <summary>
@@ -600,15 +658,21 @@ namespace Radios
             Listenback.SavedRadioSetting? echo = null;
             switch (item.Setting)
             {
+                // The power put-backs are raw commands, so they pass the power
+                // ceiling here, at the write's run, as the setters do: a value
+                // above the ceiling that applies now goes out AT the ceiling
+                // (#1161 repair 1; the setter chokepoint never saw these).
                 case CheckPutBack.RfPower when Int(v, out int power):
-                    command = "transmit set rfpower=" + power.ToString(CultureInfo.InvariantCulture);
-                    echo = RadioWrite(item.Setting, command, "transmit", "rfpower", power.ToString(CultureInfo.InvariantCulture));
-                    announce = () => NoteRadioSettingWritten("XmitPower", v);
+                    string rf = ClampToPowerCeiling(power, "check put-back XmitPower", rf: true).ToString(CultureInfo.InvariantCulture);
+                    command = "transmit set rfpower=" + rf;
+                    echo = RadioWrite(item.Setting, command, "transmit", "rfpower", rf);
+                    announce = () => NoteRadioSettingWritten("XmitPower", rf);
                     break;
                 case CheckPutBack.TunePower when Int(v, out int tune):
-                    command = "transmit set tunepower=" + tune.ToString(CultureInfo.InvariantCulture);
-                    echo = RadioWrite(item.Setting, command, "transmit", "tunepower", tune.ToString(CultureInfo.InvariantCulture));
-                    announce = () => NoteRadioSettingWritten("TunePower", v);
+                    string tp = ClampToPowerCeiling(tune, "check put-back TunePower", rf: false).ToString(CultureInfo.InvariantCulture);
+                    command = "transmit set tunepower=" + tp;
+                    echo = RadioWrite(item.Setting, command, "transmit", "tunepower", tp);
+                    announce = () => NoteRadioSettingWritten("TunePower", tp);
                     break;
                 case CheckPutBack.Monitor:
                     command = "transmit set mon=" + (v == "1" ? "1" : "0");
@@ -644,15 +708,18 @@ namespace Radios
             if (command == null) return (PutBackSend.NotSent, "nothing here can write it");
             if (announce != null) using (AppInitiatedSettingChanges()) announce();
             string? cachedBefore = echo != null ? Listenback.FlexLibRestoreCache.Read(radio, echo) : null;
+            var ticket = PowerWriteGoingOut(echo!);
             string? refusal = SendRadioCommandWithReply(radio, command, r =>
             {
                 if (r.Acknowledged)
                 {
                     accepted?.Invoke();
-                    if (echo != null) AcceptIntoFlexLibCache(radio, echo, cachedBefore!, "Check put-back");
+                    if (echo != null) { NoteRadioTookPower(echo, ticket); AcceptIntoFlexLibCache(radio, echo, cachedBefore!, "Check put-back"); }
                 }
+                else NotePowerWriteAnswered(ticket);
                 reply.TrySetResult(r);
             });
+            if (refusal != null) NotePowerWriteAnswered(ticket);
             return refusal == null ? (PutBackSend.Accepted, command) : (PutBackSend.NotSent, "'" + command + "' was not sent: " + refusal);
         }
 

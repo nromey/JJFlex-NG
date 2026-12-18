@@ -7803,7 +7803,7 @@ public partial class MainWindow : UserControl
         // button checked, and of everything below, so a refused press tells
         // nothing it keyed. The button has flipped itself by now, so it goes
         // back. This is not the hold: tune is not held, by ruling of 2026-10-22.
-        if (!RigControl.TxTune && ZeroPowerDoors.RefuseTunePress(RigControl, "the tune carrier"))
+        if (!RigControl.TxTune && ZeroPowerDoors.RefuseTuneCarrierPress(RigControl, "the tune carrier"))
         {
             if (TuneToggleButton != null) TuneToggleButton.IsChecked = false;
             return;

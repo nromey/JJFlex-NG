@@ -77,8 +77,15 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         Assert.Equal(1, Sent(c, "xmit 1"));
     }
 
+    /// <summary>
+    /// Tune is never asked the application's judge (the lockout and the 60 m rules for a
+    /// key). Repair round 10 (J1, ruled 2026-12-17) gave it one 60 m rule of its own, the
+    /// carrier outside every channel and the segment, judged in the radio layer from the
+    /// operator's licence settings (<see cref="TuneSixtyMeterRuleTests"/>); with no licence
+    /// handed in, as here, that rule admits, so this still pins the exemption.
+    /// </summary>
     [Fact]
-    public void Tune_is_never_asked()
+    public void Tune_is_never_asked_the_judge_a_key_is_asked()
     {
         using var c = Judged();
         int before = Sent(c, "tune");
@@ -340,6 +347,13 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         Assert.Contains("&& RefusedByTransmitRules(\"VOX\", spokenPrefix:", flex, StringComparison.Ordinal);
         Assert.Contains("&& RefusedByTransmitRules(\"CW break-in\", spokenPrefix:", flex, StringComparison.Ordinal);
         Assert.DoesNotContain("RefusedByTransmitRules(\"tune\")", flex, StringComparison.Ordinal);
+        // Repair round 10 (J1), on purpose: the tune setter asks Tune's own 60 m rule, right
+        // after the callsign, and the antenna tuner still asks nothing.
+        int tuneCallsign = flex.IndexOf("if (value && RefusedForNoCallsign(\"tune\")) return;   // #335\n", StringComparison.Ordinal);
+        int tuneRule = flex.IndexOf("if (value && TuneRulesRefusal(\"tune\") != null) return;", StringComparison.Ordinal);
+        Assert.True(tuneCallsign > 0 && tuneRule > tuneCallsign && tuneRule - tuneCallsign < 200, "the tune setter asks its 60 m rule after the callsign");
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(flex, "TuneRulesRefusal\\("));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(Src("Radios/TransmitKillSwitch.cs"), "TuneRulesRefusal\\("));
         Assert.DoesNotContain("RefusedByTransmitRules", Src("Radios/FlexBase.RemoteAudio.cs"), StringComparison.Ordinal);
 
         // Repair round 5 (J3), changed on purpose: both audio stages ask the rules through
@@ -385,10 +399,13 @@ public sealed class TransmitRulesChokepointTests : IDisposable
         // the operator's Yes, which asks silently with it and refuses without it; and its key
         // is still rig.Transmit = true, inside a marker set and cleared around that one write.
         // Junk box batch 32 (#1376), changed on purpose: the silent ask also reads the power
-        // setting with its verdict, for the audit line's "at the raise".
+        // setting with its verdict, for the audit line's "at the raise". Junk box batch 34
+        // lane B repair round 8, changed on purpose: and the radio's power scale beside it,
+        // so the audit says that setting in the watts it gave (words only).
         const string silentAsk = "if (carrier == Carrier.Mox && rulesYes != null)\n"
             + "                rulesYes.NoteAtTheRaise(rig.TransmitRulesVerdict(sixtyMeterRule: true),\n"
-            + "                                        ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false));";
+            + "                                        ChainChecks.FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false),\n"
+            + "                                        ChainChecks.FixerTransmitBoundary.ReadPowerScale(rig));";
         string kill = Src("Radios/TransmitKillSwitch.cs");
         Assert.Contains("public static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission)\n            => RaiseCarrier(rig, carrier, admission, rulesYes: null);", kill, StringComparison.Ordinal);
         int raise = kill.IndexOf("internal static bool RaiseCarrier(FlexBase rig, Carrier carrier, object admission,\n                                          TransmitRulesAdmission rulesYes)", StringComparison.Ordinal);

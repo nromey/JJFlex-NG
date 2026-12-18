@@ -64,5 +64,29 @@ namespace Radios
             }
             return new TransmitVerdict(lockout, sixty);
         }
+
+        /// <summary>
+        /// The one rule Tune is asked (ruled by Noel 2026-12-17, night question J1): on
+        /// 60 m, with "Enforce 60 and 30 meter transmit rules" on, Tune is refused when
+        /// its carrier would fall outside every channel and the segment
+        /// (<see cref="SixtyMeterChannels.TuneCarrierOutside"/>), at every frequency the
+        /// transmit slice is judged at, so a carrier that could be on a channel or in the
+        /// segment is let through. Nothing else refuses Tune: not the TX band lockout,
+        /// not the rest of the 60 m rules, not the power caps. Allowed with no transmit
+        /// slice, a frequency of 0, or the box off.
+        /// </summary>
+        public static TransmitVerdict JudgeTune(LicenseConfig? license, TransmitSliceReading? transmit)
+        {
+            if (license == null || !license.EnforceTxRules) return TransmitVerdict.Allowed;
+            if (transmit is not { } t || t.Hz == 0UL) return TransmitVerdict.Allowed;
+            string country = license.Country ?? "US";
+            foreach (ulong? hz in new ulong?[] { t.Hz, t.AlsoJudgeHz, t.ThirdJudgeHz })
+            {
+                if (hz is not ulong f || f == 0UL) continue;
+                if (!SixtyMeterChannels.TuneCarrierOutside(country, f, t.Mode, t.TxFilterLow, t.TxFilterHigh))
+                    return TransmitVerdict.Allowed;
+            }
+            return new TransmitVerdict(LockoutReason.None, SixtyMeterReason.TuneCarrierOutside);
+        }
     }
 }

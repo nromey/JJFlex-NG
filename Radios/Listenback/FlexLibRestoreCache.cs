@@ -173,6 +173,20 @@ internal static class FlexLibRestoreCache
         return after == null || Same(after, setting.Value) ? "cache-updated" : "cache-update-did-not-take: " + after;
     }
 
+    /// <summary>
+    /// A transmit status the radio accepted, given straight to FlexLib's own transmit
+    /// parser (the 60 m filter hold's <c>lo</c> and <c>hi</c> together, repair round 2,
+    /// item 8, where no single setting describes the pair). Returns a short word for
+    /// the trace. Never throws.
+    /// </summary>
+    internal static string AcceptTransmitStatus(Radio radio, string status)
+    {
+        if (radio == null || string.IsNullOrEmpty(status)) return "no-cached-value";
+        if (TransmitParser == null) return "parser-missing";
+        try { TransmitParser.Invoke(radio, new object[] { status }); return "cache-updated"; }
+        catch (Exception ex) { return "cache-update-failed: " + (ex.InnerException ?? ex).Message; }
+    }
+
     private static bool Same(string a, string b) =>
         a == b || (double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) &&
                    double.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out double y) && x == y);

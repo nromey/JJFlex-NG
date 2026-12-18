@@ -782,6 +782,16 @@ namespace Radios.Speech
         public const string SixtyMeterStop = "sixty-meter-stop";
 
         /// <summary>
+        /// The transmit holds saying what they did (the power caps, Dummy Load
+        /// mode as a ceiling, and the 60 m transmit filter): power lowered for a
+        /// cap or put back on leaving, a cap that cannot be held, a hold that
+        /// gave up, and Dummy Load mode not keeping the power down. One sentence
+        /// per evaluation, each describing the radio's state now, so a newer one
+        /// covers an unheard older one.
+        /// </summary>
+        public const string TransmitHold = "transmit-hold";
+
+        /// <summary>
         /// A default key whose function is not built yet saying so, rather
         /// than doing nothing in silence (#829): the DX cluster key, and the
         /// resume-scan key when no scan is paused. True until the next press of

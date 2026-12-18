@@ -1139,7 +1139,7 @@ public partial class ScreenFieldsPanel : UserControl
 
         _tunePowerControl = MakeValue(Lexicon.Get("audio.fields.tune_power"), 0, 100, 1);
         _tunePowerControl.ValueChanged += (s, v) => { if (_rig != null && !_polling) _rig.TunePower = v; };
-        PowerFieldFloor.Apply(_tunePowerControl, () => _rig);
+        PowerFieldFloor.Apply(_tunePowerControl, () => _rig, tune: true);
         TxContent.Children.Add(_tunePowerControl);
 
         // Mic Gain

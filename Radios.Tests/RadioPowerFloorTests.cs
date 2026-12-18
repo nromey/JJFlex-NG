@@ -57,7 +57,27 @@ public sealed class RadioPowerFloorTests
     public void Test_your_microphone_stays_at_zero_on_a_6300()
     {
         Assert.Equal(Engages, Plan(Six, AudioCheckPowerModes.DummyLoad, 50, false, AudioCheckListenMethods.MicTest));
-        Assert.Equal(Leaves, Plan(Six, AudioCheckPowerModes.DummyLoad, 0, true, AudioCheckListenMethods.MicTest));
+        // Under the operator's own Dummy Load mode a 6300 is held at its floor, so even
+        // a display already at zero is written and registered as the check's zero
+        // (repair round 4, item 3). This pinned "leaves" until then: with nothing
+        // registered, band memory during the test brought the watt back.
+        Assert.Equal(Sets(0), Plan(Six, AudioCheckPowerModes.DummyLoad, 0, true, AudioCheckListenMethods.MicTest));
+    }
+
+    /// <summary>
+    /// Dummy Load mode turned on by the operator holds a 6300 at one watt; Test
+    /// your microphone still runs at zero (Noel 2026-12-15 19:38: "Set it to 0 if
+    /// it can be done."). The check writes zero and its own put-back returns the
+    /// one watt afterwards. Every other method keeps the floor.
+    /// </summary>
+    [Fact]
+    public void Test_your_microphone_lowers_the_operators_dummy_load_floor_to_zero()
+    {
+        Assert.Equal(Sets(0), Plan(Six, AudioCheckPowerModes.DummyLoad, 1, true, AudioCheckListenMethods.MicTest));
+        Assert.Equal(Leaves, Plan(Six, AudioCheckPowerModes.DummyLoad, 1, true, AudioCheckListenMethods.RecordPlayback));
+        Assert.Equal(Leaves, Plan(Six, AudioCheckPowerModes.DummyLoad, 1, true, AudioCheckListenMethods.Monitor));
+        // A radio with no floor is already at zero under its dummy load.
+        Assert.Equal(Leaves, Plan(Eight, AudioCheckPowerModes.DummyLoad, 0, true, AudioCheckListenMethods.MicTest));
     }
 
     [Fact]
@@ -279,23 +299,35 @@ public sealed class RadioPowerFloorTests
         Assert.Equal("This rig's tune power is at 0 watts. Set your tune power first.", RadioPowerFloor.TuneRefusal);
     }
 
+    /// <summary>
+    /// Ruled by Noel 2026-12-15 19:36: Dummy Load mode is a power ceiling, the
+    /// lowest power the radio allows, so on a radio that cannot run at zero the
+    /// setter no longer refuses; it engages and holds the floor. This test said
+    /// the opposite (the refusal of 2026-11-01) until then. What it writes, and
+    /// what it says, is <see cref="DummyLoadCeilingTests"/>'s.
+    /// </summary>
     [Fact]
-    public void Dummy_load_mode_refuses_to_set_on_a_6300_and_on_no_other_radio()
+    public void Dummy_load_mode_engages_on_a_6300_as_on_every_other_radio()
     {
         var six = RigOf(Six);
         var eight = RigOf(Eight);
         try
         {
             six.DummyLoadMode = true;
-            Assert.False(six.DummyLoadMode);
-            eight.DummyLoadMode = true;      // positive control: the setter is reachable
+            Assert.True(six.DummyLoadMode);
+            eight.DummyLoadMode = true;
             Assert.True(eight.DummyLoadMode);
         }
         finally { Done(six); Done(eight); }
     }
 
+    /// <summary>
+    /// The way through still opens for Test your microphone alone: through it,
+    /// Dummy Load mode runs at zero; every other method engages at the floor
+    /// (<see cref="DummyLoadCeilingTests"/> reads the writes).
+    /// </summary>
     [Fact]
-    public void Only_Test_your_microphone_gets_through_the_refusal()
+    public void Every_method_engages_and_the_way_through_closes_behind_it()
     {
         foreach (AudioCheckListenMethods method in Enum.GetValues<AudioCheckListenMethods>())
         {
@@ -303,11 +335,10 @@ public sealed class RadioPowerFloorTests
             try
             {
                 using (rig.ZeroWattException(method)) rig.DummyLoadMode = true;
-                Assert.Equal(method == AudioCheckListenMethods.MicTest, rig.DummyLoadMode);
-                // The way through closes behind it.
+                Assert.True(rig.DummyLoadMode);
                 rig.DummyLoadMode = false;
                 rig.DummyLoadMode = true;
-                Assert.False(rig.DummyLoadMode);
+                Assert.True(rig.DummyLoadMode);
             }
             finally { Done(rig); }
         }
@@ -351,9 +382,9 @@ public sealed class RadioPowerFloorTests
 
     [Theory]
     [InlineData("JJFlexWpf/Controls/ScreenFieldsPanel.xaml.cs", "PowerFieldFloor.Apply(_txPowerControl, () => _rig, () => !_txPowerXvtrMode);")]
-    [InlineData("JJFlexWpf/Controls/ScreenFieldsPanel.xaml.cs", "PowerFieldFloor.Apply(_tunePowerControl, () => _rig);")]
+    [InlineData("JJFlexWpf/Controls/ScreenFieldsPanel.xaml.cs", "PowerFieldFloor.Apply(_tunePowerControl, () => _rig, tune: true);")]
     [InlineData("JJFlexWpf/Dialogs/PowerDialog.xaml.cs", "PowerFieldFloor.Apply(RfPowerField, () => _rig, () => !_xvtrMode);")]
-    [InlineData("JJFlexWpf/Dialogs/PowerDialog.xaml.cs", "PowerFieldFloor.Apply(TunePowerField, () => _rig);")]
+    [InlineData("JJFlexWpf/Dialogs/PowerDialog.xaml.cs", "PowerFieldFloor.Apply(TunePowerField, () => _rig, tune: true);")]
     public void Every_live_power_field_takes_the_floor(string file, string line) =>
         Assert.Contains(line, File.ReadAllText(Path.Combine(IntegrationPassTree.Root, file)));
 

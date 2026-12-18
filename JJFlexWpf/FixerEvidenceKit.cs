@@ -240,9 +240,18 @@ public sealed class FixerEvidenceKit
             MicProfileEmpty = () => Rig() is { } r2 ? r2.MicProfileSelectionEmpty : null,
             TunePowerWatts = () => Rig() is { } r3 ? r3.TunePower : null,
             RfPowerWatts = () => Rig() is { } r4 ? r4.XmitPower : null,
+            // What those two settings are in watts at a frequency, in a mode, on this
+            // radio (repair rounds 8 to 10: on an Aurora the band's own maximum, and a
+            // percent in AM).
+            PowerWordsAt = (hz, mode) => Rig() is { } r7 ? r7.PowerWordsScaleAt(hz, mode) : null,
             TxAntennaName = () => Rig()?.TXAntennaName ?? "",
             TxFrequencyHz = () => Rig() is { } r5 ? r5.TXFrequency : null,
-            ModeName = () => Rig()?.Mode ?? "",
+            // The TRANSMIT slice's own mode and placement, the same reading the live
+            // words use (repair round 11, repair 1). Never Rig().Mode: a stage has
+            // always unkeyed by the time it is recorded, and unkeyed that is the
+            // RECEIVE mode, so a split recorded the wrong one.
+            ModeName = () => Rig() is { } r8 ? r8.TransmitPlaceForWords().Mode : "",
+            TxPlacementHzForWords = () => Rig() is { } r9 ? r9.TransmitPlaceForWords().Hz : null,
             MicGain = () => Rig() is { } r6 ? r6.MicGain : null,
         };
     }

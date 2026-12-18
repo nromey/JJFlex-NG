@@ -30,7 +30,10 @@ namespace Radios
     /// <para><b>At transmit time</b> (#1161): <see cref="JudgeTransmission"/>
     /// judges a transmission against this table, including the 2.8 kHz width of
     /// the real transmit filter, for the "Enforce transmit rules" box. Nothing in
-    /// this class keys or limits power; the power limits are not enforced.</para>
+    /// this class keys or limits power: it says where a signal is
+    /// (<see cref="PlaceOf"/>) and what transmit filter fits there
+    /// (<see cref="TransmitFilterWindowFor"/>), and <see cref="PowerCeiling"/> and
+    /// the radio's hold act on those answers.</para>
     /// </remarks>
     public static class SixtyMeterChannels
     {
@@ -481,11 +484,7 @@ namespace Radios
 
             // Not on 60 m: never judged here. The signal touches the band when any
             // placement of it does.
-            var band = HamBands.Bands.Query(HamBands.Bands.BandNames.m60);
-            bool touches = false;
-            foreach (var e in placements)
-                if (band != null && e.High >= (long)band.Low && e.Low <= (long)band.High) touches = true;
-            if (!touches) return SixtyMeterReason.None;
+            if (!TouchesTheBand(placements)) return SixtyMeterReason.None;
 
             if (m == "RTTY") { rttyLetThrough = true; return SixtyMeterReason.None; }
 
@@ -505,6 +504,207 @@ namespace Radios
             }
             return SixtyMeterReason.None;
         }
+
+        /// <summary>Whether any placement of a signal touches the 60 m band (5.300 to
+        /// 5.500 MHz, the band table's own): the one test of "on 60 m" that the rule,
+        /// the power ceiling (<see cref="PlaceOf"/>) and the filter window share.</summary>
+        private static bool TouchesTheBand(List<(long Low, long High, Estimate Estimate)> placements)
+        {
+            var band = HamBands.Bands.Query(HamBands.Bands.BandNames.m60);
+            if (band == null) return false;
+            foreach (var e in placements)
+                if (e.High >= (long)band.Low && e.Low <= (long)band.High) return true;
+            return false;
+        }
+
+        // ---------------- Tune ----------------
+
+        /// <summary>
+        /// Whether a Tune carrier at the dial <paramref name="dialHz"/> in
+        /// <paramref name="mode"/> would fall outside every channel and the segment, the
+        /// one 60 m rule Tune is asked (ruled by Noel 2026-12-17, night question J1:
+        /// "refuse Tune on 60 meters only when its carrier would fall outside every
+        /// channel and the segment; otherwise keep it exempt"). False off 60 m, and in a
+        /// country with no allocation.
+        /// </summary>
+        /// <remarks>
+        /// <para><b>Where the Tune carrier sits is not established.</b> FlexLib says only
+        /// that Tune is a single or a two tone (<c>transmit set tune_mode</c>); nothing in
+        /// it, in our code or in the register measures the carrier's offset from the dial
+        /// in each mode. FlexRadio staff say Tune greys out when the transmit filter
+        /// exceeds a channel, which suggests the radio judges Tune by the transmit
+        /// passband, but that is the radio's own check, not a measurement.</para>
+        /// <para><b>So the carrier is taken to be anywhere it could be</b>: at the dial,
+        /// or anywhere in the transmitted signal as <see cref="TransmittedEmission"/>
+        /// places it (above the dial in the upper sideband modes, below it in the lower,
+        /// either side in AM, 150 Hz centred for CW). Tune is refused only when ALL of
+        /// that is outside every channel's 2.8 kHz and outside the segment. A carrier that
+        /// could be on a channel or in the segment is let through: the ruling's "only".
+        /// The other reading, refusing when any part could be outside, would refuse Tune
+        /// at a USB channel dial (5330.5 kHz is outside channel 1's 2.8 kHz, which starts
+        /// at 5330.6) wherever the carrier really sits at the dial.</para>
+        /// </remarks>
+        public static bool TuneCarrierOutside(string countryCode, ulong dialHz, string? mode,
+            int txFilterLow, int txFilterHigh)
+        {
+            var alloc = GetAllocation(countryCode);
+            if (alloc == null || dialHz == 0) return false;
+            string m = Norm(mode);
+            bool known = TransmitBandLockout.KindOf(m) != null;
+            var placements = TransmittedEmission(dialHz, known ? m : "", txFilterLow, txFilterHigh);
+            long low = (long)dialHz, high = (long)dialHz;
+            foreach (var e in placements)
+            {
+                if (e.Low < low) low = e.Low;
+                if (e.High > high) high = e.High;
+            }
+            var extent = new List<(long Low, long High, Estimate Estimate)> { (low, high, Estimate.Measured) };
+            if (!TouchesTheBand(extent)) return false;
+            foreach (var ch in alloc.Value.Channels)
+            {
+                long edgeLow = (long)ch.CentreHz - MaxWidthHz / 2, edgeHigh = (long)ch.CentreHz + MaxWidthHz / 2;
+                if (high >= edgeLow && low <= edgeHigh) return false;
+            }
+            if (alloc.Value.Segment is { } seg && high >= (long)seg.StartHz && low <= (long)seg.EndHz) return false;
+            return true;
+        }
+
+        // ---------------- the power ceiling's place, and the filter window ----------------
+
+        /// <summary>
+        /// Where a transmission sits for the 60 m power caps
+        /// (<see cref="PowerCeiling.For"/>): off the band, on a channel, in the
+        /// segment, or on 60 m but on neither. Judged at the DIAL, the place the
+        /// rule's own <see cref="JudgeTransmission"/> names first (a recognised
+        /// channel dial, else the segment when the dial is inside it), so the
+        /// power judge and the rule never disagree about where a signal is.
+        /// </summary>
+        /// <remarks>
+        /// <para>"On 60 m" is the rule's own test: any placement of the emission
+        /// touches the band (<see cref="TouchesTheBand"/>), with the mode's
+        /// filter as <see cref="JudgeTransmission"/> places it. RTTY is placed
+        /// here like any other mode: the rule lets RTTY through unjudged, but the
+        /// power cap applies to it.</para>
+        /// <para>A country with no allocation is off the band: no cap.</para>
+        /// </remarks>
+        public static SixtyMeterPlace PlaceOf(string countryCode, ulong carrierHz, string? mode,
+            int txFilterLow, int txFilterHigh)
+        {
+            var alloc = GetAllocation(countryCode);
+            if (alloc == null || carrierHz == 0) return SixtyMeterPlace.OffBand;
+            string m = Norm(mode);
+            bool known = TransmitBandLockout.KindOf(m) != null;
+            if (!TouchesTheBand(TransmittedEmission(carrierHz, known ? m : "", txFilterLow, txFilterHigh)))
+                return SixtyMeterPlace.OffBand;
+            if (ChannelAt(alloc.Value, carrierHz) != null) return SixtyMeterPlace.Channel;
+            if (alloc.Value.Segment is { } seg && InSegment(seg, carrierHz)) return SixtyMeterPlace.Segment;
+            return SixtyMeterPlace.Outside;
+        }
+
+        /// <summary>
+        /// The lawful transmit-filter window for a transmission at
+        /// <paramref name="carrierHz"/> in <paramref name="mode"/>, in FlexLib's
+        /// own units (audio offsets from the carrier, both 0 or more, the mode
+        /// giving the side); null where no window applies.
+        /// </summary>
+        /// <remarks>
+        /// <para>Built on this class's own arithmetic, never a copy of the edges:
+        /// the place is <see cref="ChannelAt"/> then the segment, as
+        /// <see cref="JudgePlaced"/> names it, and the edges are the channel's
+        /// centre plus and minus half of <see cref="MaxWidthHz"/> or the segment's
+        /// own.</para>
+        /// <para><b>On a channel, USB and Digital USB:</b> the whole emission
+        /// inside the centre plus and minus 1.4 kHz. At the lawful dial, 1.5 kHz
+        /// below the centre, that is low at least 100 Hz and high at most 2,900.
+        /// Every other mode has no window on a channel: CW is judged at its 150 Hz,
+        /// not by the filter, and the rest are refused by the rule.</para>
+        /// <para><b>In the segment, the sideband modes</b> (USB, Digital USB and
+        /// FreeDV upper above the carrier; LSB, Digital LSB and FreeDV lower below
+        /// it, mirrored): both RF edges inside 5351.5 to 5366.5 kHz, and never
+        /// wider than 2.8 kHz (97.303(h)(3), 97.307(f)(14)(i)). CW, RTTY (let
+        /// through unjudged by the rule), the AM and FM families and a FreeDV mode
+        /// whose side is not established have no window.</para>
+        /// <para><b>On a channel, only at its dial</b> (ruled by Noel 2026-12-16): a
+        /// USB or Digital USB dial recognised as on the channel but not exactly on its
+        /// dial (<see cref="IsValidSixtyMeterFrequency"/>) has no window, so the hold
+        /// never makes an unlawful frequency fit, and the radio's refusal stands.</para>
+        /// <para>Null too when the place leaves no room for a 50 Hz filter (the
+        /// radio's own minimum): near a segment edge the dial is what is wrong, and
+        /// the rule refuses.</para>
+        /// </remarks>
+        public static TransmitFilterWindow? TransmitFilterWindowFor(string countryCode, ulong carrierHz, string? mode)
+        {
+            var alloc = GetAllocation(countryCode);
+            if (alloc == null || carrierHz == 0) return null;
+            string m = Norm(mode);
+            long c = (long)carrierHz;
+            long lowMin, highMax;
+            if (ChannelAt(alloc.Value, carrierHz) is { } ch)
+            {
+                if (m is not ("USB" or "DIGU")) return null;
+                // Only on the channel's own dial (ruled by Noel 2026-12-16): off it,
+                // the frequency itself is unlawful, and the radio's refusal and the
+                // dial sentence must stand rather than a filter that makes it fit.
+                if (carrierHz != ChannelDialHz(ch, m)) return null;
+                lowMin = (long)ch.CentreHz - MaxWidthHz / 2 - c;
+                highMax = (long)ch.CentreHz + MaxWidthHz / 2 - c;
+            }
+            else if (alloc.Value.Segment is { } seg && InSegment(seg, carrierHz))
+            {
+                switch (m)
+                {
+                    case "USB":
+                    case "DIGU":
+                    case "FDVU":
+                        lowMin = (long)seg.StartHz - c;
+                        highMax = (long)seg.EndHz - c;
+                        break;
+                    case "LSB":
+                    case "DIGL":
+                    case "FDVL":
+                        lowMin = c - (long)seg.EndHz;
+                        highMax = c - (long)seg.StartHz;
+                        break;
+                    default:
+                        return null;
+                }
+            }
+            else return null;
+
+            if (lowMin < 0) lowMin = 0;
+            if (highMax - lowMin < MinimumFilterGapHz) return null;
+            return new TransmitFilterWindow((int)lowMin, (int)highMax, (int)MaxWidthHz);
+        }
+
+        /// <summary>
+        /// True when the transmit slice is on 60 m in a sideband mode that the filter
+        /// hold would keep inside a window, and there is no window it fits: the place
+        /// leaves less than 50 Hz (near a segment edge), or the dial is on 60 m but on
+        /// no channel and outside the segment. That is not leaving 60 m (repair round
+        /// 1, item 8): the hold neither narrows nor puts back there, and the key-down
+        /// judge refuses and explains. A mode with no window at all (CW, AM, FM,
+        /// RTTY, and LSB on a channel) is not this case.
+        /// </summary>
+        public static bool TransmitFilterHasNoRoom(string countryCode, ulong carrierHz, string? mode,
+            int txFilterLow, int txFilterHigh)
+        {
+            if (TransmitFilterWindowFor(countryCode, carrierHz, mode) != null) return false;
+            string m = Norm(mode);
+            bool sideband = m is "USB" or "DIGU" or "FDVU" or "LSB" or "DIGL" or "FDVL";
+            return PlaceOf(countryCode, carrierHz, mode, txFilterLow, txFilterHigh) switch
+            {
+                // On a channel's dial there is always a window; off the dial is
+                // treated as leaving, so a narrowing is put back (ruled 2026-12-16).
+                SixtyMeterPlace.Channel => false,
+                SixtyMeterPlace.Segment => sideband,
+                SixtyMeterPlace.Outside => sideband,
+                _ => false,
+            };
+        }
+
+        /// <summary>The narrowest transmit filter the radio takes: FlexLib keeps its two
+        /// edges at least this far apart (<c>Radio.TXFilterLow</c> and <c>TXFilterHigh</c>).</summary>
+        internal const int MinimumFilterGapHz = 50;
 
         /// <summary>
         /// The 60 m rule for one placement of the emission
@@ -757,6 +957,57 @@ namespace Radios
         {
             var alloc = GetAllocation(countryCode) ?? GetAllocation("US")!;
             return ChannelDialHz(alloc.Value.Channels[0], ChannelFinalMode(mode));
+        }
+    }
+    /// <summary>Where a transmission sits for the 60 m power caps (<see cref="SixtyMeterChannels.PlaceOf"/>).</summary>
+    public enum SixtyMeterPlace
+    {
+        /// <summary>Not on 60 m, or in a country with no 60 m allocation.</summary>
+        OffBand,
+        /// <summary>The dial on one of the channels.</summary>
+        Channel,
+        /// <summary>The dial inside the segment.</summary>
+        Segment,
+        /// <summary>On 60 m, but the dial is on no channel and outside the segment: the rule refuses it.</summary>
+        Outside,
+    }
+
+    /// <summary>
+    /// The lawful transmit filter on 60 m for one place and mode
+    /// (<see cref="SixtyMeterChannels.TransmitFilterWindowFor"/>), in FlexLib's
+    /// units: <c>Radio.TXFilterLow</c> and <c>TXFilterHigh</c>, hertz from the
+    /// carrier, both 0 or more.
+    /// </summary>
+    /// <param name="LowMin">The low edge may not be under this.</param>
+    /// <param name="HighMax">The high edge may not be over this.</param>
+    /// <param name="MaxWidth">High minus low may not be over this (2,800 Hz).</param>
+    public readonly record struct TransmitFilterWindow(int LowMin, int HighMax, int MaxWidth)
+    {
+        /// <summary>Whether a filter already lies inside the window.</summary>
+        public bool Holds(int low, int high) => low >= LowMin && high <= HighMax && high - low <= MaxWidth;
+
+        /// <summary>
+        /// The filter narrowed into the window, moving the OUTER edge: the high
+        /// edge comes down to the window and to the width; the low edge rises
+        /// only when it is under the window. In every sideband mode the high edge
+        /// is the outer one (RF high in USB, RF low in LSB), so the operator's
+        /// low cut is kept wherever the window allows. Null when the filter and the
+        /// window share less than the radio's 50 Hz minimum: there is no part of
+        /// the filter to keep, and nothing is chosen in its place.
+        /// </summary>
+        /// <remarks>
+        /// Until repair round 1 (item 8) a filter with no room fell back to the
+        /// whole window, which could widen it (0 to 100 Hz on a channel became 100
+        /// to 2,900) or open its inner edge. A narrowing never does either; the
+        /// key-down judge explains a filter that does not fit.
+        /// </remarks>
+        public (int Low, int High)? Narrow(int low, int high)
+        {
+            int l = low < LowMin ? LowMin : low;
+            int h = high > HighMax ? HighMax : high;
+            if (h - l > MaxWidth) h = l + MaxWidth;
+            if (h - l < SixtyMeterChannels.MinimumFilterGapHz) return null;
+            return (l, h);
         }
     }
 }

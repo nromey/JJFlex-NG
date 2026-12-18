@@ -134,6 +134,10 @@ namespace Radios
                 // profile load, and only now that the loop will run it.
                 ApplyPendingMonitorPutBack();
 
+                // A transmit filter an earlier connection left narrowed on 60 m (ruled
+                // 2026-12-16): the holds look again now that the loop will run a put-back.
+                q.Enqueue((FunctionDel)(() => EvaluateTransmitHolds("the command loop opened", null)), "TransmitHold at loop open");
+
                 // The repeater offset of every slice of ours, restored during
                 // the station phase when nothing could be queued (#1288,
                 // repair 2): only now that the loop will run it.

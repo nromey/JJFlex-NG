@@ -368,10 +368,29 @@ namespace Radios.Fixer
         /// into a live antenna at a power nobody could read is the exact
         /// gamble this gate exists to prevent.
         /// </param>
+        /// <param name="powerScaleForWords">
+        /// The radio's power scale, for the WORDS of a power refusal only
+        /// (junk box batch 34 lane B, repair rounds 8 and 9): the setting is said as
+        /// the watts it gives on the band the transmit slice is on, so an Aurora's
+        /// setting of 20 is said as 100 watts on HF and 40 watts on 6 meters, and as
+        /// 20 percent where that band is not known. It changes nothing this gate admits.
+        /// Null is the 100 W scale.
+        /// </param>
+        /// <param name="wattsForTheLimit">
+        /// What <paramref name="transmitPowerWatts"/> is in watts on this radio's band, for
+        /// the low-power ceiling (ruled by Noel 2026-12-17, night question J7, "yes": the
+        /// limit means 10 W on every radio; <see cref="PublishedPowerFigures.WattsForTheLowPowerLimit"/>).
+        /// On an Aurora a setting of 5 is 25 W on HF and 10 W on 6 meters. -1, the default,
+        /// compares the setting itself, which on a 100 W radio is its watts. The ceiling
+        /// judges the larger of the two, so this can only refuse more, never less.
+        /// </param>
         public Decision Request(string runId, string stageId, bool stageTransmits,
                                 bool radioReachable, bool rigIsKeyed,
-                                int transmitPowerWatts = -1)
+                                int transmitPowerWatts = -1,
+                                PowerWordsScale? powerScaleForWords = null,
+                                int wattsForTheLimit = -1)
         {
+            int limitWatts = Math.Max(transmitPowerWatts, wattsForTheLimit);
             if (!stageTransmits)
                 return Decision.Refuse(Refusal.StageDoesNotTransmit,
                     "That stage is not meant to transmit, so nothing was sent.");
@@ -451,12 +470,12 @@ namespace Radios.Fixer
                         + LowPowerCeilingWatts.ToString(CultureInfo.InvariantCulture)
                         + " watts or less.");
 
-                if (transmitPowerWatts > LowPowerCeilingWatts)
+                if (limitWatts > LowPowerCeilingWatts)
                     return Decision.Refuse(Refusal.PowerTooHighForLoad,
                         "Nothing was transmitted. The radio's power for this "
                       + "stage is "
-                        + transmitPowerWatts.ToString(CultureInfo.InvariantCulture)
-                        + " watts, and you declared " + into + ". Into " + into
+                        + ChainChecks.TxPowerPhrasing.Setting(transmitPowerWatts, powerScaleForWords ?? PowerWordsScale.Standard)
+                        + ", and you declared " + into + ". Into " + into
                         + " these tests transmit at "
                         + LowPowerCeilingWatts.ToString(CultureInfo.InvariantCulture)
                         + " watts or less — turn the power down, or declare a "
@@ -482,12 +501,12 @@ namespace Radios.Fixer
                         + LowPowerCeilingWatts.ToString(CultureInfo.InvariantCulture)
                         + " watts or less.");
 
-                if (transmitPowerWatts > LowPowerCeilingWatts)
+                if (limitWatts > LowPowerCeilingWatts)
                     return Decision.Refuse(Refusal.PowerTooHighForLoad,
                         "Nothing was transmitted. The radio's power for this "
                       + "stage is "
-                        + transmitPowerWatts.ToString(CultureInfo.InvariantCulture)
-                        + " watts, and the dummy load was declared over a remote "
+                        + ChainChecks.TxPowerPhrasing.Setting(transmitPowerWatts, powerScaleForWords ?? PowerWordsScale.Standard)
+                        + ", and the dummy load was declared over a remote "
                         + "session — on the word of someone at the station, not "
                         + "your own eyes. On a remote declaration these tests "
                         + "transmit at "
