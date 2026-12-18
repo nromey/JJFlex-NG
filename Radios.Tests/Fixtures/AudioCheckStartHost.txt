@@ -337,6 +337,10 @@ public class FlexBase
     // made, and this radio accepts them at once.
     public Task<CheckPowerWriteAnswer> CheckPowerWriteAcceptedAsync(string name, Action writes)
     { writes(); return Task.FromResult(new CheckPowerWriteAnswer(true, null)); }
+    // The zero under the operator's own Dummy Load, asked once more if refused
+    // (#1444, repair round six, S4): this radio accepts it at once.
+    public Task<CheckPowerWriteAnswer> CheckZeroUnderOperatorsDummyLoadAsync(string name, Func<bool> stillThisStart)
+    { XmitPower = 0; return Task.FromResult(new CheckPowerWriteAnswer(true, null)); }
     // The accepted power, bound to the key (#1444, repair round two): this
     // radio's power always still stands.
     public CheckPowerClaim LoopbackPowerClaim => null;

@@ -24,6 +24,13 @@ public readonly record struct CheckPowerWriteAnswer(bool Accepted, string? NotAc
     /// not key. Null when not accepted.
     /// </summary>
     public CheckPowerClaim? Claim { get; init; }
+
+    /// <summary>
+    /// Refused twice under the operator's own Dummy Load (#1444, repair round
+    /// six, S4): the transmit power the radio itself last reported, when above
+    /// zero. Null otherwise, and always null when accepted.
+    /// </summary>
+    public int? RadioReportsPowerUnderDummyLoad { get; init; }
 }
 
 public partial class FlexBase
@@ -104,6 +111,150 @@ public partial class FlexBase
             return TraceCheckPower(name, CheckPowerWriteAnswer.No(changed));
         }
         return answer with { Claim = claim };
+    }
+
+    /// <summary>
+    /// The check's zero under the operator's own Dummy Load, asked once more
+    /// when the radio refuses it (#1444, repair round six, S4).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Why.</b> The operator's Dummy Load is theirs: the check neither
+    /// engages nor releases it, so its zero is asserted with its reply and
+    /// keyed on only once accepted (repair round two). A radio that refused
+    /// that zero once used to end the check there, though nothing about the
+    /// operator's choice had changed.
+    /// </para>
+    /// <para>
+    /// <b>Exactly one retry, and only while nothing has moved.</b> The second
+    /// try is a fresh claim on the same reply-bearing path, which writes the
+    /// zero whatever FlexLib's cache reads. It is made only when, after the
+    /// first refusal: <paramref name="stillThisStart"/> holds (the window's
+    /// start lease and radio); the radio and its command connection are the
+    /// ones the first try asked on, and connected; the Dummy Load is still on;
+    /// and nothing changed a power in between, whether the operator's own write
+    /// through the app, a write the app made for anything but this zero (a
+    /// Dummy Load release puts both powers back that way), or the radio
+    /// reporting a different transmit power than it last reported. These are
+    /// watched from before the first write; the second try's own claim
+    /// watches from its own opening.
+    /// </para>
+    /// <para>
+    /// Nothing is put back by either try: the zero is what the operator's own
+    /// Dummy Load already asks of the radio.
+    /// </para>
+    /// <para>
+    /// <b>Refused twice</b>, the answer is the second refusal, carrying
+    /// <see cref="CheckPowerWriteAnswer.RadioReportsPowerUnderDummyLoad"/> when
+    /// the radio's own last report on this connection (never FlexLib's cache)
+    /// is a transmit power above zero, and a reason code is traced.
+    /// </para>
+    /// </remarks>
+    /// <param name="name">For the trace.</param>
+    /// <param name="stillThisStart">The caller's own currency: its start lease and its radio.</param>
+    public async Task<CheckPowerWriteAnswer> CheckZeroUnderOperatorsDummyLoadAsync(string name, Func<bool> stillThisStart)
+    {
+        var radio = theRadio;
+        var connection = radio?.CurrentCommandConnection;
+        using var between = new BetweenZeroTries(this, connection);
+        void Zero()
+        {
+            between.OwnWrite(true);
+            try { using (AppInitiatedSettingChanges()) XmitPower = 0; }
+            finally { between.OwnWrite(false); }
+        }
+
+        var first = await CheckPowerWriteAcceptedAsync(name, Zero).ConfigureAwait(false);
+        if (first.Accepted) return first;
+        string? noRetry =
+            !stillThisStart() ? "the check's start is no longer this window's"
+            : radio == null || !ReferenceEquals(theRadio, radio) || !radio.Connected
+                || !ReferenceEquals(radio.CurrentCommandConnection, connection)
+                ? "the radio or its command connection changed"
+            : !DummyLoadMode ? "the operator's Dummy Load is no longer on"
+            : between.Changed;
+        if (noRetry != null)
+        {
+            Tracing.TraceLine("Check power " + name + ": the radio refused the zero; not asked again: " + noRetry,
+                System.Diagnostics.TraceLevel.Warning);
+            return first;
+        }
+        Tracing.TraceLine("Check power " + name + ": the radio refused the zero under the operator's Dummy Load; asking once more",
+            System.Diagnostics.TraceLevel.Info);
+        var second = await CheckPowerWriteAcceptedAsync(name + " (asked once more)", Zero).ConfigureAwait(false);
+        if (second.Accepted) return second;
+        if (TransmitPowerReports.LastRfOn(connection) is int reported && reported > 0)
+        {
+            // WORDS ITEM for Codex (#1444, repair round six, S4): the line after
+            // the usual refusal, saying the Dummy Load is on but the radio
+            // reports power above zero. No lexicon key yet: a new audio key
+            // would change audio.json, so only this reason code is traced.
+            Tracing.TraceLine("Check power " + name + ": reason dummy-load-on-radio-reports-power: the radio refused the zero twice"
+                + " and reports transmit power " + reported.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " under the operator's Dummy Load", System.Diagnostics.TraceLevel.Warning);
+            return second with { RadioReportsPowerUnderDummyLoad = reported };
+        }
+        return second;
+    }
+
+    /// <summary>
+    /// What moved a power around the first try of the zero (S4): watched from
+    /// before its write to the second try, the zero's own writes excepted.
+    /// </summary>
+    private sealed class BetweenZeroTries : IDisposable
+    {
+        private readonly FlexBase _rig;
+        private readonly object? _connection;
+        private readonly object _gate = new();
+        private readonly long _mark = TransmitPowerReports.Sequence;
+        private int _ownThread;
+        private string? _changed;
+        private int? _lastRf;  // the radio's last reported power, from its last report before the watch
+        private readonly Action<string> _onOperator;
+        private readonly Action<string, string> _onApp;
+        private readonly Action<CommandConnection, TransmitPowerReports.Report> _onReport;
+
+        internal BetweenZeroTries(FlexBase rig, object? connection)
+        {
+            _rig = rig;
+            _connection = connection;
+            _lastRf = TransmitPowerReports.LastRfOn(connection as CommandConnection);
+            _onOperator = what => { if (IsPower(what)) Change("the operator changed " + what); };
+            _onApp = (what, _) =>
+            {
+                if (!IsPower(what)) return;
+                lock (_gate) if (_ownThread != 0 && _ownThread == Environment.CurrentManagedThreadId) return;
+                Change("the app wrote " + what);
+            };
+            _onReport = (conn, report) =>
+            {
+                if (!ReferenceEquals(conn, _connection) || report.Sequence <= _mark || report.Rf is not int rf) return;
+                lock (_gate)
+                {
+                    if (_lastRf is int last && last != rf)
+                        _changed ??= "the radio reported transmit power " + rf.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            + " after " + last.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    _lastRf = rf;
+                }
+            };
+            rig.OperatorChangedRadioSetting += _onOperator;
+            rig.AppInitiatedRadioSettingWritten += _onApp;
+            TransmitPowerReports.Reported += _onReport;
+        }
+
+        private static bool IsPower(string what) => what is "XmitPower" or "TunePower" or "DummyLoadMode";
+
+        private void Change(string why) { lock (_gate) _changed ??= why; }
+
+        internal void OwnWrite(bool on) { lock (_gate) _ownThread = on ? Environment.CurrentManagedThreadId : 0; }
+        internal string? Changed { get { lock (_gate) return _changed; } }
+
+        public void Dispose()
+        {
+            _rig.OperatorChangedRadioSetting -= _onOperator;
+            _rig.AppInitiatedRadioSettingWritten -= _onApp;
+            TransmitPowerReports.Reported -= _onReport;
+        }
     }
 
     private async Task<CheckPowerWriteAnswer> WritesAcceptedAsync(string name, Action writes, Radio? radio,

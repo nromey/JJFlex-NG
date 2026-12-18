@@ -504,8 +504,9 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
 
             Assert.False(b.Start());
 
-            // Its own zero, asked for again and refused again: nothing keyed.
-            Assert.Equal(2, b.Count(ZeroRf));
+            // Its own zero, asked for again and refused again, then asked once
+            // more and refused (repair round six, S4): nothing keyed.
+            Assert.Equal(3, b.Count(ZeroRf));
             NeverKeyed(b);
             Assert.Contains(CouldNotStart, said());
             // The operator's Dummy Load is still theirs, and nothing was put
@@ -879,8 +880,8 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.False(b.Start());
 
             // The check asked for its promised zero, not the 50 the app read,
-            // and the radio refused it again: nothing keyed.
-            Assert.Equal(2, b.Count(ZeroRf));
+            // and the radio refused it again, and once more (S4): nothing keyed.
+            Assert.Equal(3, b.Count(ZeroRf));
             Assert.DoesNotContain("transmit set rfpower=50", b.Commands);
             NeverKeyed(b);
             Assert.Contains(CouldNotStart, said());
@@ -900,7 +901,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
 
             Assert.False(b.Start());
 
-            Assert.Equal(2, b.Count(ZeroRf));
+            Assert.Equal(3, b.Count(ZeroRf));   // its zero, and once more (S4)
             Assert.DoesNotContain("transmit set rfpower=50", b.Commands);
             NeverKeyed(b);
             Assert.Contains(CouldNotStart, said());
@@ -1868,5 +1869,178 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.False(b.Ptt.IsTransmitting, "the check's lock was left on");
             Assert.Contains(CouldNotStart, said());
         });
+    }
+
+    // ── Repair round six (#1444), S4: the zero asked once more ─────────────
+
+    /// <summary>
+    /// The radio answers the check's first zero as <see cref="Bench.Answers"/>
+    /// says (refused), and every zero after it as accepted.
+    /// </summary>
+    private static void AcceptFromTheChecksSecondZero(Bench b)
+    {
+        var prior = b.R.Transport.AfterWrite;
+        int before = b.Count(ZeroRf);
+        b.R.Transport.AfterWrite = written =>
+        {
+            prior?.Invoke(written);
+            if (written.Contains("|" + ZeroRf, StringComparison.Ordinal) && b.Count(ZeroRf) == before + 1)
+                b.Answers.Remove(ZeroRf);
+        };
+    }
+
+    [Fact]
+    public void Under_the_operators_dummy_load_a_zero_refused_once_and_accepted_when_asked_again_keys()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            AcceptFromTheChecksSecondZero(b);
+
+            Assert.True(b.Start());
+
+            // The operator's own zero, the check's refused one, and the one more,
+            // written although the app's reading was already zero.
+            Assert.Equal(3, b.Count(ZeroRf));
+            Assert.True(b.Ptt.IsTransmitting, "the zero accepted on the second asking must key");
+            var commands = b.Commands.ToList();
+            Assert.True(commands.FindIndex(c => c.StartsWith("xmit 1", StringComparison.Ordinal)) > commands.LastIndexOf(ZeroRf),
+                "the key did not follow the accepted zero: " + string.Join(" / ", commands));
+            Assert.True(b.Rig.DummyLoadMode, "the operator's own Dummy Load must stay on");
+        });
+    }
+
+    [Fact]
+    public void Under_the_operators_dummy_load_a_zero_refused_twice_keys_nothing_puts_nothing_back_and_traces_the_reason()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadReportedBackAt50(b);
+            var said = Listen();
+            var trace = new CapturingTrace();
+            int before = b.Commands.Length;
+
+            bool started;
+            using (trace.Listening()) started = b.Start();
+
+            Assert.False(started);
+            // Asked exactly once more, and never a third time.
+            Assert.Equal(3, b.Count(ZeroRf));
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+            // The reason rests on the radio's report of 50, not on the cache.
+            Assert.Contains(trace.Lines, l => l.Contains("reason dummy-load-on-radio-reports-power", StringComparison.Ordinal)
+                && l.Contains("transmit power 50", StringComparison.Ordinal));
+            b.RunUntil(() => false);
+            Assert.True(b.Rig.DummyLoadMode, "the check released the operator's own Dummy Load");
+            // Nothing put back: after the start, no power but the check's own zero went out.
+            Assert.DoesNotContain(b.Commands.Skip(before), c => c.StartsWith("transmit set", StringComparison.Ordinal) && c != ZeroRf);
+        });
+    }
+
+    [Fact]
+    public void Refused_twice_with_no_report_of_power_from_the_radio_traces_no_reason()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            // FlexLib's cache reads 50, but the radio has reported nothing on the
+            // transport: the cache is not the radio's word.
+            Set(typeof(Radio), b.R.Radio, "_rfPower", 50);
+            Assert.Equal(50, b.R.Radio.RFPower);
+            var trace = new CapturingTrace();
+
+            bool started;
+            using (trace.Listening()) started = b.Start();
+
+            Assert.False(started);
+            Assert.Equal(3, b.Count(ZeroRf));
+            NeverKeyed(b);
+            // Only the cache says anything about the power here, and it is not the radio's word.
+            Assert.DoesNotContain(trace.Lines, l => l.Contains("reason dummy-load-on-radio-reports-power", StringComparison.Ordinal));
+        });
+    }
+
+    [Theory]
+    [InlineData("operator power")]
+    [InlineData("operator tune power")]
+    [InlineData("radio report")]
+    [InlineData("release and engage")]
+    [InlineData("release")]
+    public void A_power_change_or_a_release_around_the_first_refusal_is_never_followed_by_a_second_zero(string change)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            AcceptFromTheChecksSecondZero(b);   // a second zero, if one were asked, would be accepted and key
+            var said = Listen();
+
+            bool started = b.Start(atFirstPowerWrite: () =>
+            {
+                switch (change)
+                {
+                    case "operator power":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.XmitPower = 30;
+                        break;
+                    case "operator tune power":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.TunePower = 5;
+                        break;
+                    case "radio report":
+                        b.RadioReports("rfpower=40");
+                        b.RadioReports("rfpower=30");
+                        break;
+                    case "release and engage":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = false;
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = true;
+                        break;
+                    case "release":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = false;
+                        break;
+                }
+            });
+
+            Assert.False(started);
+            Assert.False(b.Ptt.IsTransmitting, "the check keyed");
+            Assert.DoesNotContain(b.Commands, c => c.StartsWith("xmit 1", StringComparison.Ordinal));
+            // The operator's own zero and the check's first; no second asking of the check's.
+            int engageZero = change == "release and engage" ? 1 : 0;
+            Assert.Equal(2 + engageZero, b.Count(ZeroRf));
+            Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    /// <summary>The trace lines written while listening, at Info and above.</summary>
+    private sealed class CapturingTrace : System.Diagnostics.TraceListener
+    {
+        private readonly List<string> _lines = new();
+        public List<string> Lines { get { lock (_lines) return _lines.ToList(); } }
+        public override void Write(string? message) { lock (_lines) _lines.Add(message ?? ""); }
+        public override void WriteLine(string? message) { lock (_lines) _lines.Add(message ?? ""); }
+
+        public IDisposable Listening()
+        {
+            bool on = JJTrace.Tracing.On;
+            var level = JJTrace.Tracing.TheSwitch.Level;
+            System.Diagnostics.Trace.Listeners.Add(this);
+            JJTrace.Tracing.On = true;
+            JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Info;
+            return new Undo(() =>
+            {
+                System.Diagnostics.Trace.Listeners.Remove(this);
+                JJTrace.Tracing.TheSwitch.Level = level;
+                JJTrace.Tracing.On = on;
+            });
+        }
+
+        private sealed class Undo : IDisposable
+        {
+            private readonly Action _undo;
+            public Undo(Action undo) => _undo = undo;
+            public void Dispose() => _undo();
+        }
     }
 }

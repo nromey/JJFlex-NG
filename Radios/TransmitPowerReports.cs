@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Flex.Smoothlake.FlexLib;
 
@@ -42,6 +43,17 @@ namespace Radios
         /// <summary>The number of the last report; a claim records it as it opens, and counts only later ones.</summary>
         internal static long Sequence => Interlocked.Read(ref _sequence);
 
+        // The last transmit power each connection's radio reported (#1444,
+        // repair round six, S4): the radio's own word, never the cache.
+        private static readonly ConditionalWeakTable<CommandConnection, StrongBox<int>> s_lastRf = new();
+
+        /// <summary>
+        /// The transmit power the radio last reported on <paramref name="connection"/>,
+        /// or null when it has reported none there (#1444, repair round six, S4).
+        /// </summary>
+        internal static int? LastRfOn(CommandConnection? connection) =>
+            connection != null && s_lastRf.TryGetValue(connection, out var box) ? Volatile.Read(ref box.Value) : null;
+
         /// <summary>A report arrived on a connection, after FlexLib parsed it. On the transport's receive thread.</summary>
         internal static event Action<CommandConnection, Report>? Reported;
 
@@ -69,6 +81,7 @@ namespace Radios
                 if (key == "rfpower") rf = value; else tune = value;
             }
             if (rf == null && tune == null) return;
+            if (rf is int reported) Volatile.Write(ref s_lastRf.GetValue(connection, _ => new StrongBox<int>()).Value, reported);
             var report = new Report(Interlocked.Increment(ref _sequence), rf, tune);
             try { Reported?.Invoke(connection, report); } catch { }
         }
