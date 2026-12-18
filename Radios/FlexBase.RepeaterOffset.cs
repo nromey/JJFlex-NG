@@ -782,7 +782,14 @@ namespace Radios
             if (memory == null) return;
             var radio = theRadio;
             if (radio == null) { memory.Select(); return; }
-            radio.SendReplyCommand((seq, resp, s) =>
+            // While an Audio Check holds the transmitter (#1444, repair round
+            // nine, Codex's twelfth recheck, blocking 4) a recall is refused: it
+            // can move the transmit slice to another band, and a band change
+            // recalls that band's power. Asked here, said with the check's
+            // sentence when the recall is the operator's; and again as it is
+            // sent, through the noticed send, so no route can bypass it.
+            if (RefusedWhileCheckHolds("memory-recall", CheckPowerClaim.PowerRoute.MemoryRecall)) return;
+            SendReplyCommandNoticed(radio, (seq, resp, s) =>
             {
                 // Counted on the slices it will reach, so a key admitted
                 // before it runs is judged on what it sends (repair 3, C1).
@@ -791,7 +798,7 @@ namespace Radios
                 lock (mySlices) reach = mySlices.ToArray();
                 if (active != null && Array.IndexOf(reach, active) < 0 && myClient(active.ClientHandle)) reach = reach.Append(active).ToArray();
                 QueueOffsetCorrection(reach, () => ReconcileAfterRecall(memory.Index, resp == 0), "memory recall offset");
-            }, "memory apply " + memory.Index);
+            }, "memory apply " + memory.Index, "memory recall");
         }
 
         private void ReconcileAfterRecall(int memoryIndex, bool applied)

@@ -295,6 +295,11 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
             ["Radios/FlexBase.Listenback.cs SendReplyCommandNoticed"] = 1,
             ["Radios/FlexBase.StationConnect.cs SendReplyCommandNoticed"] = 1,
             ["Radios/FlexBase.Profiles.cs LoadProfileOnRadio"] = 7,
+            // A memory recall (repair round nine): through the raw helper, so
+            // the hold reads the very "memory apply N" it sends. Every "slice
+            // tune" goes through StationConnect's one, which reads it against
+            // the radio's transmit slice and band.
+            ["Radios/FlexBase.RepeaterOffset.cs SendReplyCommandNoticed"] = 1,
             ["Radios/FlexBase.Transverter.cs TransverterDriveGoingOut"] = 1,
             // The designation's and the removal's typed routes (repair round
             // six), each given by its one path, driven above.

@@ -901,6 +901,9 @@ public class FreqOutHandlers
         {
             FlexBase.TuneRefusal.SliceLocked => (true, Lexicon.Get("settings.tuning.refused_slice_locked"), false),
             FlexBase.TuneRefusal.Transmitting => (true, Lexicon.Get("settings.tuning.refused_transmitting"), false),
+            // An Audio Check holds the transmitter and the jump would leave the
+            // transmit slice's band (#1444, repair round nine): the check's sentence.
+            FlexBase.TuneRefusal.CheckHoldsTransmitter => (true, Lexicon.Get("audio.tune.not_during_check"), false),
             _ => TypedTuneSpeech(FlexBase.TuneAnswer.Refused, level),
         };
 

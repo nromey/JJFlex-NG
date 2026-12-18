@@ -375,6 +375,25 @@ namespace Radios
             return record.TransmittingHandle is not uint handle || handle == 0 || handle == ourHandle;
         }
 
+        /// <summary>
+        /// True when the radio has reported, on <paramref name="connection"/>, the
+        /// carrier of our key that went out at <paramref name="mark"/> ended
+        /// (#1444, repair round nine): our software key reported TRANSMITTING
+        /// since the mark (<see cref="TransmittingReportedSince"/>), and the last
+        /// report since then a recognised receive state. A receive with no
+        /// TRANSMITTING of ours before it never counts, so a receive report already
+        /// in flight when the key went out cannot end the check's hold.
+        /// </summary>
+        internal static bool CarrierEndedSince(CommandConnection? connection, long mark, uint ourHandle)
+        {
+            // One record, read once: the same three tests as TransmittingReportedSince.
+            if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
+            if (record.LastTransmitting <= mark) return false;
+            if (!string.Equals(record.TransmittingSource, "SW", StringComparison.OrdinalIgnoreCase)) return false;
+            if (record.TransmittingHandle is uint handle && handle != 0 && handle != ourHandle) return false;
+            return record.Last.IsReceive && record.Last.Sequence > record.LastTransmitting;
+        }
+
         /// <summary>The <c>tx_client_handle=0x...</c> in the body from <paramref name="from"/>, or null.</summary>
         internal static uint? HandleIn(string text, int from)
         {

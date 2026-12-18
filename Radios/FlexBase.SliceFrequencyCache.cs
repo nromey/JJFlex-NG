@@ -259,6 +259,22 @@ namespace Radios
                 t_tuneRefusal = TuneRefusal.SliceLocked;
                 return false;
             }
+            // While an Audio Check holds the transmitter (#1444, repair round
+            // nine, Codex's twelfth recheck, blocking 4), the transmit slice is
+            // not tuned out of its band: a band change recalls that band's
+            // power. Tuning within the band, and any other slice, still goes.
+            // Silent here; the caller says it by the cause. Asked again as the
+            // tune is sent (the noticed send reads the command against the radio).
+            if (slice.IsTransmitSlice && slice.Radio is { } held
+                && !CheckPowerClaim.PowerRoute.SameBand(slice.Freq, LongFreqToLibFreq(value))
+                && CheckHoldRefusalOn(held, this, CheckPowerClaim.PowerRoute.TransmitSliceToAnotherBand, false, what) != null)
+            {
+                Tracing.TraceLine(what + ": slice " + slice.Letter + " is the transmit slice and an Audio Check holds the transmitter, "
+                    + "so its tune to " + value + ", outside its band, was not sent", System.Diagnostics.TraceLevel.Info);
+                if (answered != null) TellTuneAnswer(answered, TuneAnswer.Refused);
+                t_tuneRefusal = TuneRefusal.CheckHoldsTransmitter;
+                return false;
+            }
             long id = EchoGuardFor(slice).Requested(value);
             if (answered != null) answered.Hz = value;   // what the typed entry asked for (round five, T1)
             WaitForTuneAnswer(slice, id, answered);
@@ -323,6 +339,11 @@ namespace Radios
             Transmitting,
             /// <summary>Anything else: no slice, the slice gone, a command loop that will not run it.</summary>
             Other,
+            /// <summary>
+            /// An Audio Check holds the transmitter and the tune would move the
+            /// transmit slice to another band (#1444, repair round nine).
+            /// </summary>
+            CheckHoldsTransmitter,
         }
 
         /// <summary>

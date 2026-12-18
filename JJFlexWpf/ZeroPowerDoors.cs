@@ -222,6 +222,28 @@ internal static class ZeroPowerDoors
     /// never refused.
     /// </summary>
     private static bool RefuseCheckHoldsTransmitter(FlexBase? rig, string door, bool afterMenu)
+        => RefuseCheckHoldsTransmitter(rig, door, afterMenu, SpeechSubject.TuneRefused);
+
+    /// <summary>
+    /// An operator's press that would KEY the radio while an Audio Check holds
+    /// the transmitter (#1444, repair round nine, Codex's twelfth recheck,
+    /// blocking 1): refused at its door, first of every refusal, with the same
+    /// sentence a tune press hears, keyed as a key refusal. The rig's key path
+    /// asks again. Only for a key; an unkey is never refused.
+    /// </summary>
+    internal static bool RefuseKeyWhileCheckHolds(FlexBase? rig, string door, bool afterMenu = false)
+        => RefuseCheckHoldsTransmitter(rig, door, afterMenu, SpeechSubject.TransmitKeyRefused);
+
+    /// <summary>
+    /// An operator's request that can move the transmit slice to another band
+    /// while an Audio Check holds the transmitter (#1444, repair round nine,
+    /// blocking 4): a memory recall. Refused at its door with the check's
+    /// sentence; the rig's recall asks again, and so does its send.
+    /// </summary>
+    internal static bool RefuseBandChangeWhileCheckHolds(FlexBase? rig, string door, bool afterMenu = false)
+        => RefuseCheckHoldsTransmitter(rig, door, afterMenu, SpeechSubject.TuneRefused);
+
+    private static bool RefuseCheckHoldsTransmitter(FlexBase? rig, string door, bool afterMenu, string subject)
     {
         bool holds;
         try { holds = CheckHoldsTransmitterOverride?.Invoke(rig) ?? rig?.CheckHoldsTransmitter == true; }
@@ -232,7 +254,7 @@ internal static class ZeroPowerDoors
         }
         if (!holds) return false;
         Answer("check holds the transmitter: " + door, Lexicon.Get("audio.tune.not_during_check"), afterMenu,
-            SpeechSubject.TuneRefused, "refused while an Audio Check holds the transmitter: ", VerbosityLevel.Terse);
+            subject, "refused while an Audio Check holds the transmitter: ", VerbosityLevel.Terse);
         return true;
     }
 
@@ -331,11 +353,13 @@ internal static class ZeroPowerDoors
     }
 
     /// <summary>
-    /// An operator's press that would KEY the radio: no callsign first (#335),
+    /// An operator's press that would KEY the radio: an Audio Check holding the
+    /// transmitter first (#1444, repair round nine), then no callsign (#335),
     /// then 0 watts (#859). True when refused: the caller must not key.
     /// </summary>
     internal static bool RefuseTransmitPress(FlexBase? rig, string door, bool afterMenu = false)
-        => RefuseNoCallsign(rig, door, afterMenu) || RefuseTransmit(rig, door, afterMenu);
+        => RefuseKeyWhileCheckHolds(rig, door, afterMenu)
+        || RefuseNoCallsign(rig, door, afterMenu) || RefuseTransmit(rig, door, afterMenu);
 
     /// <summary>
     /// An operator's press that would start a tune carrier or the tuner: an

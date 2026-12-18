@@ -8947,6 +8947,21 @@ namespace Radios
             // and for the one Fix tool key the operator said Yes to (J3, repair 5)
             // asked silently, never refused.
             if (!t_tunerKeySkipsTransmitRules && !AskedSilentlyForAdmittedKey(this) && RefusedByTransmitRules("transmit")) return;
+            // An Audio Check holds the transmitter (#1444, repair round nine,
+            // Codex's twelfth recheck, blocking 1): every key that is not the
+            // check's own is refused at its ask, before it is recorded as a key
+            // of ours, so it never becomes the key the hold reads. The check's
+            // own key carries its power claim (KeyBoundToPowerClaim); the
+            // automatic tuner's key is asked at its run and at the bytes below,
+            // and its start was already refused at the tuner's setter. Said with
+            // the check's sentence, throttled, unless it is the tuner's.
+            bool checksOwnKey = PeekKeyPowerClaim() != null;
+            if (!checksOwnKey && !t_tunerKeySkipsTransmitRules && RefusedForCheckHoldingTransmitter(what, key: true)) return;
+            if (!checksOwnKey && t_tunerKeySkipsTransmitRules && CheckHoldsTransmitterSilently("the automatic tuner's key"))
+            {
+                _FlexTunerOn = false;
+                return;
+            }
             // Sprint 49 Track H2 (S13): our key-down is recorded, never held, once
             // every refusal above has passed, so a transmit capture swap that has
             // not yet begun its stop is refused rather than stopping the microphone
@@ -8994,9 +9009,26 @@ namespace Radios
             TunerKeyTicket tunerKey = t_tunerKeySkipsTransmitRules ? IssueTunerKeyTicket() : null;
             if (tunerKey != null)
                 claimAtTheBytes = () => tunerKey.Revoked ?? CheckHoldingTransmitterWhy();
+            // Every other key that is not the check's own asks the same at its run
+            // and at the bytes (repair round nine, blocking 1): one asked before a
+            // check's claim opened, and still queued when it did, is revoked there
+            // and never written. The check's own key asks its claim, above.
+            else if (powerClaim == null)
+                claimAtTheBytes = () => CheckHoldingTransmitterWhy();
+            // What that question last answered at the bytes, so a refusal there
+            // is known to be the hold's and not the connection's.
+            string heldAtTheBytes = null;
+            if (powerClaim == null)
+            {
+                var ask = claimAtTheBytes;
+                claimAtTheBytes = () => heldAtTheBytes = ask();
+            }
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
+                // Withheld because an Audio Check holds the transmitter (repair
+                // round nine): never continues a carrier, never the record.
+                bool heldForCheck = false;
                 try
                 {
                     if (TeardownHeldSilently("transmit")) return;
@@ -9013,6 +9045,16 @@ namespace Radios
                             Tracing.TraceLine("TransmitWork: the automatic tuner's key was not written - " + tunerHeld,
                                 TraceLevel.Warning);
                             _FlexTunerOn = false;
+                            heldForCheck = true;
+                            return;
+                        }
+                        if (powerClaim == null && tunerKey == null && CheckHoldingTransmitterWhy() is { } checkHolds)
+                        {
+                            // Before FlexLib's setter is touched, so nothing of it is
+                            // cached or announced. Silent: it was asked before the hold.
+                            Tracing.TraceLine("TransmitWork: " + what + " was not written - check-holds-transmitter-key-at-run: "
+                                + checkHolds, TraceLevel.Warning);
+                            heldForCheck = true;
                             return;
                         }
                         // Our ON counts only when it was really written (round 9):
@@ -9029,9 +9071,28 @@ namespace Radios
                         // Marked just before it goes out (repair round five): only
                         // the radio's reports after this can confirm the key.
                         key.MarkConfirmation(InterlockReports.Sequence, withReply: powerClaim != null);
+                        bool cachedBefore = keyedOn.Mox;
                         if (powerClaim != null) keyedOn.SendReplyCommand(CheckKeyReply(what, key), "xmit 1");
                         else keyedOn.Mox = true;
                         on = PinnedWritesSoFar > before;
+                        if (!on && powerClaim == null && heldAtTheBytes is { } atTheBytes)
+                        {
+                            // Refused at the bytes (repair round nine): a check's
+                            // claim opened, or the tuner's start was held, while
+                            // this key waited at the transport's gate. FlexLib's
+                            // setter had already cached Mox on and announced it, so
+                            // the cache is put back through the same setter, in this
+                            // same pinned step: its xmit 0 meets the same question
+                            // and is written only if the hold has just ended, which
+                            // is an OFF and always safe. _ownKeyRequested is left
+                            // as it was, and the tuner's state is put back.
+                            heldForCheck = true;
+                            if (!cachedBefore && keyedOn.Mox) keyedOn.Mox = false;
+                            if (tunerKey != null) _FlexTunerOn = false;
+                            Tracing.TraceLine("TransmitWork: " + what + " was not written - refused at the bytes: " + atTheBytes
+                                + (cachedBefore ? "" : "; FlexLib's Mox cache was put back to off"), TraceLevel.Warning);
+                            return;
+                        }
                         _ownKeyRequested = true;
                     }, claimAtTheBytes);
                 }
@@ -9048,7 +9109,10 @@ namespace Radios
                     // A check's key never continues an earlier carrier (repair round
                     // three): withheld for its power, it never went out, whatever
                     // carrier of ours was up before it.
-                    bool continues = !on && powerClaim == null && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
+                    // Nor does a key withheld because a check holds the
+                    // transmitter (repair round nine): the carrier up then may be
+                    // the check's own, and this key must never become its record.
+                    bool continues = !on && powerClaim == null && !heldForCheck && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
                     if (on || continues ? key.NoteOnWritten(keyedOnConnection) : key.NoteNeverWent())
                         RaiseOwnKeyChanged();
                     if (continues)
@@ -13607,14 +13671,16 @@ namespace Radios
                 }
 
                 // While an Audio Check holds the transmitter (#1444, repair round
-                // eight), the pair is asked as a whole first: its release raises
-                // the power, and its engage writes a tune power the check did not
-                // write. Refused, nothing is written and the mode stays as it was,
-                // never half applied.
-                if (RefusedWhileCheckHolds(value ? "dummy-load engage" : "dummy-load release",
-                        new CheckPowerClaim.PowerRoute.Change(value ? 0 : Math.Clamp(_savedRFPower, 0, 100), null, null))
-                    || RefusedWhileCheckHolds(value ? "dummy-load engage" : "dummy-load release",
-                        new CheckPowerClaim.PowerRoute.Change(null, value ? 0 : Math.Clamp(_savedTunePower, 0, 100), null)))
+                // eight), the pair is asked as a whole first, never half applied.
+                // Repair round nine (Codex's twelfth recheck, blocking 3): the
+                // engage goes when each of its writes is at or under what the
+                // check holds (transmit 0 and tune 0 always are); the release
+                // raises the power back, so it is refused while the hold stands,
+                // whatever the saved powers read.
+                if (value
+                        ? RefusedWhileCheckHolds("dummy-load engage", new CheckPowerClaim.PowerRoute.Change(0, null, null))
+                          || RefusedWhileCheckHolds("dummy-load engage", new CheckPowerClaim.PowerRoute.Change(null, 0, null))
+                        : RefusedWhileCheckHolds("dummy-load release", new CheckPowerClaim.PowerRoute.Change(null, null, "a Dummy Load release")))
                     return;
 
                 // The zero-and-restore pair is mechanical, not an operator
@@ -14508,6 +14574,10 @@ namespace Radios
             if (RefusedForCheckTeardown("a CW message")) return false;   // #835
             if (RefusedForNoCallsign("a CW message")) return false;   // #335
             if (RefusedByTransmitRules("a CW message")) return false;   // #1307
+            // CW keys the radio through break-in: while an Audio Check holds
+            // the transmitter it is refused like any other key (#1444, repair
+            // round nine), and asked again at its run and at the bytes.
+            if (RefusedForCheckHoldingTransmitter("a CW message", key: true)) return false;
             lock (cwBuffer)
             {
                 if (CWBuffering)
@@ -14542,6 +14612,7 @@ namespace Radios
             if (RefusedForCheckTeardown("CW typing")) return false;   // #835
             if (RefusedForNoCallsign("CW typing")) return false;   // #335
             if (RefusedByTransmitRules("CW typing")) return false;   // #1307
+            if (RefusedForCheckHoldingTransmitter("CW typing", key: true)) return false;   // #1444, as above
             if (CWBuffering)
             {
                 cwBuffer.Text += c;

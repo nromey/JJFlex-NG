@@ -275,11 +275,16 @@ namespace Radios
                 }
                 // Admitted before a drop or a teardown, or on another
                 // connection (#596 N4): dropped, not sent.
-                SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwt.IsChar ? "CW typing" : "a CW message", () =>
+                string cwWhat = cwt.IsChar ? "CW typing" : "a CW message";
+                // While an Audio Check holds the transmitter (#1444, repair round
+                // nine): CW asked before the hold is held at its run, silently,
+                // and asked again at the bytes.
+                if (CheckHoldsTransmitterSilently(cwWhat)) return;
+                SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwWhat, () =>
                 {
                     if (cwt.IsChar && !string.IsNullOrEmpty(cwt.Text)) sendCWChar(cwt.Text[0]);
                     else sendCWString(cwt.Text);
-                });
+                }, () => CheckHoldingTransmitterWhy());
             }
             // A raw char item (sent without an admission check) is no longer
             // accepted: characters are admitted cwText items (integration fix).

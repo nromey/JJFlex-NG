@@ -148,8 +148,9 @@ namespace Radios
                 double dbm = value / 100.0;
                 // A drive change is refused at the ask while an Audio Check holds
                 // the transmitter (#1444, repair round eight), and again as it is
-                // sent, below.
-                if (RefusedWhileCheckHolds("transverter-drive", CheckPowerClaim.PowerRoute.TransverterDrive)) return;
+                // sent, below. With its direction (repair round nine): a drive at
+                // or under the one in force on this transverter goes.
+                if (RefusedWhileCheckHolds("transverter-drive", CheckPowerClaim.PowerRoute.TransverterDriveTo(x.Index, dbm))) return;
                 q.Enqueue((FunctionDel)(() =>
                 {
                     // A power route (#1444, repairs three and four): a drive change

@@ -248,7 +248,7 @@ public sealed class CheckPowerClaim
     /// (<see cref="PowerRoute.TransverterDriveCommand"/>), for the trace.
     /// </summary>
     internal static string? TransverterDriveGoingOut(Radio? radio, int index, double dbm, string route) =>
-        Notice(radio, PowerRoute.TransverterDriveCommand(index, dbm), PowerRoute.TransverterDrive, route, false);
+        Notice(radio, PowerRoute.TransverterDriveCommand(index, dbm), PowerRoute.TransverterDriveTo(index, dbm), route, false);
 
     /// <summary>
     /// A slice's transmit antenna is about to be sent through FlexLib's setter
@@ -311,7 +311,9 @@ public sealed class CheckPowerClaim
         if (radio == null || string.IsNullOrWhiteSpace(command)) return null;
         try
         {
-            var change = typed ?? PowerRoute.Classify(command);
+            // A transmit slice's tune is read against the radio (repair round
+            // nine): it is a power change only when it leaves the band.
+            var change = typed ?? PowerRoute.Classify(command) ?? PowerRoute.TransmitSliceTuneOn(radio, command);
             NoticeSeen?.Invoke(radio, command.Trim(), change);
             if (change == null) return null;
             // The hold for the check's key's whole life (#1444, repair round
@@ -402,6 +404,18 @@ public sealed class CheckPowerClaim
         {
             if (_collectingThread != 0 && _collectingThread == Environment.CurrentManagedThreadId) return null;
             if (whateverItWrites) return "a route that changes the power whatever it writes";
+            // A transverter's drive with its direction (repair round nine,
+            // Codex's twelfth recheck, blocking 3): at or under the drive in force
+            // on that transverter it goes; above it, or with no drive known, it is
+            // refused as before.
+            if (change.Drive is double drive && change.DriveIndex is int xvtr)
+            {
+                double? now = DriveInForce(xvtr);
+                if (now is double inForce && drive <= inForce + 0.005) return null;
+                return "a transverter's drive raised to " + drive.ToString("0.00", CultureInfo.InvariantCulture) + " dBm"
+                    + (now is double n ? ", above its drive now (" + n.ToString("0.00", CultureInfo.InvariantCulture) + " dBm)"
+                                       : ", and its drive now is not known");
+            }
             if (change.Other != null) return change.Other;
             if (change.RouteSlice is int slice)
             {
@@ -420,11 +434,27 @@ public sealed class CheckPowerClaim
                 return "transmit power " + rf.ToString(CultureInfo.InvariantCulture) + ", above the check's "
                     + (_rfUnseen || _rf == null ? "unknown power" : "setting " + _rf.Value.ToString(CultureInfo.InvariantCulture))
                     + (_promiseSettings is { } p ? " and its promise (" + p + ")" : "");
-            if (change.Tune is int tune && !(_tune is int heldTune && tune == heldTune))
-                return "tune power " + tune.ToString(CultureInfo.InvariantCulture) + ", which the check did not write (it holds "
-                    + (_tune is int t ? t.ToString(CultureInfo.InvariantCulture) : "no tune power of its own") + ")";
+            // Tune power with its direction (repair round nine, blocking 3): 0, or
+            // at or under the tune power the claim holds, goes; above it, or
+            // with none held, it is refused. Round eight refused every tune power
+            // the check did not write, lower ones included.
+            if (change.Tune is int tune && !(tune == 0 || (_tune is int heldTune && tune <= heldTune)))
+                return "tune power " + tune.ToString(CultureInfo.InvariantCulture) + ", above the tune power the check holds ("
+                    + (_tune is int t ? t.ToString(CultureInfo.InvariantCulture) : "none known") + ")";
             return null;
         }
+    }
+
+    /// <summary>
+    /// The drive in force on transverter <paramref name="index"/> of this claim's
+    /// radio, in dBm, or null when the radio holds no such transverter (repair
+    /// round nine). FlexLib's value, which follows the radio's reports and the
+    /// writes that went out; a drive refused here never reaches it.
+    /// </summary>
+    private double? DriveInForce(int index)
+    {
+        try { return Radio.FindXvtrByIndex(index)?.MaxPower; }
+        catch { return null; }
     }
 
     /// <summary>A transmit power setting that lowers what the check holds, or keeps it at or under the promise.</summary>
@@ -579,8 +609,16 @@ public sealed class CheckPowerClaim
         /// <c>RouteRemoved</c> (repair round six): <c>slice remove N</c>, which
         /// ends a route on that slice.
         /// </remarks>
+        /// <remarks>
+        /// <c>DriveIndex</c> and <c>Drive</c> (repair round nine): a transverter
+        /// drive write carries its direction, the transverter and the dBm asked,
+        /// so the hold can let a drive at or under the one in force go. It is
+        /// still a power change whatever it writes for an OPEN claim (<c>Other</c>
+        /// stays set), which it breaks.
+        /// </remarks>
         internal readonly record struct Change(int? Rf, int? Tune, string? Other,
-            int? RouteSlice = null, string? RouteAnt = null, bool? RouteTransmit = null, bool RouteRemoved = false);
+            int? RouteSlice = null, string? RouteAnt = null, bool? RouteTransmit = null, bool RouteRemoved = false,
+            int? DriveIndex = null, double? Drive = null);
 
         /// <summary>The command FlexLib's <c>Slice.IsTransmitSlice</c> setter sends (repair round six): <c>slice set N tx=0|1</c>.</summary>
         internal static string TransmitSliceCommand(int index, bool transmit) =>
@@ -598,8 +636,61 @@ public sealed class CheckPowerClaim
         internal static string TransmitAntennaCommand(int index, string antenna) =>
             "slice set " + index.ToString(CultureInfo.InvariantCulture) + " txant=" + antenna;
 
+        /// <summary>A memory recall, <c>memory apply N</c> (repair round nine): a power change whatever it writes.</summary>
+        internal static readonly Change MemoryRecall = new(null, null, "a memory recall");
+
+        /// <summary>A tune of the transmit slice that leaves its band (repair round nine): a power change whatever it writes.</summary>
+        internal static readonly Change TransmitSliceToAnotherBand = new(null, null, "a tune of the transmit slice to another band");
+
+        /// <summary>
+        /// <c>slice tune N F</c> read against <paramref name="radio"/> (#1444,
+        /// repair round nine, blocking 4): <see cref="TransmitSliceToAnotherBand"/>
+        /// when slice N is the transmit slice and F is outside the band it is on
+        /// now, else null. A band change recalls that band's transmit power, and
+        /// on an Aurora the maximum differs by band. The band is the app's own
+        /// table (<see cref="HamBands.Bands.Query(ulong)"/>); a frequency in no
+        /// band counts as another band unless both ends are the same frequency.
+        /// "Now" is the radio's own report of the slice (FlexLib's
+        /// <see cref="Slice.Freq"/>), never a tune still on its way.
+        /// </summary>
+        internal static Change? TransmitSliceTuneOn(Radio? radio, string command)
+        {
+            if (radio == null) return null;
+            string[] parts = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 4 || !string.Equals(parts[0], "slice", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(parts[1], "tune", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int index)
+                || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double mhz)) return null;
+            Slice? slice;
+            try { slice = radio.FindSliceByIndex(index); }
+            catch { return TransmitSliceToAnotherBand; }   // unreadable: refused while held rather than guessed
+            if (slice == null || !slice.IsTransmitSlice) return null;
+            return SameBand(slice.Freq, mhz) ? null : TransmitSliceToAnotherBand;
+        }
+
+        /// <summary>Whether <paramref name="fromMhz"/> and <paramref name="toMhz"/> are in the same band of the app's table.</summary>
+        internal static bool SameBand(double fromMhz, double toMhz)
+        {
+            static ulong Hz(double mhz) => mhz <= 0 ? 0 : (ulong)Math.Round(mhz * 1_000_000.0);
+            ulong from = Hz(fromMhz), to = Hz(toMhz);
+            if (from == to) return true;
+            var a = HamBands.Bands.Query(from);
+            var b = HamBands.Bands.Query(to);
+            return a != null && b != null && a.Band == b.Band;
+        }
+
         /// <summary>A transverter's drive: a power change whatever it writes (repair round four).</summary>
         internal static readonly Change TransverterDrive = new(null, null, "a transverter's drive");
+
+        /// <summary>
+        /// A transverter's drive of <paramref name="dbm"/> on transverter
+        /// <paramref name="index"/>, with its direction (repair round nine): still
+        /// <see cref="TransverterDrive"/>'s change whatever it writes for an open
+        /// claim, and let through by the hold when it is at or under the drive in
+        /// force on that transverter.
+        /// </summary>
+        internal static Change TransverterDriveTo(int index, double dbm) =>
+            TransverterDrive with { DriveIndex = index, Drive = dbm };
 
         /// <summary>
         /// The command FlexLib's <c>Xvtr.MaxPower</c> setter sends for
@@ -638,6 +729,12 @@ public sealed class CheckPowerClaim
         {
             string c = command.Trim().ToLowerInvariant();
             if (c.StartsWith("slice set ", StringComparison.Ordinal)) return ClassifySlice(command.Trim());
+            // A memory recall (repair round nine, Codex's twelfth recheck,
+            // blocking 4): the radio applies the memory's frequency and mode to
+            // its active slice, which can be the transmit slice, and a band
+            // change recalls that band's transmit power (the 8600 bench,
+            // 2026-11-09). A power change whatever it writes, as a profile load is.
+            if (c.StartsWith("memory apply ", StringComparison.Ordinal)) return MemoryRecall;
             // A slice's removal ends any route on it (repair round six).
             if (c.StartsWith("slice remove ", StringComparison.Ordinal))
             {
@@ -657,7 +754,16 @@ public sealed class CheckPowerClaim
                 return c.Contains("rfpower=", StringComparison.Ordinal) || c.Contains("tunepower=", StringComparison.Ordinal)
                     ? new Change(null, null, "a band's power") : null;
             if (c.StartsWith("xvtr set ", StringComparison.Ordinal))
-                return c.Contains("max_power=", StringComparison.Ordinal) ? TransverterDrive : null;
+            {
+                if (!c.Contains("max_power=", StringComparison.Ordinal)) return null;
+                // With its direction when the transverter and the dBm read
+                // (repair round nine); otherwise whatever it writes, as before.
+                string[] parts = c.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                string? drive = Array.Find(parts, t => t.StartsWith("max_power=", StringComparison.Ordinal));
+                return parts.Length >= 4 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int xi)
+                       && drive != null && double.TryParse(drive.Substring("max_power=".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out double dbm)
+                    ? TransverterDriveTo(xi, dbm) : TransverterDrive;
+            }
             if (!c.StartsWith("transmit set ", StringComparison.Ordinal)) return null;
             int? rf = null, tune = null;
             string? other = null;
@@ -1316,6 +1422,9 @@ public partial class FlexBase
         t_keyPowerClaim = claim;
         return outer;
     }
+
+    /// <summary>The claim a key asked now on this thread would take, without taking it (repair round nine): the check's own key is the one key the hold does not refuse.</summary>
+    private static CheckPowerClaim? PeekKeyPowerClaim() => t_keyPowerClaim;
 
     /// <summary>The claim the key being queued on this thread must hold, taken by that key; null when none.</summary>
     private static CheckPowerClaim? TakeKeyPowerClaim()
