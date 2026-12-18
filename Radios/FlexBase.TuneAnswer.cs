@@ -433,8 +433,10 @@ namespace Radios
                         {
                             tuneKey.NoteOnWritten(tc);
                             // It took effect: an owed tune off asked before it is
-                            // void (round 9). One asked and revoked is not.
-                            NoteTuneWriteAtTheBytes(gen);
+                            // void (round 9). One asked and revoked is not. A
+                            // continuation wrote nothing, so it ends no
+                            // early zero's watch (#1452 repair round 5).
+                            NoteTuneWriteAtTheBytes(gen, wrote: tuneWritten);
                         }
                         else tuneKey.NoteNeverWent();
                         // Its bytes did not go after all: not on the air (#1452 repair round 2).
@@ -570,14 +572,15 @@ namespace Radios
         private long _newestTuneWriteAtTheBytes;
 
         /// <summary>The tune write of generation <paramref name="gen"/> reached the bytes (round 9). Never lowers the mark.</summary>
-        private void NoteTuneWriteAtTheBytes(long gen)
+        /// <param name="wrote">False for a no-op ON credited as continuing a tune of ours (#1452 repair round 5): it ends no early zero's watch.</param>
+        private void NoteTuneWriteAtTheBytes(long gen, bool wrote = true)
         {
             // A stranded key of ours ends here (#1452): our tune off has gone
             // out (the Stop, M1: it ends one on the radio), or a later tune ON
             // has, whose rising flag already cleared it. Only a write LATER
             // than the key's own ON (repair round 2): that ON's writer notes
             // its bytes after it returns, behind a fall that may have stranded it.
-            EndStrandedTuneKeyAfterWrite(gen, "a tune write of ours reached the bytes");
+            EndStrandedTuneKeyAfterWrite(gen, "a tune write of ours reached the bytes", wrote);
             long seen;
             do
             {

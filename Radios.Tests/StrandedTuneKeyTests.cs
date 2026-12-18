@@ -657,6 +657,77 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneAskedOrUp);
     }
 
+    // ---- only a write replaces the watched ON, never an ask (repair round 5, Codex's stranded recheck 4) ----
+
+    /// <summary>Codex's replay: after the bound, a fresh Tune asked while the command queue takes no work. It writes nothing, so the original ON is still the only explanation for our key reported later.</summary>
+    [Fact]
+    public void A_fresh_tune_the_queue_refuses_does_not_end_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        try
+        {
+            Rig.q.MainLoop = false;                           // the queue takes no work
+            Rig.TxTune = true;                                // a fresh Tune: refused at admission
+        }
+        finally { Rig.q.MainLoop = true; }
+        Assert.Equal(0, Rig.q.Count);
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: only the original ON, ever
+        Assert.False(Requested, "control: the refused ask stands for nothing");
+        TheLateReportOfOurKeyIsOurKeyStranded();
+    }
+
+    /// <summary>Codex's open-queue replay: after the bound, a fresh Tune queued, answered NotKeyed and revoked before its bytes, then dropped. An ordinary retry, and it wrote nothing.</summary>
+    [Fact]
+    public void A_fresh_tune_revoked_before_its_bytes_does_not_end_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Rig.TxTune = true;                                    // a fresh Tune, queued
+        Assert.Equal(1, Rig.q.Count);
+        Rig.RevokeTuneOnsThrough(Rig.TuneOnsAsked, "the tune's answer was NotKeyed");
+        Drain();                                              // dropped at its turn
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: the revoked ON never reached the radio
+        Assert.False(Requested);
+        Assert.False(Rig.TuneAskedOrUp, "control: nothing of the fresh Tune stands");
+        TheLateReportOfOurKeyIsOurKeyStranded();
+    }
+
+    /// <summary>A key ON of ours that reaches its bytes is a genuine replacement write: it ends the watch, so our handle reported keyed after it is that key's, not the old tune's.</summary>
+    [Fact]
+    public void A_key_on_of_ours_written_ends_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        Rig.Transmit = true;
+        Drain();
+        Assert.Equal(1, Sent("xmit 1"));                     // control: our key ON at the bytes
+        Assert.False(Rig.LateOwnKeyWatched);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+        Rig.Transmit = false;
+        Drain();
+    }
+
+    /// <summary>The control: the same key ON refused by the queue wrote nothing, and the watch stands.</summary>
+    [Fact]
+    public void A_key_on_the_queue_refuses_does_not_end_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        try
+        {
+            Rig.q.MainLoop = false;
+            Rig.Transmit = true;
+        }
+        finally { Rig.q.MainLoop = true; }
+        Assert.Equal(0, Sent("xmit 1"));
+        Assert.True(Rig.LateOwnKeyWatched);
+        TheLateReportOfOurKeyIsOurKeyStranded();
+    }
+
     // ---- a late key's tone can come back (repair round 5, Codex's stranded recheck 4) ----
 
     /// <summary>After the bound, the radio's tone comes back and the interlock names our handle TRANSMITTING, source TUNE: the rise is adopted as ours, and the watch is kept.</summary>
@@ -729,6 +800,25 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(CycleOpen);
         Assert.True(Rig.TuneAskedOrUp);
         TheReturnedTonesFallIsOurKeyStranded(strandsBefore: 1);
+    }
+
+    /// <summary>
+    /// A fresh Tune ON run over the returned tone writes nothing (FlexLib's
+    /// cache already reads on) and is credited as continuing our tune. It is
+    /// not a write, so it replaces no watched ON: the tone's next fall with
+    /// our key still up is our key stranded.
+    /// </summary>
+    [Fact]
+    public void A_no_op_tune_over_a_late_keys_returned_tone_does_not_end_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        TheLateKeysToneComesBack();
+        Rig.TxTune = true;                                    // a fresh Tune ON, not a press (the press reads Stop here)
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: FlexLib wrote nothing
+        Assert.True(Rig.LateOwnKeyWatched, "a no-op wrote nothing, so the watch stands");
+        TheReturnedTonesFallIsOurKeyStranded(strandsBefore: 0);
     }
 
     /// <summary>The control: the returned tone ended on the radio's side, the interlock first, is an ordinary fall, and nothing is stranded.</summary>

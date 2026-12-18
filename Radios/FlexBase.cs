@@ -9304,7 +9304,7 @@ namespace Radios
                         if (pin != null) pin.OnWritten = () =>
                         {
                             // A transport that asked no question at the bytes: the writer's return, as before.
-                            if (!markedAtTheBytes) onMark = InterlockReports.Sequence;
+                            if (!markedAtTheBytes) { onMark = InterlockReports.Sequence; NoteOurKeyOnAtTheBytes(what); }
                             KeyOnBytesDone();
                             prior?.Invoke();
                         };
@@ -9333,6 +9333,10 @@ namespace Radios
                             // none before it can be credited to this key.
                             onMark = InterlockReports.Sequence;
                             markedAtTheBytes = true;
+                            // A genuine replacement write: an early zero's
+                            // watch for an older tune ON is over (#1452 repair
+                            // round 5). An ask that never gets here is not one.
+                            NoteOurKeyOnAtTheBytes(what);
                         }
                         return why;
                     },
