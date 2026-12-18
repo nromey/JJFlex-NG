@@ -8002,7 +8002,7 @@ public partial class MainWindow : UserControl
                 // error tone (Noel, 2026-10-31). Only a refusal: "no report
                 // yet" and "transmitting, not provably this tune" are not one.
                 if (answer.Last.RadioRefuses) EarconPlayer.ATUFailTone();
-                Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(answer.Last), Radios.TuneAnswer.NotKeyedIntent,
+                Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(answer.Last, tune: true), Radios.TuneAnswer.NotKeyedIntent,
                     VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TuneNotKeyed);
             }
         };
@@ -8427,7 +8427,7 @@ public partial class MainWindow : UserControl
             if (lateRefusal is { } late)
             {
                 EarconPlayer.ATUFailTone();
-                Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(late), Radios.TuneAnswer.NotKeyedIntent,
+                Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(late, tune: true), Radios.TuneAnswer.NotKeyedIntent,
                     VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TuneNotKeyed);
                 return;
             }
@@ -8437,7 +8437,7 @@ public partial class MainWindow : UserControl
             _pttController?.NoteAtuTuning(false);
             EndAtuCycle(AtuCycleEnd.CarrierStopped);
             EarconPlayer.ATUFailTone();
-            Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(answer.Last), Radios.TuneAnswer.NotKeyedIntent,
+            Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(answer.Last, tune: true), Radios.TuneAnswer.NotKeyedIntent,
                 VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TuneNotKeyed);
         };
         _atuRefusalWatch = watch;

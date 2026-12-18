@@ -2839,7 +2839,7 @@ namespace JJFlexWpf
                 }
             }
             if (!RadioReadingRefusalIsNew(door)) return true;   // refused again, nothing said
-            string sentence = TuneAnswer.NotKeyedSentence(refusing.Value);
+            string sentence = TuneAnswer.NotKeyedSentence(refusing.Value, tune: false);   // a transmission, not a tune (#1462)
             RadioRefusalSaid?.Invoke(sentence);
             EarconPlayer.ATUFailTone();
             _updateStatusDisplay?.Invoke(sentence);
@@ -3063,7 +3063,7 @@ namespace JJFlexWpf
                 return;
             }
             if (!refused && heldBack == null) return;
-            string sentence = TuneAnswer.NotKeyedSentence(refused ? watch.Last : heldBack!.Value);
+            string sentence = TuneAnswer.NotKeyedSentence(refused ? watch.Last : heldBack!.Value, tune: false);   // a transmission (#1462)
             RadioRefusalSaid?.Invoke(sentence);
             EarconPlayer.ATUFailTone();
             if (State != PttState.Idle)

@@ -92,7 +92,8 @@ public sealed class RadioRefusalWatchTests : IDisposable
         typeof(FlexBase).GetMethod("messageReceivedHandler", Any)!
             .Invoke(_r.Rig, new object[] { MessageSeverity.Warning, "Interlock is preventing transmission" });
 
-    private static string OutOfBand => Lexicon.Get("audio.tune.refused_out_of_band");
+    /// <summary>Push to talk, the lock and the radio's own warning are transmissions, and say the transmit form (#1462).</summary>
+    private static string OutOfBand => Lexicon.Get("audio.transmit_answer.refused_out_of_band");
 
     [Fact]
     public void Push_to_talk_the_radio_refuses_says_why_once_and_drops_our_request()
@@ -712,7 +713,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
         _controller.ToggleLock();
         Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
         Assert.Empty(KeysWritten());
-        Assert.Equal(new[] { Lexicon.Get("audio.tune.refused_pa_range") }, _said);
+        Assert.Equal(new[] { Lexicon.Get("audio.transmit_answer.refused_pa_range") }, _said);
         Assert.Empty(_holdEnded);                    // a lock holds no key down
     }
 
@@ -1494,7 +1495,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
         int watch = body.IndexOf("new Radios.TuneAnswerWatch(", StringComparison.Ordinal);
         int notKeyed = body.IndexOf("else if (step == Radios.TuneWatchStep.NotKeyed)", StringComparison.Ordinal);
         int revoke = body.IndexOf("rig.RevokeTuneOnsThrough(thisTuneOn,", StringComparison.Ordinal);
-        int speak = body.IndexOf("Radios.TuneAnswer.NotKeyedSentence(answer.Last)", StringComparison.Ordinal);
+        int speak = body.IndexOf("Radios.TuneAnswer.NotKeyedSentence(answer.Last, tune: true)", StringComparison.Ordinal);
         Assert.True(asked > 0 && asked < watch, "the tune's number is read at the press, before its watch");
         Assert.True(notKeyed > 0 && revoke > notKeyed && revoke < speak, "the NotKeyed branch revokes before it speaks");
     }
@@ -1788,6 +1789,164 @@ public sealed class RadioRefusalWatchTests : IDisposable
         string refresh = src.Substring(method, src.IndexOf("private DispatcherTimer? _tuneToggleSettle;", method, StringComparison.Ordinal) - method);
         Assert.DoesNotContain("TuneAskedOrUpWithoutWaiting ?? false", refresh);
         Assert.Contains("SettleTuneToggleLater(button, rig);", refresh);
+    }
+
+    // ── #1462: a transmit refusal says the transmit form, never "Tune refused" ──
+    // Lane B (#1418) gave the refusal sentence a transmit form for push to
+    // talk, the lock and the radio's own warning, "switched at the merge"; the
+    // switch was never made, so each of them said "Tune refused". Every test
+    // here goes through the caller itself: the press refusal, the watch after
+    // our key, the warning held back for a short press, and the rig's own
+    // warning for a key nothing of ours answers.
+
+    private static string TransmitSixtyDial => Lexicon.Get("audio.transmit_answer.refused_sixty_dial");
+    private const string TransmitSixtyLead = "Transmit refused on 60 meters";
+
+    /// <summary>
+    /// One transmit slice of ours on 60 m, 5.332 USB, 1.5 kHz above channel 1's
+    /// dial, and an operator licence for the US with the rules box off, so
+    /// nothing of ours refuses before the radio does; the radio's refusal
+    /// carries no reason, as the 8600's does there (#1418 F4).
+    /// </summary>
+    private void OneTransmitSliceOnSixtyMeters()
+    {
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        OneTransmitSlice();
+        var slice = _r.Radio.SliceList.Single();
+        typeof(Slice).GetField("_freq", Private)!.SetValue(slice, 5.332);
+        typeof(FlexBase).GetField("_TXVFO", Private)!.SetValue(_r.Rig, 0);
+        _r.Rig.Callouts.OperatorLicense = () => new LicenseConfig { Country = "US", EnforceTxRules = false, TxLockout = false };
+    }
+
+    /// <summary>The radio refuses on 60 m with an empty reason, and our own judge names the dial (the positive control that the 60 m branch is reached).</summary>
+    private void TheRadioRefusesOnSixtyMeters()
+    {
+        _r.Interlock(InterlockState.NotReady);
+        Reason(InterlockReason.None);
+        Assert.Equal(SixtyMeterReason.Dial, _r.Rig.ReadTuneStanding().SixtyMeter);
+    }
+
+    private static void AssertNoTuneWords(IEnumerable<string> said) =>
+        Assert.DoesNotContain(said, s => s.StartsWith("Tune", StringComparison.Ordinal));
+
+    [Fact]
+    public void Push_to_talk_refused_at_the_press_says_the_transmit_form()
+    {
+        AssertTheDeskIsSafe();
+        TheRadioRefuses();
+        _controller.PttDown();
+        Assert.Empty(KeysWritten());                                   // control: refused at the press
+        Assert.Equal(new[] { OutOfBand }, _said);
+        Assert.Equal(OutOfBand, _status[^1]);
+        AssertNoTuneWords(_said);
+    }
+
+    [Fact]
+    public void The_lock_refused_at_the_press_says_the_transmit_form()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.NotReady);
+        Reason(InterlockReason.PA_RANGE);
+        _controller.ToggleLock();
+        Assert.Empty(KeysWritten());
+        Assert.Equal(new[] { Lexicon.Get("audio.transmit_answer.refused_pa_range") }, _said);
+        AssertNoTuneWords(_said);
+    }
+
+    [Fact]
+    public void Push_to_talk_refused_at_the_press_on_60_meters_says_transmit_refused_on_60_meters()
+    {
+        AssertTheDeskIsSafe();
+        OneTransmitSliceOnSixtyMeters();
+        TheRadioRefusesOnSixtyMeters();
+        _controller.PttDown();
+        Assert.Empty(KeysWritten());
+        Assert.Equal(new[] { TransmitSixtyDial }, _said);
+        Assert.StartsWith(TransmitSixtyLead, _said[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Push_to_talk_the_radio_refuses_after_the_key_says_the_transmit_form()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());                // control: the key went out
+        TheRadioRefuses();
+        TickAfter(2000);
+        Assert.Equal(new[] { OutOfBand }, _said);
+        Assert.Equal(OutOfBand, _status[^1]);
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);   // the ruled release, unchanged
+        AssertNoTuneWords(_said);
+    }
+
+    [Fact]
+    public void The_lock_the_radio_refuses_after_the_key_on_60_meters_says_transmit_refused_on_60_meters()
+    {
+        AssertTheDeskIsSafe();
+        OneTransmitSliceOnSixtyMeters();
+        _r.Interlock(InterlockState.Ready);
+        _controller.ToggleLock();
+        Assert.Equal(new[] { "xmit 1" }, KeysWritten());
+        TheRadioRefusesOnSixtyMeters();
+        TickAfter(2000);
+        Assert.Equal(new[] { TransmitSixtyDial }, _said);
+        Assert.StartsWith(TransmitSixtyLead, _said[0], StringComparison.Ordinal);
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);   // the lock unlocks, as ruled
+    }
+
+    [Fact]
+    public void A_short_press_answered_by_the_warning_held_back_for_it_says_the_transmit_form()
+    {
+        AssertTheDeskIsSafe();
+        _r.Interlock(InterlockState.Ready);
+        _controller.PttDown();
+        TheRadioRefuses();
+        TheRadioWarns();                                               // held back for the watch
+        _controller.PttUp();
+        _r.Interlock(InterlockState.Ready);                            // no longer refusing at the window's end
+        Reason(InterlockReason.None);
+        TickAfter(2000);
+        Assert.Equal(new[] { OutOfBand }, _said);              // the held-back reading, said by the watch's host
+        Assert.Empty(_radioSaid);
+    }
+
+    [Fact]
+    public void The_radios_own_warning_for_a_key_nothing_of_ours_answers_says_the_transmit_form()
+    {
+        AssertTheDeskIsSafe();
+        TheRadioRefuses();                                             // VOX, a foot switch or a hand microphone
+        TheRadioWarns();
+        Assert.Equal(new[] { OutOfBand }, _radioSaid);
+        AssertNoTuneWords(_radioSaid);
+    }
+
+    [Fact]
+    public void The_radios_own_warning_on_60_meters_says_transmit_refused_on_60_meters()
+    {
+        AssertTheDeskIsSafe();
+        OneTransmitSliceOnSixtyMeters();
+        TheRadioRefusesOnSixtyMeters();
+        TheRadioWarns();
+        Assert.Equal(new[] { TransmitSixtyDial }, _radioSaid);
+        Assert.StartsWith(TransmitSixtyLead, _radioSaid[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Control_the_tune_and_tuner_answers_in_the_main_window_still_say_the_Tune_form()
+    {
+        // MainWindow's three answers (the tune carrier's, and the automatic
+        // tuner's start, early and late) are Tune presses and keep the Tune
+        // words. The form is stated at each call, so it cannot drift by default.
+        AssertTheDeskIsSafe();
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRootForSource(), "JJFlexWpf", "MainWindow.xaml.cs"));
+        string[] calls = System.Text.RegularExpressions.Regex.Matches(src, @"TuneAnswer\.NotKeyedSentence\(([^()]*)\)")
+            .Select(m => m.Groups[1].Value).ToArray();
+        Assert.Equal(new[] { "answer.Last, tune: true", "late, tune: true", "answer.Last, tune: true" }, calls);
+        // And what that form says, beside the transmit form, for the reading these tests use.
+        var refused = new TuneReading(false, false, false, true, InterlockReason.OUT_OF_BAND, PTTSource.None, false);
+        Assert.Equal(Lexicon.Get("audio.tune.refused_out_of_band"), TuneAnswer.NotKeyedSentence(refused, tune: true));
+        Assert.Equal(OutOfBand, TuneAnswer.NotKeyedSentence(refused, tune: false));
     }
 
     private static string RepoRootForSource()

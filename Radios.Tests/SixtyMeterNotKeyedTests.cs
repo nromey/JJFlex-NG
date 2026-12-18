@@ -34,7 +34,7 @@ namespace Radios.Tests
             // precedence, our judge's words over the radio's own reason.
             foreach (var radioSaid in new[] { InterlockReason.None, InterlockReason.OUT_OF_BAND })
             {
-                Assert.Equal(Lexicon.Get(tuneKey), TuneAnswer.NotKeyedSentence(Refused(radioSaid, sixty)));
+                Assert.Equal(Lexicon.Get(tuneKey), TuneAnswer.NotKeyedSentence(Refused(radioSaid, sixty), tune: true));
                 Assert.Equal(Lexicon.Get(transmitKey), TuneAnswer.NotKeyedSentence(Refused(radioSaid, sixty), tune: false));
             }
             Assert.StartsWith("Tune refused on 60 meters", Lexicon.Get(tuneKey), StringComparison.Ordinal);
@@ -52,10 +52,10 @@ namespace Radios.Tests
         [Fact]
         public void Control_with_no_60_meter_reason_the_words_are_todays()
         {
-            Assert.Equal(Lexicon.Get("audio.tune.refused_out_of_band"), TuneAnswer.NotKeyedSentence(Refused(InterlockReason.OUT_OF_BAND)));
-            Assert.Equal(Lexicon.Get("audio.tune.refused"), TuneAnswer.NotKeyedSentence(Refused()));
+            Assert.Equal(Lexicon.Get("audio.tune.refused_out_of_band"), TuneAnswer.NotKeyedSentence(Refused(InterlockReason.OUT_OF_BAND), tune: true));
+            Assert.Equal(Lexicon.Get("audio.tune.refused"), TuneAnswer.NotKeyedSentence(Refused(), tune: true));
             // A power reason is never the judge's, and is never said here.
-            Assert.Equal(Lexicon.Get("audio.tune.refused"), TuneAnswer.NotKeyedSentence(Refused(sixty: SixtyMeterReason.PowerAboveCap)));
+            Assert.Equal(Lexicon.Get("audio.tune.refused"), TuneAnswer.NotKeyedSentence(Refused(sixty: SixtyMeterReason.PowerAboveCap), tune: true));
         }
 
         /// <summary>Repair round 3, item 10: with a blank or out of band reason from the
@@ -116,16 +116,16 @@ namespace Radios.Tests
         [InlineData(InterlockReason.PGXL, "audio.tune.refused_power_amplifier")]
         public void Control_a_specific_reason_from_the_radio_is_still_said_on_60_meters(InterlockReason reason, string key)
         {
-            Assert.Equal(Lexicon.Get(key), TuneAnswer.NotKeyedSentence(Refused(reason, SixtyMeterReason.Dial)));
+            Assert.Equal(Lexicon.Get(key), TuneAnswer.NotKeyedSentence(Refused(reason, SixtyMeterReason.Dial), tune: true));
         }
 
         [Fact]
         public void A_reason_is_never_said_unless_the_radio_refused()
         {
             var keyed = TuneReading.Unknown with { Transmitting = true, Busy = true, SixtyMeter = SixtyMeterReason.Dial };
-            Assert.Equal(Lexicon.Get("audio.tune.transmitting_unconfirmed"), TuneAnswer.NotKeyedSentence(keyed));
+            Assert.Equal(Lexicon.Get("audio.tune.transmitting_unconfirmed"), TuneAnswer.NotKeyedSentence(keyed, tune: true));
             var silent = TuneReading.Unknown with { SixtyMeter = SixtyMeterReason.Dial };
-            Assert.Equal(Lexicon.Get("audio.tune.unconfirmed"), TuneAnswer.NotKeyedSentence(silent));
+            Assert.Equal(Lexicon.Get("audio.tune.unconfirmed"), TuneAnswer.NotKeyedSentence(silent, tune: true));
         }
 
         /// <summary>8b: the optional parameter's default is today's tune words, and the
@@ -145,7 +145,7 @@ namespace Radios.Tests
         [InlineData(InterlockReason.ACC_TXREQ, "audio.tune.refused_acc_request", "audio.transmit_answer.refused_acc_request")]
         public void Every_refusal_has_a_transmit_form_and_the_default_is_the_tune_form(InterlockReason reason, string tuneKey, string transmitKey)
         {
-            Assert.Equal(Lexicon.Get(tuneKey), TuneAnswer.NotKeyedSentence(Refused(reason)));
+            Assert.Equal(Lexicon.Get(tuneKey), TuneAnswer.NotKeyedSentence(Refused(reason), tune: true));
             Assert.Equal(Lexicon.Get(tuneKey), TuneAnswer.NotKeyedSentence(Refused(reason), tune: true));
             string transmit = TuneAnswer.NotKeyedSentence(Refused(reason), tune: false);
             Assert.Equal(Lexicon.Get(transmitKey), transmit);

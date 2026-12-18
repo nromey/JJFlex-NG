@@ -407,7 +407,7 @@ namespace Radios.Tests
             Assert.True(notice > 0 && notice < latch, "the automatic tuner's start opens the notice after its write");
             string body = SourceMember.CSharp(main, "private void WatchAtuStartForRefusal()");
             Assert.Contains("new Radios.TransmitRefusalWatch(", body);
-            Assert.Contains("Radios.TuneAnswer.NotKeyedSentence(answer.Last)", body);
+            Assert.Contains("Radios.TuneAnswer.NotKeyedSentence(answer.Last, tune: true)", body);   // the tuner says the Tune form (#1462)
             Assert.Contains("rig.FlexTunerOn = false;", body);   // the key for the tuner is not left asked for
         }
     }

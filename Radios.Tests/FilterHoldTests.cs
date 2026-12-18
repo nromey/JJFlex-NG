@@ -1385,7 +1385,7 @@ public sealed class FilterHoldTests : IDisposable
         c.F.Vendor.Status("interlock state=NOT_READY reason=OUT_OF_BAND");
         var reading = c.F.Rig.ReadTuneStanding();
         Assert.Equal(SixtyMeterReason.Dial, reading.SixtyMeter);
-        Assert.Equal(Lexicon.Get("audio.tune.refused_sixty_dial"), TuneAnswer.NotKeyedSentence(reading));
+        Assert.Equal(Lexicon.Get("audio.tune.refused_sixty_dial"), TuneAnswer.NotKeyedSentence(reading, tune: true));
     }
 
     [Fact]

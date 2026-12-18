@@ -108,7 +108,7 @@ namespace Radios
                 Tracing.TraceLine("Radio refusal warning not spoken: " + why + "; the radio reads " + now, TraceLevel.Info);
                 return;
             }
-            string sentence = Radios.TuneAnswer.NotKeyedSentence(now);
+            string sentence = Radios.TuneAnswer.NotKeyedSentence(now, tune: false);   // VOX, a foot switch or a hand microphone: a transmission (#1462)
             Tracing.TraceLine("Radio refusal warning spoken: '" + sentence + "' (" + severity + "); the radio reads " + now, TraceLevel.Info);
             try { RadioRefusalSaid?.Invoke(sentence); }
             catch (Exception ex) { Tracing.TraceLine("Radio refusal warning: the hook threw " + ex.Message, TraceLevel.Error); }
