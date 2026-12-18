@@ -149,10 +149,12 @@ internal sealed class PcAudioChoiceEdits
     }
 
     /// <summary>The save of <paramref name="chosen"/> for <paramref name="serial"/> failed:
-    /// it stays pending, and the radio shows it until it is saved or replaced.</summary>
+    /// it stays pending, and the radio shows it until it is saved or replaced. Not for a
+    /// serial that is not one (a typed serial still being typed): RadioConfig refuses it
+    /// every time, so keeping it would say "not saved" on every later Apply.</summary>
     public void SaveFailed(string serial, PcAudioConnectOutcome chosen)
     {
-        if (string.IsNullOrEmpty(serial) || !IsChange(serial, chosen)) return;
+        if (!RadioConfig.IsWellFormedRadioId(serial) || !IsChange(serial, chosen)) return;
         _unsaved[serial] = chosen;
     }
 

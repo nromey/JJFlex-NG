@@ -188,6 +188,28 @@ public sealed class PcAudioChoiceEditsTests
         Assert.Equal(PcAudioConnectOutcome.NotChosenYet, m.Read(A, PcAudioConnectOutcome.NotChosenYet, false));
     }
 
+    /// <summary>A serial still being typed ("1234-56") is a typed target on Per-radio
+    /// settings, and RadioConfig refuses to save it. Its choice is not kept pending:
+    /// kept, every later Apply would say "not saved" for a radio that cannot exist,
+    /// while the tab dropped its other settings at the same failure. A well-formed
+    /// serial's failed save is a transient one, and is kept (the test above).</summary>
+    [Theory]
+    [InlineData("1234-56")]
+    [InlineData("not a serial")]
+    public void A_malformed_serials_failed_save_is_not_kept_pending(string serial)
+    {
+        AssertWindowless();
+        var m = new PcAudioChoiceEdits();
+        m.Read(serial, PcAudioConnectOutcome.NotChosenYet, false);
+        m.Committing(serial);
+        m.SaveFailed(serial, PcAudioConnectOutcome.AlwaysOn);
+        Assert.Empty(m.Unsaved);
+        // Control: the same failure for a well-formed serial is kept.
+        m.Read(A, PcAudioConnectOutcome.NotChosenYet, false);
+        m.SaveFailed(A, PcAudioConnectOutcome.AlwaysOn);
+        Assert.Contains(A, m.Unsaved);
+    }
+
     [Fact]
     public void An_audio_tab_mode_save_spends_a_choice_kept_from_a_failed_save()
     {
