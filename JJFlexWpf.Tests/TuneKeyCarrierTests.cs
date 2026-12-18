@@ -50,6 +50,13 @@ public sealed class TuneKeyCarrierTests : IDisposable
         MainWindow.TuneKeyClock = () => _now;
         _controller = new PttSafetyController(() => _rig, () => true,
             new PttConfig { ChirpEnabled = false, SpeechEnabled = false });
+        // The queue takes each tune write and holds it, as the main loop
+        // would before running it: a press here is QUEUED. Until #1455 repair
+        // round 4 this bare rig's queue refused every write and the refused ON
+        // still read as queued; a refused ON now ends its request and its
+        // queued flag, as it should.
+        object queue = typeof(FlexBase).GetField("q", Any)!.GetValue(_rig)!;
+        queue.GetType().GetProperty("MainLoop")!.SetValue(queue, true);
     }
 
     public void Dispose()
