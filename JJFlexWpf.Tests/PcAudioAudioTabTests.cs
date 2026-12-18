@@ -217,6 +217,118 @@ public sealed class PcAudioAudioTabTests
         Assert.DoesNotContain(Pending, tab.Status.Text);
     });
 
+    // ---------------------------------------------------------------- repair 4
+
+    /// <summary>
+    /// The model check's example: Always on pending on Per-radio settings, the radio's
+    /// settings file held by another writer for longer than a save waits, and Always off
+    /// chosen on the Audio tab. The save is refused, so nothing is spent: the pending
+    /// Always on and the baseline are as they were, the combo goes back to what it
+    /// showed, the failure is said, and once the file is free Apply saves Always on.
+    /// Until this round the refused save was treated as a save: the pending choice was
+    /// dropped and the file's unread defaults became the baseline.
+    /// </summary>
+    [Fact]
+    public void A_refused_Audio_tab_save_spends_nothing_and_says_so() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        var tab = Tab.Open(a, pcAudioOn: false);
+        tab.PerRadioChoose(PcAudioConnectOutcome.AlwaysOn);
+        tab.AudioTabShown();
+
+        List<string> said;
+        using (Held(a))
+            said = Said(() => tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff));
+
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, OnFile(a));                // refused (reachability)
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, tab.PerRadioShown);              // still pending
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, tab.Edits.Loaded(a));       // the baseline unmoved
+        Assert.False(tab.Edits.Unreadable(a));
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);   // back to what it showed
+        Assert.Contains(Pending, tab.Status.Text);
+        Assert.Contains(ModeNotSaved, said);
+
+        Assert.True(tab.Apply());
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));
+    });
+
+    /// <summary>Control: the same sequence with the file free. The save lands, the
+    /// pending choice is spent, and nothing about a failure is said.</summary>
+    [Fact]
+    public void Control_a_saved_Audio_tab_choice_spends_the_pending_one() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        var tab = Tab.Open(a, pcAudioOn: false);
+        tab.PerRadioChoose(PcAudioConnectOutcome.AlwaysOn);
+        tab.AudioTabShown();
+
+        var said = Said(() => tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff));
+
+        Assert.Equal(PcAudioOnConnectModes.AlwaysOff, RadioConfig.LoadForRadio(a).PcAudioOnConnect);
+        Assert.DoesNotContain(ModeNotSaved, said);
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOff, tab.PerRadioShown);
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOff, tab.AudioCombo.SelectedIndex);
+        Assert.DoesNotContain(Pending, tab.Status.Text);
+    });
+
+    /// <summary>
+    /// A radio whose settings file cannot be read: the Audio tab's save of its mode is
+    /// refused (a file that cannot be read is never overwritten), so it is still known
+    /// as unreadable, its pending choice is kept, the file is untouched, and the failure
+    /// is said. Until this round the refused save marked the file readable.
+    /// </summary>
+    [Fact]
+    public void A_refused_save_to_an_unreadable_file_leaves_it_unreadable() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        File.WriteAllText(ConfigFile(a), "not a settings file");
+        var tab = Tab.Open(a, pcAudioOn: false);
+        Assert.True(tab.Edits.Unreadable(a));
+        tab.PerRadioChoose(PcAudioConnectOutcome.AlwaysOn);
+        tab.AudioTabShown();
+
+        var said = Said(() => tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff));
+
+        Assert.Equal("not a settings file", File.ReadAllText(ConfigFile(a)));       // refused (reachability)
+        Assert.True(tab.Edits.Unreadable(a));
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, tab.PerRadioShown);
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);
+        Assert.Contains(ModeNotSaved, said);
+    });
+
+    /// <summary>
+    /// The live checkbox, with its remembered on or off refused: PC audio itself still
+    /// turns off, but the pending "then as I leave it" choice the save would have
+    /// overlapped is kept, and the failure is said after the new state. Its writable
+    /// control is <see cref="A_checkbox_save_that_drops_a_pending_choice_repaints_the_Audio_combo"/>.
+    /// </summary>
+    [Fact]
+    public void A_refused_checkbox_save_keeps_the_pending_choice_and_says_so() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOff);
+        var tab = Tab.Open(a, pcAudioOn: true);
+        tab.PerRadioChoose(PcAudioConnectOutcome.OnThenAsLeft);
+        tab.AudioTabShown();
+
+        List<string> said;
+        using (Held(a))
+            said = Said(tab.CheckOff);
+
+        Assert.False(tab.Rig.PCAudio);                                               // the live change happened (reachability)
+        Assert.False(RadioConfig.LoadForRadio(a).PcAudioLastStateKnown);             // nothing remembered
+        Assert.Equal(PcAudioConnectOutcome.OnThenAsLeft, tab.PerRadioShown);
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOff, tab.Edits.Loaded(a));
+        Assert.Equal((int)PcAudioOnConnectModes.RememberLast, tab.AudioCombo.SelectedIndex);
+        Assert.Contains(Pending, tab.Status.Text);
+        Assert.Contains(RememberedNotSaved, said);
+        Assert.True(said.IndexOf(RememberedNotSaved) > said.IndexOf(Lexicon.Get("settings.audio.pc_audio_now_off")),
+            "the failure follows the state it qualifies");
+    });
+
     // ---------------------------------------------------------------- the dialog
 
     /// <summary>The Settings dialog with its named controls, its PC audio handlers wired,
@@ -328,6 +440,25 @@ public sealed class PcAudioAudioTabTests
     // ---------------------------------------------------------------- helpers
 
     private static string Pending => Lexicon.Get("settings.audio.pc_audio_next_pending").Trim();
+
+    private static string ModeNotSaved => Lexicon.Get("settings.audio.pc_audio_mode_not_saved");
+
+    private static string RememberedNotSaved => Lexicon.Get("settings.audio.pc_audio_remembered_not_saved");
+
+    /// <summary>The radio's settings file held open by another writer, as another
+    /// instance of the program holds it, for longer than a save waits for it.</summary>
+    private static IDisposable Held(string id) =>
+        new FileStream(ConfigFile(id), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    /// <summary>What <paramref name="act"/> said, oldest first, through the silenced
+    /// speech layer's record.</summary>
+    private static List<string> Said(Action act)
+    {
+        string marker = "marker " + Guid.NewGuid().ToString("N");
+        ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+        act();
+        return ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker).Reverse().ToList();
+    }
 
     private static int _next;
 

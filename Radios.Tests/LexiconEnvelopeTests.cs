@@ -5086,6 +5086,10 @@ namespace Radios.Tests
                 "settings.audio.pc_audio_choose_radio_help",
                 "settings.audio.pc_audio_no_radio",
                 "settings.audio.pc_audio_next_pending",
+                // Repair round 1 (2026-12-18): a PC audio choice on the Audio
+                // tab whose save was refused. DRAFT.
+                "settings.audio.pc_audio_mode_not_saved",
+                "settings.audio.pc_audio_remembered_not_saved",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

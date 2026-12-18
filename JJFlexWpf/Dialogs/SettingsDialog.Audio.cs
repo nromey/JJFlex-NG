@@ -339,8 +339,23 @@ namespace JJFlexWpf.Dialogs
             // later edit, and it wins (#694).
             var pending = PendingPcAudioFor(_pcAudioRadioSerial);
             if (cfg.PcAudioOnConnect == mode && pending == null) return;
-            cfg.PcAudioOnConnect = mode;
-            RadioConfig.RecordPcAudioOnConnect(_pcAudioRadioSerial, mode);
+            // Only a save that landed spends anything (#694 repair round 1, repair
+            // 4). Refused (the file held by another writer, or unreadable, which is
+            // never overwritten), the pending Per-radio choice and what the radio was
+            // loaded as stay as they were, the combo goes back to what it showed, and
+            // the refusal is said. The cached copy is replaced from the file only
+            // after a save, in PcAudioSavedOnAudioTab, never changed ahead of it.
+            if (!RadioConfig.RecordPcAudioOnConnect(_pcAudioRadioSerial, mode))
+            {
+                Tracing.TraceLine(
+                    $"Settings: PcAudioOnConnect for {_pcAudioRadioSerial} was not saved ({mode} refused)",
+                    TraceLevel.Warning);
+                RefreshPcAudioOnAudioTab(reload: false);
+                ScreenReaderOutput.Speak(Lexicon.Get("settings.audio.pc_audio_mode_not_saved"),
+                    VerbosityLevel.Critical, interrupt: false,
+                    subject: Radios.Speech.SpeechSubject.PcAudioChoiceNotSaved);
+                return;
+            }
             PcAudioSavedOnAudioTab(_pcAudioRadioSerial, PcAudioAudioTabSave.Mode, pending);
             Tracing.TraceLine(
                 $"Settings: PcAudioOnConnect for {_pcAudioRadioSerial} set to {mode}",
@@ -491,8 +506,18 @@ namespace JJFlexWpf.Dialogs
             // outcome — a toggle that failed tonight is still the wish worth
             // carrying forward. (The declined-picker path above returns
             // before this, so an abandoned attempt records nothing.)
-            RadioConfig.RecordPcAudioUserChoice(rig.SelectedRadioSerial, wanted);
-            PcAudioSavedOnAudioTab(rig.SelectedRadioSerial, PcAudioAudioTabSave.RememberedChoice, pendingOnPerRadio);
+            //
+            // Only a remembered choice that was saved replaces a Per-radio choice
+            // pending for this radio (#694 repair round 1, repair 4); a refused save
+            // leaves that choice and what the radio was loaded as alone, and is said
+            // below, after the new state it qualifies.
+            bool remembered = RadioConfig.TryRecordPcAudioUserChoice(rig.SelectedRadioSerial, wanted);
+            if (remembered)
+                PcAudioSavedOnAudioTab(rig.SelectedRadioSerial, PcAudioAudioTabSave.RememberedChoice, pendingOnPerRadio);
+            else
+                Tracing.TraceLine(
+                    $"Settings: the remembered PC audio choice for {rig.SelectedRadioSerial} was not saved",
+                    TraceLevel.Warning);
 
             // Read the radio back rather than trusting the request: turning PC
             // audio on can fail on a machine with no usable sound device, and
@@ -528,6 +553,11 @@ namespace JJFlexWpf.Dialogs
                         : Lexicon.Get("settings.audio.pc_audio_now_off"),
                     VerbosityLevel.Critical, true);
             }
+
+            if (!remembered)
+                ScreenReaderOutput.Speak(Lexicon.Get("settings.audio.pc_audio_remembered_not_saved"),
+                    VerbosityLevel.Critical, interrupt: false,
+                    subject: Radios.Speech.SpeechSubject.PcAudioChoiceNotSaved);
 
             RefreshPcAudioStatus();
             RefreshRadioAudioAdvisory();

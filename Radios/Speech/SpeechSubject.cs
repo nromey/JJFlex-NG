@@ -73,6 +73,15 @@ namespace Radios.Speech
         public const string PcAudio = "pc-audio";
 
         /// <summary>
+        /// A PC audio choice made on Settings' Audio tab for the connected radio
+        /// could not be saved to its settings file (#694 repair round 1): what it
+        /// does when the radio connects, or the on or off it remembers. A later
+        /// refusal there retires an unheard earlier one. Not <see cref="PcAudio"/>:
+        /// that is whether audio is playing now, which this does not change.
+        /// </summary>
+        public const string PcAudioChoiceNotSaved = "pc-audio-choice-not-saved";
+
+        /// <summary>
         /// The SWR measured by the tune that just ended. The answer to a
         /// question the operator asked by keying up; covered only by the next
         /// tune's reading. Pressing Tune again is NOT what covers it — that
