@@ -2090,6 +2090,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
     [InlineData("release")]
     [InlineData("radio tune report")]       // repair round seven
     [InlineData("noticed raw restore")]     // repair round seven
+    [InlineData("noticed route command")]   // repair round seven
     public void A_power_change_or_a_release_around_the_first_refusal_is_never_followed_by_a_second_zero(string change)
     {
         OnItsOwnThread(() =>
@@ -2126,6 +2127,9 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                         break;
                     case "noticed raw restore":
                         NoticedRawSend(b, "transmit set tunepower=10");
+                        break;
+                    case "noticed route command":
+                        NoticedRawSend(b, "slice set 0 txant=ANT2");
                         break;
                 }
             });

@@ -265,14 +265,13 @@ public partial class FlexBase
                     }
                 }
             };
-            // A power write this client sent, noticed where it is sent (a raw
-            // restore, a profile load, a band's power, a transverter drive): a
-            // change whatever it writes (repair round seven). A transmit route
-            // command (a slice's antenna, designation or removal) moves no
-            // power on the amplifier, and the check's own start makes them.
+            // A power write or route this client sent, noticed where it is
+            // sent (a raw restore, a profile load, a band's power, a
+            // transverter drive, a slice's antenna, designation or removal): a
+            // change whatever it writes (repair round seven). Conservative: a
+            // change only stops the retry.
             _onNoticed = (radio, command, change, whateverItWrites) =>
             {
-                if (change.RouteSlice != null) return;
                 // The zero's own setter write is noticed too, on the queue's
                 // thread: a setter's notice of transmit power 0 and nothing
                 // else is that zero, not a change. A raw route (a take's

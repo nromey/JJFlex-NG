@@ -294,9 +294,9 @@ public sealed class CheckPowerClaim
     /// A power route this client is about to send to a radio, noticed at its
     /// send (#1444, repair round seven), with its classified change and whether
     /// its route counts whatever it writes. S4's watch between the zero's two
-    /// tries reads it: every power write counts as a change there except a
-    /// setter's own transmit power of 0 (the zero itself) and a transmit route
-    /// command, which moves no power.
+    /// tries reads it: every noticed write counts as a change there except a
+    /// setter's own transmit power of 0 and nothing else, which is the zero
+    /// itself.
     /// </summary>
     internal static event Action<Radio, string, PowerRoute.Change, bool>? PowerRouteNoticed;
 
