@@ -8116,7 +8116,8 @@ public partial class MainWindow : UserControl
     /// raised on FlexLib's read loop. Nothing here waits there: the sentence is
     /// said from this window's thread <see cref="StrandedTuneNotice.SayAfterMs"/>
     /// later, if that same stranded key still holds. The Tune carrier button is
-    /// left checked (the key is ours and up), and the next Tune press is a Stop,
+    /// checked (the key is ours and up; repair round 5 checks it again for a late
+    /// strand an ordinary fall had unchecked), and the next Tune press is a Stop,
     /// which sends the tune off that ends it (measured on the 8600, M1).
     /// </summary>
     private void TuneKeyStrandedHandler(long episode)
@@ -8141,6 +8142,9 @@ public partial class MainWindow : UserControl
             return;
         }
         _strandedTuneNotice.Began(episode);
+        // The Tune carrier button shows it (#1452 repair round 5): a late
+        // strand comes after an ordinary fall has unchecked it.
+        TuneToggleFollowsTheFlag();
         FlexBase? rig = RigControl;
         if (rig == null) return;
         _strandedTuneSay?.Stop();
@@ -8226,6 +8230,18 @@ public partial class MainWindow : UserControl
         {
             button.IsChecked = false;
             Tracing.TraceLine("TuneToggle: no tune of ours is asked or up; the Tune carrier button is unchecked", TraceLevel.Info);
+        }
+        // And back up for a stranded key of ours (#1452 repair round 5,
+        // Codex's stranded recheck 4): a late strand is recognised after the
+        // early zero's bound already unchecked the button with its ordinary
+        // fall, and a refresh that only ever unchecks left it showing no tune
+        // while our transmitter was still keyed. Checking it starts nothing:
+        // only a press runs TuneToggleButton_Click.
+        else if (up == true && button.IsChecked != true && rig != null && rig.TuneKeyStranded)
+        {
+            button.IsChecked = true;
+            Tracing.TraceLine("TuneToggle: our transmitter is still keyed by our tune without its tone (a stranded key); the Tune carrier button is checked",
+                TraceLevel.Info);
         }
     }
 

@@ -481,3 +481,126 @@ public sealed class OldEndStrandedTuneNoticeTests
         Assert.Equal(0, _said);
     }
 }
+
+/// <summary>
+/// #1452 repair round 5 (Codex's stranded recheck 4): the Home Tune carrier
+/// button shows a stranded key of ours. A late strand is recognised after the
+/// early zero's bound has already unchecked the button with its ordinary fall,
+/// and a refresh that only ever unchecked left it showing no tune while our
+/// transmitter was still keyed, which is what a screen reader reads back.
+/// </summary>
+/// <remarks>
+/// Windowless: an MTA test thread, a bare rig, and the button an unhosted
+/// toggle on a private STA thread with no presentation source; the main window
+/// is an uninitialized object and the real refresh is called.
+/// </remarks>
+[Collection("TuneDoors")]
+public sealed class HomeButtonStrandedTuneNoticeTests : IDisposable
+{
+    private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic
+        | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+    private readonly FlexBase _rig = new(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+
+    public HomeButtonStrandedTuneNoticeTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
+        Lexicon.Load(Lexicon.Partitions);
+        var field = typeof(FlexBase).GetField("theRadio", Any)!;
+        field.SetValue(_rig, Activator.CreateInstance(field.FieldType, Any, null, new object[] { false }, null));
+    }
+
+    public void Dispose()
+    {
+        typeof(FlexBase).GetField("theRadio", Any)!.SetValue(_rig, null);
+        try { _rig.Dispose(); } catch { }
+    }
+
+    private void Strand()
+    {
+        object radio = typeof(FlexBase).GetField("theRadio", Any)!.GetValue(_rig)!;
+        typeof(FlexBase).GetMethod("StrandTuneKey", Any)!.Invoke(_rig, new object?[] { radio, 1L, 1L, "a test strand", null });
+        Assert.True(_rig.TuneKeyStranded, "control: stranded");
+    }
+
+    private void EndStrand() =>
+        typeof(FlexBase).GetMethod("EndStrandedTuneKey", Any)!.Invoke(_rig, new object[] { "StrandedKeyEnded", "the interlock let go" });
+
+    private void OnAnUnhostedTuneButton(bool startChecked, Action<MainWindow, System.Windows.Controls.Primitives.ToggleButton> run)
+    {
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var button = new System.Windows.Controls.Primitives.ToggleButton { IsChecked = startChecked };
+                Assert.Null(System.Windows.PresentationSource.FromVisual(button));
+                var main = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+                typeof(MainWindow).GetField("TuneToggleButton", Any)!.SetValue(main, button);
+                main.RigControl = _rig;
+                run(main, button);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the button test did not finish");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    /// <summary>Codex's probe: the ordinary fall's refresh unchecks the button; then our key is recognised stranded, and the refresh checks it again. Its end unchecks it.</summary>
+    [Fact]
+    public void A_late_strand_checks_the_button_the_fall_unchecked_and_its_end_unchecks_it()
+    {
+        bool? afterFall = null, whileStranded = null, afterEnd = null;
+        OnAnUnhostedTuneButton(startChecked: true, (main, button) =>
+        {
+            main.TuneToggleFollowsTheFlag();                  // the bound's ordinary fall
+            afterFall = button.IsChecked;
+            Strand();                                         // the late report of our key
+            Assert.Equal(true, _rig.TuneAskedOrUpWithoutWaiting);   // control: the live getter reads it up
+            main.TuneToggleFollowsTheFlag();
+            whileStranded = button.IsChecked;
+            EndStrand();
+            main.TuneToggleFollowsTheFlag();
+            afterEnd = button.IsChecked;
+        });
+        Assert.Equal(false, afterFall);                       // control: the fall unchecked it
+        Assert.Equal(true, whileStranded);                    // our transmitter is still keyed: shown checked
+        Assert.Equal(false, afterEnd);
+    }
+
+    /// <summary>The control: with nothing of ours up, the refresh never checks the button.</summary>
+    [Fact]
+    public void With_nothing_of_ours_up_the_refresh_leaves_the_button_unchecked()
+    {
+        bool? shown = null;
+        OnAnUnhostedTuneButton(startChecked: false, (main, button) =>
+        {
+            Assert.Equal(false, _rig.TuneAskedOrUpWithoutWaiting);
+            main.TuneToggleFollowsTheFlag();
+            shown = button.IsChecked;
+        });
+        Assert.Equal(false, shown);
+    }
+
+    /// <summary>The window's begin handler refreshes the button on its own thread, after the notice hears the begin.</summary>
+    [Fact]
+    public void The_begin_handler_refreshes_the_button()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir, "JJFlexRadio.sln"))) dir = System.IO.Path.GetDirectoryName(dir);
+        Assert.True(dir != null, "repository root not found");
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!, "JJFlexWpf", "MainWindow.xaml.cs"));
+        int start = src.IndexOf("private void TuneKeyStrandedHandler(long episode)", StringComparison.Ordinal);
+        int end = src.IndexOf("private void TuneKeyStrandedEndedHandler(long episode)", start, StringComparison.Ordinal);
+        Assert.True(start > 0 && end > start);
+        string body = src.Substring(start, end - start);
+        int posted = body.IndexOf("Dispatcher.BeginInvoke(new Action(() => TuneKeyStrandedHandler(episode)));", StringComparison.Ordinal);
+        int began = body.IndexOf("_strandedTuneNotice.Began(episode);", posted, StringComparison.Ordinal);
+        int refresh = body.IndexOf("TuneToggleFollowsTheFlag();", began, StringComparison.Ordinal);
+        Assert.True(posted > 0 && began > posted && refresh > began, "the window-thread branch refreshes the button after the begin");
+    }
+}
