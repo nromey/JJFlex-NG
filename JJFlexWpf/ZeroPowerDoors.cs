@@ -342,24 +342,17 @@ internal static class ZeroPowerDoors
     internal static bool RefuseTuneOverAnotherStationsTune(FlexBase? rig, string door, bool afterMenu = false)
     {
         bool theirs;
-        if (AnotherStationsTuneOverride != null) theirs = AnotherStationsTuneOverride(rig);
-        else
+        try { theirs = rig?.TuneUpIsAnotherStations == true; }
+        catch (Exception ex)
         {
-            try { theirs = rig?.TuneUpIsAnotherStations == true; }
-            catch (Exception ex)
-            {
-                Tracing.TraceLine("ZeroPowerDoors: another station's tune: " + ex.Message, TraceLevel.Warning);
-                return false;
-            }
+            Tracing.TraceLine("ZeroPowerDoors: another station's tune: " + ex.Message, TraceLevel.Warning);
+            return false;
         }
         if (!theirs) return false;
         Answer("another station's tune: " + door, Lexicon.Get("audio.ptt.another_station_transmitting"), afterMenu,
             SpeechSubject.TransmitKeyRefused, "refused, another station's tune holds the radio: ", VerbosityLevel.Critical);
         return true;
     }
-
-    /// <summary>For tests: stands in for the radio's "another station's tune is up".</summary>
-    internal static Func<FlexBase?, bool>? AnotherStationsTuneOverride { get; set; }
 
     /// <summary>A press that would transmit. True when it is refused: the caller must not key.</summary>
     /// <param name="rig">The radio. None or unreadable reads as not refused.</param>

@@ -305,6 +305,20 @@ public sealed class AnotherStationsTuneDoorsTests : IDisposable
         return dir!.FullName;
     }
 
+    /// <summary>
+    /// #1452 repair round 3 (Codex's unasked recheck, noted): the J4 door
+    /// keeps no static stand-in. One stood unused, static and never reset by
+    /// <see cref="ZeroPowerDoors.Forget"/>, so the first test to set it would
+    /// have leaked its answer into every later one. These tests build the
+    /// held state itself instead.
+    /// </summary>
+    [Fact]
+    public void The_another_station_door_keeps_no_static_stand_in()
+    {
+        Assert.Null(typeof(ZeroPowerDoors).GetProperty("AnotherStationsTuneOverride", Any));
+        Assert.DoesNotContain("AnotherStationsTuneOverride", Source("JJFlexWpf", "ZeroPowerDoors.cs"));
+    }
+
     private static string Source(params string[] path) =>
         File.ReadAllText(Path.Combine(Root(), Path.Combine(path))).Replace("\r\n", "\n");
 }
