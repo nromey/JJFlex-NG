@@ -978,6 +978,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(2, Sent("transmit tune 1"));
         Assert.True(Rig.TuneKeyStranded, "the newer ON's key stranded, still standing after its writer returned");
         Assert.Equal(OurTuneOnGen, StrandedOnGen);
+        Assert.Equal(new[] { Rig.TuneKeyStrandedEpisode }, _stranded);   // once, for the newer ON: the old watch never began one of its own
         Assert.False(Rig.LateOwnKeyWatched, "the newer ON was written: the old watch is over");
         Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
         Rig.TxTune = !Rig.TuneAskedOrUp;
