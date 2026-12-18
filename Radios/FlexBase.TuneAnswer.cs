@@ -515,7 +515,7 @@ namespace Radios
                 _tuneOnQueued = false;
             }
             // Nothing of a gone connection's transmitter is ours to show (#1452).
-            EndStrandedTuneKey("StrandedKeyConnectionGone", "the connection went");
+            EndStrandedTuneKey("StrandedKeyConnectionGone", "the connection went"); EndUnaskedTuneRise("the connection went");
         }
 
         /// <summary>

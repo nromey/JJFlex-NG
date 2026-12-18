@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Flex.Smoothlake.FlexLib;
+using Xunit;
+using static Radios.Tests.ListenbackRoundTwoTests;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// #1455, the mirror of #1452: a tune flag rise we did not ask for is not ours
+/// until the interlock names our handle. Another client's Tune sets our
+/// Radio.TXTune (FlexLib's gate is always open for us); on the 8600 it started
+/// our tune bookkeeping and was once judged our own key-down, because its
+/// `tune=1` line arrived about 30 ms before the interlock line naming it
+/// (for-claude/2026-12-17-1452-measurements-bench.md, M3).
+/// </summary>
+/// <remarks>
+/// The real FlexBase on the vendor radio fixture, hearing the radio's property
+/// changes as a connection wires it. The Mox rise is judged where the app
+/// judges it, on the thread FlexLib raises Mox on, after FlexLib has raised
+/// InterlockState (it raises that first).
+/// </remarks>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class UnaskedTuneRiseTests : IDisposable
+{
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    private readonly RadioConfigStaticsScope _scope = new(nameof(UnaskedTuneRiseTests));
+    private readonly RadioCase _c = new();
+    private readonly List<string> _tunerStatus = new();
+    private readonly List<FlexBase.CarrierRiseKind> _moxRises = new();
+
+    public UnaskedTuneRiseTests()
+    {
+        var radio = _c.F.Vendor.Radio;
+        var binding = new StationConnect.ObservationBindingFor(radio).Binding;
+        var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", Any)!;
+        radio.PropertyChanged += (s, e) => handler.Invoke(_c.F.Rig, new object[] { s!, e, binding });
+        // After the app's handler, as TransmitChange follows it: the Mox rise judged where the app judges it.
+        radio.PropertyChanged += (s, e) =>
+        {
+            if (e.PropertyName == "Mox" && radio.Mox) _moxRises.Add(Rig.JudgeCarrierRise().Kind);
+        };
+        Rig.FlexAntTunerStartStop += arg => _tunerStatus.Add(arg.Status);
+    }
+
+    public void Dispose()
+    {
+        _c.Dispose();
+        _scope.Dispose();
+    }
+
+    private FlexBase Rig => _c.F.Rig;
+
+    private void Drain()
+    {
+        while (Rig.q.Count > 0)
+            if (Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+    }
+
+    private void Status(string body) => _c.F.Vendor.Status(body);
+
+    private static string Hex(uint handle) => "0x" + handle.ToString("X8");
+
+    private const uint Ours = StationConnect.RigOnVendorRadio.OurHandle;
+    private const uint Theirs = 0x7679C3EB;
+
+    private bool CycleOpen => (bool)typeof(FlexBase).GetField("_tuneCycleActive", Any)!.GetValue(Rig)!;
+
+    private void Interlock(string state, uint client, string source = "TUNE") =>
+        Status("interlock tx_client_handle=" + Hex(client) + " state=" + state + " reason= source=" + source);
+
+    private void TheirTuneFlag(bool on) => Status("transmit tune=" + (on ? "1" : "0"));
+
+    // ---- another client's Tune, in either order ----
+
+    /// <summary>The order measured on the 8600: their `tune=1` first, the interlock naming them about 30 ms later.</summary>
+    [Fact]
+    public void Another_clients_tune_with_its_flag_first_is_not_ours()
+    {
+        TheirTuneFlag(true);
+        Assert.True(_c.F.Vendor.Radio.TXTune, "control: their tune set our flag");
+        Assert.True(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(CycleOpen);                              // no tuneStart
+        Assert.Empty(_tunerStatus);                           // no FlexAntTunerStartStop
+
+        Interlock("PTT_REQUESTED", Theirs);
+        Interlock("TRANSMITTING", Theirs);
+        Assert.False(CycleOpen);
+        Assert.Empty(_tunerStatus);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
+
+        TheirTuneFlag(false);
+        Interlock("UNKEY_REQUESTED", Theirs);
+        Interlock("READY", Theirs, "");
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(CycleOpen);                              // no tuneResult
+        Assert.Empty(_tunerStatus);
+        Assert.False(Rig.TuneKeyStranded);
+    }
+
+    [Fact]
+    public void Another_clients_tune_with_the_interlock_first_is_not_ours()
+    {
+        Interlock("PTT_REQUESTED", Theirs);
+        TheirTuneFlag(true);
+        Interlock("TRANSMITTING", Theirs);
+        Assert.False(CycleOpen);
+        Assert.Empty(_tunerStatus);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
+        TheirTuneFlag(false);
+        Assert.False(CycleOpen);
+    }
+
+    // ---- a rise the radio keyed for us is ours, in either order ----
+
+    [Fact]
+    public void An_unasked_rise_becomes_ours_when_the_interlock_names_our_handle_keyed()
+    {
+        TheirTuneFlag(true);
+        Assert.False(CycleOpen, "control: held");
+        Interlock("PTT_REQUESTED", Ours);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.True(CycleOpen);
+        Assert.Equal(new[] { "InProgress" }, _tunerStatus);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.OurOwn }, _moxRises);   // judged with our cycle open
+        Interlock("TRANSMITTING", Ours);
+        Assert.Single(_tunerStatus);                          // once
+    }
+
+    [Fact]
+    public void An_unasked_rise_with_the_interlock_already_naming_us_keyed_is_ours_at_once()
+    {
+        Interlock("TRANSMITTING", Ours);
+        TheirTuneFlag(true);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.True(CycleOpen);
+        Assert.Equal(new[] { "InProgress" }, _tunerStatus);
+    }
+
+    [Fact]
+    public void Our_handle_named_while_not_keyed_does_not_make_it_ours()
+    {
+        TheirTuneFlag(true);
+        Interlock("READY", Ours, "");
+        Assert.True(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(CycleOpen);
+    }
+
+    // ---- a held rise ends ----
+
+    [Fact]
+    public void After_the_flag_falls_our_later_key_does_not_adopt_it()
+    {
+        TheirTuneFlag(true);
+        TheirTuneFlag(false);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Interlock("TRANSMITTING", Ours, "SW");
+        Assert.False(CycleOpen);
+        Assert.Empty(_tunerStatus);
+    }
+
+    [Fact]
+    public void The_connection_going_ends_it()
+    {
+        TheirTuneFlag(true);
+        typeof(FlexBase).GetMethod("ForgetTuneWrites", Any)!.Invoke(Rig, null);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(CycleOpen);
+    }
+
+    // ---- our own Tune is untouched ----
+
+    /// <summary>Our ON: FlexLib's cache rises at our own write, before any interlock line, and our bookkeeping starts there as it always did.</summary>
+    [Fact]
+    public void Our_own_tune_starts_its_bookkeeping_at_our_write()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Assert.Contains("transmit tune 1", _c.F.Vendor.Transport.Commands);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.True(CycleOpen);
+        Assert.Equal(new[] { "InProgress" }, _tunerStatus);
+        Interlock("PTT_REQUESTED", Ours);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.OurOwn }, _moxRises);
+    }
+
+    /// <summary>Our own automatic tuner start: the radio reports a tune carrier for the cycle we asked (the 8600 bench at b4016bba), and it is ours with no interlock line yet.</summary>
+    [Fact]
+    public void Our_own_antenna_tuner_starts_carrier_is_ours()
+    {
+        typeof(FlexBase).GetField("_FlexTunerType", Any)!.SetValue(Rig, FlexBase.FlexTunerTypes.auto);
+        Rig.FlexTunerOn = true;
+        TheirTuneFlag(true);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.True(CycleOpen);
+        Assert.Contains("InProgress", _tunerStatus);
+    }
+
+    /// <summary>Our tune's echo from the radio, after our write, is asked too.</summary>
+    [Fact]
+    public void Our_own_tunes_echo_is_ours()
+    {
+        Rig.TxTune = true;
+        Drain();
+        TheirTuneFlag(true);                                  // the radio's own line for our tune
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.True(CycleOpen);
+    }
+}

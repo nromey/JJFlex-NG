@@ -5617,6 +5617,7 @@ namespace Radios
                         NoteInterlockForRefusals();
                         // A stranded tune key ends with the keyed states (#1452).
                         NoteInterlockForStrandedTune(r);
+                        NoteInterlockForUnaskedTuneRise(r);
                     }
                     break;
                 case "InterlockReason":
@@ -5772,6 +5773,7 @@ namespace Radios
                     // The radio naming another client as its transmitter ends a
                     // stranded tune key of ours (#1452).
                     NoteInterlockForStrandedTune(r);
+                    NoteInterlockForUnaskedTuneRise(r);
                     break;
                 case "PTTSource":
                     Tracing.TraceLine("PTTSource:" + r.PTTSource.ToString(), TraceLevel.Info);
@@ -5844,15 +5846,21 @@ namespace Radios
                         // a stranded key, not the end of our tune (#1452): its fall
                         // waits for the interlock (FlexBase.StrandedTune.cs).
                         if (!r.TXTune && RecogniseStrandedTuneKey(r)) break;
-                        if (r.TXTune) ClearStrandedTuneKeyOnRise();
-                        noteTuneCarrier(r.TXTune);
-                        if (!r.TXTune) OnTuneFlagFell();
                         if (r.TXTune)
                         {
-                            // Report status if starting up.
-                            ATUTuneStatus stat = ATUTuneStatus.InProgress;
-                            RaiseFlexAntTuneStartStop(new FlexAntTunerArg
-                                (FlexTunerType, stat, _SWR));
+                            ClearStrandedTuneKeyOnRise();
+                            // A rise we did not ask for is not ours until the
+                            // interlock names our handle (#1455,
+                            // FlexBase.UnaskedTuneRise.cs): another client's
+                            // Tune sets this flag too.
+                            if (HoldUnaskedTuneRise(r)) break;
+                            BeginOurTuneOnRise();
+                        }
+                        else
+                        {
+                            EndUnaskedTuneRise("the tune flag fell");
+                            noteTuneCarrier(false);
+                            OnTuneFlagFell();
                         }
                     }
                     break;
