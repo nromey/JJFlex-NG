@@ -333,3 +333,66 @@ public sealed class ReplacedRigStrandedTuneNoticeTests : IDisposable
         Assert.False(StrandedTuneNotice.FromTheRigNow(null, b));
     }
 }
+
+/// <summary>
+/// #1452 repair round 3 (Codex's stranded recheck, noted): ending a tune's
+/// answer does not end a stranded key's sentence. The answer ends when the
+/// tune keys, when a new tune is pressed and at our own tune off; a strand
+/// recognised before the answer's first tick was settled there unsaid, while
+/// the answer could still say "Tune on" with the tone gone. Only the strand's
+/// own end, the tone rising, or teardown settle it.
+/// </summary>
+/// <remarks>
+/// Windowless: an MTA thread and the main window built as an uninitialized
+/// object, with the notice and the reminder on their own seams.
+/// </remarks>
+[Collection("TuneDoors")]
+public sealed class AnswerEndStrandedTuneNoticeTests
+{
+    private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic
+        | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+    private readonly List<(string Subject, string Why)> _retired = new();
+    private int _said;
+    private readonly StrandedTuneNotice _notice;
+    private readonly MainWindow _window;
+
+    public AnswerEndStrandedTuneNoticeTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Lexicon.Load(Lexicon.Partitions);
+        _notice = new StrandedTuneNotice((subject, why) => _retired.Add((subject, why)), () => _said++);
+        _window = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+        typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(_window, _notice);
+        typeof(MainWindow).GetField("_tuneReminder", Any)!.SetValue(_window, new TuneReminder((_, _) => { }, () => { }, () => { }));
+    }
+
+    private void Call(string method, string why) =>
+        typeof(MainWindow).GetMethod(method, Any)!.Invoke(_window, new object[] { why });
+
+    [Theory]
+    [InlineData("the tune keyed")]
+    [InlineData("a new tune was pressed")]
+    [InlineData("tune off")]
+    public void A_strand_recognised_before_the_answers_first_tick_is_still_said(string why)
+    {
+        _notice.Began(41);                                    // recognised on the read loop
+        Call("EndTuneAnswer", why);                           // the answer ends
+        Assert.True(_notice.OwnsTheFirstSentence(41));
+        Assert.DoesNotContain(_retired, r => r.Subject == SpeechSubject.TuneKeyStranded);
+        Assert.True(_notice.SayIfStillStranded(strandedNow: true, episodeNow: 41, episode: 41));
+        Assert.Equal(1, _said);
+    }
+
+    /// <summary>The control: teardown still settles it and retires an unheard one.</summary>
+    [Fact]
+    public void Teardown_still_settles_it()
+    {
+        _notice.Began(42);
+        Call("EndTuneAnswer", "the connection fell");
+        Call("StopStrandedTuneNotice", "the connection fell");
+        Assert.Contains((SpeechSubject.TuneKeyStranded, "the connection fell"), _retired);
+        Assert.False(_notice.SayIfStillStranded(true, 42, 42));
+        Assert.Equal(0, _said);
+    }
+}

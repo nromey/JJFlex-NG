@@ -4128,6 +4128,7 @@ public partial class MainWindow : UserControl
         if (!ReferenceEquals(rig, RigControl)) return;
         if (!rig.IsConnected) TuneAnswers.Ended("the connection fell");   // #1127, repair round 2
         if (!rig.IsConnected) EndTuneAnswer("the connection fell");
+        if (!rig.IsConnected) StopStrandedTuneNotice("the connection fell");   // #1452 repair round 3: teardown, not the answer
         if (!rig.IsConnected) ConnectionFell();
         if (_sessionTitle.OwesNoRadioTitle(rig.IsConnected)) ShowNoRadioTitle();
     }
@@ -4765,6 +4766,7 @@ public partial class MainWindow : UserControl
         _radioPowerOn = false;
         TuneAnswers.Ended("the radio's events were unwired");   // #1127, repair round 2
         EndTuneAnswer("the radio's events were unwired");
+        StopStrandedTuneNotice("the radio's events were unwired");   // #1452 repair round 3
         StopWatchingConnection();
 
         // Sprint 42 Track D (#395): a teardown ends any quiet scope a failed
@@ -7031,6 +7033,7 @@ public partial class MainWindow : UserControl
 
         TuneAnswers.Ended("the radio powered off");   // #1127, repair round 2
         EndTuneAnswer("the radio powered off");
+        StopStrandedTuneNotice("the radio powered off");   // #1452 repair round 3
 
         _radioPowerOn = false;
 
@@ -8052,11 +8055,14 @@ public partial class MainWindow : UserControl
         Radios.ScreenReaderOutput.Supersede(Radios.Speech.SpeechSubject.TuneNotKeyed, why);
         Radios.ScreenReaderOutput.Supersede(Radios.Speech.SpeechSubject.TuneRefused, why);
         _tuneReminder.End(why);
-        // And a stranded key's sentence, still waiting or unheard (#1452
-        // repair round 2): every teardown comes through here (the connection
-        // falling, the events unwired, the radio powered off), and so does our
-        // own tune off.
-        StopStrandedTuneNotice(why);
+        // NOT a stranded key's sentence (#1452 repair round 3, Codex's
+        // stranded recheck): this answer ends when the tune keys, when a new
+        // tune is pressed and at our own tune off, and a strand recognised
+        // before the answer's first tick was settled here unsaid, while the
+        // answer could still say "Tune on" with the tone gone. A strand's
+        // sentence ends with the strand itself (TuneKeyStrandedEnded, the
+        // tone rising, the fall) or at teardown, where StopStrandedTuneNotice
+        // is called beside this.
     }
 
     private DispatcherTimer? _tuneReminderTimer;

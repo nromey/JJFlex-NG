@@ -725,7 +725,10 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [InlineData("_strandedTuneNotice.End(\"the stranded tune key ended\");", 1)]
     [InlineData("_tuneReminder.Restart(Environment.TickCount64);", 1)]
     [InlineData("RigControl is FlexBase rig && _strandedTuneNotice.OwnsTheFirstSentence(rig.TuneKeyStrandedEpisode);", 1)]
-    [InlineData("StopStrandedTuneNotice(why);", 1)]
+    [InlineData("if (!rig.IsConnected) StopStrandedTuneNotice(\"the connection fell\");", 1)]
+    [InlineData("StopStrandedTuneNotice(\"the radio's events were unwired\");", 1)]
+    [InlineData("StopStrandedTuneNotice(\"the radio powered off\");", 1)]
+    [InlineData("StopStrandedTuneNotice(why);", 0)]
     public void The_window_says_a_stranded_key_once_and_retires_it(string line, int times)
     {
         string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf/MainWindow.xaml.cs"));
