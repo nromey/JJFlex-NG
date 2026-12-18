@@ -212,12 +212,13 @@ namespace Radios.Fixer.Evidence
         public Func<int?> TunePowerWatts;
         /// <summary>The RF power SETTING, 0 to 100 (watts only on a 100 W radio).</summary>
         public Func<int?> RfPowerWatts;
-        /// <summary>What a power setting is in watts at a frequency on this radio, so the
-        /// two settings above are said as the watts they give on the band they are used
-        /// on (repair rounds 8 and 9; the radio's <c>PowerWordsScaleAt</c>). Absent is the
+        /// <summary>What a power setting is in watts at a frequency, in a mode, on this
+        /// radio, so the two settings above are said as the watts they give on the band
+        /// and in the mode they are used in (repair rounds 8 to 10; the radio's
+        /// <c>PowerWordsScaleAt</c>: an Aurora in AM is said as a percent). Absent is the
         /// 100 W scale, as before round 8; a read that fails or answers null (no radio)
         /// means not known, and the setting is then said as a percent, never guessed.</summary>
-        public Func<ulong?, PowerWordsScale?> PowerWordsAt;
+        public Func<ulong?, string, PowerWordsScale?> PowerWordsAt;
         public Func<string> TxAntennaName;
         public Func<ulong?> TxFrequencyHz;
         public Func<string> ModeName;
@@ -290,13 +291,13 @@ namespace Radios.Fixer.Evidence
             string SayWatts(string value, Func<string, string> sibling)
             {
                 if (!TryReadSetting(value, out int setting)) return value;
-                return ChainChecks.TxPowerPhrasing.Setting(setting, WordsAt(ParseMHz(sibling(Frequency))));
+                return ChainChecks.TxPowerPhrasing.Setting(setting, WordsAt(ParseMHz(sibling(Frequency)), sibling(Mode)));
             }
 
-            PowerWordsScale WordsAt(ulong? hz)
+            PowerWordsScale WordsAt(ulong? hz, string mode)
             {
                 if (readers.PowerWordsAt == null) return PowerWordsScale.Standard;
-                try { return readers.PowerWordsAt(hz) ?? PowerWordsScale.Unknown("no radio to read the power scale from"); }
+                try { return readers.PowerWordsAt(hz, mode) ?? PowerWordsScale.Unknown("no radio to read the power scale from"); }
                 catch { return PowerWordsScale.NotReadable; }
             }
 

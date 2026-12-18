@@ -77,15 +77,33 @@ namespace Radios
         public static PowerWordsBand BandOf(ulong? hz) => PublishedPowerFigures.BandOf(hz);
 
         /// <summary>
-        /// The words scale for <paramref name="model"/> at <paramref name="hz"/>: the
-        /// published figure for that band (<see cref="PublishedPowerFigures.MaxWattsAt"/>),
-        /// or not known on an Aurora whose band is not known. Pure.
+        /// The words scale for <paramref name="model"/> at <paramref name="hz"/> in
+        /// <paramref name="mode"/>: the published figure for that band
+        /// (<see cref="PublishedPowerFigures.MaxWattsAt"/>), or not known on an Aurora
+        /// whose band is not known, whose mode is in the AM family, or whose mode is not
+        /// known. Pure.
         /// </summary>
-        public static PowerWordsScale For(string? model, ulong? hz)
+        /// <remarks>
+        /// <b>AM on an Aurora (repair round 10, repair 2).</b> The published figures are
+        /// the band's maximum output, which in AM is the peak: the guide gives an Aurora's
+        /// AM output as 125 W on HF and 50 W on 6 meters. How a setting maps onto that is
+        /// not established on an Aurora; on the bench 8600 the setting is rescaled to the
+        /// AM carrier (100 gives about 21 W, register #608). A watts figure from 500 W would
+        /// claim four times the carrier, and one from 125 W would be a guess at a scale
+        /// nobody has measured, so in AM, SAM, AME and DSB an Aurora's setting is said as a
+        /// percent, which claims no watts. The same where the mode is not known, since it
+        /// could be AM. A 100 W radio is unchanged: there a setting is still said as its own
+        /// watts, as every round has said it.
+        /// </remarks>
+        public static PowerWordsScale For(string? model, ulong? hz, string? mode)
         {
             PowerWordsBand band = BandOf(hz);
             if (PublishedPowerFigures.MaxWattsAt(model, hz) is not int figure)
                 return Unknown("Aurora, transmit band not known");
+            if (PowerScale.IsAurora(model) && string.IsNullOrWhiteSpace(mode))
+                return Unknown("Aurora, transmit mode not known");
+            if (PowerScale.IsAurora(model) && IsAmFamily(mode))
+                return Unknown("Aurora in " + mode!.Trim().ToUpperInvariant() + ", AM output scale not established");
             string where = band switch
             {
                 PowerWordsBand.Hf => " on HF",
@@ -94,6 +112,12 @@ namespace Radios
             };
             return new PowerWordsScale(figure, (PowerScale.IsAurora(model) ? "Aurora " : "model ") + W(figure) + where);
         }
+
+        /// <summary>The modes whose carrier makes their output scale differ from the
+        /// band's peak, as FlexLib names them: AM, SAM (transmits AM), AME and DSB, the
+        /// AM family the transmit rules already judge together.</summary>
+        public static bool IsAmFamily(string? mode) =>
+            (mode ?? "").Trim().ToUpperInvariant() is "AM" or "SAM" or "AME" or "DSB";
 
         private static string W(int watts) => watts.ToString(CultureInfo.InvariantCulture) + " W";
     }

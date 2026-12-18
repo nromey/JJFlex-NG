@@ -448,6 +448,44 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Equal(200, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
     }
 
+    /// <summary>Repair round 10, repair 2: the words follow the transmit slice's mode,
+    /// so an Aurora in AM is said as a percent on HF and on 6 meters, and USB beside it
+    /// in the published watts (<see cref="AuroraAmPowerWordsTests"/>).</summary>
+    [Fact]
+    public void On_an_Aurora_in_AM_the_transmit_words_are_a_percent_on_HF_and_6_meters_and_USB_stays_in_watts()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "AU-510");
+        TransmitSliceTo(14.2, "AM");
+        Assert.Equal("20 percent", Radios.ChainChecks.TxPowerPhrasing.Setting(20, _c.F.Rig.TransmitPowerWordsScale()));
+        TransmitSliceTo(50.125, "AM");
+        Assert.Equal("20 percent", Radios.ChainChecks.TxPowerPhrasing.Setting(20, _c.F.Rig.TransmitPowerWordsScale()));
+        TransmitSliceTo(50.125, "USB");
+        Assert.Equal("40 watts", Radios.ChainChecks.TxPowerPhrasing.Setting(20, _c.F.Rig.TransmitPowerWordsScale()));
+        TransmitSliceTo(14.2, "USB");
+        Assert.Equal("100 watts", Radios.ChainChecks.TxPowerPhrasing.Setting(20, _c.F.Rig.TransmitPowerWordsScale()));
+    }
+
+    /// <summary>
+    /// Repair round 10, repair 2, the caps in AM on an Aurora: the class cap writes the
+    /// same setting in AM as in USB (200 W of 500 is 40), because the caps' scale does
+    /// not read the mode. Where the setting is rescaled to the AM output, as measured on
+    /// the bench 8600 (register #608), 40 gives a peak of 200 W and a carrier of 50 W:
+    /// at the limit, never above it. Whether an Aurora rescales is not measured; this
+    /// pins what the code does so that question has one place to land.
+    /// </summary>
+    [Fact]
+    public void On_an_Aurora_the_class_cap_writes_the_same_setting_in_AM_as_in_USB()
+    {
+        Property(_c.F.Vendor.Radio, "Model", "AU-510");
+        _license.LicenseClass = HamBands.Bands.Licenses.technition;
+        _license.TxLockout = true;
+        TransmitSliceTo(28.4, "AM");
+        _c.F.Vendor.Status("transmit rfpower=100");
+        Drain();
+        Assert.Contains("transmit set rfpower=40", PowerCommands);
+        Assert.Equal(_c.F.Rig.CurrentPowerScale(), PowerScale.For("AU-510", null));
+    }
+
     [Fact]
     public void On_an_Aurora_with_no_transmit_slice_of_ours_the_words_do_not_guess_the_watts()
     {

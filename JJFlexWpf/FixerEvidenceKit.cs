@@ -240,9 +240,10 @@ public sealed class FixerEvidenceKit
             MicProfileEmpty = () => Rig() is { } r2 ? r2.MicProfileSelectionEmpty : null,
             TunePowerWatts = () => Rig() is { } r3 ? r3.TunePower : null,
             RfPowerWatts = () => Rig() is { } r4 ? r4.XmitPower : null,
-            // What those two settings are in watts at a frequency on this radio
-            // (repair rounds 8 and 9: on an Aurora the band's own maximum).
-            PowerWordsAt = hz => Rig() is { } r7 ? r7.PowerWordsScaleAt(hz) : null,
+            // What those two settings are in watts at a frequency, in a mode, on this
+            // radio (repair rounds 8 to 10: on an Aurora the band's own maximum, and a
+            // percent in AM).
+            PowerWordsAt = (hz, mode) => Rig() is { } r7 ? r7.PowerWordsScaleAt(hz, mode) : null,
             TxAntennaName = () => Rig()?.TXAntennaName ?? "",
             TxFrequencyHz = () => Rig() is { } r5 ? r5.TXFrequency : null,
             ModeName = () => Rig()?.Mode ?? "",

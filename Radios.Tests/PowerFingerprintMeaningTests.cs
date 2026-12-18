@@ -27,7 +27,8 @@ public sealed class PowerFingerprintMeaningTests
         {
             RfPowerWatts = () => rf,
             TxFrequencyHz = () => hz,
-            PowerWordsAt = at => PowerWordsScale.For(model, at),
+            ModeName = () => "USB",
+            PowerWordsAt = (at, mode) => PowerWordsScale.For(model, at, mode),
         });
 
     private static ulong HzOf(string mhz) => mhz == Six ? 50_125_000UL : 14_200_000UL;
@@ -47,6 +48,9 @@ public sealed class PowerFingerprintMeaningTests
         };
         record.Results.Add(EvidenceRecords.Ran(TransmitStageSet.SpokenTransmit, 1,
             EvidenceRecords.Setting(TransmitSettingProbes.Frequency, "Frequency", frequency),
+            // Every stage that stores a power stores the mode beside it; the words read it
+            // (repair round 10: an Aurora in AM is said as a percent).
+            EvidenceRecords.Setting(TransmitSettingProbes.Mode, "Mode", "USB"),
             EvidenceRecords.Setting(TransmitSettingProbes.RfPower, "RF power",
                                     setting == 1 ? "1 watt" : setting + " watts")));
         return record;

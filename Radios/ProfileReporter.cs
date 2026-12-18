@@ -2493,12 +2493,12 @@ namespace Radios
         /// one in frequency order. Each read is guarded on its own, as the
         /// settings are.
         /// </summary>
-        /// <param name="wordsAt">What a power setting is in watts at a frequency on this
-        /// radio, so the memory's power is said on the memory's OWN band (repair round 9:
-        /// on an Aurora a memory on 6 meters is 200 W at 100, one on HF 500 W). Null is the
-        /// 100 W scale.</param>
+        /// <param name="wordsAt">What a power setting is in watts at a frequency, in a
+        /// mode, on this radio, so the memory's power is said on the memory's OWN band and
+        /// in its own mode (repair rounds 9 and 10: on an Aurora a memory on 6 meters is
+        /// 200 W at 100, one on HF 500 W, one in AM a percent). Null is the 100 W scale.</param>
         internal static void AddMemoryLines(List<SettingLine> memLines, int n, Memory m,
-                                            Func<ulong?, PowerWordsScale> wordsAt = null)
+                                            Func<ulong?, string, PowerWordsScale> wordsAt = null)
         {
             PowerWordsScale powerScale = MemoryWords(m, wordsAt);
             string p = "memory " + n + " ";
@@ -2530,9 +2530,10 @@ namespace Radios
             Mem(p + "rx filter high", () => m.RXFilterHigh + " hertz");
         }
 
-        /// <summary>The words scale on <paramref name="m"/>'s own frequency (repair round 9);
-        /// the 100 W scale with no reader, and not known when the read fails.</summary>
-        private static PowerWordsScale MemoryWords(Memory m, Func<ulong?, PowerWordsScale> wordsAt)
+        /// <summary>The words scale on <paramref name="m"/>'s own frequency and in its own
+        /// mode (repair rounds 9 and 10); the 100 W scale with no reader, and not known when
+        /// the read fails.</summary>
+        private static PowerWordsScale MemoryWords(Memory m, Func<ulong?, string, PowerWordsScale> wordsAt)
         {
             if (wordsAt == null) return PowerWordsScale.Standard;
             try
@@ -2540,16 +2541,17 @@ namespace Radios
                 double mhz = m.Freq;
                 ulong? hz = mhz > 0 && !double.IsNaN(mhz) && !double.IsInfinity(mhz)
                     ? (ulong)Math.Round(mhz * 1_000_000d) : null;
-                return wordsAt(hz);
+                return wordsAt(hz, m.Mode);
             }
             catch { return PowerWordsScale.NotReadable; }
         }
 
-        /// <summary>The radio's words scale at a frequency, guarded (repair round 9).</summary>
-        private static Func<ulong?, PowerWordsScale> PowerWordsAtOf(FlexBase rig) => hz =>
+        /// <summary>The radio's words scale at a frequency in a mode, guarded (repair
+        /// rounds 9 and 10).</summary>
+        private static Func<ulong?, string, PowerWordsScale> PowerWordsAtOf(FlexBase rig) => (hz, mode) =>
         {
             if (rig == null) return PowerWordsScale.Standard;
-            try { return rig.PowerWordsScaleAt(hz); }
+            try { return rig.PowerWordsScaleAt(hz, mode); }
             catch { return PowerWordsScale.NotReadable; }
         };
 

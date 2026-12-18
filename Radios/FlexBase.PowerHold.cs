@@ -69,13 +69,14 @@ namespace Radios
         }
 
         /// <summary>
-        /// What a power setting is in watts at <paramref name="hz"/> on this radio, FOR
-        /// WORDS ONLY (<see cref="PowerWordsScale.For"/>): the published figures, on an
-        /// Aurora 500 W on HF and 200 W on 6 meters, on a 100 W radio 100 W anywhere. The
-        /// radio's own PA maximum report does not feed it (repair round 10). Never read by
-        /// a cap, a gate or the hold, which use <see cref="CurrentPowerScale"/>.
+        /// What a power setting is in watts at <paramref name="hz"/> in
+        /// <paramref name="mode"/> on this radio, FOR WORDS ONLY
+        /// (<see cref="PowerWordsScale.For"/>): the published figures, on an Aurora 500 W
+        /// on HF and 200 W on 6 meters and not known in AM, on a 100 W radio 100 W
+        /// anywhere. The radio's own PA maximum report does not feed it (repair round 10).
+        /// Never read by a cap, a gate or the hold, which use <see cref="CurrentPowerScale"/>.
         /// </summary>
-        public PowerWordsScale PowerWordsScaleAt(ulong? hz) => PowerWordsScale.For(RadioModel, hz);
+        public PowerWordsScale PowerWordsScaleAt(ulong? hz, string? mode) => PowerWordsScale.For(RadioModel, hz, mode);
 
         /// <summary>
         /// <see cref="PowerWordsScaleAt"/> on the band our transmit slice is on (the one
@@ -83,23 +84,24 @@ namespace Radios
         /// slice of ours, a frequency of 0, a reading that cannot be taken, or frequencies
         /// judged on two bands at once (an FM offset across a band edge), the band is not
         /// known: an Aurora's setting is then said as a percent, and a 100 W radio's as its
-        /// own watts. Never throws.
+        /// own watts. The transmit slice's mode goes with it, so an Aurora in AM is said as
+        /// a percent too (repair round 10). Never throws.
         /// </summary>
         public PowerWordsScale TransmitPowerWordsScale()
         {
             try
             {
                 TransmitSliceReading? t = TransmitSliceSignal();
-                if (t is not TransmitSliceReading reading) return PowerWordsScaleAt(null);
+                if (t is not TransmitSliceReading reading) return PowerWordsScaleAt(null, null);
                 PowerWordsBand band = PowerWordsScale.BandOf(reading.Hz);
                 foreach (ulong? other in new[] { reading.AlsoJudgeHz, reading.ThirdJudgeHz })
-                    if (other is ulong o && PowerWordsScale.BandOf(o) != band) return PowerWordsScaleAt(null);
-                return PowerWordsScaleAt(reading.Hz);
+                    if (other is ulong o && PowerWordsScale.BandOf(o) != band) return PowerWordsScaleAt(null, reading.Mode);
+                return PowerWordsScaleAt(reading.Hz, reading.Mode);
             }
             catch (Exception ex)
             {
                 Tracing.TraceLine("TransmitPowerWordsScale: the transmit slice could not be read: " + ex.Message, TraceLevel.Warning);
-                try { return PowerWordsScaleAt(null); }
+                try { return PowerWordsScaleAt(null, null); }
                 catch { return PowerWordsScale.Unknown("transmit slice unreadable"); }
             }
         }
