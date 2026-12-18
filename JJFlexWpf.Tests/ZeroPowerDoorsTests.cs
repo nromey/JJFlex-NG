@@ -564,7 +564,9 @@ public sealed class ZeroPowerDoorsTests : IDisposable
     public void The_menus_ask_first_so_the_sentence_outlives_the_menu_closing()
     {
         string menu = Source("JJFlexWpf", "NativeMenuBar.cs");
-        Assert.Contains("if (Rig?.TxTune == false && ZeroPowerDoors.RefuseTunePress(Rig, \"the tune menu\", afterMenu: true)) return;", menu);
+        // Junk box #1452: the Tune Carrier item reads our tune as the press gate does, a stranded key
+        // included, so a Stop is never refused by a power reading; it asks first, as before.
+        Assert.Contains("if (Rig?.TuneAskedOrUp == false && ZeroPowerDoors.RefuseTunePress(Rig, \"the tune menu\", afterMenu: true)) return;", menu);
         // The Start tune item is also the stop for a carrier the tune key started in manual type, so its door asks only when neither the tuner latch nor our carrier is up.
         // Repair round 2 of batch 31 changed this pin on purpose: where the press starts the ATU, the
         // tuner's whole door is asked after the menu closes; otherwise RefuseTunePress, as before.
