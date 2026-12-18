@@ -492,16 +492,18 @@ public partial class FrequencyDisplay : UserControl
         // indistinguishable from a modifier that is unsupported — an operator
         // cannot tell which they are in. Reading this handler is the only way
         // to tell "ignored" from "bound", because pressing them cannot.
+        //
+        // Plain Left and Right are offered to the Frequency field first too
+        // (#1429): a field cleared for entry has no cursor to move and refuses
+        // them. Unclaimed, they navigate as ever.
         if (e.Key == Key.Left || e.Key == Key.Right)
         {
-            if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+            var arrowField = PositionToField(DisplayBox.SelectionStart);
+            if (arrowField != null
+                && ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 || arrowField.Key == "Freq"))
             {
-                var shiftField = PositionToField(DisplayBox.SelectionStart);
-                if (shiftField != null)
-                {
-                    FieldKeyDown?.Invoke(shiftField, e);
-                    if (e.Handled) return;
-                }
+                FieldKeyDown?.Invoke(arrowField, e);
+                if (e.Handled) return;
             }
 
             NavigateCharacter(e.Key == Key.Right ? 1 : -1);

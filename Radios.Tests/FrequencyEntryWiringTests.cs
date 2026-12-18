@@ -110,6 +110,43 @@ namespace Radios.Tests
             Assert.Contains("_entry!.FieldLeft();", left);
         }
 
+        /// <summary>
+        /// Step 4's wiring: Delete carries the key's auto-repeat flag (a held
+        /// key is never the second press), every other key breaks a double
+        /// press, the double-tap tolerance is the operator's, the clunk is
+        /// silent when the typing sound is Off, and the cleared field reads its
+        /// text as the Ctrl+F box does.
+        /// </summary>
+        [Fact]
+        public void Delete_and_Backspace_reach_the_entry_with_what_it_needs()
+        {
+            string body = AdjustFreq;
+            Assert.Contains("Entry.Delete(posInField, e.IsRepeat);", body);
+            Assert.Contains("Entry.Backspace(posInField);", body);
+            Assert.Contains("if (key != Key.Delete) _entry?.OtherKey();", body);
+            int other = body.IndexOf("_entry?.OtherKey();", StringComparison.Ordinal);
+            Assert.True(other < body.IndexOf("Entry.Delete(", StringComparison.Ordinal));
+            string all = Handlers;
+            Assert.Contains("DoubleTapMs = () => Radios.AccessibilityConfig.Current.DoubleTapToleranceMs,", all);
+            Assert.Contains("if (TypingSound != TypingSoundMode.Off) EarconPlayer.FrequencyClunkTone();", all);
+            Assert.Contains("ClearSound = () => EarconPlayer.FrequencyClearTone(),", all);
+            Assert.Contains("ReadTyped = text => ParseQuickTypeFreq(text)", all);
+            Assert.Contains("if (Entry.NavigationKey()) e.Handled = true;", body);
+        }
+
+        [Fact]
+        public void The_two_sounds_are_embedded_and_catalogued()
+        {
+            string project = Read("JJFlexWpf", "JJFlexWpf.csproj");
+            Assert.Contains("Include=\"Resources\\Sounds\\clear-field.wav\" LogicalName=\"JJFlexWpf.Sounds.clear-field.wav\"", project);
+            Assert.True(File.Exists(Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "Resources", "Sounds", "clear-field.wav")));
+            string player = Read("JJFlexWpf", "EarconPlayer.cs");
+            Assert.Contains("internal const string FrequencyClunkResource = \"JJFlexWpf.Sounds.click.wav\";", player);
+            Assert.Contains("_frequencyClearSound = LoadEmbeddedSound(FrequencyClearResource);", player);
+            Assert.Contains("[Earcon(\"Frequency digit cleared\", EarconCategory.TuningAndFilters", player);
+            Assert.Contains("[Earcon(\"Frequency cleared for entry\", EarconCategory.TuningAndFilters", player);
+        }
+
         [Fact]
         public void The_apply_pause_is_read_from_the_settings_and_the_typed_tune_waits_for_the_radio()
         {

@@ -158,6 +158,31 @@ public sealed class FrequencyFieldAtRestTests : IDisposable
         });
     }
 
+    /// <summary>
+    /// Plain Left and Right are offered to the Frequency field's handler
+    /// first (a field cleared for entry refuses them, step 4), and only that
+    /// field's: on any other field they navigate as ever.
+    /// </summary>
+    [Fact]
+    public void Plain_Left_and_Right_are_offered_to_the_Frequency_field_first_and_to_no_other()
+    {
+        OnSta(() =>
+        {
+            var row = Row("14.195.000");
+            var offered = new List<(string, Key)>();
+            row.FieldKeyDown += (field, e) => { offered.Add((field.Key, e.Key)); e.Handled = field.Key == "Freq"; };
+            Put(row, "Freq", 6);
+            Press(row, Key.Left);
+            Press(row, Key.Right);
+            Assert.Equal(new[] { ("Freq", Key.Left), ("Freq", Key.Right) }, offered);
+            Assert.Equal(("Freq", 6), Where(row));          // claimed, so not moved
+            Put(row, "SMeter", 0);
+            Press(row, Key.Left);
+            Assert.Equal(2, offered.Count);                  // another field is not asked
+            Assert.Equal(("Freq", 11), Where(row));
+        });
+    }
+
     // ---- The place last worked on ----
 
     [Fact]

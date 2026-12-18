@@ -280,6 +280,12 @@ public static class KeyInventory
             new[] { "cancel", "escape", "typed", "frequency" }),
         new("Freq", "Frequency field", "Period / Comma", "Do nothing on this field",
             new[] { "period", "comma", "slice" }),
+        // Delete, Backspace and the cleared field (#1429, design 4.5 and 4.6).
+        // DRAFT PROSE, awaiting Codex.
+        new("Freq", "Frequency field", "Delete", "Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency",
+            new[] { "delete", "zero", "clear", "erase", "type", "frequency" }),
+        new("Freq", "Frequency field", "Backspace", "Set the digit to the left of the cursor to zero and move onto it",
+            new[] { "backspace", "zero", "erase", "left" }),
         new("Freq", "Frequency field", "K", "Round to the nearest kilohertz",
             new[] { "round", "kilohertz", "khz" }),
         new("Freq", "Frequency field", "Plus then digits", "Set a step multiplier for Up and Down",

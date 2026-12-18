@@ -496,6 +496,9 @@ public class FreqOutHandlers
             return;
         }
 
+        // Two Deletes are a double press only with no other key between.
+        if (key != Key.Delete) _entry?.OtherKey();
+
         // Position within frequency field (0 = leftmost digit = highest significance)
         int fieldStart = _window.FreqOut.GetFieldPosition("Freq");
         int posInField = _window.FreqOut.SelectionStart - fieldStart;
@@ -511,6 +514,43 @@ public class FreqOutHandlers
         string fieldText = _window.FreqOut.Read("Freq");
         ulong baseStep = Radios.FrequencyFieldPlaces.PlaceValueHz(Radios.FrequencyFieldPlaces.Snap(posInField));
         ulong step = baseStep * (ulong)_stepMultiplier;
+
+        // Delete and Backspace (#1429, design 4.5 and 4.6): Delete zeroes the
+        // digit under the cursor, Backspace the digit to its left, each
+        // starting or joining a typed change; Delete twice quickly clears the
+        // field for a whole frequency. The auto-repeat flag goes with Delete,
+        // because a held key is never the second press.
+        bool plain = Keyboard.Modifiers == ModifierKeys.None;
+        if (key == Key.Delete && plain)
+        {
+            _inStepEntry = false;
+            Entry.Delete(posInField, e.IsRepeat);
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Back && plain)
+        {
+            _inStepEntry = false;
+            Entry.Backspace(posInField);
+            e.Handled = true;
+            return;
+        }
+        // The cleared field has no cursor to move and no frequency to step:
+        // Left, Right, Home and End are refused there (the display offers them
+        // here first), as are plus and minus. Anywhere else they are not this
+        // handler's, and go back to the display.
+        if (plain && (key == Key.Left || key == Key.Right || key == Key.Home || key == Key.End))
+        {
+            if (Entry.NavigationKey()) e.Handled = true;
+            return;
+        }
+        if (_entry?.Cleared == true
+            && (key == Key.OemPlus || key == Key.Add || key == Key.OemMinus || key == Key.Subtract))
+        {
+            EarconPlayer.LeaderInvalidTone();
+            e.Handled = true;
+            return;
+        }
 
         // In step-entry mode, digits accumulate into the step buffer instead of entering frequency
         if (_inStepEntry && ch >= '0' && ch <= '9')
@@ -557,8 +597,11 @@ public class FreqOutHandlers
         // 2026-12-16 17:23, correcting the design's 4.9): they are not slice
         // keys here and not number keys. They stay the slice keys on every
         // other Home field. Taken here so they never reach the universal keys.
+        // The one exception is the cleared field, which reads its text as the
+        // Ctrl+F box does: there the period is the decimal point.
         if (ch == '.' || ch == ',')
         {
+            Entry.Punctuation(ch);
             e.Handled = true;
             return;
         }
@@ -1029,6 +1072,19 @@ public class FreqOutHandlers
         PauseMs = () => _window.CurrentAudioConfig?.FrequencyApplyPauseMs ?? Radios.FrequencyApplyPause.DefaultMs,
         After = (ms, run) => Task.Delay(ms).ContinueWith(_ => _window.Dispatcher.BeginInvoke(run)),
         Spoken = FormatFreqForSpeech,
+        ShowText = ShowTextInFrequencyField,
+        // One mechanical clunk in every typing mode, silent when the typing
+        // sound is Off: Off means no sound on keystrokes (design 4.11).
+        ClunkSound = () =>
+        {
+            if (TypingSound != TypingSoundMode.Off) EarconPlayer.FrequencyClunkTone();
+        },
+        ClearSound = () => EarconPlayer.FrequencyClearTone(),
+        DoubleTapMs = () => Radios.AccessibilityConfig.Current.DoubleTapToleranceMs,
+        NowMs = () => Environment.TickCount64,
+        // The cleared field reads its text as the Ctrl+F box does. Step 6
+        // makes that one shared reader.
+        ReadTyped = text => ParseQuickTypeFreq(text) is double mhz ? (ulong)Math.Round(mhz * 1_000_000) : null,
     });
 
     /// <summary>True while a typed change waits on the Frequency field.</summary>
@@ -1047,6 +1103,18 @@ public class FreqOutHandlers
 
     /// <summary>Every poll: ends a typed change the slice has moved out from under.</summary>
     public void WatchFrequencyEntry() => _entry?.Watch();
+
+    /// <summary>
+    /// The cleared field's typed text, left-aligned, with the caret after it
+    /// (kept inside the field, so the caret never seems to leave it).
+    /// </summary>
+    private void ShowTextInFrequencyField(string text)
+    {
+        int width = Radios.FrequencyFieldPlaces.FieldWidth;
+        _window.FreqOut.Write("Freq", text.PadRight(width));
+        _window.FreqOut.Display();
+        _window.FreqOut.SelectionStart = _window.FreqOut.GetFieldPosition("Freq") + Math.Min(text.Length, width - 1);
+    }
 
     private void ShowInFrequencyField(ulong hz)
     {
@@ -1077,7 +1145,7 @@ public class FreqOutHandlers
     /// <summary>
     /// Parse the quick-type buffer into a frequency in MHz.
     /// Digits without decimal = kHz. With decimal = MHz. A thousands separator
-    /// in the whole part (a comma, see <see cref="QuickTypeSeparator"/>) means
+    /// in the whole part (a comma) means
     /// the number was written in kHz, decimal or not: "14,225.000" and
     /// "14,225" are both 14.225 MHz.
     /// </summary>

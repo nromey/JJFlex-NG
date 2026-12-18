@@ -572,6 +572,8 @@ When focused on the Frequency field in Classic tuning mode:
 - **Enter** — Apply a typed change now
 - **Escape** — Cancel a typed change
 - **Period / Comma** — Do nothing on this field
+- **Delete** — Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency
+- **Backspace** — Set the digit to the left of the cursor to zero and move onto it
 - **K** — Round to the nearest kilohertz
 - **+ then digits** — Set a step multiplier (for example, + then 25 at the 1 kHz position tunes by 25 kHz)
 - **- (minus)** — Reminds you that step entry uses plus only (there is no minus step entry)

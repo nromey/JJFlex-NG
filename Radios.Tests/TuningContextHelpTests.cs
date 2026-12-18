@@ -84,11 +84,12 @@ namespace Radios.Tests
         // still here because those steps have not run yet.
 
         [Fact]
-        public void The_one_frequency_map_holds_its_sixteen_rows()
+        public void The_one_frequency_map_holds_its_eighteen_rows()
         {
             var rows = RowsFor("Freq");
-            // Sixteen since #1429: Enter, Escape, and period and comma doing nothing.
-            Assert.Equal(16, rows.Count);
+            // Eighteen since #1429: Enter, Escape, period and comma doing nothing,
+            // Delete and Backspace.
+            Assert.Equal(18, rows.Count);
             Assert.Equal("Up / Down", rows[0].Key);
             Assert.Empty(RowsFor("Freq.Classic"));
             Assert.Empty(RowsFor("Freq.Modern"));
@@ -192,6 +193,8 @@ namespace Radios.Tests
                 "Enter, Apply a typed change now. " +
                 "Escape, Cancel a typed change. " +
                 "Period / Comma, Do nothing on this field. " +
+                "Delete, Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency. " +
+                "Backspace, Set the digit to the left of the cursor to zero and move onto it. " +
                 "K, Round to the nearest kilohertz. " +
                 "Plus then digits, Set a step multiplier for Up and Down. " +
                 "Minus, Reminds you that step entry uses Plus only. " +
@@ -222,6 +225,8 @@ namespace Radios.Tests
                 "Enter, Apply a typed change now. " +
                 "Escape, Cancel a typed change. " +
                 "Period / Comma, Do nothing on this field. " +
+                "Delete, Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency. " +
+                "Backspace, Set the digit to the left of the cursor to zero and move onto it. " +
                 "K, Round to the nearest kilohertz. " +
                 "Plus then digits, Set a step multiplier for Up and Down. " +
                 "Minus, Reminds you that step entry uses Plus only. " +

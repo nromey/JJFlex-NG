@@ -53,14 +53,15 @@ namespace Radios.Tests
 
         /// <summary>
         /// On Frequency the field takes both keys itself, before the universal
-        /// keys can, and does nothing with them, at rest and during a typed
-        /// change alike: no state decides it.
+        /// keys can, and hands them only to the typed change, which does
+        /// nothing with them outside the cleared field
+        /// (FrequencyFieldClearTests holds that).
         /// </summary>
         [Fact]
         public void On_Frequency_period_and_comma_do_nothing()
         {
             string body = Body(FieldKeyMapScan.ReadSource(Handlers), FreqHandler);
-            const string take = "if (ch == '.' || ch == ',')\n        {\n            e.Handled = true;\n            return;\n        }";
+            const string take = "if (ch == '.' || ch == ',')\n        {\n            Entry.Punctuation(ch);\n            e.Handled = true;\n            return;\n        }";
             int taken = body.Replace("\r\n", "\n").IndexOf(take, StringComparison.Ordinal);
             Assert.True(taken >= 0, "the Frequency field no longer takes period and comma to do nothing");
             int universal = body.Replace("\r\n", "\n").IndexOf("TryHandleUniversalHomeKey(e);", StringComparison.Ordinal);

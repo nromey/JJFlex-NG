@@ -3458,6 +3458,13 @@ namespace Radios.Tests
                 "settings.tuning.apply_pause_half_second",
                 "settings.tuning.apply_pause_one_second",
                 "settings.tuning.apply_pause_seconds",
+                // #1429 step 4: Delete, Backspace and the cleared field. DRAFT.
+                "settings.tuning.entry_cleared",
+                "settings.tuning.entry_nothing_left",
+                "settings.tuning.entry_comma",
+                "settings.tuning.entry_so_far",
+                "settings.tuning.entry_cleared_report",
+                "settings.tuning.entry_cleared_report_empty",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

@@ -190,6 +190,20 @@ namespace JJFlexWpf
         // Cached embedded sounds (stored as mono for panning flexibility)
         private static CachedSound? _clickSound;
         private static CachedSound? _confirmSound;
+        private static CachedSound? _frequencyClunkSound;
+        private static CachedSound? _frequencyClearSound;
+
+        /// <summary>
+        /// The slot for the Frequency field's Delete and Backspace clunk
+        /// (#1429, design 4.11). A new short clunk is to be supplied the way
+        /// the record scratch was; until it is, the embedded click stands in.
+        /// Replacing the sound is a change to this name and the project file,
+        /// nothing else.
+        /// </summary>
+        internal const string FrequencyClunkResource = "JJFlexWpf.Sounds.click.wav";
+
+        /// <summary>The Frequency field's cleared-for-entry sound: the operator's record scratch.</summary>
+        internal const string FrequencyClearResource = "JJFlexWpf.Sounds.clear-field.wav";
         private static CachedSound? _filterEdgeMoveSound;
         private static CachedSound? _modeEnterSound;
         private static CachedSound? _modeExitSound;
@@ -483,6 +497,8 @@ namespace JJFlexWpf
                 _soundsLoaded = true;
                 _clickSound = LoadEmbeddedSound("JJFlexWpf.Sounds.click.wav");
                 _confirmSound = LoadEmbeddedSound("JJFlexWpf.Sounds.confirm.wav");
+                _frequencyClunkSound = LoadEmbeddedSound(FrequencyClunkResource);
+                _frequencyClearSound = LoadEmbeddedSound(FrequencyClearResource);
                 _filterEdgeMoveSound = LoadEmbeddedSound("JJFlexWpf.Sounds.filter-edge-move.wav");
                 _modeEnterSound = LoadEmbeddedSound("JJFlexWpf.Sounds.mode-enter.wav");
                 _modeExitSound = LoadEmbeddedSound("JJFlexWpf.Sounds.mode-exit.wav");
@@ -2031,6 +2047,38 @@ namespace JJFlexWpf
                 PlayCachedSound(_typewriterBellSound);
             else
                 DingTone(); // fallback
+        }
+
+        /// <summary>
+        /// Delete or Backspace on the Frequency field (#1429): one mechanical
+        /// clunk in every typing mode. The caller keeps it silent when the
+        /// typing sound is Off, since Off means no sound on keystrokes.
+        /// </summary>
+        [Earcon("Frequency digit cleared", EarconCategory.TuningAndFilters, Order = 4,
+            Description = "Delete or Backspace set a digit of a typed frequency to zero.")]
+        public static void FrequencyClunkTone()
+        {
+            if (!Gate(EarconCategory.TuningAndFilters)) return;
+            if (_frequencyClunkSound != null)
+                PlayCachedSound(_frequencyClunkSound);
+            else
+                PlayVoicedDecay(EarconVoices.Press, 220, 45, VolumeNormal);
+        }
+
+        /// <summary>
+        /// Delete pressed twice quickly on the Frequency field (#1429): the
+        /// field is cleared for a whole frequency to be typed.
+        /// </summary>
+        [Earcon("Frequency cleared for entry", EarconCategory.TuningAndFilters, Order = 5,
+            Description = "The frequency field was cleared so a whole frequency can be typed.")]
+        public static void FrequencyClearTone()
+        {
+            if (!Gate(EarconCategory.TuningAndFilters)) return;
+            if (_frequencyClearSound != null)
+                PlayCachedSound(_frequencyClearSound);
+            else
+                PlayVoicedDecaySequence(EarconVoices.Press,
+                    new[] { (900, 60), (600, 60), (350, 90) }, VolumeNormal);
         }
 
         /// <summary>Band boundary beep — 600 Hz double-beep.</summary>

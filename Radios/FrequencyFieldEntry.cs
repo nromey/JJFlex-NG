@@ -62,7 +62,22 @@ namespace Radios
             public Action<int, Action> After { get; init; } = (_, _) => { };
             /// <summary>A frequency as it is spoken.</summary>
             public Func<ulong, string> Spoken { get; init; } = hz => hz.ToString();
+            /// <summary>Show the cleared field's typed text in the field, in place of a frequency.</summary>
+            public Action<string> ShowText { get; init; } = _ => { };
+            /// <summary>The one mechanical clunk of Delete and Backspace (design 4.11).</summary>
+            public Action ClunkSound { get; init; } = () => { };
+            /// <summary>The record scratch of a cleared field (design 4.11).</summary>
+            public Action ClearSound { get; init; } = () => { };
+            /// <summary>The operator's double-tap tolerance, read at each Delete.</summary>
+            public Func<int> DoubleTapMs { get; init; } = () => 500;
+            /// <summary>The clock, in milliseconds.</summary>
+            public Func<long> NowMs { get; init; } = () => Environment.TickCount64;
+            /// <summary>The cleared field's text read as a frequency in hertz, as the Ctrl+F box reads it; null when it does not read.</summary>
+            public Func<string, ulong?> ReadTyped { get; init; } = _ => null;
         }
+
+        /// <summary>The most the cleared field takes: the field is twelve characters wide.</summary>
+        public const int ClearedFieldWidth = FrequencyFieldPlaces.FieldWidth;
 
         /// <summary>The highest frequency the field can show is 999.999.999 Hz.</summary>
         public const ulong FieldLimitHz = 1_000_000_000UL;
@@ -73,6 +88,8 @@ namespace Radios
         private object? _connection;
         private int _slice;
         private bool _movingCaret;
+        private long? _lastDeleteMs;
+        private long _lastClearedKeyMs;
 
         public FrequencyFieldEntry(Hooks hooks) => _h = hooks ?? throw new ArgumentNullException(nameof(hooks));
 
@@ -94,6 +111,15 @@ namespace Radios
         /// <summary>The place under the cursor.</summary>
         public int Cursor { get; private set; }
 
+        /// <summary>
+        /// The field was cleared for entry by a double Delete (design 4.6): it
+        /// shows what is typed, has no pause, and waits for Enter or Escape.
+        /// </summary>
+        public bool Cleared { get; private set; }
+
+        /// <summary>What has been typed into the cleared field.</summary>
+        public string TypedText { get; private set; } = "";
+
         /// <summary><paramref name="hz"/> with the digit at <paramref name="place"/> replaced. Pure.</summary>
         public static ulong WithDigit(ulong hz, int place, int digit)
         {
@@ -110,7 +136,9 @@ namespace Radios
         public void Digit(int caretPlace, char digit)
         {
             if (digit < '0' || digit > '9') return;
+            _lastDeleteMs = null;
             if (Pending && !StillValid()) Drop();
+            if (Cleared) { ClearedCharacter(digit); return; }
             int place = FrequencyFieldPlaces.Snap(caretPlace);
             if (!Pending) Begin(place);
             WorkingHz = WithDigit(WorkingHz, place, digit - '0');
@@ -129,7 +157,7 @@ namespace Radios
         /// </summary>
         public void CaretRested(int place)
         {
-            if (!Pending || _movingCaret) return;
+            if (!Pending || _movingCaret || Cleared) return;
             Cursor = FrequencyFieldPlaces.Snap(place);
             RestartPause();
         }
@@ -138,7 +166,9 @@ namespace Radios
         public bool Enter()
         {
             if (!Pending) return false;
-            ApplyNow();
+            _lastDeleteMs = null;
+            if (Cleared) ApplyTyped();
+            else ApplyNow();
             return true;
         }
 
@@ -165,7 +195,9 @@ namespace Radios
         public bool TuningKey(long deltaHz)
         {
             if (!Pending) return false;
+            _lastDeleteMs = null;
             if (!StillValid()) { Drop(); return false; }
+            if (Cleared) { _h.RefuseSound(); return true; }
             long target = (long)WorkingHz + deltaHz;
             End();
             if (target <= 0 || (ulong)target >= FieldLimitHz)
@@ -189,8 +221,126 @@ namespace Radios
         /// actually is. Null at rest.
         /// </summary>
         public string? Report() => !Pending ? null
-            : Lexicon.Get("settings.tuning.entry_pending_report",
-                ("typed", _h.Spoken(WorkingHz)), ("radio", _h.Spoken(_h.RadioHz())));
+            : !Cleared ? Lexicon.Get("settings.tuning.entry_pending_report",
+                ("typed", _h.Spoken(WorkingHz)), ("radio", _h.Spoken(_h.RadioHz())))
+            : TypedText.Length == 0 ? Lexicon.Get("settings.tuning.entry_cleared_report_empty",
+                ("radio", _h.Spoken(_h.RadioHz())))
+            : Lexicon.Get("settings.tuning.entry_cleared_report",
+                ("typed", TypedText), ("radio", _h.Spoken(_h.RadioHz())));
+
+        /// <summary>
+        /// Any key on the field that is not Delete: two Deletes with another
+        /// key between them are not a double press.
+        /// </summary>
+        public void OtherKey() => _lastDeleteMs = null;
+
+        /// <summary>
+        /// Delete (design 4.5 and 4.6): sets the digit under the cursor to zero
+        /// and the cursor stays, starting or joining a typed change. A second
+        /// press within the double-tap tolerance, with no other key between,
+        /// clears the field for entry. An auto-repeat is never the second
+        /// press and does nothing at all, so a key held down under NVDA zeroes
+        /// one digit. In the cleared field it empties what is typed, and with
+        /// nothing typed does nothing and says nothing.
+        /// </summary>
+        public void Delete(int caretPlace, bool repeat)
+        {
+            if (repeat) return;
+            if (Pending && !StillValid()) Drop();
+            long now = _h.NowMs();
+            if (Cleared)
+            {
+                _lastDeleteMs = null;
+                if (TypedText.Length == 0) return;
+                TypedText = "";
+                _lastClearedKeyMs = now;
+                _h.ShowText(TypedText);
+                _h.ClearSound();
+                _h.Say(Lexicon.Get("settings.tuning.entry_cleared"), true, SpeechSubject.FrequencyEntryState);
+                return;
+            }
+            if (Pending && _lastDeleteMs is long last && now - last <= _h.DoubleTapMs())
+            {
+                _lastDeleteMs = null;
+                BecomeCleared(now);
+                return;
+            }
+            int place = FrequencyFieldPlaces.Snap(caretPlace);
+            if (!Pending) Begin(place);
+            WorkingHz = WithDigit(WorkingHz, place, 0);
+            Cursor = place;
+            _h.Show(WorkingHz);
+            MoveCaret(place);
+            _h.ClunkSound();
+            _h.Say("0", true, SpeechSubject.FrequencyEntryEcho);
+            RestartPause();
+            _lastDeleteMs = now;
+        }
+
+        /// <summary>
+        /// Backspace (design 4.5): sets the digit to the LEFT of the cursor to
+        /// zero and moves onto it, so repeated presses walk left. On the first
+        /// place there is nothing to the left: refused, and nothing starts or
+        /// restarts. In the cleared field it removes the last character typed,
+        /// and with nothing typed is refused.
+        /// </summary>
+        public void Backspace(int caretPlace)
+        {
+            _lastDeleteMs = null;
+            if (Pending && !StillValid()) Drop();
+            if (Cleared)
+            {
+                if (TypedText.Length == 0) { _h.RefuseSound(); return; }
+                TypedText = TypedText.Substring(0, TypedText.Length - 1);
+                _lastClearedKeyMs = _h.NowMs();
+                _h.ShowText(TypedText);
+                _h.ClunkSound();
+                return;
+            }
+            int place = FrequencyFieldPlaces.Snap(caretPlace);
+            if (FrequencyFieldPlaces.Next(place, -1) is not int left)
+            {
+                _h.RefuseSound();
+                _h.Say(Lexicon.Get("settings.tuning.entry_nothing_left"), true, SpeechSubject.FrequencyEntryState);
+                return;
+            }
+            if (!Pending) Begin(place);
+            WorkingHz = WithDigit(WorkingHz, left, 0);
+            Cursor = left;
+            _h.Show(WorkingHz);
+            MoveCaret(left);
+            _h.ClunkSound();
+            _h.Say("0", true, SpeechSubject.FrequencyEntryEcho);
+            RestartPause();
+        }
+
+        /// <summary>
+        /// Period or comma. They do nothing on the Frequency field (ruled by
+        /// Noel 2026-12-16 17:23) except in the cleared field, which reads its
+        /// text as the Ctrl+F box does: there the period is the decimal point
+        /// and the comma groups thousands.
+        /// </summary>
+        public void Punctuation(char ch)
+        {
+            if (ch != '.' && ch != ',') return;
+            _lastDeleteMs = null;
+            if (Pending && !StillValid()) Drop();
+            if (Cleared) ClearedCharacter(ch);
+        }
+
+        /// <summary>
+        /// Left, Right, Home or End on the field: refused in the cleared field,
+        /// which has no cursor to move. False otherwise, so they move the
+        /// cursor as they always do.
+        /// </summary>
+        public bool NavigationKey()
+        {
+            _lastDeleteMs = null;
+            if (!Pending || !Cleared) return false;
+            if (!StillValid()) { Drop(); return false; }
+            _h.RefuseSound();
+            return true;
+        }
 
         private void Begin(int place)
         {
@@ -242,6 +392,65 @@ namespace Radios
             MoveCaret(startPlace);
         }
 
+        private void BecomeCleared(long now)
+        {
+            Cleared = true;
+            TypedText = "";
+            ++_generation;                  // the cleared field has no pause
+            _lastClearedKeyMs = now;
+            _h.ShowText(TypedText);
+            _h.ClearSound();
+            _h.Say(Lexicon.Get("settings.tuning.entry_cleared"), true, SpeechSubject.FrequencyEntryState);
+        }
+
+        /// <summary>
+        /// A digit, period or comma typed into the cleared field. After a gap
+        /// longer than the apply pause the whole entry so far is said, not the
+        /// character alone (Q14): the guard against an entry left open and
+        /// forgotten, which has no clock of its own.
+        /// </summary>
+        private void ClearedCharacter(char ch)
+        {
+            if (TypedText.Length >= ClearedFieldWidth) { _h.RefuseSound(); return; }
+            long now = _h.NowMs();
+            bool longGap = now - _lastClearedKeyMs > FrequencyApplyPause.Normalize(_h.PauseMs());
+            _lastClearedKeyMs = now;
+            TypedText += ch;
+            _h.ShowText(TypedText);
+            _h.TypingSound(ch);
+            string echo = longGap ? Lexicon.Get("settings.tuning.entry_so_far", ("typed", TypedText))
+                : ch == '.' ? Lexicon.Get("settings.tuning.quick_type_point")
+                : ch == ',' ? Lexicon.Get("settings.tuning.entry_comma")
+                : ch.ToString();
+            _h.Say(echo, true, SpeechSubject.FrequencyEntryEcho);
+        }
+
+        /// <summary>
+        /// Enter in the cleared field: nothing typed cancels (Q20); text that
+        /// does not read as a frequency is refused and the old frequency
+        /// returns; otherwise it applies as a typed change does.
+        /// </summary>
+        private void ApplyTyped()
+        {
+            if (!StillValid()) { Drop(); return; }
+            if (TypedText.Length == 0) { Cancel(returnCaret: true, interrupt: true); return; }
+            ulong? hz = _h.ReadTyped(TypedText);
+            ulong start = StartHz;
+            int startPlace = StartPlace;
+            End();
+            if (hz is not ulong typed || !Acceptable(typed))
+            {
+                _h.RefuseSound();
+                _h.Say(Lexicon.Get("settings.tuning.quick_type_invalid"), true, SpeechSubject.FrequencyEntryState);
+                _h.Show(start);
+                MoveCaret(startPlace);
+                return;
+            }
+            _h.AcceptSound();
+            _h.Apply(typed);
+            MoveCaret(startPlace);
+        }
+
         private void Cancel(bool returnCaret, bool interrupt)
         {
             ulong start = StartHz;
@@ -265,6 +474,9 @@ namespace Radios
         private void End()
         {
             Pending = false;
+            Cleared = false;
+            TypedText = "";
+            _lastDeleteMs = null;
             ++_generation;
         }
 
