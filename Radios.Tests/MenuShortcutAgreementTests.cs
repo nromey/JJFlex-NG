@@ -90,8 +90,10 @@ namespace Radios.Tests
         /// (Round one's report said 60; that was a miscount.) The reader must
         /// find at least this many, so a reader that quietly stops seeing a
         /// shape of row cannot pass by finding fewer.
+        /// 55 since #1430 (2026-12-17): the two "Classic Tuning Mode, Ctrl+Shift+M"
+        /// items went with the tuning modes, counted consciously.
         /// </summary>
-        private const int ShortcutFloor = 57;
+        private const int ShortcutFloor = 55;
 
         /// <summary>
         /// Real disagreements whose right meaning is NOT ruled in the register,

@@ -142,18 +142,10 @@ public partial class FrequencyDisplay : UserControl
 
     #endregion
 
-    /// <summary>
-    /// Optional override for step name announcements in Modern mode.
-    /// When set, NavigateToField uses this instead of position-based step calculation.
-    /// Returns null to fall back to default position-based step name.
-    /// </summary>
-    public System.Func<DisplayField, string?>? StepNameOverride { get; set; }
-
-    /// <summary>
-    /// When true, indicates Modern tuning mode is active. In Modern mode, the Freq
-    /// field is NOT position-sensitive (tuning uses modifier keys, not cursor position).
-    /// </summary>
-    public bool IsModernMode { get; set; }
+    // StepNameOverride and IsModernMode stood here: Modern tuning's spoken
+    // step override and the switch that made the Frequency field a single
+    // stop. Both went with the tuning modes (#1430, 2026-12-16); the
+    // Frequency field is always position-sensitive now.
 
     #region Events
 
@@ -532,7 +524,7 @@ public partial class FrequencyDisplay : UserControl
     /// <summary>
     /// Position-sensitive fields where Left/Right navigates character-by-character
     /// with per-position step size announcements.
-    /// In Modern mode, Freq is NOT position-sensitive (tuning uses modifier keys).
+    /// The Frequency field always is: the cursor walks its digit places (#1430).
     /// RIT and XIT lose position-sensitivity when inactive ("off") — there's no
     /// value to step through, so arrow keys skip out to the adjacent field
     /// instead of moving the cursor silently within the off-field.
@@ -540,7 +532,7 @@ public partial class FrequencyDisplay : UserControl
     private bool IsPositionSensitive(DisplayField field)
         => field.Key switch
         {
-            "Freq" => !IsModernMode,
+            "Freq" => true,
             "RIT" or "XIT" => GetSpeechText(field) != Radios.Lexicon.Get("settings.home.value_off"),
             _ => false
         };
@@ -747,9 +739,7 @@ public partial class FrequencyDisplay : UserControl
         // Announce step size for position-sensitive fields, but not when RIT/XIT is "off"
         if (value != Radios.Lexicon.Get("settings.home.value_off"))
         {
-            // Modern mode provides its own step names (preset-based, not position-based)
-            string? stepName = StepNameOverride?.Invoke(field)
-                ?? GetStepName(field.Key, offset, field.Length, field.Text);
+            string? stepName = GetStepName(field.Key, offset, field.Length, field.Text);
             if (stepName != null)
                 speech += Radios.Lexicon.Get("settings.home.step_suffix", ("step", stepName));
         }

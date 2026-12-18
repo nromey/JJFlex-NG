@@ -164,7 +164,10 @@ public enum CommandValues
     // QB Track H (2026-08-07) — former hard-wired MainWindow meta-commands,
     // promoted into the registry so the Keys surface / manifest can see them
     // and so their chords stop shadowing registry bindings invisibly.
-    ToggleTuningMode = 116,
+    // 116 was ToggleTuningMode (Ctrl+Shift+M, Classic or Modern tuning). The
+    // tuning modes are gone (#1430, ruled 2026-12-16: one tuning model, no way
+    // back), and so is the command. Never reuse 116: a stored KeyDefs.xml
+    // names commands by number, and an old file's 116 must find nothing.
     ToggleLoggingMode = 117,
     ToggleFreqReadout = 118,
     SpeakRXFilter = 119,
@@ -298,19 +301,20 @@ public class CWMessageItem
 //  KeyScope — determines when a hotkey binding is active
 // ────────────────────────────────────────────────────────────────
 /// <summary>
-/// 5-scope system (Sprint 8 Phase 8.6):
-///   Global  = all modes
-///   Radio   = Classic + Modern (both)
-///   Classic = Classic mode only
-///   Modern  = Modern mode only
+/// Three scopes:
+///   Global  = everywhere
+///   Radio   = the radio keys (everywhere but Logging Mode)
 ///   Logging = Logging Mode only
 /// </summary>
+/// <remarks>
+/// Classic (2) and Modern (3) went with the tuning modes (#1430, ruled
+/// 2026-12-16). No key was ever bound in either. The numbers that remain keep
+/// their values, and 2 and 3 are not reused.
+/// </remarks>
 public enum KeyScope
 {
-    Global = 0,     // Active in all modes
-    Radio = 1,      // Classic + Modern (both — shared)
-    Classic = 2,    // Classic mode only
-    Modern = 3,     // Modern mode only
+    Global = 0,     // Active everywhere
+    Radio = 1,      // The radio keys, everywhere but Logging Mode
     Logging = 4,    // Logging Mode only
 }
 

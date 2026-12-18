@@ -51,11 +51,6 @@ public partial class MainWindow : UserControl
     /// </summary>
     public Action<UIMode>? MenuModeCallback { get; set; }
 
-    /// <summary>
-    /// Callback to persist UI mode changes to the operator profile.
-    /// Set by ApplicationEvents.vb — saves only Classic or Modern to the operator profile.
-    /// </summary>
-    public Action<UIMode>? SaveUIModeCallback { get; set; }
 
     public MainWindow()
     {
@@ -646,11 +641,10 @@ public partial class MainWindow : UserControl
         // Home becomes the rescue page before anything below moves focus.
         EnterRescueModeIfNoRadio();
 
-        string modeName = Radios.Lexicon.Get(ActiveUIMode == UIMode.Classic
-            ? "connect.home.mode_classic" : "connect.home.mode_modern");
+        // The arrival named the tuning mode until #1430 (2026-12-16) removed
+        // the modes. DRAFT wording, awaiting Codex.
         string message = Radios.Lexicon.Get(
-            _rescueMode ? "connect.home.arrival_no_radio" : "connect.home.arrival",
-            ("modeName", modeName));
+            _rescueMode ? "connect.home.arrival_no_radio" : "connect.home.arrival");
 
         // Ordering policy (live find 2026-08-04): with a startup advisory on
         // screen, this line used to talk over the dialog — and worse, the
@@ -1151,40 +1145,34 @@ public partial class MainWindow : UserControl
     // The Settings dialog is the canonical place to change step values.
 
     /// <summary>Menu: announce current coarse + fine step sizes.</summary>
-    public void TuningMenuSpeakStep()
-    {
-        if (ActiveUIMode == UIMode.Classic)
-        {
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.home.classic_tuning_mode"),
-                Radios.VerbosityLevel.Terse, true);
-            return;
-        }
-        _freqOutHandlers?.SpeakCurrentStepFromMenu();
-    }
+    public void TuningMenuSpeakStep() => _freqOutHandlers?.SpeakCurrentStepFromMenu();
 
     /// <summary>
-    /// Returns tuning mode status for Speak Status, e.g.
-    /// "modern tuning, coarse 5 kilohertz, fine 100 hertz".
+    /// The tuning part of Speak Status and the Status dialog: the two step
+    /// sizes, e.g. "Coarse 5 kilohertz, fine 100 hertz".
     /// </summary>
+    /// <remarks>
+    /// It named the tuning mode until #1430 (2026-12-16) removed the modes, in
+    /// two hardcoded English sentences; the design puts the two step sizes in
+    /// its place, said with the sentence Shift+S and the menu already say. The
+    /// name is kept so its two callers are untouched; it no longer describes a
+    /// mode, and the report says so.
+    /// </remarks>
     public string? GetTuningModeStatus()
     {
         if (_freqOutHandlers == null) return null;
-        if (ActiveUIMode == UIMode.Classic)
-            return "classic tuning mode";
-        return "modern tuning mode, coarse "
-            + FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.CoarseTuneStep)
-            + ", fine "
-            + FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.FineTuneStep);
+        return Radios.Lexicon.Get("settings.tuning.steps_coarse_fine",
+            ("coarse", FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.CoarseTuneStep)),
+            ("fine", FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.FineTuneStep)));
     }
 
     /// <summary>
     /// The Ctrl+F1 answer for the Home display (#184), resolved live for the
     /// field the cursor is standing in.
     ///
-    /// The Frequency field leads with STATE — the live tuning mode, then the
-    /// cursor digit (Classic) or the step values (Modern) — then reads the
-    /// live key map and the universal Home keys every other Home help answer
-    /// names, then names the way to the other mode. The map rows
+    /// The Frequency field leads with STATE — the digit under the cursor and
+    /// the two step values — then reads the field's key map and the universal
+    /// Home keys every other Home help answer names. The map rows
     /// come verbatim from KeyInventory, the same table behind the '?' key,
     /// the per-field help dialog, the Keys dialog, the Command Finder and the
     /// exported manifest, so this is not a new hand-maintained copy (#274 is
@@ -1195,49 +1183,37 @@ public partial class MainWindow : UserControl
     {
         var field = FreqOut.GetFocusedField();
         if (field == null) return null;
-        bool modern = ActiveUIMode == UIMode.Modern;
 
         if (field.Key != "Freq")
-            return KeyInventory.SpeakTextFor(field.Key, field.Label ?? field.Key, modern);
+            return KeyInventory.SpeakTextFor(field.Key, field.Label ?? field.Key);
 
-        // Binary CurrentVerbosity ternary, the ToggleUIMode pattern — Chatty
-        // gets connective coaching, everyone gets the full live map. The
-        // answer itself always speaks: the operator explicitly asked.
+        // Binary CurrentVerbosity ternary — Chatty gets connective coaching,
+        // everyone gets the full map. The answer itself always speaks: the
+        // operator explicitly asked.
         bool chatty = Radios.ScreenReaderOutput.CurrentVerbosity == VerbosityLevel.Chatty;
-
-        // The switch key as CURRENTLY bound, so a remapped key is never
-        // misquoted. Null when unbound — the composer names the menu instead.
-        var switchEntry = KeyCommandsRef?.Lookup(CommandValues.ToggleTuningMode);
-        var switchKey = switchEntry?.KeyDef?.Key ?? System.Windows.Forms.Keys.None;
-        string? switchDisplay = switchKey == System.Windows.Forms.Keys.None
-            ? null : KeyManifest.FormatKey(switchKey);
 
         // Step values mirror FreqOutHandlers' own defaults if the handler is
         // somehow not built yet — the help must not invent numbers.
         int coarseHz = _freqOutHandlers?.CoarseTuneStep ?? 5000;
         int fineHz = _freqOutHandlers?.FineTuneStep ?? 100;
 
-        return ComposeFrequencyFieldHelp(modern, chatty, switchDisplay, coarseHz, fineHz,
-            modern ? null : FreqOut.CurrentStepName("Freq"));
+        return ComposeFrequencyFieldHelp(chatty, coarseHz, fineHz, FreqOut.CurrentStepName("Freq"));
     }
 
     /// <summary>
     /// The Frequency field's whole Ctrl+F1 answer from the live values
     /// <see cref="ComposeFreqOutContextHelp"/> reads: state, the field's own
     /// map, then the universal Home keys the '?' key and every other field's
-    /// Ctrl+F1 name, then the way to the other mode. Static so it can be heard
-    /// without a window.
+    /// Ctrl+F1 name. Static so it can be heard without a window.
     /// </summary>
-    internal static string ComposeFrequencyFieldHelp(bool modern, bool chatty, string? switchDisplay,
+    internal static string ComposeFrequencyFieldHelp(bool chatty,
         int coarseHz, int fineHz, string? cursorStepName)
         => Radios.TuningContextHelp.ComposeFrequencyField(
-            modern,
             chatty,
-            switchDisplay,
             FreqOutHandlers.FormatStepForSpeech(coarseHz),
             FreqOutHandlers.FormatStepForSpeech(fineHz),
             cursorStepName,
-            KeyInventory.FrequencyContextRows(modern),
+            KeyInventory.FrequencyContextRows(),
             KeyInventory.AnywhereInHomeText());
 
     /// <summary>
@@ -2658,19 +2634,24 @@ public partial class MainWindow : UserControl
     #region UI Mode Management — Phase 8.5
 
     /// <summary>
-    /// UI mode enum — mirrors globals.vb UIMode.
+    /// The window's mode: the radio keys, or Logging.
     /// </summary>
+    /// <remarks>
+    /// Classic and Modern tuning went with #1430 (ruled by Noel 2026-12-16:
+    /// one tuning model, no setting, no way back). Logging keeps the number 2
+    /// that <see cref="KeyCommandContext.GetActiveUIMode"/>, the registry's
+    /// scope test and the tests rely on; 1, which was Modern, is not reused.
+    /// </remarks>
     public enum UIMode
     {
-        Classic,
-        Modern,
-        Logging
+        Radio = 0,
+        Logging = 2
     }
 
     /// <summary>
     /// Current active UI mode.
     /// </summary>
-    public UIMode ActiveUIMode { get; private set; } = UIMode.Modern;
+    public UIMode ActiveUIMode { get; private set; } = UIMode.Radio;
 
     /// <summary>
     /// The operator's field-panel preference, remembered across mode switches
@@ -2695,12 +2676,6 @@ public partial class MainWindow : UserControl
     public bool FieldsPanelUserVisible { get; set; } = true;
 
     /// <summary>
-    /// Last non-logging mode (Classic or Modern). Restored when exiting Logging Mode.
-    /// This window owns the session-only Logging overlay and its return mode.
-    /// </summary>
-    public UIMode LastNonLogMode { get; set; } = UIMode.Modern;
-
-    /// <summary>
     /// Apply the specified UI mode — show/hide menus and panels.
     /// Central dispatcher matching Form1.ApplyUIMode().
     /// </summary>
@@ -2714,11 +2689,8 @@ public partial class MainWindow : UserControl
 
         switch (mode)
         {
-            case UIMode.Classic:
-                ShowClassicUI();
-                break;
-            case UIMode.Modern:
-                ShowModernUI();
+            case UIMode.Radio:
+                ShowRadioUI();
                 break;
             case UIMode.Logging:
                 ShowLoggingUI();
@@ -2743,10 +2715,10 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
-    /// Show Classic mode: radio controls visible, logging hidden.
-    /// Rebuilds FreqOut with full field set if radio is connected.
+    /// Show the radio keys: radio controls visible, logging hidden.
+    /// Rebuilds FreqOut if a radio is connected.
     /// </summary>
-    private void ShowClassicUI()
+    private void ShowRadioUI()
     {
         RadioControlsPanel.Visibility = Visibility.Visible;
 
@@ -2759,29 +2731,8 @@ public partial class MainWindow : UserControl
         SetTextAreasVisible(true);
         LoggingPanel.Visibility = Visibility.Collapsed;
 
-        // Rebuild FreqOut with Classic field set if radio is connected
         if (RigControl != null && _radioPowerOn)
-            SetupFreqoutClassic();
-    }
-
-    /// <summary>
-    /// Show Modern mode: radio controls visible, logging hidden.
-    /// Rebuilds FreqOut with simplified field set if radio is connected.
-    /// </summary>
-    private void ShowModernUI()
-    {
-        RadioControlsPanel.Visibility = Visibility.Visible;
-
-        // Respect user's field panel preference (same as Classic; the dead
-        // LoadFieldsPanelVisibleCallback branch removed 2026-09-02).
-        FieldsPanel.Visibility = FieldsPanelUserVisible ? Visibility.Visible : Visibility.Collapsed;
-
-        SetTextAreasVisible(true);
-        LoggingPanel.Visibility = Visibility.Collapsed;
-
-        // Rebuild FreqOut with Modern field set if radio is connected
-        if (RigControl != null && _radioPowerOn)
-            SetupFreqoutModern();
+            SetupFreqout();
     }
 
     /// <summary>
@@ -2808,56 +2759,7 @@ public partial class MainWindow : UserControl
     }
 
     /// <summary>
-    /// Toggle between Classic and Modern tuning modes.
-    /// Menus are unified — this only changes tuning behavior (FreqOut field set).
-    /// </summary>
-    public void ToggleUIMode()
-    {
-        if (ActiveUIMode == UIMode.Logging)
-        {
-            return;
-        }
-
-        var newMode = ActiveUIMode == UIMode.Classic ? UIMode.Modern : UIMode.Classic;
-        LastNonLogMode = newMode;
-        ApplyUIMode(newMode);
-        SaveUIModeCallback?.Invoke(newMode);
-
-        // Sprint 32 Track E, #128. All three roads to tuning mode -- the
-        // Ctrl+Shift+M chord, the Slice menu and the Tools menu -- come through
-        // here, so one tone covers them all. Modern is the "on" end, matching
-        // the checked state the menu items show. This one earns a tone more
-        // than most: it changes what the arrow keys do, and the sentence that
-        // follows takes several seconds to say.
-        EarconPlayer.ToggleTone(newMode == UIMode.Modern);
-
-        // Sprint 26 Phase 8: mode-change announcement includes the brief tuning-key
-        // summary for the new mode. Addresses Don's discoverability gap — without
-        // this, operators toggling modes have no cue that the keys have changed.
-        // Verbose on first-focus-after-load would annoy regular users; once-per-
-        // mode-switch is the right cadence.
-        //
-        // Chatty users get a fuller coaching paragraph; Terse users get the brief
-        // hint. Branched on CurrentVerbosity so we never speak both back-to-back
-        // (both Terse and Chatty messages pass the filter for a Chatty user).
-        bool chatty = Radios.ScreenReaderOutput.CurrentVerbosity == VerbosityLevel.Chatty;
-        // Four plain keys, NOT a two-tier ladder. This is one of the binary
-        // CurrentVerbosity ternaries the contract lists separately from the
-        // three real ladders, and the store's shipped-ladder test requires all
-        // three tiers, critical included. There is no critical wording here to
-        // extract and inventing one would be editing. Reported as a ladder
-        // candidate instead of built.
-        string hint = Radios.Lexicon.Get(
-            newMode == UIMode.Classic
-                ? (chatty ? "connect.home.tuning_hint_classic_chatty"
-                          : "connect.home.tuning_hint_classic_terse")
-                : (chatty ? "connect.home.tuning_hint_modern_chatty"
-                          : "connect.home.tuning_hint_modern_terse"));
-        Radios.ScreenReaderOutput.Speak(hint, VerbosityLevel.Terse);
-    }
-
-    /// <summary>
-    /// Enter Logging Mode from either Classic or Modern.
+    /// Enter Logging Mode from the radio keys.
     /// Matches Form1.EnterLoggingMode().
     ///
     /// In pure WPF, this is simple:
@@ -2873,7 +2775,6 @@ public partial class MainWindow : UserControl
             return;
 
         _focusBeforeLogging = Keyboard.FocusedElement;
-        LastNonLogMode = ActiveUIMode;
         ApplyUIMode(UIMode.Logging);
 
         // Update RadioPane with current radio state
@@ -2892,7 +2793,7 @@ public partial class MainWindow : UserControl
     private bool _suppressLoggingHomePrefix;
 
     /// <summary>
-    /// Exit Logging Mode, returning to last non-logging mode.
+    /// Exit Logging Mode, returning to the radio keys.
     /// Matches Form1.ExitLoggingMode().
     ///
     /// The ElementHost bugs that Sprint 7 fought are GONE:
@@ -2910,9 +2811,12 @@ public partial class MainWindow : UserControl
         // Speak before Home becomes visible and focus moves: NVDA then reads
         // its own Home/field announcement after our mode transition sentence.
         _suppressLoggingHomePrefix = true;
-        Radios.ScreenReaderOutput.Speak($"Leaving logging mode, {LastNonLogMode} tuning mode.",
-            Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Terse);
-        ApplyUIMode(LastNonLogMode);
+        // The sentence named a tuning mode until #1430 (2026-12-16); there is
+        // one radio state now. DRAFT wording, awaiting Codex.
+        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.home.leaving_logging"),
+            Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Terse,
+            subject: Radios.Speech.SpeechSubject.OperatingModeChange);
+        ApplyUIMode(UIMode.Radio);
 
         // The mode switch hides Home temporarily. Restore the actual field or
         // expander control the operator was using when it becomes visible again.
@@ -5101,205 +5005,77 @@ public partial class MainWindow : UserControl
     public FreqOutHandlers? FreqHandlers => _freqOutHandlers;
 
     /// <summary>
-    /// Set up the frequency display fields with interactive handlers.
-    /// Dispatches to Classic or Modern field set based on ActiveUIMode.
+    /// Set up the frequency display fields with interactive handlers: Home's
+    /// slice row, one field set for everyone.
     /// </summary>
+    /// <remarks>
+    /// <para>There were two setups, Classic and Modern, until the tuning modes
+    /// went (#1430, ruled 2026-12-16). They had the same seventeen fields in
+    /// the same order; they differed only in the Frequency field's handler,
+    /// the S Meter field's left delimiter (Modern's space is kept, Modern
+    /// having been every new operator's default), and Modern's spoken step
+    /// override, which went with the mode.</para>
+    /// <para>Field order: Slice → SliceOps → Freq → SMeter → Mode → Squelch →
+    /// SquelchLevel → Split → VOX → TXSlice → Record → Recorded → Offset → RIT
+    /// → XIT → Mute → Volume. Mute and Volume sit at the end so they don't
+    /// interrupt the high-traffic Freq → SMeter path (#753; Noel's bench
+    /// ruling of 2026-10-25 19:35 for Volume). HelpItems come from the
+    /// KeyInventory table — the single source that also drives the '?'
+    /// handler, the Keys surface, and the key manifest (QB Track H).</para>
+    /// </remarks>
     private void SetupFreqout()
     {
         if (RigControl == null) return;
-
-        if (ActiveUIMode == UIMode.Modern)
-            SetupFreqoutModern();
-        else
-            SetupFreqoutClassic();
-    }
-
-    /// <summary>
-    /// Classic mode: full field set — Slice, Mute, Volume, SMeter, Split, VOX, Freq, Offset, RIT, XIT.
-    /// Position-based tuning via cursor placement within each field.
-    /// </summary>
-    private void SetupFreqoutClassic()
-    {
-        if (RigControl == null) return;
-        Tracing.TraceLine("SetupFreqoutClassic", TraceLevel.Info);
+        Tracing.TraceLine("SetupFreqout", TraceLevel.Info);
 
         EnsureFreqOutHandlers();
 
         var fields = new List<FrequencyDisplay.DisplayField>();
-
-        // Field order (Sprint 28 bug bundle 2026-04-28 — parity with Modern):
-        //   Slice → SliceOps → Freq → SMeter → Mode → Squelch → SquelchLevel
-        //   → Split → VOX → Offset → RIT → XIT → Mute → Volume
-        //
-        // Modern (post-Sprint-26-Phase-8) is the canonical sequence; Classic
-        // mirrors it for the shared fields so muscle memory transfers between
-        // modes. Mute and Volume sit at the end of the order so they don't
-        // interrupt the high-traffic Freq → SMeter path. Both were
-        // Classic-only: Mute on the reasoning that Modern had the M universal
-        // key, until #753 found M could only change mute, never read it; and
-        // Volume on the reasoning that Modern reached it through Slice
-        // Operations and the Audio expander, until Noel ruled on the bench
-        // (2026-10-25 19:35) that it joins Modern's row after Mute, as here.
-        // Customize Home (Sprint 30+) will let users override.
-        // HelpItems come from the KeyInventory table — the single source that
-        // also drives the '?' handler, the Keys surface, and the key manifest.
-        // QB Track H (2026-08-07): the previous inline lists had drifted from
-        // the real handlers (e.g. the removed 'C' coarse/fine toggle).
         fields.Add(new FrequencyDisplay.DisplayField("Slice", 1, "", "") { Label = "Slice",
-            HelpItems = KeyInventory.HelpItemsFor("Slice", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Slice") });
         fields.Add(new FrequencyDisplay.DisplayField("SliceOps", 3, "", "") { Label = "Slice operations",
-            HelpItems = KeyInventory.HelpItemsFor("SliceOps", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("SliceOps") });
         fields.Add(new FrequencyDisplay.DisplayField("Freq", 12, "", "") { Label = "Frequency", DefaultCursorOffset = 8,
             MarkWidth = 1,   // #1288: "+" or "-" while a repeater offset is in force
-            HelpItems = KeyInventory.HelpItemsFor("Freq", modern: false) });
-        fields.Add(new FrequencyDisplay.DisplayField("SMeter", 4, "", "") { Label = "S Meter",
-            HelpItems = KeyInventory.HelpItemsFor("SMeter", modern: false) });
-        // #753 — Mode, readable by arrowing and changeable in place. In both
-        // tuning modes for parity; after S Meter so the Freq → SMeter path
-        // stays uninterrupted.
+            HelpItems = KeyInventory.HelpItemsFor("Freq") });
+        fields.Add(new FrequencyDisplay.DisplayField("SMeter", 4, " ", "") { Label = "S Meter",
+            HelpItems = KeyInventory.HelpItemsFor("SMeter") });
+        // #753 — Mode, readable by arrowing and changeable in place; after
+        // S Meter so the Freq → SMeter path stays uninterrupted.
         fields.Add(new FrequencyDisplay.DisplayField("Mode", 4, " ", "") { Label = "Mode",
-            HelpItems = KeyInventory.HelpItemsFor("Mode", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Mode") });
         // Sprint 28 Phase 3.9 — Squelch + Squelch Level fields. Squelch state
         // always visible (toggle with Space or Q); level field always present
         // and adjustable (pre-loads threshold when squelch is off, takes effect
-        // when squelch is on). Positioned after S Meter since they're the
-        // "signal threshold" response to what S Meter shows.
+        // when squelch is on).
         fields.Add(new FrequencyDisplay.DisplayField("Squelch", 1, "", "") { Label = "Squelch",
-            HelpItems = KeyInventory.HelpItemsFor("Squelch", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Squelch") });
         fields.Add(new FrequencyDisplay.DisplayField("SquelchLevel", 3, "", "") { Label = "Squelch Level",
-            HelpItems = KeyInventory.HelpItemsFor("SquelchLevel", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("SquelchLevel") });
         fields.Add(new FrequencyDisplay.DisplayField("Split", 1, "", "") { Label = "Split",
-            HelpItems = KeyInventory.HelpItemsFor("Split", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Split") });
         fields.Add(new FrequencyDisplay.DisplayField("VOX", 1, "", "") { Label = "VOX",
-            HelpItems = KeyInventory.HelpItemsFor("VOX", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("VOX") });
         // QB Track I — Transmit slice field: shows which slice keys the radio
         // ("-" when none does). Sits by VOX/RIT/XIT where an operator looks
-        // for transmit state. The discoverable door for what was previously
-        // only the hidden T keypress on the Slice field. HelpItems come from
-        // the KeyInventory table like every other field (QB Track L).
+        // for transmit state.
         fields.Add(new FrequencyDisplay.DisplayField("TXSlice", 1, "", "") { Label = "Transmit slice",
-            HelpItems = KeyInventory.HelpItemsFor("TXSlice", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("TXSlice") });
         fields.Add(new FrequencyDisplay.DisplayField("Record", 1, "", "") { Label = "Record",
-            HelpItems = KeyInventory.HelpItemsFor("Record", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Record") });
         fields.Add(new FrequencyDisplay.DisplayField("Recorded", 52, "", "") { Label = "Play recording",
-            HelpItems = KeyInventory.HelpItemsFor("Recorded", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Recorded") });
         fields.Add(new FrequencyDisplay.DisplayField("Offset", 1, "", "") { Label = "Offset",
-            HelpItems = KeyInventory.HelpItemsFor("Offset", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Offset") });
         fields.Add(new FrequencyDisplay.DisplayField("RIT", 5, "", "") { Label = "RIT", DefaultCursorOffset = 2,
-            HelpItems = KeyInventory.HelpItemsFor("RIT", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("RIT") });
         fields.Add(new FrequencyDisplay.DisplayField("XIT", 5, " ", "") { Label = "XIT", DefaultCursorOffset = 2,
-            HelpItems = KeyInventory.HelpItemsFor("XIT", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("XIT") });
         fields.Add(new FrequencyDisplay.DisplayField("Mute", 1, "", "") { Label = "Mute",
-            HelpItems = KeyInventory.HelpItemsFor("Mute", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Mute") });
         fields.Add(new FrequencyDisplay.DisplayField("Volume", 3, "", "") { Label = "Volume",
-            HelpItems = KeyInventory.HelpItemsFor("Volume", modern: false) });
+            HelpItems = KeyInventory.HelpItemsFor("Volume") });
 
-        // Classic mode uses position-based step names (no override)
-        FreqOut.StepNameOverride = null;
-        FreqOut.IsModernMode = false;
-        FreqOut.Populate(fields.ToArray());
-        _firstFreqDisplay = true;
-    }
-
-    /// <summary>
-    /// Modern tuning mode: the full field set. Sprint 26
-    /// Phase 8 added the checkbox-field mirroring (Split, VOX, Offset, RIT,
-    /// XIT) so operators can arrow-right to toggle them without leaving Modern
-    /// tuning. Mode and Mute joined in #753 (ruled 2026-10-17): 'M' from any
-    /// field still toggles mute, but only the field READS it. Volume joined
-    /// after Mute on Noel's bench ruling of 2026-10-25, as Classic has it.
-    ///
-    /// Field order: Slice → SliceOps → Freq → SMeter → Mode → Squelch → SquelchLevel
-    ///   → Split → VOX → Offset → RIT → XIT → Mute → Volume
-    ///
-    /// Classic mirrors this sequence for the shared fields (Sprint 28 bug
-    /// bundle 2026-04-28), Mute and Volume at the end in both. Until
-    /// Customize Home (Sprint 30+) ships, this is the canonical order — keep
-    /// the two setup methods in sync when adding/removing fields.
-    ///
-    /// Tuning: simplified Freq handler with coarse/fine via Up/Down +
-    /// Shift+Up/Down.
-    /// </summary>
-    private void SetupFreqoutModern()
-    {
-        if (RigControl == null) return;
-        Tracing.TraceLine("SetupFreqoutModern", TraceLevel.Info);
-
-        EnsureFreqOutHandlers();
-
-        var fields = new List<FrequencyDisplay.DisplayField>();
-
-        // Sprint 26 Phase 8: modern mode now mirrors classic's checkbox fields
-        // (Split, VOX, Offset, RIT, XIT) to the right of SMeter so operators
-        // can arrow-right to toggle them without leaving modern tuning mode.
-        // Don's workflow: modern for frequency tuning, arrow-right to RIT, use
-        // classic digit-position editing inside the RIT field to "tune in
-        // teensies." Modern's Freq-field handler owns its own tuning model;
-        // these fields reuse the classic-mode handlers unchanged.
-        //
-        // Field order: Slice → SliceOps → Freq → SMeter → Split → VOX → Offset → RIT → XIT
-        // HelpItems come from the KeyInventory table (see Classic setup note).
-        fields.Add(new FrequencyDisplay.DisplayField("Slice", 1, "", "") { Label = "Slice",
-            HelpItems = KeyInventory.HelpItemsFor("Slice", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("SliceOps", 3, "", "") { Label = "Slice operations",
-            HelpItems = KeyInventory.HelpItemsFor("SliceOps", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("Freq", 12, "", "") { Label = "Frequency", DefaultCursorOffset = 8,
-            MarkWidth = 1,   // #1288: "+" or "-" while a repeater offset is in force
-            HelpItems = KeyInventory.HelpItemsFor("Freq", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("SMeter", 4, " ", "") { Label = "S Meter",
-            HelpItems = KeyInventory.HelpItemsFor("SMeter", modern: true) });
-        // #753 — Mode (see Classic setup).
-        fields.Add(new FrequencyDisplay.DisplayField("Mode", 4, " ", "") { Label = "Mode",
-            HelpItems = KeyInventory.HelpItemsFor("Mode", modern: true) });
-        // Sprint 28 Phase 3.9 — Squelch + Squelch Level fields (see Classic setup for rationale)
-        fields.Add(new FrequencyDisplay.DisplayField("Squelch", 1, "", "") { Label = "Squelch",
-            HelpItems = KeyInventory.HelpItemsFor("Squelch", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("SquelchLevel", 3, "", "") { Label = "Squelch Level",
-            HelpItems = KeyInventory.HelpItemsFor("SquelchLevel", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("Split", 1, "", "") { Label = "Split",
-            HelpItems = KeyInventory.HelpItemsFor("Split", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("VOX", 1, "", "") { Label = "VOX",
-            HelpItems = KeyInventory.HelpItemsFor("VOX", modern: true) });
-        // QB Track I — Transmit slice field (see Classic setup for rationale).
-        // HelpItems from the KeyInventory table (QB Track L).
-        fields.Add(new FrequencyDisplay.DisplayField("TXSlice", 1, "", "") { Label = "Transmit slice",
-            HelpItems = KeyInventory.HelpItemsFor("TXSlice", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("Record", 1, "", "") { Label = "Record",
-            HelpItems = KeyInventory.HelpItemsFor("Record", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("Recorded", 52, "", "") { Label = "Play recording",
-            HelpItems = KeyInventory.HelpItemsFor("Recorded", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("Offset", 1, "", "") { Label = "Offset",
-            HelpItems = KeyInventory.HelpItemsFor("Offset", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("RIT", 5, "", "") { Label = "RIT", DefaultCursorOffset = 2,
-            HelpItems = KeyInventory.HelpItemsFor("RIT", modern: true) });
-        fields.Add(new FrequencyDisplay.DisplayField("XIT", 5, " ", "") { Label = "XIT", DefaultCursorOffset = 2,
-            HelpItems = KeyInventory.HelpItemsFor("XIT", modern: true) });
-        // #753 — Mute joins Modern, ruled by Noel 2026-10-17: "I can read
-        // mute, I just have to toggle to find out." The M universal key only
-        // CHANGES mute, so reading it cost two changes and remembering which
-        // way round they started. Same place as Classic, at the end.
-        fields.Add(new FrequencyDisplay.DisplayField("Mute", 1, "", "") { Label = "Mute",
-            HelpItems = KeyInventory.HelpItemsFor("Mute", modern: true) });
-        // Volume joins Modern after Mute, as Classic has it (Noel's bench
-        // ruling, 2026-10-25 19:35). Up and Down ride AdjustVolume, the
-        // Classic field's own handler; the field reads the level.
-        fields.Add(new FrequencyDisplay.DisplayField("Volume", 3, "", "") { Label = "Volume",
-            HelpItems = KeyInventory.HelpItemsFor("Volume", modern: true) });
-
-        // Modern mode: Freq field uses modifier keys, not cursor position
-        FreqOut.IsModernMode = true;
-        // Modern mode: override step name to report both coarse and fine steps
-        // (Sprint 29 Track F — there's no "current mode" any more, so the
-        // help text describes the unified Up/Down + Shift+Up/Down setup).
-        FreqOut.StepNameOverride = (field) =>
-        {
-            if (field.Key == "Freq" && _freqOutHandlers != null)
-            {
-                return "coarse " + FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.CoarseTuneStep)
-                    + ", fine " + FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.FineTuneStep);
-            }
-            return null;
-        };
         FreqOut.Populate(fields.ToArray());
         _firstFreqDisplay = true;
     }
@@ -5327,7 +5103,6 @@ public partial class MainWindow : UserControl
     /// <summary>
     /// Route FieldKeyDown events to the appropriate FreqOutHandler method
     /// based on the field key under the cursor.
-    /// Modern mode uses simplified Freq handler with coarse/fine tuning.
     /// </summary>
     private void FreqOut_FieldKeyDown(FrequencyDisplay.DisplayField field, System.Windows.Input.KeyEventArgs e)
     {
@@ -5346,8 +5121,7 @@ public partial class MainWindow : UserControl
             (Keyboard.Modifiers == ModifierKeys.None || Keyboard.Modifiers == ModifierKeys.Shift))
         {
             Radios.ScreenReaderOutput.Speak(
-                KeyInventory.SpeakTextFor(field.Key, field.Label ?? field.Key,
-                    ActiveUIMode == UIMode.Modern),
+                KeyInventory.SpeakTextFor(field.Key, field.Label ?? field.Key),
                 VerbosityLevel.Terse, true);
             e.Handled = true;
             return;
@@ -5363,71 +5137,7 @@ public partial class MainWindow : UserControl
             _freqOutHandlers.CancelRitXitScaleAdjust();
         }
 
-        // Modern mode: simplified routing for reduced field set
-        if (ActiveUIMode == UIMode.Modern)
-        {
-            switch (field.Key)
-            {
-                case "Freq":
-                    _freqOutHandlers.AdjustFreqModern(field, e);
-                    break;
-                case "Slice":
-                    _freqOutHandlers.AdjustSlice(field, e);
-                    break;
-                case "SliceOps":
-                    _freqOutHandlers.AdjustSliceOps(field, e);
-                    break;
-                case "SMeter":
-                    _freqOutHandlers.AdjustSMeter(field, e);
-                    break;
-                // Sprint 26 Phase 8: modern-mode checkbox fields share the
-                // classic handlers — same behavior, Don can arrow-right to
-                // them without dropping into classic mode.
-                case "Split":
-                    _freqOutHandlers.AdjustSplit(field, e);
-                    break;
-                case "VOX":
-                    _freqOutHandlers.AdjustVox(field, e);
-                    break;
-                case "TXSlice":
-                    _freqOutHandlers.AdjustTxSlice(field, e);
-                    break;
-                case "Record":
-                    _freqOutHandlers.AdjustRecord(field, e);
-                    break;
-                case "Recorded":
-                    _freqOutHandlers.AdjustRecorded(field, e);
-                    break;
-                case "Offset":
-                    _freqOutHandlers.AdjustOffset(field, e);
-                    break;
-                case "RIT":
-                    _freqOutHandlers.AdjustRit(field, e);
-                    break;
-                case "XIT":
-                    _freqOutHandlers.AdjustXit(field, e);
-                    break;
-                case "Squelch":
-                    _freqOutHandlers.AdjustSquelch(field, e);
-                    break;
-                case "SquelchLevel":
-                    _freqOutHandlers.AdjustSquelchLevel(field, e);
-                    break;
-                // #753 — Mode and Mute, read by arrowing and changed in place.
-                case "Mode":
-                    _freqOutHandlers.AdjustMode(field, e);
-                    break;
-                case "Mute":
-                    _freqOutHandlers.AdjustMute(field, e);
-                    break;
-                case "Volume":
-                    _freqOutHandlers.AdjustVolume(field, e);
-                    break;
-            }
-            return;
-        }
-
-        // Classic mode: full field routing
+        // One routing for everyone since the tuning modes went (#1430).
         switch (field.Key)
         {
             case "Freq":
@@ -8891,15 +8601,9 @@ public partial class MainWindow : UserControl
                 Radios.FrequencyKeyReadout.Setting, Radios.SliceRoles.Of(RigControl),
                 hz => formatFreq(hz));
 
-            // In Modern mode, append both step sizes — tuning unity removed
-            // the "current mode" concept, so we report what Up and Shift+Up
-            // each do.
-            if (ActiveUIMode == UIMode.Modern && _freqOutHandlers != null)
-            {
-                speech += Radios.Lexicon.Get("connect.home.frequency_steps",
-                    ("coarse", FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.CoarseTuneStep)),
-                    ("fine", FreqOutHandlers.FormatStepForSpeech(_freqOutHandlers.FineTuneStep)));
-            }
+            // Modern tuning appended both step sizes here; Classic did not.
+            // With one model (#1430) F speaks the frequency (design 4.2), and
+            // Shift+S speaks the steps from any Home field.
 
             Radios.ScreenReaderOutput.Speak(speech, VerbosityLevel.Terse, true);
         }

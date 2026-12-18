@@ -561,8 +561,39 @@ public class FreqOutHandlers
                 e.Handled = true;
                 break;
 
+            // Sizing the steps (#302): Alt+Left and Alt+Right make the coarse
+            // step smaller or larger, Shift+Left and Shift+Right the fine one.
+            // Modern tuning's keys, offered to everyone since the tuning modes
+            // went (#1430, design 4.2). Bare Left and Right never arrive here:
+            // FrequencyDisplay walks the digit places with them. Exact-modifier
+            // tests, so Ctrl+Left and Ctrl+Alt+Left fall through rather than
+            // quietly resizing a step the operator did not ask about.
+            case Key.Left:
+            case Key.Right:
+            {
+                int direction = key == Key.Right ? 1 : -1;
+                if (Keyboard.Modifiers == ModifierKeys.Alt)
+                {
+                    WalkStep(coarse: true, direction);
+                    e.Handled = true;
+                }
+                else if (Keyboard.Modifiers == ModifierKeys.Shift)
+                {
+                    WalkStep(coarse: false, direction);
+                    e.Handled = true;
+                }
+                break;
+            }
+
             default:
-                if (ch == '+')
+                if (ch == 'S' && Keyboard.Modifiers == ModifierKeys.None)
+                {
+                    // S sets both steps from a list (#302), Modern's key, for
+                    // everyone now (#1430). Shift+S speaks them.
+                    _window.ShowTuningStepsDialog();
+                    e.Handled = true;
+                }
+                else if (ch == '+')
                 {
                     _inStepEntry = true;
                     _stepBuffer = "";
@@ -592,11 +623,8 @@ public class FreqOutHandlers
                 }
                 else if (ch == 'P' && Keyboard.Modifiers == ModifierKeys.None)
                 {
-                    // P toggles split — same letter in both tuning modes, and
-                    // a real toggle, not just "on" (#344). This was Jim-era S,
-                    // which only turned split ON and meant something entirely
-                    // different in Modern (the step picker), so one letter
-                    // taught two lessons across a mode boundary. Noel's
+                    // P toggles split — a real toggle, not just "on" (#344).
+                    // This was Jim-era S, which only turned split ON; Noel's
                     // ruling: steps keep S, split gets one letter that works
                     // the same everywhere, both directions.
                     ToggleSplitAndAnnounce();
@@ -613,11 +641,10 @@ public class FreqOutHandlers
                 }
                 else if (ch == 'V')
                 {
-                    // Cycle to next slice (VFO) — matches AdjustFreqModern and
-                    // the universal-Home-key promise. Memory-mode access remains
-                    // available via the JJ key: Ctrl+J then Alt+M.
-                    // 2026-04-24: was delegating to AdjustVFO, which opened memory
-                    // mode — inconsistent with Modern tuning mode and the docs.
+                    // Cycle to next slice (VFO) — the universal-Home-key
+                    // promise. Memory-mode access remains available via the JJ
+                    // key: Ctrl+J then Alt+M. 2026-04-24: was delegating to
+                    // AdjustVFO, which opened memory mode.
                     CycleVFO(1, wrap: true);
                     e.Handled = true;
                 }
@@ -639,11 +666,8 @@ public class FreqOutHandlers
                     _window.SpeakFrequency();
                     e.Handled = true;
                 }
-                // 2026-04-24: universal Home keys — same set as AdjustFreqModern,
-                // so M/R/X/Q/= work from the Frequency field regardless of tuning
-                // mode. Originally shipped only in AdjustFreqModern (Sprint 28
-                // Phase 3.9 and Phase 5); Classic tuning mode was missing them
-                // until Don found that F2 + M didn't mute in Classic.
+                // 2026-04-24: universal Home keys, so M/R/X/Q/= work from the
+                // Frequency field (a tester found F2 + M didn't mute here).
                 else if (ch == 'M')
                 {
                     // Mute / unmute the active slice
@@ -2600,14 +2624,12 @@ public class FreqOutHandlers
             e.Handled = true;
             return true;
         }
-        // Shift+S speaks both step sizes from any Home field, where it
-        // applies: in Modern tuning, which has coarse and fine steps (Noel,
+        // Shift+S speaks both step sizes from any Home field (Noel,
         // 2026-10-25 20:51: "I'd allow it to work anywhere if it applies").
-        // In Classic it is not claimed, so the caller's dead-key answer says
-        // "Shift S does nothing on" the field, as he ruled. Once only the
-        // Modern Frequency field had it; the menu's "Speak Current Step"
-        // promised it everywhere.
-        if (key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift && _window.FreqOut.IsModernMode)
+        // It applied only in Modern tuning until the tuning modes went
+        // (#1430, 2026-12-16); every operator has the two steps now, so it
+        // applies everywhere. The menu's "Speak Current Step" promised that.
+        if (key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift)
         {
             SpeakCurrentStepFromMenu();
             e.Handled = true;
@@ -3502,201 +3524,16 @@ public class FreqOutHandlers
     //
     // See also the comment above CycleVFO: the two deletions are one finding.
 
-    #region Modern Mode Tuning — Sprint 13B
+    // AdjustFreqModern, Modern tuning's Frequency field handler, stood here.
+    // It went with the tuning modes (#1430, ruled 2026-12-16): AdjustFreq is
+    // the one Frequency handler, and took Modern's S, Alt+Left and Alt+Right,
+    // and Shift+Left and Shift+Right (design 4.2).
 
-    /// <summary>
-    /// Modern mode frequency handler — tuning unity (Sprint 29 Track F).
-    /// Up/Down tune by Coarse step (single value). Shift+Up/Down tune by Fine
-    /// step (single value). The pre-Sprint-29 silent-modal `C` toggle is gone
-    /// — there's no mode to switch any more, so there's nothing to toggle.
-    /// PageUp/PageDown is intentionally unbound here (was step cycling, which
-    /// became meaningless once the lists collapsed to single values).
-    /// F = one-shot read frequency. Shift+S = announce both step sizes.
-    /// P = toggle split, the same letter Classic uses (#344).
-    ///
-    /// <para><b>The step sizes are no longer Settings-only (#302).</b> One
-    /// rule covers the whole field: <b>vertical tunes, horizontal sizes;
-    /// plain is coarse, modified is fine.</b> Up/Down tune by the coarse step
-    /// and Shift+Up/Down by the fine one; Alt+Left/Right size the coarse step
-    /// and Shift+Left/Right size the fine one; S opens a picker that sets both
-    /// at once. Bare Left/Right stays cursor movement across the Home fields,
-    /// which is why the coarse pair carries Alt — the plain horizontal pair
-    /// was already spoken for in both tuning modes.</para>
-    /// </summary>
-    public void AdjustFreqModern(FrequencyDisplay.DisplayField field, KeyEventArgs e)
-    {
-        if (TryHandleSliceRowKey(field, e)) return;
-        if (Rig == null) { AnnounceDeadHomeKey(field, e); return; }
-        var key = RawKey(e);
-        char ch = KeyToChar(e);
-
-        // The two Shift chords every Home field owns, tested by KEY — see the
-        // same block in AdjustFreq. Kept inline for the same reason: this
-        // handler implements the universal keys itself.
-        if (key == Key.M && Keyboard.Modifiers == ModifierKeys.Shift)
-        {
-            ToggleMuteAllSlices();
-            e.Handled = true;
-            return;
-        }
-        if (key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Shift)
-        {
-            ReleaseAllExtraSlicesAndAnnounce();
-            e.Handled = true;
-            return;
-        }
-
-        // Quick-type frequency entry: digits, dot, Enter, Escape
-        if (HandleQuickTypeKey(key, ch, e)) return;
-
-        // Tuning unity: Up = +coarse, Down = -coarse. Shift with the arrows
-        // (the fine step) and Control with them (the coarse step) belong to
-        // every field on the slice row now, so TryHandleSliceRowKey takes
-        // them before this switch, through the same TuneByStep the four
-        // tuning commands run (#703). This field used to test only Shift, so
-        // Control+Up was the coarse step by accident and Control+Shift+Up
-        // the fine step; the first is now deliberate, and the second is the
-        // active slice's volume (#1377), which the registry runs before any
-        // field handler sees the key.
-        switch (key)
-        {
-            case Key.Up:
-                TuneByStep(coarse: true, 1);
-                e.Handled = true;
-                break;
-
-            case Key.Down:
-                TuneByStep(coarse: true, -1);
-                e.Handled = true;
-                break;
-
-            // Sizing the steps, the horizontal half of the rule (#302).
-            //
-            // BARE Left/Right never arrives here: FrequencyDisplay consumes it
-            // for cursor movement across the Home fields, in both tuning
-            // modes. Alt+Left/Right reaches us because WPF reports Alt chords
-            // as Key.System (RawKey unwraps them) and that navigation branch
-            // tests e.Key. Shift+Left/Right reaches us because
-            // FrequencyDisplay now OFFERS the shifted pair to the field first
-            // and falls back to navigating when nothing claims it — the same
-            // shape it already used for Home and Page Down.
-            //
-            // Exact-modifier tests, not bit checks: Ctrl+Left and
-            // Ctrl+Alt+Left must keep falling through rather than quietly
-            // resizing a step the operator did not ask about.
-            case Key.Left:
-            case Key.Right:
-            {
-                int direction = key == Key.Right ? 1 : -1;
-                if (Keyboard.Modifiers == ModifierKeys.Alt)
-                {
-                    WalkStep(coarse: true, direction);
-                    e.Handled = true;
-                }
-                else if (Keyboard.Modifiers == ModifierKeys.Shift)
-                {
-                    WalkStep(coarse: false, direction);
-                    e.Handled = true;
-                }
-                break;
-            }
-
-            default:
-                // Shift+S, both step sizes, is a universal Home key in Modern
-                // tuning now and reaches this field through the fall-through
-                // at the bottom (Noel, 2026-10-25 20:51).
-                if (ch == 'S' && Keyboard.Modifiers == ModifierKeys.None)
-                {
-                    // S — set both steps deliberately, instead of walking the
-                    // ladder to them (#302). Paired with Shift+S on purpose:
-                    // S sets your steps, Shift+S speaks them. Split, which was
-                    // Classic's S, now rides P in both tuning modes (#344).
-                    _window.ShowTuningStepsDialog();
-                    e.Handled = true;
-                }
-                else if (ch == 'P' && Keyboard.Modifiers == ModifierKeys.None)
-                {
-                    // P toggles split — the same letter, the same toggle, in
-                    // both tuning modes (#344). Split was never reachable
-                    // from the Modern frequency field at all; S was already
-                    // spoken for by the steps, so split gets its own letter
-                    // rather than a different meaning per mode.
-                    ToggleSplitAndAnnounce();
-                    e.Handled = true;
-                }
-                else if (ch == 'F' && Keyboard.Modifiers == ModifierKeys.None)
-                {
-                    // F: One-shot read current frequency
-                    _window.SpeakFrequency();
-                    e.Handled = true;
-                }
-                else if (ch == 'M')
-                {
-                    // Mute/unmute active slice
-                    ToggleSliceMuteAndAnnounce(interrupt: true);
-                    e.Handled = true;
-                }
-                else if (ch == 'V')
-                {
-                    // Cycle to next slice (VFO)
-                    CycleVFO(1, wrap: true);
-                    e.Handled = true;
-                }
-                else if (ch == 'R')
-                {
-                    // Toggle RIT
-                    if (Rig != null)
-                    {
-                        var rit = new FlexBase.RITData(Rig.RIT);
-                        rit.Active = !rit.Active;
-                        Rig.RIT = rit;
-                        ToggleFeedback.Announce("RIT", rit.Active, sentence: rit.Active
-                            ? Lexicon.Get("settings.rit.on") : Lexicon.Get("settings.rit.off"));
-                    }
-                    e.Handled = true;
-                }
-                else if (ch == 'X')
-                {
-                    // Toggle XIT
-                    if (Rig != null)
-                    {
-                        var xit = new FlexBase.RITData(Rig.XIT);
-                        xit.Active = !xit.Active;
-                        Rig.XIT = xit;
-                        ToggleFeedback.Announce("XIT", xit.Active, sentence: xit.Active
-                            ? Lexicon.Get("settings.xit.on") : Lexicon.Get("settings.xit.off"));
-                    }
-                    e.Handled = true;
-                }
-                else if (ch == 'Q')
-                {
-                    // Sprint 28 Phase 3.9 — Q toggles squelch from Home frequency
-                    // field. Universal pattern: M mutes, V cycles VFO, R toggles
-                    // RIT, X toggles XIT, Q toggles squelch. All reachable from
-                    // any home field without navigating to the specific toggle field.
-                    ToggleSquelch();
-                    e.Handled = true;
-                }
-                else if (ch == '=')
-                {
-                    // Universal transceive toggle with memory of prior split TX.
-                    ToggleTransceive();
-                    e.Handled = true;
-                }
-                break;
-        }
-
-        // Period and comma, by context — see the same line in AdjustFreq.
-        if (!e.Handled) TryHandleUniversalHomeKey(e, numberEntryActive: _inQuickType);
-        // A letter nothing above claimed must not vanish in silence (#338).
-        if (!e.Handled) AnnounceDeadHomeKey(field, e);
-    }
+    #region Tuning steps
 
     // Menu caller for "Speak Current Step" — announces both coarse and fine
-    // steps. Survives tuning unity because step values are still configurable
-    // and operators want a one-press way to hear what they're set to. Also
-    // Shift+S from any Home field in Modern tuning (TryHandleUniversalHomeKey),
-    // so the menu's hint and the key say one sentence from one place.
+    // steps. Also Shift+S from any Home field (TryHandleUniversalHomeKey), so
+    // the menu's hint and the key say one sentence from one place.
     public void SpeakCurrentStepFromMenu()
     {
         Radios.ScreenReaderOutput.Speak(

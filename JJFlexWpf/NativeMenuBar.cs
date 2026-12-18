@@ -2750,18 +2750,13 @@ public class NativeMenuBar : IDisposable
             // hotkey. The menu is the third, discovery-friendly surface.
             var tuningSub = AddSubmenu(slice, "Tuning");
 
-            // Classic/Modern mode toggle — also on Tools menu; duplicated here
-            // so operators looking for "tuning" don't have to know it lives
-            // under Tools.
-            AddChecked(tuningSub, "Classic Tuning Mode\tCtrl+Shift+M",
-                () => _window.ToggleUIMode(),
-                () => _window.ActiveUIMode == MainWindow.UIMode.Classic);
-
-            // Modern-mode-only tuning action. Sprint 29 Track F (tuning unity)
-            // dropped the coarse/fine toggle and the step-cycling pair — Up and
-            // Shift+Up now do what their names suggest, and the step values
-            // themselves live in Settings → Tuning. The remaining menu entry
-            // is the "what are my steps right now?" announcement.
+            // The Classic Tuning Mode item (Ctrl+Shift+M) stood here and on the
+            // Tools menu. It went with the tuning modes (#1430, 2026-12-16).
+            //
+            // The "what are my steps right now?" announcement, for everyone.
+            // Sprint 29 Track F (tuning unity) dropped the coarse/fine toggle
+            // and the step-cycling pair; the step values themselves live in
+            // Settings → Tuning.
             AddWired(tuningSub, "Speak Current Step\tShift+S", () => _window.TuningMenuSpeakStep());
 
             AddSep(tuningSub);
@@ -3009,9 +3004,6 @@ public class NativeMenuBar : IDisposable
         AddCommand(tools, "Station Lookup\tCtrl+L", CommandValues.StationLookup);
         AddSep(tools);
         AddWired(tools, "Enter Logging Mode", () => _window.EnterLoggingMode());
-        AddChecked(tools, "Classic Tuning Mode\tCtrl+Shift+M",
-            () => _window.ToggleUIMode(),
-            () => _window.ActiveUIMode == MainWindow.UIMode.Classic);
         AddSep(tools);
         // QB Track H (2026-08-07): the Hotkey Editor is the editable door into
         // the one Keys surface; Help → Key Assignments is the viewing door.
@@ -3434,16 +3426,9 @@ public class NativeMenuBar : IDisposable
 
         // === Mode ===
         var mode = AddPopup(bar, "&Mode");
-        AddWired(mode, "Exit to Classic Tuning", () =>
-        {
-            _window.LastNonLogMode = MainWindow.UIMode.Classic;
-            _window.ExitLoggingMode();
-        });
-        AddWired(mode, "Exit to Modern Tuning", () =>
-        {
-            _window.LastNonLogMode = MainWindow.UIMode.Modern;
-            _window.ExitLoggingMode();
-        });
+        // The two exits, one to each tuning mode, became one item when the
+        // tuning modes went (#1430). DRAFT label, awaiting Codex.
+        AddWired(mode, "Exit Logging Mode", () => _window.ExitLoggingMode());
 
         // === Help (shared) ===
         BuildHelpPopup(bar);

@@ -6,7 +6,8 @@ using Xunit;
 namespace Radios.Tests
 {
     /// <summary>
-    /// The step ladder behind Modern tuning's new sizing keys (#302) — walked,
+    /// The step ladder behind the sizing keys (#302; Modern tuning's until
+    /// #1430, everyone's since) — walked,
     /// spoken, and pinned to the three surfaces that must agree about it.
     /// </summary>
     /// <remarks>
@@ -322,7 +323,7 @@ namespace Radios.Tests
         // ────────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Shift+Left / Shift+Right reach the Modern frequency handler only
+        /// Shift+Left / Shift+Right reach the frequency handler only
         /// because FrequencyDisplay OFFERS the shifted pair to the field
         /// before navigating with it. Delete that and the chords compile,
         /// document themselves in Ctrl+F1 and the keyboard reference, and do
@@ -351,22 +352,20 @@ namespace Radios.Tests
         }
 
         /// <summary>
-        /// And the handler on the other end has to claim them. AdjustFreqModern
+        /// And the handler on the other end has to claim them. AdjustFreq (the
+        /// one Frequency handler since #1430; AdjustFreqModern until then)
         /// must handle both horizontal keys and route them to the coarse and
         /// fine walks — documented-but-unhandled is how #274's deleted 'C' key
         /// got taught for five sprints.
         /// </summary>
         [Fact]
-        public void Modern_tuning_handles_both_sizing_pairs()
+        public void The_frequency_field_handles_both_sizing_pairs()
         {
             string source = LeaderSourceScan.ReadSource(
                 Path.Combine("JJFlexWpf", "FreqOutHandlers.cs"));
 
-            int start = source.IndexOf("public void AdjustFreqModern", StringComparison.Ordinal);
-            Assert.True(start >= 0, "AdjustFreqModern has moved or been renamed");
-            int end = source.IndexOf("public void SpeakCurrentStepFromMenu", start, StringComparison.Ordinal);
-            Assert.True(end > start, "could not find the end of AdjustFreqModern");
-            string body = source.Substring(start, end - start);
+            string body = SourceMember.CSharpBlock(source.Replace("\r\n", "\n"),
+                "public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
 
             Assert.Contains("case Key.Left:", body, StringComparison.Ordinal);
             Assert.Contains("case Key.Right:", body, StringComparison.Ordinal);
@@ -376,9 +375,9 @@ namespace Radios.Tests
 
             // Positive control: the extractor must be reading the real method
             // body, not an empty string that trivially contains nothing. The
-            // body tunes through TuneByStep since #703 (the four tuning
-            // commands' path); it read "TuneFreq" until then.
-            Assert.Contains("TuneByStep(coarse: true", body, StringComparison.Ordinal);
+            // Frequency field's bare arrows tune by the digit (TuneFreq); the
+            // Modern handler's tuned through TuneByStep.
+            Assert.Contains("TuneFreq(step);", body, StringComparison.Ordinal);
         }
 
         /// <summary>

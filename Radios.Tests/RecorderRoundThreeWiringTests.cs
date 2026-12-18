@@ -10,12 +10,14 @@ public sealed class RecorderRoundThreeWiringTests
         Path.Combine(IntegrationPassTree.Root, path));
 
     [Fact]
-    public void Both_Home_modes_expose_the_record_field_and_route_its_press()
+    public void The_slice_row_exposes_the_record_field_and_routes_its_press()
     {
+        // Both Home modes, two of each, until the tuning modes went (#1430):
+        // one slice row and one dispatch now.
         string main = Source("JJFlexWpf/MainWindow.xaml.cs");
-        Assert.Equal(2, main.Split("DisplayField(\"Record\"").Length - 1);
+        Assert.Equal(1, main.Split("DisplayField(\"Record\"").Length - 1);
         Assert.Contains("FreqOut.Write(\"Record\"", main);
-        Assert.Equal(2, main.Split("_freqOutHandlers.AdjustRecord(field, e)").Length - 1);
+        Assert.Equal(1, main.Split("_freqOutHandlers.AdjustRecord(field, e)").Length - 1);
         Assert.Contains("RecorderControls.ToggleSliceRecordAsync(_window.RigControl, SliceRecorderTarget.ActiveSlice)",
             Source("JJFlexWpf/FreqOutHandlers.cs"));
     }

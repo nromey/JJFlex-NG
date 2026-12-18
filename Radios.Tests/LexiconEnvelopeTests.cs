@@ -2821,7 +2821,6 @@ namespace Radios.Tests
                 "connect.smartlink.account.delete_body",
                 "connect.smartlink.account.reset_body",
                 "connect.smartlink.setup_body",
-                "connect.ui_mode.prompt_body",
                 "connect.update.helper_handoff",
                 "connect.update.installer_running",
                 "connect.update.size_initial",
@@ -3436,6 +3435,19 @@ namespace Radios.Tests
                 // not break-in. DRAFT.
                 "settings.cw.not_sent_transmit_slice_not_cw",
                 "settings.cw.not_sent_no_transmit_slice",
+                // #1430 sweep (2026-12-17): the tuning modes went, so the
+                // arrival and the Logging-menu stub stop naming a mode, leaving
+                // Logging mode no longer names one, and Ctrl+F1 on the
+                // Frequency field says the cursor digit and both steps. DRAFT,
+                // awaiting Codex's words.
+                "connect.home.arrival",
+                "connect.home.arrival_no_radio",
+                "settings.menu.coming_soon",
+                "connect.home.leaving_logging",
+                "help.tuning.state_chatty",
+                "help.tuning.state_terse",
+                "help.tuning.steps_state_chatty",
+                "help.tuning.steps_state_terse",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3511,7 +3523,14 @@ namespace Radios.Tests
             // settings.offset entries that say the direction and the size.
             // One fewer (3017 to 3016): junk box batch 34 (#1415) reworded and
             // classified settings.band.entering ("Entering the {band} band").
-            Assert.Equal(3016, unclassified);
+            // Twenty-three fewer (3016 to 2993): the #1430 sweep removed the
+            // twenty unclassified tuning-mode strings (the mode names, the four
+            // tuning hints, the step suffix Modern's F added, the Try Modern
+            // title, the Classic and Modern help-state and switch sentences,
+            // and the Logging-mode answer to Ctrl+Shift+M) and reworded and
+            // classified three (connect.home.arrival, arrival_no_radio and
+            // settings.menu.coming_soon), which stop naming a tuning mode.
+            Assert.Equal(2993, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

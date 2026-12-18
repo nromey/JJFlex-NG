@@ -52,9 +52,9 @@ namespace Radios.Tests
                 Role = SurfaceRole.CommandSurface,
                 ContextPath = field == "home" ? new[] { "home" } : new[] { field, "home" },
             },
-            Mode = OperatingMode.Modern,
+            Mode = OperatingMode.Radio,
             Radio = Radio(),
-            Tuning = new TuningContext { CoarseStepHz = 1000, FineStepHz = 10, ClassicDigitHz = 100 },
+            Tuning = new TuningContext { CoarseStepHz = 1000, FineStepHz = 10 },
             ContextGeneration = Generation,
         };
 

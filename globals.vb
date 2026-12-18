@@ -27,16 +27,9 @@ Imports Radios
 Module globals
     Public Const CopyRight As String = "Copyright 2013 by J.J. Shaffer"
 
-    ''' <summary>
-    ''' UI mode: Classic and Modern are operator preferences; Logging is a
-    ''' session-only overlay owned by MainWindow.
-    ''' Persisted as an integer in operator XML so adding values never breaks existing files.
-    ''' </summary>
-    Public Enum UIMode
-        Classic = 0
-        Modern = 1
-        Logging = 2
-    End Enum
+    ' The VB UIMode enum (Classic, Modern, Logging) stood here. It existed for
+    ' the stored tuning-mode preference, which went with the tuning modes
+    ' (#1430, 2026-12-16). The live mode is JJFlexWpf.MainWindow.UIMode.
     ' Lexicon-backed, so these are properties rather than Const — a Const must
     ' be a compile-time literal. Every consumer reads them by name and is
     ' unaffected.
@@ -4171,27 +4164,6 @@ Module globals
     End Function
 
     ''' <summary>
-    ''' Show the one-time "Try Modern UI?" prompt for existing operators
-    ''' who predate the UIMode feature.
-    ''' </summary>
-    Friend Sub CheckUIModUpgradePrompt()
-        If CurrentOp Is Nothing Then Return
-        If CurrentOp.UIModeDismissed Then Return
-
-        CurrentOp.UIModeDismissed = True
-
-        Dim msg As String = Radios.Lexicon.Get("connect.ui_mode.prompt_body", ("newline", vbCrLf))
-        Dim result = MessageBox.Show(AppShellForm, msg, Radios.Lexicon.Get("connect.ui_mode.prompt_title"), MessageBoxButtons.YesNo, MessageBoxIcon.Information)
-        If result = DialogResult.Yes Then
-            CurrentOp.UIModeSetting = CInt(UIMode.Modern)
-        Else
-            CurrentOp.UIModeSetting = CInt(UIMode.Classic)
-        End If
-
-        Operators.UpdateCurrentOp()
-    End Sub
-
-    ''' <summary>
     ''' Operator change handler — wired to Operators.ConfigEvent, and the
     ''' ONLY handler of it (#1072). It announces the change through
     ''' Radios.OperatorChange, and every per-operator store follows from there,
@@ -4239,12 +4211,15 @@ Module globals
                 If RigControl IsNot Nothing Then RigControl.OperatorChangeHandler()
             End Sub)
 
-        ' Apply the new operator's UI mode preference via WPF.
+        ' A change of operator puts the window back on the radio keys. Until
+        ' #1430 (2026-12-16) this applied the new operator's Classic or Modern
+        ' tuning preference; the modes went, an operator carries no mode, and
+        ' what remains of it is the part that also brought the window out of
+        ' Logging mode, kept as it was.
         Radios.OperatorChange.Follow("UI mode",
             Sub(op)
                 If WpfMainWindow Is Nothing Then Return
-                Dim preferredMode = If(CurrentOp Is Nothing, UIMode.Classic, CurrentOp.CurrentUIMode)
-                WpfMainWindow.ApplyUIMode(CType(preferredMode, JJFlexWpf.MainWindow.UIMode))
+                WpfMainWindow.ApplyUIMode(JJFlexWpf.MainWindow.UIMode.Radio)
             End Sub)
     End Sub
 
@@ -6851,7 +6826,6 @@ RadioConnected:
         Tracing.TraceLine("InitializeApplication: starting", TraceLevel.Info)
 
         GetConfigInfo()
-        CheckUIModUpgradePrompt()
 
         StationName = getStationName()
         Tracing.TraceLine("StationName:" & StationName, TraceLevel.Info)
@@ -6891,9 +6865,11 @@ RadioConnected:
         ProgramDirectory = IO.Directory.GetCurrentDirectory()
         onExitScreenSaver = setScreenSaver(False)
 
-        ' Apply the correct UI mode now that operators are loaded
+        ' Lay out the radio keys now that operators are loaded. There is one
+        ' radio state since the tuning modes went (#1430); Logging is entered
+        ' from the session, never stored.
         If WpfMainWindow IsNot Nothing AndAlso CurrentOp IsNot Nothing Then
-            WpfMainWindow.ApplyUIMode(CType(CurrentOp.CurrentUIMode, JJFlexWpf.MainWindow.UIMode))
+            WpfMainWindow.ApplyUIMode(JJFlexWpf.MainWindow.UIMode.Radio)
         End If
 
         ' Migrate config files from legacy naming to callsign-based naming.

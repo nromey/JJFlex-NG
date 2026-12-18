@@ -58,11 +58,13 @@ namespace Radios.Tests
                 new[] { HomeKey("test.first", GestureKey.G), HomeKey("test.second", GestureKey.K) }, null, null, out _, out _));
         }
 
+        // The Classic/Modern rows went with the tuning modes (#1430, ruled
+        // 2026-12-16): the scopes are Global, Radio and Logging, and the
+        // registry's own test (OneTuningModelSweepTests) holds their numbers.
         [Theory]
-        [InlineData(KeyScope.Classic, KeyScope.Modern, false)]    // never live together
-        [InlineData(KeyScope.Radio, KeyScope.Logging, false)]
-        [InlineData(KeyScope.Global, KeyScope.Classic, true)]
-        [InlineData(KeyScope.Radio, KeyScope.Modern, true)]
+        [InlineData(KeyScope.Radio, KeyScope.Logging, false)]    // never live together
+        [InlineData(KeyScope.Global, KeyScope.Radio, true)]
+        [InlineData(KeyScope.Radio, KeyScope.Radio, true)]
         [InlineData(KeyScope.Global, KeyScope.Logging, true)]
         public void The_mode_axis_still_decides_whether_two_claims_can_meet(KeyScope a, KeyScope b, bool conflict)
         {
@@ -71,15 +73,12 @@ namespace Radios.Tests
         }
 
         [Theory]
-        [InlineData(KeyScope.Global, OperatingMode.Classic, true)]
+        [InlineData(KeyScope.Global, OperatingMode.Radio, true)]
         [InlineData(KeyScope.Global, OperatingMode.Logging, true)]
-        [InlineData(KeyScope.Radio, OperatingMode.Classic, true)]
-        [InlineData(KeyScope.Radio, OperatingMode.Modern, true)]
+        [InlineData(KeyScope.Radio, OperatingMode.Radio, true)]
         [InlineData(KeyScope.Radio, OperatingMode.Logging, false)]
-        [InlineData(KeyScope.Classic, OperatingMode.Modern, false)]
-        [InlineData(KeyScope.Modern, OperatingMode.Modern, true)]
         [InlineData(KeyScope.Logging, OperatingMode.Logging, true)]
-        [InlineData(KeyScope.Logging, OperatingMode.Modern, false)]
+        [InlineData(KeyScope.Logging, OperatingMode.Radio, false)]
         public void KeyScope_means_what_it_has_always_meant(KeyScope scope, OperatingMode mode, bool live)
         {
             Assert.Equal(live, GestureDeclarationSet.ScopeMatchesMode(scope, mode));

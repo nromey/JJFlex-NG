@@ -62,7 +62,9 @@ namespace Radios.Tests
 
         [Theory]
         [InlineData("public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)")]
-        [InlineData("public void AdjustFreqModern(FrequencyDisplay.DisplayField field, KeyEventArgs e)")]
+        // AdjustFreqModern's row went with the handler (#1430): one Frequency
+        // handler now. Step 3 rewrites this rule itself (the period does
+        // nothing on the Frequency field, CORRECTION 2026-12-16 17:23).
         public void On_Frequency_a_period_after_a_digit_is_the_decimal_point(string handler)
         {
             // "14.2": the digits start number entry, so quick-type must see the
@@ -98,8 +100,9 @@ namespace Radios.Tests
             // is told number entry is idle, and the scan sees the Frequency
             // contexts take a bare period as a slice key (the resting state),
             // beside quick-type's period, which the mode field gates.
+            // One Frequency context since #1430 (two, one per tuning mode, until then).
             var freq = FieldKeyMapScan.ScanRepository().Fields.Where(f => f.Context.StartsWith("Freq", StringComparison.Ordinal)).ToList();
-            Assert.Equal(2, freq.Count);
+            Assert.Single(freq);
             foreach (var f in freq)
             {
                 Assert.Contains(f.Claims, c => c.Binding.Display == "." && !c.StateGated && c.Method == "TryHandleUniversalHomeKey");
@@ -120,8 +123,9 @@ namespace Radios.Tests
             Assert.True(comma >= 0, "number entry no longer takes the comma");
             Assert.Contains("QuickTypeSeparator();", quick.Substring(comma));
 
+            // One Frequency context since #1430 (two, one per tuning mode, until then).
             var freq = FieldKeyMapScan.ScanRepository().Fields.Where(f => f.Context.StartsWith("Freq", StringComparison.Ordinal)).ToList();
-            Assert.Equal(2, freq.Count);
+            Assert.Single(freq);
             foreach (var f in freq)
                 Assert.Contains(f.Claims, c => c.Binding.Display == "," && c.StateGated && c.Gate.Contains("_inQuickType"));
         }

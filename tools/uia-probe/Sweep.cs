@@ -112,8 +112,7 @@ internal static class Sweep
     {
         ["Slice"] = "slice",
         ["SliceOps"] = "slice operations",
-        ["Freq.Classic"] = "frequency",
-        ["Freq.Modern"] = "frequency",
+        ["Freq"] = "frequency",
         ["SMeter"] = "s meter",
         ["Squelch"] = "squelch",
         ["SquelchLevel"] = "squelch level",
@@ -693,11 +692,8 @@ internal static class Sweep
                 }
             }
 
-            // Both tuning modes name the field "frequency" and only one is live
-            // at a time. Share the position, and let the report say which
-            // silences were expected rather than calling half of them dead.
-            if (positions.TryGetValue("Freq.Classic", out int freq)) positions.TryAdd("Freq.Modern", freq);
-            else if (positions.TryGetValue("Freq.Modern", out freq)) positions.TryAdd("Freq.Classic", freq);
+            // There were two Frequency contexts, one per tuning mode, sharing a
+            // position here; one since the tuning modes went (#1430).
 
             Measured("Home", "back to the first Home field", "field map");
             return positions;

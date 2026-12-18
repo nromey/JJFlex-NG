@@ -37,9 +37,6 @@ public partial class LogEntryControl : UserControl
     /// <summary>Raised when Ctrl+Shift+L is pressed (toggle Logging Mode).</summary>
     public event EventHandler? ToggleLoggingModePressed;
 
-    /// <summary>Raised when Ctrl+Shift+M is pressed (toggle UI Mode).</summary>
-    public event EventHandler? ToggleUIModePressed;
-
     public LogEntryControl()
     {
         InitializeComponent();
@@ -233,12 +230,6 @@ public partial class LogEntryControl : UserControl
             {
                 e.Handled = true;
                 ToggleLoggingModePressed?.Invoke(this, EventArgs.Empty);
-                return;
-            }
-            if (actualKey == Key.M)
-            {
-                e.Handled = true;
-                ToggleUIModePressed?.Invoke(this, EventArgs.Empty);
                 return;
             }
         }

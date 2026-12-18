@@ -360,14 +360,6 @@ Namespace My
                     CWText.Manage()
                 End Sub
 
-            ' Persist Classic/Modern preference only. The window owns the live
-            ' session mode, including its Logging overlay.
-            WpfMainWindow.SaveUIModeCallback = Sub(mode)
-                If mode = JJFlexWpf.MainWindow.UIMode.Logging OrElse CurrentOp Is Nothing Then Return
-                CurrentOp.UIModeSetting = CInt(mode)
-                Operators.UpdateCurrentOp()
-            End Sub
-
             ' #346 J2: the operator's last tuning steps. Made HERE, before
             ' InitializeApplication starts the first connect, so the steps are
             ' kept with or without a radio (#346 repair one, Codex B1: with no
@@ -519,7 +511,7 @@ Namespace My
                     Dim cmdId = DirectCast(tag, CommandValues)
                     Dim kt = Commands.Lookup(cmdId)
                     If kt IsNot Nothing AndAlso kt.Handler IsNot Nothing Then
-                        ' Radio/Classic/Modern-scope commands need a connected radio.
+                        ' Radio-scope commands need a connected radio.
                         ' Without one, announce "no radio connected" instead of letting
                         ' the handler go silent. Global scope works without a radio by
                         ' definition; Logging scope has its own upstream guard.
@@ -528,9 +520,7 @@ Namespace My
                         ' those, fall through to the handler.
                         If RigControl Is Nothing AndAlso
                            Not kt.RunsWithoutRadio AndAlso
-                           (kt.Scope = Radios.KeyScope.Radio OrElse
-                            kt.Scope = Radios.KeyScope.Classic OrElse
-                            kt.Scope = Radios.KeyScope.Modern) Then
+                           kt.Scope = Radios.KeyScope.Radio Then
                             Radios.ScreenReaderOutput.SpeakNoRadioConnected(kt.ShortActionLabel)
                             Return
                         End If

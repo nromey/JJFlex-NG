@@ -44,7 +44,8 @@ namespace Radios.Tests
             Assert.Contains("AdjustSlice", handlers);
             Assert.Contains("AdjustVox", handlers);
             Assert.Contains("AdjustFreq", handlers);
-            Assert.Contains("AdjustFreqModern", handlers);
+            // AdjustFreqModern was dispatched too until #1430; one handler now.
+            Assert.DoesNotContain("AdjustFreqModern", handlers);
             Assert.True(handlers.Count >= 15, "only " + handlers.Count + " handlers dispatched");
 
             string src = Handlers.Replace("\r\n", "\n");
@@ -60,8 +61,8 @@ namespace Radios.Tests
         }
 
         /// <summary>
-        /// The scan sees Control and Shift with Up and Down on EVERY field,
-        /// Classic and Modern, as the universal rows promise. This is the
+        /// The scan sees Control and Shift with Up and Down on EVERY field, as
+        /// the universal rows promise. This is the
         /// assertion the mutation of a single handler turns red.
         /// </summary>
         [Fact]
@@ -103,26 +104,20 @@ namespace Radios.Tests
             Assert.Contains("_fineStep", tune, StringComparison.Ordinal);
         }
 
-        /// <summary>
-        /// The Modern Frequency field no longer keeps its own Shift test on the
-        /// arrows; the fine step is the slice row's, and so the command's.
-        /// </summary>
-        [Fact]
-        public void Modern_frequency_defers_its_fine_step_to_the_slice_row()
-        {
-            string body = Body(Handlers.Replace("\r\n", "\n"),
-                "public void AdjustFreqModern(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
-            Assert.DoesNotContain("shiftHeld", body, StringComparison.Ordinal);
-            Assert.Contains("TuneByStep(coarse: true, 1);", body, StringComparison.Ordinal);
-            Assert.Contains("TuneByStep(coarse: true, -1);", body, StringComparison.Ordinal);
-        }
+        // Modern_frequency_defers_its_fine_step_to_the_slice_row stood here
+        // and is DELETED ON PURPOSE (#1430): it pinned AdjustFreqModern's bare
+        // Up and Down to the coarse step, which is Modern tuning's behaviour
+        // and is what the one model removes. Plain Up and Down tune by the
+        // digit (the test below); Ctrl and Shift go to the slice row, as the
+        // two tests above hold.
 
         /// <summary>
-        /// Classic Frequency keeps its digit tuning on the bare arrows: only
-        /// Control and Shift go to the command there.
+        /// The Frequency field tunes by the digit under the cursor on the bare
+        /// arrows: only Control and Shift go to the command there. Classic's
+        /// rule, everyone's since #1430.
         /// </summary>
         [Fact]
-        public void Classic_frequency_keeps_the_digit_under_the_cursor_on_the_bare_arrows()
+        public void The_frequency_field_keeps_the_digit_under_the_cursor_on_the_bare_arrows()
         {
             string body = Body(Handlers.Replace("\r\n", "\n"),
                 "public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)");

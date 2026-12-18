@@ -75,74 +75,74 @@ namespace Radios.Tests
             Assert.Equal(("Freq.Test", "Up / Down", "Tune by something"), rows[0]);
         }
 
-        [Fact]
-        public void The_classic_map_holds_its_nine_rows()
-        {
-            // Eight until #358 declared the Minus key — it answers "step entry
-            // uses plus only", and the operator who reaches for Minus is
-            // exactly the one who needs to hear that sentence.
-            var rows = RowsFor("Freq.Classic");
-            Assert.Equal(9, rows.Count);
-            Assert.Equal("Up / Down", rows[0].Key);
-            Assert.Contains(rows, r => r.Key == "Minus");
-        }
+        // The Classic and Modern maps were two contexts, nine rows each, and
+        // these tests pinned each map's own shape. Both went with the tuning
+        // modes (#1430, ruled 2026-12-16): one Frequency context, Classic's
+        // digit keys with Modern's step keys for everyone (design 4.2). The
+        // tests that pinned a mode's map are rewritten to the one map below,
+        // on purpose; the rows Step 3 and Step 5 change (Plus, Minus) are
+        // still here because those steps have not run yet.
 
         [Fact]
-        public void The_modern_map_holds_its_nine_rows()
+        public void The_one_frequency_map_holds_its_thirteen_rows()
         {
-            // Eight until #344 gave Modern the split toggle on P — the same
-            // letter, and the same toggle, as Classic.
-            var rows = RowsFor("Freq.Modern");
-            Assert.Equal(9, rows.Count);
-            Assert.Contains(rows, r => r.Key == "Shift+Up / Shift+Down");
-            Assert.Contains(rows, r => r.Key == "P");
+            var rows = RowsFor("Freq");
+            Assert.Equal(13, rows.Count);
+            Assert.Equal("Up / Down", rows[0].Key);
+            Assert.Empty(RowsFor("Freq.Classic"));
+            Assert.Empty(RowsFor("Freq.Modern"));
         }
 
         /// <summary>
-        /// The one rule #302 exists to teach: vertical tunes, horizontal
-        /// sizes; plain is coarse, modified is fine. Four rows carry it, and
-        /// they only teach it while all four are present and say what they
-        /// say — a map missing the horizontal half teaches an operator that
-        /// the step sizes are a Settings trip, which is what they were.
+        /// Plain Up and Down tune by the digit under the cursor, and the
+        /// horizontal pairs size the two steps (#302). Both halves survive the
+        /// merge: the digit keys are Classic's, the sizing keys Modern's, and
+        /// a map that lost either half would teach an operator that the step
+        /// sizes are a Settings trip again.
         /// </summary>
         [Fact]
-        public void The_modern_map_teaches_both_halves_of_the_one_rule()
+        public void The_one_map_teaches_the_digit_and_the_two_steps()
         {
-            var rows = RowsFor("Freq.Modern");
+            var rows = RowsFor("Freq");
 
             Assert.Contains(rows, r => r.Key == "Up / Down"
-                && r.Description == "Tune by your coarse step");
-            Assert.Contains(rows, r => r.Key == "Shift+Up / Shift+Down"
-                && r.Description == "Tune by your fine step");
+                && r.Description == "Tune by the digit under the cursor");
             Assert.Contains(rows, r => r.Key == "Alt+Left / Alt+Right"
                 && r.Description == "Make your coarse step smaller or larger");
             Assert.Contains(rows, r => r.Key == "Shift+Left / Shift+Right"
                 && r.Description == "Make your fine step smaller or larger");
             Assert.Contains(rows, r => r.Key == "S"
                 && r.Description == "Choose both step sizes from a list");
+            Assert.Contains(rows, r => r.Key == "Shift+S");
+            Assert.Contains(rows, r => r.Key == "K");
+            Assert.Contains(rows, r => r.Key == "T");
+            // Modern's plain-arrow coarse rows must not come back: plain Up and
+            // Down are the digit now, and Ctrl and Shift with them tune by the
+            // steps everywhere (design 5).
+            Assert.DoesNotContain(rows, r => r.Description == "Tune by your coarse step");
+            Assert.DoesNotContain(rows, r => r.Key == "Shift+Up / Shift+Down");
         }
 
         /// <summary>
-        /// Bare Left / Right must NOT appear in the Modern map. It is a
-        /// HomeNav row — cursor movement across the whole Home surface, in
-        /// both tuning modes — and Modern's sizing pairs deliberately carry a
-        /// modifier to leave it alone. A bare row here would tell an operator
-        /// the cursor keys resize their step, which they do not.
+        /// Bare Left / Right must NOT appear in the field's own rows. It is a
+        /// HomeNav row — cursor movement across the whole Home surface — and
+        /// the sizing pairs deliberately carry a modifier to leave it alone.
+        /// FrequencyContextRows borrows it up front instead.
         /// </summary>
         [Fact]
-        public void The_modern_map_leaves_the_bare_cursor_pair_to_home_navigation()
+        public void The_map_leaves_the_bare_cursor_pair_to_home_navigation()
         {
-            Assert.DoesNotContain(RowsFor("Freq.Modern"), r => r.Key == "Left / Right");
+            Assert.DoesNotContain(RowsFor("Freq"), r => r.Key == "Left / Right");
             Assert.Contains(RowsFor("HomeNav"), r => r.Key == "Left / Right");
         }
 
         [Fact]
-        public void The_cursor_movement_row_still_exists_for_classic_to_borrow()
+        public void The_cursor_movement_row_still_exists_for_the_map_to_borrow()
         {
             // KeyInventory.FrequencyContextRows prepends the HomeNav
-            // "Left / Right" row in Classic, looked up by its key display.
-            // Two things must hold or that lookup silently returns nothing:
-            // the row exists, and the method still asks for it.
+            // "Left / Right" row, looked up by its key display. Two things
+            // must hold or that lookup silently returns nothing: the row
+            // exists, and the method still asks for it.
             var nav = RowsFor("HomeNav");
             Assert.Contains(nav, r => r.Key == "Left / Right");
 
@@ -154,120 +154,91 @@ namespace Radios.Tests
         }
 
         /// <summary>
-        /// The rows exactly as MainWindow hands them to the composer:
-        /// Classic borrows the cursor-movement row up front, Modern does not.
-        /// Mirrors KeyInventory.FrequencyContextRows, whose shape the test
-        /// above pins to source.
+        /// The rows exactly as MainWindow hands them to the composer: the
+        /// cursor-movement row up front, then the field's own. Mirrors
+        /// KeyInventory.FrequencyContextRows, whose shape the test above pins
+        /// to source.
         /// </summary>
-        private static List<(string Key, string Description)> ContextRows(bool modern)
+        private static List<(string Key, string Description)> ContextRows()
         {
-            var rows = RowsFor(modern ? "Freq.Modern" : "Freq.Classic");
-            if (!modern)
-            {
-                var lr = RowsFor("HomeNav").First(r => r.Key == "Left / Right");
-                rows.Insert(0, lr);
-            }
+            var rows = RowsFor("Freq");
+            rows.Insert(0, RowsFor("HomeNav").First(r => r.Key == "Left / Right"));
             return rows;
         }
 
         // ────────────────────────────────────────────────────────────────
         //  The assembled sentences — the review surface
+        //
+        //  The state sentences are DRAFT (#1430 sweep, 2026-12-17), awaiting
+        //  Codex's words: help.tuning.state_chatty and state_terse.
         // ────────────────────────────────────────────────────────────────
 
         [Fact]
-        public void Classic_at_chatty_reads_state_then_the_live_map_then_the_way_out()
+        public void At_chatty_it_reads_the_cursor_and_both_steps_then_the_map()
         {
             string text = TuningContextHelp.ComposeFrequencyField(
-                modern: false, chatty: true, switchKeyDisplay: "Ctrl+Shift+M",
-                coarseStep: "5 kilohertz", fineStep: "100 hertz",
-                cursorStepName: "1 kilohertz", liveKeys: ContextRows(modern: false));
+                chatty: true, coarseStep: "5 kilohertz", fineStep: "100 hertz",
+                cursorStepName: "1 kilohertz", liveKeys: ContextRows());
 
             Assert.Equal(
-                "Classic tuning mode. Your cursor is on the 1 kilohertz digit. " +
+                "Your cursor is on the 1 kilohertz digit. Coarse step 5 kilohertz, fine step 100 hertz. " +
                 "Left / Right, Move one character at a time across the fields. " +
                 "Up / Down, Tune by the digit under the cursor. " +
                 "U / D, Tune up or down (same as Up and Down). " +
+                "Alt+Left / Alt+Right, Make your coarse step smaller or larger. " +
+                "Shift+Left / Shift+Right, Make your fine step smaller or larger. " +
                 "Digits, Type a frequency, then Enter to apply. " +
                 "K, Round to the nearest kilohertz. " +
                 "Plus then digits, Set a step multiplier for Up and Down. " +
                 "Minus, Reminds you that step entry uses Plus only. " +
                 "F, Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads). " +
+                "S, Choose both step sizes from a list. " +
+                "Shift+S, Speak the coarse and fine step sizes. " +
                 "P, Toggle split on or off. " +
                 "T, Toggle showing the transmit frequency. " +
-                "Ctrl+Shift+M switches to Modern tuning. " +
                 "Press Shift slash for every key on this field.",
                 text);
         }
 
         [Fact]
-        public void Classic_at_terse_keeps_the_whole_map_and_trims_only_ceremony()
+        public void At_terse_it_keeps_the_whole_map_and_trims_only_ceremony()
         {
             string text = TuningContextHelp.ComposeFrequencyField(
-                modern: false, chatty: false, switchKeyDisplay: "Ctrl+Shift+M",
-                coarseStep: "5 kilohertz", fineStep: "100 hertz",
-                cursorStepName: "1 kilohertz", liveKeys: ContextRows(modern: false));
+                chatty: false, coarseStep: "5 kilohertz", fineStep: "100 hertz",
+                cursorStepName: "1 kilohertz", liveKeys: ContextRows());
 
             Assert.Equal(
-                "Classic tuning. Cursor on the 1 kilohertz digit. " +
+                "Cursor on the 1 kilohertz digit. Coarse 5 kilohertz, fine 100 hertz. " +
                 "Left / Right, Move one character at a time across the fields. " +
                 "Up / Down, Tune by the digit under the cursor. " +
                 "U / D, Tune up or down (same as Up and Down). " +
+                "Alt+Left / Alt+Right, Make your coarse step smaller or larger. " +
+                "Shift+Left / Shift+Right, Make your fine step smaller or larger. " +
                 "Digits, Type a frequency, then Enter to apply. " +
                 "K, Round to the nearest kilohertz. " +
                 "Plus then digits, Set a step multiplier for Up and Down. " +
                 "Minus, Reminds you that step entry uses Plus only. " +
                 "F, Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads). " +
+                "S, Choose both step sizes from a list. " +
+                "Shift+S, Speak the coarse and fine step sizes. " +
                 "P, Toggle split on or off. " +
-                "T, Toggle showing the transmit frequency. " +
-                "Ctrl+Shift+M for Modern tuning.",
+                "T, Toggle showing the transmit frequency.",
                 text);
         }
 
         [Fact]
-        public void Modern_at_chatty_reads_the_step_values_not_just_the_words()
+        public void No_sentence_names_a_tuning_mode_or_a_switch()
         {
-            string text = TuningContextHelp.ComposeFrequencyField(
-                modern: true, chatty: true, switchKeyDisplay: "Ctrl+Shift+M",
-                coarseStep: "5 kilohertz", fineStep: "100 hertz",
-                cursorStepName: null, liveKeys: ContextRows(modern: true));
-
-            Assert.Equal(
-                "Modern tuning mode. Coarse step 5 kilohertz, fine step 100 hertz. " +
-                "Up / Down, Tune by your coarse step. " +
-                "Shift+Up / Shift+Down, Tune by your fine step. " +
-                "Alt+Left / Alt+Right, Make your coarse step smaller or larger. " +
-                "Shift+Left / Shift+Right, Make your fine step smaller or larger. " +
-                "Digits, Type a frequency, then Enter to apply. " +
-                "F, Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads). " +
-                "S, Choose both step sizes from a list. " +
-                "Shift+S, Speak the coarse and fine step sizes. " +
-                "P, Toggle split on or off. " +
-                "Ctrl+Shift+M switches to Classic tuning. " +
-                "Press Shift slash for every key on this field.",
-                text);
-        }
-
-        [Fact]
-        public void Modern_at_terse_reads_the_step_values_not_just_the_words()
-        {
-            string text = TuningContextHelp.ComposeFrequencyField(
-                modern: true, chatty: false, switchKeyDisplay: "Ctrl+Shift+M",
-                coarseStep: "5 kilohertz", fineStep: "100 hertz",
-                cursorStepName: null, liveKeys: ContextRows(modern: true));
-
-            Assert.Equal(
-                "Modern tuning. Coarse 5 kilohertz, fine 100 hertz. " +
-                "Up / Down, Tune by your coarse step. " +
-                "Shift+Up / Shift+Down, Tune by your fine step. " +
-                "Alt+Left / Alt+Right, Make your coarse step smaller or larger. " +
-                "Shift+Left / Shift+Right, Make your fine step smaller or larger. " +
-                "Digits, Type a frequency, then Enter to apply. " +
-                "F, Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads). " +
-                "S, Choose both step sizes from a list. " +
-                "Shift+S, Speak the coarse and fine step sizes. " +
-                "P, Toggle split on or off. " +
-                "Ctrl+Shift+M for Classic tuning.",
-                text);
+            foreach (bool chatty in new[] { true, false })
+            {
+                string text = TuningContextHelp.ComposeFrequencyField(
+                    chatty: chatty, coarseStep: "5 kilohertz", fineStep: "100 hertz",
+                    cursorStepName: "1 kilohertz", liveKeys: ContextRows());
+                Assert.DoesNotContain("Classic", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Modern", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("tuning mode", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Ctrl+Shift+M", text, StringComparison.Ordinal);
+            }
         }
 
         // ────────────────────────────────────────────────────────────────
@@ -275,28 +246,13 @@ namespace Radios.Tests
         // ────────────────────────────────────────────────────────────────
 
         [Fact]
-        public void An_unbound_switch_key_offers_the_menu_instead_of_quoting_nothing()
+        public void A_missing_cursor_name_still_says_both_steps_without_a_hole()
         {
             string text = TuningContextHelp.ComposeFrequencyField(
-                modern: true, chatty: false, switchKeyDisplay: null,
-                coarseStep: "5 kilohertz", fineStep: "100 hertz",
-                cursorStepName: null, liveKeys: ContextRows(modern: true));
+                chatty: true, coarseStep: "5 kilohertz", fineStep: "100 hertz",
+                cursorStepName: null, liveKeys: ContextRows());
 
-            Assert.Contains(
-                "The tuning mode switch is not bound to a key; the Slice menu switches to Classic tuning.",
-                text);
-            Assert.DoesNotContain("not bound switches", text);
-        }
-
-        [Fact]
-        public void A_missing_cursor_name_drops_the_sentence_not_the_grammar()
-        {
-            string text = TuningContextHelp.ComposeFrequencyField(
-                modern: false, chatty: true, switchKeyDisplay: "Ctrl+Shift+M",
-                coarseStep: "5 kilohertz", fineStep: "100 hertz",
-                cursorStepName: null, liveKeys: ContextRows(modern: false));
-
-            Assert.StartsWith("Classic tuning mode. Left / Right,", text);
+            Assert.StartsWith("Coarse step 5 kilohertz, fine step 100 hertz. Left / Right,", text);
             Assert.DoesNotContain("{digit}", text);
         }
 
@@ -312,17 +268,28 @@ namespace Radios.Tests
         /// runtime, and this pin makes the remaining hand-written rendering —
         /// the doc — fail a build instead of failing an operator.
         /// </summary>
-        [Theory]
-        [InlineData("Freq.Classic", "## JJ Flexible Home — Frequency Field Keys (Classic tuning mode)")]
-        [InlineData("Freq.Modern", "## JJ Flexible Home — Frequency Field Keys (Modern tuning mode)")]
-        public void The_keyboard_reference_shows_every_row_of_the_live_map(
-            string context, string heading)
+        // ONE map since #1430, but the doc still has its two sections, one
+        // per tuning mode, until Codex writes the Frequency field's page for
+        // the one model (Claude does not write help prose). Until then every
+        // row of the one map must be visible in the Frequency sections taken
+        // together; the test names the heading prefix, so it keeps working
+        // when the two become one.
+        [Fact]
+        public void The_keyboard_reference_shows_every_row_of_the_live_map()
         {
+            const string context = "Freq";
+            const string headingPrefix = "## JJ Flexible Home — Frequency Field Keys";
             string doc = HelpPages.Read("KeyboardReference.md");
-            int start = doc.IndexOf(heading, StringComparison.Ordinal);
-            Assert.True(start >= 0, "section heading not found: " + heading);
-            int end = doc.IndexOf("\n## ", start + heading.Length, StringComparison.Ordinal);
-            string section = Normalize(end < 0 ? doc.Substring(start) : doc.Substring(start, end - start));
+            var sections = new List<string>();
+            int start = doc.IndexOf(headingPrefix, StringComparison.Ordinal);
+            while (start >= 0)
+            {
+                int end = doc.IndexOf("\n## ", start + headingPrefix.Length, StringComparison.Ordinal);
+                sections.Add(end < 0 ? doc.Substring(start) : doc.Substring(start, end - start));
+                start = end < 0 ? -1 : doc.IndexOf(headingPrefix, end, StringComparison.Ordinal);
+            }
+            Assert.True(sections.Count > 0, "section heading not found: " + headingPrefix);
+            string section = Normalize(string.Join("\n", sections));
 
             foreach (var (key, description) in RowsFor(context))
             {

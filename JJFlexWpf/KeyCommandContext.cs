@@ -18,8 +18,10 @@ public class KeyCommandContext
 
     // ── UI mode ──
     /// <summary>
-    /// Returns the current UI mode as an integer matching VB UIMode enum:
-    /// 0 = Classic, 1 = Modern, 2 = Logging.
+    /// Returns the current UI mode as an integer matching
+    /// <see cref="MainWindow.UIMode"/>: 0 = the radio keys, 2 = Logging.
+    /// (1 was Modern tuning, and 0 Classic, until #1430 removed the tuning
+    /// modes; 1 is not reused.)
     /// </summary>
     public Func<int> GetActiveUIMode { get; init; } = () => 0;
 

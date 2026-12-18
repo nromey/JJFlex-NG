@@ -22,8 +22,8 @@ public sealed class LoggingModeKeyboardTests
 
         var window = (MainWindow)RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
         typeof(MainWindow).GetProperty(nameof(MainWindow.ActiveUIMode))!
-            .SetValue(window, MainWindow.UIMode.Modern);
-        int savedMode = (int)MainWindow.UIMode.Modern;
+            .SetValue(window, MainWindow.UIMode.Radio);
+        int savedMode = (int)MainWindow.UIMode.Radio;
         int fullFormOpens = 0;
 
         // The old VB wiring kept returning the persisted mode even after the

@@ -9,7 +9,8 @@ namespace JJFlexWpf.Tests;
 /// Ctrl+F1 on Home's Frequency field composes its own answer around the live
 /// tuning map, and until the 2026-12-12 words repair it named only the field's
 /// own rows, so the slice volume and pan chords every other Home help answer
-/// lists were missing there, in Classic and in Modern. These read the composed
+/// lists were missing there (then in Classic and in Modern, one field since
+/// #1430). These read the composed
 /// answer itself, with the '?' answer on the same field as the positive
 /// control. No window is built.
 /// </summary>
@@ -20,21 +21,18 @@ public sealed class FrequencyHelpUniversalKeysTests
     private static readonly string[] Chords = { "Ctrl+Shift+Up", "Ctrl+Shift+Down", "Ctrl+Shift+Left", "Ctrl+Shift+Right" };
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void Ctrl_F1_on_Frequency_names_the_slice_volume_and_pan_chords(bool modern, bool chatty)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Ctrl_F1_on_Frequency_names_the_slice_volume_and_pan_chords(bool chatty)
     {
         NoiseReductionPerChannelTests.AssertWindowless();
 
         // Positive control: the '?' answer on the same field already names them.
-        string question = KeyInventory.SpeakTextFor("Freq", "Frequency", modern);
+        string question = KeyInventory.SpeakTextFor("Freq", "Frequency");
         foreach (string chord in Chords)
             Assert.Contains(chord, question, StringComparison.Ordinal);
 
-        string answer = MainWindow.ComposeFrequencyFieldHelp(modern, chatty, null, 5000, 100,
-            modern ? null : "hundreds");
+        string answer = MainWindow.ComposeFrequencyFieldHelp(chatty, 5000, 100, "hundreds");
         foreach (string chord in Chords)
             Assert.Contains(chord, answer, StringComparison.Ordinal);
         Assert.Contains(KeyInventory.AnywhereInHomeText(), answer, StringComparison.Ordinal);
@@ -53,7 +51,7 @@ public sealed class FrequencyHelpUniversalKeysTests
         Assert.True(method >= 0);
         int end = src.IndexOf("internal static string ComposeFrequencyFieldHelp(", method, StringComparison.Ordinal);
         Assert.True(end > method);
-        Assert.Contains("return ComposeFrequencyFieldHelp(modern, chatty, switchDisplay, coarseHz, fineHz,",
+        Assert.Contains("return ComposeFrequencyFieldHelp(chatty, coarseHz, fineHz,",
             src.Substring(method, end - method), StringComparison.Ordinal);
     }
 

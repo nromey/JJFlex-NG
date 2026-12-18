@@ -770,9 +770,6 @@ public class KeyCommands
             // (Ctrl+Shift+M ate MemoryScan; Ctrl+Shift+F ate SpeakFrequency
             // AND SearchLog-in-Logging). Registered here they are visible,
             // rebindable, and scope-checked like everything else.
-            new(CommandValues.ToggleTuningMode, KeyTypes.Command, ToggleTuningModeHandler,
-                "Switch between Classic and Modern tuning mode", "Tuning mode", false, FunctionGroups.General, KeyScope.Global)
-                { Keywords = new[] { "tuning", "mode", "classic", "modern", "switch", "toggle" }, ShortActionLabel = "switch tuning mode" },
             new(CommandValues.ToggleLoggingMode, KeyTypes.Command, ToggleLoggingModeHandler,
                 "Enter or exit Logging mode", "Logging mode", false, FunctionGroups.General, KeyScope.Global)
                 { Keywords = new[] { "logging", "log", "mode", "enter", "exit", "toggle" }, ShortActionLabel = "switch logging mode" },
@@ -1295,21 +1292,6 @@ public class KeyCommands
     private void ShowMenusHandler() => _context.ShowMenus();
 
     // ── Former hard-wired meta-command handlers (QB Track H) ──
-
-    private void ToggleTuningModeHandler()
-    {
-        // ToggleUIMode silently no-ops in Logging mode — speak instead
-        // (no-silent-keystrokes: the chord did press, tell the user why
-        // nothing changed and what gets them out).
-        if (_context.GetActiveUIMode() == 2)
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Radios.Lexicon.Get("settings.tuning_mode.in_logging_mode"),
-                Radios.VerbosityLevel.Terse, true);
-            return;
-        }
-        _context.GetMainWindow()?.ToggleUIMode();
-    }
 
     private void ToggleLoggingModeHandler()
     {
@@ -2340,9 +2322,10 @@ public class KeyCommands
         // ── Shadowed: had a chord that never arrived. ──
         [CommandValues.MemoryScan] = new(UnboundReason.Shadowed,
             "Carried Ctrl+Shift+M for sprints and never once received it — the hard-wired "
-            + "ToggleUIMode meta-command consumed the chord at window level first (QB Track H "
-            + "shadow sweep, 2026-08-07). ToggleTuningMode owns Ctrl+Shift+M in the registry "
-            + "now, so this is honestly unbound instead of falsely bound."),
+            + "tuning-mode meta-command consumed the chord at window level first (QB Track H "
+            + "shadow sweep, 2026-08-07), and the tuning-mode switch then owned it in the "
+            + "registry. The tuning modes went on 2026-12-16, so Ctrl+Shift+M is free "
+            + "again; whether Memory Scan gets it back is not ruled."),
         [CommandValues.SpeakFrequency] = new(UnboundReason.Shadowed,
             "Claimed Ctrl+Shift+F by design intent from Sprint 15 and never received it — "
             + "ToggleFreqReadout consumed it at window level (same 2026-08-07 sweep). The F "
@@ -2550,7 +2533,6 @@ public class KeyCommands
 
         // Former hard-wired meta-commands (QB Track H, 2026-08-07) — same
         // chords they always had, now registry-owned and visible.
-        new(Keys.M | Keys.Control | Keys.Shift, CommandValues.ToggleTuningMode, KeyScope.Global),
         new(Keys.L | Keys.Control | Keys.Shift, CommandValues.ToggleLoggingMode, KeyScope.Global),
         new(Keys.F | Keys.Control | Keys.Shift, CommandValues.ToggleFreqReadout, KeyScope.Radio),
         new(Keys.F | Keys.Control | Keys.Alt, CommandValues.SpeakRXFilter, KeyScope.Radio),
@@ -2632,21 +2614,18 @@ public class KeyCommands
 
     /// <summary>
     /// Check if the given scope matches the current ActiveUIMode.
-    /// 5-scope matching:
-    ///   Classic mode (0) matches: Global, Radio, Classic
-    ///   Modern mode (1) matches:  Global, Radio, Modern
+    ///   The radio keys (0) match: Global, Radio
     ///   Logging mode (2) matches: Global, Logging
+    /// One radio state since the tuning modes went (#1430); Logging keeps 2.
     /// </summary>
     private bool ScopeMatchesMode(KeyScope scope)
     {
-        int mode = _context.GetActiveUIMode();
+        bool logging = _context.GetActiveUIMode() == 2;
         return scope switch
         {
             KeyScope.Global => true,
-            KeyScope.Radio => mode == 0 || mode == 1, // Classic or Modern
-            KeyScope.Classic => mode == 0,
-            KeyScope.Modern => mode == 1,
-            KeyScope.Logging => mode == 2,
+            KeyScope.Radio => !logging,
+            KeyScope.Logging => logging,
             _ => false
         };
     }
@@ -3307,23 +3286,13 @@ public class KeyCommands
     /// <summary>
     /// True when two scopes can be active at the same time, i.e. a shared
     /// key would be ambiguous. Mirrors ValidateKeyBindings and the runtime
-    /// ScopeMatchesMode logic: Global collides with everything; Radio
-    /// collides with Classic and Modern (they run simultaneously); Radio or
-    /// Classic or Modern never collide with Logging; Classic never collides
-    /// with Modern.
+    /// ScopeMatchesMode logic: Global collides with everything; Radio never
+    /// collides with Logging.
     /// </summary>
     public static bool ScopesCollide(KeyScope a, KeyScope b)
     {
         if (a == b) return true;
-        if (a == KeyScope.Global || b == KeyScope.Global) return true;
-        bool aRadioish = a is KeyScope.Radio or KeyScope.Classic or KeyScope.Modern;
-        bool bRadioish = b is KeyScope.Radio or KeyScope.Classic or KeyScope.Modern;
-        if (a == KeyScope.Logging || b == KeyScope.Logging) return false;
-        // Both radio-ish here. Radio overlaps Classic and Modern;
-        // Classic and Modern are mutually exclusive.
-        if (aRadioish && bRadioish)
-            return a == KeyScope.Radio || b == KeyScope.Radio;
-        return false;
+        return a == KeyScope.Global || b == KeyScope.Global;
     }
 
     /// <summary>
@@ -3613,7 +3582,7 @@ public class KeyCommands
                 return false;
             }
 
-            // Radio/Classic/Modern-scope commands need a connected radio.
+            // Radio-scope commands need a connected radio.
             // Without one, announce "no radio connected" instead of letting
             // the handler go silent (or worse, open a dialog with no radio,
             // which was the C.4d test failure 2026-04-28). Global scope works
@@ -3629,9 +3598,7 @@ public class KeyCommands
             // behavior including any necessary speech.
             if (_context.GetRigControl() == null &&
                 !kt.RunsWithoutRadio &&
-                (kt.Scope == Radios.KeyScope.Radio ||
-                 kt.Scope == Radios.KeyScope.Classic ||
-                 kt.Scope == Radios.KeyScope.Modern))
+                kt.Scope == Radios.KeyScope.Radio)
             {
                 Radios.ScreenReaderOutput.SpeakNoRadioConnected(kt.ShortActionLabel);
                 return true; // consumed — don't leak to other handlers

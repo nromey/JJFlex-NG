@@ -114,9 +114,10 @@ namespace Radios.Tests
         /// Numbers belonging to commands that have been retired. They stay
         /// burned forever: a KeyDefs.xml written before the removal still
         /// carries them, and reusing one would hand an old binding to a new
-        /// command. Empty today.
+        /// command. 116 is the first: the tuning-mode switch (Ctrl+Shift+M),
+        /// retired with the tuning modes (#1430, 2026-12-17).
         /// </summary>
-        private static readonly int[] ReservedRetiredNumbers = Array.Empty<int>();
+        private static readonly int[] ReservedRetiredNumbers = { 116 };
 
         [Fact]
         public void AddingACommandDoesNotDisturbExistingOnes()
@@ -176,8 +177,9 @@ namespace Radios.Tests
             // Track F, which appended SpeakVersion = 121 for the Ctrl+J, Alt+V
             // build chord (#269). Bump this deliberately when a command is
             // added; a test that counts is how an accidental renumbering gets
-            // noticed.
-            Assert.Equal(142, names.Length);
+            // noticed. 141 since #1430 (2026-12-17) retired ToggleTuningMode
+            // (116, burned in ReservedRetiredNumbers): a removal, counted.
+            Assert.Equal(141, names.Length);
         }
     }
 }

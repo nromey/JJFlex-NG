@@ -99,10 +99,11 @@ public sealed class RepeaterOffsetMarkTests : IDisposable
     {
         string main = File.ReadAllText(Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "MainWindow.xaml.cs"));
         Assert.Contains("FreqOut.WriteMark(\"Freq\", RigControl.ShownFrequencyOffsetMark);", main);
-        // Both layouts, Classic and Modern, give the frequency field its mark's place.
+        // The slice row gives the frequency field its mark's place (one
+        // layout since #1430; Classic and Modern both did until then).
         int marked = main.Split("DisplayField(\"Freq\", 12, \"\", \"\")").Skip(1)
             .Count(after => after[..Math.Min(after.Length, 200)].Contains("MarkWidth = 1"));
-        Assert.Equal(2, marked);
+        Assert.Equal(1, marked);
 
         string braille = File.ReadAllText(Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "BrailleStatusEngine.cs"));
         Assert.Contains("FrequencyCells(freq, wide, _rig.ShownFrequencyOffsetMark)", braille);

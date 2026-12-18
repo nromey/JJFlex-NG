@@ -54,10 +54,14 @@ namespace Radios.KeyOwnership
     /// The application's operating mode — the axis <see cref="KeyScope"/>
     /// already describes. Interaction context is a second, independent axis.
     /// </summary>
+    /// <remarks>
+    /// Two states since the tuning modes went (#1430, ruled 2026-12-16): the
+    /// radio keys, and Logging. Logging keeps the number it always had; 1, which
+    /// was Modern, is not reused, so a stale number can never read as Logging.
+    /// </remarks>
     public enum OperatingMode
     {
-        Classic = 0,
-        Modern = 1,
+        Radio = 0,
         Logging = 2,
     }
 
@@ -181,12 +185,10 @@ namespace Radios.KeyOwnership
     /// <summary>The tuning state a tune command's step is read from. Field identity is never part of it.</summary>
     public sealed record TuningContext
     {
-        /// <summary>Modern tuning mode's coarse step, in hertz.</summary>
+        /// <summary>The operator's coarse step, in hertz.</summary>
         public long CoarseStepHz { get; init; }
-        /// <summary>Modern tuning mode's fine step, in hertz.</summary>
+        /// <summary>The operator's fine step, in hertz.</summary>
         public long FineStepHz { get; init; }
-        /// <summary>Classic tuning mode's selected-digit multiplier, in hertz.</summary>
-        public long ClassicDigitHz { get; init; }
     }
 
     /// <summary>An operation this application started on a key-down and that a key-up must end (push-to-talk).</summary>
@@ -231,7 +233,7 @@ namespace Radios.KeyOwnership
         /// <summary>The explicit layer, or null.</summary>
         public KeyLayerState? Layer { get; init; }
 
-        public OperatingMode Mode { get; init; } = OperatingMode.Modern;
+        public OperatingMode Mode { get; init; } = OperatingMode.Radio;
 
         public RadioFacts Radio { get; init; } = RadioFacts.Disconnected;
 

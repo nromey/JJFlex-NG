@@ -82,14 +82,11 @@ namespace Radios.Tests
             AssertTunedOnce(fake, decision, "home.tune-up", +1000, +1);
         }
 
-        [Theory]
-        [MemberData(nameof(NamedFields))]
-        public void Classic_tuning_mode_steps_by_the_selected_digit_whichever_field_has_focus(string field)
-        {
-            var fake = new FakeActions();
-            var decision = fake.Press(OnHome(field, Bare(GestureKey.Down)) with { Mode = OperatingMode.Classic });
-            AssertTunedOnce(fake, decision, "home.tune-down", -100, -1);
-        }
+        // Classic_tuning_mode_steps_by_the_selected_digit_whichever_field_has_focus
+        // stood here, and is DELETED ON PURPOSE (#1430): Classic tuning mode is
+        // gone, and the arbiter's Classic rule (the digit step on every field)
+        // with it. The digit under the cursor is the Frequency field's own
+        // step now, which is a field key, not an arbiter rule (design 4.2).
 
         [Fact]
         public void The_tuning_step_comes_from_the_tuning_state_and_nothing_else()
@@ -97,7 +94,7 @@ namespace Radios.Tests
             var fake = new FakeActions();
             var s = OnHome("home.slice-operations", Bare(GestureKey.Up)) with
             {
-                Tuning = new TuningContext { CoarseStepHz = 5000, FineStepHz = 1, ClassicDigitHz = 10 },
+                Tuning = new TuningContext { CoarseStepHz = 5000, FineStepHz = 1 },
             };
             AssertTunedOnce(fake, fake.Press(s), "home.tune-up", +5000, +1);
         }

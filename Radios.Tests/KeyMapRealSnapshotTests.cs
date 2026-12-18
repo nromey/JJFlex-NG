@@ -101,15 +101,27 @@ namespace Radios.Tests
                 + $"{verdict.FirstSlippedId}. If a default at or near 96 was deliberately "
                 + "reassigned, update this expectation consciously.");
 
-            Assert.True(verdict.SlippedByOne == 19,
-                $"Expected the 19 evidence-backed slips measured against the frozen defaults "
+            // 18 since #1430 (2026-12-17): the tuning-mode switch (command 116,
+            // Ctrl+Shift+M) was removed with the tuning modes, so its row in
+            // the slipped range no longer has a default to slip against. A
+            // deliberate default removal, counted consciously.
+            Assert.True(verdict.SlippedByOne == 18,
+                $"Expected the 18 evidence-backed slips measured against the frozen defaults "
                 + $"(3 more of the original 22 are untracked zero-key rows), got "
                 + $"{verdict.SlippedByOne}. A deliberate default reassignment in the slipped "
                 + "range decays this count — update it consciously if so. " + verdict.Describe());
 
-            Assert.True(verdict.Unexplained == 0,
-                "Every mismatch in this file is explained by the insertion; an unexplained one "
-                + "means either a default changed (update the counts) or the detector drifted. "
+            // ONE unexplained since #1430 (2026-12-17), and it is the removal,
+            // not drift: snapshot row 115 carries Ctrl+Shift+M, which was the
+            // default of 116 (the tuning-mode switch) one number above it.
+            // With 116 gone there is no neighbour whose default it matches, so
+            // the detector rightly cannot call it a slip any more. A file this
+            // damaged keeps that one stale binding on Start Audio Check rather
+            // than having it corrected silently; reported, not changed here.
+            Assert.True(verdict.Unexplained == 1,
+                "Every mismatch in this file but one is explained by the insertion; the one is "
+                + "row 115's Ctrl+Shift+M, the removed tuning-mode switch's default. A different "
+                + "count means either a default changed (update the counts) or the detector drifted. "
                 + verdict.Describe());
         }
 

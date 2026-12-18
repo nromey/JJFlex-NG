@@ -916,5 +916,12 @@ namespace Radios.Speech
         /// the offset covers an unheard older one.
         /// </summary>
         public const string RepeaterOffset = "repeater-offset";
+
+        /// <summary>
+        /// Leaving Logging mode for the radio keys (#1430: there is one radio
+        /// state now, so the sentence no longer names a tuning mode). A newer
+        /// change of mode covers an unheard older one.
+        /// </summary>
+        public const string OperatingModeChange = "operating-mode-change";
     }
 }

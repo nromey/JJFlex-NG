@@ -7,14 +7,17 @@ namespace Radios.Tests
     /// <summary>
     /// Noel's ruling, 2026-10-25 20:51: "I'd allow it to work anywhere if it
     /// applies i.e. if it's in the correct tuning mode. In classic mode, it'd
-    /// say shift s does nothing." So Shift+S speaks both step sizes from any
-    /// Home field in Modern tuning, and in Classic falls to the existing
-    /// dead-key answer. MenuShortcutAgreementTests holds the menu's
-    /// "Speak Current Step, Shift+S" to this same branch.
+    /// say shift s does nothing." It applied in Modern tuning only, and so in
+    /// Classic it fell to the dead-key answer. The tuning modes went with
+    /// #1430 (ruled 2026-12-16), every operator has the two steps, so it
+    /// applies everywhere: Shift+S speaks both step sizes from any Home field.
+    /// These were rewritten on purpose from the two-mode form.
+    /// MenuShortcutAgreementTests holds the menu's "Speak Current Step,
+    /// Shift+S" to this same branch.
     /// </summary>
     /// <remarks>
     /// From source and the field-map scan, because the handlers need a WPF key
-    /// event. Pressing Shift+S on S Meter in both tuning modes is the bench's.
+    /// event. Pressing Shift+S on S Meter is the bench's.
     /// </remarks>
     public sealed class HomeShiftSStepsTests
     {
@@ -22,37 +25,36 @@ namespace Radios.Tests
             SourceMember.CSharpBlock(source, signature);
 
         [Fact]
-        public void Shift_S_is_a_universal_Home_key_in_Modern_tuning_only()
+        public void Shift_S_is_a_universal_Home_key_with_no_mode_test()
         {
             string src = FieldKeyMapScan.ReadSource(FieldKeyMapScan.HandlersFile);
             string universal = Body(src, "private bool TryHandleUniversalHomeKey(KeyEventArgs e, bool numberEntryActive = false)");
-            const string branch = "if (key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift && _window.FreqOut.IsModernMode)";
+            const string branch = "if (key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift)";
             int at = universal.IndexOf(branch, StringComparison.Ordinal);
-            Assert.True(at >= 0, "Shift+S is no longer a universal Home key gated on Modern tuning");
+            Assert.True(at >= 0, "Shift+S is no longer a universal Home key");
             Assert.Contains("SpeakCurrentStepFromMenu();", SourceMember.CSharpAt(universal, at));
+            Assert.DoesNotContain("IsModernMode", universal);
 
-            // One home: the Modern Frequency field keeps no copy of its own.
-            string modern = Body(src, "public void AdjustFreqModern(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
-            Assert.DoesNotContain("key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift", modern);
-            Assert.Contains("TryHandleUniversalHomeKey(e, numberEntryActive: _inQuickType);", modern);
+            // One home: the Frequency field keeps no copy of its own.
+            string freq = Body(src, "public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
+            Assert.DoesNotContain("key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift", freq);
+            Assert.Contains("TryHandleUniversalHomeKey(e, numberEntryActive: _inQuickType);", freq);
         }
 
         [Fact]
-        public void In_Classic_tuning_Shift_S_reaches_the_dead_key_answer()
+        public void Every_field_claims_Shift_S_and_none_behind_a_state()
         {
-            // Classic is not claimed by the branch above, so every field handler
-            // goes on to AnnounceDeadHomeKey, whose answer names the chord and
-            // the field ("Shift S does nothing on ..."). The scan sees the claim
-            // gated, by the window's tuning mode, on every field.
+            // The scan saw the claim gated by the window's tuning mode on every
+            // field until #1430; ungated now, on every field.
             var fields = FieldKeyMapScan.ScanRepository().Fields;
             Assert.True(fields.Count >= 15);
             foreach (var f in fields)
-                Assert.Contains(f.Claims, c => c.Binding.Display == "Shift+S" && c.StateGated);
+                Assert.Contains(f.Claims, c => c.Binding.Display == "Shift+S" && !c.StateGated);
 
             string inventory = FieldKeyMapScan.ReadSource(FieldKeyMapScan.InventoryFile);
             Assert.Contains("new(\"Home\", \"Any Home field\", \"Shift+S\"", inventory);
             // The Frequency field keeps its own row too (orchestrator, 2026-10-25): its help reads the step values beside it.
-            Assert.Contains("new(\"Freq.Modern\", \"Frequency field (Modern tuning)\", \"Shift+S\"", inventory);
+            Assert.Contains("new(\"Freq\", \"Frequency field\", \"Shift+S\"", inventory);
         }
     }
 }

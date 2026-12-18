@@ -185,9 +185,10 @@ public static class KeyInventory
         // 2026-10-25 19:31), decided by context: on Frequency, once a digit
         // has been typed, number entry owns them and period is the decimal
         // point. DRAFT PROSE: awaiting Noel.
-        // Shift+S left the Modern Frequency field for every field, in Modern
-        // tuning only (Noel, 2026-10-25 20:51). DRAFT PROSE: awaiting Noel.
-        new("Home", "Any Home field", "Shift+S", "Speak the coarse and fine step sizes (Modern tuning)",
+        // Shift+S left the Modern Frequency field for every field (Noel,
+        // 2026-10-25 20:51), and for everyone since the tuning modes went
+        // (#1430). DRAFT PROSE: awaiting Codex.
+        new("Home", "Any Home field", "Shift+S", "Speak the coarse and fine step sizes",
             new[] { "step", "speak", "coarse", "fine" }),
         new("Home", "Any Home field", "Period", "Create a new slice; on Frequency, only before you type a digit",
             new[] { "slice", "create", "new", "add", "period" }),
@@ -196,7 +197,7 @@ public static class KeyInventory
     };
 
     // Per-field tables. Context keys match FrequencyDisplay.DisplayField.Key.
-    // Freq differs between Classic and Modern tuning — two contexts.
+    // One Frequency context since the tuning modes went (#1430, 2026-12-16).
     private static readonly FixedKeyEntry[] FieldKeys =
     {
         // ── Slice field ──
@@ -249,69 +250,48 @@ public static class KeyInventory
         new("SliceOps", "Slice operations field", "T", "Make this slice the transmit slice",
             new[] { "transmit", "tx", "slice" }),
 
-        // ── Frequency field, Classic tuning ──
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Up / Down", "Tune by the digit under the cursor",
+        // ── Frequency field ──
+        //
+        // One context since the tuning modes went (#1430). These rows are the
+        // keys the field has after the sweep: Classic's digit keys, with
+        // Modern's step keys (S, Shift+S, and the sizing chords) for everyone.
+        // Order matters — Ctrl+F1 reads them in sequence. DRAFT PROSE for the
+        // rows new to this context (S, Shift+S, the sizing pairs, which were
+        // Modern's wording): awaiting Codex.
+        new("Freq", "Frequency field", "Up / Down", "Tune by the digit under the cursor",
             new[] { "tune", "frequency", "cursor", "digit" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "U / D", "Tune up or down (same as Up and Down)",
+        new("Freq", "Frequency field", "U / D", "Tune up or down (same as Up and Down)",
             new[] { "tune", "frequency" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Digits", "Type a frequency, then Enter to apply",
-            new[] { "frequency", "enter", "type", "digits" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "K", "Round to the nearest kilohertz",
-            new[] { "round", "kilohertz", "khz" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Plus then digits", "Set a step multiplier for Up and Down",
-            new[] { "step", "multiplier", "plus" }),
-        // The key exists to answer, not to act: it speaks "Step entry uses
-        // plus only". Declared (#358) because the operator who reaches for
-        // Minus is exactly the one who needs to hear that sentence, and no
-        // surface mentioned the key at all.
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Minus", "Reminds you that step entry uses Plus only",
-            new[] { "step", "minus", "plus", "multiplier" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "F", "Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads)",
-            new[] { "frequency", "speak", "read", "transmit", "split", "slice" }),
-        // P carries split in BOTH tuning modes (#344) — the Jim-era S only
-        // turned split on, and S means the step picker in Modern, so one
-        // letter taught two lessons across a mode boundary.
-        new("Freq.Classic", "Frequency field (Classic tuning)", "P", "Toggle split on or off",
-            new[] { "split", "toggle", "on", "off" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "T", "Toggle showing the transmit frequency",
-            new[] { "transmit", "frequency", "show", "tx" }),
-
-        // ── Frequency field, Modern tuning ──
-        //
-        // One rule holds the four arrow rows together (#302): VERTICAL TUNES,
-        // HORIZONTAL SIZES; PLAIN IS COARSE, MODIFIED IS FINE. Learning either
-        // half teaches the other. The coarse SIZING pair carries Alt because
-        // bare Left / Right is the HomeNav cursor row and belongs to the whole
-        // Home surface in both tuning modes; the fine sizing pair keeps plain
-        // Shift so it mirrors Shift+Up / Shift+Down exactly.
-        //
-        // Order matters here — these rows are read out in sequence by Ctrl+F1.
-        // Tune first, then size, then the ways to type, hear and set.
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Up / Down", "Tune by your coarse step",
-            new[] { "tune", "coarse", "step" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Shift+Up / Shift+Down", "Tune by your fine step",
-            new[] { "tune", "fine", "step" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Alt+Left / Alt+Right", "Make your coarse step smaller or larger",
+        new("Freq", "Frequency field", "Alt+Left / Alt+Right", "Make your coarse step smaller or larger",
             new[] { "step", "coarse", "size", "smaller", "larger", "bigger", "change", "set",
                     "increment", "tuning", "alt" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Shift+Left / Shift+Right", "Make your fine step smaller or larger",
+        new("Freq", "Frequency field", "Shift+Left / Shift+Right", "Make your fine step smaller or larger",
             new[] { "step", "fine", "size", "smaller", "larger", "bigger", "change", "set",
                     "increment", "tuning", "shift" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Digits", "Type a frequency, then Enter to apply",
+        new("Freq", "Frequency field", "Digits", "Type a frequency, then Enter to apply",
             new[] { "frequency", "enter", "type", "digits" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "F", "Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads)",
+        new("Freq", "Frequency field", "K", "Round to the nearest kilohertz",
+            new[] { "round", "kilohertz", "khz" }),
+        new("Freq", "Frequency field", "Plus then digits", "Set a step multiplier for Up and Down",
+            new[] { "step", "multiplier", "plus" }),
+        // The key exists to answer, not to act: it speaks "Step entry uses
+        // plus only" (#358).
+        new("Freq", "Frequency field", "Minus", "Reminds you that step entry uses Plus only",
+            new[] { "step", "minus", "plus", "multiplier" }),
+        new("Freq", "Frequency field", "F", "Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads)",
             new[] { "frequency", "speak", "read", "transmit", "split", "slice" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "S", "Choose both step sizes from a list",
+        new("Freq", "Frequency field", "S", "Choose both step sizes from a list",
             new[] { "step", "steps", "size", "sizes", "coarse", "fine", "choose", "pick", "set",
                     "list", "picker", "tuning" }),
-        // Kept on the Frequency field's own list too: the key still works there,
-        // and that field's help reads the step values beside it (TuningContextHelp).
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Shift+S", "Speak the coarse and fine step sizes",
+        // Kept on the Frequency field's own list too: the field's help reads
+        // the step values beside it (TuningContextHelp).
+        new("Freq", "Frequency field", "Shift+S", "Speak the coarse and fine step sizes",
             new[] { "step", "speak", "coarse", "fine" }),
-        // Same letter, same toggle, as Classic (#344) — split must not change
-        // meaning across a mode boundary that is only about how you tune.
-        new("Freq.Modern", "Frequency field (Modern tuning)", "P", "Toggle split on or off",
+        // P carries split (#344) — the Jim-era S only turned split on.
+        new("Freq", "Frequency field", "P", "Toggle split on or off",
             new[] { "split", "toggle", "on", "off" }),
+        new("Freq", "Frequency field", "T", "Toggle showing the transmit frequency",
+            new[] { "transmit", "frequency", "show", "tx" }),
 
         // ── S Meter field ──
         new("SMeter", "S Meter field", "Space", "Speak the current S meter reading, or forward power while transmitting",
@@ -411,11 +391,11 @@ public static class KeyInventory
         new("Mode", "Mode field", "Down", "Previous mode",
             new[] { "mode", "previous", "change", "cycle" }),
 
-        // ── Mute field (Classic and, since #753, Modern) ──
+        // ── Mute field (#753) ──
         new("Mute", "Mute field", "Space or M", "Toggle mute",
             new[] { "mute", "toggle" }),
 
-        // ── Volume field (Classic and, since the 2026-10-25 bench ruling, Modern) ──
+        // ── Volume field (the 2026-10-25 bench ruling) ──
         new("Volume", "Volume field", "Up / Down", "Adjust volume",
             new[] { "volume", "adjust", "gain" }),
     };
@@ -462,7 +442,7 @@ public static class KeyInventory
     };
 
     // ────────────────────────────────────────────────────────────────
-    //  Filter bracket chords (active in Classic and Modern tuning modes).
+    //  Filter bracket chords (active wherever the radio keys are).
     // ────────────────────────────────────────────────────────────────
     private static readonly FixedKeyEntry[] FilterChords =
     {
@@ -1579,18 +1559,12 @@ public static class KeyInventory
     // ────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Map a runtime field key + tuning mode to the inventory context.
-    /// </summary>
-    private static string ContextFor(string fieldKey, bool modern) =>
-        fieldKey == "Freq" ? (modern ? "Freq.Modern" : "Freq.Classic") : fieldKey;
-
-    /// <summary>
     /// Build the HelpItems list for a home field — field-specific keys first,
     /// then the universal Home keys. Feeds the ShowHelpDialog per-field help.
     /// </summary>
-    public static List<(string key, string description)> HelpItemsFor(string fieldKey, bool modern)
+    public static List<(string key, string description)> HelpItemsFor(string fieldKey)
     {
-        var context = ContextFor(fieldKey, modern);
+        var context = fieldKey;
         // SpokenKey throughout: ShowHelpDialog renders each row as ONE string
         // that is both drawn and read aloud, so whatever goes in the key column
         // has to survive a screen reader with punctuation set low (#303).
@@ -1610,28 +1584,24 @@ public static class KeyInventory
     }
 
     /// <summary>
-    /// The rows Ctrl+F1 reads on the Frequency field (#184): the live map for
-    /// the current tuning mode, verbatim from the same tables that drive
-    /// every other key surface. In Classic the cursor-movement row is
-    /// prepended, because in Classic the cursor position IS the tuning step
-    /// and the movement keys are the thing that sets it — a Classic map that
-    /// never mentions Left and Right teaches half the mode.
+    /// The rows Ctrl+F1 reads on the Frequency field (#184): the field's map,
+    /// verbatim from the same tables that drive every other key surface. The
+    /// cursor-movement row is prepended, because the cursor position IS the
+    /// tuning step and the movement keys are the thing that sets it — a map
+    /// that never mentions Left and Right teaches half the field.
     /// </summary>
-    public static List<(string key, string description)> FrequencyContextRows(bool modern)
+    public static List<(string key, string description)> FrequencyContextRows()
     {
         var rows = FieldKeys
-            .Where(e => e.Context == (modern ? "Freq.Modern" : "Freq.Classic"))
+            .Where(e => e.Context == "Freq")
             .Select(e => (e.KeyDisplay, e.Description))
             .ToList();
-        if (!modern)
-        {
-            // Pulled by key display rather than duplicated, so the wording has
-            // exactly one home. TuningContextHelpTests holds the positive
-            // control proving this lookup still finds its row.
-            var leftRight = HomeNavigation.FirstOrDefault(e => e.KeyDisplay == "Left / Right");
-            if (leftRight != null)
-                rows.Insert(0, (leftRight.KeyDisplay, leftRight.Description));
-        }
+        // Pulled by key display rather than duplicated, so the wording has
+        // exactly one home. TuningContextHelpTests holds the positive
+        // control proving this lookup still finds its row.
+        var leftRight = HomeNavigation.FirstOrDefault(e => e.KeyDisplay == "Left / Right");
+        if (leftRight != null)
+            rows.Insert(0, (leftRight.KeyDisplay, leftRight.Description));
         return rows;
     }
 
@@ -1644,9 +1614,9 @@ public static class KeyInventory
     /// universal keys. One string so a screen reader user hears it as a
     /// single utterance they can interrupt.
     /// </summary>
-    public static string SpeakTextFor(string fieldKey, string fieldLabel, bool modern)
+    public static string SpeakTextFor(string fieldKey, string fieldLabel)
     {
-        var context = ContextFor(fieldKey, modern);
+        var context = fieldKey;
         var sb = new StringBuilder();
         var specific = FieldKeys.Where(e => e.Context == context).ToList();
         sb.Append("Keys on ").Append(fieldLabel).Append(": ");
