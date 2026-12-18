@@ -1281,6 +1281,15 @@ public class FreqOutHandlers
     }
 
     /// <summary>
+    /// <see cref="TypedTuneAnswerStale"/> against the window's radio NOW: for
+    /// a JJ key layer's put-back, checked on the window's thread as its answer
+    /// is delivered (#1429, the steps 6 to 8 repair round 2, repair 3), as the
+    /// typed entry checks its own.
+    /// </summary>
+    internal string? TuneAnswerStaleNow(FlexBase.TypedTune tune, FlexBase.TuneAnswer answer) =>
+        TypedTuneAnswerStale(Rig, tune, answer);
+
+    /// <summary>
     /// What a typed frequency's answer is said as (J28). Pure, so it can be
     /// tested without a window. Refused: the refusal sound and "Unable to tune
     /// this frequency" (Terse and Chatty both, Noel's wording; Chatty's slot is

@@ -6589,6 +6589,9 @@ public class KeyCommands
         // Shift+letter jump keeps what was done on the old slice (the audio
         // layer's rule) and starts again on the new one.
         var frequency = new LayerFrequencyUndo(rig, tuning, FlexBase.TuneTarget.Shown);
+        // This visit, once entered (repair round 2, repair 3): a late answer to
+        // its Escape never says the layer closed while a newer visit is open.
+        Radios.ValueSubLayer? visit = null;
         int startCoarse = tuning.CoarseTuneStep, startFine = tuning.FineTuneStep;
         bool? startDebounce = config?.TuneDebounceEnabled;
         bool othersPutBack = false;
@@ -6611,7 +6614,7 @@ public class KeyCommands
                 SetTuneDebounce(config, d);
                 othersPutBack = true;
             }
-            back = frequency.PutBack(later => SayLayerEscapeLater("tuning", Escaped(later)));
+            back = frequency.PutBack(later => SayLayerEscapeLater("tuning", visit, later, Escaped));
         };
 
         bool TuningKeys(Keys k) => frequency.Key(() => TuningKey(k));
@@ -6690,6 +6693,8 @@ public class KeyCommands
         };
 
         _valueLayer = Radios.ValueSubLayer.Enter(def);
+        visit = _valueLayer;
+        _layerVisits["tuning"] = visit;
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -6777,6 +6782,7 @@ public class KeyCommands
         // slice and put back the other.
         const FlexBase.TuneTarget onSlice = FlexBase.TuneTarget.Receive;
         var frequency = new LayerFrequencyUndo(rig, tuning, onSlice);
+        Radios.ValueSubLayer? visit = null;   // this visit, once entered (repair round 2, repair 3)
         var back = LayerFrequencyUndo.Back.Unchanged;
 
         string Escaped(LayerFrequencyUndo.Back what) => LayerEscapeWords(what,
@@ -6784,7 +6790,7 @@ public class KeyCommands
 
         Action Restore() => () =>
         {
-            back = frequency.PutBack(later => SayLayerEscapeLater("band", Escaped(later)));
+            back = frequency.PutBack(later => SayLayerEscapeLater("band", visit, later, Escaped));
         };
 
         bool BandKeys(Keys k) => frequency.Key(() => BandKey(k));
@@ -6876,6 +6882,8 @@ public class KeyCommands
         };
 
         _valueLayer = Radios.ValueSubLayer.Enter(def);
+        visit = _valueLayer;
+        _layerVisits["band"] = visit;
     }
 
     /// <summary>
@@ -6920,11 +6928,58 @@ public class KeyCommands
     }
 
     /// <summary>
-    /// A layer's Escape, answered by the radio after the layer closed: said
-    /// on the layer's status subject, as Escape itself is.
+    /// What an earlier visit's late Escape answer says while a newer visit of
+    /// the same layer is open (#1429, the steps 6 to 8 repair round 2, repair
+    /// 3): what became of the frequency, never that the layer closed, and
+    /// nothing at all when it is back as the Escape intended. DRAFT: the
+    /// existing refusal and no-answer sentences with the closing part left
+    /// empty.
     /// </summary>
-    private static void SayLayerEscapeLater(string layerId, string text)
+    internal static string LayerEscapeWordsForAnEarlierVisit(LayerFrequencyUndo.Back back)
     {
+        switch (back)
+        {
+            case LayerFrequencyUndo.Back.Refused:
+                EarconPlayer.LeaderInvalidTone();
+                return Radios.Lexicon.Get("settings.layer_restore.refused", ("closed", "")).TrimEnd();
+            case LayerFrequencyUndo.Back.NoAnswerYet:
+                return Radios.Lexicon.Get("settings.layer_restore.no_answer", ("closed", "")).TrimEnd();
+            default:
+                return "";
+        }
+    }
+
+    /// <summary>
+    /// The visit of each JJ key layer entered last, by the layer's id (repair
+    /// round 2, repair 3): the tuning and band layers note theirs.
+    /// </summary>
+    private readonly Dictionary<string, Radios.ValueSubLayer> _layerVisits = new();
+
+    /// <summary>
+    /// Whether a visit of <paramref name="layerId"/> other than
+    /// <paramref name="visit"/> is the live layer now.
+    /// </summary>
+    internal bool NewerVisitOpen(string layerId, Radios.ValueSubLayer? visit)
+    {
+        var live = _valueLayer;
+        return live != null && live.IsLive && !ReferenceEquals(live, visit)
+            && _layerVisits.TryGetValue(layerId, out var latest) && ReferenceEquals(latest, live);
+    }
+
+    /// <summary>
+    /// A layer's Escape, answered by the radio after the layer closed: said
+    /// on the layer's status subject, as Escape itself is. On the window's
+    /// thread. While a newer visit of the same layer is open, the earlier
+    /// visit's answer never says the layer closed (repair round 2, repair 3).
+    /// </summary>
+    private void SayLayerEscapeLater(string layerId, Radios.ValueSubLayer? visit, LayerFrequencyUndo.Back back,
+        Func<LayerFrequencyUndo.Back, string> escaped)
+    {
+        bool newer = NewerVisitOpen(layerId, visit);
+        string text = newer ? LayerEscapeWordsForAnEarlierVisit(back) : escaped(back);
+        if (newer)
+            JJTrace.Tracing.TraceLine("SayLayerEscapeLater(" + layerId + "): an earlier visit's " + back
+                + " while a newer visit is open; said without the closing", System.Diagnostics.TraceLevel.Info);
         if (string.IsNullOrEmpty(text)) return;
         Radios.ScreenReaderOutput.Speak(text, Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Terse,
             subject: Radios.Speech.SpeechSubject.ValueLayerStatus(layerId));

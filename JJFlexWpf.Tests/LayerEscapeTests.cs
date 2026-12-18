@@ -473,6 +473,99 @@ public sealed class LayerEscapeTests : IDisposable
         Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
     }
 
+    // ---------------- Repair round 2, repair 3: the visit an answer belongs to ----------------
+    //
+    // The layers recheck of repair round 1 (Codex's blocker 2): Escape, then
+    // the same layer opened again before the radio answers the put-back, and
+    // the late answer said "layer closed" while the new visit was open.
+
+    /// <summary>Escape with the put-back waiting, then open the same layer again on the same key table.</summary>
+    private static void EscapeAndReopen(TuningDoorTargetTests.Station s, KeyCommands commands, string layer)
+    {
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Equal((0, 14_100_000UL), s.Tunes()[^1]);
+        Press(commands, Keys.J | Keys.Control);
+        Press(commands, layer == "T" ? Keys.T : Keys.B);
+        Assert.NotNull(commands.LiveValueLayer);
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_earlier_visit_s_late_acknowledgement_says_nothing_while_the_layer_is_open_again(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        EscapeAndReopen(s, commands, layer);
+        var live = commands.LiveValueLayer;
+        Assert.Null(SpokenAfter(() => s.AnswerLastTune(ok: true)));
+        Assert.Same(live, commands.LiveValueLayer);             // the new visit is untouched
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_earlier_visit_s_late_refusal_says_what_happened_but_never_that_the_layer_closed(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        EscapeAndReopen(s, commands, layer);
+        string? said = SpokenAfter(() => s.AnswerLastTune(ok: false));
+        Assert.Equal(Lexicon.Get("settings.layer_restore.refused", ("closed", "")).TrimEnd(), said);
+        Assert.DoesNotContain(Closed(layer), said!, StringComparison.OrdinalIgnoreCase);
+        Assert.NotNull(commands.LiveValueLayer);
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_earlier_visit_s_no_answer_says_what_happened_but_never_that_the_layer_closed(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        EscapeAndReopen(s, commands, layer);
+        string? said = SpokenAfterWaiting(s.ElapseWaits);
+        Assert.Equal(Lexicon.Get("settings.layer_restore.no_answer", ("closed", "")).TrimEnd(), said);
+        Assert.DoesNotContain(Closed(layer), said!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The control: once the newer visit has closed too, the earlier visit's
+    /// late answer says the layer closed, which is true again.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_earlier_visit_s_late_answer_after_the_newer_visit_closed_says_the_layer_closed(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        EscapeAndReopen(s, commands, layer);
+        Press(commands, Keys.Return);                           // the newer visit keeps and closes
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    /// <summary>
+    /// Checked again when the window delivers it, as the typed entry is: a
+    /// put-back answered after the window's radio is no longer the rig the
+    /// layer opened on says nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_late_answer_for_a_radio_the_window_no_longer_holds_is_not_said(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        var other = new ReportingRadio();
+        _owned.Add(other);
+        s.Main.RigControl = other.Rig;
+        Assert.Null(SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
     // ---------------- Controls ----------------
 
     [Theory]

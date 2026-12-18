@@ -180,8 +180,19 @@ internal sealed class LayerFrequencyUndo
                 }
                 _tuning.OnWindowThread(() =>
                 {
-                    if (back == Back.Accepted) _tuning.InitializeBandTracking(hz);
-                    later(back);
+                    // Checked again as the window delivers it (repair round 2,
+                    // repair 3), as the typed entry does: the window's radio, the
+                    // request, and for an acceptance the slice's frequency and
+                    // the selection. The visit is the caller's to check.
+                    Back delivered = back;
+                    if (delivered != Back.Stale && tune != null && _tuning.TuneAnswerStaleNow(tune, answer) is string late)
+                    {
+                        Tracing.TraceLine("LayerFrequencyUndo: the radio's " + answer + " is not said - " + late
+                            + " (at delivery)", TraceLevel.Info);
+                        delivered = Back.Stale;
+                    }
+                    if (delivered == Back.Accepted) _tuning.InitializeBandTracking(hz);
+                    later(delivered);
                 });
             });
             sending = false;
