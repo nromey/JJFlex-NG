@@ -257,7 +257,9 @@ namespace Radios
         /// A tuning key by <paramref name="deltaHz"/> during a pending change
         /// (Q10): the entry ends and ONE tune goes out, to the typed value plus
         /// the step, so nothing depends on the order of two answers. False at
-        /// rest, so the key tunes as it always does.
+        /// rest, so the key tunes as it always does. The key applies the
+        /// change, so the cursor goes back to where the typing began, as after
+        /// Enter or the pause (design 4.4); after a refusal too.
         /// </summary>
         public bool TuningKey(long deltaHz)
         {
@@ -265,16 +267,27 @@ namespace Radios
             _lastDeleteMs = null;
             if (!StillValid()) { Drop(); return false; }
             if (Cleared) { _h.RefuseSound(); return true; }
-            if (AmountPending && !_amountValid) { End(); _h.RefuseSound(); _h.Show(StartHz); return true; }
+            ulong start = StartHz;
+            int startPlace = StartPlace;
+            if (AmountPending && !_amountValid)
+            {
+                End();
+                _h.RefuseSound();
+                _h.Show(start);
+                MoveCaret(startPlace);
+                return true;
+            }
             long target = (long)WorkingHz + deltaHz;
             End();
             if (target <= 0 || (ulong)target >= FieldLimitHz)
             {
                 _h.RefuseSound();
-                _h.Show(StartHz);
+                _h.Show(start);
+                MoveCaret(startPlace);
                 return true;
             }
             _h.StepTune(_h.RadioHz(), (ulong)target);
+            MoveCaret(startPlace);
             return true;
         }
 

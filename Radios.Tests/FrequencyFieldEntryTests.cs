@@ -280,6 +280,29 @@ namespace Radios.Tests
             Assert.Single(_stepped);
         }
 
+        /// <summary>
+        /// Design 4.4 (repair round 1): a tuning key applies the change, so
+        /// the cursor goes back to where the typing began, as after Enter or
+        /// the pause; after a refusal too.
+        /// </summary>
+        [Fact]
+        public void A_tuning_key_that_applies_a_typed_change_returns_the_cursor_to_where_typing_began()
+        {
+            Type(2, "14");                                       // the cursor has moved on, past the separator
+            Assert.Equal(5, _entry.Cursor);
+            Assert.True(_entry.TuningKey(+1000));
+            Assert.Equal(2, _caret[^1]);
+        }
+
+        [Fact]
+        public void A_tuning_key_refused_for_the_field_also_returns_the_cursor()
+        {
+            Type(1, "9");                                        // 914.195.000 on the 100 MHz place
+            Assert.True(_entry.TuningKey(+100_000_000));         // past what the field can show
+            Assert.Empty(_stepped);
+            Assert.Equal(1, _caret[^1]);
+        }
+
         [Theory]
         [InlineData("frequency")]
         [InlineData("slice")]

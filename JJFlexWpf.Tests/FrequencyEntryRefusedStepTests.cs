@@ -99,4 +99,24 @@ public sealed class FrequencyEntryRefusedStepTests : System.IDisposable
             Assert.DoesNotContain(Locked, said);
         });
     }
+
+    [Fact]
+    public void The_tuning_key_that_applies_a_typed_change_puts_the_cursor_back_where_typing_began()
+    {
+        // Design 4.4, as after Enter or the pause (repair round 1). Admitted
+        // or refused, the cursor goes back.
+        foreach (var refuse in new FlexBase.TuneRefusal?[] { null, FlexBase.TuneRefusal.SliceLocked })
+        {
+            FrequencyRowRig.OnSta(() =>
+            {
+                var rig = new FrequencyRowRig(14_195_000) { RefuseTunes = refuse };
+                rig.Put("Freq", 5);
+                rig.Press(Key.D2);
+                Assert.Equal(("Freq", 6), rig.Where);         // the digit moved the cursor on
+                rig.Press(Key.Up);
+                Assert.False(rig.Entry!.Pending);
+                Assert.Equal(("Freq", 5), rig.Where);
+            });
+        }
+    }
 }
