@@ -31,6 +31,17 @@ internal sealed class StrandedTuneNotice
     private readonly Action<string, string> _retire;
     private readonly Action _say;
 
+    /// <summary>The newest stranded key this notice heard begin.</summary>
+    private long _began;
+
+    /// <summary>
+    /// The newest stranded key whose first sentence is settled: said, or
+    /// given up because the key ended first (repair round 2). Until a key is
+    /// settled, its first sentence is this notice's, and the tune reminder
+    /// leaves it alone: one owner, one sentence.
+    /// </summary>
+    private long _settled;
+
     /// <param name="retire">For tests: stands in for the arbiter's withdrawal.</param>
     /// <param name="say">For tests: stands in for the sentence.</param>
     internal StrandedTuneNotice(Action<string, string>? retire = null, Action? say = null)
@@ -53,6 +64,13 @@ internal sealed class StrandedTuneNotice
     /// <param name="episode">The one recognised.</param>
     internal bool SayIfStillStranded(bool strandedNow, long episodeNow, long episode)
     {
+        // Already said, or its key ended (or the radio went) before this
+        // moment came (repair round 2): nothing to say.
+        if (!Settle(episode))
+        {
+            Tracing.TraceLine("StrandedTune: episode " + episode + " was already settled; nothing said", TraceLevel.Info);
+            return false;
+        }
         if (!strandedNow || episodeNow != episode)
         {
             Tracing.TraceLine("StrandedTune: episode " + episode + " is over before it was said; nothing said", TraceLevel.Info);
@@ -63,6 +81,49 @@ internal sealed class StrandedTuneNotice
         return true;
     }
 
-    /// <summary>The key let go, or the radio went: an unheard sentence is no longer true. Any thread.</summary>
-    internal void End(string why) => _retire(SpeechSubject.TuneKeyStranded, why);
+    /// <summary>Stranded key <paramref name="episode"/> began (repair round 2). On the thread that recognised it, before anything is posted: from here its first sentence is this notice's. Any thread.</summary>
+    internal void Began(long episode)
+    {
+        long seen;
+        do
+        {
+            seen = System.Threading.Interlocked.Read(ref _began);
+            if (seen >= episode) return;
+        }
+        while (System.Threading.Interlocked.CompareExchange(ref _began, episode, seen) != seen);
+    }
+
+    /// <summary>
+    /// Whether the first sentence of stranded key <paramref name="episodeNow"/>
+    /// (the rig's current episode) is still this notice's to say: the tune
+    /// reminder, due at the same moment, says nothing about a stranded key
+    /// until it is settled (repair round 2). 0, no stranded key yet, is never
+    /// this notice's.
+    /// </summary>
+    internal bool OwnsTheFirstSentence(long episodeNow) =>
+        episodeNow > 0 && episodeNow > System.Threading.Interlocked.Read(ref _settled);
+
+    /// <summary>Settle <paramref name="episode"/>; true when this call settled it.</summary>
+    private bool Settle(long episode)
+    {
+        long seen;
+        do
+        {
+            seen = System.Threading.Interlocked.Read(ref _settled);
+            if (seen >= episode) return false;
+        }
+        while (System.Threading.Interlocked.CompareExchange(ref _settled, episode, seen) != seen);
+        return true;
+    }
+
+    /// <summary>
+    /// The key let go, the tone came back, or the radio went: an unheard
+    /// sentence is no longer true, and a first sentence still waiting will not
+    /// be said (repair round 2). Any thread.
+    /// </summary>
+    internal void End(string why)
+    {
+        Settle(System.Threading.Interlocked.Read(ref _began));
+        _retire(SpeechSubject.TuneKeyStranded, why);
+    }
 }

@@ -171,6 +171,33 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(CycleOpen);                               // the same tune carries on
     }
 
+    /// <summary>Its end is told, however it ended: the tone coming back raises no fall, so this is the only word that its sentence is no longer true (repair round 2).</summary>
+    [Fact]
+    public void Its_end_is_told_when_the_tone_comes_back()
+    {
+        var ended = new List<long>();
+        Rig.TuneKeyStrandedEnded += ended.Add;
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: stranded");
+        Status("transmit tune=1");
+        Assert.Equal(new[] { Rig.TuneKeyStrandedEpisode }, ended);
+        Assert.Equal(0, _falls);
+    }
+
+    [Fact]
+    public void Its_end_is_told_when_the_interlock_lets_go()
+    {
+        var ended = new List<long>();
+        Rig.TuneKeyStrandedEnded += ended.Add;
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Interlock("READY");
+        Assert.Equal(new[] { Rig.TuneKeyStrandedEpisode }, ended);
+        Interlock("READY");
+        Assert.Single(ended);                                 // once
+    }
+
     [Fact]
     public void The_connection_going_completes_it()
     {
@@ -569,10 +596,18 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [Theory]
     [InlineData("RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;", 1)]
     [InlineData("RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;", 2)]
-    [InlineData("_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode);", 1)]
+    [InlineData("if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))", 1)]
     [InlineData("Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),", 1)]
     [InlineData("_strandedTuneNotice?.End(\"the radio dropping tune\");", 1)]
     [InlineData("_tuneReminder.Stranded = () => RigControl?.TuneKeyStranded == true;", 1)]
+    [InlineData("RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;", 1)]
+    [InlineData("RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;", 2)]
+    [InlineData("_tuneReminder.Withdraw(\"the tune tone stopped with our key still up\");", 1)]
+    [InlineData("_tuneReminder.Withdraw(\"the stranded tune key ended\");", 1)]
+    [InlineData("_strandedTuneNotice.End(\"the stranded tune key ended\");", 1)]
+    [InlineData("_tuneReminder.Restart(Environment.TickCount64);", 1)]
+    [InlineData("RigControl is FlexBase rig && _strandedTuneNotice.OwnsTheFirstSentence(rig.TuneKeyStrandedEpisode);", 1)]
+    [InlineData("StopStrandedTuneNotice(why);", 1)]
     public void The_window_says_a_stranded_key_once_and_retires_it(string line, int times)
     {
         string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf/MainWindow.xaml.cs"));

@@ -57,6 +57,15 @@ internal sealed class TuneReminder
     /// </summary>
     internal Func<bool>? Stranded { get; set; }
 
+    /// <summary>
+    /// Whether a stranded key's FIRST sentence is still the stranded-key
+    /// notice's to say (#1452 repair round 2): a reminder due then says
+    /// nothing, tone and all, so the two never both speak at the same moment.
+    /// The notice, once it has spoken, restarts this reminder's length
+    /// (<see cref="Restart"/>). Null reads as no.
+    /// </summary>
+    internal Func<bool>? FirstStrandedSentencePending { get; set; }
+
     /// <summary>The reminder's sentence: the stranded key's while one holds (#1452), the carrier's otherwise.</summary>
     internal static string Sentence(bool stranded) =>
         stranded ? Lexicon.Get("audio.tune.key_stranded") : Lexicon.Get("audio.tune.still_on");
@@ -83,6 +92,12 @@ internal sealed class TuneReminder
             step = _clock.Tick(up, ownedByACheck, nowMs, seconds);
             ends = _ends;
         }
+        if (step == TuneReminderStep.Remind && StrandedFirstSentenceIsTheNotices())
+        {
+            Tracing.TraceLine("TuneReminder: due, but a stranded key's first sentence is the notice's to say; this reminder says nothing",
+                TraceLevel.Info);
+            return;
+        }
         switch (step)
         {
             case TuneReminderStep.Remind:
@@ -106,6 +121,33 @@ internal sealed class TuneReminder
                 _retire(SpeechSubject.TuneStillOn, "the tune carrier going off");
                 break;
         }
+    }
+
+    private bool StrandedFirstSentenceIsTheNotices()
+    {
+        try { return Stranded?.Invoke() == true && FirstStrandedSentencePending?.Invoke() == true; }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// The kind of transmission changed under the same carrier (#1452 repair
+    /// round 2): the tone stopped while our key stayed up, or the tone came
+    /// back. A reminder queued, held or being queued now says something
+    /// untrue ("a carrier, not audio" with the microphone path live, or "the
+    /// tone stopped" with it back), so it is withdrawn, at once, on the thread
+    /// that saw the edge. The carrier is still up, so the reminder's length
+    /// carries on. Any thread.
+    /// </summary>
+    internal void Withdraw(string why)
+    {
+        lock (_gate) _ends++;
+        _retire(SpeechSubject.TuneStillOn, why);
+    }
+
+    /// <summary>Someone else has just told the operator about this carrier (the stranded key's first sentence): the next reminder is a whole set length from now (repair round 2).</summary>
+    internal void Restart(long nowMs)
+    {
+        lock (_gate) _clock.Restart(nowMs);
     }
 
     /// <summary>The carrier has gone, or the radio has: nothing about it is true any more. Any thread.</summary>

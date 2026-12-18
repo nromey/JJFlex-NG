@@ -180,6 +180,21 @@ public partial class FlexBase
     public event Action<long>? TuneKeyStrandedBegan;
 
     /// <summary>
+    /// A stranded key is over (#1452 repair round 2), with its episode number,
+    /// however it ended: the tone rising again (which raises no fall, so this
+    /// is the only word of it), the interlock letting go, our tune off at the
+    /// bytes, or the connection going. Raised on the thread that ended it,
+    /// FlexLib's read loop included, so a subscriber must not wait.
+    /// </summary>
+    public event Action<long>? TuneKeyStrandedEnded;
+
+    private void RaiseTuneKeyStrandedEnded(long episode)
+    {
+        try { TuneKeyStrandedEnded?.Invoke(episode); }
+        catch (Exception ex) { Tracing.TraceLine("StrandedTune: a listener threw - " + ex.Message, TraceLevel.Error); }
+    }
+
+    /// <summary>
     /// Set on the thread that is inside one of OUR carrier off writes
     /// (<see cref="WriteOwnOff"/>), so the tune flag's fall that a forced
     /// <c>transmit tune 0</c> raises synchronously reads as our own, not as
@@ -320,6 +335,7 @@ public partial class FlexBase
     {
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - " + why + "; the deferred fall of the tune flag completes now",
             TraceLevel.Info);
+        RaiseTuneKeyStrandedEnded(stranded.Episode);
         endTuneCycle(outcome);
         OnTuneFlagFell();
     }
@@ -358,5 +374,8 @@ public partial class FlexBase
         if (stranded == null) return;
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - the tune flag rose again; the tune carries on",
             TraceLevel.Info);
+        // No fall comes, so this is the only word that what was said about the
+        // stranded key is no longer true (repair round 2).
+        RaiseTuneKeyStrandedEnded(stranded.Episode);
     }
 }

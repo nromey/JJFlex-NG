@@ -4786,6 +4786,7 @@ public partial class MainWindow : UserControl
             RigControl.TransmitChange -= TuneReminderTransmitEdge;
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
             RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
+            RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;   // #1452 repair round 2
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
@@ -6470,6 +6471,7 @@ public partial class MainWindow : UserControl
             RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
             RigControl.TuneCarrierFell += TuneCarrierFellHandler;
             RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
+            RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;   // #1452 repair round 2
             RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent += ConnectedEventHandler;
         }
@@ -7022,6 +7024,7 @@ public partial class MainWindow : UserControl
             RigControl.TransmitChange -= TuneReminderTransmitEdge;
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
             RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
+            RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;   // #1452 repair round 2
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
@@ -8049,6 +8052,11 @@ public partial class MainWindow : UserControl
         Radios.ScreenReaderOutput.Supersede(Radios.Speech.SpeechSubject.TuneNotKeyed, why);
         Radios.ScreenReaderOutput.Supersede(Radios.Speech.SpeechSubject.TuneRefused, why);
         _tuneReminder.End(why);
+        // And a stranded key's sentence, still waiting or unheard (#1452
+        // repair round 2): every teardown comes through here (the connection
+        // falling, the events unwired, the radio powered off), and so does our
+        // own tune off.
+        StopStrandedTuneNotice(why);
     }
 
     private DispatcherTimer? _tuneReminderTimer;
@@ -8069,6 +8077,9 @@ public partial class MainWindow : UserControl
         _tuneReminderTimer.Tick += (_, _) => TuneReminderTick();
         // While a stranded key holds, the reminder says so instead of "a carrier" (#1452).
         _tuneReminder.Stranded = () => RigControl?.TuneKeyStranded == true;
+        // Its first sentence is the notice's; a reminder due then says nothing (#1452 repair round 2).
+        _tuneReminder.FirstStrandedSentencePending = () =>
+            RigControl is FlexBase rig && _strandedTuneNotice.OwnsTheFirstSentence(rig.TuneKeyStrandedEpisode);
         _tuneReminderTimer.Start();
     }
 
@@ -8106,9 +8117,16 @@ public partial class MainWindow : UserControl
     {
         if (!Dispatcher.CheckAccess())
         {
+            // On the thread that recognised it, before anything is posted
+            // (#1452 repair round 2): its first sentence is the notice's from
+            // this moment, and a reminder queued or held now says "a carrier,
+            // not audio" with the microphone path live, so it goes now.
+            _strandedTuneNotice.Began(episode);
+            _tuneReminder.Withdraw("the tune tone stopped with our key still up");
             Dispatcher.BeginInvoke(new Action(() => TuneKeyStrandedHandler(episode)));
             return;
         }
+        _strandedTuneNotice.Began(episode);
         FlexBase? rig = RigControl;
         if (rig == null) return;
         _strandedTuneSay?.Stop();
@@ -8121,10 +8139,36 @@ public partial class MainWindow : UserControl
             timer.Stop();
             if (ReferenceEquals(_strandedTuneSay, timer)) _strandedTuneSay = null;
             bool same = ReferenceEquals(RigControl, rig);
-            _strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode);
+            // Said: the reminder's next one is a whole length from now (#1452 repair round 2).
+            if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))
+                _tuneReminder.Restart(Environment.TickCount64);
         };
         _strandedTuneSay = timer;
         timer.Start();
+    }
+
+    /// <summary>
+    /// A stranded key is over (#1452 repair round 2). Raised where it ended,
+    /// FlexLib's read loop included, and handled there: the tone coming back
+    /// raises no fall, so without this its sentence and a stranded-key
+    /// reminder still waiting would say the tone had stopped while it plays.
+    /// Touches no UI.
+    /// </summary>
+    private void TuneKeyStrandedEndedHandler(long episode)
+    {
+        _strandedTuneNotice.End("the stranded tune key ended");
+        _tuneReminder.Withdraw("the stranded tune key ended");
+    }
+
+    /// <summary>A teardown or our own stop: the stranded key's sentence waiting on its timer is not said, and one unheard is withdrawn (repair round 2).</summary>
+    private void StopStrandedTuneNotice(string why)
+    {
+        if (_strandedTuneSay != null && Dispatcher.CheckAccess())
+        {
+            _strandedTuneSay.Stop();
+            _strandedTuneSay = null;
+        }
+        _strandedTuneNotice?.End(why);   // null only in a test's uninitialized window
     }
 
     /// <summary>
