@@ -83,6 +83,23 @@ public partial class FlexBase
             yield return (keyClaim, key.State == OwnKey.Asked ? "the check's own key is asked" : "the check's own key is on the air");
     }
 
+    /// <summary>
+    /// Every claim that holds the transmitter on <paramref name="radio"/>'s
+    /// current connection, of any rig, each once (repair round ten): the claims
+    /// a drive of ours going out is recorded in (<c>CheckPowerClaim.DriveOfOursSent</c>).
+    /// </summary>
+    internal static System.Collections.Generic.List<CheckPowerClaim> ClaimsHoldingOn(Radio radio)
+    {
+        var claims = new System.Collections.Generic.List<CheckPowerClaim>();
+        object? connection;
+        try { connection = radio.CurrentCommandConnection; }
+        catch { return claims; }
+        if (connection == null) return claims;
+        foreach (var (claim, _) in HoldsOn(radio, null, connection))
+            if (!claims.Exists(c => ReferenceEquals(c, claim))) claims.Add(claim);
+        return claims;
+    }
+
     /// <summary>The check keys that still hold the transmitter on <paramref name="connection"/> (see <see cref="HoldsOn"/>).</summary>
     private static System.Collections.Generic.List<(OwnKey Key, CheckPowerClaim Claim)> HeldKeyClaimsOn(Radio radio, FlexBase? rig, object connection)
     {

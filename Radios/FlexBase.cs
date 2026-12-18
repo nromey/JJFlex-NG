@@ -13082,13 +13082,20 @@ namespace Radios
                     _lbDriveBand.MaxPower.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                     System.Globalization.CultureInfo.InvariantCulture);
                 var band = _lbDriveBand;
+                // The arrangement's claim records the drive it sets (#1444, repair
+                // round ten, Codex's thirteenth recheck, blocking 2): the raw write
+                // below is answered by a reply and never reaches FlexLib's cache, so
+                // the hold judges a later drive against this -10 dBm, not the cache.
+                var driveClaim = LoopbackPowerClaim;
                 if (confirmedPriorFullDuplex.HasValue)
                 {
                     if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
-                        $"xvtr set {band.Index} max_power=-10", "transverter drive setup").ConfigureAwait(false))
+                        $"xvtr set {band.Index} max_power=-10", "transverter drive setup",
+                        () => driveClaim?.OwnDriveSent(band.Index, -10.0)).ConfigureAwait(false))
                         throw new InvalidOperationException("xvtr-drive-setup-unconfirmed");
+                    driveClaim?.OwnDriveAccepted(band.Index, -10.0);
                 }
-                else q.Enqueue((FunctionDel)(() => { band.MaxPower = -10.0; }), "LoopbackDrive");
+                else q.Enqueue((FunctionDel)(() => { driveClaim?.OwnDriveSent(band.Index, -10.0); band.MaxPower = -10.0; }), "LoopbackDrive");
             }
 
             foreach (var saved in _lbSavedMutes)

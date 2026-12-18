@@ -323,6 +323,8 @@ public sealed class CheckPowerClaim
             if (FlexBase.CheckHoldRefusalOn(radio, null, change.Value, whateverItWrites, route + ": " + command.Trim()) is { } held)
                 return held;
             try { PowerRouteNoticed?.Invoke(radio, command.Trim(), change.Value, whateverItWrites); } catch { }
+            // A drive of ours that passed is the hold's evidence from here (repair round ten).
+            DriveOfOursSent(radio, change.Value);
             CheckPowerClaim[] live;
             lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
             foreach (var claim in live) claim.OnCommandGoingOut(change.Value, command.Trim(), route, whateverItWrites);
@@ -446,15 +448,84 @@ public sealed class CheckPowerClaim
     }
 
     /// <summary>
-    /// The drive in force on transverter <paramref name="index"/> of this claim's
-    /// radio, in dBm, or null when the radio holds no such transverter (repair
-    /// round nine). FlexLib's value, which follows the radio's reports and the
-    /// writes that went out; a drive refused here never reaches it.
+    /// The drive the hold judges a transverter drive change against, in dBm, on
+    /// transverter <paramref name="index"/> of this claim's radio, or null when
+    /// the radio holds no such transverter (repair rounds nine and ten). Call
+    /// holding <see cref="_gate"/>.
     /// </summary>
+    /// <remarks>
+    /// The LOWEST of two pieces of evidence (repair round ten, Codex's
+    /// thirteenth recheck, blocking 2): FlexLib's <c>Xvtr.MaxPower</c>, and the
+    /// lowest drive of ours this claim has seen go out or be accepted on that
+    /// transverter (<see cref="_driveOurs"/>). FlexLib's cache alone is not
+    /// evidence of the drive in force: its setter caches before it sends, and
+    /// a raw <c>xvtr set N max_power=</c> answered by a reply with no status
+    /// (the off-air arrangement's own -10 dBm) never reaches it at all. So with
+    /// the cache at +5 dBm and the check's accepted -10, a later -5 dBm read as
+    /// a lowering and went out: a 5 dB raise. During a claim's life the drive
+    /// only goes down (every raise is refused), so the lowest drive of ours is
+    /// never above the radio's, and taking the lower of the two refuses more,
+    /// never less.
+    /// </remarks>
     private double? DriveInForce(int index)
     {
-        try { return Radio.FindXvtrByIndex(index)?.MaxPower; }
-        catch { return null; }
+        double? cache;
+        try { cache = Radio.FindXvtrByIndex(index)?.MaxPower; }
+        catch { cache = null; }
+        if (cache is not double inForce) return null;
+        if (_driveOurs.TryGetValue(index, out double ours) && ours < inForce) inForce = ours;
+        return inForce;
+    }
+
+    // The lowest transverter drive of ours, per transverter index, seen since
+    // this claim opened (repair round ten): the check's own accepted drive
+    // (OwnDriveAccepted), any drive of ours sent and not yet known to the
+    // radio's report (OwnDriveSent, DriveOfOursSent). Never removed while the
+    // claim lives: a drive of ours that the radio then refused only keeps the
+    // hold stricter. Guarded by _gate.
+    private readonly System.Collections.Generic.Dictionary<int, double> _driveOurs = new();
+
+    /// <summary>
+    /// A transverter drive of ours, <paramref name="dbm"/> on transverter
+    /// <paramref name="index"/>, is being handed to the transport now (repair
+    /// round ten): from here the radio may be at it, so the hold judges a later
+    /// drive against it too. For the check's own raw drive write, which no
+    /// notice sees; every noticed drive is recorded by <see cref="DriveOfOursSent"/>.
+    /// </summary>
+    internal void OwnDriveSent(int index, double dbm)
+    {
+        lock (_gate) NoteDriveLocked(index, dbm, "sent");
+    }
+
+    /// <summary>
+    /// The radio accepted the check's own drive, <paramref name="dbm"/> on
+    /// transverter <paramref name="index"/>, by its reply (repair round ten):
+    /// the drive this claim holds there, whatever FlexLib's cache says.
+    /// </summary>
+    internal void OwnDriveAccepted(int index, double dbm)
+    {
+        lock (_gate) NoteDriveLocked(index, dbm, "accepted by the radio");
+    }
+
+    private void NoteDriveLocked(int index, double dbm, string how)
+    {
+        if (_driveOurs.TryGetValue(index, out double was) && was <= dbm) return;
+        _driveOurs[index] = dbm;
+        Tracing.TraceLine("Check power " + Name + ": transverter " + index.ToString(CultureInfo.InvariantCulture) + " drive "
+            + dbm.ToString("0.00", CultureInfo.InvariantCulture) + " dBm " + how + "; the hold judges a drive change against it",
+            System.Diagnostics.TraceLevel.Info);
+    }
+
+    /// <summary>
+    /// A drive change of ours passed the hold and is about to go out on
+    /// <paramref name="radio"/> (repair round ten): every claim that holds the
+    /// transmitter there, open or held by its check's key, records it, so a
+    /// later change is judged against the lower of it and FlexLib's cache.
+    /// </summary>
+    private static void DriveOfOursSent(Radio radio, PowerRoute.Change change)
+    {
+        if (change.Drive is not double dbm || change.DriveIndex is not int index) return;
+        foreach (var claim in FlexBase.ClaimsHoldingOn(radio)) claim.OwnDriveSent(index, dbm);
     }
 
     /// <summary>A transmit power setting that lowers what the check holds, or keeps it at or under the promise.</summary>
