@@ -765,7 +765,9 @@ public sealed class CheckPowerClaim
             // its active slice, which can be the transmit slice, and a band
             // change recalls that band's transmit power (the 8600 bench,
             // 2026-11-09). A power change whatever it writes, as a profile load is.
-            if (c.StartsWith("memory apply ", StringComparison.Ordinal)) return MemoryRecall;
+            // Read by the evidence's own parser (repair round thirteen), so a
+            // line one takes as a recall the other takes as one.
+            if (SliceTuneEvidence.ParseRecall(command, out _)) return MemoryRecall;
             // A slice's removal ends any route on it (repair round six).
             if (c.StartsWith("slice remove ", StringComparison.Ordinal))
             {
