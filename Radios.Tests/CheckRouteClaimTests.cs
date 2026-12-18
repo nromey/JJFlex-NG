@@ -535,6 +535,309 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.True(r.Keys(claim, afterAdmission: () => r.C.F.Vendor.Status("slice 7 tx=1")));
     }
 
+    // ── Another client's only on positive evidence (#1444, repair round seven) ──
+    //
+    // Codex's tenth recheck: the roster skipped every other designated slice
+    // whose CACHED owner differed from ours, and FlexLib's cache defaults to
+    // zero; the report path skipped an explicit client_handle=0x00000000. Zero
+    // is no evidence of another GUI client, so both let the old Aurora
+    // over-power key out. Now a designation is another client's only on a
+    // non-zero owner the radio reported in that slice's lifetime, on the
+    // claim's connection, that is not our known handle.
+
+    [Fact]
+    public async Task Codexs_probe_the_ears_slice_with_its_cached_owner_zero_designated_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+        {
+            Field(r.C.Ears, "_clientHandle", 0u);       // the ownership cache made unknown
+            r.C.Ears.IsTransmitSlice = true;            // FlexLib's ordinary setter
+        });
+        Assert.Equal(0u, r.C.Ears.ClientHandle);        // positive control: the probe's state
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.False(keyed, "the key went out with the ears slice's owner unknown: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task An_explicit_zero_owner_with_tx_1_reported_after_admission_never_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+            r.C.F.Vendor.Status("slice 7 client_handle=0x00000000 tx=1 txant=ANT1 RF_frequency=7.100000 mode=LSB"));
+        Assert.False(keyed, "a transmit slice reported with owner zero was read as another client's");
+    }
+
+    [Fact]
+    public async Task A_slice_reported_as_another_clients_then_removed_and_reused_with_no_owner_never_keys()
+    {
+        // Before the arrangement, so only the roster can see it at the key:
+        // the report path counts lines after the route was accepted.
+        using var r = new RouteRadio("AU-520");
+        r.C.F.Vendor.Status("slice 7 in_use=1 client_handle=0x" + OtherClient.ToString("X8") + " RF_frequency=7.100000 mode=LSB");
+        r.C.F.Vendor.Status("slice 7 in_use=0");
+        r.C.F.Vendor.Status("slice 7 in_use=1 tx=1 txant=ANT1 RF_frequency=7.150000 mode=LSB");
+        var reused = r.C.F.Vendor.Radio.SliceList.Single(s => s.Index == 7);
+        Assert.True(reused.IsTransmitSlice);            // positive control: a designated slice at the reused index
+        Assert.Equal(0u, reused.ClientHandle);
+        Assert.Null(TransmitRouteReports.OwnerOf(r.C.F.Vendor.Radio.CurrentCommandConnection, 7));
+        // The arrangement itself may refuse here (its claim is asked as it is
+        // made); either way nothing keys.
+        bool arranged = await r.OffAir();
+        var claim = r.Rig.LoopbackPowerClaim;
+        bool keyed = arranged && claim != null && r.Keys(claim);
+        Assert.False(keyed, "the reused slice's earlier owner, or its zero cache, let the key out");
+        Assert.DoesNotContain("xmit 1", r.Commands);
+    }
+
+    [Fact]
+    public async Task Control_a_slice_reused_by_another_client_whose_owner_is_reported_again_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.C.F.Vendor.Status("slice 7 in_use=1 client_handle=0x" + OtherClient.ToString("X8") + " RF_frequency=7.100000 mode=LSB");
+        r.C.F.Vendor.Status("slice 7 in_use=0");
+        r.C.F.Vendor.Status("slice 7 in_use=1 client_handle=0x0BADF00D tx=1 txant=ANT1 RF_frequency=7.150000 mode=LSB");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(r.Keys(claim), "another client's reported transmit slice refused this check: " + r.Rig.CheckPowerClaimRefusal(claim));
+    }
+
+    [Fact]
+    public void The_ownership_rule_counts_only_a_non_zero_reported_owner_that_is_not_our_known_handle()
+    {
+        const uint ours = 0x1A2B3C4D;
+        Assert.True(TransmitRouteReports.IsAnotherClients(OtherClient, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(null, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(0, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(ours, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(OtherClient, FlexBase.NoClientHandle));
+        Assert.False(TransmitRouteReports.IsAnotherClients(OtherClient, 0));
+    }
+
+    // ── A check holds the transmitter: no tune carrier starts (#1444, repair round seven) ──
+    //
+    // Codex's tenth recheck: a tune carrier, at the TUNE power, could start
+    // while a check started or held the transmitter, from every door but the
+    // check's own window. One gate at the rig: the TxTune and FlexTunerOn
+    // setters, their queued writes at the run, the kill switch's tune carrier
+    // (the Fix tool's tune check) and a raw tune start sent noticed. Stopping
+    // is never refused.
+
+    private static bool TuneStarted(RouteRadio r, int from) =>
+        r.Commands.Skip(from).Any(c => c == "transmit tune 1" || c == "atu start" || c == "xmit 1");
+
+    /// <summary>The automatic tuner, as an 8600 with its ATU reports it.</summary>
+    private static void AutoTuner(RouteRadio r) => Field(r.Rig, "_FlexTunerType", FlexBase.FlexTunerTypes.auto);
+
+    [Fact]
+    public async Task While_a_checks_claim_is_open_no_tune_carrier_or_tuner_start_goes_out_from_any_door()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        Assert.NotNull(r.Rig.LoopbackPowerClaim);
+        Assert.True(r.Rig.CheckHoldsTransmitter, "the check's open claim was not read as holding the transmitter");
+        AutoTuner(r);
+        int from = r.Commands.Count;
+
+        r.Rig.TxTune = true;                                                    // Home's Tune button, menu, Ctrl+Shift+T
+        r.Rig.FlexTunerOn = true;                                               // the ATU tune
+        bool raised;
+        using (TransmitKillSwitch.Arm(r.Rig, "the transmitter check"))         // the Fix tool's tune check
+            raised = TransmitKillSwitch.RaiseCarrier(r.Rig, TransmitKillSwitch.Carrier.Tune);
+        int raw = FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "transmit tune 1", "a raw route");
+        r.Drain();
+
+        Assert.False(raised, "the Fix tool's tune carrier was raised during a check");
+        Assert.Equal(FlexBase.CheckHoldsTransmitterRefusal, TransmitKillSwitch.LastRaiseRefusal);
+        Assert.Equal(0, raw);
+        Assert.False(r.Rig.FlexTunerOn, "the tuner's latch was left set by a refused start");
+        Assert.False(TuneStarted(r, from), "a tune start went out during the check: " + string.Join(" / ", r.Commands.Skip(from)));
+    }
+
+    [Fact]
+    public void A_tune_or_tuner_start_queued_before_the_check_opened_is_held_at_its_run()
+    {
+        using var r = new RouteRadio("AU-520");
+        AutoTuner(r);
+        int from = r.Commands.Count;
+        r.Rig.TxTune = true;            // queued, not yet run
+        r.Rig.FlexTunerOn = true;
+        var radio = r.C.F.Vendor.Radio;
+        var claim = new CheckPowerClaim(r.Rig, radio, radio.CurrentCommandConnection, "a check starting");
+        try
+        {
+            r.Drain();
+            Assert.False(TuneStarted(r, from), "a tune start queued before the check ran during it: " + string.Join(" / ", r.Commands.Skip(from)));
+            Assert.False(r.Rig.FlexTunerOn);
+        }
+        finally { claim.Close(); }
+    }
+
+    [Fact]
+    public async Task While_the_checks_own_key_is_on_the_air_no_tune_carrier_starts_and_after_its_off_one_does()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+        using (r.Rig.KeyBoundToPowerClaim(claim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);                                  // positive control: the check keyed
+        Assert.True(r.Rig.CheckHoldsTransmitter, "the check's key on the air was not read as holding the transmitter");
+
+        int from = r.Commands.Count;
+        r.Rig.TxTune = true;
+        r.Drain();
+        Assert.DoesNotContain("transmit tune 1", r.Commands.Skip(from));
+
+        r.Rig.Transmit = false;
+        r.Drain();
+        Assert.False(r.Rig.CheckHoldsTransmitter, "the hold outlived the check key's off");
+    }
+
+    [Fact]
+    public async Task Control_stopping_a_tune_carrier_during_a_check_is_never_refused()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        Assert.True(r.Rig.CheckHoldsTransmitter);
+        Field(r.C.F.Vendor.Radio, "_txTune", true);       // a tune carrier is up
+        int from = r.Commands.Count;
+        r.Rig.TxTune = false;
+        r.Drain();
+        Assert.Contains("transmit tune 0", r.Commands.Skip(from));
+        int raw = FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "transmit tune 0", "a raw route");
+        Assert.NotEqual(0, raw);
+    }
+
+    [Fact]
+    public void Control_tune_with_no_check_starts()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.False(r.Rig.CheckHoldsTransmitter);
+        int from = r.Commands.Count;
+        r.Rig.TxTune = true;
+        r.Drain();
+        Assert.Contains("transmit tune 1", r.Commands.Skip(from));
+    }
+
+    [Theory]
+    [InlineData("transmit tune 1", true)]
+    [InlineData("transmit tune on", true)]
+    [InlineData("transmit tune=1", true)]
+    [InlineData("  ATU START ", true)]
+    [InlineData("transmit tune 0", false)]
+    [InlineData("transmit set tunepower=10", false)]
+    [InlineData("atu bypass", false)]
+    public void What_a_raw_tune_start_is(string command, bool start) =>
+        Assert.Equal(start, FlexBase.IsRawTuneStart(command));
+
+    // ── Repair round seven, step 5: three cleanups ─────────────────────────
+
+    private static void QueueDesignation(RouteRadio r, Slice s, bool transmit) =>
+        typeof(FlexBase).GetMethod("QueueTransmitDesignation", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(r.Rig, new object[] { s, transmit, "a test" });
+
+    [Fact]
+    public void A_designation_the_queue_refuses_leaves_no_pending_record()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.Rig.q.MainLoop = false;                        // the queue refuses every item
+        QueueDesignation(r, r.C.Tx, true);
+        Assert.Null(r.Rig.PendingTransmitDesignation);
+    }
+
+    [Fact]
+    public void A_designation_the_queue_drops_unrun_leaves_no_pending_record()
+    {
+        using var r = new RouteRadio("AU-520");
+        QueueDesignation(r, r.C.Tx, true);
+        Assert.NotNull(r.Rig.PendingTransmitDesignation);  // positive control: recorded while it waits
+        r.Rig.CloseCommandQueue();                          // dropped, never run
+        Assert.Null(r.Rig.PendingTransmitDesignation);
+    }
+
+    [Fact]
+    public async Task A_claim_broken_after_its_route_was_held_holds_no_route_and_a_take_is_not_labelled_from_it()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);                      // positive control: the route was held
+        claim.Refuse("a test break");
+        Assert.False(claim.RouteHeld);
+        Field(r.C.Tx, "_txant", "ANT1");                    // and the slice is on the amplifier now
+        Assert.False(r.Rig.TakePowerFactsFor(r.C.Tx, 1).Transverter,
+            "a take was labelled a transverter take from a claim that no longer holds");
+    }
+
+    [Fact]
+    public async Task A_claim_released_with_no_key_holds_no_route()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        r.Rig.ReleaseCheckPowerClaim(claim);
+        Assert.False(claim.RouteHeld);
+    }
+
+    [Fact]
+    public async Task Control_a_claim_closed_by_its_own_key_keeps_its_route_for_the_take_of_that_carrier()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        using (r.Rig.KeyBoundToPowerClaim(claim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        Assert.True(claim!.RouteHeld, "the route the key went out on was dropped from the take's label");
+        Assert.True(r.Rig.TakePowerFactsFor(r.C.Tx, 1).Transverter);
+        r.Rig.Transmit = false;
+        r.Drain();
+    }
+
+    [Fact]
+    public void The_bounded_roster_read_finds_FlexLibs_own_list()
+    {
+        using var r = new RouteRadio("AU-520");
+        var roster = FlexBase.SliceRosterOf(r.C.F.Vendor.Radio);
+        Assert.NotNull(roster);
+        Assert.Same(r.C.F.Vendor.Radio.SliceList, roster);
+    }
+
+    [Fact]
+    public async Task A_roster_held_by_another_thread_is_refused_within_the_bound_not_waited_on()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));   // positive control: it holds
+        var roster = FlexBase.SliceRosterOf(r.C.F.Vendor.Radio)!;
+        using var held = new System.Threading.ManualResetEventSlim();
+        using var release = new System.Threading.ManualResetEventSlim();
+        var holder = new System.Threading.Thread(() =>
+        {
+            lock (roster) { held.Set(); release.Wait(TimeSpan.FromSeconds(5)); }
+        }) { IsBackground = true };
+        holder.Start();
+        Assert.True(held.Wait(TimeSpan.FromSeconds(5)));
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            string? refusal = r.Rig.CheckPowerClaimRefusal(claim);
+            long ms = clock.ElapsedMilliseconds;
+            Assert.True(ms < 1500, "the claim's question waited " + ms + " ms on a roster another thread held");
+            Assert.NotNull(refusal);
+            Assert.Contains("could not be read", refusal);
+        }
+        finally { release.Set(); holder.Join(TimeSpan.FromSeconds(5)); }
+    }
+
     // ── What a route command is ───────────────────────────────────────────
 
     [Theory]

@@ -72,6 +72,10 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
 
         public FlexBase Rig => R.Rig;
 
+        /// <summary>The fields of the radio's TRANSMITTING line for this client's own software key.</summary>
+        public string OurSoftwareKey => "source=SW tx_client_handle=0x"
+            + ((uint)typeof(FlexBase).GetField("clientHandle", Any)!.GetValue(Rig)!).ToString("X8");
+
         /// <summary>The rig the controller keys, when a test moves it to another (repair round five); else this bench's.</summary>
         public Func<FlexBase?>? ControllerRig;
 
@@ -105,7 +109,9 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.True(Rig.CheckPowersReported, "the bench's power reports did not take, so the start would refuse for that instead");
 
             R.Transport.AfterWrite = Respond;
-            RadioKeys = () => R.Interlock(InterlockState.Transmitting);
+            // The radio's own report of OUR software key (repair round seven):
+            // source=SW, naming this client, as the 8600 sends it.
+            RadioKeys = () => R.Interlock(InterlockState.Transmitting, OurSoftwareKey);
 
             Ptt = new PttSafetyController(() => ControllerRig != null ? ControllerRig() : Rig, () => AtAdmission?.Invoke() ?? true,
                 new PttConfig { ChirpEnabled = false, SpeechEnabled = true });
@@ -1179,6 +1185,61 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    // ── Repair round seven, step 2: no tune carrier while a check holds the transmitter ──
+
+    private static string NotDuringCheck => Lexicon.Get("audio.tune.not_during_check");
+
+    [Fact]
+    public void During_a_low_power_check_holding_MOX_Homes_tune_the_Fix_tools_tune_and_the_ATU_start_nothing_and_are_refused()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Assert.True(b.Start(), "the low power check did not key: " + string.Join(" / ", b.Commands));
+            Assert.True(b.Ptt.IsTransmitting);                                    // positive control: the check holds MOX
+            Assert.True(b.Rig.CheckHoldsTransmitter);
+            typeof(FlexBase).GetField("_FlexTunerType", Any)!.SetValue(b.Rig, FlexBase.FlexTunerTypes.auto);
+            int from = b.Commands.Length;
+            var said = Listen();
+
+            // Home's Tune button, the menu and Ctrl+Shift+T all meet this door first.
+            Assert.True(ZeroPowerDoors.RefuseTunePress(b.Rig, "the tune carrier"));
+            b.Rig.TxTune = true;                                                  // and the setter refuses too
+            // The ATU tune: its door, then its setter.
+            ZeroPowerDoors.Forget();
+            Assert.True(ZeroPowerDoors.RefuseTunerStart(b.Rig, "the antenna tuner"));
+            b.Rig.FlexTunerOn = true;
+            // The Fix tool's tune check.
+            bool raised;
+            using (TransmitKillSwitch.Arm(b.Rig, "the transmitter check"))
+                raised = TransmitKillSwitch.RaiseCarrier(b.Rig, TransmitKillSwitch.Carrier.Tune);
+            b.R.RunQueued();
+
+            Assert.False(raised);
+            Assert.Equal(NotDuringCheck, TransmitKillSwitch.LastRaiseRefusal);
+            var after = b.Commands.Skip(from).ToArray();
+            Assert.DoesNotContain("transmit tune 1", after);
+            Assert.DoesNotContain("atu start", after);
+            Assert.DoesNotContain(after, c => c.StartsWith("xmit 1", StringComparison.Ordinal));
+            Assert.Contains(NotDuringCheck, said());
+            Assert.True(b.Ptt.IsTransmitting, "the check's own key was disturbed");
+        });
+    }
+
+    [Fact]
+    public void Control_with_no_check_the_tune_door_lets_the_press_through_and_tune_starts()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Assert.False(b.Rig.CheckHoldsTransmitter);
+            Assert.False(ZeroPowerDoors.RefuseTunePress(b.Rig, "the tune carrier"));
+            b.Rig.TxTune = true;
+            b.R.RunQueued();
+            Assert.Contains("transmit tune 1", b.Commands);
+        });
+    }
+
     // ── Repair round three, step 4: the radio's 0x50000043 ────────────────
 
     [Fact]
@@ -1513,7 +1574,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             b.R.Transport.AfterWrite = msg =>
             {
                 respond?.Invoke(msg);
-                if (msg.Contains("|xmit 1", StringComparison.Ordinal)) b.R.Transport.Deliver("S0|interlock state=TRANSMITTING");
+                if (msg.Contains("|xmit 1", StringComparison.Ordinal)) b.R.Transport.Deliver("S0|interlock state=TRANSMITTING " + b.OurSoftwareKey);
             };
             var said = Listen();
 
@@ -1573,6 +1634,53 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    /// <summary>
+    /// Repair round seven, step 3: only the software key's own report confirms
+    /// the check's key. A hardware PTT (the rear RCA, the microphone) or a tune
+    /// carrier transmitting after our xmit 1 is not our key on the air, whatever
+    /// handle it names, and a TRANSMITTING line with no source says nothing
+    /// about what keyed. Each is refused at the bound, its OFF forced.
+    /// </summary>
+    [Theory]
+    [InlineData("source=RCA tx_client_handle=0x00000000")]
+    [InlineData("source=RCA")]
+    [InlineData("source=MIC tx_client_handle=OURS")]
+    [InlineData("source=TUNE tx_client_handle=OURS")]
+    [InlineData("source=ACC tx_client_handle=OURS")]
+    [InlineData("source=RCA,SW tx_client_handle=OURS")]
+    [InlineData("tx_client_handle=OURS")]
+    [InlineData("")]
+    public void A_TRANSMITTING_not_keyed_by_the_software_key_does_not_confirm_the_checks_key(string fields)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            string ours = ((uint)typeof(FlexBase).GetField("clientHandle", Any)!.GetValue(b.Rig)!).ToString("X8");
+            b.RadioKeys = () => b.R.Interlock(InterlockState.Transmitting, fields.Replace("OURS", "0x" + ours));
+            var said = Listen();
+
+            Assert.False(b.Start(), "the check's key was confirmed on a report that was not its own: " + fields);
+
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Fact]
+    public void Control_a_TRANSMITTING_keyed_by_the_software_key_naming_this_client_confirms_it()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = () => b.R.Interlock(InterlockState.Transmitting, b.OurSoftwareKey);
+            var said = Listen();
+
+            Assert.True(b.Start(), "our own software key's report did not confirm it: " + string.Join(" / ", b.Commands));
+            Assert.Contains("Transmitting", said());
+        });
+    }
+
     [Fact]
     public void A_TRANSMITTING_reported_before_the_key_went_out_does_not_confirm_it()
     {
@@ -1582,7 +1690,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             ShortConfirmation(b);
             b.RadioKeys = null;
             // A transmission reported before this start (another key, long over).
-            b.R.Transport.Deliver("S0|interlock state=TRANSMITTING");
+            b.R.Transport.Deliver("S0|interlock state=TRANSMITTING " + b.OurSoftwareKey);
             b.R.Transport.Deliver("S0|interlock state=READY");
             var said = Listen();
 
@@ -1820,7 +1928,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             b.RadioKeys = () =>
             {
                 lock (edges) edgesBeforeReport = edges.Count;
-                b.R.Interlock(InterlockState.Transmitting);
+                b.R.Interlock(InterlockState.Transmitting, b.OurSoftwareKey);
             };
 
             Assert.True(b.Start());
@@ -1918,6 +2026,16 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         {
             using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
             OperatorDummyLoadReportedBackAt50(b);
+            // And says so again during this start, as it refuses each zero
+            // (repair round seven: only a report under this start is the reason).
+            int startedAt = b.Count(ZeroRf);
+            var prior = b.R.Transport.AfterWrite;
+            b.R.Transport.AfterWrite = written =>
+            {
+                prior?.Invoke(written);
+                if (written.Contains("|" + ZeroRf, StringComparison.Ordinal) && b.Count(ZeroRf) > startedAt)
+                    b.RadioReports("rfpower=50");
+            };
             var said = Listen();
             var trace = new CapturingTrace();
             int before = b.Commands.Length;
@@ -1970,6 +2088,9 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
     [InlineData("radio report")]
     [InlineData("release and engage")]
     [InlineData("release")]
+    [InlineData("radio tune report")]       // repair round seven
+    [InlineData("noticed raw restore")]     // repair round seven
+    [InlineData("noticed route command")]   // repair round seven
     public void A_power_change_or_a_release_around_the_first_refusal_is_never_followed_by_a_second_zero(string change)
     {
         OnItsOwnThread(() =>
@@ -2000,6 +2121,16 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                     case "release":
                         using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = false;
                         break;
+                    case "radio tune report":
+                        b.RadioReports("tunepower=10");
+                        b.RadioReports("tunepower=5");
+                        break;
+                    case "noticed raw restore":
+                        NoticedRawSend(b, "transmit set tunepower=10");
+                        break;
+                    case "noticed route command":
+                        NoticedRawSend(b, "slice set 0 txant=ANT2");
+                        break;
                 }
             });
 
@@ -2010,6 +2141,66 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             int engageZero = change == "release and engage" ? 1 : 0;
             Assert.Equal(2 + engageZero, b.Count(ZeroRf));
             Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    /// <summary>A raw command sent on the noticed, reply-bearing path, as a take's raw restore sends it.</summary>
+    private static void NoticedRawSend(Bench b, string command)
+    {
+        var send = typeof(FlexBase).GetMethod("SendReplyCommandNoticed", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.True(send != null, "production member FlexBase.SendReplyCommandNoticed is missing");
+        send!.Invoke(null, new object?[] { b.R.Radio, (ReplyHandler)((_, _, _) => { }), command, "a take's raw restore", true });
+    }
+
+    /// <summary>The rig's S4 zero, called as the check calls it, with the radio's queue run by hand.</summary>
+    private static CheckPowerWriteAnswer RunZero(Bench b, Func<bool> stillThisStart)
+    {
+        var task = b.Rig.CheckZeroUnderOperatorsDummyLoadAsync("audio check: dummy load", stillThisStart);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (!task.IsCompleted && DateTime.UtcNow < deadline) { b.R.RunQueued(); Thread.Sleep(10); }
+        Assert.True(task.IsCompleted, "the zero did not finish");
+        return task.GetAwaiter().GetResult();
+    }
+
+    [Fact]
+    public void The_second_zeros_claim_is_open_before_the_last_look_so_nothing_falls_between_them()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            AcceptFromTheChecksSecondZero(b);
+            bool claimOpenAtTheLook = false;
+            int looks = 0;
+            var answer = RunZero(b, () =>
+            {
+                looks++;
+                claimOpenAtTheLook = b.Rig.CheckHoldsTransmitter;
+                return true;
+            });
+            Assert.Equal(1, looks);                                  // positive control: the look was made
+            Assert.True(claimOpenAtTheLook, "the second try's claim was not open at the last look, so a change could fall between them");
+            Assert.True(answer.Accepted, "positive control: the second zero was accepted");
+            b.Rig.ReleaseCheckPowerClaim(answer.Claim);
+        });
+    }
+
+    [Fact]
+    public void Refused_twice_the_reason_is_never_read_from_a_power_the_radio_reported_before_this_start()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadReportedBackAt50(b);                     // reported before the start, never during it
+            var trace = new CapturingTrace();
+
+            bool started;
+            using (trace.Listening()) started = b.Start();
+
+            Assert.False(started);
+            Assert.Equal(3, b.Count(ZeroRf));                          // positive control: refused twice
+            NeverKeyed(b);
+            Assert.DoesNotContain(trace.Lines, l => l.Contains("reason dummy-load-on-radio-reports-power", StringComparison.Ordinal));
         });
     }
 

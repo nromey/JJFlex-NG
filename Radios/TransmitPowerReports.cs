@@ -46,6 +46,12 @@ namespace Radios
         // The last transmit power each connection's radio reported (#1444,
         // repair round six, S4): the radio's own word, never the cache.
         private static readonly ConditionalWeakTable<CommandConnection, StrongBox<int>> s_lastRf = new();
+        // And its tune power (repair round seven, S4's watch).
+        private static readonly ConditionalWeakTable<CommandConnection, StrongBox<int>> s_lastTune = new();
+
+        /// <summary>The tune power the radio last reported on <paramref name="connection"/>, or null when none (repair round seven).</summary>
+        internal static int? LastTuneOn(CommandConnection? connection) =>
+            connection != null && s_lastTune.TryGetValue(connection, out var box) ? Volatile.Read(ref box.Value) : null;
 
         /// <summary>
         /// The transmit power the radio last reported on <paramref name="connection"/>,
@@ -82,6 +88,7 @@ namespace Radios
             }
             if (rf == null && tune == null) return;
             if (rf is int reported) Volatile.Write(ref s_lastRf.GetValue(connection, _ => new StrongBox<int>()).Value, reported);
+            if (tune is int reportedTune) Volatile.Write(ref s_lastTune.GetValue(connection, _ => new StrongBox<int>()).Value, reportedTune);
             var report = new Report(Interlocked.Increment(ref _sequence), rf, tune);
             try { Reported?.Invoke(connection, report); } catch { }
         }

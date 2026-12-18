@@ -90,10 +90,17 @@ internal sealed class ReportingRadio : IDisposable
     /// runs first on a real connection), then the line through the transport,
     /// where the app's record reads it.
     /// </summary>
-    public void Interlock(InterlockState state)
+    public void Interlock(InterlockState state) => Interlock(state, null);
+
+    /// <summary>
+    /// <see cref="Interlock(InterlockState)"/>, with <paramref name="tail"/>
+    /// (more of the radio's fields, such as <c>source=SW tx_client_handle=0x...</c>)
+    /// after the state on the line the transport delivers.
+    /// </summary>
+    public void Interlock(InterlockState state, string? tail)
     {
         typeof(Radio).GetProperty(nameof(Radio.InterlockState))!.GetSetMethod(nonPublic: true)!.Invoke(Radio, new object[] { state });
-        Transport.Deliver("S0|interlock state=" + Word(state));
+        Transport.Deliver("S0|interlock state=" + Word(state) + (string.IsNullOrEmpty(tail) ? "" : " " + tail));
     }
 
     /// <summary>A report in a word FlexLib does not know: its cache keeps what it had.</summary>

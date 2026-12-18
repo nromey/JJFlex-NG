@@ -61,6 +61,13 @@ namespace Radios
                     Tracing.TraceLine("FlexTunerOn: " + what + " not sent; a stop revoked this automatic start", TraceLevel.Info);
                     return;
                 }
+                // Neither the tuner's key nor its "atu start" goes out while an
+                // Audio Check holds the transmitter (#1444, repair round seven).
+                if (CheckHoldsTransmitterSilently("the automatic tuner's " + what))
+                {
+                    _FlexTunerOn = false;
+                    return;
+                }
                 write();
             }
         }

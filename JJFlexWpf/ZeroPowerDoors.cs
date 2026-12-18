@@ -209,8 +209,35 @@ internal static class ZeroPowerDoors
     /// round 4: "Have it go back to tunes treatment").
     /// </summary>
     internal static bool RefuseTunerStart(FlexBase? rig, string door, bool afterMenu = false)
-        => RefuseTeardown(rig, door, afterMenu)
+        => RefuseCheckHoldsTransmitter(rig, door, afterMenu)
+        || RefuseTeardown(rig, door, afterMenu)
         || RefuseTunePress(rig, door, afterMenu);
+
+    /// <summary>
+    /// An Audio Check is starting the transmitter or holds it (#1444, repair
+    /// round seven): a press that would start a tune carrier or the tuner is
+    /// refused at its door, FIRST of every refusal, because the check is the
+    /// true reason, with the sentence Check your audio's own window says for the
+    /// same press. The rig's setters ask again. Only for a start; stopping is
+    /// never refused.
+    /// </summary>
+    private static bool RefuseCheckHoldsTransmitter(FlexBase? rig, string door, bool afterMenu)
+    {
+        bool holds;
+        try { holds = CheckHoldsTransmitterOverride?.Invoke(rig) ?? rig?.CheckHoldsTransmitter == true; }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ZeroPowerDoors: check holds the transmitter: " + ex.Message, TraceLevel.Warning);
+            return false;   // the setter asks again
+        }
+        if (!holds) return false;
+        Answer("check holds the transmitter: " + door, Lexicon.Get("audio.tune.not_during_check"), afterMenu,
+            SpeechSubject.TuneRefused, "refused while an Audio Check holds the transmitter: ", VerbosityLevel.Terse);
+        return true;
+    }
+
+    /// <summary>For tests: stands in for the radio's answer to whether a check holds the transmitter.</summary>
+    internal static Func<FlexBase?, bool>? CheckHoldsTransmitterOverride { get; set; }
 
     /// <summary>
     /// An Audio Check teardown is putting things back (#835): a press that would
@@ -311,11 +338,13 @@ internal static class ZeroPowerDoors
         => RefuseNoCallsign(rig, door, afterMenu) || RefuseTransmit(rig, door, afterMenu);
 
     /// <summary>
-    /// An operator's press that would start a tune carrier or the tuner: no
-    /// callsign first (#335), then tune power at 0 watts (#859).
+    /// An operator's press that would start a tune carrier or the tuner: an
+    /// Audio Check holding the transmitter first (#1444, repair round seven),
+    /// then no callsign (#335), then tune power at 0 watts (#859).
     /// </summary>
     internal static bool RefuseTunePress(FlexBase? rig, string door, bool afterMenu = false)
-        => RefuseNoCallsign(rig, door, afterMenu) || RefuseTune(rig, door, afterMenu);
+        => RefuseCheckHoldsTransmitter(rig, door, afterMenu)
+        || RefuseNoCallsign(rig, door, afterMenu) || RefuseTune(rig, door, afterMenu);
 
     /// <summary>A press that would transmit. True when it is refused: the caller must not key.</summary>
     /// <param name="rig">The radio. None or unreadable reads as not refused.</param>

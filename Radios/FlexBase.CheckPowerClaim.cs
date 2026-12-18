@@ -193,6 +193,24 @@ public sealed class CheckPowerClaim
     private static readonly System.Collections.Generic.List<CheckPowerClaim> s_live = new();
 
     /// <summary>
+    /// An open claim of a check on <paramref name="radio"/> (of
+    /// <paramref name="rig"/>, or of any rig when null) and
+    /// <paramref name="connection"/>, or null (#1444, repair round seven): the
+    /// check is starting its transmitter or holds it, so no tune carrier
+    /// starts (<see cref="FlexBase.CheckHoldingTransmitterWhy"/>). A claim is
+    /// open from its opening until it is released or closed by its key's run.
+    /// </summary>
+    internal static CheckPowerClaim? OpenOn(Radio radio, FlexBase? rig, object connection)
+    {
+        lock (s_live)
+            return s_live.Find(c => ReferenceEquals(c.Radio, radio) && (rig == null || ReferenceEquals(c._rig, rig))
+                                    && ReferenceEquals(c.Connection, connection) && Volatile.Read(ref c._state) != 2);
+    }
+
+    /// <summary>The rig whose check this claim is.</summary>
+    internal FlexBase Rig => _rig;
+
+    /// <summary>
     /// A command that may change transmit or tune power is about to be handed to
     /// <paramref name="radio"/>'s transport (#1444, repair round three): every live
     /// claim on that radio breaks unless the command writes exactly what it holds.
@@ -272,6 +290,16 @@ public sealed class CheckPowerClaim
     /// </summary>
     internal static Action<Radio, string, PowerRoute.Change?>? NoticeSeen;
 
+    /// <summary>
+    /// A power route this client is about to send to a radio, noticed at its
+    /// send (#1444, repair round seven), with its classified change and whether
+    /// its route counts whatever it writes. S4's watch between the zero's two
+    /// tries reads it: every noticed write counts as a change there except a
+    /// setter's own transmit power of 0 and nothing else, which is the zero
+    /// itself.
+    /// </summary>
+    internal static event Action<Radio, string, PowerRoute.Change, bool>? PowerRouteNoticed;
+
     private static void Notice(Radio? radio, string? command, PowerRoute.Change? typed, string route, bool whateverItWrites)
     {
         if (radio == null || string.IsNullOrWhiteSpace(command)) return;
@@ -280,6 +308,7 @@ public sealed class CheckPowerClaim
             var change = typed ?? PowerRoute.Classify(command);
             NoticeSeen?.Invoke(radio, command.Trim(), change);
             if (change == null) return;
+            try { PowerRouteNoticed?.Invoke(radio, command.Trim(), change.Value, whateverItWrites); } catch { }
             CheckPowerClaim[] live;
             lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
             foreach (var claim in live) claim.OnCommandGoingOut(change.Value, command.Trim(), route, whateverItWrites);
@@ -694,20 +723,21 @@ public sealed class CheckPowerClaim
                 // Only a slice of THIS client's moves our transmitter (repair
                 // round six): in MultiFlex each GUI client designates its own
                 // transmit slice and every client sees every slice's status.
-                // Whose it is comes from the radio's client_handle; when that,
-                // or our own handle, is not known, it is treated as ours.
+                // Another client's only on positive evidence (repair round
+                // seven, TransmitRouteReports.IsAnotherClients): a non-zero
+                // owner the radio reported in this slice's lifetime, on this
+                // connection, that is not our known handle. Zero, never
+                // reported, or our handle unknown is treated as ours.
                 uint ours = _rig.OwnClientHandle;
-                if (report.Owner is uint owner && ours != FlexBase.NoClientHandle && owner != ours)
+                if (TransmitRouteReports.IsAnotherClients(report.Owner, ours))
                 {
                     Tracing.TraceLine("Check power " + Name + ": slice " + report.Slice.ToString(CultureInfo.InvariantCulture)
-                        + " of client 0x" + owner.ToString("X8", CultureInfo.InvariantCulture)
+                        + " of client 0x" + report.Owner!.Value.ToString("X8", CultureInfo.InvariantCulture)
                         + " is that client's transmit slice; not ours, so the claim stands", System.Diagnostics.TraceLevel.Verbose);
                     return;
                 }
                 BreakLocked("the radio reported slice " + report.Slice.ToString(CultureInfo.InvariantCulture) + " as the transmit slice"
-                    + (report.Owner == null ? " (whose slice it is was never reported)"
-                        : ours == FlexBase.NoClientHandle ? " (this client's handle is not known)" : "")
-                    + where);
+                    + OwnershipUnproven(report.Owner, ours) + where);
                 return;
             }
             if (!sameSlice || report.TxAnt == null) return;
@@ -778,8 +808,12 @@ public sealed class CheckPowerClaim
         string where = "slice " + slice.Index.ToString(CultureInfo.InvariantCulture);
         if (_rig.TransmitDesignationInFlight(slice) is { } inFlight)
             return inFlight + ", so " + where + " may no longer carry the check's route";
-        var roster = Radio.SliceList;
-        if (roster == null) return "the radio's slice roster is gone";
+        // FlexLib's own list, read without its getter (repair round seven): the
+        // getter takes the list's lock with no bound, so a thread holding it
+        // (FlexLib's RemoveAllSlices holds it across its removal callbacks)
+        // would stall this question, and the key's write gate with it.
+        var roster = FlexBase.SliceRosterOf(Radio);
+        if (roster == null) return "the radio's slice roster is gone, or could not be reached";
         Slice[] slices;
         if (!Monitor.TryEnter(roster, 100)) return "the radio's slice roster could not be read at the key";
         try { slices = roster.ToArray(); }
@@ -787,24 +821,45 @@ public sealed class CheckPowerClaim
         if (Array.IndexOf(slices, slice) < 0)
             return where + ", which holds the check's route, is no longer in the radio's slice roster";
         uint ours = _rig.OwnClientHandle;
+        var connection = Connection as CommandConnection;
         foreach (var other in slices)
         {
             if (other == null || ReferenceEquals(other, slice) || !other.IsTransmitSlice) continue;
             // Another client's own transmit slice is ordinary MultiFlex (each
-            // GUI client designates one); only ours moves our transmitter. Our
-            // handle unknown: anyone's could be ours, so it refuses.
-            if (ours != FlexBase.NoClientHandle && other.ClientHandle != ours) continue;
-            return "slice " + other.Index.ToString(CultureInfo.InvariantCulture) + " of this client is designated transmit too"
-                + (ours == FlexBase.NoClientHandle ? " (this client's handle is not known)" : "")
+            // GUI client designates one); only ours moves our transmitter.
+            // Another client's only on positive evidence (repair round seven):
+            // the one rule the report path asks, on the radio's own reported
+            // owner for this index on the claim's connection, AND FlexLib's
+            // cached handle on this very slice object agreeing with it. The
+            // cache alone is not evidence (it defaults to zero, and a slice
+            // index reused after a removal starts a new object at zero); the
+            // agreement ties the report to this object's lifetime, since one
+            // status line sets both.
+            uint? reported = TransmitRouteReports.OwnerOf(connection, other.Index);
+            if (TransmitRouteReports.IsAnotherClients(reported, ours) && other.ClientHandle == reported) continue;
+            return "slice " + other.Index.ToString(CultureInfo.InvariantCulture) + " is designated transmit too and is not proven another client's"
+                + OwnershipUnproven(reported, ours)
+                + (reported is uint r && r != other.ClientHandle ? " (the slice's own cached owner is 0x"
+                    + other.ClientHandle.ToString("X8", CultureInfo.InvariantCulture) + ")" : "")
                 + ", so the transmitter may no longer be on " + where;
         }
         return null;
     }
 
+    /// <summary>Why a designation's owner is not positive evidence of another client, for the trace (repair round seven).</summary>
+    private static string OwnershipUnproven(uint? reported, uint ours) =>
+        reported == null ? " (whose slice it is was never reported in its lifetime)"
+        : ours == FlexBase.NoClientHandle || ours == 0 ? " (this client's handle is not known)"
+        : reported == ours ? " (it is this client's)"
+        : "";
+
     private void BreakLocked(string why)
     {
         if (_broken != null) return;
         _broken = why;
+        // A broken claim holds no route (repair round seven): a take never
+        // labels its power from a claim that stopped holding.
+        _routeHeld = false;
         _routeSettled.TrySetResult(false);
         Tracing.TraceLine("Check power " + Name + ": the power the radio accepted no longer stands, so nothing keys on it: " + why,
             System.Diagnostics.TraceLevel.Warning);
@@ -893,13 +948,20 @@ public sealed class CheckPowerClaim
     /// <summary>Close it, unless a queued key has taken it (that key closes it when it runs).</summary>
     internal void ReleaseUnlessTaken()
     {
-        if (Interlocked.CompareExchange(ref _state, 2, 0) == 0) Unsubscribe();
+        if (Interlocked.CompareExchange(ref _state, 2, 0) == 0) { _routeHeld = false; Unsubscribe(); }
     }
 
-    /// <summary>Close it whoever holds it. Idempotent.</summary>
+    /// <summary>
+    /// Close it whoever holds it. Idempotent. Closed by its own key's run, the
+    /// route it held stays held: that key went out on it, and a take of that
+    /// carrier is labelled by it. Closed with no key, it holds no route (repair
+    /// round seven).
+    /// </summary>
     internal void Close()
     {
-        if (Interlocked.Exchange(ref _state, 2) != 2) Unsubscribe();
+        int was = Interlocked.Exchange(ref _state, 2);
+        if (was == 0) _routeHeld = false;
+        if (was != 2) Unsubscribe();
     }
 
     private void Unsubscribe()
@@ -916,6 +978,23 @@ public sealed class CheckPowerClaim
 public partial class FlexBase
 {
     // ── The transmit designation and a slice's removal, noticed (#1444, repair round six) ──
+
+    private static readonly System.Reflection.FieldInfo? s_slicesField =
+        typeof(Radio).GetField("_slices", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+    /// <summary>
+    /// FlexLib's own slice list for <paramref name="radio"/>, the object its
+    /// <c>SliceList</c> getter locks and returns, read WITHOUT that getter
+    /// (#1444, repair round seven), so a caller can take its lock with a bound
+    /// (<see cref="Monitor.TryEnter(object, int)"/>). Null when the field is not
+    /// found (a FlexLib upgrade that renamed it; a test pins it) or not set:
+    /// every caller then refuses, as for a roster that could not be read.
+    /// </summary>
+    internal static System.Collections.Generic.List<Slice>? SliceRosterOf(Radio radio)
+    {
+        try { return s_slicesField?.GetValue(radio) as System.Collections.Generic.List<Slice>; }
+        catch { return null; }
+    }
 
     /// <summary>The handle value that means "this client's handle is not known yet".</summary>
     internal const uint NoClientHandle = noClient;
@@ -959,7 +1038,7 @@ public partial class FlexBase
     {
         var pending = PendingTransmitDesignation;
         if (pending == null || (pending.Transmit && ReferenceEquals(pending.Target, routeSlice))) return null;
-        var roster = theRadio?.SliceList;
+        var roster = theRadio is { } radio ? SliceRosterOf(radio) : null;   // bounded (repair round seven)
         bool live;
         if (roster == null || !System.Threading.Monitor.TryEnter(roster, 100)) live = true;   // unreadable: count it
         else try { live = roster.Contains(pending.Target); } finally { System.Threading.Monitor.Exit(roster); }
@@ -978,11 +1057,16 @@ public partial class FlexBase
     {
         var mine = new PendingDesignation(s, transmit);
         Volatile.Write(ref _txDesignationPending, mine);
-        q.Enqueue((FunctionDel)(() =>
+        // Cleared however the item ends (repair round seven): when it runs, when
+        // the queue drops it unrun, and when the queue refuses it outright. A
+        // record left behind would refuse every check until a later designation.
+        void Clear() => Interlocked.CompareExchange(ref _txDesignationPending, null, mine);
+        bool queued = q.Enqueue((FunctionDel)(() =>
         {
             try { DesignateTransmitSlice(s, transmit, route); }
-            finally { Interlocked.CompareExchange(ref _txDesignationPending, null, mine); }
-        }), transmit ? "IsTransmitSlice" : "ClearTransmitSlice");
+            finally { Clear(); }
+        }), transmit ? "IsTransmitSlice" : "ClearTransmitSlice", Clear);
+        if (!queued) Clear();
     }
 
     /// <summary>
@@ -1104,6 +1188,15 @@ public partial class FlexBase
     internal static int SendReplyCommandNoticed(Radio radio, ReplyHandler handler, string command,
         string route, bool whateverItWrites = false)
     {
+        // A raw tune start is not sent while a check holds the transmitter
+        // (#1444, repair round seven): the one gate at the rig, for a path that
+        // reaches no setter.
+        if (IsRawTuneStart(command) && CheckHoldingTransmitterWhyOn(radio, null) is { } held)
+        {
+            Tracing.TraceLine("Not sent while an Audio Check holds the transmitter (" + held + "): " + route + ": " + command.Trim(),
+                System.Diagnostics.TraceLevel.Warning);
+            return 0;
+        }
         CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites);
         return radio.SendReplyCommand(handler, command);
     }

@@ -103,7 +103,7 @@ namespace Radios
                         JJTrace.Tracing.TraceLine("TuneWrite: an ON for the " + what + " was revoked by a later write before it ran", System.Diagnostics.TraceLevel.Info);
                         return;
                     }
-                    if (value && TeardownHeldSilently(what))
+                    if (value && (TeardownHeldSilently(what) || CheckHoldsTransmitterSilently(what)))
                     {
                         if (latest) _tuneOnQueued = false;
                         held?.Invoke();

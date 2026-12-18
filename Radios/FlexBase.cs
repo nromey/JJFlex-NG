@@ -9067,6 +9067,9 @@ namespace Radios
             set
             {
                 // #835: as Transmit above; turning tune off is never refused.
+                // A check holding the transmitter first (#1444, repair round seven):
+                // when it holds, its refusal is the true reason.
+                if (value && RefusedForCheckHoldingTransmitter("tune")) return;
                 if (value && RefusedForCheckTeardown("tune")) return;
                 if (value && RefusedForNoCallsign("tune")) return;   // #335
                 EnqueueTuneWrite(value, "tune", null);
@@ -10742,6 +10745,7 @@ namespace Radios
                 // #835: the tuner STARTS a carrier, so it is refused during an
                 // Audio Check teardown, here and again when its queued write
                 // runs. Turning it off is never refused.
+                if (value && RefusedForCheckHoldingTransmitter("antenna tuner")) return;   // #1444, repair round seven
                 if (value && RefusedForCheckTeardown("antenna tuner")) return;
                 if (value && RefusedForNoCallsign("antenna tuner")) return;   // #335
                 // The transmit rules are not asked: the antenna tuner has tune's

@@ -424,6 +424,16 @@ namespace Radios
             // carrier into the same fault is RF like any other; the check's
             // detail line gets the same sentence the operator just heard.
             _lastRaiseRefusal = null;
+
+            // An Audio Check holding the transmitter refuses a tune carrier
+            // (#1444, repair round seven), first, so the Fix tool's tune check
+            // says the true reason. A MOX carrier meets the check's own keying.
+            if (carrier == Carrier.Tune && rig.RefusedForCheckHoldingTransmitter("the " + carrier + " carrier"))
+            {
+                _lastRaiseRefusal = FlexBase.CheckHoldsTransmitterRefusal;
+                return false;
+            }
+
             string held = HeldAfterCut();
             if (held != null)
             {

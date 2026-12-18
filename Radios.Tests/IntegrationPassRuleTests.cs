@@ -324,43 +324,16 @@ namespace Radios.Tests
             var others = new List<string>();
             var findings = new List<Finding>();
 
-            foreach (Type t in typeof(TransmitSafety).Assembly.GetTypes())
-            {
-                // An enum's members are literal static fields too, and
-                // ReflectedCut.Watts is a rung's NAME, not a number of watts.
-                if (t.IsEnum) continue;
+            SortWattsConstants(typeof(TransmitSafety).Assembly.GetTypes(), floors, rungs, others, findings);
 
-                foreach (FieldInfo f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic
-                                                    | BindingFlags.Static | BindingFlags.FlattenHierarchy))
-                {
-                    if (!f.IsLiteral || f.IsInitOnly) continue;
-                    // Anywhere in the name, not only at the end. The first
-                    // draft of this rule matched EndsWith, and the break
-                    // proof that re-added FlexBase.MinForwardWattsAbsolute —
-                    // the very constant that had hidden — sailed through it.
-                    if (!f.Name.Contains("Watts", StringComparison.Ordinal)) continue;
-
-                    object? raw = f.GetRawConstantValue();
-                    if (raw == null) continue;
-                    double v = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
-                    string where = t.Name + "." + f.Name;
-
-                    // Cut before Min: the share rung's forward floor is named
-                    // with both, and it is the rung's reach, not the coupler's.
-                    if (f.Name.Contains("Cut", StringComparison.Ordinal)) rungs.Add(where);
-                    else if (f.Name.Contains("Floor", StringComparison.Ordinal)
-                             || f.Name.Contains("Min", StringComparison.Ordinal)) floors.Add((where, v));
-                    else if (f.Name.Contains("Ceiling", StringComparison.Ordinal)
-                             || f.Name.Contains("NoPower", StringComparison.Ordinal)) others.Add(where);
-                    else
-                        findings.Add(new Finding(Rules.ForwardFloor, where,
-                            where + " is a watts constant that names no physical question — not a "
-                            + "Floor, a Cut, a Ceiling or NoPower. If it is the power below which a "
-                            + "reading is not believed, it is a floor and there is already one: "
-                            + "TransmitSafety.ForwardFloorWatts. Name it into a family, or declare "
-                            + "the new family in this rule so the decision is visible."));
-                }
-            }
+            // POSITIVE CONTROL for the numbers-only filter (#1444, repair
+            // round seven): a numeric watts constant in no family is still a
+            // finding, and a string one naming the unit is not a power at all.
+            var plantedFindings = new List<Finding>();
+            SortWattsConstants(new[] { typeof(PlantedWattsConstants) }, new(), new(), new(), plantedFindings);
+            Assert.Contains(plantedFindings, x => x.Where == "PlantedWattsConstants.StrayWatts");
+            Assert.DoesNotContain(plantedFindings, x => x.Where.Contains("UnitWatts", StringComparison.Ordinal));
+            Assert.Single(plantedFindings);
 
             // POSITIVE CONTROLS. The sweep must find the one floor, both
             // rungs, and enough of the population to be describing the tree.
@@ -386,6 +359,64 @@ namespace Radios.Tests
                  + "about the coupler. Every constant that floors on it must be the one floor, and "
                  + "every watts constant must say which question it answers.",
                  findings);
+        }
+
+        /// <summary>
+        /// Sort every watts constant among <paramref name="types"/> into the
+        /// families the rule above names. Only NUMERIC constants are counted
+        /// (#1444, repair round seven): this rule is about numbers of watts,
+        /// and a string constant whose name says Watts names the unit, as
+        /// <c>TakePowerFacts.Watts</c> = "watts" does, not a power. For the
+        /// same reason enums are skipped: <c>ReflectedCut.Watts</c> is a rung's
+        /// NAME. Booleans and characters are not powers either.
+        /// </summary>
+        private static void SortWattsConstants(IEnumerable<Type> types, List<(string Where, double Watts)> floors,
+            List<string> rungs, List<string> others, List<Finding> findings)
+        {
+            foreach (Type t in types)
+            {
+                // An enum's members are literal static fields too, and
+                // ReflectedCut.Watts is a rung's NAME, not a number of watts.
+                if (t.IsEnum) continue;
+
+                foreach (FieldInfo f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic
+                                                    | BindingFlags.Static | BindingFlags.FlattenHierarchy))
+                {
+                    if (!f.IsLiteral || f.IsInitOnly) continue;
+                    // Anywhere in the name, not only at the end. The first
+                    // draft of this rule matched EndsWith, and the break
+                    // proof that re-added FlexBase.MinForwardWattsAbsolute —
+                    // the very constant that had hidden — sailed through it.
+                    if (!f.Name.Contains("Watts", StringComparison.Ordinal)) continue;
+
+                    object? raw = f.GetRawConstantValue();
+                    if (raw == null || raw is string || raw is bool || raw is char) continue;
+                    double v = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+                    string where = t.Name + "." + f.Name;
+
+                    // Cut before Min: the share rung's forward floor is named
+                    // with both, and it is the rung's reach, not the coupler's.
+                    if (f.Name.Contains("Cut", StringComparison.Ordinal)) rungs.Add(where);
+                    else if (f.Name.Contains("Floor", StringComparison.Ordinal)
+                             || f.Name.Contains("Min", StringComparison.Ordinal)) floors.Add((where, v));
+                    else if (f.Name.Contains("Ceiling", StringComparison.Ordinal)
+                             || f.Name.Contains("NoPower", StringComparison.Ordinal)) others.Add(where);
+                    else
+                        findings.Add(new Finding(Rules.ForwardFloor, where,
+                            where + " is a watts constant that names no physical question — not a "
+                            + "Floor, a Cut, a Ceiling or NoPower. If it is the power below which a "
+                            + "reading is not believed, it is a floor and there is already one: "
+                            + "TransmitSafety.ForwardFloorWatts. Name it into a family, or declare "
+                            + "the new family in this rule so the decision is visible."));
+                }
+            }
+        }
+
+        /// <summary>The forward-floor rule's planted pair: one number in no family, one unit name.</summary>
+        private static class PlantedWattsConstants
+        {
+            public const double StrayWatts = 3.0;
+            public const string UnitWatts = "watts";
         }
 
         /// <summary>

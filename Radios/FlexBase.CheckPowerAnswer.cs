@@ -166,6 +166,14 @@ public partial class FlexBase
 
         var first = await CheckPowerWriteAcceptedAsync(name, Zero).ConfigureAwait(false);
         if (first.Accepted) return first;
+        // The second try's claim is OPENED before the last look (repair round
+        // seven, Codex's tenth recheck): from its opening it sees every power
+        // write, route and report itself, and the watch above has seen
+        // everything before it, so nothing falls between the last look and the
+        // claim. Opened on the first try's radio and connection; the look below
+        // refuses when those are not current, and the claim is closed then.
+        string secondName = name + " (asked once more)";
+        var secondClaim = radio == null ? null : new CheckPowerClaim(this, radio, connection, secondName);
         string? noRetry =
             !stillThisStart() ? "the check's start is no longer this window's"
             : radio == null || !ReferenceEquals(theRadio, radio) || !radio.Connected
@@ -175,15 +183,19 @@ public partial class FlexBase
             : between.Changed;
         if (noRetry != null)
         {
+            secondClaim?.Close();
             Tracing.TraceLine("Check power " + name + ": the radio refused the zero; not asked again: " + noRetry,
                 System.Diagnostics.TraceLevel.Warning);
             return first;
         }
         Tracing.TraceLine("Check power " + name + ": the radio refused the zero under the operator's Dummy Load; asking once more",
             System.Diagnostics.TraceLevel.Info);
-        var second = await CheckPowerWriteAcceptedAsync(name + " (asked once more)", Zero).ConfigureAwait(false);
+        var second = await CheckPowerWriteAcceptedAsync(secondName, Zero, secondClaim).ConfigureAwait(false);
         if (second.Accepted) return second;
-        if (TransmitPowerReports.LastRfOn(connection) is int reported && reported > 0)
+        // The reason is read only from what THIS connection's radio reported
+        // during this start (repair round seven): a power it reported before
+        // the first try, or on another connection, says nothing about this one.
+        if (between.RfReportedSinceStart is int reported && reported > 0)
         {
             // WORDS ITEM for Codex (#1444, repair round six, S4): the line after
             // the usual refusal, saying the Dummy Load is on but the radio
@@ -210,15 +222,19 @@ public partial class FlexBase
         private int _ownThread;
         private string? _changed;
         private int? _lastRf;  // the radio's last reported power, from its last report before the watch
+        private int? _lastTune;  // likewise its tune power (repair round seven)
+        private int? _rfSinceStart;  // its last transmit power reported on this connection after the watch began
         private readonly Action<string> _onOperator;
         private readonly Action<string, string> _onApp;
         private readonly Action<CommandConnection, TransmitPowerReports.Report> _onReport;
+        private readonly Action<Radio, string, CheckPowerClaim.PowerRoute.Change, bool> _onNoticed;
 
         internal BetweenZeroTries(FlexBase rig, object? connection)
         {
             _rig = rig;
             _connection = connection;
             _lastRf = TransmitPowerReports.LastRfOn(connection as CommandConnection);
+            _lastTune = TransmitPowerReports.LastTuneOn(connection as CommandConnection);
             _onOperator = what => { if (IsPower(what)) Change("the operator changed " + what); };
             _onApp = (what, _) =>
             {
@@ -228,18 +244,45 @@ public partial class FlexBase
             };
             _onReport = (conn, report) =>
             {
-                if (!ReferenceEquals(conn, _connection) || report.Sequence <= _mark || report.Rf is not int rf) return;
+                if (!ReferenceEquals(conn, _connection) || report.Sequence <= _mark) return;
                 lock (_gate)
                 {
-                    if (_lastRf is int last && last != rf)
-                        _changed ??= "the radio reported transmit power " + rf.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                            + " after " + last.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    _lastRf = rf;
+                    if (report.Rf is int rf)
+                    {
+                        if (_lastRf is int last && last != rf)
+                            _changed ??= "the radio reported transmit power " + rf.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                                + " after " + last.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        _lastRf = rf;
+                        _rfSinceStart = rf;
+                    }
+                    // A different tune power is a change too (repair round seven).
+                    if (report.Tune is int tune)
+                    {
+                        if (_lastTune is int lastTune && lastTune != tune)
+                            _changed ??= "the radio reported tune power " + tune.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                                + " after " + lastTune.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        _lastTune = tune;
+                    }
                 }
+            };
+            // A power write or route this client sent, noticed where it is
+            // sent (a raw restore, a profile load, a band's power, a
+            // transverter drive, a slice's antenna, designation or removal): a
+            // change whatever it writes (repair round seven). Conservative: a
+            // change only stops the retry.
+            _onNoticed = (radio, command, change, whateverItWrites) =>
+            {
+                // The zero's own setter write is noticed too, on the queue's
+                // thread: a setter's notice of transmit power 0 and nothing
+                // else is that zero, not a change. A raw route (a take's
+                // restore) counts whatever it writes.
+                if (!whateverItWrites && change.Rf == 0 && change.Tune == null && change.Other == null) return;
+                if (_rig.theRadio is { } mine && ReferenceEquals(radio, mine)) Change("a power write was sent: " + command);
             };
             rig.OperatorChangedRadioSetting += _onOperator;
             rig.AppInitiatedRadioSettingWritten += _onApp;
             TransmitPowerReports.Reported += _onReport;
+            CheckPowerClaim.PowerRouteNoticed += _onNoticed;
         }
 
         private static bool IsPower(string what) => what is "XmitPower" or "TunePower" or "DummyLoadMode";
@@ -249,11 +292,15 @@ public partial class FlexBase
         internal void OwnWrite(bool on) { lock (_gate) _ownThread = on ? Environment.CurrentManagedThreadId : 0; }
         internal string? Changed { get { lock (_gate) return _changed; } }
 
+        /// <summary>The transmit power this connection's radio last reported after the watch began; null when it reported none.</summary>
+        internal int? RfReportedSinceStart { get { lock (_gate) return _rfSinceStart; } }
+
         public void Dispose()
         {
             _rig.OperatorChangedRadioSetting -= _onOperator;
             _rig.AppInitiatedRadioSettingWritten -= _onApp;
             TransmitPowerReports.Reported -= _onReport;
+            CheckPowerClaim.PowerRouteNoticed -= _onNoticed;
         }
     }
 
