@@ -828,7 +828,7 @@ namespace Radios
                 if (d.RestoreTx)
                 {
                     _rig._TXVFO = d.TxPosition;
-                    tx.IsTransmitSlice = true;
+                    _rig.DesignateTransmitSlice(tx, true, "the station's transmit slice restored");
                 }
             }
 

@@ -47,6 +47,14 @@ namespace Radios.Listenback;
 /// <param name="CommandedDummyLoad">Whether the check left the app's dummy load mode on, by its plan, as it keyed.</param>
 public sealed record CheckTakePower(string Choice, int CommandedRfPowerWatts, bool CommandedDummyLoad)
 {
+    /// <summary>
+    /// The radio's 0 to 100 setting the check commanded (#1444, repair round
+    /// six), or null where only watts were known. Kept so a take on a
+    /// transverter port records the setting, never amplifier watts, and so
+    /// every take keeps the setting for restore.
+    /// </summary>
+    public int? CommandedSetting { get; init; }
+
     /// <summary>The header key for the check's power choice.</summary>
     public const string Key = "check-power";
     public const string DummyLoadChoice = "dummy-load";
@@ -74,9 +82,10 @@ public sealed record CheckTakePower(string Choice, int CommandedRfPowerWatts, bo
         int Watts(int setting) => (int)System.Math.Round(scale.WattsAt(setting));
         return step.Act switch
         {
-            AudioCheckPowerAct.EngageDummyLoad => new CheckTakePower(choice, 0, true),
-            AudioCheckPowerAct.SetPower => new CheckTakePower(choice, Watts(step.Watts), dummyLoadActive),
-            _ => new CheckTakePower(choice, dummyLoadActive ? 0 : Watts(currentPower), dummyLoadActive),
+            AudioCheckPowerAct.EngageDummyLoad => new CheckTakePower(choice, 0, true) { CommandedSetting = 0 },
+            AudioCheckPowerAct.SetPower => new CheckTakePower(choice, Watts(step.Watts), dummyLoadActive) { CommandedSetting = step.Watts },
+            _ => new CheckTakePower(choice, dummyLoadActive ? 0 : Watts(currentPower), dummyLoadActive)
+                { CommandedSetting = dummyLoadActive ? 0 : currentPower },
         };
     }
 
@@ -85,9 +94,30 @@ public sealed record CheckTakePower(string Choice, int CommandedRfPowerWatts, bo
     /// replaced where the admission wrote them, with the commanded values, and
     /// <c>check-power</c> added.
     /// </summary>
+    /// <remarks>
+    /// On the route the admission recorded (#1444, repair round six,
+    /// <see cref="TakePowerFacts"/>): on a transverter port the commanded
+    /// SETTING, never amplifier watts; on the amplifier the watts, as before,
+    /// with the setting beside them. A transverter take whose setting is not
+    /// known says its unit is unknown, so no reader compares it.
+    /// </remarks>
     public void WriteInto(List<KeyValuePair<string, string>> facts)
     {
-        Replace(facts, "rf-power", CommandedRfPowerWatts.ToString(CultureInfo.InvariantCulture));
+        bool transverter = facts.Find(f => f.Key == TakePowerFacts.RouteKey).Value == TakePowerFacts.Transverter;
+        if (transverter && CommandedSetting is int setting)
+        {
+            Replace(facts, "rf-power", setting.ToString(CultureInfo.InvariantCulture));
+            Replace(facts, TakePowerFacts.UnitKey, TakePowerFacts.Setting);
+        }
+        else if (transverter)
+        {
+            Replace(facts, "rf-power", CommandedRfPowerWatts.ToString(CultureInfo.InvariantCulture));
+            Replace(facts, TakePowerFacts.UnitKey, "unknown");
+        }
+        else
+            Replace(facts, "rf-power", CommandedRfPowerWatts.ToString(CultureInfo.InvariantCulture));
+        if (CommandedSetting is int commanded)
+            Replace(facts, TakePowerFacts.SettingKey, commanded.ToString(CultureInfo.InvariantCulture));
         Replace(facts, "dummy-load", CommandedDummyLoad.ToString());
         facts.Add(new(Key, Choice));
     }

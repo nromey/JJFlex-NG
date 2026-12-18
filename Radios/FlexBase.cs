@@ -6983,6 +6983,12 @@ namespace Radios
             int vfo = _TXVFO;
             if (vfo == noVFO) return null;
             if (vfo >= 0 && vfo < mySlices.Count && mySlices[vfo].IsTransmitSlice) return mySlices[vfo];
+            // A move of ours still queued (#1444, repair round six): FlexLib has
+            // not seen it, so the old slice still reads as designated, and
+            // falling back to it would name the place the move is leaving. The
+            // place asked for is the one this client is moving to.
+            if (PendingTransmitDesignation is { } pending && mySlices.Contains(pending.Target))
+                return pending.Transmit ? pending.Target : null;
             foreach (Slice s in mySlices)
                 if (s.IsTransmitSlice) return s;
             return null;
@@ -9767,7 +9773,9 @@ namespace Radios
                         // position at queue-execution time, which could be a
                         // different slice (or out of range) after churn.
                         Slice s = VFOToSlice(value);
-                        if (s != null) q.Enqueue((FunctionDel)(() => { s.IsTransmitSlice = true; }), "IsTransmitSlice");
+                        // Through the one designation path (#1444, repair round
+                        // six): pending from now, noticed as it is sent.
+                        if (s != null) QueueTransmitDesignation(s, true, "the transmit slice designation");
                         //await(() => { return (_TXVFO == value); }, 1000);
                     }
                 }
@@ -9789,7 +9797,7 @@ namespace Radios
             int vfo = _TXVFO;
             var s = VFOToSlice(vfo);
             if (s != null)
-                q.Enqueue((FunctionDel)(() => { s.IsTransmitSlice = false; }), "ClearTransmitSlice");
+                QueueTransmitDesignation(s, false, "clearing the transmit slice");
             _TXVFO = noVFO;
             CommitSliceFacts(null, () => ForgetTransmitCaches(null));
             Tracing.TraceLine($"ClearTransmitSlice: was vfo={vfo}", TraceLevel.Info);

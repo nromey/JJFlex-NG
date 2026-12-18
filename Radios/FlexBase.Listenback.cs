@@ -253,7 +253,7 @@ public partial class FlexBase
         IqTakeWriter writer = null;
         SentAudioWriter sent = null;
         var pipeline = opusInputChannel?.PortAudioStream?.TransmitPipeline;
-        TransmitChangeDel edge = null;
+        RadioCarrierMarks edge = null;
         bool heardKeying = false;
         ListenbackRun run = null;
         var identities = new Dictionary<string, object>();
@@ -352,18 +352,23 @@ public partial class FlexBase
             string sentAbsent = SentAbsentReason(MicSource, pipeline != null, opusInputAvailable, _standaloneTx != null);
             if (sentAbsent == null) sent = new SentAudioWriter(pipeline, directory);
             else writer.Header.Write("sent-absent-reason", sentAbsent);
-            edge = (_, keyed) =>
+            // The radio keyed only by its own interlock report (#1444, repair
+            // round six): TRANSMITTING for this client, until its next report
+            // of any other state. FlexLib's transmit edge rose on PTT_REQUESTED
+            // and can fall under a carrier still up, so it no longer marks a
+            // span radio-keyed. The scheme is said in the header for readers.
+            writer.Header.Write(RadioCarrierMarks.EvidenceKey, RadioCarrierMarks.EvidenceInterlock);
+            edge = new RadioCarrierMarks(connection, () => OwnClientHandle, keyed =>
             {
                 if (keyed) { heardKeying = true; run?.NoteRadioKeying(); }
-                writer.Mark("radio-TransmitChange", keyed);
+                writer.Mark(RadioCarrierMarks.Source, keyed);
                 // What fed the transmitter at the keying edge: the tone, and
                 // since round 14 the reference recording (TxFilePlaying is true
                 // from the moment it is armed; it starts at this key-down). A
                 // comparison refuses to put a number on two takes with
                 // different sources, which it can only do if both wrote this.
                 if (keyed) { writer.MarkTone(TxToneEngaged, TxToneFrequency); writer.MarkReference(TxFilePlaying); }
-            };
-            TransmitChange += edge;
+            });
             var before = radio.SliceList.ToArray();
             var beforePans = radio.PanadapterList.ToArray();
             var diagnosticResources = new LoopbackSliceResources(before, beforePans);
@@ -528,7 +533,7 @@ public partial class FlexBase
                 ["pan-id"] = pan.StreamID.ToString("X"), ["receive-antenna"] = pan.RXAnt,
                 ["rf-gain"] = pan.RFGain.ToString(CultureInfo.InvariantCulture),
                 ["tx-frequency-mhz"] = txMhz.ToString("R", CultureInfo.InvariantCulture), ["mode"] = tx.DemodMode,
-                ["tx-antenna"] = tx.TXAnt, ["rf-power"] = radio.RFPower.ToString(CultureInfo.InvariantCulture),
+                ["tx-antenna"] = tx.TXAnt,
                 ["dummy-load"] = DummyLoadMode.ToString(), ["tx-filter-low"] = TXFilterLow.ToString(CultureInfo.InvariantCulture),
                 ["tx-filter-high"] = TXFilterHigh.ToString(CultureInfo.InvariantCulture), ["mic-input"] = MicSource,
                 ["pc-microphone-device"] = remoteInputDevice?.Name ?? "unavailable",
@@ -558,6 +563,12 @@ public partial class FlexBase
                 ["preflight"] = RemoteRig ? _listenbackPreflightResult : "LAN; not required",
                 ["kind"] = options.OffAir ? "off-air" : "receive-only-diagnostic"
             };
+            // The transmit power with what it is a power OF (#1444, repair round
+            // six): on the off-air take's XVT route the radio's setting, marked
+            // a setting; on the amplifier, watts on the model's scale. This key
+            // carried the bare setting on every route until now, while the
+            // playback take carried watts, and the two were compared as one.
+            TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, radio.RFPower));
             // The pan centre is written only once the radio has REPORTED it
             // (#835, fix round 2026-10-28). It was read here from FlexLib's
             // cache, which for a pan we had just moved could still hold the
@@ -680,7 +691,7 @@ public partial class FlexBase
                 finally { if (Interlocked.Exchange(ref leaseReleased, 1) == 0) _iqLease.Release(); }
             }, () =>
             {
-                TransmitChange -= edge;
+                edge.Dispose();
                 // The take's 1 W keys nothing more once it stops (#1444, repair
                 // round three), released before its capture stops and its restore
                 // runs: until then only an arrangement's own end let it go.
@@ -699,7 +710,7 @@ public partial class FlexBase
         catch
         {
             if (joined is { } member && writer != null) MarkJoinedTake(member, writer.DirectoryPath, made: false);
-            if (edge != null) TransmitChange -= edge;
+            edge?.Dispose();
             try
             {
                 if (capture != null) await capture.StopAsync("start-failed").ConfigureAwait(false);

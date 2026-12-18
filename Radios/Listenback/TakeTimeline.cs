@@ -16,11 +16,12 @@ public static class TakeTimeline
     {
         var result = new List<TakeSpan>();
         long? start = null;
+        string source = RadioKeyedSource(take);
         foreach (var line in take.Fields.Where(p => p.Key == "keying"))
         {
             using var json = JsonDocument.Parse(line.Value);
             var root = json.RootElement;
-            if (root.GetProperty("Source").GetString() != "radio-TransmitChange") continue;
+            if (root.GetProperty("Source").GetString() != source) continue;
             long at = Math.Clamp(root.TryGetProperty("ArrivalClockPair", out var clock)
                 ? clock.GetInt64() : root.GetProperty("AtPair").GetInt64(), 0, count);
             if (root.GetProperty("Keyed").GetBoolean()) start ??= at;
@@ -29,6 +30,17 @@ public static class TakeTimeline
         if (start is { } unfinished && unfinished < count) result.Add(new(unfinished, count));
         return result;
     }
+    /// <summary>
+    /// The keying marker a take calls radio-keyed (#1444, repair round six):
+    /// the radio's own carrier report for a take that says it holds one
+    /// (<see cref="RadioCarrierMarks.EvidenceKey"/>), and only that; FlexLib's
+    /// transmit edge for a take made before, which holds nothing better and
+    /// cannot be made again. A take never mixes the two.
+    /// </summary>
+    public static string RadioKeyedSource(TakeInspection take) =>
+        take.Get(RadioCarrierMarks.EvidenceKey) == RadioCarrierMarks.EvidenceInterlock
+            ? RadioCarrierMarks.Source : RadioCarrierMarks.LegacySource;
+
     public static IReadOnlyList<TakeSpan> Gaps(TakeInspection take)
     {
         var result = new List<TakeSpan>();

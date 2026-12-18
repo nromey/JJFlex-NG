@@ -157,6 +157,82 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
         return s;
     }
 
+    // ── The transmit designation and a slice's removal (repair round six) ──
+
+    /// <summary>Two owned slices on ANT1: the transmit slice at position 0 and another at position 1.</summary>
+    private (Slice Tx, Slice Other) TwoSlices()
+    {
+        var tx = TransmitSlice();
+        var other = F.AddOwnSlice(2, 7.1, "LSB");
+        typeof(Slice).GetField("_tx_ant_list", Any)!.SetValue(other, new[] { "ANT1", "XVT-A", "XVT-B" });
+        typeof(Slice).GetField("_txant", Any)!.SetValue(other, "ANT1");
+        F.Vendor.Radio.SliceList.Add(other);
+        return (tx, other);
+    }
+
+    [Fact]
+    public void The_app_transmit_slice_setter_notices_the_designation_it_sends()
+    {
+        var (_, other) = TwoSlices();
+        int position = F.Rig.MyNumSlices - 1;
+        HoldsTheShape(() => F.Rig.TXVFO = position);
+        Assert.Contains("slice set " + other.Index + " tx=1", F.Vendor.Transport.Commands);
+    }
+
+    [Fact]
+    public void Clearing_the_transmit_slice_notices_the_designation_it_sends()
+    {
+        var (tx, _) = TwoSlices();
+        HoldsTheShape(() => F.Rig.ClearTransmitSlice());
+        Assert.Contains("slice set " + tx.Index + " tx=0", F.Vendor.Transport.Commands);
+    }
+
+    [Fact]
+    public void Removing_a_slice_notices_the_removal_it_sends()
+    {
+        var (_, other) = TwoSlices();
+        var pan = (Panadapter)Activator.CreateInstance(typeof(Panadapter), BindingFlags.Instance | BindingFlags.NonPublic,
+            null, new object[] { F.Vendor.Radio }, null)!;
+        typeof(Panadapter).GetProperty("StreamID")!.GetSetMethod(true)!.Invoke(pan, new object[] { 0x40000002u });
+        typeof(Slice).GetProperty("Panadapter")!.GetSetMethod(true)!.Invoke(other, new object[] { pan });
+        HoldsTheShape(() =>
+        {
+            Assert.True(F.Rig.RemoveSlice(other));
+            typeof(FlexBase).GetField("mySliceRemoved", Any)!.SetValue(F.Rig, true);
+        });
+        Assert.Contains("slice remove " + other.Index, F.Vendor.Transport.Commands);
+    }
+
+    /// <summary>
+    /// The one designation path and the one close path (repair round six):
+    /// every assignment of FlexLib's <c>IsTransmitSlice</c> in the app is the
+    /// one inside <see cref="FlexBase.DesignateTransmitSlice"/>, and every
+    /// slice close is the one inside <see cref="FlexBase.CloseSliceNoticed"/>,
+    /// so a new path cannot move the designation or end a slice unnoticed.
+    /// </summary>
+    [Fact]
+    public void Every_transmit_designation_and_slice_close_in_the_app_goes_through_its_noticed_path()
+    {
+        string root = RepoRoot();
+        var assignments = new List<string>();
+        var closes = new List<string>();
+        var files = Directory.EnumerateFiles(Path.Combine(root, "Radios"), "*.cs", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Combine(root, "JJFlexWpf"), "*.cs", SearchOption.AllDirectories))
+            .Concat(Directory.EnumerateFiles(root, "*.vb", SearchOption.TopDirectoryOnly));
+        foreach (var path in files)
+        {
+            if (path.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                || path.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
+            string text = File.ReadAllText(path);
+            string file = Path.GetRelativePath(root, path).Replace('\\', '/');
+            foreach (Match m in Regex.Matches(text, @"\.IsTransmitSlice\s*=(?!=)")) assignments.Add(file);
+            // A Slice's close: the variable names the app gives slices.
+            foreach (Match m in Regex.Matches(text, @"\b(?:slc|slice|Slice|tx|s|created)\.Close\s*\(\s*\)")) closes.Add(file + " " + m.Value);
+        }
+        Assert.Equal(new[] { "Radios/FlexBase.CheckPowerClaim.cs" }, assignments);
+        Assert.Equal(new[] { "Radios/FlexBase.CheckPowerClaim.cs slice.Close()" }, closes);
+    }
+
     [Theory]
     [InlineData("slice set 1 txant=XVT-A")]
     [InlineData("slice set 2 tx=1")]
@@ -220,13 +296,18 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
             ["Radios/FlexBase.StationConnect.cs SendReplyCommandNoticed"] = 1,
             ["Radios/FlexBase.Profiles.cs LoadProfileOnRadio"] = 7,
             ["Radios/FlexBase.Transverter.cs TransverterDriveGoingOut"] = 1,
+            // The designation's and the removal's typed routes (repair round
+            // six), each given by its one path, driven above.
+            ["Radios/FlexBase.CheckPowerClaim.cs TransmitSliceGoingOut"] = 1,
+            ["Radios/FlexBase.CheckPowerClaim.cs SliceRemovalGoingOut"] = 1,
         };
         Assert.Equal(expected, sites);
     }
 
     /// <summary>Every name the census counts: the notice routes, typed and raw.</summary>
     private static readonly string[] NoticeNames =
-        { "CommandGoingOut", "TransverterDriveGoingOut", "TransmitAntennaGoingOut", "SendReplyCommandNoticed", "LoadProfileOnRadio" };
+        { "CommandGoingOut", "TransverterDriveGoingOut", "TransmitAntennaGoingOut", "SendReplyCommandNoticed", "LoadProfileOnRadio",
+          "TransmitSliceGoingOut", "SliceRemovalGoingOut" };
 
     /// <summary>
     /// Calls of <paramref name="name"/> in <paramref name="text"/>: not its

@@ -99,7 +99,7 @@ internal sealed class LoopbackSliceResources
         // A surviving pan can outlive our slice; never close it if another
         // slice has since adopted it.
         if (hasPan && roster.Any(s => !ReferenceEquals(s, Slice) && ReferenceEquals(s.Panadapter, Pan))) return false;
-        if (hasSlice) Slice.Close();
+        if (hasSlice) FlexBase.CloseSliceNoticed(Slice, "the Loopback check's own slice released");
         if (hasPan) Pan.Close();
         return true;
     }

@@ -1929,11 +1929,19 @@ public partial class CheckYourAudioDialog
                     // its zero is what it already asks of the radio. Refused, the
                     // radio is as it was and nothing keys.
                     int asserted = AudioCheckPowerRule.ReassertSetting(promisedSettings, currentPower, theirDummyLoad);
-                    powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
-                    {
-                        using (rig.AppInitiatedSettingChanges())
-                            rig.XmitPower = asserted;
-                    });
+                    // Under the operator's own Dummy Load a refused zero is asked
+                    // once more (#1444, repair round six, S4), only while this
+                    // start, this radio and its connection stand, the Dummy Load
+                    // is still on, and nothing has changed a power since; never
+                    // more than once, and nothing is put back either way.
+                    powerAnswer = theirDummyLoad && asserted == 0
+                        ? rig.CheckZeroUnderOperatorsDummyLoadAsync("audio check: power as it stands",
+                            () => start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                        : rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
+                        {
+                            using (rig.AppInitiatedSettingChanges())
+                                rig.XmitPower = asserted;
+                        });
                 }
                 // The take's header says the power the check commanded (not a
                 // power the radio acknowledged; round five repair, 7h-4), not the
@@ -1972,6 +1980,11 @@ public partial class CheckYourAudioDialog
                     // WORDS ITEM for Codex (#1444): a stopgap. It is true but
                     // vague; the sentence should say the radio did not take the
                     // check's power, so nothing was keyed.
+                    // WORDS ITEM for Codex (#1444, repair round six, S4): when
+                    // answer.RadioReportsPowerUnderDummyLoad is set, a second line
+                    // belongs after this one, saying the Dummy Load is on but the
+                    // radio reports power above zero. Its reason is traced by the
+                    // rig; no lexicon key exists for it yet.
                     if (start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
                         ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
                             VerbosityLevel.Critical);

@@ -334,6 +334,207 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.False(r.Keys(claim));
     }
 
+    // ── The transmit designation and the slice's lifetime (#1444, repair round six) ──
+    //
+    // Codex's ninth recheck: the claim held the original XVT slice OBJECT, and
+    // read only that object's TXAnt and IsTransmitSlice. A designation move or
+    // a removal leaves that object's cached flag true until the radio's status
+    // arrives, so a move held back by the radio passed at admission and at the
+    // bytes, and xmit 1 went out with the transmitter possibly on ANT1.
+
+    /// <summary>
+    /// Codex's arrangement: the off-air take on a fake AU-520, XVT-A on slice 1
+    /// (the route), ANT1 on the ears slice 0, and the radio accepting the next
+    /// <paramref name="held"/> command with its status held back.
+    /// </summary>
+    private static async Task<(RouteRadio R, CheckPowerClaim Claim)> OffAirHeldBack(string held)
+    {
+        var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim);
+        Assert.True(claim!.RouteHeld);                 // positive control: the route is held
+        Assert.Equal("ANT1", r.C.Ears.TXAnt);          // and the ears slice is on ANT1
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+        r.Override = c =>
+        {
+            if (c != held) return false;
+            r.C.F.Vendor.ReplyOk(r.C.F.Vendor.LastSequence);   // accepted, its status held back
+            if (c.StartsWith("slice remove ", StringComparison.Ordinal)) Field(r.Rig, "mySliceRemoved", true);
+            return true;
+        };
+        return (r, claim);
+    }
+
+    [Fact]
+    public async Task An_off_air_take_whose_transmit_designation_the_app_setter_moves_to_the_ANT1_slice_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        // The app's TXVFO setter, asked before the key: its move is queued
+        // ahead of the key and goes out first.
+        r.Rig.TXVFO = 0;
+        // Still queued: FlexLib has seen nothing, and slice 1 alone reads as
+        // designated. The key asked now is refused.
+        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);
+        Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));   // refused at admission, not only at the bytes
+        Assert.False(r.Keys(claim), "the key was admitted with a designation move queued: " + string.Join(" / ", r.Commands));
+        // Sent, and the radio's status held back: refused still.
+        r.Drain();
+        Assert.Contains("slice set 0 tx=1", r.Commands);   // the move really went out
+        bool keyed = r.Keys(claim);
+        Assert.False(keyed, "the key went out after the designation moved to the ANT1 slice: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task An_off_air_take_whose_transmit_designation_FlexLibs_setter_moves_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () => r.C.Ears.IsTransmitSlice = true);
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.False(keyed, "the key went out after FlexLib's setter moved the designation: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task An_off_air_take_whose_designation_FlexLibs_setter_moves_before_the_key_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        r.C.Ears.IsTransmitSlice = true;
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));
+        Assert.False(r.Keys(claim));
+    }
+
+    [Fact]
+    public async Task A_raw_slice_set_tx_1_on_the_ANT1_slice_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+            FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice set 0 tx=1", "a raw command"));
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.False(keyed);
+    }
+
+    [Fact]
+    public async Task A_raw_slice_remove_of_the_route_slice_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice remove 1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+            FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice remove 1", "a raw command"));
+        Assert.Contains("slice remove 1", r.Commands);
+        Assert.False(keyed, "the key went out after the route's slice was removed: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task FlexLibs_Slice_Close_on_the_route_slice_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice remove 1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () => r.C.Tx.Close());
+        Assert.Contains("slice remove 1", r.Commands);
+        Assert.True(r.C.Tx.IsTransmitSlice);   // the stale object still says it transmits
+        Assert.False(keyed, "the key went out after Slice.Close: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task A_queued_RemoveSlice_of_the_route_slice_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice remove 1");
+        using var _ = r;
+        // Asked while slice 1 was neither selected nor transmitting, so the
+        // request-time refusal let it through; its close is still queued
+        // when the slice carries the route and the check keys.
+        Field(r.Rig, "_RXVFO", 0); Field(r.Rig, "_TXVFO", 0);
+        Assert.True(r.Rig.RemoveSlice(r.C.Tx));
+        Field(r.Rig, "_RXVFO", 1); Field(r.Rig, "_TXVFO", 1);
+        bool keyed = r.Keys(claim);
+        Assert.Contains("slice remove 1", r.Commands);   // positive control: the close went out
+        Assert.False(keyed, "the key went out after the queued removal: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task A_queued_TXVFO_move_is_where_the_place_check_reads_the_transmit_slice_and_nothing_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        Property(r.C.Tx, "Letter", "B");
+        Property(r.C.Ears, "Letter", "A");
+        var before = SliceRoles.Of(r.Rig);
+        Assert.True(before.HasTransmit);                 // positive control: letters present
+        Assert.Equal("B", before.TransmitLetter);
+        r.Rig.TXVFO = 0;                                 // queued, not yet sent
+        var now = SliceRoles.Of(r.Rig);
+        Assert.Equal("A", now.TransmitLetter);           // the move asked for, not the old designation
+        Assert.False(r.Keys(claim));
+    }
+
+    // ── Whose transmit slice (#1444, repair round six, blocking 2) ─────────
+    //
+    // Every client sees every slice's status, and in MultiFlex each GUI client
+    // designates its own transmit slice. Round five broke the claim on ANY
+    // other slice's tx=1, so another operator's ordinary designation refused
+    // every check here. Only a slice of this client's breaks it.
+
+    private const uint OtherClient = 0x0BADBEEF;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Another_clients_transmit_slice_reported_during_a_good_start_keys(bool afterAdmission)
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        string line = "slice 7 client_handle=0x" + OtherClient.ToString("X8") + " tx=1 txant=ANT1 RF_frequency=7.100000 mode=LSB";
+        if (!afterAdmission) r.C.F.Vendor.Status(line);
+        bool keyed = r.Keys(claim, afterAdmission: afterAdmission ? () => r.C.F.Vendor.Status(line) : null);
+        Assert.True(keyed, "another client's transmit slice refused this check: " + r.Rig.CheckPowerClaimRefusal(claim));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_same_line_naming_this_client_never_keys(bool afterAdmission)
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        string line = "slice 7 client_handle=0x" + Radios.Tests.StationConnect.RigOnVendorRadio.OurHandle.ToString("X8") + " tx=1 txant=ANT1 RF_frequency=7.100000 mode=LSB";
+        if (!afterAdmission) r.C.F.Vendor.Status(line);
+        bool keyed = r.Keys(claim, afterAdmission: afterAdmission ? () => r.C.F.Vendor.Status(line) : null);
+        Assert.False(keyed, "a transmit slice of this client's own was reported and the check keyed");
+    }
+
+    [Fact]
+    public async Task A_transmit_slice_whose_owner_was_never_reported_never_keys()
+    {
+        // The conservative side: no client_handle on this line or any before
+        // it for slice 7, so it may be ours.
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        r.C.F.Vendor.Status("slice 7 tx=1");
+        string? why = r.Rig.CheckPowerClaimRefusal(claim);
+        Assert.True(why != null && why.Contains("never reported"), "refusal: " + why);
+        Assert.False(r.Keys(claim));
+    }
+
+    [Fact]
+    public async Task A_later_tx_line_without_a_handle_is_read_by_the_owner_the_radio_reported_earlier()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        r.C.F.Vendor.Status("slice 7 client_handle=0x" + OtherClient.ToString("X8") + " RF_frequency=7.100000 mode=LSB");
+        Assert.True(r.Keys(claim, afterAdmission: () => r.C.F.Vendor.Status("slice 7 tx=1")));
+    }
+
     // ── What a route command is ───────────────────────────────────────────
 
     [Theory]
@@ -357,5 +558,47 @@ public sealed class CheckRouteClaimTests : IDisposable
     public void A_slice_command_that_moves_no_route_is_no_route(string command)
     {
         Assert.Null(CheckPowerClaim.PowerRoute.Classify(command));
+    }
+
+    // ── Repair round six, blocking 3: a Loopback take's power is a setting ──
+
+    /// <summary>
+    /// Codex's ninth recheck (#1444, repair round six): a Loopback playback take
+    /// on an Aurora wrote setting 1 as 5 W, the amplifier's scale, while the
+    /// setting drove the XVT port. Created state: the arrangement confirmed and
+    /// its route held, the take's facts read as its admission reads them.
+    /// </summary>
+    [Theory]
+    [InlineData("AU-520")]
+    [InlineData("FLEX-8600")]
+    public async Task A_Loopback_playback_take_with_its_XVT_route_held_records_setting_1_on_the_transverter_route(string model)
+    {
+        using var r = new RouteRadio(model);
+        Assert.True(await r.Loopback());
+        Assert.True(r.Rig.LoopbackPowerClaim!.RouteHeld);   // positive control: the route is held
+        Assert.Equal(1, r.C.F.Vendor.Radio.RFPower);          // positive control: the radio's setting is 1
+
+        var facts = r.Rig.PlaybackTakeFacts("looped-back", SliceRecorderTarget.LoopbackEars, "loopback");
+        string? Get(string key) => facts.LastOrDefault(f => f.Key == key).Value;
+        Assert.Equal("1", Get("rf-power"));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Transverter, Get(Radios.Listenback.TakePowerFacts.RouteKey));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Setting, Get(Radios.Listenback.TakePowerFacts.UnitKey));
+        Assert.Equal("1", Get(Radios.Listenback.TakePowerFacts.SettingKey));
+        Assert.Single(facts, f => f.Key == "rf-power");
+    }
+
+    /// <summary>The control: an AU-520 on HF, the amplifier at setting 2 (a 10 W cap), records 10 W on the amplifier route.</summary>
+    [Fact]
+    public void Control_an_Aurora_HF_amplifier_take_at_a_10_W_cap_records_10_watts_on_the_amplifier_route()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.C.F.Vendor.Status("transmit rfpower=2");
+        Assert.False(Radios.Listenback.TakePowerFacts.IsTransverterPort(r.C.Tx.TXAnt), r.C.Tx.TXAnt);   // positive control: an amplifier port
+        var facts = r.Rig.PlaybackTakeFacts("playback", SliceRecorderTarget.TransmitSlice, "playback");
+        string? Get(string key) => facts.LastOrDefault(f => f.Key == key).Value;
+        Assert.Equal("10", Get("rf-power"));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Amplifier, Get(Radios.Listenback.TakePowerFacts.RouteKey));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Watts, Get(Radios.Listenback.TakePowerFacts.UnitKey));
+        Assert.Equal("2", Get(Radios.Listenback.TakePowerFacts.SettingKey));
     }
 }

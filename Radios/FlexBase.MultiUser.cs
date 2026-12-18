@@ -239,7 +239,10 @@ namespace Radios
             _pendingRemovals++;
             q.Enqueue((FunctionDel)(() =>
             {
-                slc.Close();
+                // Noticed as it is sent (#1444, repair round six): a check whose
+                // route is on this slice is broken here, whatever was true when
+                // the removal was asked.
+                CloseSliceNoticed(slc, "removing a slice");
                 pan.Close();
                 _pendingRemovals--;
                 if (!await(() => mySliceRemoved, 3000))

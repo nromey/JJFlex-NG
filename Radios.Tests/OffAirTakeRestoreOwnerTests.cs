@@ -40,7 +40,7 @@ public sealed class OffAirTakeRestoreOwnerTests : IDisposable
     /// other transverter input, the transmit antenna on the transverter port,
     /// 1 watt, full duplex on.
     /// </summary>
-    private static async Task<ListenbackRun> StartOffAir(RadioCase c, bool refuseStream = false)
+    internal static async Task<ListenbackRun> StartOffAir(RadioCase c, bool refuseStream = false)
     {
         var radio = c.F.Vendor.Radio;
         Field(c.Tx.Panadapter, "_rx_antenna_list", new[] { "ANT1", "XVT-A", "XVT-B" });
