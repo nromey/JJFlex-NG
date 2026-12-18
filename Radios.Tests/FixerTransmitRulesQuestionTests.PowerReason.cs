@@ -122,7 +122,7 @@ public sealed partial class FixerTransmitRulesQuestionTests
         Assert.True(q.Offer);
         Assert.Equal(SixtyMeterReason.TooWideMode, q.Verdict.SixtyMeter);   // what refuses, unchanged
         Assert.Equal(
-            Lexicon.Get("audio.ptt.blocked_sixty_meter_too_wide_mode") + " "
+            new TransmitVerdict(LockoutReason.None, SixtyMeterReason.TooWideMode).RefusalSentence() + " "
             + "Transmit power is above 9 watts, the limit for the 60 meter segment. Lower your power. "
             + "To turn off this check, clear Enforce 60 and 30 meter transmit rules on the License tab in Settings. "
             + "This check would transmit into the dummy load you declared at the station (" + Load + "). "
@@ -151,7 +151,7 @@ public sealed partial class FixerTransmitRulesQuestionTests
         FixerTransmitAudioBoundary.RulesQuestion q =
             Audio(Gate()).PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
         Assert.True(q.Offer);
-        Assert.StartsWith(Lexicon.Get("audio.ptt.blocked_by_license") + " ", q.Text, StringComparison.Ordinal);
+        Assert.StartsWith(TransmitVerdict.LockoutFrequency.RefusalSentence() + " ", q.Text, StringComparison.Ordinal);
         Assert.Contains("the limit for your license class here", q.Text, StringComparison.Ordinal);
         Assert.Contains("Transmit power is set to 250 watts.", q.Text, StringComparison.Ordinal);
     }
