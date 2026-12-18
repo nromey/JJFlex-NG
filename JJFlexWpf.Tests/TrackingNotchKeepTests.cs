@@ -239,13 +239,15 @@ public sealed class TrackingNotchKeepTests
     [InlineData("14,201.1", 14_201_100UL)]     // grouped kilohertz
     [InlineData("14201", 14_201_000UL)]        // kilohertz
     [InlineData("14.201.1", 14_201_100UL)]     // the shown form, its hertz shortened: a decimal of a kilohertz
+    // A shortened kilohertz group, padded on the right as 14.25.0 is (Noel's
+    // J6, 2026-12-18). It read as none here until then.
+    [InlineData("14.21.000", 14_210_000UL)]
     public void TheOtherFormsReadAsTheTuningEntryReadsThem(string text, ulong hz)
     {
         Assert.Equal(hz, TNFDialog.ParseFrequencyHz(text));
     }
 
     [Theory]
-    [InlineData("14.21.000")]
     [InlineData("14.201.0000")]
     [InlineData(".201.000")]
     [InlineData("14.2a1.000")]
@@ -447,6 +449,35 @@ public sealed class TrackingNotchKeepTests
             dialog.ApplyTypedFrequency(1);
             Assert.Equal(new[] { (1, hz) }, moves.ToArray());
         });
+    }
+
+    /// <summary>
+    /// The notch box reads the old short forms (Noel's J6, "B", 2026-12-18)
+    /// and moves the notch to them.
+    /// </summary>
+    [Theory]
+    [InlineData("14.25.0", 14_250_000UL)]
+    [InlineData(".500", 500_000UL)]
+    [InlineData("7.", 7_000_000UL)]
+    [InlineData("00007.074", 7_074_000UL)]
+    public void TheOldShortFormsMoveTheNotch(string typed, ulong hz)
+    {
+        Assert.Equal(hz, TNFDialog.ParseFrequencyHz(typed));
+        Run(() =>
+        {
+            var (dialog, _, box, moves) = MoveDialog();
+            box.Text = typed;
+            dialog.ApplyTypedFrequency(1);
+            Assert.Equal(new[] { (1, hz) }, moves.ToArray());
+        });
+    }
+
+    [Theory]
+    [InlineData("1,4225")]
+    [InlineData("7.0745000")]
+    public void ABadlyGroupedOrOverlongFrequencyIsNotReadInTheNotchBox(string typed)
+    {
+        Assert.Null(TNFDialog.ParseFrequencyHz(typed));
     }
 
     [Fact]

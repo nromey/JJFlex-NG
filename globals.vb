@@ -3592,8 +3592,11 @@ Module globals
     Friend Function FormatFreqForRadio(ByVal str As String) As String
         ' Return 11-digit freq or nothing. One reader for every typed
         ' frequency (#1429 step 6, design 8): the Ctrl+F box, the Frequency
-        ' field's cleared field and the Logging pane read alike.
-        Dim st As String = Radios.TypedFrequency.ForRadio(str)
+        ' field's cleared field and the Logging pane read alike. Up to the
+        ' eleven digits this always took (Noel's J6, 2026-12-18): the Ctrl+F
+        ' box, scans and log import and export keep everything they read,
+        ' a transverter's frequency above 1,000 MHz included.
+        Dim st As String = Radios.TypedFrequency.ForRadio(str, Radios.TypedFrequency.OldCtrlFCeilingHz)
         If st Is Nothing Then
             Tracing.TraceLine($"FormatFreqForRadio: input='{str}' → error", TraceLevel.Info)
         Else

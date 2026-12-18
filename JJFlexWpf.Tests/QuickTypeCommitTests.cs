@@ -115,6 +115,32 @@ public sealed class QuickTypeCommitTests
         Assert.False(Radios.TypedFrequency.TryRead("14225.000", out _));   // ungrouped, read as megahertz, as before
     }
 
+    /// <summary>
+    /// The field's cleared field reads the old short forms again (Noel's J6,
+    /// "B", 2026-12-18), through the reader it is pinned to, and still refuses
+    /// a badly grouped number.
+    /// </summary>
+    [Theory]
+    [InlineData("14.25.0", 14_250_000UL)]
+    [InlineData(".250", 250_000UL)]
+    [InlineData("14.", 14_000_000UL)]
+    [InlineData("00014.225", 14_225_000UL)]
+    public void The_field_reads_the_old_short_forms(string typed, ulong hz)
+    {
+        Assert.True(Radios.TypedFrequency.TryRead(typed, out ulong got), typed);
+        Assert.Equal(hz, got);
+    }
+
+    [Theory]
+    [InlineData("1,4225")]
+    [InlineData("14,25")]
+    [InlineData(".")]
+    [InlineData("14.2250000")]
+    public void The_field_still_refuses_a_bad_group_and_extra_decimals(string typed)
+    {
+        Assert.False(Radios.TypedFrequency.TryRead(typed, out _), typed);
+    }
+
     // ---------------- leaving the field (Noel, 2026-10-25 20:49) ----------------
 
     [Theory]

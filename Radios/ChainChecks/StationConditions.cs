@@ -276,11 +276,13 @@ namespace Radios.ChainChecks
         /// megahertz and bare kilohertz, and those still read exactly as
         /// they did. What changed is that a comma now groups thousands of
         /// kilohertz before the point, as Noel ruled for typed entry on
-        /// 2026-10-25, and that 1,000 MHz and above are refused.
+        /// 2026-10-25. It reads with no ceiling, as it always did (Noel's J6,
+        /// 2026-12-18: the 1,000 MHz ceiling is not part of the ruling), so
+        /// the memory editor and the Fix tool take every frequency they took.
         /// </remarks>
         /// <returns>True when <paramref name="text"/> named a frequency; false
         /// leaves <paramref name="hz"/> at zero and the caller refuses.</returns>
         public static bool TryParse(string text, out ulong hz)
-            => Radios.TypedFrequency.TryRead(text, out hz);
+            => Radios.TypedFrequency.TryRead(text, out hz, Radios.TypedFrequency.NoCeiling);
     }
 }
