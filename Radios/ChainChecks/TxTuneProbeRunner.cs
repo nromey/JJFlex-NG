@@ -147,10 +147,18 @@ namespace Radios.ChainChecks
                     // the arm above is somehow not in place, so a keying site
                     // that lost its kill route does not transmit at all.
                     if (!TransmitKillSwitch.RaiseCarrier(rig, TransmitKillSwitch.Carrier.Tune))
+                    {
+                        // The sentence the raise refused with (held after a reflected-power
+                        // cut, #571; no callsign; Tune's 60 m rule, J1) is the one the
+                        // operator just heard, and it is the stage's readable result too
+                        // (repair round 11, repair 2): it was traced here and dropped, so
+                        // the result said only that the step was not run.
+                        string said = TransmitKillSwitch.LastRaiseRefusal;
                         return Refuse(TxTuneProbe.SkipReason.RefusedByHost,
-                            TransmitKillSwitch.LastRaiseRefusal   // held after a reflected-power cut (#571)
-                            ?? "the tune carrier was not raised, because no way to stop it "
-                             + "was in place");
+                            said ?? "the tune carrier was not raised, because no way to stop it "
+                                  + "was in place",
+                            said);
+                    }
 
                     // The write is queued. Wait for the radio to say it happened
                     // rather than believing the setter — and if it never does, that
@@ -465,11 +473,16 @@ namespace Radios.ChainChecks
         // (#188). A condition we cannot name says so; it never guesses, and it
         // never takes the run down with it.
 
-        private static TxTuneProbe.Result Refuse(TxTuneProbe.SkipReason why, string detail)
+        /// <param name="why">The probe's own reason.</param>
+        /// <param name="detail">For the trace only: often our own words, never the operator's.</param>
+        /// <param name="operatorSentence">A sentence the operator has just heard, carried as the
+        /// result's detail so the stage says why (repair round 11, repair 2); null keeps the
+        /// reason's own words.</param>
+        private static TxTuneProbe.Result Refuse(TxTuneProbe.SkipReason why, string detail, string operatorSentence = null)
         {
             Tracing.TraceLine("TxTuneProbeRunner: not run — " + why + ": " + detail,
                               TraceLevel.Info);
-            return TxTuneProbe.Result.NotRun(why);
+            return TxTuneProbe.Result.NotRun(why, operatorSentence);
         }
 
         private static MeterInventory SafeInventory(FlexBase rig)

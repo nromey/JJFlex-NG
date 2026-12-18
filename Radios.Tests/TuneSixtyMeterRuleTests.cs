@@ -172,6 +172,89 @@ public sealed class TuneSixtyMeterRuleTests : IDisposable
         }
     }
 
+    // ------------------------------------------------------------ the Fix tool's tune check
+
+    /// <summary>The tune check as the Fix tool runs it: the real boundary over the real
+    /// gate, with a locally declared dummy load, the countdown on and paced short, and a
+    /// record of every cue.</summary>
+    private sealed class TuneCheck
+    {
+        public readonly Radios.Fixer.FixerTransmitGate Gate = new();
+        public bool Counted, SpokeNow, SpokeDone;
+        public Action? DuringCount;
+
+        public TuneCheck()
+        {
+            Gate.BeginRun("TX-R11");
+            Gate.DeclareLoad("50 ohm dummy load on ANT1", Radios.Fixer.FixerLoadKind.DummyLoad);
+        }
+
+        public ChainChecks.TxTuneProbe.Result Run(RadioCase c) =>
+            ChainChecks.FixerTransmitBoundary.ProbeTransmitter(
+                Gate, () => c.F.Rig, Radios.Fixer.TransmitStageSet.TransmitterCheck,
+                speakNow: () => SpokeNow = true,
+                speakDone: () => SpokeDone = true,
+                countdown: () => { Counted = true; DuringCount?.Invoke(); },
+                stopRequested: () => false,
+                countdownKeyUpAtMs: 25,
+                countdownOn: () => true)!();
+    }
+
+    private static int TuneOnSent(RadioCase c) =>
+        c.F.Vendor.Transport.Commands.Count(x => x.Contains("transmit tune 1", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Repair round 11, repair 2 (Codex's rules re-check of round 10): with the transmit
+    /// slice already settled between channels, the tune check refused only at its key,
+    /// after its countdown (a promise of RF) had sounded, and its result dropped the
+    /// reason, so it said only that the step was not run. Now it refuses before the
+    /// count, with no cue, and its result is the rule's own sentence.
+    /// </summary>
+    [Fact]
+    public void The_tune_check_refuses_a_60_meter_carrier_it_already_knows_is_outside_before_its_countdown_and_says_why()
+    {
+        using var c = TunedTo(5.3100, "USB");
+        var check = new TuneCheck();
+        ChainChecks.TxTuneProbe.Result r = check.Run(c);
+        RunQueue(c);
+
+        string sentence = Lexicon.Get("audio.ptt.blocked_sixty_meter_tune_outside");
+        Assert.Equal(ChainChecks.TxTuneProbe.Verdict.NotRun, r.Verdict);
+        Assert.Equal(ChainChecks.TxTuneProbe.SkipReason.RefusedByHost, r.Skipped);
+        Assert.False(check.Counted, "the countdown sounded for a Tune the check already knew was refused");
+        Assert.False(check.SpokeNow);
+        Assert.False(check.SpokeDone);
+        Assert.Equal(sentence, r.SkipDetail);
+        Assert.Equal(sentence, ChainChecks.TxTuneProbe.Explain(r));
+        Assert.Equal(0, check.Gate.TransmitCount);
+        Assert.Equal(0, TuneOnSent(c));
+    }
+
+    /// <summary>
+    /// The key's own check stays (a frequency can move during the count): admitted before
+    /// the count at a channel, moved between channels during it, the raise refuses, and
+    /// the stage's result now carries the sentence the raise refused with.
+    /// </summary>
+    [Fact]
+    public void A_60_meter_refusal_that_appears_only_at_the_key_is_said_in_the_tune_checks_result()
+    {
+        using var c = TunedTo(5.3320, "USB");
+        var check = new TuneCheck { DuringCount = () => StationConnect.VendorRadioFixture.SetFrequencyCache(c.Tx, 5.3100) };
+        ChainChecks.TxTuneProbe.Result r = check.Run(c);
+        RunQueue(c);
+
+        string sentence = Lexicon.Get("audio.ptt.blocked_sixty_meter_tune_outside");
+        Assert.True(check.Counted, "the check refused before the count at a channel, where Tune is admitted");
+        Assert.Equal(ChainChecks.TxTuneProbe.Verdict.NotRun, r.Verdict);
+        Assert.Equal(ChainChecks.TxTuneProbe.SkipReason.RefusedByHost, r.Skipped);
+        Assert.Equal(sentence, r.SkipDetail);
+        Assert.Equal(sentence, ChainChecks.TxTuneProbe.Explain(r));
+        Assert.False(check.SpokeNow);
+        Assert.False(check.SpokeDone);
+        Assert.Equal(0, check.Gate.TransmitCount);
+        Assert.Equal(0, TuneOnSent(c));
+    }
+
     [Fact]
     public void With_the_60_meter_box_off_tune_outside_the_channels_goes_out_as_before()
     {

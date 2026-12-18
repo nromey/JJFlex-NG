@@ -154,6 +154,16 @@ namespace Radios.ChainChecks
                     return TxTuneProbe.Result.NotRun(SkipFor(d.Why), d.Explanation);
                 }
 
+                // Tune's one transmit rule (ruled by Noel 2026-12-17, night question
+                // J1), asked here as well as at the key (repair round 11, repair 2): a
+                // refusal already known before the countdown sounds no countdown and no
+                // cue, since the count promises RF. The key's own check in RaiseCarrier
+                // stays, for a frequency that moves during the count. Its sentence, said
+                // as it refuses, is the stage's readable result too.
+                string tuneRule = TuneRuleRefusal(rig);
+                if (tuneRule != null)
+                    return TxTuneProbe.Result.NotRun(TxTuneProbe.SkipReason.RefusedByHost, tuneRule);
+
                 // The countdown, UNKEYED, after the grant and before the key
                 // (#255, #261). Stage 2 used to key in total silence while
                 // blocking the UI thread — the speak pair had been built for
@@ -240,6 +250,20 @@ namespace Radios.ChainChecks
             // Falling over here would take the diagnosis away at the moment it
             // was wanted.
             try { return radio(); } catch { return null; }
+        }
+
+        /// <summary>
+        /// Tune's 60 meter rule for the tune check, before its countdown
+        /// (<see cref="FlexBase.TuneRulesRefusal"/>): null when the tune carrier may
+        /// go ahead, else the sentence it was refused with (traced and spoken as the
+        /// key's check speaks it). A rule that cannot be asked admits, as the rule
+        /// itself does; the key's check still asks.
+        /// </summary>
+        internal static string TuneRuleRefusal(FlexBase rig)
+        {
+            if (rig == null) return null;
+            try { return rig.TuneRulesRefusal("the tune carrier, before the tune check's countdown"); }
+            catch { return null; }
         }
 
         internal static bool ReadKeyed(FlexBase rig)
