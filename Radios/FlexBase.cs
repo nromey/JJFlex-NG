@@ -5777,6 +5777,10 @@ namespace Radios
                     break;
                 case "PTTSource":
                     Tracing.TraceLine("PTTSource:" + r.PTTSource.ToString(), TraceLevel.Info);
+                    // FlexLib parses an interlock line's source after its
+                    // state: a late report of our tune key is judged when its
+                    // source arrives (#1452 repair round 4).
+                    DecideLateOwnKey(r, sourceJustReported: true);
                     break;
                 case "RFPower":
                     Tracing.TraceLine("RFPower:" + theRadio.RFPower, TraceLevel.Info);

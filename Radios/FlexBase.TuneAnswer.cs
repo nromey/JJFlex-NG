@@ -647,6 +647,9 @@ namespace Radios
             // Nothing of a gone connection's transmitter is ours to show (#1452).
             EndStrandedTuneKey("StrandedKeyConnectionGone", "the connection went"); EndUnaskedTuneRise("the connection went");
             ForgetOurTuneOn("the connection went");
+            // Nor is an early zero's ON still watched (#1452 repair round 4).
+            if (System.Threading.Interlocked.Exchange(ref _lateOwnKeyWatch, null) != null)
+                JJTrace.Tracing.TraceLine("StrandedTune: the early zero's tune ON is no longer watched - the connection went", System.Diagnostics.TraceLevel.Info);
         }
 
         /// <summary>
@@ -663,7 +666,26 @@ namespace Radios
             ForgetOurTuneOn("the tune flag fell");
             NoteTuneRequest(false);
             ReleaseTunerLatchOnCarrierFall();
-            TuneCarrierFell?.Invoke();
+            RaiseTuneCarrierFell();
+        }
+
+        private void RaiseTuneCarrierFell() => TuneCarrierFell?.Invoke();
+
+        /// <summary>
+        /// The fall of our tune ON numbered <paramref name="onNumber"/> ends
+        /// its request, and only its (#1452 repair round 4): a later request,
+        /// for a newer ON, is that tune's. 0, a fall with no number, ends
+        /// whatever request stands, as an ordinary fall does.
+        /// </summary>
+        private void EndTuneRequestOfFall(long onNumber)
+        {
+            if (onNumber == 0) { NoteTuneRequest(false); return; }
+            lock (_tuneFactGate)
+            {
+                if (_tuneRequested && _tuneRequestedOn != onNumber) return;
+                _tuneRequested = false;
+                _tuneRequestedOn = 0;
+            }
         }
 
         /// <summary>

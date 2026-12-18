@@ -460,7 +460,14 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(0, _falls);
     }
 
-    /// <summary>The bound: nothing decides the early zero, so it completes as the ordinary fall it then was, once; a later report decides nothing.</summary>
+    /// <summary>
+    /// The bound: nothing decides the early zero, so its question ends and it
+    /// completes as the ordinary fall it then was, once. Repair round 4
+    /// (Codex's stranded recheck 3) reversed this test's second half, which
+    /// pinned the defect: the bound ends the question, not the provenance, so
+    /// a later report of our key TRANSMITTING without its tone is our key
+    /// stranded, with the Stop there. Nothing is sent either way.
+    /// </summary>
     [Fact]
     public void An_early_zero_nothing_decides_completes_at_its_bound()
     {
@@ -477,9 +484,177 @@ public sealed class StrandedTuneKeyTests : IDisposable
         _bound();                                             // once
         Assert.Equal(1, _falls);
         Interlock("TRANSMITTING", Ours);
-        Assert.False(Rig.TuneKeyStranded);
+        Assert.True(Rig.TuneKeyStranded, "a late report of our key, after the bound, is our key stranded");
+        Assert.Single(_stranded);
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
         Assert.Equal(0, Sent("transmit tune 0"));            // nothing sent to end it
         Assert.Equal(1, Sent("transmit tune 1"));            // and no tune ON as a way of stopping
+    }
+
+    // ---- a late report of our key is never lost to the bound (repair round 4, Codex's stranded recheck 3) ----
+
+    private bool Requested => (bool)typeof(FlexBase).GetField("_tuneRequested", Any)!.GetValue(Rig)!;
+
+    private long OurTuneOnGen => (long)typeof(FlexBase).GetField("_ourTuneOnGen", Any)!.GetValue(Rig)!;
+
+    /// <summary>Our key, reported after the question ended: the radio TRANSMITTING on our handle, source TUNE, the tone still down. Stranded, the Stop there, and the Stop is one forced tune off.</summary>
+    private void TheLateReportOfOurKeyIsOurKeyStranded()
+    {
+        Assert.Equal(1, _falls);                              // control: the question ended, as ordinary
+        Assert.False(Rig.TuneAskedOrUp, "control: the question ended");
+        Assert.True(Rig.LateOwnKeyWatched, "control: its ON is still watched");
+
+        Interlock("TRANSMITTING", Ours);
+
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        Assert.False(_c.F.Vendor.Radio.TXTune);              // the tone is down
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);                             // the warning's begin, once
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter is keyed without tone; Stop must remain available");
+        Assert.True(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.True(Rig.TuneCarrierUp);
+        Assert.False(Rig.LateOwnKeyWatched);
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // our forced tune off, once
+        Assert.Equal(1, Sent("transmit tune 1"));            // never a tune ON
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(2, _falls);                              // the key's own end is told
+        Assert.False(Rig.TuneAskedOrUp);
+    }
+
+    /// <summary>Codex's replay: the early zero, its bound, then our key TRANSMITTING on our handle with the tone down.</summary>
+    [Fact]
+    public void A_late_report_of_our_key_after_the_bound_strands_our_key()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        TheLateReportOfOurKeyIsOurKeyStranded();
+    }
+
+    /// <summary>The same after its NotKeyed answer completed it: the answer ends the question, not the provenance.</summary>
+    [Fact]
+    public void A_late_report_of_our_key_after_its_notkeyed_answer_strands_our_key()
+    {
+        OurOnThenAnEarlyZero();
+        Rig.RevokeTuneOnsThrough(Rig.TuneOnsAsked, "the tune's answer was NotKeyed");
+        TheLateReportOfOurKeyIsOurKeyStranded();
+        _bound!();                                            // its bound, cancelled, completes nothing more
+        Assert.Equal(2, _falls);
+    }
+
+    /// <summary>
+    /// A report made after the zero that confirms our key has ended (the
+    /// interlock idle, or naming another client, or naming a transmit source
+    /// that is not a tune) ends the watch: our key reported after that is not
+    /// read as the old tune's. The control is the replay above, the same
+    /// history without the ending.
+    /// </summary>
+    [Theory]
+    [InlineData("idle")]
+    [InlineData("another client")]
+    [InlineData("not a tune")]
+    public void A_report_that_our_key_has_ended_ends_the_watch(string ending)
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        switch (ending)
+        {
+            case "idle":
+                Interlock("PTT_REQUESTED", Ours);             // still on its way: the watch waits
+                Assert.True(Rig.LateOwnKeyWatched);
+                Interlock("READY", 0, "");
+                break;
+            case "another client":
+                Interlock("TRANSMITTING", Theirs, "SW");
+                break;
+            case "not a tune":
+                Interlock("TRANSMITTING", Ours, "SW");        // our handle, but a key of another kind
+                break;
+        }
+        Assert.False(Rig.LateOwnKeyWatched);
+        Assert.False(Rig.TuneKeyStranded);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(1, _falls);
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>A newer tune ON of ours at its bytes ends the old watch: from there, a key reported is the new tune's to judge.</summary>
+    [Fact]
+    public void A_newer_tune_on_of_ours_ends_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        Rig.TxTune = true;
+        Drain();
+        Assert.Equal(2, Sent("transmit tune 1"));            // control: the newer ON at the bytes
+        Assert.False(Rig.LateOwnKeyWatched);
+        Assert.True(CycleOpen);
+    }
+
+    /// <summary>
+    /// The CAS-then-complete gap (Codex's stranded recheck 3): the bound has
+    /// taken its record, and before it completes the fall a newer tune ON of
+    /// ours reaches the bytes. The old completion must end nothing of the
+    /// newer tune: not its provenance, not its request, not its cycle, and it
+    /// raises no fall.
+    /// </summary>
+    [Fact]
+    public void A_newer_tune_on_survives_an_old_bounds_completion()
+    {
+        OurOnThenAnEarlyZero();
+        var field = typeof(FlexBase).GetField("_undecidedTuneFall", Any)!;
+        object hold = field.GetValue(Rig)!;
+        Assert.NotNull(hold);
+        field.SetValue(Rig, null);                            // the bound's compare-and-exchange has taken it
+
+        Rig.TxTune = true;                                    // a newer Tune, before the bound completes
+        Drain();
+        Assert.Equal(2, Sent("transmit tune 1"));            // control: the newer ON at the bytes
+        long newer = OurTuneOnGen;
+        Assert.NotEqual(0, newer);
+        Assert.True(Requested, "control: the newer ON's request");
+        Assert.True(CycleOpen, "control: the newer tune's cycle");
+
+        // The rest of the bound, after its compare-and-exchange.
+        var complete = typeof(FlexBase).GetMethod("CompleteUndecidedTuneFall", Any)!;
+        bool completed = (bool)complete.Invoke(Rig, new[] { hold, "CarrierOff", "the bound" })!;
+
+        Assert.False(completed);
+        Assert.Equal(newer, OurTuneOnGen);
+        Assert.True(Requested);
+        Assert.True(CycleOpen);
+        Assert.Equal(0, _falls);
+        Assert.True(Rig.TuneAskedOrUp);
+    }
+
+    /// <summary>Our key reported while the question was ending (after the bound took its record, before the watch began): judged when the watch begins, not missed.</summary>
+    [Fact]
+    public void A_late_report_that_lands_while_the_question_ends_is_not_missed()
+    {
+        OurOnThenAnEarlyZero();
+        var field = typeof(FlexBase).GetField("_undecidedTuneFall", Any)!;
+        object hold = field.GetValue(Rig)!;
+        field.SetValue(Rig, null);                            // the bound's compare-and-exchange has taken it
+        Interlock("TRANSMITTING", Ours);                      // lands now: nothing held, nothing watched yet
+        Assert.False(Rig.TuneKeyStranded, "control: nothing to recognise it yet");
+
+        var complete = typeof(FlexBase).GetMethod("CompleteUndecidedTuneFall", Any)!;
+        Assert.True((bool)complete.Invoke(Rig, new[] { hold, "CarrierOff", "the bound" })!);
+        typeof(FlexBase).GetMethod("WatchForOurLateKey", Any)!.Invoke(Rig, new[] { hold, "the bound" });
+
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.True(Rig.TuneAskedOrUp);
     }
 
     /// <summary>Its tune's NotKeyed answer decides it: ordinary.</summary>
