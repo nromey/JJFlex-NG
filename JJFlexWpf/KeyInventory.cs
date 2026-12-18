@@ -182,17 +182,19 @@ public static class KeyInventory
         new("Home", "Any Home field", "=", "Transceive: receive and transmit on the current slice",
             new[] { "transceive", "equals", "rx", "tx", "slice" }),
         // Period and comma left the Slice field for every field (Noel,
-        // 2026-10-25 19:31), decided by context: on Frequency, once a digit
-        // has been typed, number entry owns them and period is the decimal
-        // point. DRAFT PROSE: awaiting Noel.
+        // 2026-10-25 19:31). On the Frequency field they do nothing at all
+        // (ruled 2026-12-16 17:23, #1429), so these rows say so, and the
+        // Frequency field's own "Period / Comma" row replaces them in its
+        // lists (UniversalHomeFor). DRAFT PROSE (#1429 step 8): Codex writes
+        // the words.
         // Shift+S left the Modern Frequency field for every field (Noel,
         // 2026-10-25 20:51), and for everyone since the tuning modes went
         // (#1430). DRAFT PROSE: awaiting Codex.
         new("Home", "Any Home field", "Shift+S", "Speak the coarse and fine step sizes",
             new[] { "step", "speak", "coarse", "fine" }),
-        new("Home", "Any Home field", "Period", "Create a new slice; on Frequency, only before you type a digit",
+        new("Home", "Any Home field", "Period", "Create a new slice, on any Home field but Frequency",
             new[] { "slice", "create", "new", "add", "period" }),
-        new("Home", "Any Home field", "Comma", "Release the current slice; on Frequency, only before you type a digit",
+        new("Home", "Any Home field", "Comma", "Release the current slice, on any Home field but Frequency",
             new[] { "slice", "release", "remove", "close", "comma" }),
     };
 
@@ -300,7 +302,9 @@ public static class KeyInventory
             new[] { "step", "steps", "size", "sizes", "coarse", "fine", "choose", "pick", "set",
                     "list", "picker", "tuning" }),
         // Kept on the Frequency field's own list too: the field's help reads
-        // the step values beside it (TuningContextHelp).
+        // the step values beside it (TuningContextHelp). The universal row is
+        // left out of the Frequency field's lists (UniversalHomeFor), so it is
+        // said once there (#1429 step 8).
         new("Freq", "Frequency field", "Shift+S", "Speak the coarse and fine step sizes",
             new[] { "step", "speak", "coarse", "fine" }),
         // P carries split (#344) — the Jim-era S only turned split on.
@@ -1679,7 +1683,7 @@ public static class KeyInventory
             .ToList();
         if (items.Count == 0)
             items.Add(("This field is read-only", "no field-specific keys"));
-        foreach (var u in UniversalHome)
+        foreach (var u in UniversalHomeFor(fieldKey))
             items.Add((u.SpokenKey, u.Description));
         // Pulled from the row rather than retyped, so the key this list ends
         // with and the key the inventory advertises cannot drift apart.
@@ -1734,8 +1738,26 @@ public static class KeyInventory
             sb.Append(string.Join(", ", specific.Select(e => $"{e.SpokenKey} {e.Description}")));
             sb.Append(". ");
         }
-        sb.Append(AnywhereInHomeText());
+        sb.Append(AnywhereInHomeText(fieldKey));
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// The universal Home rows a field's list says after the field's own:
+    /// every one but a row whose every key the field's own rows already name
+    /// (#1429 step 8). The field's handler runs before the universal keys, so
+    /// its meaning is the one that happens there; listing the universal one
+    /// too said a key twice (Shift+S on Frequency) or said two meanings for it
+    /// (Period and Comma on Frequency, which do nothing there; = on RIT,
+    /// which copies RIT to XIT).
+    /// </summary>
+    internal static IEnumerable<FixedKeyEntry> UniversalHomeFor(string fieldKey)
+    {
+        var own = new HashSet<string>(
+            FieldKeys.Where(e => e.Context == fieldKey)
+                .SelectMany(e => e.KeyDisplay.Split(" / ")),
+            StringComparer.Ordinal);
+        return UniversalHome.Where(u => !u.KeyDisplay.Split(" / ").All(own.Contains));
     }
 
     /// <summary>
@@ -1747,8 +1769,18 @@ public static class KeyInventory
     /// three.
     /// </summary>
     public static string AnywhereInHomeText()
+        => AnywhereInHomeText(UniversalHome);
+
+    /// <summary>
+    /// <see cref="AnywhereInHomeText()"/> as one field says it: the universal
+    /// rows its own rows do not already name (<see cref="UniversalHomeFor"/>).
+    /// </summary>
+    public static string AnywhereInHomeText(string fieldKey)
+        => AnywhereInHomeText(UniversalHomeFor(fieldKey));
+
+    private static string AnywhereInHomeText(IEnumerable<FixedKeyEntry> rows)
         => "Anywhere in Home: "
-           + string.Join(", ", UniversalHome.Select(e => $"{e.SpokenKey} {e.Description}"))
+           + string.Join(", ", rows.Select(e => $"{e.SpokenKey} {e.Description}"))
            + ", Shift+M mute all slices, Shift+Comma release extra slices.";
 
     // ────────────────────────────────────────────────────────────────

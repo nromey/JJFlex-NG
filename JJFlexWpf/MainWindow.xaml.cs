@@ -1217,7 +1217,7 @@ public partial class MainWindow : UserControl
             FreqOutHandlers.FormatStepForSpeech(fineHz),
             cursorStepName,
             KeyInventory.FrequencyContextRows(),
-            KeyInventory.AnywhereInHomeText());
+            KeyInventory.AnywhereInHomeText("Freq"));
 
     /// <summary>
     /// Returns "frequency readout off" if readout is disabled, null otherwise.

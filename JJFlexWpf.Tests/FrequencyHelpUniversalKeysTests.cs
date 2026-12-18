@@ -35,7 +35,7 @@ public sealed class FrequencyHelpUniversalKeysTests
         string answer = MainWindow.ComposeFrequencyFieldHelp(chatty, 5000, 100, "hundreds");
         foreach (string chord in Chords)
             Assert.Contains(chord, answer, StringComparison.Ordinal);
-        Assert.Contains(KeyInventory.AnywhereInHomeText(), answer, StringComparison.Ordinal);
+        Assert.Contains(KeyInventory.AnywhereInHomeText("Freq"), answer, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -53,6 +53,49 @@ public sealed class FrequencyHelpUniversalKeysTests
         Assert.True(end > method);
         Assert.Contains("return ComposeFrequencyFieldHelp(chatty, coarseHz, fineHz,",
             src.Substring(method, end - method), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #1429 step 8, the keyboard audit: on the Frequency field Shift+S was
+    /// said twice (its own row, then the universal one) and Period and Comma
+    /// said two meanings, "do nothing" and the universal slice keys. A field's
+    /// own row now replaces the universal row for the same key in all three of
+    /// its lists, and the other fields keep every universal row they do not
+    /// name themselves.
+    /// </summary>
+    [Fact]
+    public void A_field_s_own_key_is_said_once_and_with_its_own_meaning()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        static int Count(string text, string part)
+        {
+            int n = 0;
+            for (int at = text.IndexOf(part, StringComparison.Ordinal); at >= 0;
+                 at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal)) n++;
+            return n;
+        }
+
+        string question = KeyInventory.SpeakTextFor("Freq", "Frequency");
+        string answer = MainWindow.ComposeFrequencyFieldHelp(false, 5000, 100, "hundreds");
+        var items = KeyInventory.HelpItemsFor("Freq");
+        foreach (string text in new[] { question, answer })
+        {
+            Assert.Equal(1, Count(text, "Speak the coarse and fine step sizes"));
+            Assert.DoesNotContain("Create a new slice", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Release the current slice", text, StringComparison.Ordinal);
+            Assert.Contains("Do nothing on this field", text, StringComparison.Ordinal);
+        }
+        Assert.Single(items, i => i.description == "Speak the coarse and fine step sizes");
+        Assert.DoesNotContain(items, i => i.description.StartsWith("Create a new slice", StringComparison.Ordinal));
+
+        // Positive control: a field that names none of these keeps them all.
+        string mode = KeyInventory.SpeakTextFor("Mode", "Mode");
+        Assert.Contains("Create a new slice", mode, StringComparison.Ordinal);
+        Assert.Contains("Release the current slice", mode, StringComparison.Ordinal);
+        Assert.Equal(1, Count(mode, "Speak the coarse and fine step sizes"));
+        Assert.Equal(KeyInventory.AnywhereInHomeText(), KeyInventory.AnywhereInHomeText("Mode"));
+        // And the RIT field's = is its own (copy RIT to XIT), not transceive.
+        Assert.DoesNotContain("Transceive", KeyInventory.SpeakTextFor("RIT", "RIT"), StringComparison.Ordinal);
     }
 
     private static string RepoRoot()
