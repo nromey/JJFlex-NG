@@ -4285,6 +4285,28 @@ public class FreqOutHandlers
         BandJump(FlexBands[nextIndex]);
     }
 
+    /// <summary>
+    /// Home and End on a band (#1429 step 7: the band layer's, design 9.4, and
+    /// the Band field's, design 10): the lowest or the highest band in the
+    /// list, through <see cref="BandJump"/>. Already there, it says the end of
+    /// the list, as <see cref="BandNavigate"/> does, and does not jump: a jump
+    /// to the band you are on would recall its band memory and move you.
+    /// </summary>
+    public void BandToEnd(bool highest)
+    {
+        if (Rig == null || GetRXFrequency == null) return;
+        var target = highest ? HighestBand : LowestBand;
+        if (Bands.Query(GetRXFrequency())?.Band == target)
+        {
+            string edge = Lexicon.Get(highest ? "settings.band.list_top" : "settings.band.list_bottom");
+            Radios.ScreenReaderOutput.Speak(
+                Lexicon.Get("settings.band.list_edge", ("edge", edge)),
+                VerbosityLevel.Terse, interrupt: true);
+            return;
+        }
+        BandJump(target);
+    }
+
     /// <summary>The lowest and the highest band the band keys step through (160 m and 6 m).</summary>
     public static Bands.BandNames LowestBand => FlexBands[0];
 

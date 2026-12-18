@@ -88,6 +88,12 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void No_two_targets_in_the_band_layer_claim_the_same_letter()
+        {
+            AssertUniqueWithin("internal void EnterBandLayer");
+        }
+
+        [Fact]
         public void No_two_switches_in_the_noise_layer_claim_the_same_chord()
         {
             AssertUniqueWithin("internal void EnterNoiseLayer");

@@ -562,6 +562,9 @@ public static class KeyInventory
         new("Leader", "JJ key", "Ctrl+J, T", "Enter the tuning layer: C or F picks a step for the arrows, Ctrl or Shift with the arrows tunes, S speaks, Ctrl+D tuning speech debounce",
             new[] { "tuning", "tune", "layer", "step", "coarse", "fine", "debounce", "round", "kilohertz", "leader" }, "Radio", "General")
             { OpensLayer = TuningLayerContext },
+        new("Leader", "JJ key", "Ctrl+J, B", "Enter the band layer: Up and Down step bands, F3 to F9 and Shift+F3 to Shift+F6 jump to one, C the 60 meter channels, S speaks",
+            new[] { "band", "bands", "layer", "jump", "meter", "sixty", "60", "channel", "channels", "leader" }, "Radio", "General")
+            { OpensLayer = BandLayerContext },
         // Plain M is RULED for the mode layer (#515: "JJ key M A for AM, JJ key
         // M S for SAM") and is free for it since Sprint 48 Track C moved the
         // memories dialog to Alt+M. No row here until the layer exists: a row
@@ -1268,6 +1271,42 @@ public static class KeyInventory
             { KeySpoken = "Shift slash" },
     };
 
+    // ────────────────────────────────────────────────────────────────
+    //  The band layer, JJ key B (#1429 step 7, design 9.4; ruled by Noel
+    //  2026-12-16 17:32, Q5). The keys inside are the design's proposals; B
+    //  for "the bands again" is the build's, because C needs a way back.
+    //  DRAFT descriptions (#1429): Codex writes the words. See
+    //  KeyCommands.EnterBandLayer.
+    // ────────────────────────────────────────────────────────────────
+    private static readonly FixedKeyEntry[] BandLayerCommands =
+    {
+        new(BandLayerContext, "Band layer", "Up / Down", "Next higher or lower band — or, with C picked, the next 60 meter channel",
+            new[] { "band", "up", "down", "next", "previous", "channel" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Home / End", "The lowest or the highest band, 160 or 6 meters",
+            new[] { "band", "lowest", "highest", "160", "6", "first", "last" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "F3 through F9", "Jump to 160, 80, 40, 20, 15, 10 or 6 meters — the window's own band keys",
+            new[] { "band", "jump", "160", "80", "40", "20", "15", "10", "6", "function" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Shift+F3 through Shift+F6", "Jump to 60, 30, 17 or 12 meters — the window's own band keys",
+            new[] { "band", "jump", "60", "30", "17", "12", "function" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "C", "60 meter channels — Up and Down then step the channels",
+            new[] { "60", "sixty", "channel", "channels", "pick" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "B", "Bands — Up and Down step the bands again; picked when the layer opens",
+            new[] { "band", "bands", "pick" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "S", "Speak the band and the frequency — changes nothing",
+            new[] { "speak", "say", "band", "frequency", "status" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer",
+            new[] { "slice", "jump", "letter" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Enter", "Keep the band you are on and leave the band layer",
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Escape", "Go back to the frequency you started on and leave the band layer",
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "H", "List the band layer's keys",
+            new[] { "help", "keys", "list", "what" }, "Radio", "help"),
+        new(BandLayerContext, "Band layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
+            new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
+            { KeySpoken = "Shift slash" },
+    };
+
     /// <summary>
     /// The rows of one layer, in presentation order — what H lists and what
     /// the tree explorer describes. A layer whose context is unknown here is
@@ -1585,6 +1624,7 @@ public static class KeyInventory
         foreach (var e in FilterLayerCommands) yield return e;
         foreach (var e in NoiseLayerCommands) yield return e;
         foreach (var e in TuningLayerCommands) yield return e;
+        foreach (var e in BandLayerCommands) yield return e;
         foreach (var e in AudioWorkshopKeys) yield return e;
         foreach (var e in CheckYourAudioKeys) yield return e;
         foreach (var e in CategoryNavigationKeys) yield return e;

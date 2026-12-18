@@ -4827,6 +4827,13 @@ public class KeyCommands
                 EnterTuningLayer();
                 break;
 
+            // JJ key B — the band layer (#1429 step 7, design 9.4; ruled by
+            // Noel 2026-12-16 17:32, Q5). Shift+B is the jump to slice B and
+            // is not touched.
+            case Keys.B:
+                EnterBandLayer();
+                break;
+
             // Ctrl+D = Diagnostics: start or stop a detailed capture from
             // anywhere, including from inside whatever dialog is misbehaving.
             //
@@ -6632,6 +6639,173 @@ public class KeyCommands
             // arrows TUNES in this layer, it is not the picked value's fine step.
             ListCommands = () => TryShowLayerCommandList(KeyInventory.TuningLayerContext),
             OpenExplorer = () => TryOpenLayerExplorer(KeyInventory.TuningLayerContext),
+            Cues = new Radios.ValueLayerCues
+            {
+                Entered = EarconPlayer.LeaderEnterTone,
+                Closed = EarconPlayer.LeaderCancelTone,
+                Invalid = EarconPlayer.LeaderInvalidTone,
+                Help = EarconPlayer.LeaderHelpTone,
+                Audible = () => EarconPlayer.IsOn(EarconPlayer.EarconCategory.CommandsAndConfirmations),
+            },
+        };
+
+        _valueLayer = Radios.ValueSubLayer.Enter(def);
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    //  The band layer, JJ key B (#1429 step 7, design 9.4; ruled by Noel
+    //  2026-12-16 17:32, Q5)
+    //
+    //  Opens with the bands picked: plain Up and Down go to the next higher
+    //  and lower band (BandNavigate, with band memory and the arrival
+    //  sentence), Home and End to 160 and 6 metres. The named bands are the
+    //  window's own keys: F3 to F9 for 160, 80, 40, 20, 15, 10 and 6 metres,
+    //  Shift+F3 to Shift+F6 for 60, 30, 17 and 12. C picks the 60 metre
+    //  channels, and plain Up and Down then step them as Alt+Shift+Up and
+    //  Down do in the window; B picks the bands again. S speaks the band and
+    //  the frequency. Escape goes back to the frequency the slice was on when
+    //  the layer opened (or when a Shift+letter jump reached it); Enter keeps.
+    //
+    //  Like the tuning layer, every key that moves anything calls the
+    //  window's own code, and the engine holds only what is picked. The keys
+    //  inside are the design's proposals; B for "the bands again" is this
+    //  build's, because C needs a way back.
+    // ────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The band the window's function keys name, inside the band layer: the
+    /// same chords the registry binds by default (F3 to F9, Shift+F3 to
+    /// Shift+F6). Null for any other key.
+    /// </summary>
+    internal static HamBands.Bands.BandNames? BandLayerFunctionKey(Keys k) => k switch
+    {
+        Keys.F3 => HamBands.Bands.BandNames.m160,
+        Keys.F4 => HamBands.Bands.BandNames.m80,
+        Keys.F5 => HamBands.Bands.BandNames.m40,
+        Keys.F6 => HamBands.Bands.BandNames.m20,
+        Keys.F7 => HamBands.Bands.BandNames.m15,
+        Keys.F8 => HamBands.Bands.BandNames.m10,
+        Keys.F9 => HamBands.Bands.BandNames.m6,
+        Keys.F3 | Keys.Shift => HamBands.Bands.BandNames.m60,
+        Keys.F4 | Keys.Shift => HamBands.Bands.BandNames.m30,
+        Keys.F5 | Keys.Shift => HamBands.Bands.BandNames.m17,
+        Keys.F6 | Keys.Shift => HamBands.Bands.BandNames.m12,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Enter the band layer. See the region comment for its keys.
+    /// </summary>
+    internal void EnterBandLayer()
+    {
+        var rig = _context.GetRigControl();
+        var win = _context.GetMainWindow();
+        var tuning = win?.FreqHandlers;
+        if (rig == null || win == null || tuning == null) { LeaderNoRadio(); return; }
+
+        // A picker: the engine holds which one is picked; the host keys below
+        // do the stepping.
+        Radios.ValueTarget BandPicker(string id, Keys select, string sayKey) => new Radios.ValueTarget
+        {
+            Id = id,
+            Name = "",
+            SelectKey = select,
+            Read = () => 0,
+            Apply = _ => { },
+            Min = 0,
+            Max = 0,
+            Step = 1,
+            FineStep = 1,
+            Number = _ => Radios.Lexicon.Get(sayKey),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.band_layer.up_down_only"),
+        };
+        var bands = BandPicker("bands", Keys.B, "settings.band_layer.bands_picked");
+        var channels = BandPicker("channels", Keys.C, "settings.band_layer.channels_picked");
+
+        // What Escape puts back: the frequency, for the slice it belongs to.
+        int startSlice = rig.RXVFO;
+        ulong? startHz = tuning.TuningFrequencyNow;
+        bool putBack = false;
+
+        Action Restore() => () =>
+        {
+            putBack = startHz is ulong hz && rig.RXVFO == startSlice
+                && tuning.TuningFrequencyNow != hz && tuning.PutTuningFrequencyBack(hz);
+        };
+
+        bool BandKeys(Keys k)
+        {
+            int sliceBefore = rig.RXVFO;
+            if (LayerSliceJump(k))
+            {
+                if (rig.RXVFO != sliceBefore)
+                {
+                    startSlice = rig.RXVFO;
+                    startHz = tuning.TuningFrequencyNow;
+                }
+                return true;
+            }
+            if (BandLayerFunctionKey(k) is HamBands.Bands.BandNames named)
+            {
+                tuning.BandJump(named);
+                return true;
+            }
+            if (k == Keys.S)
+            {
+                string subject = Radios.Speech.SpeechSubject.ValueLayer("band", "speak");
+                Radios.ScreenReaderOutput.Speak(tuning.DescribeBandAndFrequency(),
+                    Radios.Speech.SpeechIntent.Latest, Radios.VerbosityLevel.Terse,
+                    coalesceKey: subject, kind: Radios.Speech.SpeechCoalesceKind.Query,
+                    subject: subject);
+                return true;
+            }
+
+            var picked = _valueLayer?.CurrentTarget;
+            if (picked == bands)
+            {
+                switch (k)
+                {
+                    case Keys.Up: tuning.BandNavigate(+1); return true;
+                    case Keys.Down: tuning.BandNavigate(-1); return true;
+                    case Keys.Home: tuning.BandToEnd(highest: false); return true;
+                    case Keys.End: tuning.BandToEnd(highest: true); return true;
+                }
+            }
+            else if (picked == channels)
+            {
+                switch (k)
+                {
+                    case Keys.Up: win.SixtyMeterChannelNavigate(+1); return true;
+                    case Keys.Down: win.SixtyMeterChannelNavigate(-1); return true;
+                }
+            }
+            return false;
+        }
+
+        var def = new Radios.ValueSubLayerDefinition
+        {
+            Id = "band",
+            Selection = Radios.ValueLayerSelection.ByLetter,
+            Targets = new List<Radios.ValueTarget> { bands, channels },
+            // Opens with the bands picked (design 9.4).
+            InitialTarget = 0,
+            DescribeLayerEntry = layer => Radios.Lexicon.Get("settings.band_layer.entered"),
+            DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.BandLayerContext),
+            DescribeClosed = () => Radios.Lexicon.Get("settings.band_layer.closed"),
+            DescribeLayerRestored = (layer, restored) => Radios.Lexicon.Get(
+                putBack ? "settings.band_layer.restored" : "settings.band_layer.restored_nothing"),
+            PickTargetHint = () => Radios.Lexicon.Get("settings.band_layer.pick_hint"),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.band_layer.up_down_only"),
+            Snapshot = Restore,
+            PassThroughKeys = ActsInPlaceInsideALayer,
+            DescribeUnavailableHere = LayerKeyUnavailableHere,
+            HostKeys = BandKeys,
+            MeansSomethingOutside = MeansSomethingOutsideTheLayer,
+            DescribeNearMiss = key => LayerNearMiss(KeyInventory.BandLayerContext, key),
+            DescribeUnknownKey = (key, why) => LayerUnknownKey(KeyInventory.BandLayerContext, key, why),
+            // No fine-step sentence after a typed number: nothing here has one.
+            ListCommands = () => TryShowLayerCommandList(KeyInventory.BandLayerContext),
+            OpenExplorer = () => TryOpenLayerExplorer(KeyInventory.BandLayerContext),
             Cues = new Radios.ValueLayerCues
             {
                 Entered = EarconPlayer.LeaderEnterTone,

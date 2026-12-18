@@ -150,6 +150,7 @@ namespace Radios.Tests
             [Keys.F] = "the filter layer (#512, #516)",
             [Keys.N] = "the noise layer (#518, ruled 2026-10-05)",
             [Keys.T] = "the tuning layer (#518, ruled 2026-11-09 20:42; #1429 step 7)",
+            [Keys.B] = "the band layer (#1429 step 7, ruled 2026-12-16 17:32, Q5)",
         };
 
         /// <summary>

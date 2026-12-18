@@ -402,7 +402,7 @@ namespace JJFlexWpf.Tests
             foreach (var context in new[]
             {
                 KeyInventory.AudioLayerContext, KeyInventory.FilterLayerContext, KeyInventory.NoiseLayerContext,
-                KeyInventory.TuningLayerContext,
+                KeyInventory.TuningLayerContext, KeyInventory.BandLayerContext,
             })
             {
                 for (var code = Keys.A; code <= Keys.Z; code++)

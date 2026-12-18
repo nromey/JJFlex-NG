@@ -44,6 +44,7 @@ A plain letter after the JJ key opens a layer: a set of keys about one subject, 
 - **N** — Enter the noise layer — every key in it is a switch, and one press flips it and says which way it went: `A` auto notch, `B` noise blanker, `W` wideband blanker, `N` noise reduction, `R` the radio's neural NR, `S` the radio's spectral NR, `Ctrl+N` the NR filter, `P` the audio peak filter, and `Ctrl+R` and `Ctrl+S` the neural and spectral NR that run on your computer. Escape puts back every switch you flipped, Enter keeps them, plain `H` lists the layer's keys. The letters are provisional and the full walk is on the Keyboard Reference page
 <!-- DRAFT (#1429) -->
 - **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
+- **B** — Enter the band layer: Up and Down step bands, Home and End go to 160 and 6 meters, F3 to F9 and Shift+F3 to Shift+F6 jump to a band, C picks the 60 meter channels, S speaks the band and frequency, Escape goes back to where you started
 
 ## Slices — Shift plus the letter
 

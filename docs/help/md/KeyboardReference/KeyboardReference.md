@@ -83,6 +83,7 @@ The second key follows a grammar, and the grammar is the point: you work out a c
 - **N** — Enter the noise layer — ten switches, a letter each, one press flips one and says which way it went; Escape puts back every switch you flipped, Enter keeps them (see "The noise layer" below)
 <!-- DRAFT (#1429) -->
 - **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
+- **B** — Enter the band layer: Up and Down step bands, Home and End go to 160 and 6 meters, F3 to F9 and Shift+F3 to Shift+F6 jump to a band, C picks the 60 meter channels, S speaks the band and frequency, Escape goes back to where you started
 
 Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it lands, pressing `M` tells you the memories moved to `Alt+M`.
 

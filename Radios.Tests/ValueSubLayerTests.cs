@@ -42,10 +42,11 @@ namespace Radios.Tests
         /// <summary>
         /// The value layers KeyCommands ships, for the counts that pin a hook
         /// every layer must wire: audio, filter, noise, and since #1429 step 7
-        /// the tuning layer (JJ key T). The fine-step sentence is NOT wired by
-        /// the tuning layer, whose Shift arrows tune, so that count stays 3.
+        /// the tuning layer (JJ key T) and the band layer (JJ key B). The
+        /// fine-step sentence is wired by neither: the tuning layer's Shift
+        /// arrows tune, and the band layer has no fine step. That count stays 3.
         /// </summary>
-        private const int ShippedLayerCount = 4;
+        private const int ShippedLayerCount = 5;
 
         private readonly RadioConfigStaticsScope _scope = new(nameof(ValueSubLayerTests));
 
