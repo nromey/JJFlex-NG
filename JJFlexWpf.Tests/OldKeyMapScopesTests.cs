@@ -441,6 +441,23 @@ public sealed class OldKeyMapScopesTests : IDisposable
     }
 
     [Fact]
+    public void A_load_that_settles_and_already_wrote_does_not_write_again()
+    {
+        // An empty row with a free built-in key is restored and written by
+        // the load already; that write carries the settled rows too.
+        var doc = OldModesSharingF21();
+        SetKey(doc, CommandValues.ToggleLoggingMode, Keys.None);
+        Save(doc);
+
+        var keys = Load("Classic");
+
+        Assert.Equal(1, WritesInTrace());
+        Assert.Equal(CommandValues.ShowFreq, keys.Lookup(Keys.F21)!.KeyDef.Id);
+        Assert.DoesNotContain("Classic", File.ReadAllText(KeyConfigType_V1.PathName));
+        Assert.Equal(CommandValues.ShowFreq, Load(null).Lookup(Keys.F21)!.KeyDef.Id);
+    }
+
+    [Fact]
     public void Old_rows_that_never_met_are_read_and_the_file_is_left_alone()
     {
         // Control: retired rows with no collision involve no choice, so the
