@@ -126,6 +126,8 @@ One switch is left here: tuning speech debounce wants `Ctrl+D`, which is the det
 - **D** — Toggle tuning speech debounce
 - **Ctrl+C** — Copy what was just spoken to the clipboard — walk back with `Ctrl+F4` to the message you want first, then copy it (see "Copying what the app said" below)
 - **Ctrl+F** — Enter a frequency
+<!-- DRAFT (#1429) -->
+- **Home** — Go to Home's Frequency field, as F2 does
 
 ### Help
 

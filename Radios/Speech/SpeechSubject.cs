@@ -942,5 +942,12 @@ namespace Radios.Speech
         /// state covers an unheard older one.
         /// </summary>
         public const string FrequencyEntryState = "frequency-entry-state";
+
+        /// <summary>
+        /// The JJ key's jump to Home (#1429 step 7) was refused: Home is behind
+        /// another of our windows, or hidden in Logging mode. One sentence, true
+        /// until the next press; a newer one covers it.
+        /// </summary>
+        public const string HomeJumpRefusal = "home-jump-refusal";
     }
 }

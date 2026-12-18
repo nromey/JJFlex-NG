@@ -778,6 +778,12 @@ public static class KeyInventory
                     "text", "share", "leader" }, "Global", "General"),
         new("Leader", "JJ key", "Ctrl+J, Ctrl+F", "Enter a frequency",
             new[] { "frequency", "enter", "leader" }, "Radio", "General"),
+        // The JJ key route to F2's "Go to Home" (#1429 step 7, design 6; Q5,
+        // ruled 2026-12-16 17:32): the Home key itself. Not a letter, so it
+        // sits on no tier; JjKeyGrammarTests.NonLetterArms declares it.
+        // DRAFT description (#1429): Codex writes the words.
+        new("Leader", "JJ key", "Ctrl+J, Home", "Go to Home's Frequency field, as F2 does",
+            new[] { "home", "go", "jump", "frequency", "field", "f2", "back", "return", "leader" }, "Radio", "General"),
 
         // ── Help, and the way out ───────────────────────────────────────
         // The two help doors every layer has (#514, #519). H lists this

@@ -187,6 +187,9 @@ namespace Radios.Tests
             // (#183) — one physical key, two arrival forms, one meaning.
             [Keys.Oem2] = "help tier — the slash key opens the JJ key explorer",
             [Keys.Oem2 | Keys.Shift] = "help tier — the same key with Shift held, which is how ? arrives",
+            // #1429 step 7 (design 6; Q5, ruled 2026-12-16 17:32): the JJ key,
+            // then the Home key, goes Home. Named by the key, not by a tier.
+            [Keys.Home] = "navigation — the Home key goes Home, F2's Go to Home on the JJ key",
         };
 
         /// <summary>

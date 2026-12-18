@@ -89,6 +89,8 @@ One switch is left here. Tuning speech debounce wants `Ctrl+D`, which is the det
 - **D** — Toggle tuning speech debounce on or off
 - **Ctrl+C** — Copy the message the history walk is sitting on to the clipboard. Walk to the one you want first with `Ctrl+F4` (back) and `Ctrl+F5` (forward), or press it straight away to copy the most recent thing said. Works with no radio connected — the moment you most want to paste an error is usually just after the radio has gone away
 - **Ctrl+F** — Open the direct frequency-entry box
+<!-- DRAFT (#1429) -->
+- **Home** — Go to Home's Frequency field, as F2 does
 
 ## Help
 

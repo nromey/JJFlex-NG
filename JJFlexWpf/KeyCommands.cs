@@ -60,6 +60,10 @@ public class KeyCommands
     // Set and cleared with _leaderNearMissChord, everywhere it is.
     private Keys _leaderNearMissSecondChord;
 
+    // True only while a system-wide JJ key chord pressed with another program
+    // focused is being dispatched (#1429 step 7): the jump to Home refuses then.
+    private bool _leaderFromOutside;
+
     // ── Value sub-layer state (Sprint 37 Track C, #305 — pan was the first
     // consumer, #304; Sprint 44 Track I put the audio layer (#514) and the
     // filter layer (#516) on it too, and retired the hand-rolled volume
@@ -886,6 +890,41 @@ public class KeyCommands
         if (_context.GetScanRunning())
             _context.StopScan();
         _context.DisplayFreq();
+    }
+
+    /// <summary>
+    /// The JJ key's Home (#1429 step 7, design 6): F2's "Go to Home", from the
+    /// JJ key. It refuses, out loud, where F2 does not reach: from another
+    /// program (nothing in the system-wide key code brings our window to the
+    /// front, and Windows often refuses a background program the foreground),
+    /// from another of our windows (Home is behind it), and in Logging mode
+    /// (Home's slice row is hidden there).
+    /// </summary>
+    private void LeaderGoHome()
+    {
+        string? refusal = null;
+        string subject = Radios.Speech.SpeechSubject.HomeJumpRefusal;
+        if (_leaderFromOutside)
+        {
+            refusal = "leader.home.needs_window";
+            subject = Radios.Speech.SpeechSubject.SystemWideLeaderRefusal;
+        }
+        else if (LayerWindowProbe() != null)
+            refusal = "leader.home.close_window_first";
+        else if (_context.GetActiveUIMode() == 2)
+            refusal = "leader.home.not_in_logging";
+
+        if (refusal != null)
+        {
+            _context.Trace("Leader:Home refused (" + refusal + ")");
+            EarconPlayer.LeaderInvalidTone();
+            // DRAFT PROSE (#1429 step 7): awaiting Codex and Noel.
+            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get(refusal),
+                Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                subject: subject);
+            return;
+        }
+        DisplayFreqHandler();
     }
 
     private void ResumeScanHandler() => _context.ResumeScan();
@@ -4770,6 +4809,14 @@ public class KeyCommands
                 EnterFilterLayer();
                 break;
 
+            // JJ key, then the Home key: go Home (#1429 step 7, design 6; ruled
+            // by Noel 2026-12-16 17:32, Q5). The JJ key route to F2's "Go to
+            // Home", derivable from the key's own name. Not a letter, so it is
+            // declared in JjKeyGrammarTests.NonLetterArms.
+            case Keys.Home:
+                LeaderGoHome();
+                break;
+
             // Plain D — tuning speech debounce. NOT YET IN THE GRAMMAR: a
             // toggle, so Ctrl+D, and Ctrl+D is the detailed capture, also a
             // toggle, also on its own initial, and the one of the two that
@@ -7418,8 +7465,17 @@ public class KeyCommands
     /// </param>
     internal static void SystemWideLeaderKey(Keys k, bool fromOutside)
     {
-        var kc = _globalRoutingOwner;
-        if (kc == null) return;
+        _globalRoutingOwner?.RunSystemWideLeaderKey(k, fromOutside);
+    }
+
+    /// <summary>
+    /// The body of <see cref="SystemWideLeaderKey"/>, on an instance, so the
+    /// window-free tests can drive it on a KeyCommands that installed no
+    /// global routing.
+    /// </summary>
+    internal void RunSystemWideLeaderKey(Keys k, bool fromOutside)
+    {
+        var kc = this;
         kc._context.Trace("SystemWideLeader:" + k + (fromOutside ? " (another program focused)" : ""));
 
         kc._leaderKeyActive = false;
@@ -7427,10 +7483,14 @@ public class KeyCommands
         bool layerBefore = kc._valueLayer != null;
         try
         {
+            // Told to the chord, for the one that refuses by itself rather than
+            // by opening a layer: the jump to Home (#1429 step 7).
+            kc._leaderFromOutside = fromOutside;
             kc.DoLeaderCommand(k);
         }
         finally
         {
+            kc._leaderFromOutside = false;
             // Whatever the chord did, the hook must know whether the layer is
             // now waiting for H, slash or Escape (#303) — it is the hook that
             // sees those keys next, not this window.

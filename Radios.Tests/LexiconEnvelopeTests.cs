@@ -3473,6 +3473,10 @@ namespace Radios.Tests
                 "settings.tuning.amount_first_minus",
                 // #1429 step 6: the Logging pane's key hint. DRAFT.
                 "logging.radio_pane.keys",
+                // #1429 step 7: the JJ key's jump to Home, refused. DRAFT.
+                "leader.home.needs_window",
+                "leader.home.close_window_first",
+                "leader.home.not_in_logging",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
