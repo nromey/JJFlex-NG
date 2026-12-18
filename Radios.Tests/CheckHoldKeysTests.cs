@@ -299,6 +299,73 @@ public sealed class CheckHoldKeysTests : IDisposable
         Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
     }
 
+    // ── Repair round ten, Step 4a: the ended hold is terminal ──
+
+    /// <summary>The check key on the air, its OFF failed, then the radio's READY: the hold has ended.</summary>
+    private static FlexBase.OwnKey CheckCarrierEndedAfterAFailedOff(RadioCase c, Held held)
+    {
+        var key = CheckKeyOnTheAir(c, held);
+        c.F.Vendor.Transport.FailEveryWriteOf = "xmit 0";
+        try
+        {
+            c.F.Rig.Transmit = false;
+            Drain(c);
+        }
+        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        Assert.Equal(0, Sent(c, "xmit 0"));                             // positive control: the OFF failed
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());
+        c.F.Vendor.Status("interlock state=READY");
+        return key;
+    }
+
+    private const string OurSoftwareKeyTransmitting = "interlock state=TRANSMITTING source=SW tx_client_handle=0x";
+
+    [Theory]
+    [InlineData("asked between")]
+    [InlineData("ordinary key")]
+    [InlineData("report only")]
+    public void Codexs_ended_hold_stays_ended_when_an_ordinary_key_of_ours_transmits_after_it(string way)
+    {
+        // Codex's thirteenth recheck, blocking 4a: after the READY ended the
+        // hold, an ordinary software key's TRANSMITTING brought it back, because
+        // the end was re-read from the connection's latest report. "report
+        // only" is a software transmit of ours that asked nothing here first, so
+        // the end must have been recorded at the READY itself.
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var key = CheckCarrierEndedAfterAFailedOff(c, held);
+        if (way == "asked between") Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+        if (way != "report only")
+        {
+            c.F.Rig.Transmit = true;                                    // an ordinary key, not the check's
+            Drain(c);
+            Assert.Equal(2, Sent(c, "xmit 1"));                         // positive control: it went out
+        }
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+        Assert.False(c.F.Rig.RefusedWhileCheckHolds("a test's power", new CheckPowerClaim.PowerRoute.Change(100, null, null)));
+        c.F.Rig.Transmit = false;
+        Drain(c);
+        GC.KeepAlive(key);
+    }
+
+    [Fact]
+    public void Control_with_no_receive_report_a_failed_OFF_still_holds_through_a_later_transmitting_report()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        CheckKeyOnTheAir(c, held);
+        c.F.Vendor.Transport.FailEveryWriteOf = "xmit 0";
+        try
+        {
+            c.F.Rig.Transmit = false;
+            Drain(c);
+        }
+        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());           // never ended, so it holds
+    }
+
     [Fact]
     public void Control_a_receive_report_with_no_transmitting_report_of_our_key_before_it_ends_nothing()
     {

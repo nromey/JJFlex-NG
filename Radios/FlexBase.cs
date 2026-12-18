@@ -9071,6 +9071,9 @@ namespace Radios
                         // Marked just before it goes out (repair round five): only
                         // the radio's reports after this can confirm the key.
                         key.MarkConfirmation(InterlockReports.Sequence, withReply: powerClaim != null);
+                        // FlexLib's count of Mox reports before its setter caches
+                        // on (repair round ten): a put-back respects any newer one.
+                        long moxReportsBefore = powerClaim == null ? MoxReportsOf(keyedOn) : -1;
                         bool cachedBefore = keyedOn.Mox;
                         if (powerClaim != null) keyedOn.SendReplyCommand(CheckKeyReply(what, key), "xmit 1");
                         else keyedOn.Mox = true;
@@ -9081,16 +9084,18 @@ namespace Radios
                             // claim opened, or the tuner's start was held, while
                             // this key waited at the transport's gate. FlexLib's
                             // setter had already cached Mox on and announced it, so
-                            // the cache is put back through the same setter, in this
-                            // same pinned step: its xmit 0 meets the same question
-                            // and is written only if the hold has just ended, which
-                            // is an OFF and always safe. _ownKeyRequested is left
-                            // as it was, and the tuner's state is put back.
+                            // the cache is put back. Repair round ten (Codex's
+                            // thirteenth recheck, blocking 4b): under FlexLib's
+                            // report lock, and only as far as no newer radio report
+                            // of our Mox says otherwise (a hardware line's
+                            // TRANSMITTING stands); no xmit 0 is sent, since these
+                            // bytes never reached the radio. _ownKeyRequested is
+                            // left as it was, and the tuner's state is put back.
                             heldForCheck = true;
-                            if (!cachedBefore && keyedOn.Mox) keyedOn.Mox = false;
+                            string putBack = cachedBefore ? "" : "; " + PutMoxCacheBack(keyedOn, moxReportsBefore);
                             if (tunerKey != null) _FlexTunerOn = false;
                             Tracing.TraceLine("TransmitWork: " + what + " was not written - refused at the bytes: " + atTheBytes
-                                + (cachedBefore ? "" : "; FlexLib's Mox cache was put back to off"), TraceLevel.Warning);
+                                + putBack, TraceLevel.Warning);
                             return;
                         }
                         _ownKeyRequested = true;

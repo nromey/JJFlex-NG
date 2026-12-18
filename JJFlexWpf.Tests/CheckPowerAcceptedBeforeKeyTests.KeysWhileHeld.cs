@@ -164,6 +164,47 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    /// <summary>
+    /// Repair round ten (Codex's thirteenth recheck, blocking 4b): while the key
+    /// waits at the gate, a check's claim opens AND the radio reports a hardware
+    /// line transmitting. The key is refused at its bytes; the put-back respects
+    /// that newer report, so FlexLib's Mox still reads on, and no xmit 0 is sent.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_refused_keys_Mox_put_back_respects_a_newer_radio_report_and_sends_nothing(bool hardwareKeyedMeanwhile)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            object? claim = null;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                if (claim == null && msg.Contains("|xmit 1", StringComparison.Ordinal))
+                {
+                    claim = Activator.CreateInstance(typeof(CheckPowerClaim),
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+                        new object?[] { b.Rig, b.R.Radio, b.R.Radio.CurrentCommandConnection, "a claim at the gate" }, null);
+                    if (hardwareKeyedMeanwhile)
+                        b.R.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Transmitting, "source=RCA");
+                }
+            };
+            b.Rig.Transmit = true;
+            b.R.RunQueued();
+
+            Assert.NotNull(claim);                                        // positive control: the key reached the gate
+            Assert.DoesNotContain("xmit 1", b.Commands);
+            Assert.Equal(hardwareKeyedMeanwhile, b.R.Radio.Mox);           // the newer report stands
+            if (hardwareKeyedMeanwhile)
+                Assert.Equal(Flex.Smoothlake.FlexLib.InterlockState.Transmitting, b.R.Radio.InterlockState);
+            Assert.DoesNotContain("xmit 0", b.Commands);                    // and no second command, written or tried
+            Assert.DoesNotContain("xmit 0", b.R.Transport.Refused.Select(w => w.Substring(w.IndexOf('|') + 1).TrimEnd('\n', '\r')));
+            typeof(CheckPowerClaim).GetMethod("Close", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(claim, new object[] { false });
+        });
+    }
+
     [Fact]
     public void Control_with_no_check_push_to_talk_keys_and_releases()
     {

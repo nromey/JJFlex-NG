@@ -146,10 +146,59 @@ public partial class FlexBase
     {
         if (key.State is not (OwnKey.Asked or OwnKey.OnWritten)) return false;
         if (!ReferenceEquals(key.Connection ?? key.AskedOn, connection)) return false;
+        // Terminal (repair round ten): once the radio has reported this key's
+        // carrier ended, it stays ended, whatever transmits after it.
+        if (s_checkCarrierEnded.TryGetValue(key, out _)) return false;
         if (key.State == OwnKey.OnWritten && key.ConfirmMark >= 0
             && InterlockReports.CarrierEndedSince(key.Connection, key.ConfirmMark, claim.Rig.OwnClientHandle))
+        {
+            NoteCheckCarrierEnded(key, claim);
             return false;
+        }
         return true;
+    }
+
+    // The check keys whose carrier the radio has reported ended (#1444, repair
+    // round ten, Codex's thirteenth recheck, blocking 4a). Until this round the
+    // end was re-derived from the connection's LATEST interlock record at every
+    // question, so after a failed OFF, the radio's READY ended the hold, and the
+    // next TRANSMITTING of ANY software key of ours (an ordinary key, keyed
+    // after the check's carrier had fallen) brought it back: the record's last
+    // report was a transmit again, and the old key read as on the air. The end
+    // is recorded on the key, once established, and never undone.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, object> s_checkCarrierEnded = new();
+
+    private static void NoteCheckCarrierEnded(OwnKey key, CheckPowerClaim claim)
+    {
+        bool added;
+        lock (s_checkCarrierEnded)
+        {
+            added = !s_checkCarrierEnded.TryGetValue(key, out _);
+            if (added) s_checkCarrierEnded.Add(key, claim.Name);
+        }
+        if (added)
+            Tracing.TraceLine("CheckHold: check-carrier-ended (" + claim.Name + "): the radio reported the check key's carrier ended;"
+                + " its hold is over for good", TraceLevel.Info);
+    }
+
+    /// <summary>
+    /// An interlock report was recorded on <paramref name="connection"/>
+    /// (repair round ten): every check key on the air there whose carrier it
+    /// shows ended records that end now, at the report, so a later transmit of
+    /// ours, reported before anything asks, cannot hide it.
+    /// </summary>
+    private static void NoteEndedCheckCarriers(CommandConnection connection)
+    {
+        try
+        {
+            foreach (var pair in (System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<OwnKey, CheckPowerClaim>>)s_keyClaims)
+                if (pair.Key.State == OwnKey.OnWritten && ReferenceEquals(pair.Key.Connection, connection))
+                    CheckKeyHolds(pair.Key, pair.Value, connection);   // records the end when it is shown
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("CheckHold: reading an interlock report threw: " + ex.Message, TraceLevel.Error);
+        }
     }
 
     /// <summary>
@@ -371,6 +420,8 @@ public partial class FlexBase
             BackstopRead(connection, claim => claim.BackstopPowerRefusal(report));
         TransmitRouteReports.Reported += (connection, report) =>
             BackstopRead(connection, claim => claim.BackstopRouteRefusal(report));
+        // A check key's end, recorded at the report that shows it (repair round ten).
+        InterlockReports.Reported += NoteEndedCheckCarriers;
     }
 
     private static void BackstopRead(CommandConnection connection, Func<CheckPowerClaim, string?> breaks)
