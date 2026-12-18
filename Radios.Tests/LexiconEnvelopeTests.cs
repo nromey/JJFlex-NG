@@ -5058,6 +5058,34 @@ namespace Radios.Tests
                 "audio.noise_help.row.unavailable",
                 "audio.noise_help.row.selected",
                 "audio.noise_help.row.unselected",
+                // Junk box #694 (2026-12-18): PC audio set for a radio with no
+                // radio connected, on Per-radio settings, and the Audio tab's
+                // route to it. DRAFT.
+                "settings.profile.pc_audio_group",
+                "settings.profile.pc_audio_label",
+                "settings.profile.pc_audio_item_on_then_left",
+                "settings.profile.pc_audio_item_off_then_left",
+                "settings.profile.pc_audio_item_always_on",
+                "settings.profile.pc_audio_item_always_off",
+                "settings.profile.pc_audio_item_not_chosen",
+                "settings.profile.pc_audio_combo_name",
+                "settings.profile.pc_audio_combo_name_no_radio",
+                "settings.profile.pc_audio_combo_help",
+                "settings.profile.pc_audio_unreadable_note",
+                "settings.profile.describe_pc_audio_on_then_left",
+                "settings.profile.describe_pc_audio_off_then_left",
+                "settings.profile.describe_pc_audio_always_on",
+                "settings.profile.describe_pc_audio_always_off",
+                "settings.profile.describe_pc_audio_not_saved",
+                "settings.profile.describe_pc_audio_unreadable",
+                "settings.profile.saved_pc_audio_on_then_left",
+                "settings.profile.saved_pc_audio_off_then_left",
+                "settings.profile.saved_pc_audio_always_on",
+                "settings.profile.saved_pc_audio_always_off",
+                "settings.audio.pc_audio_choose_radio_button",
+                "settings.audio.pc_audio_choose_radio_help",
+                "settings.audio.pc_audio_no_radio",
+                "settings.audio.pc_audio_next_pending",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
