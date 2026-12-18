@@ -498,6 +498,8 @@ namespace Radios
             {
                 Radio radio = theRadio;
                 if (radio == null) return false;
+                // A stranded key of ours is up whatever a write holds (#1452).
+                if (TuneKeyStranded) return true;
                 if (!System.Threading.Monitor.TryEnter(_tuneWriteGate)) return null;
                 try { return (_tuneOnQueued && !TuneOnRevoked(_latestQueuedTuneOn)) || TuneFlagIsOursLocked(radio); }
                 finally { System.Threading.Monitor.Exit(_tuneWriteGate); }
@@ -540,7 +542,9 @@ namespace Radios
             get
             {
                 Radio radio = theRadio;
-                return radio != null && TuneFact.CarrierUp(radio.TXTune, ReadTuneStanding());
+                // A stranded key (#1452) is our tune's key still up without its
+                // tone: the reminder keeps reminding while it lasts.
+                return radio != null && (TuneFact.CarrierUp(radio.TXTune, ReadTuneStanding()) || TuneKeyStranded);
             }
         }
 
@@ -595,7 +599,8 @@ namespace Radios
                 if (radio == null) return false;
                 lock (_tuneWriteGate)
                 {
-                    return _tuneOnQueued || radio.TXTune;
+                    // A stranded key (#1452) counts: the next press is a Stop.
+                    return _tuneOnQueued || radio.TXTune || TuneKeyStranded;
                 }
             }
         }

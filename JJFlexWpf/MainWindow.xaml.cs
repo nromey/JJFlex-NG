@@ -8602,7 +8602,8 @@ public partial class MainWindow : UserControl
             list.Items.Add("ATU Tune");
         if (canTx)
         {
-            bool tuning = RigControl.TxTune;
+            // Ours asked or up, a stranded key included (#1452): the item is a Stop.
+            bool tuning = RigControl.TuneAskedOrUp;
             list.Items.Add(tuning ? "Stop Tune Carrier" : "Start Tune Carrier");
             list.Items.Add(isTx ? "Stop Transmit" : "Start Transmit");
         }

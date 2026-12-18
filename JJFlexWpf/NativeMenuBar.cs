@@ -2176,10 +2176,12 @@ public class NativeMenuBar : IDisposable
         AddChecked(parent, "Tune &Carrier\tCtrl+Shift+T", () =>
             {
                 // Asked here too, so its sentence can wait for the menu to close (#859).
-                if (Rig?.TxTune == false && ZeroPowerDoors.RefuseTunePress(Rig, "the tune menu", afterMenu: true)) return;
+                // A tune of ours asked or up, a stranded key included (#1452), is a
+                // Stop, which no power reading refuses.
+                if (Rig?.TuneAskedOrUp == false && ZeroPowerDoors.RefuseTunePress(Rig, "the tune menu", afterMenu: true)) return;
                 _window.ToggleTuneCarrier();
             },
-            () => Rig?.TxTune == true);
+            () => Rig?.TuneAskedOrUp == true);
 
         AddSep(parent);
 

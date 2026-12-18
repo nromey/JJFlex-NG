@@ -294,4 +294,63 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(1, _falls);
         Drain();
     }
+
+    // ---- it stays visible ----
+
+    [Fact]
+    public void A_stranded_key_counts_as_our_tune_up_so_the_next_press_is_a_stop()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.False(_c.F.Vendor.Radio.TXTune);               // control: the flag alone reads off
+        Assert.True(Rig.TuneAskedOrUp);                       // the press gate's question: a Stop
+        Assert.True(Rig.TuneAskedOrUpWithoutWaiting);         // the Tune carrier button stays checked
+        Assert.True(Rig.TuneCarrierUp);                       // the #860 reminder keeps reminding
+
+        Interlock("READY");
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.False(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.False(Rig.TuneCarrierUp);
+    }
+
+    /// <summary>The button's read never waits for a tune write; a stranded key is up whatever that write holds.</summary>
+    [Fact]
+    public void The_buttons_read_shows_a_stranded_key_while_a_tune_write_holds_its_lock()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        object gate = typeof(FlexBase).GetField("_tuneWriteGate", Any)!.GetValue(Rig)!;
+        using var held = new System.Threading.ManualResetEventSlim();
+        using var release = new System.Threading.ManualResetEventSlim();
+        var holder = System.Threading.Tasks.Task.Run(() =>
+        {
+            lock (gate) { held.Set(); release.Wait(10_000); }
+        });
+        try
+        {
+            Assert.True(held.Wait(10_000));
+            Assert.True(Rig.TuneAskedOrUpWithoutWaiting);     // known, not "unknown"
+        }
+        finally { release.Set(); holder.Wait(10_000); }
+    }
+
+    /// <summary>The menu's Tune Carrier item and the action list read our tune the way the press gate does, so a stranded key shows as on and its item is a Stop that no power reading refuses.</summary>
+    [Theory]
+    [InlineData("JJFlexWpf/NativeMenuBar.cs", "if (Rig?.TuneAskedOrUp == false && ZeroPowerDoors.RefuseTunePress(Rig, \"the tune menu\", afterMenu: true)) return;")]
+    [InlineData("JJFlexWpf/NativeMenuBar.cs", "() => Rig?.TuneAskedOrUp == true);")]
+    [InlineData("JJFlexWpf/MainWindow.xaml.cs", "bool tuning = RigControl.TuneAskedOrUp;")]
+    public void The_menu_and_the_action_list_read_a_stranded_key_as_our_tune(string file, string line)
+    {
+        string root = RepoRoot();
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(root, file));
+        Assert.Contains(line, src);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        return dir!.FullName;
+    }
 }
