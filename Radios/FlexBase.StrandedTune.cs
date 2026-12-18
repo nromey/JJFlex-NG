@@ -174,7 +174,7 @@ public partial class FlexBase
         public InterlockState StateAtHold { get; }
 
         /// <summary>
-        /// <see cref="_keyOnsAtTheBytes"/> when the early zero was held: a key
+        /// <see cref="_keyOnsWritten"/> when the early zero was held: a key
         /// ON of ours that reached its bytes since ends the watch (repair round
         /// 5). This was <see cref="TransmissionsAsked"/> until then, which
         /// counts ASKS: a Tune refused at admission, dropped or revoked before
@@ -222,7 +222,7 @@ public partial class FlexBase
         /// <summary>The number of the tune ON this fall belongs to (#1442's numbering): its NotKeyed answer decides an early zero, and its completion ends that ON's request and no other (repair round 4).</summary>
         public long OnNumber { get; init; }
 
-        /// <summary><see cref="_keyOnsAtTheBytes"/> when it was held (repair round 5): carried to the late-key watch.</summary>
+        /// <summary><see cref="_keyOnsWritten"/> when it was held (repair round 5): carried to the late-key watch.</summary>
         public long KeyOnsAt { get; init; }
 
         /// <summary>A report made after the zero has moved the interlock: from here it is an ordinary undecided fall, and the bound no longer applies. Under the record's own lock.</summary>
@@ -288,8 +288,10 @@ public partial class FlexBase
         Interlocked.Exchange(ref _ourTuneOnNumber, onNumber);
         Volatile.Write(ref _interlockNamedSinceOurOn, 0);
         Interlocked.Exchange(ref _ourTuneOnGen, gen);
-        // A newer ON of ours on the air: an older early zero's watch is over (repair round 4).
-        EndLateOwnKeyWatchAfterWrite(gen, "a newer tune ON of ours reached the bytes");
+        // Admitted, not yet written (repair round 6): an older early zero's
+        // watch ends when this ON's writer returns written (its finally,
+        // through NoteTuneWriteAtTheBytes), and stands when it did not. Until
+        // then the watch decides nothing (DecideLateOwnKey).
     }
 
     /// <summary>A tune ON of ours reached the bytes and no end of it has been seen (repair round 2).</summary>
@@ -459,7 +461,7 @@ public partial class FlexBase
             EarlyZero = true,
             StateAtHold = state,
             OnNumber = onNumber,
-            KeyOnsAt = Interlocked.Read(ref _keyOnsAtTheBytes),
+            KeyOnsAt = Interlocked.Read(ref _keyOnsWritten),
             Connection = r.CurrentCommandConnection,
         };
         lock (hold)
@@ -551,6 +553,13 @@ public partial class FlexBase
     {
         var watch = Volatile.Read(ref _lateOwnKeyWatch);
         if (watch == null || !ReferenceEquals(r, watch.Radio)) return false;
+        // A write that may replace the watched ON is in its writer (repair
+        // round 6, both of Codex's rechecks of round 5): a key ON of ours
+        // admitted at its bytes and not yet settled, or a newer tune ON of
+        // ours at its bytes. A report now may be that write's answer, so the
+        // watch decides nothing: a written one ends it, and one that did not
+        // write has the watch judged again.
+        if (Volatile.Read(ref _keyOnsUnsettled) > 0 || Interlocked.Read(ref _ourTuneOnGen) > watch.OnGen) return false;
         bool strand = false;
         string why;
         lock (watch)
@@ -560,7 +569,7 @@ public partial class FlexBase
             // that never reached its bytes (refused at admission, dropped,
             // revoked) wrote nothing, and the watched ON is still the only
             // explanation for a later report of our key.
-            if (Interlocked.Read(ref _keyOnsAtTheBytes) != watch.KeyOnsAt) why = "a key ON of ours has reached its bytes since";
+            if (Interlocked.Read(ref _keyOnsWritten) != watch.KeyOnsAt) why = "a key ON of ours has reached its bytes since";
             else
             {
                 InterlockState state = r.InterlockState;
@@ -605,22 +614,84 @@ public partial class FlexBase
         return strand;
     }
 
-    /// <summary>Key ONs of ours (`xmit 1`, every route through EnqueueKeyOn) that have reached their bytes (repair round 5): a watch ends when this moves past its own count.</summary>
-    private long _keyOnsAtTheBytes;
+    /// <summary>
+    /// Key ONs of ours WRITTEN: their writer returned without failing (repair
+    /// round 6, Codex's two rechecks of round 5). A watch ends when this moves
+    /// past its own count. Counted at the admission question until then, and
+    /// a write admitted whose writer then failed (TLS reports a failed write
+    /// without closing the session) had already ended the watch: our key
+    /// reported later had no Stop and no warning.
+    /// </summary>
+    private long _keyOnsWritten;
 
     /// <summary>
-    /// A key ON of ours (<paramref name="what"/>) is at its bytes (repair
-    /// round 5, Codex's stranded recheck 4): a genuine replacement write, so an
-    /// early zero's watch for an older tune ON is over. Called under the
+    /// Key ONs of ours admitted at their bytes whose writer has not yet said
+    /// how it went (repair round 6). While one is unsettled a report of our
+    /// key may be its answer or the watched ON's, so the watch decides
+    /// nothing: it waits for the outcome, and is judged again after a failure.
+    /// </summary>
+    private int _keyOnsUnsettled;
+
+    /// <summary>
+    /// A key ON of ours (<paramref name="what"/>) is admitted at its bytes
+    /// (repair round 6): its writer is next. Pending, not yet a replacement:
+    /// the watch is kept until the writer's outcome. Called under the
     /// transport's write gate: it never waits.
     /// </summary>
-    private void NoteOurKeyOnAtTheBytes(string what)
+    private void NoteOurKeyOnAdmitted(string what)
     {
-        Interlocked.Increment(ref _keyOnsAtTheBytes);
+        Interlocked.Increment(ref _keyOnsUnsettled);
+        if (Volatile.Read(ref _lateOwnKeyWatch) != null)
+            Tracing.TraceLine("StrandedTune: a key ON of ours (" + what + ") is admitted at its bytes; the early zero's watch waits for its writer's outcome",
+                TraceLevel.Verbose);
+    }
+
+    /// <summary>
+    /// The writer of a key ON of ours admitted at its bytes has returned
+    /// (repair round 6). Written: a genuine replacement, so the watch is
+    /// over. Not written (it failed, or threw, or was refused): the watch is
+    /// kept and the radio's present reading judged against it. A writer that
+    /// threw may have sent part of a line, so this does not take a failure as
+    /// proof that nothing went out; it keeps only the watch, whose
+    /// recognition still needs the radio's own report of our handle
+    /// TRANSMITTING, source TUNE, with the tone down, which no `xmit 1` makes.
+    /// Call it holding no lock when <paramref name="written"/> is false.
+    /// </summary>
+    private void SettleOurKeyOn(string what, bool written)
+    {
+        if (written) NoteOurKeyOnWritten(what);
+        Interlocked.Decrement(ref _keyOnsUnsettled);
+        if (!written && Volatile.Read(ref _lateOwnKeyWatch) != null)
+        {
+            Tracing.TraceLine("StrandedTune: a key ON of ours (" + what + ") was admitted and not written; the early zero's watch stands",
+                TraceLevel.Info);
+            JudgeLateOwnKeyNow();
+        }
+    }
+
+    /// <summary>
+    /// A key ON of ours (<paramref name="what"/>) was written (repair round 6:
+    /// the writer returned without failing): a genuine replacement write, so
+    /// an early zero's watch for an older tune ON is over. It never waits.
+    /// </summary>
+    private void NoteOurKeyOnWritten(string what)
+    {
+        Interlocked.Increment(ref _keyOnsWritten);
         var watch = Volatile.Read(ref _lateOwnKeyWatch);
         if (watch != null && Interlocked.CompareExchange(ref _lateOwnKeyWatch, null, watch) == watch)
             Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") is no longer watched - a key ON of ours ("
-                + what + ") reached its bytes", TraceLevel.Info);
+                + what + ") was written", TraceLevel.Info);
+    }
+
+    /// <summary>
+    /// Judge the watch on the radio's present reading (repair round 6), after
+    /// a write that might have replaced it did not: a report that landed while
+    /// it was unsettled is not missed.
+    /// </summary>
+    private void JudgeLateOwnKeyNow()
+    {
+        Radio r = theRadio;
+        if (r != null) DecideLateOwnKey(r, sourceJustReported: false);
     }
 
     /// <summary>

@@ -446,7 +446,10 @@ namespace Radios
                         }
                         else tuneKey.NoteNeverWent();
                         // Its bytes did not go after all: not on the air (#1452 repair round 2).
-                        if (!tuneWritten) ForgetOurTuneOnThatNeverWent(gen);
+                        // An early zero's watch it may have replaced stands, and
+                        // is judged again on the radio's present reading
+                        // (repair round 6): admission is not delivery.
+                        if (!tuneWritten) { ForgetOurTuneOnThatNeverWent(gen); if (LateOwnKeyWatched) JudgeLateOwnKeyNow(); }
                         // Nor is it asked any more (#1455 repair round 3, Codex's
                         // unasked recheck): dropped, revoked, held, or a no-op
                         // because FlexLib's cache already read on. A no-op is

@@ -887,6 +887,93 @@ public sealed class StrandedTuneKeyTests : IDisposable
         TheLateReportOfOurKeyIsOurKeyStranded();
     }
 
+    // ---- admission is not delivery (repair round 6, both of Codex's rechecks of round 5) ----
+
+    /// <summary>
+    /// Codex's replays: after the bound, a key ON of ours admitted at its
+    /// bytes whose writer then fails (TLS reports a failed write without
+    /// closing the session). Nothing went out, so our key reported later is
+    /// still the watched ON's: stranded, with the Stop and one warning.
+    /// </summary>
+    [Theory]
+    [InlineData("the next write")]
+    [InlineData("every xmit 1")]
+    public void Review5_FailedMoxWriteDoesNotReplaceWatch(string failure)
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        var transport = _c.F.Vendor.Transport;
+        try
+        {
+            if (failure == "the next write") transport.FailNextWrite = true;
+            else transport.FailEveryWriteOf = "xmit 1";
+            Rig.Transmit = true;
+            Drain();
+        }
+        finally { transport.FailEveryWriteOf = null; transport.FailNextWrite = false; }
+        Assert.Equal(0, Sent("xmit 1"));                     // control: the key ON never reached the radio
+        Assert.True(Rig.LateOwnKeyWatched, "admitted and not written: the watch stands");
+        TheLateReportOfOurKeyIsOurKeyStranded();
+    }
+
+    /// <summary>The same for a fresh tune ON admitted at its bytes and not written: the watch stands, and the tone's next fall with our key still up is our key stranded.</summary>
+    [Fact]
+    public void A_fresh_tune_on_admitted_and_not_written_does_not_end_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        var transport = _c.F.Vendor.Transport;
+        try
+        {
+            transport.FailEveryWriteOf = "transmit tune 1";
+            Rig.TxTune = true;
+            Drain();
+        }
+        finally { transport.FailEveryWriteOf = null; }
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: only the original ON ever reached the radio
+        Assert.True(Rig.LateOwnKeyWatched, "admitted and not written: the watch stands");
+
+        Interlock("TRANSMITTING", Ours);
+        AnotherClientsRefusedUnkey();
+
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        Assert.False(_c.F.Vendor.Radio.TXTune);
+        Assert.True(Rig.TuneKeyStranded, "our key, its tone down, judged against the watched ON");
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.False(Rig.TuneKeyStranded);
+    }
+
+    /// <summary>The control: the same key ON written ends the watch at its writer's return, and our key reported after it is that key's.</summary>
+    [Fact]
+    public void A_key_on_admitted_and_written_ends_the_watch_at_its_writers_return()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        bool watchedWhenWritten = true;
+        var prior = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            prior?.Invoke(command);
+            if (command == "xmit 1") watchedWhenWritten = Rig.LateOwnKeyWatched;
+        };
+        Rig.Transmit = true;
+        Drain();
+        Assert.Equal(1, Sent("xmit 1"));
+        Assert.False(watchedWhenWritten, "written: the watch ended at the writer's return, before anything parsed after it");
+        Assert.False(Rig.LateOwnKeyWatched);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+        Rig.Transmit = false;
+        Drain();
+    }
+
     // ---- a stale source never strands a different key (repair round 5, Codex's stranded recheck 4) ----
 
     /// <summary>

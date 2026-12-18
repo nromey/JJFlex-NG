@@ -9288,6 +9288,8 @@ namespace Radios
                 // two is this key's answer, and was being rejected.
                 long onMark = 0;
                 bool markedAtTheBytes = false;
+                // An admitted key ON's outcome told to the late-key watch once (#1452 repair round 6).
+                bool keySettled = false;
                 try
                 {
                     if (TeardownHeldSilently("transmit")) return;
@@ -9308,7 +9310,9 @@ namespace Radios
                         if (pin != null) pin.OnWritten = () =>
                         {
                             // A transport that asked no question at the bytes: the writer's return, as before.
-                            if (!markedAtTheBytes) { onMark = InterlockReports.Sequence; NoteOurKeyOnAtTheBytes(what); }
+                            if (!markedAtTheBytes) { onMark = InterlockReports.Sequence; NoteOurKeyOnWritten(what); }
+                            // Admitted and now written: the watch's replacement is real (#1452 repair round 6).
+                            else if (!keySettled) { keySettled = true; SettleOurKeyOn(what, written: true); }
                             KeyOnBytesDone();
                             prior?.Invoke();
                         };
@@ -9337,10 +9341,11 @@ namespace Radios
                             // none before it can be credited to this key.
                             onMark = InterlockReports.Sequence;
                             markedAtTheBytes = true;
-                            // A genuine replacement write: an early zero's
-                            // watch for an older tune ON is over (#1452 repair
-                            // round 5). An ask that never gets here is not one.
-                            NoteOurKeyOnAtTheBytes(what);
+                            // Admitted, not yet written (#1452 repair round 6,
+                            // both of Codex's rechecks of round 5): an early
+                            // zero's watch waits for the writer's outcome. An
+                            // ask that never gets here is not one.
+                            NoteOurKeyOnAdmitted(what);
                         }
                         return why;
                     },
@@ -9353,6 +9358,10 @@ namespace Radios
                 }
                 finally
                 {
+                    // Admitted and never written (its writer failed, threw or
+                    // was refused): the watch stands and is judged again, here,
+                    // holding no lock (#1452 repair round 6).
+                    if (markedAtTheBytes && !keySettled) { keySettled = true; SettleOurKeyOn(what, written: false); }
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only
