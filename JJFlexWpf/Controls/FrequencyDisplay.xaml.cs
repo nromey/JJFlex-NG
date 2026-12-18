@@ -170,7 +170,36 @@ public partial class FrequencyDisplay : UserControl
     public FrequencyDisplay()
     {
         InitializeComponent();
-        DisplayBox.SelectionChanged += (_, _) => NoteFrequencyPlace();
+        DisplayBox.SelectionChanged += (_, _) =>
+        {
+            NoteCaretField();
+            NoteFrequencyPlace();
+        };
+    }
+
+    // The field the caret was last seen in, outside a rebuild of the row.
+    private DisplayField? _caretField;
+
+    // True while a key is being routed: the key's own before-and-after
+    // comparison raises FieldLeft for a move the key makes.
+    private bool _routingKey;
+
+    /// <summary>
+    /// A caret that leaves the Frequency field by any means other than a key
+    /// (a pointer, an automation client, code) has left it, exactly as a key
+    /// or a Tab does (#1429, Q8: "yes cancel"; repair round 1). The row's own
+    /// rebuilds move the caret and put it back, and are not a departure; a
+    /// key's move is raised once, by the key.
+    /// </summary>
+    private void NoteCaretField()
+    {
+        if (_composingRow) return;
+        var was = _caretField;
+        var now = PositionToField(DisplayBox.SelectionStart);
+        _caretField = now;
+        if (_routingKey) return;
+        if (was is { Key: "Freq" } && !ReferenceEquals(was, now))
+            FieldLeft?.Invoke(was, now);
     }
 
     #region The Frequency field's place last worked on
@@ -497,12 +526,14 @@ public partial class FrequencyDisplay : UserControl
         // Home, End, Page Down, a field handler of its own) runs inside
         // RouteKey, so comparing the field before and after it sees them all.
         var before = PositionToField(DisplayBox.SelectionStart);
+        _routingKey = true;
         try
         {
             RouteKey(e);
         }
         finally
         {
+            _routingKey = false;
             var after = PositionToField(DisplayBox.SelectionStart);
             if (before != null && !ReferenceEquals(before, after))
                 FieldLeft?.Invoke(before, after);
