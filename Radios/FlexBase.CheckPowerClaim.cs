@@ -463,6 +463,16 @@ public sealed class CheckPowerClaim
     /// evidence now lives on the connection, from the write until the radio
     /// resolves it or the connection changes. Taking the lower refuses more,
     /// never less.
+    /// <para>
+    /// Kept as the lower of the two in repair round thirteen, now that the
+    /// typed road's cache follows the radio's acknowledged word whatever is
+    /// pending (Codex's sixteenth recheck, blocking 1: the stale cache, not
+    /// this minimum, refused the genuine lowering). The cache can still differ
+    /// from the book: a raw drive (the Loopback arrangement's, a put-back)
+    /// leaves it where it was, and FlexLib's parser moves it a moment before
+    /// the evidence hears the same status. In both the lower is the
+    /// conservative reading, and the book alone carries what is pending.
+    /// </para>
     /// </remarks>
     private double? DriveInForce(int index)
     {
@@ -1557,11 +1567,42 @@ public partial class FlexBase
     /// it always was, unpinned.
     /// </para>
     /// </remarks>
-    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written)
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written) =>
+        SendReplyCommandRecorded(radio, handler, command, road, out written, null);
+
+    /// <summary>
+    /// <see cref="SendReplyCommandRecorded(Radio, ReplyHandler, string, string, out bool)"/>
+    /// for a drive whose transverter's FlexLib cache follows the radio's
+    /// acknowledged word (#1444, repair round thirteen, Codex's sixteenth
+    /// recheck, blocking 1): <paramref name="driveCacheFollows"/>, the typed
+    /// road's transverter (<see cref="WriteTransverterDrive"/>).
+    /// </summary>
+    /// <remarks>
+    /// After each change this command makes to its connection's drive book,
+    /// its reply (accepted or refused) and its withdrawal, the cache is moved
+    /// to that book's last word when they differ (<see cref="FollowDriveCache"/>),
+    /// whatever else is pending. Round twelve moved it from the typed road's
+    /// own reply handler, only when the acceptance was the last word with
+    /// nothing pending, and read the book of a connection it captured apart
+    /// from this one: an accepted +5 followed by a refused +7 left the cache,
+    /// so Home and the Power dialog, at the old value. Here the book is the one
+    /// this command was recorded on, and the transverter the one it was
+    /// written to.
+    /// </remarks>
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written,
+        Xvtr? driveCacheFollows)
     {
         var connection = radio.CurrentCommandConnection;
-        long drive = CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr }
-            ? TransverterDriveEvidence.Writing(connection, xvtr, dbm, road) : 0;
+        int driveIndex = -1;
+        long drive = 0;
+        if (CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr })
+        {
+            driveIndex = xvtr;
+            drive = TransverterDriveEvidence.Writing(connection, xvtr, dbm, road);
+        }
+        // The cache that follows this drive's book: only the transverter the
+        // drive was written to, and only when there is a book to follow.
+        Xvtr? follows = drive != 0 && driveCacheFollows != null && driveCacheFollows.Index == driveIndex ? driveCacheFollows : null;
         long tune = SliceTuneEvidence.ParseTune(command, out int slice, out double mhz)
             ? SliceTuneEvidence.Writing(connection, slice, mhz, road) : 0;
         // A memory recall's destination band is unknown until it is settled (Step 4).
@@ -1578,6 +1619,7 @@ public partial class FlexBase
         ReplyHandler send = (seq, code, text) =>
         {
             TransverterDriveEvidence.Answered(connection, drive, code == 0);
+            if (follows != null) FollowDriveCache(radio, connection, follows, driveIndex);
             SliceTuneEvidence.Answered(connection, slice, tune, code == 0, text);
             SliceTuneEvidence.RecallAnswered(connection, recall, code == 0);
             handler?.Invoke(seq, code, text);
@@ -1615,6 +1657,7 @@ public partial class FlexBase
             else
             {
                 TransverterDriveEvidence.Withdrawn(connection, drive);
+                if (follows != null) FollowDriveCache(radio, connection, follows, driveIndex);
                 SliceTuneEvidence.Withdrawn(connection, slice, tune);
                 SliceTuneEvidence.RecallWithdrawn(connection, recall);
             }

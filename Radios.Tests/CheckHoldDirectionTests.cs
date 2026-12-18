@@ -513,6 +513,196 @@ public sealed class CheckHoldDirectionTests : IDisposable
         GC.KeepAlive(x);
     }
 
+    // ── Repair round thirteen, Step 1: FlexLib's cache follows each drive the radio accepts ──
+
+    /// <summary>
+    /// The fake radio takes every <c>xvtr set</c> and answers none; every other
+    /// command is answered as before. Returns each drive command's sequence
+    /// number, in the order written.
+    /// </summary>
+    private static List<int> DrivesWithheld(RadioCase c)
+    {
+        var sequences = new List<int>();
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("xvtr set ", StringComparison.Ordinal)) { sequences.Add(c.F.Vendor.LastSequence); return; }
+            answer?.Invoke(command);
+        };
+        return sequences;
+    }
+
+    /// <summary>Cache 0 dBm; typed +5 then +7, each written once, both replies withheld.</summary>
+    private static List<int> FiveThenSevenWritten(RadioCase c)
+    {
+        var sequences = DrivesWithheld(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 500;
+        c.F.Rig.XvtrDrivePowerCentiDbm = 700;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=5.00"));         // positive control: each sent once
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=7.00"));
+        Assert.Equal(2, sequences.Distinct().Count());                    // with its own sequence number
+        return sequences;
+    }
+
+    private static TransverterDriveEvidence.Drive Book(RadioCase c) =>
+        TransverterDriveEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(0);
+
+    /// <summary>
+    /// Codex's sixteenth recheck, blocking 1, probe
+    /// <c>Round16_an_accepted_drive_followed_by_a_refusal_must_remain_the_readback</c>:
+    /// +5 accepted, then +7 refused. Round twelve moved FlexLib's cache only
+    /// when an acceptance was the last word with nothing pending, so the +5's
+    /// acceptance (with +7 pending) moved nothing, and the refusal never did:
+    /// the getter Home and the Power dialog poll read 0, and under a hold a
+    /// genuine lowering to +3 was refused against that stale 0.
+    /// </summary>
+    [Theory]
+    [InlineData("readback")]
+    [InlineData("held lowering")]
+    public void Round16_an_accepted_drive_followed_by_a_refusal_must_remain_the_readback(string part)
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 0.0);
+        var sequences = FiveThenSevenWritten(c);
+        c.F.Vendor.ReplyOk(sequences[0]);
+        c.F.Vendor.Reply(sequences[1], 0x50000015, "");
+        Assert.Equal(5.0, Book(c).LastWord);                              // the radio's acknowledged word
+        Assert.Empty(Book(c).Pending);
+        if (part == "readback")
+        {
+            Assert.Equal(500, c.F.Rig.XvtrDrivePowerCentiDbm);
+            return;
+        }
+        using var held = new Held(c);                                     // its own writes and standing hold are its positive control
+        c.F.Rig.XvtrDrivePowerCentiDbm = 300;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=3.00"));           // a genuine lowering from +5
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// +5 written, then +7 refused before its writer was called (withdrawn),
+    /// with +5's acceptance arriving while +7 was still pending: the readback
+    /// is +5. Round twelve's acceptance found +7 pending, and the withdrawal
+    /// moved nothing, so the getter stayed at 0.
+    /// </summary>
+    [Fact]
+    public void An_accepted_drive_then_one_withdrawn_before_its_writer_leaves_the_readback_at_the_accepted()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 0.0);
+        var sequences = DrivesWithheld(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 500;
+        Drain(c);
+        Assert.Single(sequences);
+        c.F.Vendor.Transport.BeforeAdmission = text =>
+        {
+            // +7 is recorded and pending as it reaches the transport: +5's acceptance lands now.
+            if (text.StartsWith("xvtr set 0 max_power=7", StringComparison.Ordinal))
+            {
+                Assert.Equal(2, Book(c).Pending.Count);              // +5 waiting, +7 at the transport
+                c.F.Vendor.ReplyOk(sequences[0]);
+            }
+        };
+        c.F.Vendor.Transport.RefuseBeforeWriterOf = "xvtr set 0 max_power=7";
+        try
+        {
+            c.F.Rig.XvtrDrivePowerCentiDbm = 700;
+            Drain(c);
+        }
+        finally
+        {
+            c.F.Vendor.Transport.RefuseBeforeWriterOf = null;
+            c.F.Vendor.Transport.BeforeAdmission = null;
+        }
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=7.00"));           // positive control: +7 never went
+        Assert.Equal(5.0, Book(c).LastWord);
+        Assert.Empty(Book(c).Pending);
+        Assert.Equal(500, c.F.Rig.XvtrDrivePowerCentiDbm);
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// Two accepted drives: the readback is each acknowledged word as it comes,
+    /// while the hold's bound stays the lowest of the last word and what is
+    /// still pending (+5 while +7 waits: a held +6 is a raise, +4 a lowering).
+    /// </summary>
+    [Fact]
+    public void Two_accepted_drives_the_readback_is_each_acknowledged_word_and_the_bound_stays_the_lowest()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 0.0);
+        var sequences = FiveThenSevenWritten(c);
+        c.F.Vendor.ReplyOk(sequences[0]);
+        Assert.Equal(500, c.F.Rig.XvtrDrivePowerCentiDbm);                // +5 acknowledged, +7 still waiting
+        Assert.Equal(5.0, Book(c).Bound);
+        using (new Held(c))
+        {
+            c.F.Rig.XvtrDrivePowerCentiDbm = 600;
+            c.F.Rig.XvtrDrivePowerCentiDbm = 400;
+            Drain(c);
+            Assert.Equal(0, Sent(c, "xvtr set 0 max_power=6.00"));
+            Assert.Equal(1, Sent(c, "xvtr set 0 max_power=4.00"));
+        }
+        c.F.Vendor.ReplyOk(sequences[1]);
+        Assert.Equal(7.0, Book(c).LastWord);
+        Assert.Equal(4.0, Book(c).Bound);                                 // the +4 is written and still pending
+        Assert.Equal(700, c.F.Rig.XvtrDrivePowerCentiDbm);
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// Controls (green on round twelve too): +7 accepted first supersedes +5,
+    /// so +5's late acceptance changes nothing and the readback stays +7; a
+    /// genuine later status is then the readback; and a refusal after it moves
+    /// nothing, the cache already being the radio's last word.
+    /// </summary>
+    [Fact]
+    public void Control_a_superseded_late_reply_changes_nothing_and_a_genuine_later_status_is_the_readback()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 0.0);
+        var sequences = FiveThenSevenWritten(c);
+        c.F.Vendor.ReplyOk(sequences[1]);
+        Assert.Equal(700, c.F.Rig.XvtrDrivePowerCentiDbm);
+        Assert.Empty(Book(c).Pending);                                    // +5, written before +7 was recorded, resolved by it
+        c.F.Vendor.ReplyOk(sequences[0]);                                 // late: its token is gone
+        Assert.Equal(7.0, Book(c).LastWord);
+        Assert.Equal(700, c.F.Rig.XvtrDrivePowerCentiDbm);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 900;
+        Drain(c);
+        c.F.Vendor.Status("xvtr 0 max_power=6.00");                       // a genuine later status, while +9 waits
+        Assert.Equal(600, c.F.Rig.XvtrDrivePowerCentiDbm);
+        c.F.Vendor.Reply(sequences[2], 0x50000015, "");                  // +9 refused
+        Assert.Equal(6.0, Book(c).LastWord);
+        Assert.Equal(600, c.F.Rig.XvtrDrivePowerCentiDbm);
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// The cache follows the book the drive was recorded on, and only while
+    /// that connection is still the radio's: a late acceptance from a replaced
+    /// connection moves nothing. Round twelve's reply handler read a book it
+    /// had captured separately and moved the cache to +5 here.
+    /// </summary>
+    [Fact]
+    public void A_late_acceptance_from_a_replaced_connection_moves_no_cache()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 0.0);
+        var sequences = DrivesWithheld(c);
+        var old = c.F.Vendor.Radio.CurrentCommandConnection;
+        c.F.Rig.XvtrDrivePowerCentiDbm = 500;
+        Drain(c);
+        c.F.Vendor.Transport.Reconnect();
+        Assert.NotSame(old, c.F.Vendor.Radio.CurrentCommandConnection);   // positive control: a new connection
+        c.F.Vendor.ReplyOk(sequences[0]);
+        Assert.Equal(5.0, TransverterDriveEvidence.On(old).Of(0).LastWord);   // the old book heard it
+        Assert.Equal(0, c.F.Rig.XvtrDrivePowerCentiDbm);                   // the cache did not
+        GC.KeepAlive(x);
+    }
+
     [Fact]
     public void A_raw_drive_on_a_transverter_the_radio_does_not_hold_is_refused_while_the_check_holds()
     {
