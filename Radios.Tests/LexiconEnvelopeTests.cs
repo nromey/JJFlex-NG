@@ -3483,6 +3483,9 @@ namespace Radios.Tests
                 // ...and #1161 (lane B repair round 9): a power setting said as a
                 // percent where its watts are not known. DRAFT.
                 "audio.transmit_hold.percent",
+                // ...and #1418 (lane B repair round 10, J1): Tune refused on 60 m when
+                // its carrier would fall outside every channel and the segment. DRAFT.
+                "audio.ptt.blocked_sixty_meter_tune_outside",
                 // ...and #1233 (junk box batch 32 lane B): the account switch's
                 // landing line, and Cancel's name in the accounts window opened
                 // from Connect to Radio. Words approved by Noel 2026-12-11, the

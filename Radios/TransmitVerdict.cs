@@ -61,6 +61,11 @@ namespace Radios
         /// hold could not keep it there. Under the same box as the 60 m rules (the orchestrator's
         /// reading of Q6).</summary>
         PowerAboveThirtyMeterLimit,
+        /// <summary>Tune, on 60 m: wherever its carrier could sit (the dial, or anywhere in the
+        /// transmitted signal), it would be outside every channel and the segment
+        /// (<see cref="SixtyMeterChannels.TuneCarrierOutside"/>). The one 60 m rule Tune is
+        /// asked (ruled by Noel 2026-12-17, night question J1).</summary>
+        TuneCarrierOutside,
     }
 
     /// <summary>
@@ -127,6 +132,7 @@ namespace Radios
                 SixtyMeterReason.PowerAboveCap => Lexicon.Get("audio.ptt.blocked_sixty_meter_power",
                     ("watts", CapWatts()), ("place", TransmitHoldSentences.PlaceWords(PowerCap))),
                 SixtyMeterReason.PowerAboveThirtyMeterLimit => Lexicon.Get("audio.ptt.blocked_thirty_meter_power", ("watts", CapWatts())),
+                SixtyMeterReason.TuneCarrierOutside => Lexicon.Get("audio.ptt.blocked_sixty_meter_tune_outside"),
                 _ => null,
             };
             if (lockout != null && sixty != null)

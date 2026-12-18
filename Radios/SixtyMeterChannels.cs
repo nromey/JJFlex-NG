@@ -517,6 +517,58 @@ namespace Radios
             return false;
         }
 
+        // ---------------- Tune ----------------
+
+        /// <summary>
+        /// Whether a Tune carrier at the dial <paramref name="dialHz"/> in
+        /// <paramref name="mode"/> would fall outside every channel and the segment, the
+        /// one 60 m rule Tune is asked (ruled by Noel 2026-12-17, night question J1:
+        /// "refuse Tune on 60 meters only when its carrier would fall outside every
+        /// channel and the segment; otherwise keep it exempt"). False off 60 m, and in a
+        /// country with no allocation.
+        /// </summary>
+        /// <remarks>
+        /// <para><b>Where the Tune carrier sits is not established.</b> FlexLib says only
+        /// that Tune is a single or a two tone (<c>transmit set tune_mode</c>); nothing in
+        /// it, in our code or in the register measures the carrier's offset from the dial
+        /// in each mode. FlexRadio staff say Tune greys out when the transmit filter
+        /// exceeds a channel, which suggests the radio judges Tune by the transmit
+        /// passband, but that is the radio's own check, not a measurement.</para>
+        /// <para><b>So the carrier is taken to be anywhere it could be</b>: at the dial,
+        /// or anywhere in the transmitted signal as <see cref="TransmittedEmission"/>
+        /// places it (above the dial in the upper sideband modes, below it in the lower,
+        /// either side in AM, 150 Hz centred for CW). Tune is refused only when ALL of
+        /// that is outside every channel's 2.8 kHz and outside the segment. A carrier that
+        /// could be on a channel or in the segment is let through: the ruling's "only".
+        /// The other reading, refusing when any part could be outside, would refuse Tune
+        /// at a USB channel dial (5330.5 kHz is outside channel 1's 2.8 kHz, which starts
+        /// at 5330.6) wherever the carrier really sits at the dial.</para>
+        /// </remarks>
+        public static bool TuneCarrierOutside(string countryCode, ulong dialHz, string? mode,
+            int txFilterLow, int txFilterHigh)
+        {
+            var alloc = GetAllocation(countryCode);
+            if (alloc == null || dialHz == 0) return false;
+            string m = Norm(mode);
+            bool known = TransmitBandLockout.KindOf(m) != null;
+            var placements = TransmittedEmission(dialHz, known ? m : "", txFilterLow, txFilterHigh);
+            long low = (long)dialHz, high = (long)dialHz;
+            foreach (var e in placements)
+            {
+                if (e.Low < low) low = e.Low;
+                if (e.High > high) high = e.High;
+            }
+            var extent = new List<(long Low, long High, Estimate Estimate)> { (low, high, Estimate.Measured) };
+            if (!TouchesTheBand(extent)) return false;
+            foreach (var ch in alloc.Value.Channels)
+            {
+                long edgeLow = (long)ch.CentreHz - MaxWidthHz / 2, edgeHigh = (long)ch.CentreHz + MaxWidthHz / 2;
+                if (high >= edgeLow && low <= edgeHigh) return false;
+            }
+            if (alloc.Value.Segment is { } seg && high >= (long)seg.StartHz && low <= (long)seg.EndHz) return false;
+            return true;
+        }
+
         // ---------------- the power ceiling's place, and the filter window ----------------
 
         /// <summary>

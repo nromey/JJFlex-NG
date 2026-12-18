@@ -447,8 +447,21 @@ namespace Radios
                 return false;
             }
 
-            // The transmit rules (#1307), for MOX only: a tune carrier is never
-            // asked (ruled 2026-11-18). Here, before the lock block records the
+            // A tune carrier is asked one rule, here for the same reason (ruled by Noel
+            // 2026-12-17, night question J1): on 60 m, refused when its carrier would
+            // fall outside every channel and the segment. Nothing else asks it.
+            if (carrier == Carrier.Tune)
+            {
+                string tuneRule = rig.TuneRulesRefusal("the " + carrier + " carrier");
+                if (tuneRule != null)
+                {
+                    _lastRaiseRefusal = tuneRule;
+                    return false;
+                }
+            }
+
+            // The transmit rules (#1307), for MOX only: a tune carrier is asked only
+            // the 60 m rule above (J1), never these. Here, before the lock block records the
             // carrier as raised, for the reason the callsign is asked here: a
             // refusal inside EnqueueKeyOn would come behind a call that returned
             // true. The Fix tool's admitted key (J3, repair 5) is asked silently

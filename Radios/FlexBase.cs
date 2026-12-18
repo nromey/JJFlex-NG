@@ -8985,6 +8985,7 @@ namespace Radios
                 // #835: as Transmit above; turning tune off is never refused.
                 if (value && RefusedForCheckTeardown("tune")) return;
                 if (value && RefusedForNoCallsign("tune")) return;   // #335
+                if (value && TuneRulesRefusal("tune") != null) return;   // 60 m, carrier outside every channel and the segment (J1)
                 EnqueueTuneWrite(value, "tune", null);
             }
         }
