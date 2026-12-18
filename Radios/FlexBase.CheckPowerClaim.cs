@@ -241,6 +241,30 @@ public sealed class CheckPowerClaim
     }
 
     /// <summary>
+    /// A slice's transmit DESIGNATION is about to be sent (#1444, repair round
+    /// six): <c>slice set N tx=0|1</c>, through FlexLib's
+    /// <c>Slice.IsTransmitSlice</c> setter, which caches only the slice it is
+    /// set on and leaves the old transmit slice's flag true until the radio
+    /// reports. A designation moved to another slice, or taken off the claim's
+    /// slice, moves the transmit route, so it breaks every claim on
+    /// <paramref name="radio"/> that holds one. Typed; the text is FlexLib's
+    /// own shape (<see cref="PowerRoute.TransmitSliceCommand"/>).
+    /// </summary>
+    internal static void TransmitSliceGoingOut(Radio? radio, int index, bool transmit, string route) =>
+        Notice(radio, PowerRoute.TransmitSliceCommand(index, transmit),
+            new PowerRoute.Change(null, null, null, index, null, transmit), route, false);
+
+    /// <summary>
+    /// A slice is about to be removed (#1444, repair round six): <c>slice remove
+    /// N</c>, as FlexLib's <c>Slice.Close</c> sends it. Removing the claim's
+    /// slice ends its route, so it breaks every claim on <paramref name="radio"/>
+    /// whose route is on that slice. Typed, like the designation's.
+    /// </summary>
+    internal static void SliceRemovalGoingOut(Radio? radio, int index, string route) =>
+        Notice(radio, PowerRoute.SliceRemoveCommand(index),
+            new PowerRoute.Change(null, null, null, index, null, null, RouteRemoved: true), route, false);
+
+    /// <summary>
     /// For tests only (#1444, repair round four): each power notice as it is
     /// given, with the radio, the command and its classification (null when
     /// the command is not a power route), so a test can hold it to the command
@@ -280,6 +304,7 @@ public sealed class CheckPowerClaim
                 if (_routeAnt == null || _routeSlice == null) return;
                 bool sameSlice = slice == _routeSlice.Index;
                 bool moves = whateverItWrites
+                    || (sameSlice && change.RouteRemoved)
                     || (sameSlice && change.RouteAnt != null && !string.Equals(change.RouteAnt, _routeAnt, StringComparison.Ordinal))
                     || (sameSlice && change.RouteTransmit == false)
                     || (!sameSlice && change.RouteTransmit == true);
@@ -350,7 +375,7 @@ public sealed class CheckPowerClaim
     {
         if (code != AlreadySetAnswer) return false;
         var change = PowerRoute.Classify(command);
-        if (change == null || change.Value.Other != null) return false;
+        if (change == null || change.Value.Other != null || change.Value.RouteSlice != null) return false;
         lock (_gate)
         {
             bool rf = change.Value.Rf == null || _rfReported == change.Value.Rf;
@@ -375,8 +400,20 @@ public sealed class CheckPowerClaim
         /// power; it changes what a power setting means, which a claim holding
         /// a route must see.
         /// </remarks>
+        /// <remarks>
+        /// <c>RouteRemoved</c> (repair round six): <c>slice remove N</c>, which
+        /// ends a route on that slice.
+        /// </remarks>
         internal readonly record struct Change(int? Rf, int? Tune, string? Other,
-            int? RouteSlice = null, string? RouteAnt = null, bool? RouteTransmit = null);
+            int? RouteSlice = null, string? RouteAnt = null, bool? RouteTransmit = null, bool RouteRemoved = false);
+
+        /// <summary>The command FlexLib's <c>Slice.IsTransmitSlice</c> setter sends (repair round six): <c>slice set N tx=0|1</c>.</summary>
+        internal static string TransmitSliceCommand(int index, bool transmit) =>
+            "slice set " + index.ToString(CultureInfo.InvariantCulture) + " tx=" + (transmit ? "1" : "0");
+
+        /// <summary>The command FlexLib's <c>Slice.Close</c> sends (repair round six): <c>slice remove N</c>.</summary>
+        internal static string SliceRemoveCommand(int index) =>
+            "slice remove " + index.ToString(CultureInfo.InvariantCulture);
 
         /// <summary>
         /// The command FlexLib's <c>Slice.TXAnt</c> setter sends to put slice
@@ -426,6 +463,14 @@ public sealed class CheckPowerClaim
         {
             string c = command.Trim().ToLowerInvariant();
             if (c.StartsWith("slice set ", StringComparison.Ordinal)) return ClassifySlice(command.Trim());
+            // A slice's removal ends any route on it (repair round six).
+            if (c.StartsWith("slice remove ", StringComparison.Ordinal))
+            {
+                string[] parts = c.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                return parts.Length >= 3 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int removed)
+                    ? new Change(null, null, null, removed, null, null, RouteRemoved: true)
+                    : null;
+            }
             if (c.StartsWith("profile ", StringComparison.Ordinal))
             {
                 foreach (var kind in new[] { "global", "tx", "transmit", "mic" })
@@ -672,6 +717,23 @@ public sealed class CheckPowerClaim
     /// any path is in that record before its bytes; the radio's own reports
     /// break the claim above.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Not the slice object alone (repair round six).</b> Codex's ninth
+    /// recheck: FlexLib's <c>IsTransmitSlice</c> setter caches only the slice
+    /// it is set on, and <c>Slice.Close</c> takes the slice out of the roster
+    /// without clearing its flag, so the claim's own slice object still said
+    /// "XVT-A, transmitting" after the designation had moved or the slice had
+    /// gone, until the radio reported. So the route is also asked of what
+    /// cannot be stale in that way (<see cref="DesignationRefusalNow"/>): the
+    /// slice must still be in the radio's live roster, no OTHER slice of this
+    /// client may be designated transmit (FlexLib's setter writes that flag
+    /// before it sends, which is how a designation in flight through FlexLib
+    /// reads), and no designation this client has asked for may still be on
+    /// its way (<see cref="FlexBase.TransmitDesignationInFlight"/>, the app's
+    /// queued moves, which FlexLib has not seen yet).
+    /// </para>
+    /// </remarks>
     private string? RouteRefusalNow()
     {
         if (!_routeHeld) return null;
@@ -683,6 +745,43 @@ public sealed class CheckPowerClaim
                 + ", not the check's " + antenna;
         if (!slice.IsTransmitSlice)
             return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture) + ", which holds the check's route, no longer transmits";
+        return DesignationRefusalNow(slice);
+    }
+
+    /// <summary>
+    /// The transmit designation and the route slice's lifetime, read from the
+    /// radio's live roster and this client's own requests (repair round six):
+    /// null while <paramref name="slice"/> is still in the roster, is this
+    /// client's only designated transmit slice, and no designation move of
+    /// this client's is on its way; otherwise why not. Memory only, and the
+    /// roster's lock is only TRIED (a key at its bytes never waits on it): a
+    /// roster that cannot be read refuses.
+    /// </summary>
+    private string? DesignationRefusalNow(Slice slice)
+    {
+        string where = "slice " + slice.Index.ToString(CultureInfo.InvariantCulture);
+        if (_rig.TransmitDesignationInFlight(slice) is { } inFlight)
+            return inFlight + ", so " + where + " may no longer carry the check's route";
+        var roster = Radio.SliceList;
+        if (roster == null) return "the radio's slice roster is gone";
+        Slice[] slices;
+        if (!Monitor.TryEnter(roster, 100)) return "the radio's slice roster could not be read at the key";
+        try { slices = roster.ToArray(); }
+        finally { Monitor.Exit(roster); }
+        if (Array.IndexOf(slices, slice) < 0)
+            return where + ", which holds the check's route, is no longer in the radio's slice roster";
+        uint ours = _rig.OwnClientHandle;
+        foreach (var other in slices)
+        {
+            if (other == null || ReferenceEquals(other, slice) || !other.IsTransmitSlice) continue;
+            // Another client's own transmit slice is ordinary MultiFlex (each
+            // GUI client designates one); only ours moves our transmitter. Our
+            // handle unknown: anyone's could be ours, so it refuses.
+            if (ours != FlexBase.NoClientHandle && other.ClientHandle != ours) continue;
+            return "slice " + other.Index.ToString(CultureInfo.InvariantCulture) + " of this client is designated transmit too"
+                + (ours == FlexBase.NoClientHandle ? " (this client's handle is not known)" : "")
+                + ", so the transmitter may no longer be on " + where;
+        }
         return null;
     }
 
@@ -800,6 +899,105 @@ public sealed class CheckPowerClaim
 
 public partial class FlexBase
 {
+    // ── The transmit designation and a slice's removal, noticed (#1444, repair round six) ──
+
+    /// <summary>The handle value that means "this client's handle is not known yet".</summary>
+    internal const uint NoClientHandle = noClient;
+
+    /// <summary>
+    /// This client's own GUI client handle, by the radio's word
+    /// (<c>consumeClientReport</c>), or <see cref="NoClientHandle"/>: the ONE
+    /// notion of "ours" (repair round six), read by the check's key
+    /// confirmation (<see cref="OwnKeyConfirmedAsync"/>) and by its power
+    /// claim's reading of slice designations.
+    /// </summary>
+    internal uint OwnClientHandle => clientHandle;
+
+    /// <summary>A designation this client has asked for and not yet handed to FlexLib (queued).</summary>
+    internal sealed class PendingDesignation
+    {
+        internal PendingDesignation(Slice target, bool transmit) { Target = target; Transmit = transmit; }
+        internal Slice Target { get; }
+        internal bool Transmit { get; }
+    }
+
+    private PendingDesignation? _txDesignationPending;
+
+    /// <summary>
+    /// The latest transmit designation this client has queued and not yet sent
+    /// (repair round six), or null. The app's <see cref="TXVFO"/> setter and
+    /// <see cref="ClearTransmitSlice"/> queue theirs: until the queue runs,
+    /// FlexLib has seen nothing, and its old transmit slice still reads as
+    /// designated. A pending move whose slice is no longer in the roster (a
+    /// queue cleared by a reconnect) is not read as one.
+    /// </summary>
+    internal PendingDesignation? PendingTransmitDesignation => Volatile.Read(ref _txDesignationPending);
+
+    /// <summary>
+    /// Why a claim holding its route on <paramref name="routeSlice"/> must not
+    /// key while a designation of this client's is queued, or null: any
+    /// pending designation other than "<paramref name="routeSlice"/> transmits".
+    /// The roster check is the claim's (it holds the roster snapshot).
+    /// </summary>
+    internal string? TransmitDesignationInFlight(Slice routeSlice)
+    {
+        var pending = PendingTransmitDesignation;
+        if (pending == null || (pending.Transmit && ReferenceEquals(pending.Target, routeSlice))) return null;
+        var roster = theRadio?.SliceList;
+        bool live;
+        if (roster == null || !System.Threading.Monitor.TryEnter(roster, 100)) live = true;   // unreadable: count it
+        else try { live = roster.Contains(pending.Target); } finally { System.Threading.Monitor.Exit(roster); }
+        if (!live) return null;
+        return "a transmit designation of this client's is on its way (slice "
+            + pending.Target.Index.ToString(CultureInfo.InvariantCulture) + (pending.Transmit ? " to transmit" : " to stop transmitting") + ")";
+    }
+
+    /// <summary>
+    /// Queue a designation of <paramref name="s"/> (repair round six): recorded
+    /// as pending at once, and sent through <see cref="DesignateTransmitSlice"/>
+    /// when the queue runs; the pending record is cleared then, unless a newer
+    /// one has replaced it.
+    /// </summary>
+    private void QueueTransmitDesignation(Slice s, bool transmit, string route)
+    {
+        var mine = new PendingDesignation(s, transmit);
+        Volatile.Write(ref _txDesignationPending, mine);
+        q.Enqueue((FunctionDel)(() =>
+        {
+            try { DesignateTransmitSlice(s, transmit, route); }
+            finally { Interlocked.CompareExchange(ref _txDesignationPending, null, mine); }
+        }), transmit ? "IsTransmitSlice" : "ClearTransmitSlice");
+    }
+
+    /// <summary>
+    /// THE one place this client sets a slice's transmit designation (repair
+    /// round six): the typed notice first, in FlexLib's own shape, then
+    /// FlexLib's setter, which caches the flag on <paramref name="s"/> only
+    /// and sends <c>slice set N tx=</c>. A designation moved away from a
+    /// check's route slice breaks its claim as it is sent.
+    /// <c>Radios.Tests.CheckPowerNoticeShapeTests</c> holds every assignment
+    /// of <c>IsTransmitSlice</c> in the app to this method.
+    /// </summary>
+    internal void DesignateTransmitSlice(Slice s, bool transmit, string route)
+    {
+        CheckPowerClaim.TransmitSliceGoingOut(s.Radio ?? theRadio, s.Index, transmit, route);
+        s.IsTransmitSlice = transmit;
+    }
+
+    /// <summary>
+    /// THE one place this client closes a slice (repair round six): the typed
+    /// removal notice first, in FlexLib's own shape, then <c>Slice.Close</c>,
+    /// which sends <c>slice remove N</c> and takes the slice out of the roster
+    /// without clearing its transmit flag. A check whose route is on that
+    /// slice is broken as the removal is sent; the claim's roster read catches
+    /// a close that comes any other way.
+    /// </summary>
+    internal static void CloseSliceNoticed(Slice slice, string route)
+    {
+        CheckPowerClaim.SliceRemovalGoingOut(slice.Radio, slice.Index, route);
+        slice.Close();
+    }
+
     [ThreadStatic] private static CheckPowerClaim? t_keyPowerClaim;
 
     /// <summary>

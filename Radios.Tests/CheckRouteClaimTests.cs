@@ -334,6 +334,144 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.False(r.Keys(claim));
     }
 
+    // ── The transmit designation and the slice's lifetime (#1444, repair round six) ──
+    //
+    // Codex's ninth recheck: the claim held the original XVT slice OBJECT, and
+    // read only that object's TXAnt and IsTransmitSlice. A designation move or
+    // a removal leaves that object's cached flag true until the radio's status
+    // arrives, so a move held back by the radio passed at admission and at the
+    // bytes, and xmit 1 went out with the transmitter possibly on ANT1.
+
+    /// <summary>
+    /// Codex's arrangement: the off-air take on a fake AU-520, XVT-A on slice 1
+    /// (the route), ANT1 on the ears slice 0, and the radio accepting the next
+    /// <paramref name="held"/> command with its status held back.
+    /// </summary>
+    private static async Task<(RouteRadio R, CheckPowerClaim Claim)> OffAirHeldBack(string held)
+    {
+        var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim);
+        Assert.True(claim!.RouteHeld);                 // positive control: the route is held
+        Assert.Equal("ANT1", r.C.Ears.TXAnt);          // and the ears slice is on ANT1
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+        r.Override = c =>
+        {
+            if (c != held) return false;
+            r.C.F.Vendor.ReplyOk(r.C.F.Vendor.LastSequence);   // accepted, its status held back
+            if (c.StartsWith("slice remove ", StringComparison.Ordinal)) Field(r.Rig, "mySliceRemoved", true);
+            return true;
+        };
+        return (r, claim);
+    }
+
+    [Fact]
+    public async Task An_off_air_take_whose_transmit_designation_the_app_setter_moves_to_the_ANT1_slice_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        // The app's TXVFO setter, asked before the key: its move is queued
+        // ahead of the key and goes out first.
+        r.Rig.TXVFO = 0;
+        // Still queued: FlexLib has seen nothing, and slice 1 alone reads as
+        // designated. The key asked now is refused.
+        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);
+        Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));   // refused at admission, not only at the bytes
+        Assert.False(r.Keys(claim), "the key was admitted with a designation move queued: " + string.Join(" / ", r.Commands));
+        // Sent, and the radio's status held back: refused still.
+        r.Drain();
+        Assert.Contains("slice set 0 tx=1", r.Commands);   // the move really went out
+        bool keyed = r.Keys(claim);
+        Assert.False(keyed, "the key went out after the designation moved to the ANT1 slice: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task An_off_air_take_whose_transmit_designation_FlexLibs_setter_moves_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () => r.C.Ears.IsTransmitSlice = true);
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.False(keyed, "the key went out after FlexLib's setter moved the designation: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task An_off_air_take_whose_designation_FlexLibs_setter_moves_before_the_key_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        r.C.Ears.IsTransmitSlice = true;
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));
+        Assert.False(r.Keys(claim));
+    }
+
+    [Fact]
+    public async Task A_raw_slice_set_tx_1_on_the_ANT1_slice_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+            FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice set 0 tx=1", "a raw command"));
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.False(keyed);
+    }
+
+    [Fact]
+    public async Task A_raw_slice_remove_of_the_route_slice_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice remove 1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+            FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice remove 1", "a raw command"));
+        Assert.Contains("slice remove 1", r.Commands);
+        Assert.False(keyed, "the key went out after the route's slice was removed: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task FlexLibs_Slice_Close_on_the_route_slice_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice remove 1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () => r.C.Tx.Close());
+        Assert.Contains("slice remove 1", r.Commands);
+        Assert.True(r.C.Tx.IsTransmitSlice);   // the stale object still says it transmits
+        Assert.False(keyed, "the key went out after Slice.Close: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task A_queued_RemoveSlice_of_the_route_slice_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice remove 1");
+        using var _ = r;
+        // Asked while slice 1 was neither selected nor transmitting, so the
+        // request-time refusal let it through; its close is still queued
+        // when the slice carries the route and the check keys.
+        Field(r.Rig, "_RXVFO", 0); Field(r.Rig, "_TXVFO", 0);
+        Assert.True(r.Rig.RemoveSlice(r.C.Tx));
+        Field(r.Rig, "_RXVFO", 1); Field(r.Rig, "_TXVFO", 1);
+        bool keyed = r.Keys(claim);
+        Assert.Contains("slice remove 1", r.Commands);   // positive control: the close went out
+        Assert.False(keyed, "the key went out after the queued removal: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task A_queued_TXVFO_move_is_where_the_place_check_reads_the_transmit_slice_and_nothing_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        Property(r.C.Tx, "Letter", "B");
+        Property(r.C.Ears, "Letter", "A");
+        var before = SliceRoles.Of(r.Rig);
+        Assert.True(before.HasTransmit);                 // positive control: letters present
+        Assert.Equal("B", before.TransmitLetter);
+        r.Rig.TXVFO = 0;                                 // queued, not yet sent
+        var now = SliceRoles.Of(r.Rig);
+        Assert.Equal("A", now.TransmitLetter);           // the move asked for, not the old designation
+        Assert.False(r.Keys(claim));
+    }
+
     // ── What a route command is ───────────────────────────────────────────
 
     [Theory]
