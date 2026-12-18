@@ -74,16 +74,20 @@ namespace Radios
         /// <summary>One connection's record: its last report, and the sequence of its last report that was not receive.</summary>
         private sealed class Record
         {
-            public Record(Report last, long lastNotReceive, long lastTransmitting = 0, uint? transmittingHandle = null)
+            public Record(Report last, long lastNotReceive, long lastTransmitting = 0, uint? transmittingHandle = null,
+                string? transmittingSource = null)
             {
                 Last = last; LastNotReceive = lastNotReceive;
                 LastTransmitting = lastTransmitting; TransmittingHandle = transmittingHandle;
+                TransmittingSource = transmittingSource;
             }
             public Report Last { get; }
             /// <summary>The sequence of the connection's last TRANSMITTING report (repair round five); 0 when none.</summary>
             public long LastTransmitting { get; }
             /// <summary>That report's <c>tx_client_handle</c>; null when it named none.</summary>
             public uint? TransmittingHandle { get; }
+            /// <summary>That report's <c>source=</c>, as the radio sent it (repair round seven); null when the line carried none.</summary>
+            public string? TransmittingSource { get; }
             /// <summary>The <see cref="Report.Sequence"/> of the last report on this connection that was not a receive state; zero when none.</summary>
             public long LastNotReceive { get; }
         }
@@ -309,7 +313,13 @@ namespace Radios
                 bool transmitting = state == "TRANSMITTING";
                 long lastTransmitting = transmitting ? sequence : previous?.LastTransmitting ?? 0;
                 uint? transmittingHandle = transmitting ? HandleIn(text, bar + 11) : previous?.TransmittingHandle;
-                Reports.AddOrUpdate(data!.Connection, new Record(report, lastNotReceive, lastTransmitting, transmittingHandle));
+                // And what keyed it (repair round seven): only the software
+                // key's own SW is ours to confirm.
+                string? transmittingSource = transmitting
+                    ? PttSourceReading.SourceFromInterlockStatus(text)?.TrimEnd('\r', '\n')
+                    : previous?.TransmittingSource;
+                Reports.AddOrUpdate(data!.Connection,
+                    new Record(report, lastNotReceive, lastTransmitting, transmittingHandle, transmittingSource));
                 // After the record is written, so a waiter woken here reads it.
                 try { Reported?.Invoke(data.Connection); } catch { }
             }
@@ -325,11 +335,29 @@ namespace Radios
         /// only when the radio has reported <c>interlock state=TRANSMITTING</c>
         /// on <paramref name="connection"/> after <paramref name="mark"/> (a
         /// <see cref="Sequence"/> taken just before our key went out), naming our
-        /// client (<paramref name="ourHandle"/>) or no client at all.
+        /// client (<paramref name="ourHandle"/>) or no client at all, and keyed
+        /// by the software key itself: <c>source=SW</c> (repair round seven).
         /// <c>PTT_REQUESTED</c> is not it: FlexLib's Mox rises on that request,
         /// before the radio has transmitted anything.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// <b>The source (repair round seven, Codex's tenth recheck).</b> A
+        /// microphone, ACC or rear RCA PTT, or a TUNE carrier, transmitting after
+        /// our key went out is not our key on the air, whatever handle it names:
+        /// a hardware line or a tune carrier the operator raised could otherwise
+        /// confirm a check's xmit 1 the radio never acted on. A list such as
+        /// <c>RCA,SW</c> is not ours alone and does not confirm either.
+        /// </para>
+        /// <para>
+        /// <b>A TRANSMITTING line with no <c>source</c> field does not confirm.</b>
+        /// It is not the shape the radio sends: on the 8600 bench of 2026-12-17
+        /// every one of about 126 interlock lines carrying a state carried
+        /// <c>source=</c> (empty on the receive states) and
+        /// <c>tx_client_handle=</c>, and FlexLib's own parser treats the field as
+        /// the report of what keyed. A line without it says nothing about who
+        /// keyed, so it is read as not ours.
+        /// </para>
         /// <b>MERGE NOTE (lane A, <c>junkbox/2026-12-15-batch-34</c>):</b> lane A
         /// builds the same reading as <c>TransmittingReportedAfter(CommandConnection,
         /// long)</c> on a <c>Record.LastTransmitting</c> of its own, asked by its
@@ -343,6 +371,7 @@ namespace Radios
         {
             if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
             if (record.LastTransmitting <= mark) return false;
+            if (!string.Equals(record.TransmittingSource, "SW", StringComparison.OrdinalIgnoreCase)) return false;
             return record.TransmittingHandle is not uint handle || handle == 0 || handle == ourHandle;
         }
 

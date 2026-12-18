@@ -72,6 +72,10 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
 
         public FlexBase Rig => R.Rig;
 
+        /// <summary>The fields of the radio's TRANSMITTING line for this client's own software key.</summary>
+        public string OurSoftwareKey => "source=SW tx_client_handle=0x"
+            + ((uint)typeof(FlexBase).GetField("clientHandle", Any)!.GetValue(Rig)!).ToString("X8");
+
         /// <summary>The rig the controller keys, when a test moves it to another (repair round five); else this bench's.</summary>
         public Func<FlexBase?>? ControllerRig;
 
@@ -105,7 +109,9 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             Assert.True(Rig.CheckPowersReported, "the bench's power reports did not take, so the start would refuse for that instead");
 
             R.Transport.AfterWrite = Respond;
-            RadioKeys = () => R.Interlock(InterlockState.Transmitting);
+            // The radio's own report of OUR software key (repair round seven):
+            // source=SW, naming this client, as the 8600 sends it.
+            RadioKeys = () => R.Interlock(InterlockState.Transmitting, OurSoftwareKey);
 
             Ptt = new PttSafetyController(() => ControllerRig != null ? ControllerRig() : Rig, () => AtAdmission?.Invoke() ?? true,
                 new PttConfig { ChirpEnabled = false, SpeechEnabled = true });
@@ -1568,7 +1574,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             b.R.Transport.AfterWrite = msg =>
             {
                 respond?.Invoke(msg);
-                if (msg.Contains("|xmit 1", StringComparison.Ordinal)) b.R.Transport.Deliver("S0|interlock state=TRANSMITTING");
+                if (msg.Contains("|xmit 1", StringComparison.Ordinal)) b.R.Transport.Deliver("S0|interlock state=TRANSMITTING " + b.OurSoftwareKey);
             };
             var said = Listen();
 
@@ -1628,6 +1634,53 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    /// <summary>
+    /// Repair round seven, step 3: only the software key's own report confirms
+    /// the check's key. A hardware PTT (the rear RCA, the microphone) or a tune
+    /// carrier transmitting after our xmit 1 is not our key on the air, whatever
+    /// handle it names, and a TRANSMITTING line with no source says nothing
+    /// about what keyed. Each is refused at the bound, its OFF forced.
+    /// </summary>
+    [Theory]
+    [InlineData("source=RCA tx_client_handle=0x00000000")]
+    [InlineData("source=RCA")]
+    [InlineData("source=MIC tx_client_handle=OURS")]
+    [InlineData("source=TUNE tx_client_handle=OURS")]
+    [InlineData("source=ACC tx_client_handle=OURS")]
+    [InlineData("source=RCA,SW tx_client_handle=OURS")]
+    [InlineData("tx_client_handle=OURS")]
+    [InlineData("")]
+    public void A_TRANSMITTING_not_keyed_by_the_software_key_does_not_confirm_the_checks_key(string fields)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            string ours = ((uint)typeof(FlexBase).GetField("clientHandle", Any)!.GetValue(b.Rig)!).ToString("X8");
+            b.RadioKeys = () => b.R.Interlock(InterlockState.Transmitting, fields.Replace("OURS", "0x" + ours));
+            var said = Listen();
+
+            Assert.False(b.Start(), "the check's key was confirmed on a report that was not its own: " + fields);
+
+            RefusedAfterTheKey(b, said());
+        });
+    }
+
+    [Fact]
+    public void Control_a_TRANSMITTING_keyed_by_the_software_key_naming_this_client_confirms_it()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower);
+            ShortConfirmation(b);
+            b.RadioKeys = () => b.R.Interlock(InterlockState.Transmitting, b.OurSoftwareKey);
+            var said = Listen();
+
+            Assert.True(b.Start(), "our own software key's report did not confirm it: " + string.Join(" / ", b.Commands));
+            Assert.Contains("Transmitting", said());
+        });
+    }
+
     [Fact]
     public void A_TRANSMITTING_reported_before_the_key_went_out_does_not_confirm_it()
     {
@@ -1637,7 +1690,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             ShortConfirmation(b);
             b.RadioKeys = null;
             // A transmission reported before this start (another key, long over).
-            b.R.Transport.Deliver("S0|interlock state=TRANSMITTING");
+            b.R.Transport.Deliver("S0|interlock state=TRANSMITTING " + b.OurSoftwareKey);
             b.R.Transport.Deliver("S0|interlock state=READY");
             var said = Listen();
 
@@ -1875,7 +1928,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             b.RadioKeys = () =>
             {
                 lock (edges) edgesBeforeReport = edges.Count;
-                b.R.Interlock(InterlockState.Transmitting);
+                b.R.Interlock(InterlockState.Transmitting, b.OurSoftwareKey);
             };
 
             Assert.True(b.Start());

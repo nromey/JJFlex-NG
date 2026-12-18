@@ -93,6 +93,27 @@ public sealed class RadioCarrierMarksTests
         return new TakeInspection("clean", "", fields);
     }
 
+    /// <summary>
+    /// Repair round seven, step 3: the marker asks the one confirmation
+    /// predicate, so a TRANSMITTING keyed by a hardware line or a tune carrier,
+    /// or a line naming no source, never marks the take radio-keyed, even
+    /// naming this client.
+    /// </summary>
+    [Theory]
+    [InlineData("interlock state=TRANSMITTING source=RCA tx_client_handle=0x00000000")]
+    [InlineData("interlock state=TRANSMITTING source=RCA")]
+    [InlineData("interlock state=TRANSMITTING source=MIC tx_client_handle=OURS")]
+    [InlineData("interlock state=TRANSMITTING source=TUNE tx_client_handle=OURS")]
+    [InlineData("interlock state=TRANSMITTING tx_client_handle=OURS")]
+    public void A_TRANSMITTING_not_keyed_by_the_software_key_never_rises(string line)
+    {
+        using var m = new Marks();
+        m.Report(line.Replace("OURS", "0x" + Ours.ToString("X8")));
+        m.Report("interlock state=READY source=");
+        Assert.Empty(m.Edges);
+        Assert.False(m.Watch.Up);
+    }
+
     [Fact]
     public void A_new_take_whose_radio_never_said_TRANSMITTING_has_no_keyed_span_whatever_the_app_commanded()
     {
