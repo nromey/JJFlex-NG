@@ -205,6 +205,9 @@ public sealed class FrequencyFieldAtRestTests : IDisposable
             Assert.Equal(2, row.RememberedFrequencyPlace);
             row.ResetFrequencyPlace();
             Assert.Equal(FrequencyFieldPlaces.KilohertzPlace, row.RememberedFrequencyPlace);
+            row.Write("Freq", "14.200.000");             // the connect rebuilds the row with the caret still on a place;
+            row.Display();                              // putting it back is not the operator resting there
+            Assert.Equal(FrequencyFieldPlaces.KilohertzPlace, row.RememberedFrequencyPlace);
             row.FocusFrequencyField();
             Assert.Equal(("Freq", FrequencyFieldPlaces.KilohertzPlace), Where(row));
         });
