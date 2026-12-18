@@ -229,7 +229,6 @@ public sealed class UnaskedTuneRiseTests : IDisposable
     {
         AnotherClientsTune();
         Rig.TxTune = true;                                    // asked, still in the queue
-        bool Asked() => (bool)typeof(FlexBase).GetField("_tuneRequested", Any)!.GetValue(Rig)!;
         Assert.True(Asked(), "control: our ask stands");
         TheirTuneFlag(false);
         Assert.True(Asked());
@@ -255,6 +254,106 @@ public sealed class UnaskedTuneRiseTests : IDisposable
     {
         OurTuneEndedByTheRadio(interlockFirst: true);
         Assert.True((bool)typeof(FlexBase).GetField("_ownTuneRequested", Any)!.GetValue(Rig)!);
+    }
+
+    // ---- a request that never reached the radio grants nothing (repair round 3, Codex's unasked recheck) ----
+
+    private bool Asked() => (bool)typeof(FlexBase).GetField("_tuneRequested", Any)!.GetValue(Rig)!;
+
+    /// <summary>The next station's ordinary Tune, judged where the app judges it: held, no cycle of ours, their key.</summary>
+    private void TheNextStationsTuneIsTheirs()
+    {
+        _moxRises.Clear();
+        _tunerStatus.Clear();
+        AnotherClientsTune();
+        Assert.True(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(CycleOpen);
+        Assert.Empty(_tunerStatus);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
+    }
+
+    /// <summary>
+    /// Codex's first probe: our Tune press queued, its NotKeyed answer revoking
+    /// it before it wrote (#1442), the queue drained with nothing sent. The
+    /// request ended there, so the next station's ordinary Tune is theirs.
+    /// </summary>
+    [Fact]
+    public void A_tune_revoked_before_its_bytes_makes_no_later_tune_ours()
+    {
+        Rig.TxTune = true;
+        Assert.True(Asked(), "control: asked");
+        Rig.RevokeTuneOnsThrough(Rig.TuneOnsAsked, "the tune's answer was NotKeyed");
+        Assert.False(Asked());                                // ended at its revocation
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 1"));            // control: nothing went out
+        Assert.False(Rig.TuneAskedOrUp);
+        Interlock("READY", 0, "");
+        TheNextStationsTuneIsTheirs();
+    }
+
+    /// <summary>Codex's second probe: our Tune still queued when the other station's flag and interlock arrive. An ask not yet at its bytes is not the radio's key.</summary>
+    [Fact]
+    public void A_tune_still_queued_does_not_make_another_stations_tune_ours()
+    {
+        Rig.TxTune = true;
+        Assert.Equal(0, Sent("transmit tune 1"));            // control: queued, not written
+        Assert.True(Asked(), "control: asked");
+        AnotherClientsTune();
+        Assert.True(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(CycleOpen);
+        Assert.Empty(_tunerStatus);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
+
+        Drain();                                              // their flag still up: FlexLib's setter writes nothing
+        Assert.Equal(0, Sent("transmit tune 1"));
+        Assert.False(Asked());                                // the no-op is not a successful ON
+        Assert.False(Rig.TuneAskedOrUp);
+    }
+
+    /// <summary>Codex's third probe: our ask queued over their held Tune, drained while it is still up (a no-op), then their Tune ends. The next one is theirs too.</summary>
+    [Fact]
+    public void A_no_op_tune_over_their_tune_makes_no_later_tune_ours()
+    {
+        AnotherClientsTune();
+        Assert.True(Rig.TuneRiseHeldAsNotOurs, "control: held as theirs");
+        Rig.TxTune = true;
+        Assert.True(Rig.TuneAskedOrUp, "control: our ask queued");
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 1"));
+        TheirTuneFlag(false);
+        Interlock("UNKEY_REQUESTED", Theirs);
+        Interlock("READY", 0, "");
+        Drain();
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(0, Sent("transmit tune 1"));
+        Assert.False(Asked());
+        TheNextStationsTuneIsTheirs();
+    }
+
+    /// <summary>The control: an ON that reached the radio still makes its own rise and key ours, and a NotKeyed answer that came after its bytes leaves its request to the writer.</summary>
+    [Fact]
+    public void A_written_tune_on_is_still_ours_after_a_late_revocation()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: at the bytes
+        Rig.RevokeTuneOnsThrough(Rig.TuneOnsAsked, "the tune's answer was NotKeyed");
+        Assert.True(Asked());                                 // not ended: it reached the radio
+        Assert.True(CycleOpen);
+        Interlock("TRANSMITTING", Ours);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.OurOwn }, _moxRises);
+    }
+
+    /// <summary>The control: our ask still queued with no other client named is not overruled; only a positive identity of another client outranks it.</summary>
+    [Fact]
+    public void A_queued_ask_with_no_other_client_named_still_judges_a_key_as_ours()
+    {
+        Rig.TxTune = true;
+        Assert.Equal(0, Sent("transmit tune 1"));
+        Interlock("TRANSMITTING", Ours, "SW");
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.OurOwn }, _moxRises);
+        Drain();
     }
 
     // ---- another client's Tune, in either order ----

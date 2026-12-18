@@ -20,17 +20,69 @@ namespace Radios
         private bool _tuneRequested;
         private long _tuneRequestedAtMs;
 
+        /// <summary>The number of the tune ON the standing request is for (#1442's numbering); 0 for an off, or none.</summary>
+        private long _tuneRequestedOn;
+
+        /// <summary>
+        /// The number of the newest tune ON that reached its bytes question
+        /// (#1455 repair round 3). Set BEFORE the ON asks whether it was
+        /// revoked, and the revocation sets its own mark before it reads this,
+        /// so of the two at least one sees the other: either the revocation
+        /// leaves the request to the writer, which settles it, or the ON finds
+        /// itself revoked and never goes.
+        /// </summary>
+        private long _latestTuneOnAtItsBytes;
+
         /// <summary>The clock a request is timed by. For tests.</summary>
         internal Func<long> TuneFactClock { get; set; } = () => Environment.TickCount64;
 
         /// <summary>A tune was asked for, or asked off. On the caller's thread, so a door on that thread sees it at once, ahead of the command queue.</summary>
-        private void NoteTuneRequest(bool on)
+        /// <param name="onNumber">The ON's own number when <paramref name="on"/>; its request ends when that ON is known never to reach the radio.</param>
+        private void NoteTuneRequest(bool on, long onNumber = 0)
         {
             lock (_tuneFactGate)
             {
                 _tuneRequested = on;
+                _tuneRequestedOn = on ? onNumber : 0;
                 if (on) _tuneRequestedAtMs = TuneFactClock();
             }
+        }
+
+        /// <summary>
+        /// The tune ON numbered <paramref name="onNumber"/> will never reach the
+        /// radio (#1455 repair round 3, Codex's unasked recheck): dropped,
+        /// revoked, held by a teardown, or a no-op because FlexLib's cache
+        /// already read on for a tune that was not ours. Its request ends
+        /// here, so it cannot make a later tune of someone else's look like
+        /// ours. A later request, for a later ON or an off, is untouched. The
+        /// release debt (<c>_ownTuneRequested</c>, <c>OwnKey</c>) is not this.
+        /// </summary>
+        private void EndTuneRequestThatNeverWent(long onNumber, string why)
+        {
+            if (onNumber == 0) return;
+            bool ended = false;
+            lock (_tuneFactGate)
+            {
+                if (_tuneRequested && _tuneRequestedOn == onNumber)
+                {
+                    _tuneRequested = false;
+                    _tuneRequestedOn = 0;
+                    ended = true;
+                }
+            }
+            if (ended)
+                JJTrace.Tracing.TraceLine("TuneWrite: the request for tune ON number " + onNumber + " has ended - " + why
+                    + "; it never reached the radio, so no tune flag is ours by it", System.Diagnostics.TraceLevel.Info);
+        }
+
+        /// <summary>A tune ON of ours is asked and has not yet reached its bytes: a request standing, or an ON queued. Intent, never provenance (#1455 repair round 3).</summary>
+        private bool OurTuneAskStanding()
+        {
+            lock (_tuneFactGate)
+            {
+                if (_tuneRequested) return true;
+            }
+            return _tuneOnQueued;
         }
 
         // ── The tune write's own life in the command queue (2026-11-02) ──────
@@ -104,6 +156,17 @@ namespace Radios
                 if (seen >= through) return;
             }
             while (System.Threading.Interlocked.CompareExchange(ref _tuneOnsRevokedThrough, through, seen) != seen);
+            // The standing request ends with its ON's revocation when that ON
+            // has not reached its bytes (#1455 repair round 3, Codex's unasked
+            // recheck): nothing went out, and no flag fall will ever come to
+            // end it. One already at its bytes is left to its writer.
+            long requestedOn = 0;
+            lock (_tuneFactGate)
+            {
+                if (_tuneRequested && _tuneRequestedOn != 0 && _tuneRequestedOn <= through) requestedOn = _tuneRequestedOn;
+            }
+            if (requestedOn != 0 && System.Threading.Interlocked.Read(ref _latestTuneOnAtItsBytes) < requestedOn)
+                EndTuneRequestThatNeverWent(requestedOn, "revoked by its NotKeyed answer before its bytes");
             // The queued-ON flag, cleared now when the write lock is free and
             // the latest queued tune write is one of these ONs; otherwise the
             // revoked ON clears it when the queue reaches it.
@@ -157,7 +220,7 @@ namespace Radios
                 _tuneOnQueued = value;
                 _latestQueuedTuneOn = onNumber;
             }
-            NoteTuneRequest(value);
+            NoteTuneRequest(value, onNumber);
             // A tune carrier is a transmission too (#863 S1, repair round 6).
             OwnKey tuneKey = null;
             if (value)
@@ -182,6 +245,9 @@ namespace Radios
                 // of ours still up. One revoked, dropped or held before its
                 // writer continues nothing.
                 bool ownSetterTookIt = false;
+                // FlexLib's tune flag already read on, at this ON's setter, for
+                // a rise held as not ours (#1455 repair round 3).
+                bool overATuneNotOurs = false;
                 // Its OFF, written because its answer came while its writer ran
                 // (#1442, repair round 5), dated for the tune's own record.
                 bool offAfterItsAnswer = false;
@@ -223,6 +289,7 @@ namespace Radios
                         // Our tune ON goes out when the cache read off; a report may
                         // clear the cache again at once, so the request is what counts.
                         bool wasOn = radio.TXTune;
+                        overATuneNotOurs = wasOn && TuneRiseHeldAsNotOurs;
                         // Whether it really went out (repair round 10, B16), and
                         // at its bytes whether its NotKeyed answer came first
                         // (#1442): one decision with the revocation.
@@ -234,12 +301,20 @@ namespace Radios
                         using (var pin = tuneConnection != null ? Flex.Smoothlake.FlexLib.CommandWritePin.Pin(tuneConnection,
                             atTheBytes: () =>
                             {
+                                // Marked before the revocation question (#1455 repair round 3): see _latestTuneOnAtItsBytes.
+                                System.Threading.Interlocked.Exchange(ref _latestTuneOnAtItsBytes, onNumber);
                                 if (TuneOnRevoked(onNumber)) return "the radio's NotKeyed answer to this tune was already said";
                                 NoteOurTuneOnAtTheBytes(gen);
                                 return null;
                             }) : null)
                         {
-                            radio.TXTune = true;
+                            // FlexLib raises the flag's rise from inside this
+                            // setter, on this thread: that rise is our own
+                            // (#1455 repair round 3), even when its bytes were
+                            // refused and a forced off follows.
+                            t_ownTuneOnWrite++;
+                            try { radio.TXTune = true; }
+                            finally { t_ownTuneOnWrite--; }
                             tuneWritten = pin != null && pin.Written > 0;
                             revokedAtTheBytes = pin != null && !tuneWritten && TuneOnRevoked(onNumber) && pin.Refusal != null;
                             ownSetterTookIt = pin != null && pin.Refusal == null;
@@ -344,7 +419,8 @@ namespace Radios
                     if (tuneKey != null)
                     {
                         var tc = connection as Flex.Smoothlake.FlexLib.CommandConnection;
-                        if (tuneWritten || (ownSetterTookIt && tuneKey.Previous?.OffUnwrittenOn(tc) == true))
+                        bool continues = !tuneWritten && ownSetterTookIt && tuneKey.Previous?.OffUnwrittenOn(tc) == true;
+                        if (tuneWritten || continues)
                         {
                             tuneKey.NoteOnWritten(tc);
                             // It took effect: an owed tune off asked before it is
@@ -354,6 +430,17 @@ namespace Radios
                         else tuneKey.NoteNeverWent();
                         // Its bytes did not go after all: not on the air (#1452 repair round 2).
                         if (!tuneWritten) ForgetOurTuneOnThatNeverWent(gen);
+                        // Nor is it asked any more (#1455 repair round 3, Codex's
+                        // unasked recheck): dropped, revoked, held, or a no-op
+                        // because FlexLib's cache already read on. A no-op is
+                        // not a successful ON: over a tune held as not ours it
+                        // continues nothing of ours, whatever the release debt
+                        // above makes of it.
+                        if (!tuneWritten && (!continues || overATuneNotOurs))
+                            EndTuneRequestThatNeverWent(onNumber, ownSetterTookIt
+                                ? (overATuneNotOurs ? "a no-op: the radio-wide tune flag already read on for a tune that is not ours"
+                                    : "a no-op: FlexLib's tune flag already read on")
+                                : "dropped, revoked or held before its bytes");
                         // Its own OFF went out behind it (#1442, repair round 5).
                         if (offAfterItsAnswer) NoteOwnTuneOffWritten(tuneKey, offAfterItsAnswerMark);
                     }

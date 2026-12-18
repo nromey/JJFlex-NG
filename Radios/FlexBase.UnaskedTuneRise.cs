@@ -19,8 +19,9 @@ namespace Radios;
 // before the interlock line naming them. VERIFIED twice on the 8600,
 // 2026-12-17 22:24 (for-claude/2026-12-17-1452-measurements-bench.md, M3).
 //
-// The rule. A tune flag rise while no tune of ours is asked (no tune request,
-// no queued ON, no ON of ours written, no antenna tuner start of ours) is HELD, and none of our tune
+// The rule. A tune flag rise while no tune of ours is on the air (no ON of
+// ours at its bytes, no antenna tuner start of ours; an ask still on its way
+// is intent, not provenance, repair round 3) is HELD, and none of our tune
 // bookkeeping starts:
 //
 // - The interlock already names our handle in a keyed state at the rise (the
@@ -47,33 +48,44 @@ public partial class FlexBase
     /// <summary>Whether a tune flag rise is held as not (yet) ours (#1455).</summary>
     internal bool TuneRiseHeldAsNotOurs => Volatile.Read(ref _unaskedTuneRise) != 0;
 
-    /// <summary>A tune of ours is asked: a request standing, an ON queued, an ON of ours on the air, or our own antenna tuner started.</summary>
+    /// <summary>A tune of ours is on the air by its own bytes, or our own antenna tuner started: a rise now is ours.</summary>
     /// <remarks>
-    /// <b>Provenance, not release debt</b> (#1452 repair round 2, Codex's
+    /// <para><b>Provenance, not release debt</b> (#1452 repair round 2, Codex's
     /// unasked check B2). This read <c>_ownTuneRequested</c> until then, which
     /// is the debt of an off still owed: it outlives our tune when the radio
     /// ends it with no off of ours (its timeout, a fold, a tuner end), so the
     /// next station's Tune opened our cycle and was judged our own key. The
     /// debt stays for #1442 and #596; what counts here is our ON reaching the
-    /// bytes with no end of that tune seen since (<see cref="OurTuneOnWritten"/>).
+    /// bytes with no end of that tune seen since (<see cref="OurTuneOnWritten"/>).</para>
+    /// <para><b>Provenance, not intent either</b> (#1455 repair round 3,
+    /// Codex's unasked recheck). Round 2 still counted a standing request and
+    /// a queued ON. A request revoked by its NotKeyed answer before its bytes
+    /// was never ended (no flag of ours rose, so none fell), and a queued ON
+    /// that had not gone out yet claimed a rise the radio could only have
+    /// keyed for someone else: the next station's Tune opened our cycle and
+    /// was judged our own key. A rise the radio reports cannot be our tune
+    /// before our ON's bytes, so an ask counts here only on the thread inside
+    /// our own ON's setter, which raises its own cache's rise
+    /// (<see cref="t_ownTuneOnWrite"/>).</para>
     /// </remarks>
     private bool TuneOfOursAsked()
     {
-        if (OurTuneAskedOrOnTheAir()) return true;
+        if (OurTuneOnTheAir()) return true;
         // Our own antenna tuner start: the radio reports a tune carrier for
         // the cycle we asked for (the 8600 bench at b4016bba).
         return _FlexTunerOn;
     }
 
-    /// <summary>Our plain tune carrier is asked, queued, or on the air by its own ON's bytes, with no end of it seen since (#1452 repair round 2).</summary>
-    private bool OurTuneAskedOrOnTheAir()
-    {
-        lock (_tuneFactGate)
-        {
-            if (_tuneRequested) return true;
-        }
-        return _tuneOnQueued || OurTuneOnWritten;
-    }
+    /// <summary>
+    /// Set on the thread inside our own tune ON's setter (#1455 repair round
+    /// 3): FlexLib raises the flag's rise there, after its send, from its own
+    /// cache, so that rise is ours whether or not its bytes were refused.
+    /// FlexLib's read thread never carries it.
+    /// </summary>
+    [System.ThreadStatic] private static int t_ownTuneOnWrite;
+
+    /// <summary>Our plain tune carrier is on the air by its own ON's bytes, with no end of it seen since (#1452 repair round 2), or this is our own ON's setter raising its rise (#1455 repair round 3).</summary>
+    private bool OurTuneOnTheAir() => OurTuneOnWritten || t_ownTuneOnWrite > 0;
 
     /// <summary>The interlock names our handle in a keyed state.</summary>
     private bool InterlockNamesUsKeyed(Radio r)

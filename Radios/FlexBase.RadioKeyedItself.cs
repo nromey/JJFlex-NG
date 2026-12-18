@@ -98,10 +98,15 @@ namespace Radios
                 // round 2, Codex's unasked check B2): OwnKey.Live stays true
                 // until an off of ours is written, so after the radio ended our
                 // tune by itself the next station's key read as our own.
-                bool ours = LatestOwnKey?.Live == true
-                    || OurTuneAskedOrOnTheAir()
-                    || _tuneCycleActive;
                 bool foreign = ForeignCarrier(radio) != null;
+                // An ask of ours not yet at its bytes is intent, and the
+                // interlock naming another client outranks it (#1455 repair
+                // round 3, Codex's unasked recheck): a queued ON had claimed
+                // their key as ours.
+                bool ours = LatestOwnKey?.Live == true
+                    || OurTuneOnTheAir()
+                    || _tuneCycleActive
+                    || (!foreign && OurTuneAskStanding());
                 var kind = ClassifyCarrierRise(unkeying, ours, foreign);
                 Tracing.TraceLine("Mox rise judged: " + kind, TraceLevel.Info);
                 return new CarrierRise(kind, LastCarrierOrigin);
