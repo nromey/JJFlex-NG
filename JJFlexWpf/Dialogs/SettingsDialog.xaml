@@ -1177,6 +1177,27 @@
                                        Text="One S-unit is 6 dB — a factor of four in power hiding inside a single reading. S-units are the comfortable everyday scale; dBm is the one to pick when you are comparing antennas, or asking whether a signal really did get stronger. Ctrl+S reads the meter in whichever you choose here, and says the unit either way."/>
                         </StackPanel>
                     </GroupBox>
+                    <!-- #694: what PC audio does when this radio next connects,
+                         edited for the radio the picker names, connected or not
+                         (settings are intents; ruled J40). One combo whose items
+                         each set the whole stored state, so nothing chosen is
+                         ignored at connect. Saved on OK or Apply like the rest of
+                         the tab, and never changes PC audio now. Its words, items
+                         and name are DRAFT Lexicon keys set in code
+                         (SettingsDialog.PcAudio.cs); the name follows the radio
+                         the controls show. -->
+                    <GroupBox x:Name="RadioProfilePcAudioGroup" Margin="0,4,0,8">
+                        <StackPanel Margin="4">
+                            <controls:DecorativeText x:Name="RadioProfilePcAudioLabel"
+                                       Style="{StaticResource DialogLabel}" Margin="0,0,0,2"/>
+                            <ComboBox x:Name="RadioProfilePcAudioCombo" HorizontalAlignment="Left"
+                                      MinWidth="320" Margin="0,0,0,4"
+                                      Style="{StaticResource DialogComboBox}"/>
+                            <TextBlock x:Name="RadioProfilePcAudioNote" TextWrapping="Wrap"
+                                       Style="{StaticResource DialogLabel}" Margin="0,0,0,4"
+                                       Visibility="Collapsed"/>
+                        </StackPanel>
+                    </GroupBox>
                     <!-- #1161: this radio's two 60 meter power figures, the
                          most power the app lets it transmit on the channels and
                          in the segment. Per radio, because they describe the

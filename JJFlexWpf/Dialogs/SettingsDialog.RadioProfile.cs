@@ -61,6 +61,10 @@ namespace JJFlexWpf.Dialogs
             /// (#1161; see SettingsDialog.PowerCaps.cs).</summary>
             public string SixtyChannelText = "";
             public string SixtySegmentText = "";
+            /// <summary>What PC audio does when this radio next connects (#694; see
+            /// SettingsDialog.PcAudio.cs). Compared at commit with what the radio was
+            /// loaded as in this dialog, not with the file.</summary>
+            public PcAudioConnectOutcome PcAudio;
             /// <summary>What the nickname box was loaded with, so "dirty" means
             /// "the user changed it", not "the stored mirror disagrees with the
             /// radio's live name".</summary>
@@ -106,6 +110,10 @@ namespace JJFlexWpf.Dialogs
             merged.ChangeNothing = Pick(screen.ChangeNothing, atTyping.ChangeNothing, own.ChangeNothing);
             merged.SmeterInDbm = Pick(screen.SmeterInDbm, atTyping.SmeterInDbm, own.SmeterInDbm);
             merged.NicknameText = Pick(screen.NicknameText, atTyping.NicknameText, own.NicknameText);
+            // PC audio rides the same rule (#694): the typed radio's own unless the
+            // operator changed it since the typing began, so a choice made for the
+            // radio loaded before is never moved onto a typed serial.
+            merged.PcAudio = Pick(screen.PcAudio, atTyping.PcAudio, own.PcAudio);
             return merged;
         }
 
@@ -145,6 +153,9 @@ namespace JJFlexWpf.Dialogs
                 LoadedNickname = nickname,
                 SixtyChannelText = PowerCeilingFigures.FigureText(cfg.SixtyMeterChannelCapWatts),
                 SixtySegmentText = PowerCeilingFigures.FigureText(cfg.SixtyMeterSegmentCapWatts),
+                // As loaded, and from now on what a choice is compared with (#694);
+                // a choice whose save failed is still shown.
+                PcAudio = _pcAudioEdits.Read(radioId, cfg),
             };
         }
 
@@ -327,6 +338,7 @@ namespace JJFlexWpf.Dialogs
                 LoadedNickname = _currentProfileLoadedNickname,
                 SixtyChannelText = SixtyMeterChannelCapBox.Text?.Trim() ?? "",
                 SixtySegmentText = SixtyMeterSegmentCapBox.Text?.Trim() ?? "",
+                PcAudio = PcAudioOnScreen(),   // #694
             };
         }
 
@@ -360,6 +372,10 @@ namespace JJFlexWpf.Dialogs
         {
             var cfg = RadioConfig.LoadForRadio(radioId);
             _pendingProfileEdits.TryGetValue(radioId, out var stashed);
+            // A stashed PC audio choice that is not a change is the file as it is
+            // now: an untouched radio re-reads its file (#694).
+            if (stashed != null)
+                stashed.PcAudio = _pcAudioEdits.Shown(radioId, PcAudioConnectChoice.From(cfg), cfg.ReadFailure != null, stashed.PcAudio);
             // What the controls show: the stash, else the radio's own (one reading,
             // ProfileEditFromConfig, shared with a typed radio's stash).
             var shown = stashed ?? ProfileEditFromConfig(radioId, cfg);
@@ -381,7 +397,9 @@ namespace JJFlexWpf.Dialogs
 
             if (announce)
             {
-                ScreenReaderOutput.Speak(DescribeRadioProfile(cfg), VerbosityLevel.Terse, interrupt: true);
+                // The PC audio clause is from the choice on screen, not the file (#694).
+                ScreenReaderOutput.Speak(DescribeRadioProfile(cfg) + PcAudioSummaryClause(radioId),
+                    VerbosityLevel.Terse, interrupt: true);
             }
         }
 
@@ -465,6 +483,10 @@ namespace JJFlexWpf.Dialogs
                 // observed value may interrupt.
                 _currentProfileLoadedNickname = shown.LoadedNickname;
                 RadioProfileNicknameBox.Text = shown.NicknameText;
+
+                // PC audio (#694): built and named for the radio these controls
+                // belong to, or for none.
+                ShowPcAudioOnScreen(cfg, shown.PcAudio);
             }
             finally
             {
@@ -1080,6 +1102,7 @@ namespace JJFlexWpf.Dialogs
             if (_pendingProfileEdits.Count == 0) return true;
 
             bool anySaved = false;
+            bool anyPcAudioSaved = false;   // #694
             var tabNotes = new List<string>();
             foreach (var (radioId, edit) in _pendingProfileEdits.ToList())
             {
@@ -1228,6 +1251,12 @@ namespace JJFlexWpf.Dialogs
                 bool figuresChanged = CommitSixtyMeterFigures(cfg, edit, connected, disp, notesQueued, notesApplied);
                 if (figuresChanged) changed = true;
 
+                // PC audio at the next connect (#694; see SettingsDialog.PcAudio.cs):
+                // always waiting, for the connected radio too, and applied below to
+                // the fresh copy inside the lock, never copied from this read.
+                bool pcAudioChanged = PcAudioCommitPending(radioId, edit, disp, notesQueued);
+                if (pcAudioChanged) changed = true;
+
                 if (cfg.RemOnOnConnect != edit.RemOn)
                 {
                     cfg.RemOnOnConnect = edit.RemOn;
@@ -1356,9 +1385,15 @@ namespace JJFlexWpf.Dialogs
                     if (before.Nickname != cfg.Nickname) fresh.Nickname = cfg.Nickname;
                     if (before.SixtyMeterChannelCapWatts != cfg.SixtyMeterChannelCapWatts) fresh.SixtyMeterChannelCapWatts = cfg.SixtyMeterChannelCapWatts;
                     if (before.SixtyMeterSegmentCapWatts != cfg.SixtyMeterSegmentCapWatts) fresh.SixtyMeterSegmentCapWatts = cfg.SixtyMeterSegmentCapWatts;
+                    if (pcAudioChanged) PcAudioConnectChoice.ApplyTo(fresh, edit.PcAudio);
                 }))
                 {
                     anySaved = true;
+                    if (pcAudioChanged)
+                    {
+                        _pcAudioEdits.Saved(radioId, edit.PcAudio);
+                        anyPcAudioSaved = true;
+                    }
                     // The connected radio's holds look again for a figure only once
                     // it is on disk (#1161 repair round 3, item 9).
                     if (figuresChanged && connected) _holdsLedger?.FiguresSavedForConnected();
@@ -1372,6 +1407,7 @@ namespace JJFlexWpf.Dialogs
                     string failNote = Lexicon.Get("settings.profile.save_failed", ("disp", disp));
                     failed.Add(failNote);   // #1088: not done
                     tabNotes.Add(failNote);
+                    if (pcAudioChanged) _pcAudioEdits.SaveFailed(radioId, edit.PcAudio);   // #694: stays pending
                 }
             }
 
@@ -1381,6 +1417,8 @@ namespace JJFlexWpf.Dialogs
             // the next stash put the loaded radio's controls under the typed one.
             string? keep = TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId);
             _pendingProfileEdits.Clear();
+            KeepUnsavedPcAudioPending();   // #694: a PC audio choice that did not save stays pending
+            if (anyPcAudioSaved) _pcAudioRadioCfg = null;   // the Audio tab reads the saved file again
 
             if (anySaved)
             {

@@ -434,6 +434,7 @@ namespace JJFlexWpf.Dialogs
             JJFlexHelp.SetText(EnforceTxRulesCheckbox, Lexicon.Get("settings.license.enforce_tx_rules_help"));
             EnforceTxRulesCheckbox.IsChecked = _licenseConfig.EnforceTxRules;
             LoadTransmitHoldSettings();   // #1161: see SettingsDialog.PowerCaps.cs
+            InitializePcAudioSettings();   // #694: see SettingsDialog.PcAudio.cs
 
             // Audio tab — master volume
             MasterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MasterVolume);

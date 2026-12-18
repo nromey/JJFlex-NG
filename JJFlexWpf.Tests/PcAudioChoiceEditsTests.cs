@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using JJFlexWpf.Dialogs;
 using Radios;
 using Xunit;
@@ -242,6 +243,89 @@ public sealed class PcAudioChoiceEditsTests
             PcAudioChoiceEdits.ComboName("K5NER FLEX-8600"));
         Assert.Contains("K5NER FLEX-8600", PcAudioChoiceEdits.ComboName("K5NER FLEX-8600"), StringComparison.Ordinal);
         Assert.Equal(Lexicon.Get("settings.profile.pc_audio_combo_name_no_radio"), PcAudioChoiceEdits.ComboName(null));
+    }
+
+    // ---- typed serials: PC audio rides the tab's own stash, merge and settle ----
+
+    private static readonly Type EditType =
+        typeof(SettingsDialog).GetNestedType("RadioProfileEdit", BindingFlags.NonPublic)!;
+
+    private static object Edit(PcAudioConnectOutcome pc)
+    {
+        object e = Activator.CreateInstance(EditType, nonPublic: true)!;
+        var f = EditType.GetField("PcAudio");
+        Assert.NotNull(f);   // the choice is a field of the edit record, so lane B's route carries it
+        f!.SetValue(e, pc);
+        return e;
+    }
+
+    private static PcAudioConnectOutcome Pc(object e) => (PcAudioConnectOutcome)EditType.GetField("PcAudio")!.GetValue(e)!;
+
+    private static object Merged(object screen, object? atTyping, object own) =>
+        typeof(SettingsDialog).GetMethod("MergeTypedRadioEdit", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new[] { screen, atTyping, own })!;
+
+    private static (object Shown, object Baseline) Settled(object screen, object atTyping, object own)
+    {
+        var r = typeof(SettingsDialog).GetMethod("TypedTargetSettled", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new[] { screen, atTyping, own })!;
+        return ((object)r.GetType().GetField("Item1")!.GetValue(r)!, r.GetType().GetField("Item2")!.GetValue(r)!);
+    }
+
+    private static bool Same(object a, object b) =>
+        (bool)typeof(SettingsDialog).GetMethod("SameProfileEdit", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new[] { a, b })!;
+
+    /// <summary>A's choice (Always off) is on screen when B is typed. B's stash is B's
+    /// own, Not chosen yet: typing B never moves A's PC audio edit to B.</summary>
+    [Fact]
+    public void Typing_B_while_A_is_shown_never_moves_As_choice_to_B()
+    {
+        AssertWindowless();
+        object atTyping = Edit(PcAudioConnectOutcome.AlwaysOff);
+        object screen = Edit(PcAudioConnectOutcome.AlwaysOff);
+        object ownB = Edit(PcAudioConnectOutcome.NotChosenYet);
+        Assert.Equal(PcAudioConnectOutcome.NotChosenYet, Pc(Merged(screen, atTyping, ownB)));
+        // And settled, the screen shows B's own too.
+        Assert.Equal(PcAudioConnectOutcome.NotChosenYet, Pc(Settled(screen, atTyping, ownB).Shown));
+    }
+
+    /// <summary>Once B settles, the combo is B's: a choice made then is B's, even
+    /// when it equals the value A had (lane B's round 11 shape, for PC audio).</summary>
+    [Theory]
+    [InlineData(PcAudioConnectOutcome.AlwaysOn)]
+    [InlineData(PcAudioConnectOutcome.AlwaysOff)]
+    public void A_choice_made_after_the_typed_serial_settles_is_the_typed_radios(PcAudioConnectOutcome chosen)
+    {
+        AssertWindowless();
+        object atTyping = Edit(PcAudioConnectOutcome.AlwaysOff);   // A's value
+        object ownB = Edit(PcAudioConnectOutcome.OffThenAsLeft);
+        var (shown, baseline) = Settled(Edit(PcAudioConnectOutcome.AlwaysOff), atTyping, ownB);
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, Pc(shown));
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, Pc(baseline));
+        Assert.Equal(chosen, Pc(Merged(Edit(chosen), baseline, ownB)));
+    }
+
+    /// <summary>An empty list: nothing loaded, so the controls' defaults are the
+    /// baseline, and the first typed radio keeps the choice made for it.</summary>
+    [Fact]
+    public void With_an_empty_list_the_first_typed_radio_keeps_its_choice()
+    {
+        AssertWindowless();
+        object atTyping = Edit(PcAudioConnectOutcome.NotChosenYet);
+        object ownB = Edit(PcAudioConnectOutcome.NotChosenYet);
+        var (_, baseline) = Settled(Edit(PcAudioConnectOutcome.NotChosenYet), atTyping, ownB);
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, Pc(Merged(Edit(PcAudioConnectOutcome.OffThenAsLeft), baseline, ownB)));
+    }
+
+    /// <summary>A PC audio choice alone makes a typed radio's stash differ from its
+    /// own, so leaving that serial keeps the choice for it.</summary>
+    [Fact]
+    public void A_pc_audio_choice_alone_is_an_edit_the_tab_keeps()
+    {
+        AssertWindowless();
+        Assert.False(Same(Edit(PcAudioConnectOutcome.AlwaysOn), Edit(PcAudioConnectOutcome.NotChosenYet)));
+        Assert.True(Same(Edit(PcAudioConnectOutcome.AlwaysOn), Edit(PcAudioConnectOutcome.AlwaysOn)));
     }
 
     // ---- receipts, through the pure commit announcement ----
