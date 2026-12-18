@@ -900,6 +900,14 @@ public class KeyCommands
     /// from another of our windows (Home is behind it), and in Logging mode
     /// (Home's slice row is hidden there).
     /// </summary>
+    /// <remarks>
+    /// "Another of our windows" is not only a WPF one (the steps 6 to 8 repair
+    /// round, repair 5): <see cref="LayerWindowProbe"/> sees only WPF windows,
+    /// so the WinForms log entry form (<c>LogEntry.vb</c>, whose own key table
+    /// subclasses this class) read as Home. <see cref="HostedAwayFromHome"/>
+    /// asks the host instead: a key table that is not the main window's own,
+    /// or any window of ours other than the main one holding the foreground.
+    /// </remarks>
     private void LeaderGoHome()
     {
         string? refusal = null;
@@ -909,7 +917,7 @@ public class KeyCommands
             refusal = "leader.home.needs_window";
             subject = Radios.Speech.SpeechSubject.SystemWideLeaderRefusal;
         }
-        else if (LayerWindowProbe() != null)
+        else if (LayerWindowProbe() != null || HostedAwayFromHome())
             refusal = "leader.home.close_window_first";
         else if (_context.GetActiveUIMode() == 2)
             refusal = "leader.home.not_in_logging";
@@ -925,6 +933,36 @@ public class KeyCommands
             return;
         }
         DisplayFreqHandler();
+    }
+
+    /// <summary>
+    /// True when the key that reached this table came from a window other than
+    /// Home's own (repair 5 of the steps 6 to 8 repair round). A field so the
+    /// window-free tests can name a foreground window without one; the default
+    /// is <see cref="HostedAwayFromHomeNow"/>.
+    /// </summary>
+    internal Func<bool> HostedAwayFromHome { get; set; }
+
+    /// <summary>
+    /// The host's answer. A key table other than the main window's own (the log
+    /// entry form builds its own, from the main one's Log rows) is hosted in
+    /// another window by construction. Otherwise, any window of this process
+    /// other than the main window holding the foreground
+    /// (<see cref="MainWindow.AnotherOwnWindowHasForeground"/>, the same test
+    /// the focus-return callback uses). With no main window to ask, false: the
+    /// main window's own table is the only one built without one.
+    /// </summary>
+    private bool HostedAwayFromHomeNow()
+    {
+        var main = _context.GetMainWindow();
+        if (main == null) return false;
+        if (main.KeyCommandsRef is KeyCommands home && !ReferenceEquals(home, this)) return true;
+        try { return main.AnotherOwnWindowHasForeground(); }
+        catch (Exception ex)
+        {
+            _context.Trace("Leader:Home foreground probe failed: " + ex.Message);
+            return false;
+        }
     }
 
     private void ResumeScanHandler() => _context.ResumeScan();
@@ -2765,6 +2803,7 @@ public class KeyCommands
     public KeyCommands(KeyCommandContext context)
     {
         _context = context;
+        HostedAwayFromHome = HostedAwayFromHomeNow;
         _context.Trace("KeyCommands new()");
         BuildKeyTable();
         SetupData();
@@ -2912,6 +2951,7 @@ public class KeyCommands
     public KeyCommands(KeyCommandContext context, bool setDefault)
     {
         _context = context;
+        HostedAwayFromHome = HostedAwayFromHomeNow;
         _context.Trace("KeyCommands new(" + setDefault + ")");
         BuildKeyTable();
         SetupData();
