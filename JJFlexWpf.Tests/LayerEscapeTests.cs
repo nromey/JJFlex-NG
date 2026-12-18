@@ -407,6 +407,25 @@ public sealed class LayerEscapeTests : IDisposable
     }
 
     /// <summary>
+    /// A step the radio refused leaves nothing to put back, and the refusal's
+    /// own follow-up (the handler run again on the radio's number) is not a
+    /// move from elsewhere: Escape says nothing changed.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_refused_step_alone_leaves_nothing_to_put_back(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        s.AnswerLastTune(ok: false);
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+        Assert.Equal(Nothing(layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());
+    }
+
+    /// <summary>
     /// The radio's echo of the layer's own step, while that step is still
     /// outstanding, is the answer to it and not a move from elsewhere: Escape
     /// still puts back.
