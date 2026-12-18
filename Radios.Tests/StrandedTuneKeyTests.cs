@@ -33,6 +33,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
     private readonly RadioConfigStaticsScope _scope = new(nameof(StrandedTuneKeyTests));
     private readonly RadioCase _c = new();
     private int _falls;
+    private readonly List<long> _fellFor = new();
     private readonly List<long> _stranded = new();
 
     public StrandedTuneKeyTests()
@@ -41,7 +42,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
         var binding = new StationConnect.ObservationBindingFor(radio).Binding;
         var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", Any)!;
         radio.PropertyChanged += (s, e) => handler.Invoke(_c.F.Rig, new object[] { s!, e, binding });
-        _c.F.Rig.TuneCarrierFell += () => _falls++;
+        _c.F.Rig.TuneCarrierFell += episode => { _falls++; _fellFor.Add(episode); };
         _c.F.Rig.TuneKeyStrandedBegan += _stranded.Add;
         // The early zero's bound, run by the test rather than a timer (repair round 3).
         _c.F.Rig.StartEarlyZeroBound = (ms, action) => { _boundMs = ms; _bound = action; return null; };
@@ -111,6 +112,28 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>M4: its refused `transmit tune 0` broadcasts the same line, and strands us the same way.</summary>
+    /// <summary>A stranded key's deferred fall names its own episode (repair round 5), so the window retires only what belongs to it.</summary>
+    [Fact]
+    public void A_stranded_keys_deferred_fall_carries_its_own_episode()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.True(episode > 0, "control: stranded");
+        Interlock("READY");
+        Assert.Equal(new[] { episode }, _fellFor);
+    }
+
+    /// <summary>The control: our own tune off's fall ends no stranded key, and names none.</summary>
+    [Fact]
+    public void An_ordinary_fall_carries_no_episode()
+    {
+        OurTuneUp();
+        Rig.TxTune = false;
+        Drain();
+        Assert.Equal(new[] { 0L }, _fellFor);
+    }
+
     [Fact]
     public void Another_clients_refused_tune_off_strands_our_key_the_same_way()
     {
@@ -1127,7 +1150,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [InlineData("RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;", 2)]
     [InlineData("if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))", 1)]
     [InlineData("Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),", 1)]
-    [InlineData("_strandedTuneNotice?.End(\"the radio dropping tune\");", 1)]
+    [InlineData("_strandedTuneNotice?.End(\"the radio dropping tune\");", 0)]   // its own episode only (repair round 5)
+    [InlineData("if (episode != 0 && _strandedTuneNotice != null && !_strandedTuneNotice.End(episode, \"the radio dropping tune\")) return false;", 1)]
     [InlineData("_tuneReminder.Stranded = () => RigControl?.TuneKeyStranded == true;", 1)]
     [InlineData("RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;", 1)]
     [InlineData("RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;", 2)]

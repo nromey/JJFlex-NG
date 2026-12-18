@@ -1474,7 +1474,7 @@ public sealed class RadioRefusalWatchTests : IDisposable
     {
         AssertTheDeskIsSafe();
         string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRootForSource(), "JJFlexWpf", "MainWindow.xaml.cs"));
-        int start = src.IndexOf("private void TuneCarrierFellHandler()", StringComparison.Ordinal);
+        int start = src.IndexOf("private void TuneCarrierFellHandler(long episode)", StringComparison.Ordinal);   // the episode it ends (#1452 repair round 5)
         int end = src.IndexOf("internal void TuneToggleFollowsTheFlag()", start, StringComparison.Ordinal);
         Assert.True(start > 0 && end > start);
         Assert.Contains("TuneToggleFollowsTheFlag();", src.Substring(start, end - start));

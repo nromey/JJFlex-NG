@@ -44,7 +44,7 @@ public sealed class UnaskedTuneRiseTests : IDisposable
             if (e.PropertyName == "Mox" && radio.Mox) _moxRises.Add(Rig.JudgeCarrierRise().Kind);
         };
         Rig.FlexAntTunerStartStop += arg => _tunerStatus.Add(arg.Status);
-        Rig.TuneCarrierFell += () => _falls++;
+        Rig.TuneCarrierFell += _ => _falls++;
     }
 
     public void Dispose()

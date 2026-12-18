@@ -732,7 +732,8 @@ public partial class FlexBase
     /// taken its place nothing more is done: no cycle ended, no fall raised.
     /// The request ends only while it is still this ON's. False when superseded.
     /// </summary>
-    private bool CompleteFallOfOurTune(long onGen, long onNumber, string outcome)
+    /// <param name="episode">The stranded key whose deferred fall this is, carried on <see cref="TuneCarrierFell"/> (repair round 5); 0 for a held fall.</param>
+    private bool CompleteFallOfOurTune(long onGen, long onNumber, string outcome, long episode = 0)
     {
         long was = Interlocked.CompareExchange(ref _ourTuneOnGen, 0, onGen);
         if (was != 0 && was != onGen)
@@ -746,7 +747,7 @@ public partial class FlexBase
         endTuneCycle(outcome);
         EndTuneRequestOfFall(onNumber);
         ReleaseTunerLatchOnCarrierFall();
-        RaiseTuneCarrierFell();
+        RaiseTuneCarrierFell(episode);
         return true;
     }
 
@@ -771,8 +772,9 @@ public partial class FlexBase
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - " + why + "; the deferred fall of the tune flag completes now",
             TraceLevel.Info);
         RaiseTuneKeyStrandedEnded(stranded.Episode);
-        // Its own ON's provenance and request only (repair round 4).
-        CompleteFallOfOurTune(stranded.OnGen, stranded.OnNumber, outcome);
+        // Its own ON's provenance and request only (repair round 4), and its
+        // own episode on the fall (repair round 5).
+        CompleteFallOfOurTune(stranded.OnGen, stranded.OnNumber, outcome, stranded.Episode);
     }
 
     /// <summary>

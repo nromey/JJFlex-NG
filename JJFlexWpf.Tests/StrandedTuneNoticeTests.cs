@@ -480,6 +480,54 @@ public sealed class OldEndStrandedTuneNoticeTests
         Assert.False(_notice.SayIfStillStranded(true, 43, 43));
         Assert.Equal(0, _said);
     }
+
+    // ---- the generic fall too (repair round 5, Codex's stranded recheck 4) ----
+
+    private void Fell(long episode) =>
+        typeof(MainWindow).GetMethod("TuneCarrierFellHandler", Any)!.Invoke(_window, new object[] { episode });
+
+    /// <summary>Codex's probe: 41 began and ended, 42 began, then 41's deferred fall arrives late. 42's warning is still said, and its reminder is not ended.</summary>
+    [Fact]
+    public void An_old_strands_late_fall_leaves_a_newer_strands_warning_and_reminder()
+    {
+        _notice.Began(41);
+        Ended(41);
+        _notice.Began(42);
+        Assert.True(_notice.OwnsTheFirstSentence(42), "control: 42's first sentence is the notice's");
+        _retired.Clear();
+        _reminderRetired.Clear();
+
+        Fell(41);                                             // the old strand's fall, delivered late
+
+        Assert.True(_notice.OwnsTheFirstSentence(42));
+        Assert.DoesNotContain(_retired, r => r.Subject == SpeechSubject.TuneKeyStranded);
+        Assert.Empty(_reminderRetired);                       // the reminder is not ended for it
+        Assert.True(_notice.SayIfStillStranded(strandedNow: true, episodeNow: 42, episode: 42));
+        Assert.Equal(1, _said);
+    }
+
+    /// <summary>The control: a strand's own fall still settles its sentence and ends the reminder.</summary>
+    [Fact]
+    public void A_strands_own_fall_still_settles_it_and_ends_the_reminder()
+    {
+        _notice.Began(42);
+        Fell(42);
+        Assert.Contains((SpeechSubject.TuneKeyStranded, "the radio dropping tune"), _retired);
+        Assert.Contains(_reminderRetired, r => r.Subject == SpeechSubject.TuneStillOn);
+        Assert.False(_notice.SayIfStillStranded(true, 42, 42));
+        Assert.Equal(0, _said);
+    }
+
+    /// <summary>A fall that ends no stranded key still ends the reminder, as before, and leaves a strand's sentence to that strand's own end.</summary>
+    [Fact]
+    public void A_fall_that_ends_no_strand_ends_the_reminder_and_leaves_the_notice_alone()
+    {
+        _notice.Began(42);
+        Fell(0);
+        Assert.Contains(_reminderRetired, r => r.Subject == SpeechSubject.TuneStillOn);
+        Assert.DoesNotContain(_retired, r => r.Subject == SpeechSubject.TuneKeyStranded);
+        Assert.True(_notice.OwnsTheFirstSentence(42));
+    }
 }
 
 /// <summary>
@@ -570,6 +618,42 @@ public sealed class HomeButtonStrandedTuneNoticeTests : IDisposable
         Assert.Equal(false, afterFall);                       // control: the fall unchecked it
         Assert.Equal(true, whileStranded);                    // our transmitter is still keyed: shown checked
         Assert.Equal(false, afterEnd);
+    }
+
+    /// <summary>
+    /// A fall that did not end the stranded key now up on the rig (an older
+    /// strand's, or one ending none) retires nothing of it: not its warning,
+    /// not its reminder (repair round 5). The control is that key's own fall.
+    /// </summary>
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void A_fall_that_did_not_end_the_rigs_live_strand_retires_nothing_of_it(long which)
+    {
+        var retired = new List<(string Subject, string Why)>();
+        var reminderRetired = new List<(string Subject, string Why)>();
+        var notice = new StrandedTuneNotice((subject, why) => retired.Add((subject, why)), () => { });
+        var window = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+        typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(window, notice);
+        typeof(MainWindow).GetField("_tuneReminder", Any)!.SetValue(window,
+            new TuneReminder((subject, why) => reminderRetired.Add((subject, why)), () => { }, () => { }));
+        window.RigControl = _rig;
+        var fell = typeof(MainWindow).GetMethod("TuneCarrierFellHandler", Any)!;
+
+        Strand();
+        long live = _rig.TuneKeyStrandedEpisode;
+        notice.Began(live);
+        long episode = which == 0 ? 0 : live - 1;             // a fall that ends none, or an older strand's
+        fell.Invoke(window, new object[] { episode });
+        Assert.Empty(reminderRetired);
+        Assert.Empty(retired);
+        Assert.True(notice.OwnsTheFirstSentence(live));
+
+        EndStrand();                                          // the control: its own end and fall
+        Assert.False(_rig.TuneKeyStranded);
+        fell.Invoke(window, new object[] { live });
+        Assert.Contains(reminderRetired, r => r.Subject == SpeechSubject.TuneStillOn);
+        Assert.Contains(retired, r => r.Subject == SpeechSubject.TuneKeyStranded);
     }
 
     /// <summary>The control: with nothing of ours up, the refresh never checks the button.</summary>

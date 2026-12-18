@@ -8095,17 +8095,44 @@ public partial class MainWindow : UserControl
     /// own timer, which would say the cut reminder again after the carrier has
     /// gone. <see cref="TuneReminder.End"/> touches no UI.
     /// </summary>
-    private void TuneCarrierFellHandler()
+    /// <param name="episode">The stranded key whose deferred fall this is, or 0 for a fall that ends none (#1452 repair round 5).</param>
+    private void TuneCarrierFellHandler(long episode)
     {
-        // Its "Tune on" too, by whatever road the carrier went (#1127, repair round 2).
-        TuneAnswers.RadioDropped("the radio dropping tune");
-        _tuneReminder.End("the radio dropping tune");
-        // A stranded key's sentence too, still unheard (#1452): the key has let go.
-        _strandedTuneNotice?.End("the radio dropping tune");   // null only in a test's uninitialized window
+        // Only its own (#1452 repair round 5, Codex's stranded recheck 4), as
+        // the named end does since round 4: a fall raised for a stranded key
+        // that has ended, delivered after a newer strand began, settled the
+        // newer key's warning unsaid and ended its reminder and "Tune on".
+        if (TuneFallIsStillCurrent(episode))
+        {
+            // Its "Tune on" too, by whatever road the carrier went (#1127, repair round 2).
+            TuneAnswers.RadioDropped("the radio dropping tune");
+            _tuneReminder.End("the radio dropping tune");
+        }
         // The Tune carrier button follows the flag down (#1442, repair round 6):
         // a tune off written behind a refused tune clears the flag with no
         // press, and the button the press checked showed a carrier that was gone.
+        // It reads the live state, so it runs for an old fall too.
         TuneToggleFollowsTheFlag();
+    }
+
+    /// <summary>
+    /// A tune fall still belongs to what the operator is being told now
+    /// (#1452 repair round 5): no stranded key it did not end is up on the
+    /// rig, and a stranded key's own fall settles that key's sentence, and
+    /// no newer one's. A fall that ends no stranded key leaves the notice
+    /// alone: every strand's end raises its own named end.
+    /// </summary>
+    private bool TuneFallIsStillCurrent(long episode)
+    {
+        if (RigControl is FlexBase rig && rig.TuneKeyStranded && rig.TuneKeyStrandedEpisode != episode)
+        {
+            Tracing.TraceLine("TuneToggle: a tune fall (episode " + episode + ") arrived while stranded key " + rig.TuneKeyStrandedEpisode
+                + " is up; it retires nothing of that key", TraceLevel.Info);
+            return false;
+        }
+        // null only in a test's uninitialized window
+        if (episode != 0 && _strandedTuneNotice != null && !_strandedTuneNotice.End(episode, "the radio dropping tune")) return false;
+        return true;
     }
 
     private readonly StrandedTuneNotice _strandedTuneNotice = new();

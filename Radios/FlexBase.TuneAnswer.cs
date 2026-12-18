@@ -682,8 +682,12 @@ namespace Radios
         /// The radio or FlexLib has dropped the tune flag, however that came
         /// about (#860). For whoever has something to retire the moment tune
         /// ends. Raised on FlexLib's read loop, so a subscriber must not wait.
+        /// The argument is the stranded key whose deferred fall this is, or 0
+        /// for a fall that ends none (#1452 repair round 5, Codex's stranded
+        /// recheck 4): a subscriber retires only what belongs to it, as the
+        /// named end <see cref="TuneKeyStrandedEnded"/> does.
         /// </summary>
-        public event Action TuneCarrierFell;
+        public event Action<long> TuneCarrierFell;
 
         private void OnTuneFlagFell()
         {
@@ -692,10 +696,11 @@ namespace Radios
             ForgetOurTuneOn("the tune flag fell");
             NoteTuneRequest(false);
             ReleaseTunerLatchOnCarrierFall();
-            RaiseTuneCarrierFell();
+            RaiseTuneCarrierFell(0);
         }
 
-        private void RaiseTuneCarrierFell() => TuneCarrierFell?.Invoke();
+        /// <param name="episode">The stranded key whose deferred fall this is; 0 for none.</param>
+        private void RaiseTuneCarrierFell(long episode) => TuneCarrierFell?.Invoke(episode);
 
         /// <summary>
         /// The fall of our tune ON numbered <paramref name="onNumber"/> ends
