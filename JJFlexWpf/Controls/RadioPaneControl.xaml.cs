@@ -115,15 +115,11 @@ public partial class RadioPaneControl : UserControl
 
         if (IsRadioPowered == null || !IsRadioPowered())
         {
-            FreqBox.Text = "No radio";
-            AutomationProperties.SetName(FreqBox, "Radio pane, Frequency: no radio connected");
-            ModeBox.Text = "---";
-            AutomationProperties.SetName(ModeBox, "Mode: none");
-            BandBox.Text = "---";
-            AutomationProperties.SetName(BandBox, "Band: none");
-            TuneStepBox.Text = "---";
-            AutomationProperties.SetName(TuneStepBox, "Tuning steps: none");
-            StatusLabel.Text = "Connect a radio first";
+            Show(FreqBox, "No radio", "Radio pane, Frequency: no radio connected");
+            Show(ModeBox, "---", "Mode: none");
+            Show(BandBox, "---", "Band: none");
+            Show(TuneStepBox, "---", "Tuning steps: none");
+            Show(StatusLabel, "Connect a radio first");
             return;
         }
 
@@ -134,14 +130,13 @@ public partial class RadioPaneControl : UserControl
             var freqText = FormatFrequency != null
                 ? FormatFrequency(rxFreq)
                 : (rxFreq / 1_000_000.0).ToString("F6");
-            FreqBox.Text = freqText + " MHz";
-            AutomationProperties.SetName(FreqBox, "Radio pane, Frequency " + freqText + " megahertz");
+            Show(FreqBox, freqText + " MHz", "Radio pane, Frequency " + freqText + " megahertz");
         }
 
         // Mode
         var modeText = GetMode?.Invoke()?.ToUpperInvariant() ?? "";
-        ModeBox.Text = !string.IsNullOrEmpty(modeText) ? modeText : "---";
-        AutomationProperties.SetName(ModeBox, "Mode " + (!string.IsNullOrEmpty(modeText) ? modeText : "none"));
+        Show(ModeBox, !string.IsNullOrEmpty(modeText) ? modeText : "---",
+            "Mode " + (!string.IsNullOrEmpty(modeText) ? modeText : "none"));
 
         // Band
         var bandText = "---";
@@ -150,16 +145,33 @@ public partial class RadioPaneControl : UserControl
             var txFreq = GetTXFrequency();
             bandText = GetBandName(txFreq) ?? "---";
         }
-        BandBox.Text = bandText;
-        AutomationProperties.SetName(BandBox, "Band " + (bandText != "---" ? bandText : "none"));
+        Show(BandBox, bandText, "Band " + (bandText != "---" ? bandText : "none"));
 
         // The operator's two steps, read-only: they change where they
         // change everywhere (design 11).
         var steps = DescribeTuningSteps?.Invoke() ?? "---";
-        TuneStepBox.Text = steps;
-        AutomationProperties.SetName(TuneStepBox, steps);
+        Show(TuneStepBox, steps, steps);
 
-        StatusLabel.Text = KeysHint();
+        Show(StatusLabel, KeysHint());
+    }
+
+    /// <summary>
+    /// A box's text and accessible name, each written only when it differs
+    /// (#1429, the steps 6 to 8 repair round, repair 2). The window's poll now
+    /// refreshes the pane every tick in Logging mode, so an unchanged value
+    /// must raise no change for a screen reader to hear.
+    /// </summary>
+    private static void Show(TextBox box, string text, string name)
+    {
+        if (!string.Equals(box.Text, text, StringComparison.Ordinal)) box.Text = text;
+        if (!string.Equals(AutomationProperties.GetName(box), name, StringComparison.Ordinal))
+            AutomationProperties.SetName(box, name);
+    }
+
+    /// <inheritdoc cref="Show(TextBox, string, string)"/>
+    private static void Show(TextBlock label, string text)
+    {
+        if (!string.Equals(label.Text, text, StringComparison.Ordinal)) label.Text = text;
     }
 
     /// <summary>The pane's key hint, from the lexicon. DRAFT words (#1429 step 6).</summary>

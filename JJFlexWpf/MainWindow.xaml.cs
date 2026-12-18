@@ -1475,6 +1475,10 @@ public partial class MainWindow : UserControl
                     FieldsPanel.PollUpdate();
                 }
 
+                // The Logging pane follows the radio and the steps in use
+                // (#1429, the steps 6 to 8 repair round, repair 2).
+                RefreshLoggingPane();
+
                 // SWR update during manual tuning
                 if (OpenParms?.GetSWRText != null &&
                     RigControl.FlexTunerOn &&
@@ -7305,6 +7309,24 @@ public partial class MainWindow : UserControl
     /// them on disconnect.
     /// </summary>
     private void WireLoggingRadioPane() => WireLoggingRadioPane(LoggingRadioPane);
+
+    /// <summary>
+    /// The Logging pane, read again from the radio and the tuning steps, in
+    /// Logging mode only: called by the poll (#1429, the steps 6 to 8 repair
+    /// round, repair 2).
+    /// </summary>
+    /// <remarks>
+    /// Until this round the pane read the steps only on entering Logging mode
+    /// and after its own key, so a step changed in the tuning layer, or by a
+    /// key in another window, went on showing the old one while the pane's
+    /// chords already tuned by the new. The pane writes a box only when its
+    /// text or name changed, so an unchanged tick raises nothing.
+    /// </remarks>
+    internal void RefreshLoggingPane()
+    {
+        if (ActiveUIMode != UIMode.Logging) return;
+        LoggingRadioPane?.UpdateFromRadio();
+    }
 
     /// <summary>
     /// The Band field's two doors (#1429 step 7, design 10): Up and Down step a
