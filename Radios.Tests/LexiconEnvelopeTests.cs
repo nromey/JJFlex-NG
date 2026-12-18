@@ -3590,7 +3590,10 @@ namespace Radios.Tests
             // box's early "Tuned to" (connect.tune.tuned_to; the box waits for
             // the radio's answer now) and the Logging pane's "Frequency set"
             // and "Tune step" (its private step list and its own box went).
-            Assert.Equal(2984, unclassified);
+            // One fewer (2984 to 2983): #1429 step 8 retired
+            // connect.home.returning_to_mode, which nothing read once the
+            // tuning modes went; for the words pass to confirm.
+            Assert.Equal(2983, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

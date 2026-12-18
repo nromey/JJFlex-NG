@@ -206,6 +206,9 @@ namespace Radios.Tests
         [InlineData("settings.tuning.step_entry_plus_only")]
         [InlineData("settings.tuning.step_multiplier")]
         [InlineData("settings.tuning.step_reset")]
+        // #1429 step 8: "Returning to {mode} tuning mode", read by nothing
+        // once the modes went (the second Codex recheck found it).
+        [InlineData("connect.home.returning_to_mode")]
         public void A_string_that_named_a_tuning_mode_is_retired(string key)
         {
             foreach (string file in Directory.EnumerateFiles(Path.Combine(Root, "Radios", "Lexicon"), "*.json"))
