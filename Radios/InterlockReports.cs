@@ -294,6 +294,9 @@ namespace Radios
                 if (string.CompareOrdinal(text, bar + 1, "slice ", 0, 6) == 0)
                 {
                     TransmitRouteReports.Received(data!.Connection, text, bar + 1);
+                    // And its frequency and removal (repair round eleven): the
+                    // radio's word that resolves a tune of ours.
+                    SliceTuneEvidence.Received(data!.Connection, text, bar + 1);
                     return;
                 }
                 // A transverter's drive, per connection (#1444, repair round

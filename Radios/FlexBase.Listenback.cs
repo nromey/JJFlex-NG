@@ -472,12 +472,14 @@ public partial class FlexBase
                 await IqQueue(() =>
                 {
                     if (!SameConnection()) throw new InvalidOperationException("connection-ended");
-                    int sequence = radio.SendReplyCommand((seq, code, response) =>
+                    // Recorded (#1444, repair round eleven): the listener's tune is
+                    // evidence of where that slice may be until the radio answers it.
+                    int sequence = SendReplyCommandRecorded(radio, (seq, code, response) =>
                     {
                         writer.Header.Event("listener-command-reply", new { Item = item, Command = command,
                             Sequence = seq, Code = code.ToString("X8"), Text = response });
                         reply.TrySetResult(code == 0);
-                    }, command);
+                    }, command, "the Listenback listener's " + item);
                     writer.Header.Event("listener-command-sent", new { Item = item, Command = command, Sequence = sequence });
                 }).ConfigureAwait(false);
                 using var timeout = new CancellationTokenSource(ListenbackConfirmationWait);

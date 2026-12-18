@@ -234,20 +234,181 @@ public sealed class CheckHoldBandTests : IDisposable
         Field(c.F.Rig, "_RXVFO", 0);
     }
 
-    [Fact]
-    public void The_echo_guard_counts_every_written_unanswered_tune_until_its_own_answer()
+    // ── Repair round eleven, Step 2: the tune evidence lives until the radio resolves it ──
+
+    /// <summary>The radio takes every <c>slice tune 1</c> and answers none (no reply, no status).</summary>
+    private static void TransmitSliceTunesUnanswered(RadioCase c)
     {
-        var guard = new FrequencyEchoGuard("test");
-        long a = guard.Requested(7_100_000);
-        long b = guard.Requested(14_250_000);
-        Assert.Empty(guard.WrittenUnanswered());                            // queued is not on the radio yet
-        guard.Sending(a);
-        guard.Sending(b);
-        Assert.Equal(new ulong[] { 7_100_000, 14_250_000 }, guard.WrittenUnanswered());
-        guard.Acknowledged(a);                                              // an older request's own answer
-        Assert.Equal(new ulong[] { 14_250_000 }, guard.WrittenUnanswered());
-        guard.Refused(b, "a test");
-        Assert.Empty(guard.WrittenUnanswered());
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("slice tune 1 ", StringComparison.Ordinal)) return;
+            answer?.Invoke(command);
+        };
+    }
+
+    /// <summary>Under a check's hold: a tune of the transmit slice back to 14.250 is refused at its ask and at its send.</summary>
+    private static void AssertTheTuneBackIsRefused(RadioCase c)
+    {
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 14_250_000;
+            Assert.Equal(false, c.F.Rig.TuneAdmittedHere);
+            Drain(c);
+            Assert.Equal(0, SentStarting(c, "slice tune 1 14.250000"));
+            Assert.NotNull(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+        }
+    }
+
+    [Fact]
+    public void Codexs_cross_band_tune_unanswered_past_the_readers_window_still_counts()
+    {
+        // Codex's fourteenth recheck, blocking 2, probe one: round ten forgot a
+        // written, unanswered tune once the echo guard's clock passed its bound,
+        // though nothing said the radio was not on 40 m.
+        using var c = NewCase(out _);
+        long now = 1_000_000;
+        var guards = (System.Runtime.CompilerServices.ConditionalWeakTable<Slice, FrequencyEchoGuard>)
+            typeof(FlexBase).GetField("_freqEcho", Any)!.GetValue(c.F.Rig)!;
+        guards.AddOrUpdate(c.Tx, new FrequencyEchoGuard("slice A", () => now));
+        TunedAndUnanswered(c, 7_100_000);
+        now += 60_000;                                                      // a minute: past every window the guard keeps
+        Assert.Equal(FrequencyEchoGuard.State.Idle, guards.TryGetValue(c.Tx, out var g) ? g.Now : default);   // the reader gave up
+        AssertTheTuneBackIsRefused(c);
+    }
+
+    [Fact]
+    public void Codexs_cross_band_tune_queued_behind_64_more_still_counts_once_written()
+    {
+        // Probe two: round ten kept only the newest 64 asked-but-unwritten
+        // requests, so the first of 65, written later, was never counted.
+        using var c = NewCase(out _);
+        TransmitSliceTunesUnanswered(c);
+        c.F.Rig.RXFrequency = 7_100_000;
+        Assert.Equal(true, c.F.Rig.TuneAdmittedHere);
+        for (int i = 1; i <= 64; i++) c.F.Rig.RXFrequency = 14_200_000 + (ulong)i * 100;   // back to 20 m, 64 times
+        Drain(c);
+        Assert.Equal(1, SentStarting(c, "slice tune 1 7.100000"));          // positive control: written
+        Assert.Equal(64, SentStarting(c, "slice tune 1 14.2"));
+        Assert.Equal(14.2, c.Tx.Freq);
+        // None answered: the radio may have run only the first, and be on 40 m.
+        AssertTheTuneBackIsRefusedOnlyBy(c, 7_100_000);
+    }
+
+    /// <summary>
+    /// 14.200 MHz is in FlexLib's cache; the evidence of another band is
+    /// <paramref name="hz"/>, unresolved. A tune to 14.250 must still be
+    /// refused under the hold.
+    /// </summary>
+    private static void AssertTheTuneBackIsRefusedOnlyBy(RadioCase c, ulong hz)
+    {
+        var tunes = SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(c.Tx.Index);
+        Assert.Contains(tunes.Unresolved, w => (ulong)Math.Round(w.Mhz * 1_000_000) == hz);
+        AssertTheTuneBackIsRefused(c);
+    }
+
+    [Fact]
+    public void Codexs_raw_slice_tune_past_the_guard_still_counts()
+    {
+        // Probe three: a raw "slice tune" through the noticed send never reached
+        // round ten's echo guard, so it was never a band the slice may be on.
+        using var c = NewCase(out _);
+        TransmitSliceTunesUnanswered(c);
+        Assert.NotEqual(0, FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"));
+        Assert.Equal(14.2, c.Tx.Freq);                                      // FlexLib's cache never moved
+        AssertTheTuneBackIsRefused(c);
+    }
+
+    [Fact]
+    public void Control_a_reply_resolves_the_tune_and_a_later_tune_within_its_new_band_goes()
+    {
+        using var c = NewCase(out _);
+        c.F.Rig.RXFrequency = 7_100_000;                                    // answered by the radio
+        Drain(c);
+        Assert.Equal(7.1, c.Tx.Freq);                                       // positive control: the reply put it in the cache
+        Assert.Empty(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(c.Tx.Index).Unresolved);
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 7_150_000;
+            Assert.Equal(true, c.F.Rig.TuneAdmittedHere);
+            Drain(c);
+            Assert.Equal(1, SentStarting(c, "slice tune 1 7.150000"));
+            c.F.Rig.RXFrequency = 14_250_000;                               // and back to 20 m is a crossing
+            Assert.Equal(false, c.F.Rig.TuneAdmittedHere);
+        }
+    }
+
+    [Fact]
+    public void Control_a_receive_slice_with_a_raw_cross_band_tune_unanswered_is_still_never_refused()
+    {
+        using var c = NewCase(out _);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("slice tune 2 ", StringComparison.Ordinal)) return;
+            answer?.Invoke(command);
+        };
+        Assert.NotEqual(0, FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 2 3.700000", "a raw test road"));
+        using (new Held(c))
+            Assert.Null(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 2 7.150000", "a band test"));
+    }
+
+    [Fact]
+    public void A_tune_is_resolved_with_the_frequency_that_resolved_it_in_one_snapshot()
+    {
+        using var c = NewCase(out _);
+        var connection = c.F.Vendor.Radio.CurrentCommandConnection;
+        long t = SliceTuneEvidence.Writing(connection, 5, 7.1, "a test road");
+        SliceTuneEvidence.WriteReturned(connection, 5, t);
+        var before = SliceTuneEvidence.On(connection);
+        SliceTuneEvidence.Answered(connection, 5, t, accepted: true, "");
+        var after = SliceTuneEvidence.On(connection);
+        Assert.Single(before.Of(5).Unresolved);                             // the snapshot taken before is unchanged
+        Assert.Null(before.Of(5).LastWord);
+        Assert.Empty(after.Of(5).Unresolved);                               // and the one after has both, never neither
+        Assert.Equal(7.1, after.Of(5).LastWord);
+    }
+
+    [Fact]
+    public void A_settled_reply_resolves_the_tunes_written_before_it_and_never_one_written_beside_it()
+    {
+        using var c = NewCase(out _);
+        var connection = c.F.Vendor.Radio.CurrentCommandConnection;
+        SliceTuneEvidence.TypedWritten(connection, 5, 3.7, "a typed test road");     // on the wire first
+        long beside = SliceTuneEvidence.Writing(connection, 5, 21.2, "a concurrent test road");   // its write not yet returned
+        long later = SliceTuneEvidence.Writing(connection, 5, 7.1, "a test road");
+        SliceTuneEvidence.WriteReturned(connection, 5, later);
+        SliceTuneEvidence.Answered(connection, 5, later, accepted: true, "");
+        var tunes = SliceTuneEvidence.On(connection).Of(5);
+        Assert.Equal(7.1, tunes.LastWord);
+        Assert.Equal(new[] { beside }, tunes.Unresolved.Select(w => w.Token).ToArray());
+        // A refusal naming the frequency kept settles too; one with no number drops only itself.
+        SliceTuneEvidence.WriteReturned(connection, 5, beside);
+        long refused = SliceTuneEvidence.Writing(connection, 5, 28.4, "a test road");
+        SliceTuneEvidence.Answered(connection, 5, refused, accepted: false, "");
+        Assert.Equal(new[] { beside }, SliceTuneEvidence.On(connection).Of(5).Unresolved.Select(w => w.Token).ToArray());
+        long kept = SliceTuneEvidence.Writing(connection, 5, 28.4, "a test road");
+        SliceTuneEvidence.Answered(connection, 5, kept, accepted: false, "7.100000");
+        Assert.Empty(SliceTuneEvidence.On(connection).Of(5).Unresolved);
+        Assert.Equal(7.1, SliceTuneEvidence.On(connection).Of(5).LastWord);
+    }
+
+    [Fact]
+    public void A_status_resolves_only_a_tune_at_its_frequency_and_a_removal_or_new_connection_drops_it()
+    {
+        using var c = NewCase(out _);
+        var connection = c.F.Vendor.Radio.CurrentCommandConnection;
+        TransmitSliceTunesUnanswered(c);
+        Assert.NotEqual(0, FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"));
+        Assert.NotEqual(0, FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 21.200000", "a raw test road"));
+        c.F.Vendor.Status("slice 1 RF_frequency=21.200000");               // the radio on our second tune
+        var tunes = SliceTuneEvidence.On(connection).Of(1);
+        Assert.Equal(21.2, tunes.LastWord);
+        Assert.Equal(new[] { 7.1 }, tunes.Unresolved.Select(w => w.Mhz).ToArray());   // the other may predate it
+        Assert.Empty(SliceTuneEvidence.On(new object()).Of(1).Unresolved);  // another connection has none
+        c.F.Vendor.Status("slice 1 in_use=0");
+        Assert.Empty(SliceTuneEvidence.On(connection).Of(1).Unresolved);
+        Assert.Null(SliceTuneEvidence.On(connection).Of(1).LastWord);
     }
 
     [Theory]

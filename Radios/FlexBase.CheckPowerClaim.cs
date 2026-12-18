@@ -1511,18 +1511,47 @@ public partial class FlexBase
         // A power or route command an Audio Check's hold refuses is not sent
         // (repair round eight): 0, as for any send that did not go.
         if (CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites) != null) return 0;
-        // A raw drive of ours is evidence from before its bytes until its reply
-        // (#1444, repair round eleven, blocking 1): every raw road comes here.
+        return SendReplyCommandRecorded(radio, handler, command, route);
+    }
+
+    /// <summary>
+    /// Send <paramref name="command"/> through FlexLib's public reply-bearing
+    /// path with the safety evidence it writes recorded (#1444, repair round
+    /// eleven): a transverter drive (<see cref="TransverterDriveEvidence"/>) or
+    /// a slice tune (<see cref="SliceTuneEvidence"/>), from before its bytes
+    /// until the radio resolves it, its reply resolving it ahead of
+    /// <paramref name="handler"/>. No hold is asked here: the noticed send asks
+    /// first, and a send that is never a power route (a Listenback listener's
+    /// own tune) comes here directly. Returns FlexLib's sequence number (0 when
+    /// not sent).
+    /// </summary>
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road)
+    {
         var connection = radio.CurrentCommandConnection;
-        long drive = CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int index }
-            ? TransverterDriveEvidence.RawWriting(connection, index, dbm, route) : 0;
-        ReplyHandler send = drive == 0 ? handler : (seq, code, text) =>
+        long drive = CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr }
+            ? TransverterDriveEvidence.RawWriting(connection, xvtr, dbm, road) : 0;
+        long tune = SliceTuneEvidence.ParseTune(command, out int slice, out double mhz)
+            ? SliceTuneEvidence.Writing(connection, slice, mhz, road) : 0;
+        ReplyHandler send = drive == 0 && tune == 0 ? handler : (seq, code, text) =>
         {
             TransverterDriveEvidence.Answered(connection, drive, code == 0);
+            SliceTuneEvidence.Answered(connection, slice, tune, code == 0, text);
             handler?.Invoke(seq, code, text);
         };
-        int sequence = radio.SendReplyCommand(send, command);
-        if (sequence == 0) TransverterDriveEvidence.Withdrawn(connection, drive);
+        int sequence;
+        try { sequence = radio.SendReplyCommand(send, command); }
+        catch
+        {
+            // Whether the bytes went is not known: kept, and written as of now.
+            SliceTuneEvidence.WriteReturned(connection, slice, tune);
+            throw;
+        }
+        if (sequence == 0)
+        {
+            TransverterDriveEvidence.Withdrawn(connection, drive);
+            SliceTuneEvidence.Withdrawn(connection, slice, tune);
+        }
+        else SliceTuneEvidence.WriteReturned(connection, slice, tune);
         return sequence;
     }
 

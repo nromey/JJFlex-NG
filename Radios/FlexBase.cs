@@ -13095,8 +13095,7 @@ namespace Radios
                 if (confirmedPriorFullDuplex.HasValue)
                 {
                     if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
-                        $"xvtr set {band.Index} max_power=-10", "transverter drive setup",
-                        drive: (band.Index, -10.0)).ConfigureAwait(false))
+                        $"xvtr set {band.Index} max_power=-10", "transverter drive setup").ConfigureAwait(false))
                         throw new InvalidOperationException("xvtr-drive-setup-unconfirmed");
                 }
                 else q.Enqueue((FunctionDel)(() => WriteTransverterDrive(arrangementRadio, band, -10.0, "the Loopback arrangement")), "LoopbackDrive");
@@ -13234,11 +13233,8 @@ namespace Radios
         /// <param name="beforeSend">Run on the command loop immediately before
         /// the bytes (#1444, repair round five): where the off-air take's power
         /// claim marks its own power command at its send.</param>
-        /// <param name="drive">A transverter drive this command writes (#1444,
-        /// repair round eleven): recorded on the connection before the bytes,
-        /// and resolved by the reply (<see cref="TransverterDriveEvidence"/>).</param>
         private async Task<bool> LoopbackRadioCommandAsync(Radio radio, CommandConnection connection,
-            string command, string purpose, Action beforeSend = null, (int Index, double Dbm)? drive = null)
+            string command, string purpose, Action beforeSend = null)
         {
             var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             await IqQueue(() =>
@@ -13247,14 +13243,13 @@ namespace Radios
                     !ReferenceEquals(radio.CurrentCommandConnection, connection))
                     throw new InvalidOperationException("loopback-connection-changed");
                 beforeSend?.Invoke();
-                long driveToken = drive is { } d ? TransverterDriveEvidence.RawWriting(connection, d.Index, d.Dbm, purpose) : 0;
-                int sent = radio.SendReplyCommand((sequence, code, response) =>
+                // Recorded (#1444, repair round eleven): a drive this writes is
+                // evidence on the connection from before its bytes to its reply.
+                int sent = SendReplyCommandRecorded(radio, (sequence, code, response) =>
                 {
-                    TransverterDriveEvidence.Answered(connection, driveToken, code == 0);
                     Tracing.TraceLine($"Loopback {purpose}: reply {sequence} {code:X8} {response}", TraceLevel.Info);
                     reply.TrySetResult(code == 0);
-                }, command);
-                if (sent == 0) TransverterDriveEvidence.Withdrawn(connection, driveToken);
+                }, command, "Loopback " + purpose);
                 Tracing.TraceLine($"Loopback {purpose}: sent {sent} {command}", TraceLevel.Info);
             }).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(ListenbackConfirmationWait);
