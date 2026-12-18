@@ -897,7 +897,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [InlineData("RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;", 2)]
     [InlineData("_tuneReminder.Withdraw(\"the tune tone stopped with our key still up\");", 1)]
     [InlineData("_tuneReminder.Withdraw(\"the stranded tune key ended\");", 1)]
-    [InlineData("_strandedTuneNotice.End(\"the stranded tune key ended\");", 1)]
+    [InlineData("if (!_strandedTuneNotice.End(episode, \"the stranded tune key ended\")) return;", 1)]   // its own episode only (repair round 4)
     [InlineData("_tuneReminder.Restart(Environment.TickCount64);", 1)]
     [InlineData("RigControl is FlexBase rig && _strandedTuneNotice.OwnsTheFirstSentence(rig.TuneKeyStrandedEpisode);", 1)]
     [InlineData("if (!rig.IsConnected) StopStrandedTuneNotice(\"the connection fell\");", 1)]
