@@ -511,7 +511,8 @@ public sealed class ZeroPowerDoorsTests : IDisposable
     public void A_refused_click_unchecks_the_button_that_flipped_itself_and_plays_no_tune_tone()
     {
         string tune = Body(Source("JJFlexWpf", "MainWindow.xaml.cs"), "public void ToggleTuneCarrier()");
-        int door = tune.IndexOf("ZeroPowerDoors.RefuseTunePress(RigControl, \"the tune carrier\")", StringComparison.Ordinal);
+        // Repair round 10 (J1), on purpose: the carrier's door also asks Tune's 60 m rule.
+        int door = tune.IndexOf("ZeroPowerDoors.RefuseTuneCarrierPress(RigControl, \"the tune carrier\")", StringComparison.Ordinal);
         int uncheck = tune.IndexOf("TuneToggleButton.IsChecked = false;", StringComparison.Ordinal);
         int leaves = tune.IndexOf("return;", uncheck, StringComparison.Ordinal);
         int debounce = tune.IndexOf("_lastTuneToggleTicks < 500", StringComparison.Ordinal);

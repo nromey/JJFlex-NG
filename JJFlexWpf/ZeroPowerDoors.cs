@@ -317,6 +317,40 @@ internal static class ZeroPowerDoors
     internal static bool RefuseTunePress(FlexBase? rig, string door, bool afterMenu = false)
         => RefuseNoCallsign(rig, door, afterMenu) || RefuseTune(rig, door, afterMenu);
 
+    /// <summary>
+    /// An operator's press that would start the TUNE CARRIER (not the tuner): as
+    /// <see cref="RefuseTunePress"/>, then Tune's one 60 meter rule (ruled by Noel
+    /// 2026-12-17, night question J1): refused when its carrier would fall outside
+    /// every channel and the segment (<see cref="FlexBase.TuneRulesVerdict"/>). Asked
+    /// before anything is prepared, as the other doors are, so a refused press does
+    /// not sound the tune tone or wait for an answer behind the tune setter's own
+    /// refusal, which stays as the backstop. The antenna tuner does not ask it
+    /// (<see cref="RefuseTunerStart"/>).
+    /// </summary>
+    internal static bool RefuseTuneCarrierPress(FlexBase? rig, string door, bool afterMenu = false)
+        => RefuseTunePress(rig, door, afterMenu) || RefuseTuneOnSixtyMeters(rig, door, afterMenu);
+
+    /// <summary>For tests: stands in for <see cref="FlexBase.TuneRulesVerdict"/>.</summary>
+    internal static Func<FlexBase?, TransmitVerdict>? TuneRuleOverride { get; set; }
+
+    /// <summary>Tune's 60 meter rule at a door: true when refused, said at Critical in
+    /// the rule's own sentence, as the callsign refusal is. None or unreadable admits.</summary>
+    internal static bool RefuseTuneOnSixtyMeters(FlexBase? rig, string door, bool afterMenu = false)
+    {
+        if (TuneRuleOverride == null && rig == null) return false;
+        TransmitVerdict verdict;
+        try { verdict = TuneRuleOverride?.Invoke(rig) ?? rig!.TuneRulesVerdict(); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ZeroPowerDoors: the 60 meter Tune rule: " + ex.Message, TraceLevel.Warning);
+            return false;
+        }
+        if (verdict.IsAllowed) return false;
+        Answer("60 meter tune rule: " + door, verdict.RefusalSentence() ?? "", afterMenu,
+            SpeechSubject.TransmitKeyRefused, "refused by the 60 meter Tune rule: ", VerbosityLevel.Critical);
+        return true;
+    }
+
     /// <summary>A press that would transmit. True when it is refused: the caller must not key.</summary>
     /// <param name="rig">The radio. None or unreadable reads as not refused.</param>
     /// <param name="door">The door, for the trace. One press answers once per door.</param>

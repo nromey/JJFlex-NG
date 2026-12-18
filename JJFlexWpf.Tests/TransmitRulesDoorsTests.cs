@@ -63,6 +63,7 @@ public sealed class TransmitRulesDoorsTests : IDisposable
         ZeroPowerDoors.TransmitRulesOverride = null;
         ZeroPowerDoors.TeardownOverride = null;
         ZeroPowerDoors.NoCallsignOverride = null;
+        ZeroPowerDoors.TuneRuleOverride = null;
         Dialogs.AudioWorkshopDialog.PttControllerSource = _pttSourceWas;
         ZeroPowerDoors.Forget();
         if (_controller.IsTransmitting) _controller.EscapeUnlock();
@@ -270,9 +271,42 @@ public sealed class TransmitRulesDoorsTests : IDisposable
         Assert.False(ZeroPowerDoors.RefuseTunePress(_rig, "the tune carrier"));
         Assert.False(ZeroPowerDoors.RefuseTunePress(_rig, "the tune menu", afterMenu: true));
         Assert.False(ZeroPowerDoors.RefuseTunerStart(_rig, "the antenna tuner"));   // nor the tuner's, since repair 4 (J9)
+        // The tune carrier's own door asks Tune's 60 m rule (J1), never the key's rules.
+        Assert.False(ZeroPowerDoors.RefuseTuneCarrierPress(_rig, "the tune carrier"));
         Assert.Equal(0, rulesAsked);
         Assert.NotNull(ZeroPowerDoors.TransmitRulesRefusalAt(null, _rig));         // positive control: a door that asks is counted
         Assert.Equal(1, rulesAsked);
+    }
+
+    /// <summary>
+    /// Junk box batch 34 lane B, repair round 10 (ruled by Noel 2026-12-17, night question
+    /// J1): the tune carrier's door asks Tune's one 60 meter rule after the callsign and
+    /// tune power, and says its sentence, so a refused press plays no tune tone and waits
+    /// for no answer. The antenna tuner's door does not ask it.
+    /// </summary>
+    [Fact]
+    public void The_tune_carrier_s_door_asks_Tune_s_60_meter_rule_last_and_says_it()
+    {
+        int tuneRuleAsked = 0;
+        var outside = new TransmitVerdict(LockoutReason.None, SixtyMeterReason.TuneCarrierOutside);
+        ZeroPowerDoors.TuneRuleOverride = _ => { tuneRuleAsked++; return outside; };
+        var said = Said(() => Assert.True(ZeroPowerDoors.RefuseTuneCarrierPress(_rig, "the tune carrier")));
+        Assert.Equal(new[] { Lexicon.Get("audio.ptt.blocked_sixty_meter_tune_outside") }, said);
+        Assert.Equal(1, tuneRuleAsked);
+
+        ZeroPowerDoors.Forget();
+        Assert.False(ZeroPowerDoors.RefuseTunerStart(_rig, "the antenna tuner"));   // the tuner: not asked
+        Assert.Equal(1, tuneRuleAsked);
+
+        ZeroPowerDoors.Forget();
+        ZeroPowerDoors.AtZeroOverride = (_, tune) => tune;                         // tune power at zero answers first
+        Assert.True(ZeroPowerDoors.RefuseTuneCarrierPress(_rig, "the tune carrier"));
+        Assert.Equal(1, tuneRuleAsked);
+
+        ZeroPowerDoors.Forget();
+        ZeroPowerDoors.AtZeroOverride = (_, _) => false;
+        ZeroPowerDoors.TuneRuleOverride = _ => TransmitVerdict.Allowed;            // positive control: admitted
+        Assert.False(ZeroPowerDoors.RefuseTuneCarrierPress(_rig, "the tune carrier"));
     }
 
     /// <summary>
