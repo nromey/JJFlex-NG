@@ -88,7 +88,14 @@ public sealed class SixtyMeterBandNoticeTests
         int end = text.IndexOf("\n    }", tune, StringComparison.Ordinal);
         string body = text.Substring(tune, end - tune);
         Assert.Contains("ulong current = GetRXFrequency();", body, StringComparison.Ordinal);
-        Assert.Contains("CheckBandBoundary(newFreq, fromHz: current);", body, StringComparison.Ordinal);
+        // Since #1429 the step itself is TuneFreqTo, which a tuning key during
+        // a typed change also uses (one tune from where the slice was): the
+        // step hands TuneFreqTo its start, and TuneFreqTo hands it on.
+        Assert.Contains("TuneFreqTo(current, newFreq);", body, StringComparison.Ordinal);
+        int to = text.IndexOf("private void TuneFreqTo(ulong current, ulong newFreq)", StringComparison.Ordinal);
+        Assert.True(to > 0);
+        string toBody = text.Substring(to, text.IndexOf("\n    }", to, StringComparison.Ordinal) - to);
+        Assert.Contains("CheckBandBoundary(newFreq, fromHz: current);", toBody, StringComparison.Ordinal);
 
         int check = text.IndexOf("public void CheckBandBoundary(ulong newFreq, ulong? fromHz = null)", StringComparison.Ordinal);
         Assert.True(check > 0);
