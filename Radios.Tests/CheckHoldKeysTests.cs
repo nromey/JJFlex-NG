@@ -4,6 +4,7 @@ using System.Reflection;
 using Flex.Smoothlake.FlexLib;
 using Xunit;
 using static Radios.Tests.ListenbackRoundTwoTests;
+using Radios.Tests.StationConnect;
 
 namespace Radios.Tests;
 
@@ -198,5 +199,129 @@ public sealed class CheckHoldKeysTests : IDisposable
             Assert.Equal(queued, c.F.Rig.q.Count);
         }
         Assert.True(c.F.Rig.SendCW("CQ"));                              // control: no hold, accepted
+    }
+
+    // ── Step 2: the hold follows the check's own key (blocking 2) ─────────
+
+    /// <summary>The check's own key, bound to <paramref name="held"/>'s claim, written and on the air.</summary>
+    private static FlexBase.OwnKey CheckKeyOnTheAir(RadioCase c, Held held, bool radioReportsIt = true)
+    {
+        using (c.F.Rig.KeyBoundToPowerClaim(held.Claim)) c.F.Rig.Transmit = true;
+        var key = c.F.Rig.KeyAskedOnThisThread;
+        Drain(c);
+        Assert.NotNull(key);
+        Assert.Equal(1, Sent(c, "xmit 1"));                             // positive control: the check keyed
+        if (radioReportsIt)
+            c.F.Vendor.Status("interlock state=TRANSMITTING source=SW tx_client_handle=0x" + RigOnVendorRadio.OurHandle.ToString("X8"));
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());           // the hold is the key's now
+        return key!;
+    }
+
+    /// <summary>A later key record of ours, published as the latest, as a key asked after the check's would be.</summary>
+    private static FlexBase.OwnKey NewerRecord(RadioCase c, FlexBase.OwnKey previous, bool wentOut)
+    {
+        var conn = c.F.Vendor.Radio.CurrentCommandConnection as Flex.Smoothlake.FlexLib.CommandConnection;
+        var newer = (FlexBase.OwnKey)Activator.CreateInstance(typeof(FlexBase.OwnKey), BindingFlags.Instance | BindingFlags.NonPublic, null,
+            new object?[] { 0L, previous, conn }, null)!;
+        typeof(FlexBase).GetField("_latestOwnKey", Any)!.SetValue(c.F.Rig, newer);
+        var settle = typeof(FlexBase.OwnKey).GetMethod(wentOut ? "NoteOnWritten" : "NoteNeverWent", Any)!;
+        settle.Invoke(newer, wentOut ? new object?[] { conn } : Array.Empty<object>());
+        return newer;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Codexs_replaced_record_a_newer_key_of_ours_never_ends_the_checks_hold(bool newerWentOut)
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var key = CheckKeyOnTheAir(c, held);
+        NewerRecord(c, key, newerWentOut);
+        Assert.NotSame(key, c.F.Rig.LatestOwnKey);                     // positive control: replaced as the latest
+
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());
+        Assert.True(c.F.Rig.RefusedWhileCheckHolds("a test's power", new CheckPowerClaim.PowerRoute.Change(100, null, null)));
+    }
+
+    [Fact]
+    public void The_checks_own_OFF_written_ends_the_hold()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        CheckKeyOnTheAir(c, held);
+        c.F.Rig.Transmit = false;
+        Drain(c);
+        Assert.True(Sent(c, "xmit 0") >= 1);
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+    }
+
+    [Fact]
+    public void The_kill_switchs_drop_ends_the_hold_with_its_OFF()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        CheckKeyOnTheAir(c, held);
+        using (TransmitKillSwitch.Arm(c.F.Rig, "a key hold test", escapeStops: false))
+            TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+        Drain(c);
+        Assert.True(Sent(c, "xmit 0") >= 1);
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+    }
+
+    [Fact]
+    public void A_new_connection_ends_the_hold()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        CheckKeyOnTheAir(c, held);
+        c.F.Vendor.Transport.Reconnect();
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+    }
+
+    [Fact]
+    public void An_OFF_that_fails_on_the_same_connection_keeps_the_hold_until_the_radio_reports_the_carrier_ended()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        CheckKeyOnTheAir(c, held);
+        c.F.Vendor.Transport.FailEveryWriteOf = "xmit 0";
+        try
+        {
+            c.F.Rig.Transmit = false;
+            Drain(c);
+        }
+        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        Assert.Equal(0, Sent(c, "xmit 0"));                             // positive control: the OFF failed
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());           // the carrier may still be up
+
+        c.F.Vendor.Status("interlock state=READY");
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+    }
+
+    [Fact]
+    public void Control_a_receive_report_with_no_transmitting_report_of_our_key_before_it_ends_nothing()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        CheckKeyOnTheAir(c, held, radioReportsIt: false);
+        c.F.Vendor.Status("interlock state=READY");
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());
+        c.F.Vendor.Status("interlock state=TRANSMITTING source=RCA");  // a hardware line, not our key
+        c.F.Vendor.Status("interlock state=READY");
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());
+    }
+
+    [Fact]
+    public void A_check_key_that_never_went_out_holds_nothing()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        using (c.F.Rig.KeyBoundToPowerClaim(held.Claim)) c.F.Rig.Transmit = true;
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());           // positive control: asked, it holds
+        c.F.Rig.RevokeAdmittedTransmitWork("a test's revocation after admission");   // withheld at its run
+        Drain(c);
+        Assert.Equal(0, Sent(c, "xmit 1"));
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
     }
 }

@@ -40,8 +40,10 @@ public partial class FlexBase
     /// Two facts, either enough. A check's power claim is open on this rig and
     /// connection (from the claim opening at the check's start, through the
     /// off-air arrangement that holds one, until it is released or its key
-    /// runs). Or this rig's latest key of its own is a check's key (it carried a
-    /// power claim) that is asked or on the air, its off not yet written.
+    /// runs). Or a check's own key (it carried a power claim) is asked or on the
+    /// air on this connection: its off not yet written, and the radio not yet
+    /// reporting that key's carrier ended (repair round nine: the key object
+    /// itself, never whichever key of ours is latest).
     /// </remarks>
     internal string? CheckHoldingTransmitterWhy()
     {
@@ -69,8 +71,9 @@ public partial class FlexBase
     /// <paramref name="connection"/> (of <paramref name="rig"/>, or any rig when
     /// null), with why it holds (repair round eight, factored from repair round
     /// seven's question so the hold and its rules read one list): every check's
-    /// power claim still open, then every claim whose check's key is the rig's
-    /// latest own key, asked or on the air, its off not yet written.
+    /// power claim still open, then every claim whose check's own key is asked or
+    /// on the air, its off not yet written (repair round nine: that key, however
+    /// many keys of ours came after it).
     /// </summary>
     private static System.Collections.Generic.IEnumerable<(CheckPowerClaim Claim, string Why)> HoldsOn(Radio radio, FlexBase? rig, object connection)
     {
@@ -89,14 +92,47 @@ public partial class FlexBase
             var key = pair.Key;
             var keyClaim = pair.Value;
             if (!ReferenceEquals(keyClaim.Radio, radio) || (rig != null && !ReferenceEquals(keyClaim.Rig, rig))) continue;
-            // Only the rig's latest key of its own: a key after the check's has
-            // taken the carrier over, or the check's has long ended.
-            if (!ReferenceEquals(keyClaim.Rig.LatestOwnKey, key)) continue;
-            if (key.State is not (OwnKey.Asked or OwnKey.OnWritten)) continue;
-            if (!ReferenceEquals(key.Connection ?? key.AskedOn, connection)) continue;
+            if (!CheckKeyHolds(key, keyClaim, connection)) continue;
             held.Add((key, keyClaim));
         }
         return held;
+    }
+
+    /// <summary>
+    /// Whether the check's own <paramref name="key"/> still holds the
+    /// transmitter on <paramref name="connection"/> (#1444, repair round nine,
+    /// Codex's twelfth recheck, blocking 2). Until this round the hold read only
+    /// the rig's LATEST key of its own, so any later key record, even one that
+    /// never went out, ended it while the check's carrier was still up.
+    /// </summary>
+    /// <remarks>
+    /// <para>The hold follows the check's key object from its ask until one of:</para>
+    /// <list type="bullet">
+    /// <item>its own OFF is written (<see cref="OwnKey.NoteOffWritten"/>, through
+    /// <c>NoteOwnOffWritten</c>): the check's release, the kill switch's drop
+    /// (the same forced OFF) and teardown's own-carrier unkey all come here;</item>
+    /// <item>it never went out (revoked at its run or its bytes, or refused there),
+    /// settled <c>NeverWent</c>;</item>
+    /// <item>the connection it was asked or written on is no longer the radio's
+    /// current one (a drop, a teardown that ends the link, a reconnect);</item>
+    /// <item>the radio reports, on that connection, this key's carrier ended: a
+    /// receive report after a TRANSMITTING report of our software key since the
+    /// key went out (<see cref="InterlockReports.CarrierEndedSince"/>).</item>
+    /// </list>
+    /// <para>An OFF whose write FAILS on the same connection ends nothing: the
+    /// carrier may still be up, so the promise holds until a later OFF is written,
+    /// the radio reports the carrier ended, or the connection changes. A key never
+    /// confirmed transmitting whose OFF failed is therefore held until one of the
+    /// first or the third, which refuses more than it must and never less.</para>
+    /// </remarks>
+    private static bool CheckKeyHolds(OwnKey key, CheckPowerClaim claim, object connection)
+    {
+        if (key.State is not (OwnKey.Asked or OwnKey.OnWritten)) return false;
+        if (!ReferenceEquals(key.Connection ?? key.AskedOn, connection)) return false;
+        if (key.State == OwnKey.OnWritten && key.ConfirmMark >= 0
+            && InterlockReports.CarrierEndedSince(key.Connection, key.ConfirmMark, claim.Rig.OwnClientHandle))
+            return false;
+        return true;
     }
 
     /// <summary>
@@ -325,9 +361,9 @@ public partial class FlexBase
             {
                 var key = pair.Key;
                 var claim = pair.Value;
-                if (!ReferenceEquals(key.Connection ?? key.AskedOn, connection)) continue;
-                if (!ReferenceEquals(claim.Rig.LatestOwnKey, key)) continue;
-                if (key.State is not (OwnKey.Asked or OwnKey.OnWritten)) continue;
+                // The check's own key, however many keys of ours came after it
+                // (repair round nine, blocking 2), on this connection.
+                if (!CheckKeyHolds(key, claim, connection)) continue;
                 if (breaks(claim) is not { } why) continue;
                 ForceCheckKeyDown(key, claim, why);
             }
