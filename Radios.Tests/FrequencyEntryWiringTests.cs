@@ -126,7 +126,10 @@ namespace Radios.Tests
             string body = AdjustFreq;
             Assert.Contains("Entry.Delete(posInField, e.IsRepeat);", body);
             Assert.Contains("Entry.Backspace(posInField);", body);
-            Assert.Contains("if (key != Key.Delete) _entry?.OtherKey();", body);
+            // One rule for what breaks a double press, on the field's route
+            // and the row's notice alike (repair round 2).
+            Assert.Contains("if (BreaksDoubleDelete(key)) _entry?.OtherKey();", body);
+            Assert.Contains("internal static bool BreaksDoubleDelete(Key key) => key != Key.Delete && !IsModifierOnly(key);", Handlers);
             int other = body.IndexOf("_entry?.OtherKey();", StringComparison.Ordinal);
             Assert.True(other < body.IndexOf("Entry.Delete(", StringComparison.Ordinal));
             string all = Handlers;

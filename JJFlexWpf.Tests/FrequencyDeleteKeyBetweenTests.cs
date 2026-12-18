@@ -114,4 +114,50 @@ public sealed class FrequencyDeleteKeyBetweenTests : System.IDisposable
             Assert.True(rig.Entry!.Cleared);
         });
     }
+    // Repair round 2, the entry recheck's noted edge: the row's notice and
+    // the field's handler judged a lone modifier differently. One rule now:
+    // a modifier pressed alone is half of a chord, not a key between, on
+    // either route.
+
+    [Theory]
+    [InlineData(Key.LeftShift)]
+    [InlineData(Key.RightShift)]
+    [InlineData(Key.LeftCtrl)]
+    [InlineData(Key.RightCtrl)]
+    public void A_modifier_alone_that_reaches_the_field_is_not_a_key_between(Key modifier)
+    {
+        FrequencyRowRig.OnSta(() =>
+        {
+            var rig = OnDigit();
+            rig.Route(Key.Delete);
+            rig.Route(modifier);                           // nobody takes it: it reaches the field's handler
+            rig.Route(Key.Delete);
+            Assert.True(rig.Entry!.Cleared);
+        });
+    }
+
+    [Fact]
+    public void A_letter_that_reaches_the_field_still_breaks_the_double_press()
+    {
+        // Control on the same route: a key that is not a modifier, and that
+        // nothing takes first, still counts as a key between.
+        FrequencyRowRig.OnSta(() =>
+        {
+            var rig = OnDigit();
+            rig.Route(Key.Delete);
+            rig.Route(Key.J);
+            rig.Route(Key.Delete);
+            Assert.False(rig.Entry!.Cleared);
+        });
+    }
+
+    [Fact]
+    public void Both_routes_ask_the_same_question()
+    {
+        foreach (Key k in new[] { Key.LeftShift, Key.RightShift, Key.LeftCtrl, Key.RightCtrl,
+                     Key.LeftAlt, Key.RightAlt, Key.LWin, Key.RWin, Key.Delete })
+            Assert.False(FreqOutHandlers.BreaksDoubleDelete(k), k + " should not break a double Delete");
+        foreach (Key k in new[] { Key.J, Key.PageDown, Key.F5, Key.Up, Key.D5, Key.Back, Key.Enter })
+            Assert.True(FreqOutHandlers.BreaksDoubleDelete(k), k + " should break a double Delete");
+    }
 }

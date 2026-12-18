@@ -472,15 +472,22 @@ public class FreqOutHandlers
     /// <summary>
     /// A key reached the slice row (<see cref="FrequencyDisplay.KeyReachedRow"/>),
     /// whoever then takes it: the window, the command registry, the slice
-    /// row's own keys or the field. Anything but Delete breaks a double
-    /// Delete (design 4.6, "no other key between"; #1429 repair round 1). A
-    /// modifier pressed on its own is half of a chord, not a key between.
+    /// row's own keys or the field. Whether it breaks a double Delete is
+    /// <see cref="BreaksDoubleDelete"/>'s to say.
     /// </summary>
     public void KeyReachedRow(Key key)
     {
-        if (key == Key.Delete || IsModifierOnly(key)) return;
-        _entry?.OtherKey();
+        if (BreaksDoubleDelete(key)) _entry?.OtherKey();
     }
+
+    /// <summary>
+    /// Whether a key, reaching the slice row or the Frequency field, is a key
+    /// between two Deletes (design 4.6, "no other key between"; #1429 repair
+    /// round 1). Anything but Delete is, except a modifier pressed on its own,
+    /// which is half of a chord. The row's notice and the field's handler both
+    /// ask this, so the two routes cannot disagree (repair round 2).
+    /// </summary>
+    internal static bool BreaksDoubleDelete(Key key) => key != Key.Delete && !IsModifierOnly(key);
 
     internal static bool IsModifierOnly(Key key) => key is Key.LeftShift or Key.RightShift
         or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
@@ -512,8 +519,9 @@ public class FreqOutHandlers
 
         // Two Deletes are a double press only with no other key between. The
         // row's own notice (KeyReachedRow) says so for every key, this one
-        // included; kept here for a key routed to the field directly.
-        if (key != Key.Delete) _entry?.OtherKey();
+        // included; kept here for a key routed to the field directly, and
+        // judged by the same rule.
+        if (BreaksDoubleDelete(key)) _entry?.OtherKey();
 
         // Position within frequency field (0 = leftmost digit = highest significance)
         int fieldStart = _window.FreqOut.GetFieldPosition("Freq");
