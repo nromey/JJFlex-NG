@@ -1251,9 +1251,15 @@ public class FreqOutHandlers
     public void FieldLeft(string fromKey, string? toKey)
     {
         OffsetFieldLeft(fromKey, toKey);
-        if (!LeavingEndsNumberEntry(fromKey, toKey) || !FrequencyEntryPending) return;
-        Tracing.TraceLine("FreqOutHandlers: left the Frequency field with a typed change pending; cancelled", TraceLevel.Info);
-        _entry!.FieldLeft();
+        if (!LeavingEndsNumberEntry(fromKey, toKey) || _entry == null) return;
+        // Leaving always ends amounts (Q6), whether or not a change is
+        // pending: an amount that already applied, or plus with no digit yet,
+        // leaves the mode on and the next digit after a round trip would add
+        // rather than overtype (repair round 1, the Codex check's blocker 1).
+        // The cancellation, and its words, only when a change was pending.
+        if (FrequencyEntryPending)
+            Tracing.TraceLine("FreqOutHandlers: left the Frequency field with a typed change pending; cancelled", TraceLevel.Info);
+        _entry.FieldLeft();
     }
 
     /// <summary>

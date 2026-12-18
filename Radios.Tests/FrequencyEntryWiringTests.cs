@@ -107,7 +107,10 @@ namespace Radios.Tests
             string display = Read("JJFlexWpf", "Controls", "FrequencyDisplay.xaml.cs");
             Assert.Contains("FrequencyPlaceRested?.Invoke(offset);", SourceMember.CSharpBlock(display, "private void NoteFrequencyPlace()"));
             string left = SourceMember.CSharpBlock(Handlers, "public void FieldLeft(string fromKey, string? toKey)");
-            Assert.Contains("_entry!.FieldLeft();", left);
+            Assert.Contains("_entry.FieldLeft();", left);
+            // Leaving ends amounts whether or not a change is pending (Q6,
+            // repair round 1): the call is not behind the pending question.
+            Assert.DoesNotContain("|| !FrequencyEntryPending) return;", left);
         }
 
         /// <summary>

@@ -16,7 +16,7 @@ namespace JJFlexWpf.Tests;
 /// The Home slice row wired as the window wires it, without a window: a real
 /// <see cref="FrequencyDisplay"/>, never hosted, and the real
 /// <see cref="FreqOutHandlers"/> attached through the window's own
-/// <c>EnsureFreqOutHandlers</c>, so a key goes display, then
+/// <c>EnsureFreqOutHandlers</c>, so a key goes display (its PreviewKeyDown), then
 /// <c>FreqOut_FieldKeyDown</c>, then the field's handler, exactly as in the
 /// app (#1429, repair round 1).
 /// </summary>
@@ -37,8 +37,10 @@ namespace JJFlexWpf.Tests;
 /// </remarks>
 internal sealed class FrequencyRowRig
 {
-    private static readonly MethodInfo RouteKey = typeof(FrequencyDisplay).GetMethod("RouteKey", BindingFlags.NonPublic | BindingFlags.Instance)
-        ?? throw new InvalidOperationException("FrequencyDisplay has no RouteKey");
+    // The display's own key entry point, the PreviewKeyDown handler: it routes
+    // the key and raises FieldLeft when the caret ends on another field.
+    private static readonly MethodInfo PreviewKeyDown = typeof(FrequencyDisplay).GetMethod("DisplayBox_PreviewKeyDown", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("FrequencyDisplay has no DisplayBox_PreviewKeyDown");
 
     public readonly FrequencyDisplay Row;
     public readonly MainWindow Window;
@@ -70,6 +72,9 @@ internal sealed class FrequencyRowRig
             .SetValue(Window, Dispatcher.CurrentDispatcher);
         Window.FreqOut = Row;
         Rig = (FlexBase)RuntimeHelpers.GetUninitializedObject(typeof(FlexBase));
+        // Reads as connected, so a typed change holds across its keys; there
+        // is still no radio behind it, and nothing is ever sent to one.
+        SetRigField("_IsConnected", true);
         Window.RigControl = Rig;
         typeof(MainWindow).GetMethod("EnsureFreqOutHandlers", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(Window, null);
@@ -79,6 +84,11 @@ internal sealed class FrequencyRowRig
         Handlers.FormatFreq = FormatDial;
         ShowRadio();
     }
+
+    /// <summary>Set one of the stand-in radio's private fields (its connection flag, its slice).</summary>
+    public void SetRigField(string name, object value) =>
+        (typeof(FlexBase).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new InvalidOperationException("FlexBase has no field " + name)).SetValue(Rig, value);
 
     /// <summary>The dial as the app shows it, right-aligned in the field: 7.150.000.</summary>
     public static string FormatDial(string hzText)
@@ -112,7 +122,7 @@ internal sealed class FrequencyRowRig
         var e = new KeyEventArgs(Keyboard.PrimaryDevice, new NoSource(), 0, key) { RoutedEvent = Keyboard.KeyDownEvent };
         if (repeat)
             typeof(KeyEventArgs).GetField("_isRepeat", BindingFlags.NonPublic | BindingFlags.Instance)?.SetValue(e, true);
-        RouteKey.Invoke(Row, new object[] { e });
+        PreviewKeyDown.Invoke(Row, new object[] { Row, e });
     }
 
     /// <summary>The typed change the handler holds, or null before the first.</summary>
