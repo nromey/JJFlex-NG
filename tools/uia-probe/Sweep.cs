@@ -147,6 +147,12 @@ internal static class Sweep
         // volume mode itself.)
         ["AudioLayer"] = "inside the audio layer (Ctrl+J, V)",
         ["FilterLayer"] = "inside the filter layer (Ctrl+J, F)",
+        // #1429 step 8: the noise layer's rows were missing here (pre-existing),
+        // and the tuning and band layers are new; all three are bare keys that
+        // mean something only inside their layer.
+        ["NoiseLayer"] = "inside the noise layer (Ctrl+J, N)",
+        ["TuningLayer"] = "inside the tuning layer (Ctrl+J, T)",
+        ["BandLayer"] = "inside the band layer (Ctrl+J, B)",
     };
 
     /// <summary>
