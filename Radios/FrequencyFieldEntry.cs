@@ -40,6 +40,15 @@ namespace Radios
             public Func<object?> Connection { get; init; } = () => null;
             /// <summary>Which slice is active now.</summary>
             public Func<int> Slice { get; init; } = () => -1;
+            /// <summary>
+            /// What the field tunes now, as an identity compared with
+            /// <see cref="object.Equals(object?)"/>: receive or transmit, the
+            /// slice objects, the connection (repair round 1). An entry
+            /// belongs to the target it began on and ends, "Cancelled", when it
+            /// changes, at an equal frequency too. Null when there is none to
+            /// compare, which compares equal to null.
+            /// </summary>
+            public Func<object?> Target { get; init; } = () => null;
             /// <summary>Show a frequency in the field.</summary>
             public Action<ulong> Show { get; init; } = _ => { };
             /// <summary>Put the cursor on a place.</summary>
@@ -92,6 +101,7 @@ namespace Radios
         private long _generation;
         private object? _connection;
         private int _slice;
+        private object? _target;
         private bool _movingCaret;
         private long? _lastDeleteMs;
         private long _lastClearedKeyMs;
@@ -436,13 +446,15 @@ namespace Radios
             StartPlace = place;
             _connection = _h.Connection();
             _slice = _h.Slice();
+            _target = _h.Target();
         }
 
         private bool StillValid()
         {
             var now = _h.Connection();
             return now != null && ReferenceEquals(now, _connection)
-                && _h.Slice() == _slice && _h.RadioHz() == StartHz;
+                && _h.Slice() == _slice && Equals(_h.Target(), _target)
+                && _h.RadioHz() == StartHz;
         }
 
         private void RestartPause(int atLeastMs = 0)

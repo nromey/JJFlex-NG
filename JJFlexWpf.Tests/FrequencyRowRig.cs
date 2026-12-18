@@ -82,7 +82,25 @@ internal sealed class FrequencyRowRig
         Handlers.GetRXFrequency = () => RadioHz;
         Handlers.SetRXFrequency = hz => { Sent.Add(hz); RadioHz = hz; };
         Handlers.FormatFreq = FormatDial;
+        // T shows the transmit frequency, as the app wires it (ApplicationEvents).
+        Handlers.GetShowXmitFrequency = () => Rig.ShowingXmitFrequency;
+        Handlers.SetShowXmitFrequency = v => Rig.ShowingXmitFrequency = v;
         ShowRadio();
+    }
+
+    /// <summary>
+    /// Give the stand-in radio <paramref name="count"/> slices (uninitialized
+    /// FlexLib objects, never connected), receive and transmit on the first.
+    /// </summary>
+    public List<Flex.Smoothlake.FlexLib.Slice> GiveSlices(int count)
+    {
+        var slices = new List<Flex.Smoothlake.FlexLib.Slice>();
+        for (int i = 0; i < count; i++)
+            slices.Add((Flex.Smoothlake.FlexLib.Slice)RuntimeHelpers.GetUninitializedObject(typeof(Flex.Smoothlake.FlexLib.Slice)));
+        SetRigField("mySlices", slices);
+        SetRigField("_RXVFO", 0);
+        SetRigField("_TXVFO", 0);
+        return slices;
     }
 
     /// <summary>Set one of the stand-in radio's private fields (its connection flag, its slice).</summary>

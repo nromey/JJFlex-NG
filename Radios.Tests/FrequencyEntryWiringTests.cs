@@ -161,7 +161,11 @@ namespace Radios.Tests
             Assert.DoesNotContain("_stepMultiplier", all);
             Assert.DoesNotContain("_inStepEntry", all);
             Assert.DoesNotContain("_stepBuffer", all);
-            Assert.Contains("public void FrequencyEntryConnected() => _entry?.AmountsOff();", all);
+            string connected = SourceMember.CSharpBlock(all, "public void FrequencyEntryConnected()");
+            Assert.Contains("_entry?.AmountsOff();", connected);
+            // A change typed for the connection that went ends first, with words (repair round 1).
+            Assert.True(connected.IndexOf("_entry?.Watch();", StringComparison.Ordinal) is int w && w >= 0
+                && w < connected.IndexOf("_entry?.AmountsOff();", StringComparison.Ordinal));
             string power = Main;
             int reset = power.IndexOf("if (wasOff) FreqOut.ResetFrequencyPlace();", StringComparison.Ordinal);
             int off = power.IndexOf("if (wasOff) _freqOutHandlers?.FrequencyEntryConnected();", StringComparison.Ordinal);

@@ -660,6 +660,10 @@ public class FreqOutHandlers
                     if (GetShowXmitFrequency != null && SetShowXmitFrequency != null)
                     {
                         SetShowXmitFrequency(!GetShowXmitFrequency());
+                        // A typed change belongs to the frequency it was typed
+                        // over; showing the other one ends it now, not at the
+                        // next poll (repair round 1).
+                        _entry?.Watch();
                         e.Handled = true;
                     }
                 }
@@ -998,6 +1002,10 @@ public class FreqOutHandlers
         RadioHz = () => GetRXFrequency?.Invoke() ?? 0,
         Connection = () => Rig is { IsConnected: true } rig ? rig : null,
         Slice = () => Rig?.RXVFO ?? -1,
+        // The entry belongs to what it was typed for: receive or transmit, the
+        // slice objects, the connection (repair round 1). T, a transmit
+        // designation change, a slice change or a reconnect ends it.
+        Target = () => Rig?.TuningTargetToken(),
         Show = ShowInFrequencyField,
         PutCaret = place => _window.FreqOut.SelectionStart = _window.FreqOut.GetFieldPosition("Freq") + place,
         Apply = SendTypedTune,
@@ -1052,7 +1060,14 @@ public class FreqOutHandlers
     public void WatchFrequencyEntry() => _entry?.Watch();
 
     /// <summary>A radio connected: amounts turn off (Q6), so the mode is never found still on later.</summary>
-    public void FrequencyEntryConnected() => _entry?.AmountsOff();
+    public void FrequencyEntryConnected()
+    {
+        // A change typed before the radio went away was typed for that
+        // connection: it ends, "Cancelled", rather than surviving into this
+        // one (repair round 1).
+        _entry?.Watch();
+        _entry?.AmountsOff();
+    }
 
     /// <summary>
     /// The cleared field's typed text, left-aligned, with the caret after it
