@@ -84,6 +84,9 @@ namespace Radios.Tests
             Assert.Contains("FieldLeft?.Invoke(before, after);", preview);
             string lost = Body(display, "private void DisplayBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)");
             Assert.Contains("FieldLeft?.Invoke(field, null);", lost);
+            // A pointer leaving the field is a departure too (repair round 1;
+            // behaviour in JJFlexWpf.Tests/FrequencyPointerLeaveTests).
+            Assert.Contains("FieldLeft?.Invoke(was, now);", Body(display, "private void NoteCaretField()"));
             Assert.Contains("LostKeyboardFocus=\"DisplayBox_LostKeyboardFocus\"",
                 FieldKeyMapScan.ReadSource("JJFlexWpf/Controls/FrequencyDisplay.xaml"));
 
@@ -92,7 +95,7 @@ namespace Radios.Tests
 
             string left = Body(FieldKeyMapScan.ReadSource(Handlers), "public void FieldLeft(string fromKey, string? toKey)");
             Assert.Contains("LeavingEndsNumberEntry(fromKey, toKey)", left);
-            Assert.Contains("_entry!.FieldLeft();", left);
+            Assert.Contains("_entry.FieldLeft();", left);
         }
 
         [Fact]
