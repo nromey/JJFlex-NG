@@ -251,6 +251,7 @@ namespace Radios
         private bool RequestTune(Slice slice, ulong value, bool selectedTune, string what)
         {
             var answered = TakeTuneAnswer();   // J28: a typed tune's waiter, or null
+            t_lastRequest = null;              // set below only for an admitted request (repair round 2, repair 2)
             if (slice.Lock)
             {
                 Tracing.TraceLine(what + ": slice " + slice.Letter + " is locked, so its tune to " + value
@@ -260,6 +261,10 @@ namespace Radios
                 return false;
             }
             long id = EchoGuardFor(slice).Requested(value);
+            // The request as an object with a fate, outstanding until answered
+            // (#1429, the steps 6 to 8 repair round 2, repair 2): settled in
+            // AnswerTune, where every answer to this id already arrives.
+            var request = NoteRequestMade(slice, id, value);
             if (answered != null) answered.Hz = value;   // what the typed entry asked for (round five, T1)
             WaitForTuneAnswer(slice, id, answered);
             // The optimistic value is held WITH the slice it is written to, in
@@ -297,6 +302,7 @@ namespace Radios
             // not yet heard is retired so it is not salvaged after it (R3).
             RetireTuneCorrection("a newer tune");
             t_tuneRefusal = TuneRefusal.None;
+            t_lastRequest = request;
             return true;
         }
 
@@ -527,12 +533,17 @@ namespace Radios
         /// </summary>
         private void PublishReply(Slice slice, double mhz)
         {
+            // Our own publication: its Freq notification is not the radio's
+            // report (repair round 2, repair 2).
+            bool was = t_ownFrequencyNotice;
+            t_ownFrequencyNotice = true;
             try { slice.AcceptTuneReply(mhz); }
             catch (System.Exception ex)
             {
                 Tracing.TraceLine("tune reply: slice " + slice.Letter + ": publishing " + mhz + " threw: " + ex.Message,
                     System.Diagnostics.TraceLevel.Warning);
             }
+            finally { t_ownFrequencyNotice = was; }
         }
 
         /// <summary>
@@ -577,7 +588,9 @@ namespace Radios
             System.Threading.Interlocked.Increment(ref ReconcileRuns);
             // The handler re-checks the roster under its lock before it writes
             // a cache (repair round 10); this check only saves the work.
-            try { slicePropertyChangedHandler(slice, new System.ComponentModel.PropertyChangedEventArgs("Freq")); }
+            // A rerun of the handler on FlexLib's own number, not a report
+            // (repair round 2, repair 2).
+            try { AsOwnFrequencyNotice(() => slicePropertyChangedHandler(slice, new System.ComponentModel.PropertyChangedEventArgs("Freq"))); }
             catch (System.Exception ex)
             {
                 Tracing.TraceLine("tune reconcile: slice " + slice.Letter + ": " + ex.Message, System.Diagnostics.TraceLevel.Warning);
@@ -913,6 +926,10 @@ namespace Radios
         /// </summary>
         private bool AnswerTune(Slice slice, long id, TuneAnswer answer)
         {
+            // Every final answer to a request of ours comes through here,
+            // waiter or not: the request's fate (repair round 2, repair 2).
+            if (answer != TuneAnswer.NoAnswerYet)
+                SettleRequest(slice, id, answer == TuneAnswer.Accepted ? RequestFate.Accepted : RequestFate.Refused);
             TypedTune tell;
             lock (_tuneWaiters)
             {

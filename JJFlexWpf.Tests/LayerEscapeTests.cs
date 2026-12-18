@@ -332,6 +332,128 @@ public sealed class LayerEscapeTests : IDisposable
         Assert.True(refused >= 0 && noted > refused, "only an admitted channel stop is the window's own tune");
     }
 
+    // ---------------- Repair round 2, repair 2: provenance, not numbers ----------------
+    //
+    // The layers recheck of repair round 1 (Codex's blocker 1): the layer kept
+    // every number it had asked for, and a number is not proof the layer set
+    // the frequency on the slice now. Its two reproductions, in both layers.
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_client_s_move_back_to_an_earlier_step_of_the_layer_is_left_alone(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        Move(commands, layer);
+        s.AnswerLastTune(ok: true);
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+        Assert.NotEqual(tunes[0].Hz, tunes[1].Hz);
+
+        // Another client steps back to the layer's first step.
+        s.Reports(0, tunes[0].Hz / 1_000_000d);
+        Assert.Equal(tunes[0].Hz, s.Rig.RXFrequency);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(2, s.Tunes().Count);                       // nothing written over the other client's move
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_client_s_move_to_the_number_of_a_refused_step_is_left_alone(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        ulong asked = s.Tunes().Single().Hz;
+        s.AnswerLastTune(ok: false);                            // the radio refuses the layer's step
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+
+        s.Reports(0, asked / 1_000_000d);                       // another client tunes to that very number
+        Assert.Equal(asked, s.Rig.RXFrequency);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());                               // only the refused step, no restore
+    }
+
+    /// <summary>
+    /// A refused request never counts as the layer's, even with no report
+    /// from elsewhere: another door of ours (here the Ctrl+F box's tune) puts
+    /// the slice on the number of the layer's refused step, and Escape leaves
+    /// it. The reachability control for the fate check, which the report
+    /// check otherwise stands in front of.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_door_s_tune_to_the_number_of_a_refused_step_is_not_the_layer_s(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        ulong asked = s.Tunes().Single().Hz;
+        s.AnswerLastTune(ok: false);
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+
+        s.Tuning.TuneTypedFrequency(asked);                     // not one of the layer's keys
+        s.AnswerLastTune(ok: true);
+        Assert.Equal(asked, s.Rig.RXFrequency);
+        Assert.Equal(2, s.Tunes().Count);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(2, s.Tunes().Count);
+    }
+
+    /// <summary>
+    /// The radio's echo of the layer's own step, while that step is still
+    /// outstanding, is the answer to it and not a move from elsewhere: Escape
+    /// still puts back.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void The_echo_of_the_layer_s_own_pending_step_is_the_layer_s(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        ulong asked = s.Tunes().Single().Hz;
+        s.Reports(0, asked / 1_000_000d);                       // the radio reports our own step, unanswered yet
+        Assert.Equal(asked, s.Rig.RXFrequency);
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+        Assert.Equal((0, 14_100_000UL), tunes[1]);
+    }
+
+    /// <summary>
+    /// The positive controls for the provenance cases above: Escape pressed while the
+    /// layer's own steps are still on their way, one or two of them, still
+    /// puts the opening frequency back, because nothing but the layer has
+    /// moved the slice.
+    /// </summary>
+    [Theory]
+    [InlineData("T", 1)]
+    [InlineData("T", 2)]
+    [InlineData("B", 1)]
+    [InlineData("B", 2)]
+    public void Escape_before_the_layer_s_own_steps_are_answered_still_puts_back(string layer, int steps)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        for (int i = 0; i < steps; i++) Move(commands, layer);
+        Assert.Equal(steps, s.Tunes().Count);
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        var tunes = s.Tunes();
+        Assert.Equal(steps + 1, tunes.Count);
+        Assert.Equal((0, 14_100_000UL), tunes[^1]);
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
     // ---------------- Controls ----------------
 
     [Theory]

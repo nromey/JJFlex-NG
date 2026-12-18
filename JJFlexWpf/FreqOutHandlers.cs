@@ -992,6 +992,29 @@ public class FreqOutHandlers
     {
         OwnTunes++;
         LastOwnTuneHz = hz;
+        // The request itself, with its fate (#1429, the steps 6 to 8 repair
+        // round 2, repair 2): read right after the set that made it. Null when
+        // the rig said nothing about it.
+        var rig = Rig;
+        _ownRequests.Add(rig?.TuneAdmittedHere == true ? rig.LastTuneRequestHere : null);
+        if (_ownRequests.Count > OwnRequestsKept) _ownRequests.RemoveAt(0);
+    }
+
+    /// <summary>How many of the window's own requests <see cref="OwnTuneRequestsSince"/> can return.</summary>
+    internal const int OwnRequestsKept = 32;
+
+    private readonly List<FlexBase.TuneRequest?> _ownRequests = new();
+
+    /// <summary>
+    /// The requests behind the window's own tunes since <see cref="OwnTunes"/>
+    /// read <paramref name="ownTunes"/>, oldest first; an entry is null where
+    /// the rig named no request. A JJ key layer keeps these around each key,
+    /// so its Escape knows which requests were its own and what became of each.
+    /// </summary>
+    internal IReadOnlyList<FlexBase.TuneRequest?> OwnTuneRequestsSince(long ownTunes)
+    {
+        int n = (int)Math.Clamp(OwnTunes - ownTunes, 0, _ownRequests.Count);
+        return _ownRequests.GetRange(_ownRequests.Count - n, n);
     }
 
     /// <summary>

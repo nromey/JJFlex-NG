@@ -29,6 +29,17 @@ namespace JJFlexWpf;
 /// does, so "put back" is said only on the radio's acknowledgement.</para>
 /// <para>Leaving another client's move alone, rather than putting the layer's
 /// opening frequency back over it, is a builder's choice for Noel.</para>
+/// <para><b>Repair round 2, repair 2 (the layers recheck's blocker 1).</b> The
+/// numbers the layer asked for were not proof that it set the frequency now
+/// on the slice: after two steps, another client stepping back to the first
+/// step's number passed, and so did another client tuning to the number of a
+/// step the radio had refused. So the layer now keeps its own REQUESTS, each
+/// with its fate (<see cref="FlexBase.TuneRequest"/>), and a mark on the exact
+/// slice it tunes (<see cref="FlexBase.FrequencyProvenanceMark"/>). Escape
+/// leaves the slice alone when the radio has reported it, since the mark, on
+/// a frequency that answers no request of ours still outstanding, and when the
+/// slice is not on the number of one of the layer's own requests, pending or
+/// accepted. A refused request never counts. No clock is consulted.</para>
 /// </remarks>
 internal sealed class LayerFrequencyUndo
 {
@@ -57,8 +68,11 @@ internal sealed class LayerFrequencyUndo
     private readonly FreqOutHandlers _tuning;
     private readonly FlexBase.TuneTarget _target;
     private object _token = null!;
+    private object _mark = null!;
     private ulong? _openHz;
-    private readonly HashSet<ulong> _own = new();
+    private readonly List<FlexBase.TuneRequest> _own = new();
+    /// <summary>An own tune whose request the rig did not name: nothing can vouch for it.</summary>
+    private bool _ownUnvouched;
 
     /// <param name="rig">The rig the layer opened on.</param>
     /// <param name="tuning">The window's tuning handlers, whose own tunes are counted.</param>
@@ -74,8 +88,10 @@ internal sealed class LayerFrequencyUndo
     private void Seed()
     {
         _token = _rig.TuningTargetToken();
+        _mark = _rig.FrequencyProvenanceMark(_target);
         _openHz = _tuning.FrequencyOf(_target);
         _own.Clear();
+        _ownUnvouched = false;
     }
 
     /// <summary>The frequency Escape would put back, or null with nothing to compare.</summary>
@@ -88,7 +104,11 @@ internal sealed class LayerFrequencyUndo
     {
         long before = _tuning.OwnTunes;
         bool handled = run();
-        if (_tuning.OwnTunes != before) _own.Add(_tuning.LastOwnTuneHz);
+        foreach (var request in _tuning.OwnTuneRequestsSince(before))
+        {
+            if (request == null) _ownUnvouched = true;
+            else _own.Add(request);
+        }
         return handled;
     }
 
@@ -105,22 +125,31 @@ internal sealed class LayerFrequencyUndo
     /// <summary>
     /// Escape's frequency part. Writes only when the layer itself moved the
     /// slice, the slice is still the one it opened on, and it is still on a
-    /// frequency the layer asked for. <paramref name="later"/> is called on the
-    /// window's thread with the radio's answer when it is not known at once.
+    /// frequency the layer asked for and the radio has not refused, with no
+    /// report from elsewhere since the layer opened (repair round 2, repair 2).
+    /// <paramref name="later"/> is called on the window's thread with the
+    /// radio's answer when it is not known at once.
     /// </summary>
     internal Back PutBack(Action<Back> later)
     {
-        if (_own.Count == 0 || _openHz is not ulong hz) return Back.Unchanged;
+        if ((_own.Count == 0 && !_ownUnvouched) || _openHz is not ulong hz) return Back.Unchanged;
         if (!Equals(_rig.TuningTargetToken(), _token))
         {
             Tracing.TraceLine("LayerFrequencyUndo: the slice changed since the layer opened; nothing put back", TraceLevel.Info);
             return Back.TargetChanged;
         }
+        if (_rig.ReportedFromElsewhereSince(_mark))
+        {
+            Tracing.TraceLine("LayerFrequencyUndo: the radio reported the slice on a frequency no request of ours"
+                + " answers since the layer opened; left where it is", TraceLevel.Info);
+            return Back.MovedElsewhere;
+        }
         ulong? now = _tuning.FrequencyOf(_target);
         if (now == hz) return Back.Unchanged;
-        if (now is not ulong n || !_own.Contains(n))
+        if (now is not ulong n || !_own.Exists(r => r.Hz == n && r.Fate != FlexBase.RequestFate.Refused))
         {
-            Tracing.TraceLine("LayerFrequencyUndo: the slice moved to " + now + ", which the layer never asked for; left there", TraceLevel.Info);
+            Tracing.TraceLine("LayerFrequencyUndo: the slice is on " + now + ", which no request of the layer's"
+                + " still pending or accepted asked for; left there", TraceLevel.Info);
             return Back.MovedElsewhere;
         }
 

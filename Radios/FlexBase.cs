@@ -5976,6 +5976,11 @@ namespace Radios
                             if (System.Threading.Volatile.Read(ref _returnStatusLive) != 0 && ReferenceEquals(s, SelectedSliceNow()))
                                 RetireReturnStatus("the selected slice's frequency changed");
                             ulong echoed = LibFreqtoLong(s.Freq);
+                            // The radio's report, unless we raised this
+                            // ourselves: counted as a move from elsewhere when
+                            // it answers no request of ours still outstanding
+                            // (#1429, the steps 6 to 8 repair round 2, repair 2).
+                            if (!t_ownFrequencyNotice) NoteFrequencyReport(s, echoed);
                             // This slice's own guard, asked ONCE for both
                             // caches (repair round 3): one slice, one answer.
                             // Our tunes no longer go through FlexLib's setter
