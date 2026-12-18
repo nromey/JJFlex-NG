@@ -171,7 +171,9 @@ namespace Radios.Tests
             Assert.DoesNotContain("connect.tune.tuned_to", globals);
 
             string handlers = Read("JJFlexWpf", "FreqOutHandlers.cs");
-            Assert.Contains("public void TuneTypedFrequency(ulong freqHz) => SendTypedTune(freqHz);", handlers);
+            // The box tunes the receive slice, as it did before step 6 (the
+            // steps 6 to 8 repair round, the entry check's blocker 1).
+            Assert.Contains("public void TuneTypedFrequency(ulong freqHz) => SendTypedTune(freqHz, FlexBase.TuneTarget.Receive);", handlers);
         }
 
         /// <summary>
@@ -183,8 +185,10 @@ namespace Radios.Tests
         {
             string window = Read("JJFlexWpf", "MainWindow.xaml.cs");
             string wiring = Between(window, "private void WireLoggingRadioPane()", "/// Show the WPF RadioInfoDialog");
-            Assert.Contains("LoggingRadioPane.TuneByStep = (coarse, direction) => FreqHandlers?.TuneByStep(coarse, direction);", wiring);
-            Assert.Contains("LoggingRadioPane.EnterFrequency = () => KeyCommandsRef?.Context.WriteFreq();", wiring);
+            // The pane tunes the receive slice it shows (the steps 6 to 8 repair
+            // round, the entry check's blocker 1; TuningDoorTargetTests drives it).
+            Assert.Contains("pane.TuneByStep = (coarse, direction) => FreqHandlers?.TuneByStep(coarse, direction, FlexBase.TuneTarget.Receive);", wiring);
+            Assert.Contains("pane.EnterFrequency = () => KeyCommandsRef?.Context.WriteFreq();", wiring);
             Assert.DoesNotContain("RigControl.RXFrequency =", wiring);   // no direct write to the radio
             Assert.DoesNotContain("FreqInputDialog", wiring);
 

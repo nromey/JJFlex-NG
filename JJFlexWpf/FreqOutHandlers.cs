@@ -347,15 +347,20 @@ public class FreqOutHandlers
     /// it sends ONE tune, to the pending value plus the step (Q10).</para>
     /// <para>A held key writes once per key repeat, exactly as a held plain Up
     /// does today; the write path is not this method's to change.</para>
+    /// <para><paramref name="target"/> is the door's (#1429 repair round, the
+    /// entry check's blocker 1): Home's fields tune what they show, the
+    /// Logging pane tunes the receive slice it shows. A typed change waiting on
+    /// the Frequency field belongs to what that field shows, so only a step of
+    /// the shown frequency can end it with one tune.</para>
     /// </remarks>
-    public void TuneByStep(bool coarse, int direction)
+    public void TuneByStep(bool coarse, int direction, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || direction == 0) return;
         long step = coarse ? _coarseStep : _fineStep;
         // During a typed change on the Frequency field: one tune, to the typed
         // value plus the step (Q10).
-        if (_entry?.TuningKey(direction > 0 ? step : -step) == true) return;
-        TuneFreq(direction > 0 ? (ulong)step : unchecked((ulong)(-step)));
+        if (target == FlexBase.TuneTarget.Shown && _entry?.TuningKey(direction > 0 ? step : -step) == true) return;
+        TuneFreq(direction > 0 ? (ulong)step : unchecked((ulong)(-step)), target);
     }
 
     /// <summary>
@@ -796,13 +801,13 @@ public class FreqOutHandlers
         if (!e.Handled) AnnounceDeadHomeKey(field, e);
     }
 
-    private void TuneFreq(ulong delta)
+    private void TuneFreq(ulong delta, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || GetRXFrequency == null || SetRXFrequency == null) return;
-        ulong current = GetRXFrequency();
+        if (FrequencyOf(target) is not ulong current) return;
         ulong newFreq = current + delta;
         if (newFreq > 0 && newFreq < 100_000_000_000UL) // sanity limit
-            TuneFreqTo(current, newFreq);
+            TuneFreqTo(current, newFreq, target: target);
     }
 
     /// <summary>
@@ -817,12 +822,13 @@ public class FreqOutHandlers
     /// step, which keeps its own convention (a step refused on a locked slice
     /// is silent; one refused while transmitting is said once per press).
     /// </param>
-    private void TuneFreqTo(ulong current, ulong newFreq, bool sayEveryRefusal = false)
+    private void TuneFreqTo(ulong current, ulong newFreq, bool sayEveryRefusal = false,
+        FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || SetRXFrequency == null) return;
         // Spoken only when the rig admitted the tune (integration fix): a
         // locked or gone slice did not move, so its number is not said.
-        if (!TuneTo(newFreq))
+        if (!TuneTo(newFreq, target))
         {
             if (sayEveryRefusal) SayTuneRefused("the tuning step that ended a typed change");
             else SayStepRefusedWhileTransmitting();
@@ -830,7 +836,7 @@ public class FreqOutHandlers
         }
         if (_freqReadout)
         {
-            SpeakTuningDebounced(FormatFreqForSpeech(newFreq));
+            SpeakTuningDebounced(FormatFreqForSpeech(newFreq), target);
         }
         // A step is judged from where it started, not from the band
         // remembered at the last notice: a 60 m channel stop, a slice
@@ -880,7 +886,7 @@ public class FreqOutHandlers
     /// the current frequency is spoken (not the value from when the timer started).
     /// Debounce can be disabled via AudioOutputConfig.TuneDebounceEnabled.
     /// </summary>
-    private void SpeakTuningDebounced(string message)
+    private void SpeakTuningDebounced(string message, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         // Set suppression window so ShowFrequency doesn't double-speak
         TuningSpeechUntil = DateTime.UtcNow.AddMilliseconds(500);
@@ -914,10 +920,9 @@ public class FreqOutHandlers
                 await Task.Delay(debounceMs, token);
                 if (!token.IsCancellationRequested)
                 {
-                    var freqGetter = GetRXFrequency;
-                    if (freqGetter != null)
+                    if (FrequencyOf(target) is ulong now)
                     {
-                        var currentFreq = FormatFreqForSpeech(freqGetter());
+                        var currentFreq = FormatFreqForSpeech(now);
                         Radios.ScreenReaderOutput.Speak(currentFreq, VerbosityLevel.Terse, interrupt: true);
                     }
                     _firstTuneStep = true;
@@ -939,14 +944,30 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Ask the rig for <paramref name="hz"/> and say whether it was admitted
-    /// (integration fix). A rig that reports nothing about it (no answer on
-    /// this thread) counts as admitted, as before.
+    /// Ask the rig for <paramref name="hz"/> on <paramref name="target"/> and
+    /// say whether it was admitted (integration fix). A rig that reports
+    /// nothing about it (no answer on this thread) counts as admitted, as
+    /// before. The shown frequency goes through the window's own hook; the
+    /// receive slice is <see cref="FlexBase.Frequency"/>, which the Ctrl+F box
+    /// and the Logging pane always wrote (#1429 repair round, entry check).
     /// </summary>
-    private bool TuneTo(ulong hz)
+    private bool TuneTo(ulong hz, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
-        SetRXFrequency!(hz);
+        if (target == FlexBase.TuneTarget.Receive) Rig!.Frequency = hz;
+        else SetRXFrequency!(hz);
         return Rig?.TuneAdmittedHere != false;
+    }
+
+    /// <summary>
+    /// The frequency <paramref name="target"/> is on now, or null with no
+    /// radio: the shown one through the window's hook, or the receive slice's.
+    /// </summary>
+    public ulong? FrequencyOf(FlexBase.TuneTarget target)
+    {
+        var rig = Rig;
+        if (rig == null) return null;
+        if (target == FlexBase.TuneTarget.Receive) return rig.RXFrequency;
+        return GetRXFrequency?.Invoke();
     }
 
     /// <summary>
@@ -1067,7 +1088,9 @@ public class FreqOutHandlers
         Target = () => Rig?.TuningTargetToken(),
         Show = ShowInFrequencyField,
         PutCaret = place => _window.FreqOut.SelectionStart = _window.FreqOut.GetFieldPosition("Freq") + place,
-        Apply = SendTypedTune,
+        // The field's typed change tunes what the field shows (#1429 repair
+        // round, entry check: the target is the door's, chosen here).
+        Apply = hz => SendTypedTune(hz, FlexBase.TuneTarget.Shown),
         // The one tune a tuning key sends for a typed change (Q10). Refused, it
         // says why, whatever the cause: the typed change has already ended,
         // so a silent refusal would lose it (repair round 1).
@@ -1165,16 +1188,22 @@ public class FreqOutHandlers
     /// and says only what the radio did. The band-edge check runs with the
     /// answer, on the slice it was typed on.
     /// </summary>
-    public void TuneTypedFrequency(ulong freqHz) => SendTypedTune(freqHz);
+    /// <remarks>
+    /// The box tunes the RECEIVE slice, as it always did (#1429 repair round,
+    /// the entry check's blocker 1): before step 6 it wrote
+    /// <see cref="FlexBase.Frequency"/>, and sharing the answer machinery must
+    /// not move it to the transmit slice while T shows the transmit frequency.
+    /// </remarks>
+    public void TuneTypedFrequency(ulong freqHz) => SendTypedTune(freqHz, FlexBase.TuneTarget.Receive);
 
-    private void SendTypedTune(ulong freqHz)
+    private void SendTypedTune(ulong freqHz, FlexBase.TuneTarget target)
     {
         string display = FormatFreqForSpeech(freqHz);
         var rig = Rig;
         if (rig == null)
             SayTypedTuneSpeech(TypedTuneSpeech(FlexBase.TuneAnswer.Refused, Radios.ScreenReaderOutput.CurrentVerbosity));
         else
-            rig.TuneAwaitingAnswer(freqHz, (answer, tune) =>
+            rig.TuneAwaitingAnswer(freqHz, target, (answer, tune) =>
                 _window.Dispatcher.BeginInvoke(new Action(() => SayTypedTuneAnswer(answer, tune, display))));
     }
 
@@ -4173,12 +4202,16 @@ public class FreqOutHandlers
     /// Jump to a specific band. Uses band memory to restore last frequency
     /// for the current mode on that band.
     /// </summary>
-    public void BandJump(Bands.BandNames targetBand)
+    /// <param name="targetBand">The band.</param>
+    /// <param name="target">Which slice moves (#1429 repair round): the shown
+    /// frequency for the window's band keys, the receive slice for Home's Band
+    /// field and the band layer, which show and put back the receive slice.</param>
+    public void BandJump(Bands.BandNames targetBand, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || SetRXFrequency == null || GetRXFrequency == null) return;
 
         // Save current frequency to band memory before jumping
-        if (BandMemoryEnabled) SaveCurrentToBandMemory();
+        if (BandMemoryEnabled) SaveCurrentToBandMemory(target);
 
         string mode = Rig.Mode ?? "USB";
         ulong targetFreq;
@@ -4218,7 +4251,7 @@ public class FreqOutHandlers
         // jump refused (a locked slice, the radio transmitting, no slice)
         // changed nothing, and used to say a band the operator was not on.
         // The current frequency saved above stays saved; it is true.
-        if (!TuneTo(targetFreq))
+        if (!TuneTo(targetFreq, target))
         {
             SayTuneRefused("band jump to " + targetBand);
             return;
@@ -4252,11 +4285,11 @@ public class FreqOutHandlers
     /// <summary>
     /// Navigate to the next (+1) or previous (-1) band in the FlexBands list.
     /// </summary>
-    public void BandNavigate(int direction)
+    public void BandNavigate(int direction, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || GetRXFrequency == null) return;
 
-        ulong currentFreq = GetRXFrequency();
+        if (FrequencyOf(target) is not ulong currentFreq) return;
         var currentBandInfo = Bands.Query(currentFreq);
 
         int currentIndex = -1;
@@ -4283,7 +4316,7 @@ public class FreqOutHandlers
             return;
         }
 
-        BandJump(FlexBands[nextIndex]);
+        BandJump(FlexBands[nextIndex], target);
     }
 
     /// <summary>
@@ -4293,11 +4326,12 @@ public class FreqOutHandlers
     /// the list, as <see cref="BandNavigate"/> does, and does not jump: a jump
     /// to the band you are on would recall its band memory and move you.
     /// </summary>
-    public void BandToEnd(bool highest)
+    public void BandToEnd(bool highest, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || GetRXFrequency == null) return;
-        var target = highest ? HighestBand : LowestBand;
-        if (Bands.Query(GetRXFrequency())?.Band == target)
+        var end = highest ? HighestBand : LowestBand;
+        if (FrequencyOf(target) is not ulong now) return;
+        if (Bands.Query(now)?.Band == end)
         {
             string edge = Lexicon.Get(highest ? "settings.band.list_top" : "settings.band.list_bottom");
             Radios.ScreenReaderOutput.Speak(
@@ -4306,7 +4340,7 @@ public class FreqOutHandlers
                 subject: Radios.Speech.SpeechSubject.BandListEnd);
             return;
         }
-        BandJump(target);
+        BandJump(end, target);
     }
 
     /// <summary>The lowest and the highest band the band keys step through (160 m and 6 m).</summary>
@@ -4336,9 +4370,9 @@ public class FreqOutHandlers
     /// The band layer's S: the band and the frequency, changing nothing
     /// (design 9.4). DRAFT words (#1429 step 7).
     /// </summary>
-    public string DescribeBandAndFrequency()
+    public string DescribeBandAndFrequency(FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
-        ulong? hz = TuningFrequencyNow;
+        ulong? hz = FrequencyOf(target);
         if (hz is not ulong f) return Lexicon.Get("connect.command_needs_radio");
         string freq = FormatFreqForSpeech(f);
         var info = Bands.Query(f);
@@ -4350,11 +4384,11 @@ public class FreqOutHandlers
     /// <summary>
     /// Save the current frequency to band memory for the current band+mode.
     /// </summary>
-    private void SaveCurrentToBandMemory()
+    private void SaveCurrentToBandMemory(FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (BandMem == null || Rig == null || GetRXFrequency == null) return;
 
-        ulong freq = GetRXFrequency();
+        if (FrequencyOf(target) is not ulong freq) return;
         var bandInfo = Bands.Query(freq);
         if (bandInfo == null) return;
 

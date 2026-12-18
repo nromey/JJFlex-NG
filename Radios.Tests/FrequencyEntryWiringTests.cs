@@ -84,8 +84,8 @@ namespace Radios.Tests
         [Fact]
         public void A_tuning_key_during_an_entry_sends_its_one_tune_through_the_entry()
         {
-            string step = SourceMember.CSharpBlock(Handlers, "public void TuneByStep(bool coarse, int direction)");
-            int entry = step.IndexOf("if (_entry?.TuningKey(direction > 0 ? step : -step) == true) return;", StringComparison.Ordinal);
+            string step = SourceMember.CSharpBlock(Handlers, "public void TuneByStep(bool coarse, int direction, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)");
+            int entry = step.IndexOf("if (target == FlexBase.TuneTarget.Shown && _entry?.TuningKey(direction > 0 ? step : -step) == true) return;", StringComparison.Ordinal);
             int tune = step.IndexOf("TuneFreq(direction > 0", StringComparison.Ordinal);
             Assert.True(entry >= 0 && tune > entry, "the tuning chords tune from the radio during a typed change");
             Assert.Contains("if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));", AdjustFreq);
@@ -194,9 +194,9 @@ namespace Radios.Tests
         {
             string all = Handlers;
             Assert.Contains("PauseMs = () => _window.CurrentAudioConfig?.FrequencyApplyPauseMs ?? Radios.FrequencyApplyPause.DefaultMs,", all);
-            Assert.Contains("Apply = SendTypedTune,", all);
-            string send = SourceMember.CSharpBlock(all, "private void SendTypedTune(ulong freqHz)");
-            Assert.Contains("rig.TuneAwaitingAnswer(freqHz,", send);
+            Assert.Contains("Apply = hz => SendTypedTune(hz, FlexBase.TuneTarget.Shown),", all);
+            string send = SourceMember.CSharpBlock(all, "private void SendTypedTune(ulong freqHz, FlexBase.TuneTarget target)");
+            Assert.Contains("rig.TuneAwaitingAnswer(freqHz, target,", send);
         }
     }
 }

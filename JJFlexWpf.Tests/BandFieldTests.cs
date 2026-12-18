@@ -110,8 +110,11 @@ public sealed class BandFieldTests
         Assert.NotEqual(helpKey, Lexicon.Get(helpKey));
 
         string main = Source("JJFlexWpf", "MainWindow.xaml.cs");
-        Assert.Contains("FieldsPanel.BandStep = direction => _freqOutHandlers?.BandNavigate(direction);", main, StringComparison.Ordinal);
-        Assert.Contains("FieldsPanel.BandToEnd = highest => _freqOutHandlers?.BandToEnd(highest);", main, StringComparison.Ordinal);
+        // Through its doors, which move the receive slice the field shows (the
+        // steps 6 to 8 repair round; TuningDoorTargetTests drives them).
+        Assert.Contains("(FieldsPanel.BandStep, FieldsPanel.BandToEnd) = BandFieldDoors(() => _freqOutHandlers);", main, StringComparison.Ordinal);
+        Assert.Contains("handlers()?.BandNavigate(direction, FlexBase.TuneTarget.Receive)", main, StringComparison.Ordinal);
+        Assert.Contains("handlers()?.BandToEnd(highest, FlexBase.TuneTarget.Receive)", main, StringComparison.Ordinal);
     }
 
     private static string Source(params string[] parts)

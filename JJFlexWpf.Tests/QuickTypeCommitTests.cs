@@ -176,9 +176,9 @@ public sealed class QuickTypeCommitTests
         while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
         Assert.NotNull(dir);
         string text = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!.FullName, "JJFlexWpf", "FreqOutHandlers.cs"));
-        int jump = text.IndexOf("public void BandJump(Bands.BandNames targetBand)", System.StringComparison.Ordinal);
+        int jump = text.IndexOf("public void BandJump(Bands.BandNames targetBand, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)", System.StringComparison.Ordinal);
         Assert.True(jump > 0);
-        int tune = text.IndexOf("if (!TuneTo(targetFreq))", jump, System.StringComparison.Ordinal);
+        int tune = text.IndexOf("if (!TuneTo(targetFreq, target))", jump, System.StringComparison.Ordinal);
         Assert.True(tune > jump);
         string body = text.Substring(jump, tune - jump);
         Assert.Contains("SixtyMeterChannels.DefaultDialHz(", body, System.StringComparison.Ordinal);
@@ -234,13 +234,13 @@ public sealed class QuickTypeCommitTests
         string text = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!.FullName, "JJFlexWpf", "FreqOutHandlers.cs"));
         // The commit is SendTypedTune since #1429 (CommitQuickType went with
         // quick-type); the same rules hold for the one tune a typed change sends.
-        int commit = text.IndexOf("private void SendTypedTune(ulong freqHz)", System.StringComparison.Ordinal);
+        int commit = text.IndexOf("private void SendTypedTune(ulong freqHz, FlexBase.TuneTarget target)", System.StringComparison.Ordinal);
         int end = text.IndexOf("internal static (SixtyMeterChannels.ModeCorrection? Correction, string Arrival) QuickTypeCommitOutcome(", commit, System.StringComparison.Ordinal);
         Assert.True(commit > 0 && end > commit);
         string body = text.Substring(commit, end - commit);
-        Assert.Contains("TuneAwaitingAnswer(freqHz,", body, System.StringComparison.Ordinal);
+        Assert.Contains("TuneAwaitingAnswer(freqHz, target,", body, System.StringComparison.Ordinal);
         Assert.DoesNotContain("SetRXFrequency?.Invoke(freqHz)", body, System.StringComparison.Ordinal);
-        Assert.DoesNotContain("QuickTypeCommitOutcome(", body.Substring(0, body.IndexOf("TuneAwaitingAnswer(freqHz,", System.StringComparison.Ordinal)), System.StringComparison.Ordinal);
+        Assert.DoesNotContain("QuickTypeCommitOutcome(", body.Substring(0, body.IndexOf("TuneAwaitingAnswer(freqHz, target,", System.StringComparison.Ordinal)), System.StringComparison.Ordinal);
         int say = text.IndexOf("private void SayTypedTuneAnswer(", System.StringComparison.Ordinal);
         Assert.True(say > 0, "nothing says the radio's answer to a typed frequency");
         string sayBody = text.Substring(say, 2500);
@@ -270,7 +270,7 @@ public sealed class QuickTypeCommitTests
     {
         // A rig with no radio refuses at once, and hands back the tune it was for.
         FlexBase.TypedTune? got = null;
-        rig.TuneAwaitingAnswer(14_200_000, (answer, tune) => got = tune);
+        rig.TuneAwaitingAnswer(14_200_000, FlexBase.TuneTarget.Shown, (answer, tune) => got = tune);
         Assert.NotNull(got);
         return got!;
     }

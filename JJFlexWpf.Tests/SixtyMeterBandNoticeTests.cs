@@ -83,15 +83,15 @@ public sealed class SixtyMeterBandNoticeTests
     {
         AssertWindowless();
         string text = Source("JJFlexWpf", "FreqOutHandlers.cs");
-        int tune = text.IndexOf("private void TuneFreq(ulong delta)", StringComparison.Ordinal);
+        int tune = text.IndexOf("private void TuneFreq(ulong delta, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)", StringComparison.Ordinal);
         Assert.True(tune > 0);
         int end = text.IndexOf("\n    }", tune, StringComparison.Ordinal);
         string body = text.Substring(tune, end - tune);
-        Assert.Contains("ulong current = GetRXFrequency();", body, StringComparison.Ordinal);
+        Assert.Contains("if (FrequencyOf(target) is not ulong current) return;", body, StringComparison.Ordinal);
         // Since #1429 the step itself is TuneFreqTo, which a tuning key during
         // a typed change also uses (one tune from where the slice was): the
         // step hands TuneFreqTo its start, and TuneFreqTo hands it on.
-        Assert.Contains("TuneFreqTo(current, newFreq);", body, StringComparison.Ordinal);
+        Assert.Contains("TuneFreqTo(current, newFreq, target: target);", body, StringComparison.Ordinal);
         int to = text.IndexOf("private void TuneFreqTo(ulong current, ulong newFreq", StringComparison.Ordinal);
         Assert.True(to > 0);
         string toBody = text.Substring(to, text.IndexOf("\n    }", to, StringComparison.Ordinal) - to);

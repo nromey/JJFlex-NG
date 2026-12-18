@@ -98,7 +98,7 @@ namespace Radios.Tests
             // The bare arrows stay each field's own.
             Assert.DoesNotContain("ModifierKeys.None", body, StringComparison.Ordinal);
 
-            string tune = Body(Handlers.Replace("\r\n", "\n"), "public void TuneByStep(bool coarse, int direction)");
+            string tune = Body(Handlers.Replace("\r\n", "\n"), "public void TuneByStep(bool coarse, int direction, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)");
             Assert.Contains("TuneFreq(", tune, StringComparison.Ordinal);
             Assert.Contains("_coarseStep", tune, StringComparison.Ordinal);
             Assert.Contains("_fineStep", tune, StringComparison.Ordinal);

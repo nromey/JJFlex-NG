@@ -796,8 +796,30 @@ namespace Radios
         internal System.Func<int, System.Threading.Tasks.Task> TuneAnswerDelay = ms => System.Threading.Tasks.Task.Delay(ms);
 
         /// <summary>
-        /// Tune exactly as the typed entry always has (<see cref="VirtualRXFrequency"/>)
-        /// and be told the radio's answer to THAT tune (J28). <paramref name="answered"/>
+        /// Which slice a tune that waits for its answer goes to (#1429, the
+        /// steps 6 to 8 repair round, the entry check's blockers 1 and 2). The
+        /// door that tunes chooses it, at the press, and the answer machinery
+        /// only waits: sharing the waiting never changes the target.
+        /// </summary>
+        public enum TuneTarget
+        {
+            /// <summary>
+            /// The frequency shown (<see cref="VirtualRXFrequency"/>): the
+            /// receive slice, or the transmit slice while T shows the transmit
+            /// frequency. The Frequency field's own typed change.
+            /// </summary>
+            Shown,
+            /// <summary>
+            /// The receive slice (<see cref="Frequency"/>, refused while
+            /// transmitting), whatever is shown. The Ctrl+F box, the Logging
+            /// pane and Home's Band field.
+            /// </summary>
+            Receive,
+        }
+
+        /// <summary>
+        /// Tune <paramref name="target"/> and be told the radio's answer to THAT
+        /// tune (J28). <paramref name="answered"/>
         /// runs on whatever thread the answer arrives on, never under a lock of
         /// ours: marshal before touching a window. A tune refused before it is
         /// sent (transmitting, no slice, a locked slice) is answered at once.
@@ -805,11 +827,23 @@ namespace Radios
         /// <see cref="TypedTune.WhyNoLongerCurrent"/> when it is delivered, and act
         /// only on its <see cref="TypedTune.Rig"/> (round five, T1).
         /// </summary>
-        public void TuneAwaitingAnswer(ulong value, System.Action<TuneAnswer, TypedTune> answered)
+        /// <remarks>
+        /// The target is the caller's (#1429 repair round, entry check): until
+        /// it was a parameter this always tuned <see cref="VirtualRXFrequency"/>,
+        /// so the Ctrl+F box and the Logging pane, which had written the receive
+        /// slice, moved the transmit slice once they came this way with the
+        /// transmit frequency shown. Never toggle <see cref="ShowingXmitFrequency"/>
+        /// around a call to choose one: the write is asynchronous.
+        /// </remarks>
+        public void TuneAwaitingAnswer(ulong value, TuneTarget target, System.Action<TuneAnswer, TypedTune> answered)
         {
             if (answered == null) throw new System.ArgumentNullException(nameof(answered));
             t_tuneAnswer = new TypedTune(this, answered);
-            try { VirtualRXFrequency = value; }
+            try
+            {
+                if (target == TuneTarget.Receive) Frequency = value;
+                else VirtualRXFrequency = value;
+            }
             finally
             {
                 // Not taken by a request: nothing was asked of the radio.
@@ -817,7 +851,8 @@ namespace Radios
                 t_tuneAnswer = null;
                 if (untaken != null)
                 {
-                    Tracing.TraceLine("TuneAwaitingAnswer: the tune to " + value + " was not requested (transmitting, or no slice); refused",
+                    Tracing.TraceLine("TuneAwaitingAnswer: the tune of the " + target + " slice to " + value
+                        + " was not requested (transmitting, or no slice); refused",
                         System.Diagnostics.TraceLevel.Info);
                     TellTuneAnswer(untaken, TuneAnswer.Refused);
                 }

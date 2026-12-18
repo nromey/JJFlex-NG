@@ -234,8 +234,7 @@ public partial class MainWindow : UserControl
         FieldsPanel.EscapePressed += (s, e) => FocusHome();
         FieldsPanel.ReturnFocusToFreqOut = () => FocusHome();
         // Home's Band field (#1429 step 7, design 10) steps through the band keys' own code.
-        FieldsPanel.BandStep = direction => _freqOutHandlers?.BandNavigate(direction);
-        FieldsPanel.BandToEnd = highest => _freqOutHandlers?.BandToEnd(highest);
+        (FieldsPanel.BandStep, FieldsPanel.BandToEnd) = BandFieldDoors(() => _freqOutHandlers);
 
         // Wire MetersPanel Escape handler (Sprint 22 Phase 9)
         MetersPanel.EscapePressed += (s, e) => FocusHome();
@@ -7305,16 +7304,33 @@ public partial class MainWindow : UserControl
     /// the pane's own no-radio branch covers the gaps; nothing needs to clear
     /// them on disconnect.
     /// </summary>
-    private void WireLoggingRadioPane()
+    private void WireLoggingRadioPane() => WireLoggingRadioPane(LoggingRadioPane);
+
+    /// <summary>
+    /// The Band field's two doors (#1429 step 7, design 10): Up and Down step a
+    /// band, Home and End go to the ends, through the band keys' own code.
+    /// </summary>
+    /// <remarks>
+    /// The field shows the RECEIVE slice's band, so its keys move the receive
+    /// slice (#1429 repair round, the entry check's blocker 2): through the
+    /// shown frequency they moved the transmit slice while T showed it, and
+    /// the field went on reading the receive slice's band.
+    /// </remarks>
+    internal static (Action<int> Step, Action<bool> ToEnd) BandFieldDoors(Func<FreqOutHandlers?> handlers) =>
+        (direction => handlers()?.BandNavigate(direction, FlexBase.TuneTarget.Receive),
+         highest => handlers()?.BandToEnd(highest, FlexBase.TuneTarget.Receive));
+
+    /// <summary>The wiring of <see cref="WireLoggingRadioPane()"/>, on a pane the caller names.</summary>
+    internal void WireLoggingRadioPane(RadioPaneControl pane)
     {
         var invariant = System.Globalization.CultureInfo.InvariantCulture;
 
-        LoggingRadioPane.IsRadioPowered = () => RigControl is { IsConnected: true } rig && rig.Power;
-        LoggingRadioPane.GetRXFrequency = () => RigControl?.RXFrequency ?? 0UL;
-        LoggingRadioPane.GetTXFrequency = () => RigControl?.TXFrequency ?? 0UL;
-        LoggingRadioPane.GetMode = () => RigControl?.Mode;
-        LoggingRadioPane.GetBandName = hz => HamBands.Bands.Query(hz)?.Name;
-        LoggingRadioPane.FormatFrequency = hz =>
+        pane.IsRadioPowered = () => RigControl is { IsConnected: true } rig && rig.Power;
+        pane.GetRXFrequency = () => RigControl?.RXFrequency ?? 0UL;
+        pane.GetTXFrequency = () => RigControl?.TXFrequency ?? 0UL;
+        pane.GetMode = () => RigControl?.Mode;
+        pane.GetBandName = hz => HamBands.Bands.Query(hz)?.Name;
+        pane.FormatFrequency = hz =>
             OpenParms?.FormatFreq?.Invoke(hz) ?? (hz / 1_000_000.0).ToString("F6", invariant);
         // One tuning model (#1429 step 6, design 11): the pane tunes with the
         // two chords through the one Home tuning path, and Ctrl+F opens the
@@ -7322,9 +7338,13 @@ public partial class MainWindow : UserControl
         // the radio's answer. Until step 6 the pane wrote the radio's
         // frequency directly, from a private step list and its own box, and
         // said "Frequency set" before the radio had answered.
-        LoggingRadioPane.TuneByStep = (coarse, direction) => FreqHandlers?.TuneByStep(coarse, direction);
-        LoggingRadioPane.EnterFrequency = () => KeyCommandsRef?.Context.WriteFreq();
-        LoggingRadioPane.DescribeTuningSteps = () => FreqHandlers?.DescribeTuningSteps();
+        // The pane shows the RECEIVE frequency, and its tuning chords move it
+        // (#1429 repair round, the entry check's blocker 1): through the shown
+        // frequency they moved the transmit slice while T showed it, as the
+        // pane's own setters, which wrote the receive slice, never did.
+        pane.TuneByStep = (coarse, direction) => FreqHandlers?.TuneByStep(coarse, direction, FlexBase.TuneTarget.Receive);
+        pane.EnterFrequency = () => KeyCommandsRef?.Context.WriteFreq();
+        pane.DescribeTuningSteps = () => FreqHandlers?.DescribeTuningSteps();
     }
 
     /// <summary>

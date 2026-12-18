@@ -2537,11 +2537,18 @@ namespace Radios.Tests
         {
             var tune = typeof(FlexBase).GetMethod("TuneAwaitingAnswer", BindingFlags.Instance | BindingFlags.Public);
             Assert.True(tune != null, "nothing hands a typed frequency the radio's answer");
-            Type[] args = tune!.GetParameters()[1].ParameterType.GetGenericArguments();
+            // The answered callback is the last parameter; the target (the
+            // steps 6 to 8 repair round) sits between, and a typed tune on the
+            // Frequency field tunes what the field shows.
+            var ps = tune!.GetParameters();
+            Type cbType = ps[ps.Length - 1].ParameterType;
+            Type[] args = cbType.GetGenericArguments();
             Assert.True(args.Length == 2, "the answer does not carry the typed tune it belongs to (round five, T1)");
-            var cb = Delegate.CreateDelegate(tune.GetParameters()[1].ParameterType, answers,
+            var cb = Delegate.CreateDelegate(cbType, answers,
                 typeof(Answers).GetMethod(nameof(Answers.Add2))!.MakeGenericMethod(args));
-            tune.Invoke(b.Rig, new object[] { hz, cb });
+            tune.Invoke(b.Rig, ps.Length == 3
+                ? new object[] { hz, FlexBase.TuneTarget.Shown, cb }
+                : new object[] { hz, cb });
         }
 
         [Fact]

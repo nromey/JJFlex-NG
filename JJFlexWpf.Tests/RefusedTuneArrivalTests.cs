@@ -71,7 +71,7 @@ public sealed class RefusedTuneArrivalTests
     {
         AssertWindowless();
         string body = Method(Source("JJFlexWpf", "FreqOutHandlers.cs"), "public void BandJump(");
-        int tune = body.IndexOf("if (!TuneTo(targetFreq))", StringComparison.Ordinal);
+        int tune = body.IndexOf("if (!TuneTo(targetFreq, target))", StringComparison.Ordinal);
         Assert.True(tune > 0, "the band jump tunes through TuneTo, which reads the admission");
         Assert.DoesNotContain("SetRXFrequency(targetFreq);", body, StringComparison.Ordinal);
         string refused = body.Substring(tune, body.IndexOf("return;", tune, StringComparison.Ordinal) - tune);
@@ -79,7 +79,7 @@ public sealed class RefusedTuneArrivalTests
         foreach (string after in new[] { "_lastBand = targetBand;", "BandJumpOutcome(", "BandBoundaryBeep()", "SaveBandMemory();" })
             Assert.True(body.IndexOf(after, StringComparison.Ordinal) > tune, after + " comes only after an admitted tune");
         // The current frequency saved BEFORE the jump stays: it is true.
-        Assert.True(body.IndexOf("SaveCurrentToBandMemory();", StringComparison.Ordinal) < tune);
+        Assert.True(body.IndexOf("SaveCurrentToBandMemory(target);", StringComparison.Ordinal) < tune);
     }
 
     [Fact]
@@ -87,7 +87,7 @@ public sealed class RefusedTuneArrivalTests
     {
         AssertWindowless();
         string body = Method(Source("JJFlexWpf", "FreqOutHandlers.cs"), "public void BandNavigate(");
-        Assert.Contains("BandJump(FlexBands[nextIndex]);", body, StringComparison.Ordinal);
+        Assert.Contains("BandJump(FlexBands[nextIndex], target);", body, StringComparison.Ordinal);
         Assert.DoesNotContain("SetRXFrequency", body, StringComparison.Ordinal);
     }
 
@@ -120,7 +120,7 @@ public sealed class RefusedTuneArrivalTests
         string tuneFreqTo = Method(src, "private void TuneFreqTo(");
         Assert.Contains("if (sayEveryRefusal) SayTuneRefused(\"the tuning step that ended a typed change\");", tuneFreqTo, StringComparison.Ordinal);
         Assert.Contains("else SayStepRefusedWhileTransmitting();", tuneFreqTo, StringComparison.Ordinal);
-        Assert.Contains("TuneFreqTo(current, newFreq);", Method(src, "private void TuneFreq("), StringComparison.Ordinal);
+        Assert.Contains("TuneFreqTo(current, newFreq, target: target);", Method(src, "private void TuneFreq("), StringComparison.Ordinal);
         string tuneTo = Method(src, "private bool TuneTo(");
         Assert.Contains("return Rig?.TuneAdmittedHere != false;", tuneTo, StringComparison.Ordinal);
         Assert.DoesNotContain("Speak", tuneTo, StringComparison.Ordinal);
