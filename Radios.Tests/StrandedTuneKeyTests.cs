@@ -950,6 +950,42 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.False(Rig.TuneKeyStranded);
     }
 
+    /// <summary>
+    /// A newer tune ON at its bytes is a write in its writer: until it
+    /// returns, the watch decides nothing. Our key reported inside that
+    /// writer, then the radio's zero, is the NEWER ON's fall: stranded on it,
+    /// so its own writer's return leaves it standing.
+    /// </summary>
+    [Fact]
+    public void A_newer_on_whose_zero_beats_its_writer_after_the_bound_strands_on_the_newer_on()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        bool once = false;
+        var prior = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            prior?.Invoke(command);
+            if (once || command != "transmit tune 1") return;
+            once = true;
+            Interlock("TRANSMITTING", Ours);
+            AnotherClientsRefusedUnkey();
+        };
+        Rig.TxTune = true;
+        Drain();
+        Assert.True(once, "control: the replay ran inside the newer ON's writer");
+        Assert.Equal(2, Sent("transmit tune 1"));
+        Assert.True(Rig.TuneKeyStranded, "the newer ON's key stranded, still standing after its writer returned");
+        Assert.Equal(OurTuneOnGen, StrandedOnGen);
+        Assert.False(Rig.LateOwnKeyWatched, "the newer ON was written: the old watch is over");
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+        Rig.TxTune = !Rig.TuneAskedOrUp;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(2, Sent("transmit tune 1"));
+    }
+
     /// <summary>The control: the same key ON written ends the watch at its writer's return, and our key reported after it is that key's.</summary>
     [Fact]
     public void A_key_on_admitted_and_written_ends_the_watch_at_its_writers_return()
