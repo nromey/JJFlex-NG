@@ -228,8 +228,9 @@ namespace JJFlexWpf.Dialogs
         /// Now every control shows the typed radio's own (its stash, else as saved),
         /// except one the operator changed since the typing began, which stays their
         /// choice for it. Not announced. Nothing is saved: the stash and the commit are
-        /// unchanged, and the baseline moves with the screen so what they keep for the
-        /// typed radio is exactly what it kept before (see <see cref="TypedTargetSettled"/>).
+        /// unchanged, and the baseline becomes the typed radio's own, so what they keep
+        /// for it is what they kept before and an edit made after the settle is the
+        /// operator's (see <see cref="TypedTargetSettled"/>).
         /// </summary>
         private void ShowTypedTargetsOwnSettings()
         {
@@ -248,15 +249,26 @@ namespace JJFlexWpf.Dialogs
         /// What the screen shows when a typed serial settles, and the baseline after it
         /// (J3). Shown: each control the operator changed since the typing began keeps
         /// their value, every other one is the typed radio's own (the stash's rule,
-        /// <see cref="MergeTypedRadioEdit"/>). Baseline: each changed control keeps its
-        /// value from when the typing began, so it still reads as changed; every other
-        /// one is now the typed radio's own, so it reads as unchanged. A later stash
-        /// therefore takes exactly what it would have taken without the settle. The 60 m
-        /// boxes are not part of either (they follow each keystroke on their own).
+        /// <see cref="MergeTypedRadioEdit"/>). Baseline: the typed radio's own, for every
+        /// control. After the settle the screen IS the typed radio's, so "changed" means
+        /// changed from its own: a control the operator changed keeps reading as changed
+        /// (it differs from the typed radio's own, or equals it and is then the same
+        /// value either way), and an untouched one reads as unchanged. A later stash
+        /// therefore takes what it would have taken without the settle, except that an
+        /// edit made after the settle is now always the operator's.
         /// </summary>
+        /// <remarks>
+        /// <b>Repair round 11, repair 3</b> (Codex's rules re-check of round 10, reproduced
+        /// by reflection). Until then a control changed before the settle kept the LOADED
+        /// radio's value as its baseline, so a later edit back to exactly that value read
+        /// as "unchanged since typing" and the next stash gave the typed radio its own
+        /// value instead: the operator's edit was lost. The baseline is now the record the
+        /// screen was settled onto. The 60 m boxes are not part of either (they follow each
+        /// keystroke on their own, against their own baseline).
+        /// </remarks>
         private static (RadioProfileEdit Shown, RadioProfileEdit Baseline) TypedTargetSettled(RadioProfileEdit screen,
             RadioProfileEdit atTyping, RadioProfileEdit own) =>
-            (MergeTypedRadioEdit(screen, atTyping, own), MergeTypedRadioEdit(atTyping, screen, own));
+            (MergeTypedRadioEdit(screen, atTyping, own), own.Copy());
 
         /// <summary>A listed radio was chosen: typing is over, and the boxes are that radio's.</summary>
         private void EndTypedSerial()

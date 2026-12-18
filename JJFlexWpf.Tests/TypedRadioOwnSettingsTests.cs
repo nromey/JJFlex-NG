@@ -273,9 +273,10 @@ public sealed class TypedRadioOwnSettingsTests
                 // set for the typed radio after the settle, it is the operator's choice
                 // and must not read as "unchanged since typing" (a two-valued setting
                 // changed before the settle has none: going back is an undo, judged above).
-                // The baseline after the settle: a setting changed before it keeps its value
-                // from when the typing began; an untouched one is now the typed radio's own.
-                object? movedBaseline = changedBeforeSettle ? f.GetValue(at) : f.GetValue(own);
+                // The baseline after the settle is the typed radio's own, for a setting changed
+                // before it as for an untouched one (repair round 11, repair 3: until then a
+                // changed setting kept the loaded radio's value, and an edit back to it was lost).
+                object? movedBaseline = f.GetValue(own);
                 Assert.True(Equals(movedBaseline, f.GetValue(baseline)), f.Name + ": the baseline moves with the screen");
                 object? later = new[] { f.GetValue(at) }.Concat(Enumerable.Range(1, 6).Select(n => Sample(f.FieldType, n)))
                     .FirstOrDefault(v => !Equals(v, f.GetValue(shown)) && !Equals(v, movedBaseline));
@@ -283,6 +284,58 @@ public sealed class TypedRadioOwnSettingsTests
                 f.SetValue(shown, later);
                 Assert.True(Equals(later, f.GetValue(Merged(shown, baseline, own))), f.Name + ": changed after the settle, so the operator's");
             }
+        }
+    }
+
+    /// <summary>
+    /// Repair round 11, repair 3, Codex's reproduction exactly: A loaded with fixed port
+    /// 4999, B typed (its own port 1234), the port changed to 5678 before the settle.
+    /// After the settle the operator sets the port to 4999, which happens to be A's: the
+    /// next stash, and a second settle, keep 4999 for B. Until this round the baseline
+    /// still held A's 4999, so the edit read as "unchanged since typing" and B got 1234.
+    /// </summary>
+    [Fact]
+    public void A_later_edit_back_to_the_loaded_radios_value_is_the_operators_choice_for_the_typed_radio()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object a = Edit(e => { e.PunchPortText = "4999"; });
+        object b = Edit(e => { e.PunchPortText = "1234"; });
+        object screen = Edit(e => { e.PunchPortText = "5678"; });
+        var (shown, baseline) = Settled(screen, a, b);
+        Assert.Equal("5678", Field(shown, "PunchPortText"));
+
+        EditType.GetField("PunchPortText")!.SetValue(shown, "4999");
+        Assert.Equal("4999", Field(Merged(shown, baseline, b), "PunchPortText"));
+        var (again, _) = Settled(shown, baseline, b);
+        Assert.Equal("4999", Field(again, "PunchPortText"));
+
+        // Control: back to B's own after the settle is B's own either way.
+        EditType.GetField("PunchPortText")!.SetValue(shown, "1234");
+        Assert.Equal("1234", Field(Merged(shown, baseline, b), "PunchPortText"));
+    }
+
+    /// <summary>The same for every setting on the record: changed before the settle, then
+    /// set after it to exactly the loaded radio's value, the stash and a second settle keep
+    /// that value for the typed radio.</summary>
+    [Fact]
+    public void Every_setting_changed_before_the_settle_keeps_a_later_edit_back_to_the_loaded_radios_value()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var exempt = new[] { "SixtyChannelText", "SixtySegmentText", "LoadedNickname", "NoPhysicalAccessTouched" };
+        var fields = EditType.GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => !exempt.Contains(f.Name)).ToList();
+        Assert.True(fields.Count >= 11, "the scan sees the record's fields");
+        foreach (var f in fields)
+        {
+            object v1 = Sample(f.FieldType, 1);
+            object v2 = Enumerable.Range(2, 6).Select(n => Sample(f.FieldType, n)).First(v => !Equals(v, v1));
+            object v3 = Enumerable.Range(2, 6).Select(n => Sample(f.FieldType, n)).FirstOrDefault(v => !Equals(v, v1) && !Equals(v, v2)) ?? v2;
+            object at = Edit(), own = Edit(), screen = Edit();
+            f.SetValue(at, v1); f.SetValue(own, v2); f.SetValue(screen, v3);   // changed for the typed radio before the settle
+            var (shown, baseline) = Settled(screen, at, own);
+            Assert.True(Equals(v3, f.GetValue(shown)), f.Name + ": changed before the settle, shown as the operator's");
+            f.SetValue(shown, v1);                                            // ...then set to the loaded radio's value
+            Assert.True(Equals(v1, f.GetValue(Merged(shown, baseline, own))), f.Name + ": the later edit is lost from the stash");
+            Assert.True(Equals(v1, f.GetValue(Settled(shown, baseline, own).Shown)), f.Name + ": the later edit is lost at a second settle");
         }
     }
 
