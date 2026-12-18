@@ -192,12 +192,18 @@ namespace Radios
         /// (a cache an older report can have put back is no reason to skip a write).
         /// </para>
         /// <para>
-        /// <b>FlexLib's cache follows the radio, never the setter.</b> On the
-        /// radio's acceptance the cache is moved the way FlexLib's own status
-        /// parser moves it (<c>Xvtr.StatusUpdate</c>, public; it sends nothing),
-        /// and only when that acceptance became the radio's last word. Until then
-        /// it says what the radio last reported, which the hold never reads alone:
-        /// <c>DriveInForce</c> takes the lower of it and the evidence.
+        /// <b>FlexLib's cache follows the radio's acknowledged word, never the
+        /// setter</b> (repair round thirteen, Codex's sixteenth recheck,
+        /// blocking 1). After this drive's reply, accepted or refused, and after
+        /// its withdrawal, the cache is moved to the radio's last word in the
+        /// book the drive was recorded on, whatever else is still pending
+        /// (<see cref="FollowDriveCache"/>), the way FlexLib's own status parser
+        /// moves it (<c>Xvtr.StatusUpdate</c>, public; it sends nothing). Round
+        /// twelve moved it only when the acceptance was the last word with
+        /// nothing pending, so an accepted +5 followed by a refused +7 left it at
+        /// the old value for good: Home and the Power dialog read 0, and under a
+        /// hold a genuine lowering to +3 was refused against that stale 0. What
+        /// is still pending bounds the hold in the book, never through the cache.
         /// </para>
         /// </remarks>
         private static void WriteTransverterDrive(Radio radio, Xvtr x, double dbm, string road)
@@ -205,22 +211,49 @@ namespace Radios
             if (radio == null || x == null) return;
             double value = ClampedTransverterDrive(radio, x, dbm);
             string command = CheckPowerClaim.PowerRoute.TransverterDriveCommand(x.Index, value);
-            CommandConnection connection = null;
-            try { connection = radio.CurrentCommandConnection; } catch { }
-            SendReplyCommandRecorded(radio, (seq, code, text) =>
-            {
-                // The evidence has already taken this reply (the recorded send
-                // answers it first): an acceptance that is the radio's last word
-                // now is where FlexLib's cache goes.
-                if (code != 0) return;
-                var now = TransverterDriveEvidence.On(connection).Of(x.Index);
-                if (now.LastWord is double word && Math.Abs(word - value) < 0.0001 && now.Pending.Count == 0
-                    && x.MaxPower != value)
-                    x.StatusUpdate("max_power=" + value.ToString("f2", System.Globalization.CultureInfo.InvariantCulture));
-            }, command, road, out bool written);
+            SendReplyCommandRecorded(radio, (_, _, _) => { }, command, road, out bool written, x);
             if (!written)
-                Tracing.TraceLine("Transverter drive: '" + command + "' (" + road + ") was not written, so it is no evidence",
+                Tracing.TraceLine("Transverter drive: '" + command + "' (" + road + ") was not proven written: see the drive evidence's own line",
                     TraceLevel.Warning);
+        }
+
+        /// <summary>
+        /// Move transverter <paramref name="x"/>'s FlexLib cache to the radio's
+        /// last word on transverter <paramref name="index"/> in
+        /// <paramref name="connection"/>'s drive book, when they differ (#1444,
+        /// repair round thirteen). Called by the recorded send after each change
+        /// a typed drive makes to that book: its reply, accepted or refused, and
+        /// its withdrawal.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Only while <paramref name="connection"/> is still the radio's own: a
+        /// late reply from a connection that has since been replaced belongs to
+        /// a book nothing reads any more, and the new connection's reports own
+        /// the cache. Nothing is moved before the radio has a word on this
+        /// connection (a status, or a drive of ours it accepted).
+        /// </para>
+        /// <para>
+        /// A reply runs on the reader's thread, in order with the radio's
+        /// statuses, so the cache and the book cannot pass each other there. A
+        /// withdrawal runs on the sending thread; it never changes the last word,
+        /// so it moves the cache only when something else left the two apart.
+        /// </para>
+        /// </remarks>
+        private static void FollowDriveCache(Radio radio, CommandConnection connection, Xvtr x, int index)
+        {
+            if (radio == null || connection == null || x == null) return;
+            try
+            {
+                if (!ReferenceEquals(radio.CurrentCommandConnection, connection)) return;
+                if (TransverterDriveEvidence.On(connection).Of(index).LastWord is not double word) return;
+                if (Math.Abs(x.MaxPower - word) < 0.005) return;
+                x.StatusUpdate("max_power=" + word.ToString("f2", System.Globalization.CultureInfo.InvariantCulture));
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("Transverter drive: moving FlexLib's cache to the radio's word threw: " + ex.Message, TraceLevel.Error);
+            }
         }
 
         /// <summary>

@@ -90,12 +90,41 @@ namespace Radios.Tests.StationConnect
 
         /// <summary>Every admitted write whose command starts with this fails, until cleared (repair round 10).</summary>
         public volatile string? FailEveryWriteOf;
+
+        /// <summary>
+        /// Every write whose command starts with this is refused before its
+        /// writer is called (repair round thirteen): nothing reaches the wire,
+        /// and the pin is told without the write being admitted, as a real
+        /// adapter refuses a pinned write whose connection has changed or ended.
+        /// </summary>
+        public volatile string? RefuseBeforeWriterOf;
+
+        /// <summary>
+        /// Every write whose command starts with this reaches the wire and THEN
+        /// its writer reports a failure (repair round thirteen, Codex's
+        /// sixteenth recheck note): a writer that failed does not prove no
+        /// byte reached the radio. No automatic reply follows; a test sends it.
+        /// </summary>
+        public volatile string? FailAfterBytesOf;
+
+        /// <summary>Run first in every write, before admission, with the command's text (repair round thirteen).</summary>
+        public Action<string>? BeforeAdmission;
         public override void Write(string msg)
         {
             // The write-time gate (MIGRATION.md item 21) as the real adapters
             // apply it: this fake's one attempt is its current connection. And
             // the outcome, after the "writer" (item 22): a write the test makes
             // fail is not recorded and refuses its pin, as a throwing writer does.
+            string text = CommandText(msg ?? "");
+            BeforeAdmission?.Invoke(text);
+            string? refuseBefore = RefuseBeforeWriterOf;
+            if (refuseBefore != null && text.StartsWith(refuseBefore, StringComparison.Ordinal))
+            {
+                ReportRefusal(CurrentPin, "refused before its writer was called (test)");
+                return;
+            }
+            string? failAfter = FailAfterBytesOf;
+            bool failedAfter = false;
             var pin = CurrentPin;
             if (!AdmitWrite(CurrentConnection)) return;
             // And the write order (item 25), as the real adapters apply it: the
@@ -113,11 +142,16 @@ namespace Radios.Tests.StationConnect
                     FailNextWrite = false;
                     failed = true;
                 }
-                else lock (Written) Written.Add(msg ?? "");
+                else
+                {
+                    lock (Written) Written.Add(msg ?? "");
+                    failedAfter = failAfter != null && text.StartsWith(failAfter, StringComparison.Ordinal);
+                }
             }
             finally { ExitWriteGate(); }
             if (refused != null) { ReportRefusal(pin, refused); return; }
             if (failed) { ReportWrite(pin, false, "the write failed (test)"); return; }
+            if (failedAfter) { ReportWrite(pin, false, "the write failed after its bytes (test)"); return; }
             ReportWrite(pin, true);
             EchoToWriter?.Invoke(CommandText(msg ?? ""));
             CommandWritten?.Invoke(CommandText(msg ?? ""));

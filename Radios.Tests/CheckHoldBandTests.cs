@@ -503,6 +503,13 @@ public sealed class CheckHoldBandTests : IDisposable
         }
     }
 
+    /// <remarks>
+    /// Repair round thirteen: the "failed" case used the fake's writer failure
+    /// (<c>FailEveryWriteOf</c>), which is now uncertain and kept (see
+    /// <see cref="A_tune_whose_writer_failed_is_kept_until_its_reply_or_a_new_connection"/>);
+    /// it now refuses before the writer (<c>RefuseBeforeWriterOf</c>), the
+    /// "never written" this control names.
+    /// </remarks>
     [Theory]
     [InlineData("refused")]
     [InlineData("failed")]
@@ -510,10 +517,10 @@ public sealed class CheckHoldBandTests : IDisposable
     {
         using var c = NewCase(out _);
         TransmitSliceTunesUnanswered(c);
-        if (how == "failed") c.F.Vendor.Transport.FailEveryWriteOf = "slice tune 1 7.1";
+        if (how == "failed") c.F.Vendor.Transport.RefuseBeforeWriterOf = "slice tune 1 7.1";
         int seq;
         try { seq = FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"); }
-        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        finally { c.F.Vendor.Transport.RefuseBeforeWriterOf = null; }
         if (how == "refused") c.F.Vendor.Reply(seq, 0x50000015, "");
         else Assert.Equal(0, Sent(c, "slice tune 1 7.100000"));            // positive control: no byte of it went
         var tunes = SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1);
@@ -521,6 +528,65 @@ public sealed class CheckHoldBandTests : IDisposable
         Assert.Null(tunes.LastWord);
         using (new Held(c))
             Assert.Null(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+    }
+
+    /// <summary>
+    /// Repair round thirteen, Step 3: a tune whose writer was called and then
+    /// failed may have reached the radio. Its evidence is kept: unresolved, so
+    /// a held tune of the transmit slice to 14.250 is refused, until its own
+    /// reply (here an acceptance, the radio at 7.1) or a new connection.
+    /// Round twelve withdrew it, and 14.250 went.
+    /// </summary>
+    [Theory]
+    [InlineData("bytes went", "reply")]
+    [InlineData("nothing went", "new connection")]
+    public void A_tune_whose_writer_failed_is_kept_until_its_reply_or_a_new_connection(string wire, string ends)
+    {
+        using var c = NewCase(out _);
+        TransmitSliceTunesUnanswered(c);
+        if (wire == "bytes went") c.F.Vendor.Transport.FailAfterBytesOf = "slice tune 1 7.1";
+        else c.F.Vendor.Transport.FailEveryWriteOf = "slice tune 1 7.1";
+        try { FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"); }
+        finally { c.F.Vendor.Transport.FailAfterBytesOf = null; c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        Assert.Equal(wire == "bytes went" ? 1 : 0, Sent(c, "slice tune 1 7.100000"));   // positive control
+        Assert.Single(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1).Unresolved);
+        using (new Held(c))
+            Assert.NotNull(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+        if (ends == "reply") c.F.Vendor.ReplyOk(c.F.Vendor.LastSequence);
+        else c.F.Vendor.Transport.Reconnect();
+        var tunes = SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1);
+        Assert.Empty(tunes.Unresolved);
+        Assert.Equal(ends == "reply" ? 7.1 : (double?)null, tunes.LastWord);
+    }
+
+    /// <summary>
+    /// A memory recall whose writer failed is uncertain too: the band stays
+    /// unknown (it may have run), and its later acceptance and a report after
+    /// it settle the slice as for any recall. Refused before its writer, it is
+    /// dropped at once.
+    /// </summary>
+    [Theory]
+    [InlineData("writer failed")]
+    [InlineData("refused before its writer")]
+    public void A_recall_whose_writer_failed_keeps_the_band_unknown_and_one_refused_before_it_is_dropped(string how)
+    {
+        using var c = NewCase(out _);
+        if (how == "writer failed") c.F.Vendor.Transport.FailAfterBytesOf = "memory apply 3";
+        else c.F.Vendor.Transport.RefuseBeforeWriterOf = "memory apply 3";
+        try { FlexBase.SendReplyCommandRecorded(c.F.Vendor.Radio, (_, _, _) => { }, "memory apply 3", "a raw test road"); }
+        finally { c.F.Vendor.Transport.FailAfterBytesOf = null; c.F.Vendor.Transport.RefuseBeforeWriterOf = null; }
+        var connection = c.F.Vendor.Radio.CurrentCommandConnection;
+        if (how != "writer failed")
+        {
+            Assert.Equal(0, Sent(c, "memory apply 3"));
+            Assert.False(SliceTuneEvidence.On(connection).BandUnknown(1));
+            return;
+        }
+        Assert.Equal(1, Sent(c, "memory apply 3"));
+        Assert.True(SliceTuneEvidence.On(connection).BandUnknown(1));
+        c.F.Vendor.ReplyOk(c.F.Vendor.LastSequence);
+        c.F.Vendor.Status("slice 1 RF_frequency=14.300000");
+        Assert.False(SliceTuneEvidence.On(connection).BandUnknown(1));
     }
 
     [Fact]
@@ -560,25 +626,81 @@ public sealed class CheckHoldBandTests : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData("status then reply")]
-    [InlineData("reply then status")]
-    public void Control_a_recall_settled_by_its_status_and_its_reply_lets_an_in_band_tune_go(string order)
+    // ── Repair round thirteen, Step 2: a recall is settled only by evidence after its reply ──
+
+    /// <summary>
+    /// The radio takes every <c>memory apply</c> and answers none; every other
+    /// command is answered as before. Returns a reader of the last recall's
+    /// sequence number.
+    /// </summary>
+    private static Func<int> RecallsWithheld(RadioCase c)
     {
-        // On the 8600 capture of 2026-11-24 the recall's slice frequency status
-        // arrived before its reply; either order settles it.
-        using var c = NewCase(out _);
+        int seq = 0;
         var answer = c.F.Vendor.Transport.CommandWritten;
         c.F.Vendor.Transport.CommandWritten = command =>
         {
-            if (!command.StartsWith("memory apply ", StringComparison.Ordinal)) { answer?.Invoke(command); return; }
-            int seq = c.F.Vendor.LastSequence;
-            if (order == "status then reply") { c.F.Vendor.Status("slice 1 RF_frequency=14.300000"); c.F.Vendor.ReplyOk(seq); }
-            else { c.F.Vendor.ReplyOk(seq); c.F.Vendor.Status("slice 1 RF_frequency=14.300000"); }
+            if (SliceTuneEvidence.ParseRecall(command, out _)) { seq = c.F.Vendor.LastSequence; return; }
+            answer?.Invoke(command);
         };
+        return () => seq;
+    }
+
+    /// <summary>
+    /// Codex's sixteenth recheck, blocking 2, probe
+    /// <c>Round16_an_unrelated_frequency_after_recall_write_is_not_its_answer</c>:
+    /// <c>memory apply 3</c> written, its reply held; an earlier 14.200 report,
+    /// sent by the radio before it ran the recall, is parsed after the write
+    /// returned; then the recall's acceptance. Round twelve took that report as
+    /// the recall's answer, so under a real check key a tune to 14.250 went out
+    /// on a band the recall may have left.
+    /// </summary>
+    [Fact]
+    public void Round16_an_unrelated_frequency_after_recall_write_is_not_its_answer()
+    {
+        using var c = NewCase(out _);
+        var recall = RecallsWithheld(c);
         c.F.Rig.RecallMemory(new Memory(c.F.Vendor.Radio, 3));
         Drain(c);
-        Assert.Equal(1, Sent(c, "memory apply 3"));
+        Assert.Equal(1, Sent(c, "memory apply 3"));                         // positive control: written once
+        Assert.True(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(1));
+        c.F.Vendor.Status("slice 1 RF_frequency=14.200000");               // earlier, parsed after the write returned
+        c.F.Vendor.ReplyOk(recall());                                      // then the recall's acceptance
+        var held = new Held(c);
+        try
+        {
+            using (c.F.Rig.KeyBoundToPowerClaim(held.Claim)) c.F.Rig.Transmit = true;
+            Drain(c);
+            Assert.Equal(1, Sent(c, "xmit 1"));                            // positive control: the check keyed
+            c.F.Vendor.Status("interlock state=TRANSMITTING source=SW tx_client_handle=0x" + RigOnVendorRadio.OurHandle.ToString("X8"));
+            Assert.True(c.F.Rig.CheckHoldsTransmitter);
+            c.F.Rig.RXFrequency = 14_250_000;
+            Drain(c);
+            Assert.Equal(0, Sent(c, "slice tune 1 14.250000"));
+        }
+        finally
+        {
+            c.F.Rig.Transmit = false;
+            Drain(c);
+            held.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Control: the recall's acceptance, THEN a frequency report for the slice:
+    /// that report is newer than the recall (one ordered stream), so the slice's
+    /// band is known and an in-band held tune goes. Slice 2, of which nothing
+    /// was said, stays unknown.
+    /// </summary>
+    [Fact]
+    public void Control_a_recall_accepted_and_then_reported_lets_an_in_band_tune_go()
+    {
+        using var c = NewCase(out _);
+        var recall = RecallsWithheld(c);
+        c.F.Rig.RecallMemory(new Memory(c.F.Vendor.Radio, 3));
+        Drain(c);
+        c.F.Vendor.ReplyOk(recall());
+        Assert.True(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(1));   // the yes alone settles nothing
+        c.F.Vendor.Status("slice 1 RF_frequency=14.300000");
         Assert.False(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(1));
         Assert.True(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(2));   // nothing said of slice 2
         using (new Held(c))
@@ -588,6 +710,87 @@ public sealed class CheckHoldBandTests : IDisposable
             Drain(c);
             Assert.Equal(1, SentStarting(c, "slice tune 1 14.250000"));
         }
+    }
+
+    /// <summary>
+    /// A report before the recall's reply settles nothing, even in the order
+    /// the 8600 capture of 2026-11-24 shows (the recall's own status inside its
+    /// write, then its reply): nothing says the report is the recall's. Round
+    /// twelve's <c>Control_a_recall_settled_by_its_status_and_its_reply_lets_an_in_band_tune_go</c>
+    /// took this order as settled; it is rewritten here. The band stays
+    /// unknown, so a held tune is refused, until the operator's next tune
+    /// outside the check is settled by its reply; then an in-band held tune goes.
+    /// </summary>
+    [Fact]
+    public void A_report_before_the_recalls_reply_leaves_the_band_unknown_until_a_settled_tune_of_ours()
+    {
+        using var c = NewCase(out _);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (!command.StartsWith("memory apply ", StringComparison.Ordinal)) { answer?.Invoke(command); return; }
+            int seq = c.F.Vendor.LastSequence;
+            c.F.Vendor.Status("slice 1 RF_frequency=14.300000");           // the 8600's order: status, then reply
+            c.F.Vendor.ReplyOk(seq);
+        };
+        c.F.Rig.RecallMemory(new Memory(c.F.Vendor.Radio, 3));
+        Drain(c);
+        Assert.Equal(1, Sent(c, "memory apply 3"));
+        Assert.True(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(1));
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 14_250_000;
+            Assert.Equal(false, c.F.Rig.TuneAdmittedHere);
+            Drain(c);
+            Assert.Equal(0, SentStarting(c, "slice tune 1 14.250000"));
+        }
+        c.F.Rig.RXFrequency = 14_310_000;                                  // outside a check: goes, and its reply settles it
+        Assert.Equal(true, c.F.Rig.TuneAdmittedHere);
+        Drain(c);
+        Assert.Equal(1, SentStarting(c, "slice tune 1 14.310000"));
+        Assert.False(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(1));
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 14_250_000;
+            Assert.Equal(true, c.F.Rig.TuneAdmittedHere);
+            Drain(c);
+            Assert.Equal(1, SentStarting(c, "slice tune 1 14.250000"));
+        }
+    }
+
+    /// <summary>
+    /// The hold's classifier and the evidence read <c>memory apply</c> with one
+    /// parser (repair round thirteen): a line one takes as a recall the other
+    /// takes as one, a malformed one included. Round twelve's classifier wanted
+    /// a single space and the evidence a number, so "memory  apply 3" was
+    /// recorded but not classified and "memory apply x" classified but not recorded.
+    /// </summary>
+    [Fact]
+    public void The_hold_and_the_evidence_read_a_memory_recall_with_one_parser()
+    {
+        foreach (string command in new[] { "memory apply 3", "MEMORY Apply 3", "  memory  apply 3", "memory apply 3 extra",
+                     "memory apply x", "memory apply", "memory list", "memoryapply 3", "memory applied 3", "memory" })
+        {
+            bool recall = SliceTuneEvidence.ParseRecall(command, out _);
+            bool classified = CheckPowerClaim.PowerRoute.Classify(command) == CheckPowerClaim.PowerRoute.MemoryRecall;
+            Assert.True(recall == classified, command);
+        }
+        Assert.True(SliceTuneEvidence.ParseRecall("memory apply x", out int unreadable));
+        Assert.Equal(-1, unreadable);                                       // a recall whose memory is not known
+        Assert.True(SliceTuneEvidence.ParseRecall("memory  apply 7", out int seven));
+        Assert.Equal(7, seven);
+    }
+
+    /// <summary>A malformed recall that is written still makes the band unknown, and its refusal drops it.</summary>
+    [Fact]
+    public void A_malformed_recall_written_makes_the_band_unknown_and_its_refusal_drops_it()
+    {
+        using var c = NewCase(out _);
+        var recall = RecallsWithheld(c);
+        Assert.NotEqual(0, FlexBase.SendReplyCommandRecorded(c.F.Vendor.Radio, (_, _, _) => { }, "memory  apply x", "a raw test road"));
+        Assert.True(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(1));
+        c.F.Vendor.Reply(recall(), 0x50000015, "");
+        Assert.False(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).BandUnknown(1));
     }
 
     [Fact]

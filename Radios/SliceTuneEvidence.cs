@@ -74,13 +74,31 @@ namespace Radios
     /// the radio decides which slice, and FlexLib's cached <c>Memory.Freq</c> is
     /// optimistic and can be stale (Codex). So a recall that is written makes
     /// the band unknown for EVERY slice index on the connection, until, for that
-    /// index: the recall's own reply accepted it AND the radio reported that
-    /// slice's frequency after the recall was written (on the 8600 capture of
-    /// 2026-11-24 the recall's <c>slice RF_frequency</c> status arrived before
-    /// its reply, so either order counts); or a tune of ours to that slice,
-    /// recorded after the recall was written, was settled by its reply; or the
-    /// slice was removed. A refused or unwritten recall changed nothing. A
-    /// connection change drops it.
+    /// index: the recall's own reply accepted it AND THEN the radio reported
+    /// that slice's frequency, after that reply; or a tune of ours to that
+    /// slice, recorded after the recall was written, was settled by its own
+    /// reply; or the slice was removed. A refused or unwritten recall changed
+    /// nothing. A connection change drops it.
+    /// </para>
+    /// <para>
+    /// <b>Only a report after the recall's reply</b> (repair round thirteen,
+    /// Codex's sixteenth recheck, blocking 2). The radio sends one ordered
+    /// stream per connection, so a report arriving after the recall's own
+    /// reply is genuinely newer than the recall. One arriving before the reply
+    /// may be the recall's or older: round twelve took any report parsed after
+    /// the recall's write returned, and an unrelated report the radio sent
+    /// before it ran the recall, parsed late, settled it, so a held tune of the
+    /// transmit slice went out on a band the recall may have left. The 8600
+    /// capture of 2026-11-24 shows the recall's own status BEFORE its reply on
+    /// all four recalls, one radio and one slice; that is not a protocol
+    /// guarantee, so the report before the reply is not taken, and the band
+    /// stays unknown until a later report or a settled tune of ours. Only a
+    /// held transmit-slice tune pays for that; nothing outside a check does.
+    /// </para>
+    /// <para>
+    /// <b>One reading of <c>memory apply</c></b> (<see cref="ParseRecall"/>),
+    /// shared with the hold's classifier (<c>CheckPowerClaim.PowerRoute.Classify</c>):
+    /// a line one reads as a recall the other reads as one.
     /// </para>
     /// <para>
     /// <b>One coherent snapshot.</b> The slice's last word, its unresolved tunes
@@ -124,20 +142,25 @@ namespace Radios
         /// One memory recall of ours whose destination band is not yet settled
         /// for every slice (repair round twelve, Step 4). <see cref="Done"/> is
         /// where its write was really written (<see cref="long.MaxValue"/> until
-        /// then); <see cref="Accepted"/> its own reply's yes; <see cref="Removed"/>
-        /// the slice indexes removed since it was recorded.
+        /// then); <see cref="Accepted"/> its own reply's yes, and
+        /// <see cref="AnsweredAt"/> where that yes arrived (0 before it);
+        /// <see cref="Removed"/> the slice indexes removed since it was recorded.
+        /// <see cref="Memory"/> is -1 for a line read as a recall whose memory
+        /// number does not read.
         /// </summary>
         internal sealed class Recall
         {
-            internal Recall(long token, int memory, long recorded, long done, bool accepted, int[] removed, string road)
+            internal Recall(long token, int memory, long recorded, long done, bool accepted, long answeredAt, int[] removed, string road)
             {
-                Token = token; Memory = memory; Recorded = recorded; Done = done; Accepted = accepted; Removed = removed; Road = road;
+                Token = token; Memory = memory; Recorded = recorded; Done = done; Accepted = accepted; AnsweredAt = answeredAt;
+                Removed = removed; Road = road;
             }
             internal long Token { get; }
             internal int Memory { get; }
             internal long Recorded { get; }
             internal long Done { get; }
             internal bool Accepted { get; }
+            internal long AnsweredAt { get; }
             internal int[] Removed { get; }
             internal string Road { get; }
 
@@ -146,12 +169,18 @@ namespace Radios
             {
                 if (Array.IndexOf(Removed, index) >= 0) return true;
                 // A tune of ours to that slice, recorded after this recall was
-                // written, settled by its reply: the radio ran the recall first.
+                // written, settled by its own reply: the radio ran the recall first.
                 if (Done != long.MaxValue && tunes.SettledFrom > Done) return true;
-                // The recall's own yes, with the radio's word on that slice's
-                // frequency after the recall was written (before or after the yes).
-                return Accepted && Done != long.MaxValue && tunes.ReportedAt > Done;
+                // The recall's own yes, and then the radio's word on that slice's
+                // frequency, arriving after that yes (repair round thirteen): one
+                // ordered stream, so that report is newer than the recall. A
+                // report before the yes may be older than the recall, and settles
+                // nothing, however late it was parsed.
+                return Accepted && AnsweredAt != 0 && tunes.ReportedAt > AnsweredAt;
             }
+
+            internal Recall With(long done, bool accepted, long answeredAt, int[] removed) =>
+                new(Token, Memory, Recorded, done, accepted, answeredAt, removed, Road);
         }
 
         /// <summary>One connection's evidence, published whole and never changed.</summary>
@@ -222,15 +251,31 @@ namespace Radios
                 && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out mhz);
         }
 
-        /// <summary><paramref name="command"/> is a <c>memory apply N</c> (FlexLib's <c>Memory.Select</c> shape): its memory index.</summary>
+        /// <summary>
+        /// <paramref name="command"/> is a <c>memory apply N</c> (FlexLib's
+        /// <c>Memory.Select</c> shape): its memory index, or -1 when the number
+        /// is missing or does not read. THE one reading of that grammar (repair
+        /// round thirteen, Codex's sixteenth recheck): the evidence and the hold's
+        /// classifier (<c>CheckPowerClaim.PowerRoute.Classify</c>) both ask here,
+        /// so a line one takes as a recall the other takes as one.
+        /// </summary>
+        /// <remarks>
+        /// A malformed recall (the two words, then no readable number) is still a
+        /// recall: a power change whatever it writes for the hold, and a band
+        /// unknown for the evidence until it is settled. The radio is expected to
+        /// refuse it, and a refusal drops it; were it accepted, nothing would say
+        /// which memory it applied. Words are separated by any run of spaces and
+        /// read without regard to case, as the tune grammar is.
+        /// </remarks>
         internal static bool ParseRecall(string? command, out int memory)
         {
             memory = -1;
             if (command == null) return false;
             string[] parts = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            return parts.Length >= 3 && string.Equals(parts[0], "memory", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(parts[1], "apply", StringComparison.OrdinalIgnoreCase)
-                && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out memory);
+            if (parts.Length < 2 || !string.Equals(parts[0], "memory", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(parts[1], "apply", StringComparison.OrdinalIgnoreCase)) return false;
+            if (parts.Length < 3 || !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out memory)) memory = -1;
+            return true;
         }
 
         /// <summary>
@@ -351,7 +396,7 @@ namespace Radios
                         var r = now.Recalls[i];
                         var removed = new List<int>(r.Removed);
                         if (!removed.Contains(index)) removed.Add(index);
-                        recalls[i] = new Recall(r.Token, r.Memory, r.Recorded, r.Done, r.Accepted, removed.ToArray(), r.Road);
+                        recalls[i] = r.With(r.Done, r.Accepted, r.AnsweredAt, removed.ToArray());
                     }
                     now = now.WithRecalls(recalls);
                 }
@@ -373,7 +418,7 @@ namespace Radios
             long at = EvidenceOrder.Next();
             ChangeRecalls(connection, recalls =>
             {
-                var list = new List<Recall>(recalls) { new Recall(token, memory, at, long.MaxValue, false, Array.Empty<int>(), road) };
+                var list = new List<Recall>(recalls) { new Recall(token, memory, at, long.MaxValue, false, 0, Array.Empty<int>(), road) };
                 return list.ToArray();
             });
             Tracing.TraceLine("Slice tune evidence: memory " + memory.ToString(CultureInfo.InvariantCulture) + " about to be recalled by "
@@ -385,7 +430,7 @@ namespace Radios
         internal static void RecallWriteReturned(CommandConnection? connection, long token, long doneAt)
         {
             if (connection == null || token == 0) return;
-            ChangeRecall(connection, token, r => new Recall(r.Token, r.Memory, r.Recorded, doneAt, r.Accepted, r.Removed, r.Road));
+            ChangeRecall(connection, token, r => r.With(doneAt, r.Accepted, r.AnsweredAt, r.Removed));
         }
 
         /// <summary>The recall <paramref name="token"/> was refused or failed at the transport: it moved nothing.</summary>
@@ -395,13 +440,17 @@ namespace Radios
             ChangeRecall(connection, token, _ => null);
         }
 
-        /// <summary>The radio answered the recall <paramref name="token"/>: refused, it moved nothing; accepted, it is half of what settles each slice.</summary>
+        /// <summary>
+        /// The radio answered the recall <paramref name="token"/>, on the
+        /// reader's thread, in order with its reports: refused, it moved nothing;
+        /// accepted, its place in <see cref="EvidenceOrder"/> is kept, and a
+        /// frequency report for a slice arriving after it settles that slice.
+        /// </summary>
         internal static void RecallAnswered(CommandConnection? connection, long token, bool accepted)
         {
             if (connection == null || token == 0) return;
-            ChangeRecall(connection, token, r => accepted
-                ? new Recall(r.Token, r.Memory, r.Recorded, r.Done, true, r.Removed, r.Road)
-                : null);
+            long at = EvidenceOrder.Next();
+            ChangeRecall(connection, token, r => accepted ? r.With(r.Done, true, at, r.Removed) : null);
         }
 
         /// <summary>

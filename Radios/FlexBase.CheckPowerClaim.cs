@@ -463,6 +463,16 @@ public sealed class CheckPowerClaim
     /// evidence now lives on the connection, from the write until the radio
     /// resolves it or the connection changes. Taking the lower refuses more,
     /// never less.
+    /// <para>
+    /// Kept as the lower of the two in repair round thirteen, now that the
+    /// typed road's cache follows the radio's acknowledged word whatever is
+    /// pending (Codex's sixteenth recheck, blocking 1: the stale cache, not
+    /// this minimum, refused the genuine lowering). The cache can still differ
+    /// from the book: a raw drive (the Loopback arrangement's, a put-back)
+    /// leaves it where it was, and FlexLib's parser moves it a moment before
+    /// the evidence hears the same status. In both the lower is the
+    /// conservative reading, and the book alone carries what is pending.
+    /// </para>
     /// </remarks>
     private double? DriveInForce(int index)
     {
@@ -755,7 +765,9 @@ public sealed class CheckPowerClaim
             // its active slice, which can be the transmit slice, and a band
             // change recalls that band's transmit power (the 8600 bench,
             // 2026-11-09). A power change whatever it writes, as a profile load is.
-            if (c.StartsWith("memory apply ", StringComparison.Ordinal)) return MemoryRecall;
+            // Read by the evidence's own parser (repair round thirteen), so a
+            // line one takes as a recall the other takes as one.
+            if (SliceTuneEvidence.ParseRecall(command, out _)) return MemoryRecall;
             // A slice's removal ends any route on it (repair round six).
             if (c.StartsWith("slice remove ", StringComparison.Ordinal))
             {
@@ -1537,9 +1549,15 @@ public partial class FlexBase
     /// evidence is recorded before its bytes, then kept only when the write pin
     /// says its writer returned without an exception (<c>CommandWritePin.Written</c>,
     /// MIGRATION.md item 22), dated at that moment through the pin's
-    /// <c>OnWritten</c>. A write the pin refused (another connection, an ended
-    /// one, a question at the bytes) or whose writer failed is withdrawn: it
-    /// never reached the radio. FlexLib's positive sequence number is NOT
+    /// <c>OnWritten</c>. A write the pin refused before its writer was called
+    /// (another connection, an ended one, the write's own question, its
+    /// question at the bytes) is withdrawn: it never reached the radio. A write
+    /// whose writer was called and then failed or threw is UNCERTAIN (repair
+    /// round thirteen, Codex's sixteenth recheck): its bytes may have reached
+    /// the stream, so its evidence is kept pending, dated at the failure, until
+    /// its own reply resolves it or the connection changes, and
+    /// <paramref name="written"/> stays false (not proven).
+    /// FlexLib's positive sequence number is NOT
     /// evidence that a write happened (<c>Radio.SendCommand</c> returns it
     /// whatever the pin decided), so it is returned to the caller unchanged and
     /// never read here.
@@ -1557,11 +1575,42 @@ public partial class FlexBase
     /// it always was, unpinned.
     /// </para>
     /// </remarks>
-    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written)
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written) =>
+        SendReplyCommandRecorded(radio, handler, command, road, out written, null);
+
+    /// <summary>
+    /// <see cref="SendReplyCommandRecorded(Radio, ReplyHandler, string, string, out bool)"/>
+    /// for a drive whose transverter's FlexLib cache follows the radio's
+    /// acknowledged word (#1444, repair round thirteen, Codex's sixteenth
+    /// recheck, blocking 1): <paramref name="driveCacheFollows"/>, the typed
+    /// road's transverter (<see cref="WriteTransverterDrive"/>).
+    /// </summary>
+    /// <remarks>
+    /// After each change this command makes to its connection's drive book,
+    /// its reply (accepted or refused) and its withdrawal, the cache is moved
+    /// to that book's last word when they differ (<see cref="FollowDriveCache"/>),
+    /// whatever else is pending. Round twelve moved it from the typed road's
+    /// own reply handler, only when the acceptance was the last word with
+    /// nothing pending, and read the book of a connection it captured apart
+    /// from this one: an accepted +5 followed by a refused +7 left the cache,
+    /// so Home and the Power dialog, at the old value. Here the book is the one
+    /// this command was recorded on, and the transverter the one it was
+    /// written to.
+    /// </remarks>
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written,
+        Xvtr? driveCacheFollows)
     {
         var connection = radio.CurrentCommandConnection;
-        long drive = CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr }
-            ? TransverterDriveEvidence.Writing(connection, xvtr, dbm, road) : 0;
+        int driveIndex = -1;
+        long drive = 0;
+        if (CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr })
+        {
+            driveIndex = xvtr;
+            drive = TransverterDriveEvidence.Writing(connection, xvtr, dbm, road);
+        }
+        // The cache that follows this drive's book: only the transverter the
+        // drive was written to, and only when there is a book to follow.
+        Xvtr? follows = drive != 0 && driveCacheFollows != null && driveCacheFollows.Index == driveIndex ? driveCacheFollows : null;
         long tune = SliceTuneEvidence.ParseTune(command, out int slice, out double mhz)
             ? SliceTuneEvidence.Writing(connection, slice, mhz, road) : 0;
         // A memory recall's destination band is unknown until it is settled (Step 4).
@@ -1578,6 +1627,7 @@ public partial class FlexBase
         ReplyHandler send = (seq, code, text) =>
         {
             TransverterDriveEvidence.Answered(connection, drive, code == 0);
+            if (follows != null) FollowDriveCache(radio, connection, follows, driveIndex);
             SliceTuneEvidence.Answered(connection, slice, tune, code == 0, text);
             SliceTuneEvidence.RecallAnswered(connection, recall, code == 0);
             handler?.Invoke(seq, code, text);
@@ -1589,6 +1639,13 @@ public partial class FlexBase
         using var own = outer == null && connection != null ? CommandWritePin.Pin(connection) : null;
         var pin = outer ?? own;
         int writtenBefore = pin?.Written ?? 0;
+        // Repair round thirteen, Step 3: what tells a refusal before the writer
+        // from a writer that failed. Admission (CommandWritePin.Admitted) counts
+        // after every question before the gate; a question at the bytes, asked
+        // after it, is counted by the pinned step that asks it.
+        int admittedBefore = pin?.Admitted ?? 0;
+        var bytesRefusals = outer != null ? t_stepBytesRefusals : null;
+        int bytesRefusalsBefore = bytesRefusals?.Value ?? 0;
         long doneAt = 0;
         var chained = pin?.OnWritten;
         if (pin != null)
@@ -1605,7 +1662,14 @@ public partial class FlexBase
         {
             if (pin != null) pin.OnWritten = chained;
             written = pin != null && pin.Written > writtenBefore;
-            if (written)
+            // Admitted, not written, and no question at the bytes said no: the
+            // writer was called and failed or threw. Its bytes may have gone.
+            bool uncertain = !written && pin != null && pin.Admitted > admittedBefore
+                && (bytesRefusals?.Value ?? 0) == bytesRefusalsBefore;
+            if (uncertain)
+                Tracing.TraceLine("Check power evidence: '" + command + "' (" + road + ") failed at its writer (" + (pin!.Refusal ?? "no reason")
+                    + "); kept as written until its reply or the connection changes", System.Diagnostics.TraceLevel.Warning);
+            if (written || uncertain)
             {
                 if (doneAt == 0) doneAt = EvidenceOrder.Next();
                 TransverterDriveEvidence.WriteReturned(connection, drive, doneAt);
@@ -1615,6 +1679,7 @@ public partial class FlexBase
             else
             {
                 TransverterDriveEvidence.Withdrawn(connection, drive);
+                if (follows != null) FollowDriveCache(radio, connection, follows, driveIndex);
                 SliceTuneEvidence.Withdrawn(connection, slice, tune);
                 SliceTuneEvidence.RecallWithdrawn(connection, recall);
             }
