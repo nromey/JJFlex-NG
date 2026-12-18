@@ -21,22 +21,25 @@ namespace JJFlexWpf.Tests;
 /// <remarks>
 /// <b>Windowless, proved:</b> an MTA thread
 /// (<see cref="NoiseReductionPerChannelTests.AssertWindowless"/>), a
-/// <see cref="MainWindow"/> built as an uninitialized object holding only the
-/// rig and the tuning handlers, and an unconnected <see cref="FlexBase"/>. The
-/// radio's frequency is a field behind the handlers' hooks, and band memory is
-/// off, so a jump lands on the band's centre. The 60 metre channel stops need a
-/// powered radio and are not driven here. H, the slash key and the
-/// Shift+letter slice jumps are never pressed. <see cref="QuietRun"/> diverts
-/// every earcon and utterance. <b>What this cannot see:</b> what the screen
-/// reader says, the tones, band memory and a real radio's answer.
+/// <see cref="MainWindow"/> built as an uninitialized object, and
+/// <see cref="TuningDoorTargetTests.Station"/>'s vendored radio on a fake
+/// transport that writes nowhere, with one slice on 14.100 MHz. Every key in
+/// this layer moves the receive slice since the steps 6 to 8 repair round
+/// (repair 4), so the frequency read here is the radio's receive frequency.
+/// Band memory is off, so a jump lands on the band's centre. The 60 metre
+/// channel steps are driven in <see cref="LayerEscapeTests"/>. H, the slash
+/// key and the Shift+letter slice jumps are never pressed here.
+/// <see cref="QuietRun"/> diverts every earcon and utterance. <b>What this
+/// cannot see:</b> what the screen reader says, the tones, band memory and a
+/// real radio's timing.
 /// </remarks>
 public sealed class BandLayerTests : IDisposable
 {
-    private readonly FlexBase _rig;
-    private readonly MainWindow _main;
-    private readonly FreqOutHandlers _tuning;
+    private readonly TuningDoorTargetTests.Station _station;
     private readonly VerbosityLevel _verbosityBefore;
-    private ulong _hz = 14_225_000;
+
+    /// <summary>The receive slice's frequency, which every key here moves.</summary>
+    private ulong _hz => _station.Rig.RXFrequency;
 
     public BandLayerTests()
     {
@@ -47,23 +50,15 @@ public sealed class BandLayerTests : IDisposable
         _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
 
-        _rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
-        _main = (MainWindow)RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
-        _main.RigControl = _rig;
-        _tuning = new FreqOutHandlers(_main)
-        {
-            GetRXFrequency = () => _hz,
-            SetRXFrequency = hz => _hz = hz,
-            BandMemoryEnabled = false,
-        };
-        typeof(MainWindow).GetField("_freqOutHandlers", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(_main, _tuning);
+        _station = new TuningDoorTargetTests.Station(split: false);
+        _station.Main.CurrentAudioConfig = new AudioOutputConfig { TuneDebounceEnabled = false };
+        Assert.Equal(14_100_000UL, _hz);
     }
 
     public void Dispose()
     {
         ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
-        try { _rig.Dispose(); } catch { }
+        try { _station.Dispose(); } catch { }
     }
 
     private static ulong Centre(Bands.BandNames band)
@@ -78,9 +73,9 @@ public sealed class BandLayerTests : IDisposable
     {
         var context = new KeyCommandContext
         {
-            GetRigControl = () => _rig,
+            GetRigControl = () => _station.Rig,
             GetPower = () => true,
-            GetMainWindow = () => _main,
+            GetMainWindow = () => _station.Main,
         };
         var commands = new KeyCommands(context, setDefault: true);
         commands.LayerWindowProbe = () => null;
@@ -122,7 +117,9 @@ public sealed class BandLayerTests : IDisposable
         var commands = Open();
         Press(commands, Keys.Home);
         Assert.Equal(Centre(Bands.BandNames.m160), _hz);
-        _hz = 1_850_000;
+        _station.AnswerLastTune(ok: true);   // the jump's echo is awaited until the radio answers
+        _station.Reports(0, 1.850);
+        Assert.Equal(1_850_000UL, _hz);
         string? said = SpokenAfter(() => Press(commands, Keys.Home));
         Assert.Equal(1_850_000UL, _hz);   // already there: no jump, no band memory recall
         Assert.Equal(Lexicon.Get("settings.band.list_edge", ("edge", Lexicon.Get("settings.band.list_bottom"))), said);
@@ -187,7 +184,8 @@ public sealed class BandLayerTests : IDisposable
         string? said = SpokenAfter(() => Press(commands, Keys.S));
         Assert.NotNull(said);
         Assert.Contains(FreqOutHandlers.BandWords(Bands.BandNames.m20), said!);
-        Assert.Equal(14_225_000UL, _hz);
+        Assert.Equal(14_100_000UL, _hz);
+        Assert.Empty(_station.Tunes());
     }
 
     /// <remarks>

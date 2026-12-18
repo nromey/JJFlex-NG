@@ -350,7 +350,7 @@ public sealed class TuningDoorTargetTests : IDisposable
         Assert.InRange(hz, 21_000_000UL, 22_000_000UL);
     }
 
-    private static string Source(params string[] parts)
+    internal static string Source(params string[] parts)
     {
         string dir = AppContext.BaseDirectory;
         while (dir != null && !File.Exists(Path.Combine(dir, "JJFlexRadio.sln")))

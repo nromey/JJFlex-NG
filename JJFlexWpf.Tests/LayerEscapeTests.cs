@@ -266,6 +266,72 @@ public sealed class LayerEscapeTests : IDisposable
         Assert.Single(s.Tunes());
     }
 
+    // ---------------- Repair 4: the band layer names the receive slice ----------------
+
+    /// <summary>
+    /// A split station with the transmit frequency showing: the frequency
+    /// shown is slice B's 21.200 MHz, the receive slice is A at 14.100 MHz.
+    /// </summary>
+    private TuningDoorTargetTests.Station SplitShowingTransmit()
+    {
+        var s = new TuningDoorTargetTests.Station(split: true);
+        _owned.Add(s);
+        s.Main.CurrentAudioConfig = new AudioOutputConfig { TuneDebounceEnabled = false };
+        typeof(MainWindow).GetField("_radioPowerOn", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(s.Main, true);
+        Assert.True(s.Rig.ShowingXmitFrequency);
+        Assert.Equal(21_200_000UL, s.Rig.VirtualRXFrequency);
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+        return s;
+    }
+
+    [Fact]
+    public void Under_split_a_60_metre_channel_step_is_put_back_on_the_receive_slice_it_moved()
+    {
+        var s = SplitShowingTransmit();
+        var commands = Open(s, "B");
+        Press(commands, Keys.C);
+        Press(commands, Keys.Up);
+        s.AnswerLastTune(ok: true);
+        var step = s.Tunes().Single();
+        Assert.Equal(0, step.Slice);                            // the channel step moves the receive slice
+        Assert.InRange(step.Hz, 5_300_000UL, 5_410_000UL);
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+        Assert.Equal((0, 14_100_000UL), tunes[1]);              // and Escape puts back that slice, not the transmit one
+        Assert.Equal(Restored("B"), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    [Fact]
+    public void Under_split_the_band_layer_s_band_step_moves_and_puts_back_the_receive_slice()
+    {
+        var s = SplitShowingTransmit();
+        var commands = Open(s, "B");
+        Press(commands, Keys.Up);
+        s.AnswerLastTune(ok: true);
+        var step = s.Tunes().Single();
+        Assert.Equal(0, step.Slice);
+        Assert.InRange(step.Hz, 18_068_000UL, 18_168_000UL);    // 20 m up to 17 m, as the Band field does
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal((0, 14_100_000UL), s.Tunes()[1]);
+        Assert.Equal(Restored("B"), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    [Fact]
+    public void The_channel_step_is_noted_as_the_window_s_own_tune()
+    {
+        string src = TuningDoorTargetTests.Source("JJFlexWpf", "MainWindow.xaml.cs");
+        int at = src.IndexOf("public void SixtyMeterChannelNavigate(int direction)", StringComparison.Ordinal);
+        Assert.True(at >= 0);
+        string body = src.Substring(at, src.IndexOf("#endregion", at, StringComparison.Ordinal) - at);
+        int refused = body.IndexOf("if (RigControl.TuneAdmittedHere == false)", StringComparison.Ordinal);
+        int noted = body.IndexOf("_freqOutHandlers?.NoteOwnTune(stop.FrequencyHz);", StringComparison.Ordinal);
+        Assert.True(refused >= 0 && noted > refused, "only an admitted channel stop is the window's own tune");
+    }
+
     // ---------------- Controls ----------------
 
     [Theory]

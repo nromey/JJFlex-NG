@@ -8735,6 +8735,10 @@ public partial class MainWindow : UserControl
             return;
         }
         _sixtyMeterChannelIndex = stop.Index;
+        // The window's own tune, so a band layer's Escape knows the slice is
+        // still where the layer put it (#1429, the steps 6 to 8 repair round,
+        // repair 4).
+        _freqOutHandlers?.NoteOwnTune(stop.FrequencyHz);
         // The band notices' memory follows the stop, so a typed frequency
         // afterwards is not judged against the band this came from. Only a
         // stop the slice actually took (repair one): the receive frequency is

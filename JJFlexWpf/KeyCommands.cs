@@ -6726,7 +6726,17 @@ public class KeyCommands
         // the layer's own moves, on the slice it opened on, answered by the
         // radio. A Shift+letter jump keeps what was done on the old slice and
         // starts again on the new one.
-        var frequency = new LayerFrequencyUndo(rig, tuning, FlexBase.TuneTarget.Shown);
+        //
+        // Every key here moves the RECEIVE slice (repair 4): the 60 metre
+        // channel steps always have (SixtyMeterChannelNavigate writes the
+        // receive frequency, as Alt+Shift+Up and Down do in the window), and
+        // the Band field, which shows the receive band, tunes the receive
+        // slice since repair 1. So the band steps, the ends, the named bands,
+        // S and what Escape reads and writes back all name the receive slice
+        // too, and a split with the transmit frequency showing cannot step one
+        // slice and put back the other.
+        const FlexBase.TuneTarget onSlice = FlexBase.TuneTarget.Receive;
+        var frequency = new LayerFrequencyUndo(rig, tuning, onSlice);
         var back = LayerFrequencyUndo.Back.Unchanged;
 
         string Escaped(LayerFrequencyUndo.Back what) => LayerEscapeWords(what,
@@ -6748,13 +6758,13 @@ public class KeyCommands
             }
             if (BandLayerFunctionKey(k) is HamBands.Bands.BandNames named)
             {
-                tuning.BandJump(named);
+                tuning.BandJump(named, onSlice);
                 return true;
             }
             if (k == Keys.S)
             {
                 string subject = Radios.Speech.SpeechSubject.ValueLayer("band", "speak");
-                Radios.ScreenReaderOutput.Speak(tuning.DescribeBandAndFrequency(),
+                Radios.ScreenReaderOutput.Speak(tuning.DescribeBandAndFrequency(onSlice),
                     Radios.Speech.SpeechIntent.Latest, Radios.VerbosityLevel.Terse,
                     coalesceKey: subject, kind: Radios.Speech.SpeechCoalesceKind.Query,
                     subject: subject);
@@ -6766,10 +6776,10 @@ public class KeyCommands
             {
                 switch (k)
                 {
-                    case Keys.Up: tuning.BandNavigate(+1); return true;
-                    case Keys.Down: tuning.BandNavigate(-1); return true;
-                    case Keys.Home: tuning.BandToEnd(highest: false); return true;
-                    case Keys.End: tuning.BandToEnd(highest: true); return true;
+                    case Keys.Up: tuning.BandNavigate(+1, onSlice); return true;
+                    case Keys.Down: tuning.BandNavigate(-1, onSlice); return true;
+                    case Keys.Home: tuning.BandToEnd(highest: false, onSlice); return true;
+                    case Keys.End: tuning.BandToEnd(highest: true, onSlice); return true;
                 }
             }
             else if (picked == channels)
