@@ -4,6 +4,7 @@ using System.Reflection;
 using Flex.Smoothlake.FlexLib;
 using Xunit;
 using static Radios.Tests.ListenbackRoundTwoTests;
+using Radios.Tests.StationConnect;
 
 namespace Radios.Tests;
 
@@ -394,21 +395,147 @@ public sealed class CheckHoldBandTests : IDisposable
     }
 
     [Fact]
-    public void A_status_resolves_only_a_tune_at_its_frequency_and_a_removal_or_new_connection_drops_it()
+    public void A_status_resolves_no_tune_and_a_removal_or_new_connection_drops_them()
     {
+        // Repair round twelve (Codex's fifteenth recheck, blocking 2): a status
+        // is the radio's last word and nothing else. Round eleven let one at a
+        // tune's exact frequency resolve it, though it may predate the tune.
         using var c = NewCase(out _);
         var connection = c.F.Vendor.Radio.CurrentCommandConnection;
         TransmitSliceTunesUnanswered(c);
         Assert.NotEqual(0, FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"));
         Assert.NotEqual(0, FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 21.200000", "a raw test road"));
-        c.F.Vendor.Status("slice 1 RF_frequency=21.200000");               // the radio on our second tune
+        c.F.Vendor.Status("slice 1 RF_frequency=21.200000");               // at our second tune
         var tunes = SliceTuneEvidence.On(connection).Of(1);
         Assert.Equal(21.2, tunes.LastWord);
-        Assert.Equal(new[] { 7.1 }, tunes.Unresolved.Select(w => w.Mhz).ToArray());   // the other may predate it
+        Assert.Equal(new[] { 7.1, 21.2 }, tunes.Unresolved.Select(w => w.Mhz).ToArray());   // both may still be in flight
         Assert.Empty(SliceTuneEvidence.On(new object()).Of(1).Unresolved);  // another connection has none
         c.F.Vendor.Status("slice 1 in_use=0");
         Assert.Empty(SliceTuneEvidence.On(connection).Of(1).Unresolved);
         Assert.Null(SliceTuneEvidence.On(connection).Of(1).LastWord);
+    }
+
+    // ── Repair round twelve, Step 2: a tune is resolved only by its own outcome ──
+
+    /// <summary>
+    /// The raw 7.100 tune of the transmit slice, its reply withheld; an older
+    /// 7.100 status, then an older 14.200 one; then the tune's own acceptance.
+    /// </summary>
+    private static void AnOlderMatchingFrequencyThenTheReply(RadioCase c)
+    {
+        TransmitSliceTunesUnanswered(c);
+        int seq = FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road");
+        Assert.NotEqual(0, seq);
+        Assert.Equal(1, Sent(c, "slice tune 1 7.100000"));                 // positive control: it went out once
+        c.F.Vendor.Status("slice 1 RF_frequency=7.100000");                // older, matching
+        c.F.Vendor.Status("slice 1 RF_frequency=14.200000");               // older still in flight
+        c.F.Vendor.ReplyOk(seq);                                           // the tune's own acceptance
+        Assert.Equal(14.2, c.Tx.Freq);                                     // FlexLib's cache: the last status
+    }
+
+    /// <summary>
+    /// Codex's fifteenth recheck, blocking 2, probe
+    /// <c>Round15_older_matching_frequency_does_not_discard_inflight_tune</c>:
+    /// round eleven dropped the tune's token on the first status, kept 14.200
+    /// from the second, and ignored the reply, so a held tune to 14.250 was
+    /// admitted though the radio was on 40 m: a band crossing that recalls power.
+    /// </summary>
+    [Fact]
+    public void Round15_older_matching_frequency_does_not_discard_inflight_tune()
+    {
+        using var c = NewCase(out _);
+        AnOlderMatchingFrequencyThenTheReply(c);
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 14_250_000;
+            Assert.Equal(false, c.F.Rig.TuneAdmittedHere);
+            Drain(c);
+            Assert.Equal(0, SentStarting(c, "slice tune 1 14.250000"));
+        }
+    }
+
+    /// <summary>
+    /// The same probe during an actual key hold
+    /// (<c>Round15_lost_tune_evidence_can_cross_the_band_during_an_actual_key_hold</c>):
+    /// the check's own key written once and reported, the hold standing.
+    /// </summary>
+    [Fact]
+    public void Round15_lost_tune_evidence_can_cross_the_band_during_an_actual_key_hold()
+    {
+        using var c = NewCase(out _);
+        AnOlderMatchingFrequencyThenTheReply(c);
+        var held = new Held(c);
+        try
+        {
+            using (c.F.Rig.KeyBoundToPowerClaim(held.Claim)) c.F.Rig.Transmit = true;
+            Drain(c);
+            Assert.Equal(1, Sent(c, "xmit 1"));                            // positive control: the check keyed
+            c.F.Vendor.Status("interlock state=TRANSMITTING source=SW tx_client_handle=0x" + RigOnVendorRadio.OurHandle.ToString("X8"));
+            Assert.True(c.F.Rig.CheckHoldsTransmitter);
+            c.F.Rig.RXFrequency = 14_250_000;
+            Drain(c);
+            Assert.Equal(0, Sent(c, "slice tune 1 14.250000"));
+        }
+        finally
+        {
+            c.F.Rig.Transmit = false;
+            Drain(c);
+            held.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Control_a_tunes_own_reply_resolves_it_after_an_older_status_and_a_later_tune_in_its_band_goes()
+    {
+        using var c = NewCase(out _);
+        TransmitSliceTunesUnanswered(c);
+        int seq = FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road");
+        c.F.Vendor.Status("slice 1 RF_frequency=14.200000");               // older
+        c.F.Vendor.ReplyOk(seq);
+        var tunes = SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1);
+        Assert.Empty(tunes.Unresolved);                                    // resolved by its own reply
+        Assert.Equal(7.1, tunes.LastWord);
+        Field(c.Tx, "_freq", 7.1);                                         // where a real radio's later status puts the cache
+        using (new Held(c))
+        {
+            Assert.Null(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 7.150000", "a band test"));
+            Assert.NotNull(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+        }
+    }
+
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("failed")]
+    public void Control_a_tune_refused_by_the_radio_or_never_written_leaves_no_evidence(string how)
+    {
+        using var c = NewCase(out _);
+        TransmitSliceTunesUnanswered(c);
+        if (how == "failed") c.F.Vendor.Transport.FailEveryWriteOf = "slice tune 1 7.1";
+        int seq;
+        try { seq = FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"); }
+        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        if (how == "refused") c.F.Vendor.Reply(seq, 0x50000015, "");
+        else Assert.Equal(0, Sent(c, "slice tune 1 7.100000"));            // positive control: no byte of it went
+        var tunes = SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1);
+        Assert.Empty(tunes.Unresolved);
+        Assert.Null(tunes.LastWord);
+        using (new Held(c))
+            Assert.Null(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+    }
+
+    [Fact]
+    public void The_band_gates_notice_reads_a_slice_tune_with_the_evidences_own_parser()
+    {
+        // Repair round twelve: one reading of "slice tune N F", so the evidence
+        // records exactly the tunes the gate judges. A line either side refuses
+        // the other is the drift this pins.
+        using var c = NewCase(out _);
+        foreach (string command in new[] { "slice tune 1 7.1", "SLICE TUNE 1 7.100000", "  slice  tune 1 7.100000 autopan=0", "slice tune 1 7,1", "slice tune x 7.1", "slice tune 1" })
+        {
+            bool parsed = SliceTuneEvidence.ParseTune(command, out _, out _);
+            bool judged = CheckPowerClaim.PowerRoute.TransmitSliceTuneOn(c.F.Vendor.Radio, command) != null;
+            Assert.Equal(parsed, judged);                                   // each 7.1 is off 20 m, so parsed means judged
+        }
     }
 
     [Theory]

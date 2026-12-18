@@ -677,11 +677,9 @@ public sealed class CheckPowerClaim
         internal static Change? TransmitSliceTuneOn(Radio? radio, string command)
         {
             if (radio == null) return null;
-            string[] parts = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 4 || !string.Equals(parts[0], "slice", StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(parts[1], "tune", StringComparison.OrdinalIgnoreCase)) return null;
-            if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int index)
-                || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double mhz)) return null;
+            // The one reading of the grammar (repair round twelve): the evidence
+            // records exactly the tunes this judges.
+            if (!SliceTuneEvidence.ParseTune(command, out int index, out double mhz)) return null;
             Slice? slice;
             try { slice = radio.FindSliceByIndex(index); }
             catch { return TransmitSliceToAnotherBand; }   // unreadable: refused while held rather than guessed
@@ -1607,7 +1605,7 @@ public partial class FlexBase
             {
                 if (doneAt == 0) doneAt = EvidenceOrder.Next();
                 TransverterDriveEvidence.WriteReturned(connection, drive, doneAt);
-                SliceTuneEvidence.WriteReturned(connection, slice, tune);
+                SliceTuneEvidence.WriteReturned(connection, slice, tune, doneAt);
             }
             else
             {

@@ -205,8 +205,9 @@ namespace Radios
         /// The radio answered the drive <paramref name="token"/>, on the receive
         /// thread, in order with its statuses. A reply whose token is gone (it
         /// was superseded, withdrawn, or its connection replaced) changes
-        /// nothing. Accepted: its value is the radio's last word. Refused: it is
-        /// dropped. True when its value became the last word.
+        /// nothing. Accepted: its value is the radio's last word, and every drive
+        /// of ours fully written before it was recorded is resolved by it.
+        /// Refused: it alone is dropped. True when its value became the last word.
         /// </summary>
         internal static bool Answered(CommandConnection? connection, long token, bool accepted)
         {
@@ -218,7 +219,10 @@ namespace Radios
                 if (rest == null) return d;
                 if (!accepted) return rest;
                 became = true;
-                return new Drive(answered.Dbm, (Written[])rest.Pending);
+                // Superseded: written in full before this one was recorded, so run first.
+                var list = new List<Written>(rest.Pending.Count);
+                foreach (var w in rest.Pending) if (w.Done >= answered.Recorded) list.Add(w);
+                return new Drive(answered.Dbm, list.ToArray());
             });
             return became;
         }
@@ -226,18 +230,14 @@ namespace Radios
         /// <summary>
         /// The radio reported transverter <paramref name="index"/>'s drive as
         /// <paramref name="dbm"/> on <paramref name="connection"/>: its last word,
-        /// and every pending drive at or above it is resolved (round eleven's
-        /// rule, replaced in this round's next step).
+        /// and nothing else. A drive of ours still pending stays pending, whatever
+        /// the report says: it may have left the radio before our write was run,
+        /// and only the write's own reply answers it.
         /// </summary>
         internal static void Reported(CommandConnection? connection, int index, double dbm)
         {
             if (connection == null) return;
-            Change(connection, index, d =>
-            {
-                var pending = new List<Written>();
-                foreach (var w in d.Pending) if (w.Dbm < dbm - 0.005) pending.Add(w);
-                return new Drive(dbm, pending.ToArray());
-            });
+            Change(connection, index, d => new Drive(dbm, (Written[])d.Pending));
         }
 
         /// <summary>

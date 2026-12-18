@@ -260,24 +260,43 @@ public sealed class CheckHoldDirectionTests : IDisposable
     }
 
     /// <summary>
-    /// A raw write refused by its reply changed nothing and is dropped; one
-    /// accepted is the radio's word; a report above an unresolved write does
-    /// not resolve it, and one at or under it does.
+    /// Repair round twelve: a drive of ours is resolved only by its own reply,
+    /// a later accepted drive of ours that superseded it, or a new connection.
+    /// Refused by its reply, it changed nothing and is dropped; accepted, it is
+    /// the radio's word. A report, at, above or under it, only updates the last
+    /// word: it may have left the radio before the write was run.
     /// </summary>
     [Fact]
-    public void A_raw_drive_is_resolved_by_its_reply_or_a_report_at_or_under_it_never_by_one_above()
+    public void A_drive_is_resolved_only_by_its_own_reply_or_a_later_accepted_drive_never_by_a_report()
     {
         using var c = new RadioCase();
         var connection = c.F.Vendor.Radio.CurrentCommandConnection;
         long refused = TransverterDriveEvidence.Writing(connection, 1, -8.0, "a test road");
         TransverterDriveEvidence.Answered(connection, refused, accepted: false);
-        Assert.Null(TransverterDriveEvidence.On(connection).Bound(1));
-        TransverterDriveEvidence.Writing(connection, 1, -6.0, "a test road");
-        TransverterDriveEvidence.Reported(connection, 1, 2.0);            // above: may predate the write
-        Assert.Equal(-6.0, TransverterDriveEvidence.On(connection).Bound(1));
-        TransverterDriveEvidence.Reported(connection, 1, -6.0);           // at it: resolved
-        Assert.Empty(TransverterDriveEvidence.On(connection).Of(1).Pending);
-        Assert.Equal(-6.0, TransverterDriveEvidence.On(connection).Bound(1));   // the radio's word
+        Assert.Null(TransverterDriveEvidence.On(connection).Bound(1));       // a refused write leaves no evidence
+        long six = TransverterDriveEvidence.Writing(connection, 1, -6.0, "a test road");
+        TransverterDriveEvidence.WriteReturned(connection, six);
+        TransverterDriveEvidence.Reported(connection, 1, 2.0);               // above it
+        TransverterDriveEvidence.Reported(connection, 1, -6.0);              // at it
+        TransverterDriveEvidence.Reported(connection, 1, 4.0);               // and above again
+        var drive = TransverterDriveEvidence.On(connection).Of(1);
+        Assert.Equal(4.0, drive.LastWord);                                   // the reports are the last word
+        Assert.Equal(new[] { six }, drive.Pending.Select(w => w.Token).ToArray());   // and resolve nothing
+        Assert.Equal(-6.0, drive.Bound);
+        // A later drive of ours, recorded after -6's write had returned, accepted:
+        // the radio ran -6 first, so -6 is resolved by it.
+        long beside = TransverterDriveEvidence.Writing(connection, 1, -9.0, "a concurrent test road");   // not yet returned
+        long later = TransverterDriveEvidence.Writing(connection, 1, -2.0, "a test road");
+        TransverterDriveEvidence.WriteReturned(connection, later);
+        Assert.True(TransverterDriveEvidence.Answered(connection, later, accepted: true));
+        drive = TransverterDriveEvidence.On(connection).Of(1);
+        Assert.Equal(-2.0, drive.LastWord);
+        Assert.Equal(new[] { beside }, drive.Pending.Select(w => w.Token).ToArray());   // written beside it: still open
+        Assert.Equal(-9.0, drive.Bound);
+        Assert.True(TransverterDriveEvidence.Answered(connection, beside, accepted: true));
+        Assert.Equal(-9.0, TransverterDriveEvidence.On(connection).Bound(1));
+        Assert.False(TransverterDriveEvidence.Answered(connection, six, accepted: true));   // a reply whose token is gone changes nothing
+        Assert.Equal(-9.0, TransverterDriveEvidence.On(connection).Of(1).LastWord);
         long accepted = TransverterDriveEvidence.Writing(connection, 1, -20.0, "a test road");
         Assert.Equal(-10.0, TransverterDriveEvidence.On(connection).Bound(1));   // FlexLib's floor, as the radio applies it
         TransverterDriveEvidence.Answered(connection, accepted, accepted: true);
@@ -394,6 +413,104 @@ public sealed class CheckHoldDirectionTests : IDisposable
         c.F.Rig.XvtrDrivePowerCentiDbm = 1200;                            // IF at or over 80 MHz: at most +8
         Drain(c);
         Assert.Equal(1, Sent(c, "xvtr set 0 max_power=8.00"));
+    }
+
+    /// <summary>
+    /// Codex's fifteenth recheck, blocking 2, probe
+    /// <c>Round15_an_older_matching_drive_report_cannot_discard_the_inflight_write</c>:
+    /// cache +5, a raw noticed -10 goes out once, its reply withheld. An older
+    /// -10 report and then +5 land, then the -10's own acceptance. Round eleven
+    /// let the first report erase the write's token, the second set the last
+    /// word to +5, and the reply, finding no token, changed nothing: a -5 went
+    /// out under the hold, a possible 5 dB raise.
+    /// </summary>
+    [Fact]
+    public void Round15_an_older_matching_drive_report_cannot_discard_the_inflight_write()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        AnOlderMatchingReportThenTheReply(c);
+        using var held = new Held(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+        Drain(c);
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=-5.00"));
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>The raw -10, its reply withheld; older -10 then +5 reports; then its own acceptance.</summary>
+    private static void AnOlderMatchingReportThenTheReply(RadioCase c)
+    {
+        DriveRepliesWithheld(c);
+        int seq = FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "xvtr set 0 max_power=-10", "a raw test road");
+        Assert.NotEqual(0, seq);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-10"));            // positive control: it went out once
+        c.F.Vendor.Status("xvtr 0 max_power=-10.00");                     // older, matching
+        c.F.Vendor.Status("xvtr 0 max_power=5.00");                       // older still in flight
+        c.F.Vendor.ReplyOk(seq);                                          // the -10's own acceptance
+        Assert.Equal(-10.0, TransverterDriveEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Bound(0));
+    }
+
+    /// <summary>
+    /// The same probe during an actual key hold
+    /// (<c>Round15_lost_drive_evidence_can_raise_the_drive_during_an_actual_key_hold</c>):
+    /// the check's own key written once, its software TRANSMITTING reported,
+    /// the hold standing; -5 is still refused.
+    /// </summary>
+    [Fact]
+    public void Round15_lost_drive_evidence_can_raise_the_drive_during_an_actual_key_hold()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        AnOlderMatchingReportThenTheReply(c);
+        using var held = new Held(c);
+        try
+        {
+            using (c.F.Rig.KeyBoundToPowerClaim(held.Claim)) c.F.Rig.Transmit = true;
+            Drain(c);
+            Assert.Equal(1, Sent(c, "xmit 1"));                           // positive control: the check keyed
+            c.F.Vendor.Status("interlock state=TRANSMITTING source=SW tx_client_handle=0x" + RigOnVendorRadio.OurHandle.ToString("X8"));
+            Assert.True(c.F.Rig.CheckHoldsTransmitter);
+            c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+            Drain(c);
+            Assert.Equal(0, Sent(c, "xvtr set 0 max_power=-5.00"));
+        }
+        finally
+        {
+            c.F.Rig.Transmit = false;
+            Drain(c);
+        }
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// Control (repair round twelve): a drive's own reply resolves it after an
+    /// older report above it, and a genuine lowering from it then goes while a
+    /// raise from it is refused; a refused drive leaves no evidence at all.
+    /// </summary>
+    [Fact]
+    public void Control_a_drives_own_reply_resolves_it_and_a_genuine_lowering_from_it_goes()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        DriveRepliesWithheld(c);
+        var radio = c.F.Vendor.Radio;
+        int refused = FlexBase.SendReplyCommandNoticed(radio, (_, _, _) => { }, "xvtr set 0 max_power=-9", "a raw test road");
+        c.F.Vendor.Reply(refused, 0x50000015, "");                       // refused by the radio
+        Assert.Null(TransverterDriveEvidence.On(radio.CurrentCommandConnection).Bound(0));
+        int seq = FlexBase.SendReplyCommandNoticed(radio, (_, _, _) => { }, "xvtr set 0 max_power=-6", "a raw test road");
+        c.F.Vendor.Status("xvtr 0 max_power=2.00");                       // older, above it
+        Assert.Equal(-6.0, TransverterDriveEvidence.On(radio.CurrentCommandConnection).Bound(0));
+        c.F.Vendor.ReplyOk(seq);
+        var drive = TransverterDriveEvidence.On(radio.CurrentCommandConnection).Of(0);
+        Assert.Empty(drive.Pending);
+        Assert.Equal(-6.0, drive.LastWord);
+        using var held = new Held(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = -800;
+        c.F.Rig.XvtrDrivePowerCentiDbm = -300;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-8.00"));
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=-3.00"));
+        GC.KeepAlive(x);
     }
 
     [Fact]
