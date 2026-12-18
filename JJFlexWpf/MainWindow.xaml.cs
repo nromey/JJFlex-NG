@@ -5101,6 +5101,9 @@ public partial class MainWindow : UserControl
             // Leaving the Frequency field ends a number nobody finished
             // typing (Noel, 2026-10-25 20:49).
             FreqOut.FieldLeft += (from, to) => _freqOutHandlers?.FieldLeft(from.Key, to?.Key);
+            // Two Deletes with any key between them are not a double press,
+            // whoever took that key (#1429, repair round 1).
+            FreqOut.KeyReachedRow += key => _freqOutHandlers?.KeyReachedRow(key);
             // A typed change follows the caret on the Frequency field (#1429).
             FreqOut.FrequencyPlaceRested += place => _freqOutHandlers?.FrequencyPlaceRested(place);
             // A cleared Frequency field's caret follows its typed text; it is

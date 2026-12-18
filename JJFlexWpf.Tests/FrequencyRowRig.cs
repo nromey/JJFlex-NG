@@ -159,6 +159,24 @@ internal sealed class FrequencyRowRig
         PreviewKeyDown.Invoke(Row, new object[] { Row, e });
     }
 
+    /// <summary>
+    /// A key down routed to the Frequency row's text box as the input system
+    /// routes it: tunnelling from the row down, every PreviewKeyDown handler on
+    /// the way. <paramref name="takenEarlier"/> marks it handled first, as the
+    /// main window's hooks and the command registry do before the row sees it.
+    /// </summary>
+    public void Route(Key key, bool takenEarlier = false)
+    {
+        var box = (System.Windows.Controls.TextBox)(typeof(FrequencyDisplay).GetField("DisplayBox", BindingFlags.NonPublic | BindingFlags.Instance)
+            ?? throw new InvalidOperationException("FrequencyDisplay has no DisplayBox")).GetValue(Row)!;
+        var e = new KeyEventArgs(Keyboard.PrimaryDevice, new NoSource(), 0, key)
+        {
+            RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            Handled = takenEarlier,
+        };
+        box.RaiseEvent(e);
+    }
+
     /// <summary>The typed change the handler holds, or null before the first.</summary>
     public FrequencyFieldEntry? Entry =>
         (FrequencyFieldEntry?)typeof(FreqOutHandlers).GetField("_entry", BindingFlags.NonPublic | BindingFlags.Instance)!

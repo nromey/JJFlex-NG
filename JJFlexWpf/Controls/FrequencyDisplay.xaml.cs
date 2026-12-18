@@ -175,7 +175,21 @@ public partial class FrequencyDisplay : UserControl
             NoteCaretField();
             NoteFrequencyPlace();
         };
+        // Every key on its way to the row, taken earlier or not (#1429, repair
+        // round 1): the window's own hooks and the command registry handle a
+        // key on the main window, before the field's handler would see it.
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnAnyKeyToRow), handledEventsToo: true);
     }
+
+    /// <summary>
+    /// Raised for every key that reaches the row while the keyboard is in it,
+    /// including keys a window hook or the command registry has already
+    /// taken. A key down only; the key is the real key, not Key.System.
+    /// </summary>
+    public event Action<Key>? KeyReachedRow;
+
+    private void OnAnyKeyToRow(object sender, KeyEventArgs e) =>
+        KeyReachedRow?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key);
 
     // The field the caret was last seen in, outside a rebuild of the row.
     private DisplayField? _caretField;

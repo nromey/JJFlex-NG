@@ -469,6 +469,22 @@ public class FreqOutHandlers
     /// overtypes that place in a typed change (Radios.FrequencyFieldEntry), K rounds to kHz.
     /// Plus or minus turns amounts on: then +25 at the 1 kHz place tunes up 25 kHz.
     /// </summary>
+    /// <summary>
+    /// A key reached the slice row (<see cref="FrequencyDisplay.KeyReachedRow"/>),
+    /// whoever then takes it: the window, the command registry, the slice
+    /// row's own keys or the field. Anything but Delete breaks a double
+    /// Delete (design 4.6, "no other key between"; #1429 repair round 1). A
+    /// modifier pressed on its own is half of a chord, not a key between.
+    /// </summary>
+    public void KeyReachedRow(Key key)
+    {
+        if (key == Key.Delete || IsModifierOnly(key)) return;
+        _entry?.OtherKey();
+    }
+
+    internal static bool IsModifierOnly(Key key) => key is Key.LeftShift or Key.RightShift
+        or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
+
     public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)
     {
         if (TryHandleSliceRowKey(field, e)) return;
@@ -494,7 +510,9 @@ public class FreqOutHandlers
             return;
         }
 
-        // Two Deletes are a double press only with no other key between.
+        // Two Deletes are a double press only with no other key between. The
+        // row's own notice (KeyReachedRow) says so for every key, this one
+        // included; kept here for a key routed to the field directly.
         if (key != Key.Delete) _entry?.OtherKey();
 
         // Position within frequency field (0 = leftmost digit = highest significance)
