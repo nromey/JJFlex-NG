@@ -2026,6 +2026,16 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         {
             using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
             OperatorDummyLoadReportedBackAt50(b);
+            // And says so again during this start, as it refuses each zero
+            // (repair round seven: only a report under this start is the reason).
+            int startedAt = b.Count(ZeroRf);
+            var prior = b.R.Transport.AfterWrite;
+            b.R.Transport.AfterWrite = written =>
+            {
+                prior?.Invoke(written);
+                if (written.Contains("|" + ZeroRf, StringComparison.Ordinal) && b.Count(ZeroRf) > startedAt)
+                    b.RadioReports("rfpower=50");
+            };
             var said = Listen();
             var trace = new CapturingTrace();
             int before = b.Commands.Length;
@@ -2078,6 +2088,8 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
     [InlineData("radio report")]
     [InlineData("release and engage")]
     [InlineData("release")]
+    [InlineData("radio tune report")]       // repair round seven
+    [InlineData("noticed raw restore")]     // repair round seven
     public void A_power_change_or_a_release_around_the_first_refusal_is_never_followed_by_a_second_zero(string change)
     {
         OnItsOwnThread(() =>
@@ -2108,6 +2120,13 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                     case "release":
                         using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = false;
                         break;
+                    case "radio tune report":
+                        b.RadioReports("tunepower=10");
+                        b.RadioReports("tunepower=5");
+                        break;
+                    case "noticed raw restore":
+                        NoticedRawSend(b, "transmit set tunepower=10");
+                        break;
                 }
             });
 
@@ -2118,6 +2137,66 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             int engageZero = change == "release and engage" ? 1 : 0;
             Assert.Equal(2 + engageZero, b.Count(ZeroRf));
             Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    /// <summary>A raw command sent on the noticed, reply-bearing path, as a take's raw restore sends it.</summary>
+    private static void NoticedRawSend(Bench b, string command)
+    {
+        var send = typeof(FlexBase).GetMethod("SendReplyCommandNoticed", BindingFlags.Static | BindingFlags.NonPublic);
+        Assert.True(send != null, "production member FlexBase.SendReplyCommandNoticed is missing");
+        send!.Invoke(null, new object?[] { b.R.Radio, (ReplyHandler)((_, _, _) => { }), command, "a take's raw restore", true });
+    }
+
+    /// <summary>The rig's S4 zero, called as the check calls it, with the radio's queue run by hand.</summary>
+    private static CheckPowerWriteAnswer RunZero(Bench b, Func<bool> stillThisStart)
+    {
+        var task = b.Rig.CheckZeroUnderOperatorsDummyLoadAsync("audio check: dummy load", stillThisStart);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (!task.IsCompleted && DateTime.UtcNow < deadline) { b.R.RunQueued(); Thread.Sleep(10); }
+        Assert.True(task.IsCompleted, "the zero did not finish");
+        return task.GetAwaiter().GetResult();
+    }
+
+    [Fact]
+    public void The_second_zeros_claim_is_open_before_the_last_look_so_nothing_falls_between_them()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            AcceptFromTheChecksSecondZero(b);
+            bool claimOpenAtTheLook = false;
+            int looks = 0;
+            var answer = RunZero(b, () =>
+            {
+                looks++;
+                claimOpenAtTheLook = b.Rig.CheckHoldsTransmitter;
+                return true;
+            });
+            Assert.Equal(1, looks);                                  // positive control: the look was made
+            Assert.True(claimOpenAtTheLook, "the second try's claim was not open at the last look, so a change could fall between them");
+            Assert.True(answer.Accepted, "positive control: the second zero was accepted");
+            b.Rig.ReleaseCheckPowerClaim(answer.Claim);
+        });
+    }
+
+    [Fact]
+    public void Refused_twice_the_reason_is_never_read_from_a_power_the_radio_reported_before_this_start()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadReportedBackAt50(b);                     // reported before the start, never during it
+            var trace = new CapturingTrace();
+
+            bool started;
+            using (trace.Listening()) started = b.Start();
+
+            Assert.False(started);
+            Assert.Equal(3, b.Count(ZeroRf));                          // positive control: refused twice
+            NeverKeyed(b);
+            Assert.DoesNotContain(trace.Lines, l => l.Contains("reason dummy-load-on-radio-reports-power", StringComparison.Ordinal));
         });
     }
 

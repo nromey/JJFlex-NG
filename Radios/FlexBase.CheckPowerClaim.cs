@@ -290,6 +290,16 @@ public sealed class CheckPowerClaim
     /// </summary>
     internal static Action<Radio, string, PowerRoute.Change?>? NoticeSeen;
 
+    /// <summary>
+    /// A power route this client is about to send to a radio, noticed at its
+    /// send (#1444, repair round seven), with its classified change and whether
+    /// its route counts whatever it writes. S4's watch between the zero's two
+    /// tries reads it: every power write counts as a change there except a
+    /// setter's own transmit power of 0 (the zero itself) and a transmit route
+    /// command, which moves no power.
+    /// </summary>
+    internal static event Action<Radio, string, PowerRoute.Change, bool>? PowerRouteNoticed;
+
     private static void Notice(Radio? radio, string? command, PowerRoute.Change? typed, string route, bool whateverItWrites)
     {
         if (radio == null || string.IsNullOrWhiteSpace(command)) return;
@@ -298,6 +308,7 @@ public sealed class CheckPowerClaim
             var change = typed ?? PowerRoute.Classify(command);
             NoticeSeen?.Invoke(radio, command.Trim(), change);
             if (change == null) return;
+            try { PowerRouteNoticed?.Invoke(radio, command.Trim(), change.Value, whateverItWrites); } catch { }
             CheckPowerClaim[] live;
             lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
             foreach (var claim in live) claim.OnCommandGoingOut(change.Value, command.Trim(), route, whateverItWrites);
