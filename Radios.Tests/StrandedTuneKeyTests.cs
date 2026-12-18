@@ -349,6 +349,63 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Contains(line, src);
     }
 
+    // ---- Stop unkeys it ----
+
+    /// <summary>
+    /// M1 (measured four times on the 8600): `transmit tune 0` from our side
+    /// ENDS a stranded key, UNKEY_REQUESTED then READY about 80 ms later; `xmit
+    /// 0` is accepted and leaves it keyed. FlexLib's cache already reads off,
+    /// so the Stop is FORCED, and it is the tune off, not xmit.
+    /// </summary>
+    [Fact]
+    public void The_next_tune_press_on_a_stranded_key_sends_the_forced_tune_off()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: stranded");
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the window's press: a Stop
+        Drain();
+
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));             // only the first ON, no second
+        Assert.Equal(0, Sent("xmit 0"));                      // M1: no xmit 0
+        Assert.False(Rig.TuneKeyStranded);                    // ended at the bytes
+        Assert.Equal(1, _falls);
+        Assert.False(CycleOpen);
+
+        Interlock("UNKEY_REQUESTED");
+        Interlock("READY");
+        Assert.Equal(1, _falls);                              // once
+    }
+
+    /// <summary>The emergency stops (the kill switch, the PTT controller's hard kill and its DropCarrierNow) all drop the tune carrier through TransmitKillSwitch.DropCarrier, unconditionally: it sends the forced tune off too.</summary>
+    [Fact]
+    public void An_emergency_stop_on_a_stranded_key_sends_the_forced_tune_off()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: stranded");
+
+        TransmitKillSwitch.DropCarrier(Rig, TransmitKillSwitch.Carrier.Mox);
+        TransmitKillSwitch.DropCarrier(Rig, TransmitKillSwitch.Carrier.Tune);
+        Drain();
+
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    [Theory]
+    [InlineData("TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);", 2)]
+    public void The_ptt_controllers_stops_drop_the_tune_carrier(string line, int times)
+    {
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf/PttSafetyController.cs"));
+        int count = 0;
+        for (int i = src.IndexOf(line, StringComparison.Ordinal); i >= 0; i = src.IndexOf(line, i + 1, StringComparison.Ordinal)) count++;
+        Assert.Equal(times, count);
+    }
+
     // ---- it is said once ----
 
     /// <summary>The window hears the stranded key, says it through its notice, and retires it when the key lets go; the reminder asks whether one holds.</summary>
