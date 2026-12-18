@@ -156,6 +156,57 @@ public sealed class UnaskedTuneRiseTests : IDisposable
         Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
     }
 
+    // ---- their tune is not ours to show or stop (repair round 2, Codex's unasked check B1) ----
+
+    private void TheirTuneIsNotOursToShow()
+    {
+        Assert.True(Rig.TuneRiseHeldAsNotOurs, "control: held as theirs");
+        Assert.True(_c.F.Vendor.Radio.TXTune, "control: the radio-wide flag is up");
+        Assert.False(Rig.TuneCarrierUp, "control: no carrier of ours");
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(false, Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.True(Rig.TuneUpIsAnotherStations);
+    }
+
+    [Fact]
+    public void Another_clients_tune_with_its_flag_first_is_not_our_tune_to_show_or_stop()
+    {
+        TheirTuneFlag(true);
+        Interlock("TRANSMITTING", Theirs);
+        TheirTuneIsNotOursToShow();
+    }
+
+    [Fact]
+    public void Another_clients_tune_with_the_interlock_first_is_not_our_tune_to_show_or_stop()
+    {
+        Interlock("PTT_REQUESTED", Theirs);
+        TheirTuneFlag(true);
+        Interlock("TRANSMITTING", Theirs);
+        TheirTuneIsNotOursToShow();
+    }
+
+    /// <summary>The window between their flag and the interlock naming them (about 30 ms on the 8600): not ours there either.</summary>
+    [Fact]
+    public void Another_clients_tune_before_the_interlock_names_anyone_is_not_our_tune_to_show()
+    {
+        TheirTuneFlag(true);
+        Assert.True(Rig.TuneRiseHeldAsNotOurs, "control: held");
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(false, Rig.TuneAskedOrUpWithoutWaiting);
+    }
+
+    /// <summary>The control: our own tune is still ours to show and stop, and a held rise the interlock gives us becomes ours.</summary>
+    [Fact]
+    public void Our_own_tune_and_an_adopted_rise_are_ours_to_show()
+    {
+        TheirTuneFlag(true);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs, "control: adopted");
+        Assert.True(Rig.TuneAskedOrUp);
+        Assert.Equal(true, Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.False(Rig.TuneUpIsAnotherStations);
+    }
+
     // ---- their tune's fall is not ours (repair round 2, Codex's unasked check N1) ----
 
     [Fact]

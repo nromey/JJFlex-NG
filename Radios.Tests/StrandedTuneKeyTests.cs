@@ -496,7 +496,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
 
     /// <summary>The menu's Tune Carrier item and the action list read our tune the way the press gate does, so a stranded key shows as on and its item is a Stop that no power reading refuses.</summary>
     [Theory]
-    [InlineData("JJFlexWpf/NativeMenuBar.cs", "if (Rig?.TuneAskedOrUp == false && ZeroPowerDoors.RefuseTunePress(Rig, \"the tune menu\", afterMenu: true)) return;")]
+    [InlineData("JJFlexWpf/NativeMenuBar.cs", "if (Rig?.TuneAskedOrUp == false && (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune(Rig, \"the tune menu\", afterMenu: true)")]
     [InlineData("JJFlexWpf/NativeMenuBar.cs", "() => Rig?.TuneAskedOrUp == true);")]
     [InlineData("JJFlexWpf/MainWindow.xaml.cs", "bool tuning = RigControl.TuneAskedOrUp;")]
     public void The_menu_and_the_action_list_read_a_stranded_key_as_our_tune(string file, string line)

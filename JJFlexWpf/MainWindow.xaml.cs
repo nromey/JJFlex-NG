@@ -7801,6 +7801,16 @@ public partial class MainWindow : UserControl
             }
         }
 
+        // A press that would start a tune while another station's tune holds
+        // the radio (#1455 repair round 2): refused, sending nothing, until
+        // Noel rules on J4 (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune
+        // is the one place that decision lives). The button goes back.
+        if (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune(RigControl, "the tune carrier"))
+        {
+            if (TuneToggleButton != null) TuneToggleButton.IsChecked = false;
+            return;
+        }
+
         // A press that would START a tune on a rig whose tune power reads 0
         // watts (#859). Ahead of the debounce, which would leave a click's
         // button checked, and of everything below, so a refused press tells

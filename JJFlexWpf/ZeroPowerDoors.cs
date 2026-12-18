@@ -317,6 +317,50 @@ internal static class ZeroPowerDoors
     internal static bool RefuseTunePress(FlexBase? rig, string door, bool afterMenu = false)
         => RefuseNoCallsign(rig, door, afterMenu) || RefuseTune(rig, door, afterMenu);
 
+    /// <summary>
+    /// A Tune press while ANOTHER STATION's tune is up on this radio (#1455
+    /// repair round 2, Codex's unasked check B1). True when refused: the
+    /// caller must not start a tune. Says the another-station refusal, once
+    /// per press, the way push to talk and the lock do (#911).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>THE J4 DECISION LIVES HERE, AND ONLY HERE.</b> What a Tune
+    /// press does while another station's tune holds the radio is night
+    /// question J4, open for Noel. Until he rules it is a refusal: nothing is
+    /// sent and nothing is claimed. Every Tune press reaches this one method:
+    /// the Tune Carrier button, Ctrl+Shift+T, the tune key (Ctrl+T) outside
+    /// automatic tuner type and Check Your Audio's tune key (all through
+    /// <c>MainWindow.ToggleTuneCarrier</c>), and the Tune Carrier menu item.
+    /// So the ruling changes this method's body.</para>
+    /// <para>If the ruling is START: returning false is not enough. FlexLib's
+    /// tune setter sends nothing when its cache already reads on, which
+    /// another station's tune makes it read, so a start would need a forced
+    /// tune ON (the way our forced OFF is written). If it is STOP: their
+    /// carrier is never ours to unkey (#1442); our own off is refused and
+    /// owed while it is up.</para>
+    /// </remarks>
+    internal static bool RefuseTuneOverAnotherStationsTune(FlexBase? rig, string door, bool afterMenu = false)
+    {
+        bool theirs;
+        if (AnotherStationsTuneOverride != null) theirs = AnotherStationsTuneOverride(rig);
+        else
+        {
+            try { theirs = rig?.TuneUpIsAnotherStations == true; }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("ZeroPowerDoors: another station's tune: " + ex.Message, TraceLevel.Warning);
+                return false;
+            }
+        }
+        if (!theirs) return false;
+        Answer("another station's tune: " + door, Lexicon.Get("audio.ptt.another_station_transmitting"), afterMenu,
+            SpeechSubject.TransmitKeyRefused, "refused, another station's tune holds the radio: ", VerbosityLevel.Critical);
+        return true;
+    }
+
+    /// <summary>For tests: stands in for the radio's "another station's tune is up".</summary>
+    internal static Func<FlexBase?, bool>? AnotherStationsTuneOverride { get; set; }
+
     /// <summary>A press that would transmit. True when it is refused: the caller must not key.</summary>
     /// <param name="rig">The radio. None or unreadable reads as not refused.</param>
     /// <param name="door">The door, for the trace. One press answers once per door.</param>

@@ -485,10 +485,36 @@ namespace Radios
         /// </summary>
         private long _tuneCacheNotOursForGen;
 
-        /// <summary>FlexLib's tune flag, unless it reads on only for a revoked ON never written (<see cref="_tuneCacheNotOursForGen"/>) and nothing of ours has reached the bytes since. Under the tune write lock.</summary>
+        /// <summary>FlexLib's tune flag, unless it reads on only for a revoked ON never written (<see cref="_tuneCacheNotOursForGen"/>) and nothing of ours has reached the bytes since, or it is another station's tune held as not ours (#1455 repair round 2). Under the tune write lock.</summary>
         private bool TuneFlagIsOursLocked(Radio radio) =>
-            radio.TXTune && !(_tuneCacheNotOursForGen != 0
+            TuneFlagNotAnotherStations(radio) && !(_tuneCacheNotOursForGen != 0
                 && System.Threading.Interlocked.Read(ref _newestTuneWriteAtTheBytes) < _tuneCacheNotOursForGen);
+
+        /// <summary>
+        /// FlexLib's tune flag, unless the rise that raised it is held as not
+        /// ours (#1455 repair round 2, Codex's unasked check B1): the flag is
+        /// radio-wide, so another station's Tune raises it too, and the reads
+        /// that say "our tune" (the Tune Carrier menu's check, the Tune button,
+        /// the press's Stop, Check Your Audio's Escape) must not take theirs
+        /// for ours. The raw flag itself (<see cref="TxTune"/>'s getter) is
+        /// unchanged: the safety preflights need the radio-wide tone.
+        /// </summary>
+        private bool TuneFlagNotAnotherStations(Radio radio) => radio.TXTune && !TuneRiseHeldAsNotOurs;
+
+        /// <summary>
+        /// The radio's tune flag is up for a tune that is not ours: another
+        /// station's Tune, held as not ours since its rise (#1455 repair round
+        /// 2). For the doors that refuse a Tune press over it. Read-only; safe
+        /// with no radio.
+        /// </summary>
+        public bool TuneUpIsAnotherStations
+        {
+            get
+            {
+                Radio radio = theRadio;
+                return radio != null && radio.TXTune && TuneRiseHeldAsNotOurs;
+            }
+        }
 
         /// <summary>
         /// For a display only (#1442, repair round 6): whether a tune of ours is
@@ -618,8 +644,9 @@ namespace Radios
                 lock (_tuneWriteGate)
                 {
                     // A stranded key (#1452) counts: the next press is a Stop.
-                    // So does a fall the interlock has not yet decided.
-                    return _tuneOnQueued || radio.TXTune || TuneKeyStrandedOrUndecided;
+                    // So does a fall the interlock has not yet decided. Another
+                    // station's tune does not (#1455 repair round 2).
+                    return _tuneOnQueued || TuneFlagNotAnotherStations(radio) || TuneKeyStrandedOrUndecided;
                 }
             }
         }

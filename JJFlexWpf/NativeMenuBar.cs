@@ -2177,8 +2177,11 @@ public class NativeMenuBar : IDisposable
             {
                 // Asked here too, so its sentence can wait for the menu to close (#859).
                 // A tune of ours asked or up, a stranded key included (#1452), is a
-                // Stop, which no power reading refuses.
-                if (Rig?.TuneAskedOrUp == false && ZeroPowerDoors.RefuseTunePress(Rig, "the tune menu", afterMenu: true)) return;
+                // Stop, which no power reading refuses. Another station's tune is
+                // not ours (#1455 repair round 2): the item reads unchecked over
+                // it, and a press is refused there (J4, open).
+                if (Rig?.TuneAskedOrUp == false && (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune(Rig, "the tune menu", afterMenu: true)
+                    || ZeroPowerDoors.RefuseTunePress(Rig, "the tune menu", afterMenu: true))) return;
                 _window.ToggleTuneCarrier();
             },
             () => Rig?.TuneAskedOrUp == true);
