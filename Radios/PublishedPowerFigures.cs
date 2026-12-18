@@ -57,6 +57,26 @@ namespace Radios
         }
 
         /// <summary>
+        /// What a power <paramref name="setting"/> (0 to 100) is in watts at
+        /// <paramref name="hz"/>, FOR THE FIX TOOL'S 10 WATT LIMIT (ruled by Noel
+        /// 2026-12-17, night question J7, "yes": the limit means 10 W on every radio).
+        /// On a 100 W radio the setting itself, as before. On an Aurora the setting's
+        /// share of the published figure for the band, rounded up: 500 W on HF, 200 W
+        /// on 6 meters, and where the band is not known the larger, 500 W. In AM it
+        /// is the same figure, never the smaller published AM output (125 W on HF,
+        /// 50 W on 6 meters), whose scale is not established: either way the limit
+        /// refuses more, never less. Never below the setting itself; a setting that
+        /// could not be read (below 0) is returned as it is.
+        /// </summary>
+        public static int WattsForTheLowPowerLimit(string? model, ulong? hz, int setting)
+        {
+            if (setting < 0 || !PowerScale.IsAurora(model)) return setting;
+            int most = MaxWattsAt(model, hz) ?? PowerScale.AuroraPaCeilingWatts;
+            long watts = ((long)setting * most + 99) / 100;
+            return (int)Math.Max(setting, Math.Min(watts, int.MaxValue));
+        }
+
+        /// <summary>
         /// The published maximum output of <paramref name="model"/> at
         /// <paramref name="hz"/>, in watts: 100 on a 100 W radio (or no model known),
         /// anywhere; on an Aurora 500 on HF and 200 on 6 meters, and null where the band

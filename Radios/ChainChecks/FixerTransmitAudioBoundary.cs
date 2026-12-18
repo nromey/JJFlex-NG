@@ -1477,15 +1477,17 @@ namespace Radios.ChainChecks
             // power, is what the low-power ceiling judges (#180).
             w.PowerSettingWatts = FixerTransmitBoundary.ReadTransmitPowerWatts(rig, tuneCarrier: false);
             // For the words only (the question, the audit, the gate's sentence):
-            // what the setting is in watts on this radio. The gate compares the
-            // setting itself, as it always has (#1448 waits for Noel).
+            // what the setting is in watts on this radio.
             w.PowerWords = FixerTransmitBoundary.ReadPowerScale(rig);
             FixerTransmitGate.Decision d = _gate.Request(
                 _gate.RunId, stageId, stageTransmits: true,
                 radioReachable: rig != null,
                 rigIsKeyed: FixerTransmitBoundary.ReadKeyed(rig),
                 transmitPowerWatts: w.PowerSettingWatts,
-                powerScaleForWords: w.PowerWords);
+                powerScaleForWords: w.PowerWords,
+                // The 10 watt limit judges the watts the setting gives on this
+                // radio's band, an Aurora's published figures (J7).
+                wattsForTheLimit: FixerTransmitBoundary.ReadWattsForTheLimit(rig, w.PowerSettingWatts));
             if (!d.Allowed)
             {
                 if (speak)

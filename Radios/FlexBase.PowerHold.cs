@@ -79,6 +79,41 @@ namespace Radios
         public PowerWordsScale PowerWordsScaleAt(ulong? hz, string? mode) => PowerWordsScale.For(RadioModel, hz, mode);
 
         /// <summary>
+        /// What a power <paramref name="setting"/> is in watts for the Fix tool's 10 watt
+        /// limit (<see cref="PublishedPowerFigures.WattsForTheLowPowerLimit"/>; ruled by
+        /// Noel 2026-12-17, night question J7): on an Aurora the setting's share of the
+        /// published figure on our transmit slice's band, the highest of every frequency
+        /// the slice is judged at, and the HF figure where the band cannot be read; on a
+        /// 100 W radio the setting itself. Never throws, and never below the setting.
+        /// </summary>
+        public int WattsForTheLowPowerLimit(int setting)
+        {
+            if (setting < 0) return setting;
+            string? model = RadioModel;
+            var judged = new System.Collections.Generic.List<ulong?>();
+            try
+            {
+                if (TransmitSliceSignal() is TransmitSliceReading t)
+                {
+                    judged.Add(t.Hz);
+                    if (t.AlsoJudgeHz is ulong also) judged.Add(also);
+                    if (t.ThirdJudgeHz is ulong third) judged.Add(third);
+                }
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("WattsForTheLowPowerLimit: the transmit slice could not be read, so the "
+                    + "highest published figure is used: " + ex.Message, TraceLevel.Warning);
+                judged.Clear();
+            }
+            if (judged.Count == 0) judged.Add(null);
+            int most = setting;
+            foreach (ulong? hz in judged)
+                most = Math.Max(most, PublishedPowerFigures.WattsForTheLowPowerLimit(model, hz, setting));
+            return most;
+        }
+
+        /// <summary>
         /// <see cref="PowerWordsScaleAt"/> on the band our transmit slice is on (the one
         /// a key, a tune or the Fix tool transmits on), FOR WORDS ONLY. With no transmit
         /// slice of ours, a frequency of 0, a reading that cannot be taken, or frequencies

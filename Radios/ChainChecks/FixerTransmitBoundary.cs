@@ -133,16 +133,19 @@ namespace Radios.ChainChecks
                 if (noCallsign != null)
                     return TxTuneProbe.Result.NotRun(TxTuneProbe.SkipReason.RefusedByHost, noCallsign);
 
+                int tunePower = ReadTransmitPowerWatts(rig, tuneCarrier: true);
                 FixerTransmitGate.Decision d = gate.Request(
                     gate.RunId, stageId, stageTransmits: true,
                     radioReachable: reachable, rigIsKeyed: keyed,
                     // The power THIS transmit would use: the tune probe keys
                     // the radio's tune carrier, so tune power is the number
                     // the low-power ceiling judges (#180).
-                    transmitPowerWatts: ReadTransmitPowerWatts(rig, tuneCarrier: true),
+                    transmitPowerWatts: tunePower,
                     // The refusal's words say that setting in watts on this
-                    // radio; the comparison above is unchanged (repair round 8).
-                    powerScaleForWords: ReadPowerScale(rig));
+                    // radio (repair round 8).
+                    powerScaleForWords: ReadPowerScale(rig),
+                    // ...and the 10 watt limit judges the watts it gives here (J7).
+                    wattsForTheLimit: ReadWattsForTheLimit(rig, tunePower));
 
                 if (!d.Allowed)
                 {
@@ -287,6 +290,20 @@ namespace Radios.ChainChecks
             if (rig == null) return PowerWordsScale.Standard;
             try { return rig.TransmitPowerWordsScale(); }
             catch { return PowerWordsScale.NotReadable; }
+        }
+
+        /// <summary>
+        /// What a power setting read by <see cref="ReadTransmitPowerWatts"/> is in watts
+        /// for the gate's 10 watt limit (<see cref="FlexBase.WattsForTheLowPowerLimit"/>;
+        /// ruled by Noel 2026-12-17, night question J7): on an Aurora the published
+        /// figure for the band, on a 100 W radio the setting. With no radio, or one that
+        /// cannot be asked, -1, and the gate compares the setting.
+        /// </summary>
+        internal static int ReadWattsForTheLimit(FlexBase rig, int setting)
+        {
+            if (rig == null || setting < 0) return -1;
+            try { return rig.WattsForTheLowPowerLimit(setting); }
+            catch { return -1; }
         }
     }
 }
