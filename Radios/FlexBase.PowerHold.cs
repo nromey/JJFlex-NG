@@ -126,12 +126,8 @@ namespace Radios
         {
             try
             {
-                TransmitSliceReading? t = TransmitSliceSignal();
-                if (t is not TransmitSliceReading reading) return PowerWordsScaleAt(null, null);
-                PowerWordsBand band = PowerWordsScale.BandOf(reading.Hz);
-                foreach (ulong? other in new[] { reading.AlsoJudgeHz, reading.ThirdJudgeHz })
-                    if (other is ulong o && PowerWordsScale.BandOf(o) != band) return PowerWordsScaleAt(null, reading.Mode);
-                return PowerWordsScaleAt(reading.Hz, reading.Mode);
+                var (hz, mode) = TransmitPlaceForWords();
+                return PowerWordsScaleAt(hz, mode);
             }
             catch (Exception ex)
             {
@@ -139,6 +135,32 @@ namespace Radios
                 try { return PowerWordsScaleAt(null, null); }
                 catch { return PowerWordsScale.Unknown("transmit slice unreadable"); }
             }
+        }
+
+        /// <summary>
+        /// Where, and in what mode, our transmit slice's power is said
+        /// (<see cref="TransmitPowerWordsScale"/>'s own inputs): the frequency the slice
+        /// transmits at (<see cref="TransmitSliceSignal"/>: the dial with XIT and an FM
+        /// offset applied), null when the band is not known (no transmit slice of ours, a
+        /// frequency of 0, or frequencies judged on two bands at once), and the
+        /// designated transmit slice's OWN mode, empty with no transmit slice of ours.
+        /// </summary>
+        /// <remarks>
+        /// <b>Never <see cref="Mode"/> (repair round 11, repair 1).</b> Unkeyed,
+        /// <see cref="Mode"/> is the RECEIVE mode, and a Fix tool stage has always
+        /// unkeyed by the time it is recorded: on a split, an Aurora transmitting AM
+        /// beside a receive slice in USB was recorded as USB and said as watts. The Fix
+        /// tool's fingerprint reads its mode and its words' placement here, so a record
+        /// says what the live words said. May throw; the callers guard it.
+        /// </remarks>
+        public (ulong? Hz, string Mode) TransmitPlaceForWords()
+        {
+            TransmitSliceReading? t = TransmitSliceSignal();
+            if (t is not TransmitSliceReading reading) return (null, "");
+            PowerWordsBand band = PowerWordsScale.BandOf(reading.Hz);
+            foreach (ulong? other in new[] { reading.AlsoJudgeHz, reading.ThirdJudgeHz })
+                if (other is ulong o && PowerWordsScale.BandOf(o) != band) return (null, reading.Mode ?? "");
+            return (reading.Hz, reading.Mode ?? "");
         }
 
         /// <summary>

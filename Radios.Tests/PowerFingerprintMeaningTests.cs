@@ -185,6 +185,45 @@ public sealed class PowerFingerprintMeaningTests
         Assert.Contains(bullets, b => b.Contains("RF power: 60 watts.", StringComparison.Ordinal));   // worked out
     }
 
+    /// <summary>
+    /// Repair round 11, repair 1: a fresh capture says the power at the placement the
+    /// host reports for the words (the transmit slice's, XIT applied), not at the dial it
+    /// stores; where the host says there is no band, a percent; where the host gives no
+    /// placement reader, the stored frequency's band as before. The placement is never
+    /// stored, so records compare as they did, and a stored record is said from its own
+    /// frequency.
+    /// </summary>
+    [Fact]
+    public void A_fresh_capture_says_the_power_at_the_hosts_placement_for_the_words_and_never_stores_it()
+    {
+        FixerSettingProbeSet Placed(Func<ulong?>? placement) => TransmitSettingProbes.Build(new TransmitSettingReaders
+        {
+            RfPowerWatts = () => 20,
+            TxFrequencyHz = () => 14_200_000UL,
+            ModeName = () => "USB",
+            TxPlacementHzForWords = placement,
+            PowerWordsAt = (at, mode) => PowerWordsScale.For("AU-510", at, mode),
+        });
+        RecordedSetting Power(FixerSettingProbeSet probes) =>
+            probes.CaptureFor(TransmitStageSet.SpokenTransmit).Single(s => s.Key == TransmitSettingProbes.RfPower);
+
+        Assert.Equal("40 watts", Power(Placed(() => 50_125_000UL)).Said);    // the placement's band, not the dial's
+        Assert.Equal("20 percent", Power(Placed(() => null)).Said);           // no band to say it on
+        Assert.Equal("20 percent", Power(Placed(() => throw new InvalidOperationException())).Said);
+        Assert.Equal("100 watts", Power(Placed(null)).Said);                  // no reader: the dial, as before
+
+        IReadOnlyList<RecordedSetting> captured = Placed(() => 50_125_000UL).CaptureFor(TransmitStageSet.SpokenTransmit);
+        Assert.DoesNotContain(captured, s => s.Key == TransmitSettingProbes.PlacementForWords);
+        Assert.Equal(Hf, captured.Single(s => s.Key == TransmitSettingProbes.Frequency).Value);
+
+        // A stored record holds no placement: it is said from its own stored frequency,
+        // whatever the placement reads now.
+        FixerStageStaleness stage = Check(PreRoundRecord(20, Hf), Placed(() => 50_125_000UL));
+        Assert.Equal(FixerStageFreshness.Fresh, stage.State);
+        Assert.Equal("100 watts", Placed(() => 50_125_000UL).SayStored(TransmitSettingProbes.RfPower, "20 watts",
+            key => key == TransmitSettingProbes.Frequency ? Hf : key == TransmitSettingProbes.Mode ? "USB" : ""));
+    }
+
     private static List<string> Bullets(FixerRunRecord record) =>
         FixerRunDocument.Before(record).Concat(FixerRunDocument.After(record))
             .SelectMany(s => s.Items).Select(i => i.Text).ToList();

@@ -246,7 +246,12 @@ public sealed class FixerEvidenceKit
             PowerWordsAt = (hz, mode) => Rig() is { } r7 ? r7.PowerWordsScaleAt(hz, mode) : null,
             TxAntennaName = () => Rig()?.TXAntennaName ?? "",
             TxFrequencyHz = () => Rig() is { } r5 ? r5.TXFrequency : null,
-            ModeName = () => Rig()?.Mode ?? "",
+            // The TRANSMIT slice's own mode and placement, the same reading the live
+            // words use (repair round 11, repair 1). Never Rig().Mode: a stage has
+            // always unkeyed by the time it is recorded, and unkeyed that is the
+            // RECEIVE mode, so a split recorded the wrong one.
+            ModeName = () => Rig() is { } r8 ? r8.TransmitPlaceForWords().Mode : "",
+            TxPlacementHzForWords = () => Rig() is { } r9 ? r9.TransmitPlaceForWords().Hz : null,
             MicGain = () => Rig() is { } r6 ? r6.MicGain : null,
         };
     }

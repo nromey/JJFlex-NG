@@ -221,7 +221,15 @@ namespace Radios.Fixer.Evidence
         public Func<ulong?, string, PowerWordsScale?> PowerWordsAt;
         public Func<string> TxAntennaName;
         public Func<ulong?> TxFrequencyHz;
+        /// <summary>The TRANSMIT slice's mode (repair round 11, repair 1: never the rig's
+        /// <c>Mode</c>, which unkeyed is the receive mode).</summary>
         public Func<string> ModeName;
+        /// <summary>Where the transmit slice transmits, for the power words only: the
+        /// placement the live words are said at (the radio's <c>TransmitPlaceForWords</c>,
+        /// XIT and an FM offset applied), or null when its band is not known. Never
+        /// stored or compared; the stored frequency stays the dial (repair round 11,
+        /// repair 1). Absent: the words take the stored frequency's band, as before.</summary>
+        public Func<ulong?> TxPlacementHzForWords;
         public Func<int?> MicGain;
     }
 
@@ -260,6 +268,16 @@ namespace Radios.Fixer.Evidence
         public const string Frequency = "frequency";
         public const string Mode = "mode";
         public const string MicGain = "mic-gain";
+        /// <summary>Repair round 11, repair 1: where the transmit slice transmits, read
+        /// beside the power settings so their words are said at the live words'
+        /// placement. Declared by NO stage, so it is never stored, compared or shown; a
+        /// record (which never holds it) is said from its own stored frequency.</summary>
+        public const string PlacementForWords = "transmit-placement-for-words";
+
+        /// <summary>What <see cref="PlacementForWords"/> reads when the host can say
+        /// there is no band to say the power on: any text that is not a frequency, so
+        /// the words fall to a percent on an Aurora, as the live words do.</summary>
+        private const string PlacementNotKnown = "not known";
 
         /// <summary>
         /// Build the transmit set's probe set around the host's readers.
@@ -288,10 +306,15 @@ namespace Radios.Fixer.Evidence
             // of the frequency recorded beside it (rounds 8 and 9), or as a percent on
             // an Aurora where that band is not known. The setting is read back from the
             // stored text, so a record written before round 9 is said the same way.
+            // Repair round 11, repair 1: a fresh read says the words at the transmit
+            // slice's own placement (read now, beside the setting); a stored record
+            // holds no placement, so it is said at its own stored frequency.
             string SayWatts(string value, Func<string, string> sibling)
             {
                 if (!TryReadSetting(value, out int setting)) return value;
-                return ChainChecks.TxPowerPhrasing.Setting(setting, WordsAt(ParseMHz(sibling(Frequency)), sibling(Mode)));
+                string placed = sibling(PlacementForWords) ?? "";
+                ulong? hz = placed.Length > 0 ? ParseMHz(placed) : ParseMHz(sibling(Frequency));
+                return ChainChecks.TxPowerPhrasing.Setting(setting, WordsAt(hz, sibling(Mode)));
             }
 
             PowerWordsScale WordsAt(ulong? hz, string mode)
@@ -353,6 +376,12 @@ namespace Radios.Fixer.Evidence
                 new FixerSettingProbe(Mode, "Mode", () =>
                 {
                     try { return readers.ModeName?.Invoke() ?? ""; } catch { return ""; }
+                }),
+                new FixerSettingProbe(PlacementForWords, "Transmit placement, for the power words", () =>
+                {
+                    if (readers.TxPlacementHzForWords == null) return "";
+                    ulong? hz = SafeRead(readers.TxPlacementHzForWords);
+                    return hz is ulong h && h > 0 ? FormatMHz(h) : PlacementNotKnown;
                 }),
                 new FixerSettingProbe(MicGain, "Microphone gain", () =>
                 {
