@@ -30,6 +30,7 @@ public sealed class UnaskedTuneRiseTests : IDisposable
     private readonly RadioCase _c = new();
     private readonly List<string> _tunerStatus = new();
     private readonly List<FlexBase.CarrierRiseKind> _moxRises = new();
+    private int _falls;
 
     public UnaskedTuneRiseTests()
     {
@@ -43,6 +44,7 @@ public sealed class UnaskedTuneRiseTests : IDisposable
             if (e.PropertyName == "Mox" && radio.Mox) _moxRises.Add(Rig.JudgeCarrierRise().Kind);
         };
         Rig.FlexAntTunerStartStop += arg => _tunerStatus.Add(arg.Status);
+        Rig.TuneCarrierFell += () => _falls++;
     }
 
     public void Dispose()
@@ -152,6 +154,48 @@ public sealed class UnaskedTuneRiseTests : IDisposable
         Assert.False(CycleOpen);
         Assert.Empty(_tunerStatus);
         Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
+    }
+
+    // ---- their tune's fall is not ours (repair round 2, Codex's unasked check N1) ----
+
+    [Fact]
+    public void Another_clients_tune_ending_raises_no_fall_of_ours()
+    {
+        AnotherClientsTune();
+        Assert.True(Rig.TuneRiseHeldAsNotOurs, "control: held as theirs");
+        TheirTuneFlag(false);
+        Assert.False(_c.F.Vendor.Radio.TXTune, "control: the flag fell");
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.Equal(0, _falls);                              // no TuneCarrierFell
+        Interlock("UNKEY_REQUESTED", Theirs);
+        Interlock("READY", Theirs, "");
+        Assert.Equal(0, _falls);
+    }
+
+    /// <summary>An ask of ours made while their tune is up survives their fall: its request stands and its ON still goes out.</summary>
+    [Fact]
+    public void Another_clients_tune_ending_leaves_an_overlapping_ask_of_ours_standing()
+    {
+        AnotherClientsTune();
+        Rig.TxTune = true;                                    // asked, still in the queue
+        bool Asked() => (bool)typeof(FlexBase).GetField("_tuneRequested", Any)!.GetValue(Rig)!;
+        Assert.True(Asked(), "control: our ask stands");
+        TheirTuneFlag(false);
+        Assert.True(Asked());
+        Assert.Equal(0, _falls);
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));            // our ON went out once their tune was gone
+    }
+
+    /// <summary>The control: our own tune's fall is still our fall.</summary>
+    [Fact]
+    public void Our_own_tunes_fall_is_still_our_fall()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Rig.TxTune = false;
+        Drain();
+        Assert.Equal(1, _falls);
     }
 
     /// <summary>The debt itself is kept (#1442, #596): a radio-ended tune leaves its owed-release marker, which only stops counting as ownership.</summary>

@@ -5858,7 +5858,12 @@ namespace Radios
                         }
                         else
                         {
-                            EndUnaskedTuneRise("the tune flag fell");
+                            // A held rise's fall is another station's tune
+                            // ending (#1455 repair round 2, Codex's unasked
+                            // check N1): not our fall. It raises no
+                            // TuneCarrierFell and clears no ask of ours that
+                            // overlaps it.
+                            if (EndUnaskedTuneRise("the tune flag fell")) break;
                             noteTuneCarrier(false);
                             OnTuneFlagFell();
                         }

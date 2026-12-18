@@ -34,8 +34,9 @@ namespace Radios;
 //   which FlexLib raises BEFORE Mox, so the Mox rise is judged with our tune
 //   cycle open.
 //
-// A held rise ends with the flag's fall or the connection going. The fall is
-// otherwise handled as before: no tune cycle was opened, so no tuneResult.
+// A held rise ends with the flag's fall or the connection going. Its fall is
+// not ours (repair round 2, Codex's unasked check N1): no tuneResult, no
+// TuneCarrierFell, and an ask of ours that overlapped it is left standing.
 // An asked rise (our own Tune, including the instant FlexLib's cache rises at
 // our own write) is untouched.
 public partial class FlexBase
@@ -122,11 +123,12 @@ public partial class FlexBase
         BeginOurTuneOnRise();
     }
 
-    /// <summary>The held rise is over: the flag fell, or the connection went.</summary>
-    private void EndUnaskedTuneRise(string why)
+    /// <summary>The held rise is over: the flag fell, or the connection went. True when one was held: its fall was never ours (repair round 2, N1).</summary>
+    private bool EndUnaskedTuneRise(string why)
     {
-        if (Interlocked.Exchange(ref _unaskedTuneRise, 0) == 0) return;
-        Tracing.TraceLine("UnaskedTune: the held tune rise ended (" + why + "); it was never ours", TraceLevel.Info);
+        if (Interlocked.Exchange(ref _unaskedTuneRise, 0) == 0) return false;
+        Tracing.TraceLine("UnaskedTune: the held tune rise ended (" + why + "); it was never ours, so nothing of ours falls with it", TraceLevel.Info);
+        return true;
     }
 
     /// <summary>Our tune's rise: the tune cycle opens and the tuner status reports it starting. The rising edge's work, as the TXTune case always did it.</summary>
