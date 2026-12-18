@@ -64,4 +64,21 @@ public sealed class LoggingPaneTuningKeysTests
         Assert.False(pane.HandlePaneKey(key, modifiers));
         Assert.Empty(calls.Seen);
     }
+
+    /// <summary>
+    /// #1429 step 8, the keyboard audit: the inventory's rows for the pane
+    /// (the Command Finder, the key lists) say what its keys do now, not the
+    /// private step list's four rows.
+    /// </summary>
+    [Fact]
+    public void The_key_inventory_lists_the_pane_s_keys_as_they_are_now()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var rows = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Where(
+            KeyInventory.All(), e => e.Context == "LoggingPane"));
+        Assert.Equal(new[] { "Ctrl+Up / Ctrl+Down", "Shift+Up / Shift+Down", "Ctrl+F" },
+            System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(rows, r => r.KeyDisplay)));
+        Assert.Contains(rows, r => r.Description == "Tune by your coarse step");
+        Assert.Contains(rows, r => r.Description == "Tune by your fine step");
+    }
 }

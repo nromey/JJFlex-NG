@@ -1422,12 +1422,14 @@ public static class KeyInventory
         // Ctrl plus a digit is the convention the editor offers first.
         new("CWMessages", "Messages", "Ctrl+1 through Ctrl+9, and Ctrl+0", "Send the message on that key: its CW text in CW, its recording in a voice mode",
             new[] { "cw", "message", "send", "macro", "voice", "recording", "cq", "keyer", "contest" }, "Radio", "CwMessage"),
-        new("LoggingPane", "Logging radio pane", "Up / Down", "Tune by one step",
-            new[] { "tune", "logging", "step" }, "Logging", "Logging"),
-        new("LoggingPane", "Logging radio pane", "Shift+Up / Shift+Down", "Tune by ten steps",
-            new[] { "tune", "logging", "step" }, "Logging", "Logging"),
-        new("LoggingPane", "Logging radio pane", "Left / Right", "Change the tuning step size",
-            new[] { "tune", "step", "size", "logging" }, "Logging", "Logging"),
+        // The Logging pane's keys since #1429 step 6 (design 11; Q11): the
+        // two tuning chords, through TuneByStep, and Ctrl+F, through the
+        // shared box. Its plain arrows stop tuning and its private step list
+        // went. DRAFT PROSE (#1429 step 8): Codex writes the words.
+        new("LoggingPane", "Logging radio pane", "Ctrl+Up / Ctrl+Down", "Tune by your coarse step",
+            new[] { "tune", "tuning", "logging", "coarse", "step", "control" }, "Logging", "Logging"),
+        new("LoggingPane", "Logging radio pane", "Shift+Up / Shift+Down", "Tune by your fine step",
+            new[] { "tune", "tuning", "logging", "fine", "step", "shift" }, "Logging", "Logging"),
         new("LoggingPane", "Logging radio pane", "Ctrl+F", "Enter a frequency",
             new[] { "frequency", "enter", "logging" }, "Logging", "Logging"),
         // #774 (2026-11-02 junk box): Delete on a list presses that list's own
