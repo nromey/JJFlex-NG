@@ -997,6 +997,8 @@ public partial class ScreenFieldsPanel : UserControl
         _bandControl = MakeCycle(Lexicon.Get("settings.band.field_label"), BandFieldOptions());
         _bandControl.SelectedIndex = BandFieldOptions().Length - 1;
         _bandControl.KeyFirst = key => BandFieldKey(key, BandStep, BandToEnd);
+        // Ctrl+F1 (design 15). DRAFT PROSE (#1429 step 8): Codex writes the words.
+        JJFlexHelp.SetText(_bandControl, Lexicon.Get("settings.band.field_help"));
         ReceiverContent.Children.Add(_bandControl);
 
         _agcModeControl = MakeCycle(Lexicon.Get("audio.fields.agc_mode"), new[] { Lexicon.Get("audio.fields.agc_off"), Lexicon.Get("audio.fields.agc_slow"), Lexicon.Get("audio.fields.agc_medium"), Lexicon.Get("audio.fields.agc_fast") });

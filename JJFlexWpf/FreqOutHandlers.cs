@@ -328,7 +328,8 @@ public class FreqOutHandlers
             Lexicon.Get(key, ("step", FormatStepForSpeech(hz))),
             Radios.Speech.SpeechIntent.Latest,
             VerbosityLevel.Terse,
-            coalesceKey: coarse ? "tuning-step:coarse" : "tuning-step:fine");
+            coalesceKey: coarse ? "tuning-step:coarse" : "tuning-step:fine",
+            subject: Radios.Speech.SpeechSubject.TuningStepEnd);
     }
 
     /// <summary>
@@ -4301,7 +4302,8 @@ public class FreqOutHandlers
             string edge = Lexicon.Get(highest ? "settings.band.list_top" : "settings.band.list_bottom");
             Radios.ScreenReaderOutput.Speak(
                 Lexicon.Get("settings.band.list_edge", ("edge", edge)),
-                VerbosityLevel.Terse, interrupt: true);
+                VerbosityLevel.Terse, interrupt: true,
+                subject: Radios.Speech.SpeechSubject.BandListEnd);
             return;
         }
         BandJump(target);

@@ -949,5 +949,19 @@ namespace Radios.Speech
         /// until the next press; a newer one covers it.
         /// </summary>
         public const string HomeJumpRefusal = "home-jump-refusal";
+
+        /// <summary>
+        /// A tuning step at the end of its list (#1429 steps 7 and 8): the
+        /// tuning layer's Home and End on a picked step say the smallest or the
+        /// largest. True until the step next changes; a newer one covers it.
+        /// </summary>
+        public const string TuningStepEnd = "tuning-step-end";
+
+        /// <summary>
+        /// The band list's end (#1429 steps 7 and 8): Home or End in the band
+        /// layer or on the Band field, already on 160 or 6 meters, says so
+        /// instead of jumping. A newer one covers it.
+        /// </summary>
+        public const string BandListEnd = "band-list-end";
     }
 }

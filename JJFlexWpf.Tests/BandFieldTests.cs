@@ -100,6 +100,14 @@ public sealed class BandFieldTests
         int firstAdd = panel.IndexOf("ReceiverContent.Children.Add(", build, StringComparison.Ordinal);
         Assert.Equal(firstAdd, panel.IndexOf("ReceiverContent.Children.Add(_bandControl);", build, StringComparison.Ordinal));
         Assert.Contains("_bandControl.SelectedIndex = BandFieldIndex(_rig.RXFrequency);", panel, StringComparison.Ordinal);
+        // Ctrl+F1 on the field has its own answer (#1429 step 8).
+        const string helpKey = "settings.band.field_help";
+        int setHelp = panel.IndexOf("JJFlexHelp.SetText(_bandControl, ", StringComparison.Ordinal);
+        Assert.True(setHelp > 0);
+        string setHelpLine = panel.Substring(setHelp, panel.IndexOf('\n', setHelp) - setHelp);
+        Assert.Contains(helpKey, setHelpLine, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(Lexicon.Get(helpKey)));
+        Assert.NotEqual(helpKey, Lexicon.Get(helpKey));
 
         string main = Source("JJFlexWpf", "MainWindow.xaml.cs");
         Assert.Contains("FieldsPanel.BandStep = direction => _freqOutHandlers?.BandNavigate(direction);", main, StringComparison.Ordinal);

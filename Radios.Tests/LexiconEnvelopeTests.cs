@@ -3498,6 +3498,7 @@ namespace Radios.Tests
                 "settings.band_layer.speak_no_band",
                 "settings.band.field_label",
                 "settings.band.field_no_band",
+                "settings.band.field_help",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

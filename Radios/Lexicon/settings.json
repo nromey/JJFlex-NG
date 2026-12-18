@@ -157,6 +157,7 @@
   "settings.band_layer.speak_no_band": {"text": "Outside the bands, {frequency}", "delivery": null},
   "settings.band.field_label": {"text": "Band", "delivery": null},
   "settings.band.field_no_band": {"text": "None", "delivery": null},
+  "settings.band.field_help": {"text": "The band your slice is on. Up and Down go to the next higher or lower band, Home and End to 160 or 6 meters, using your band memory, the same as the band keys.", "delivery": null},
   "settings.build.spoken": "Version {version}, {configuration}, built {date}.",
   "settings.build.spoken_no_date": "Version {version}, {configuration}.",
   "settings.build.unavailable": "This build does not report a version. Help, About has the full details.",
