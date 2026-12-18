@@ -182,7 +182,7 @@ namespace Radios
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Slice, FrequencyEchoGuard> _freqEcho = new();
 
         private FrequencyEchoGuard EchoGuardFor(Slice slice) =>
-            _freqEcho.GetValue(slice, s => new FrequencyEchoGuard("slice " + (s.Letter ?? s.Index.ToString()),
+            _freqEcho.GetValue(slice, s => IndexEchoGuard(s, new FrequencyEchoGuard("slice " + (s.Letter ?? s.Index.ToString()),
                 gaveUp: (requested, line) => q.Enqueue((FunctionDel)(() =>
                 {
                     // The give-up's trace is written here, on the command
@@ -193,7 +193,46 @@ namespace Radios
                     // radio is is not known; the late reply, or a late refusal,
                     // settles it (TuneReplied).
                     Reconcile(s, requested, null);
-                }), "TuneReconcile")));
+                }), "TuneReconcile"))));
+
+        // The same guards, found by slice alone (#1444, repair round ten): the
+        // band gate at a raw send knows only the radio and the slice. An index
+        // of the one record, never a second record.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Slice, FrequencyEchoGuard> s_echoGuardOf = new();
+
+        private static FrequencyEchoGuard IndexEchoGuard(Slice slice, FrequencyEchoGuard guard)
+        {
+            s_echoGuardOf.AddOrUpdate(slice, guard);
+            return guard;
+        }
+
+        /// <summary>
+        /// Whether a tune of <paramref name="slice"/> to <paramref name="toMhz"/>
+        /// stays in one band whatever band the slice is on now (#1444, repair
+        /// rounds nine and ten): the band of FlexLib's <see cref="Slice.Freq"/>,
+        /// and the band of every tune of ours to that slice already written and
+        /// not yet answered (<see cref="FrequencyEchoGuard.WrittenUnanswered"/>),
+        /// must each be the destination's. THE one decision of the check's band
+        /// gate: asked at the ask (<see cref="RequestTune"/>) and at the send
+        /// (<c>CheckPowerClaim.PowerRoute.TransmitSliceTuneOn</c>), so the two
+        /// cannot disagree.
+        /// </summary>
+        /// <remarks>
+        /// Codex's thirteenth recheck, blocking 3: tuning 14.200 to 7.100 MHz,
+        /// written and its reply not yet back, left <see cref="Slice.Freq"/> at
+        /// 14.2, so a tune to 14.250 under the check's hold read as within the
+        /// band, though the radio could already be on 40 m and the second tune a
+        /// crossing back. A tune still queued is not counted: it has not reached
+        /// the radio, and it is judged here itself at its own write.
+        /// </remarks>
+        internal static bool TransmitSliceTuneStaysInBand(Slice slice, double toMhz)
+        {
+            if (!CheckPowerClaim.PowerRoute.SameBand(slice.Freq, toMhz)) return false;
+            if (!s_echoGuardOf.TryGetValue(slice, out var guard)) return true;
+            foreach (ulong hz in guard.WrittenUnanswered())
+                if (!CheckPowerClaim.PowerRoute.SameBand(hz / 1_000_000.0, toMhz)) return false;
+            return true;
+        }
 
         // Repair rounds 9 to 11 subscribed here to FlexLib's Slice.FrequencyReported
         // (MIGRATION.md item 23), to see the radio's report of our own tune
@@ -266,7 +305,7 @@ namespace Radios
             // Silent here; the caller says it by the cause. Asked again as the
             // tune is sent (the noticed send reads the command against the radio).
             if (slice.IsTransmitSlice && slice.Radio is { } held
-                && !CheckPowerClaim.PowerRoute.SameBand(slice.Freq, LongFreqToLibFreq(value))
+                && !TransmitSliceTuneStaysInBand(slice, LongFreqToLibFreq(value))
                 && CheckHoldRefusalOn(held, this, CheckPowerClaim.PowerRoute.TransmitSliceToAnotherBand, false, what) != null)
             {
                 Tracing.TraceLine(what + ": slice " + slice.Letter + " is the transmit slice and an Audio Check holds the transmitter, "

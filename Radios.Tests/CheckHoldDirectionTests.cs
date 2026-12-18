@@ -123,6 +123,46 @@ public sealed class CheckHoldDirectionTests : IDisposable
         Assert.Equal(5.0, x.MaxPower);
     }
 
+    /// <summary>
+    /// Repair round ten (Codex's thirteenth recheck, blocking 2): the claim's
+    /// accepted drive is evidence beside FlexLib's cache, and the lower rules.
+    /// With the cache at +5 and the check's accepted 0 dBm, +2 is a raise and
+    /// refused; -5 is genuinely lower and goes.
+    /// </summary>
+    [Theory]
+    [InlineData(200, false)]
+    [InlineData(-500, true)]
+    public void A_drive_is_judged_against_the_checks_accepted_drive_when_it_is_under_FlexLibs_cache(int centiDbm, bool goes)
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        using var held = new Held(c);
+        held.Claim.OwnDriveAccepted(0, 0.0);
+        Assert.Equal(5.0, x.MaxPower);                                   // positive control: the cache still reads +5
+        string command = "xvtr set 0 max_power=" + (centiDbm / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        c.F.Rig.XvtrDrivePowerCentiDbm = centiDbm;
+        Drain(c);
+        Assert.Equal(goes ? 1 : 0, Sent(c, command));
+    }
+
+    [Fact]
+    public void A_lowered_drive_of_ours_that_went_out_is_the_drive_a_later_change_is_judged_against()
+    {
+        // Our -5 went out under the hold; FlexLib's setter cached it, then a
+        // report of the old +5 already in flight put the cache back. A later +3
+        // is a raise from -5, not a lowering from +5.
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        using var held = new Held(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-5.00"));         // positive control: the lowering went
+        typeof(Xvtr).GetField("_maxPower", Any)!.SetValue(x, 5.0);      // the old report lands
+        c.F.Rig.XvtrDrivePowerCentiDbm = 300;
+        Drain(c);
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=3.00"));
+    }
+
     [Fact]
     public void A_raw_drive_on_a_transverter_the_radio_does_not_hold_is_refused_while_the_check_holds()
     {

@@ -370,6 +370,20 @@ namespace Radios
         internal static bool TransmittingReportedSince(CommandConnection? connection, long mark, uint ourHandle)
         {
             if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
+            return OursTransmittingSince(record, mark, ourHandle);
+        }
+
+        /// <summary>
+        /// THE one test of "our software key reported TRANSMITTING since
+        /// <paramref name="mark"/>" on a connection's record (#1444, repair round
+        /// ten, Codex's thirteenth recheck, minor): the last TRANSMITTING is newer
+        /// than the mark, its <c>source=</c> is SW, and its handle is ours, zero,
+        /// or absent. Pure, on one record read once. <see cref="TransmittingReportedSince"/>
+        /// is exactly this; <see cref="CarrierEndedSince"/> is this plus its own
+        /// last-receive requirement, so the two can no longer drift apart.
+        /// </summary>
+        private static bool OursTransmittingSince(Record record, long mark, uint ourHandle)
+        {
             if (record.LastTransmitting <= mark) return false;
             if (!string.Equals(record.TransmittingSource, "SW", StringComparison.OrdinalIgnoreCase)) return false;
             return record.TransmittingHandle is not uint handle || handle == 0 || handle == ourHandle;
@@ -386,12 +400,10 @@ namespace Radios
         /// </summary>
         internal static bool CarrierEndedSince(CommandConnection? connection, long mark, uint ourHandle)
         {
-            // One record, read once: the same three tests as TransmittingReportedSince.
+            // One record, read once: the shared test, then the end's own requirement.
             if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
-            if (record.LastTransmitting <= mark) return false;
-            if (!string.Equals(record.TransmittingSource, "SW", StringComparison.OrdinalIgnoreCase)) return false;
-            if (record.TransmittingHandle is uint handle && handle != 0 && handle != ourHandle) return false;
-            return record.Last.IsReceive && record.Last.Sequence > record.LastTransmitting;
+            return OursTransmittingSince(record, mark, ourHandle)
+                && record.Last.IsReceive && record.Last.Sequence > record.LastTransmitting;
         }
 
         /// <summary>The <c>tx_client_handle=0x...</c> in the body from <paramref name="from"/>, or null.</summary>

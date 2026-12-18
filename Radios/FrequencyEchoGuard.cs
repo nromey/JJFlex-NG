@@ -116,6 +116,26 @@ namespace Radios
         /// <summary>The newest request whose success reply has been put into FlexLib's cache.</summary>
         private long _settledId;
 
+        // Every request of ours not yet answered, not only the latest (#1444,
+        // repair round ten, Codex's thirteenth recheck, blocking 3): asked and
+        // not yet written, then written and not yet answered. The latest
+        // request's window above is the READER's model; these are the band
+        // gate's, which must count an older tune still on its way too. Each
+        // leaves on its own answer (Acknowledged or Refused, for any id); a
+        // written one also after OutstandingBoundMs, and of the asked-but-never-
+        // written (read by nothing but Sending) only the newest 64 are kept.
+        private readonly System.Collections.Generic.Dictionary<long, ulong> _askedValues = new();
+        private readonly System.Collections.Generic.Dictionary<long, (ulong Value, long SentAt)> _written = new();
+
+        /// <summary>
+        /// How long a written, unanswered request still counts as a band the
+        /// slice may be on (repair round ten). Replies come back in order on one
+        /// connection, so a request unanswered this long belongs to a link that
+        /// has stalled or gone; a new connection ends the check's hold anyway.
+        /// The unsent bound, <see cref="UnsentGiveUpMs"/>, reused.
+        /// </summary>
+        internal const int OutstandingBoundMs = UnsentGiveUpMs;
+
         /// <param name="name">Appears in traces, e.g. "slice A".</param>
         /// <param name="clock">
         /// Milliseconds from any fixed origin. Injectable so the give-up path can
@@ -162,7 +182,10 @@ namespace Radios
                 _requested = requested;
                 _requestedAt = _clock();
                 _gaveUpId = 0;
-                return ++_id;
+                long id = ++_id;
+                _askedValues[id] = requested;
+                ForgetStaleLocked(_requestedAt);
+                return id;
             }
         }
 
@@ -183,6 +206,8 @@ namespace Radios
                     _state = State.Sent;
                     _sentAt = _clock();
                 }
+                // Any request, latest or not, is from here a band the slice may be on.
+                if (_askedValues.Remove(id, out ulong value)) _written[id] = (value, _clock());
             }
             Note(gave, gaveUpOn);
         }
@@ -202,6 +227,7 @@ namespace Radios
             lock (_lock)
             {
                 gave = ExpireLocked(_clock(), ref gaveUpOn);
+                Answered(id);
                 if (id == _id && (_state == State.Queued || _state == State.Sent))
                 {
                     _state = State.Idle;
@@ -244,6 +270,7 @@ namespace Radios
             string line = null;
             lock (_lock)
             {
+                Answered(id);
                 if (id == _id && _state != State.Idle)
                 {
                     _state = State.Idle;
@@ -311,6 +338,53 @@ namespace Radios
 
         /// <summary>The latest request's value while it is unanswered.</summary>
         internal bool TryPending(out ulong requested) => Read(out requested) == Reading.Pending;
+
+        /// <summary>
+        /// The value of every request of ours WRITTEN to the radio and not yet
+        /// answered, oldest first, the latest included (#1444, repair round
+        /// ten): frequencies the slice may already be on although FlexLib's cache
+        /// has not moved. A request still queued is not among them: it has not
+        /// reached the radio, and is judged again at its own write. Read by the
+        /// band gate (<c>FlexBase.TransmitSliceTuneStaysInBand</c>), never by a
+        /// reader of the slice's one value.
+        /// </summary>
+        internal ulong[] WrittenUnanswered()
+        {
+            lock (_lock)
+            {
+                ForgetStaleLocked(_clock());
+                var values = new System.Collections.Generic.List<(long Id, ulong Value)>();
+                foreach (var pair in _written) values.Add((pair.Key, pair.Value.Value));
+                values.Sort((a, b) => a.Id.CompareTo(b.Id));
+                return values.ConvertAll(v => v.Value).ToArray();
+            }
+        }
+
+        /// <summary>Request <paramref name="id"/> is answered: no longer a band the slice may be on. Call holding the lock.</summary>
+        private void Answered(long id)
+        {
+            _askedValues.Remove(id);
+            _written.Remove(id);
+        }
+
+        /// <summary>Drop requests past <see cref="OutstandingBoundMs"/>: never written since asked, or written and never answered. Call holding the lock.</summary>
+        private void ForgetStaleLocked(long now)
+        {
+            if (_written.Count > 0)
+            {
+                var stale = new System.Collections.Generic.List<long>();
+                foreach (var pair in _written) if (now - pair.Value.SentAt >= OutstandingBoundMs) stale.Add(pair.Key);
+                foreach (long id in stale) _written.Remove(id);
+            }
+            // Asked and never written: kept only while the queue may still run them.
+            if (_askedValues.Count > 64)
+            {
+                long oldest = _id - 64;
+                var old = new System.Collections.Generic.List<long>();
+                foreach (var key in _askedValues.Keys) if (key <= oldest) old.Add(key);
+                foreach (long id in old) _askedValues.Remove(id);
+            }
+        }
 
         /// <summary>
         /// Out of time: Queued <see cref="UnsentGiveUpMs"/> after the request,

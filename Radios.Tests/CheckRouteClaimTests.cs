@@ -961,4 +961,73 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.Equal(Radios.Listenback.TakePowerFacts.Watts, Get(Radios.Listenback.TakePowerFacts.UnitKey));
         Assert.Equal("2", Get(Radios.Listenback.TakePowerFacts.SettingKey));
     }
+
+    // ── Repair round ten, Step 2: the check's accepted drive is the evidence ──
+
+    /// <summary>One valid transverter, index 0, FlexLib's cache reading <paramref name="dbm"/>, the rig's active one.</summary>
+    private static Xvtr ValidTransverter(RouteRadio r, double dbm)
+    {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        var radio = r.C.F.Vendor.Radio;
+        var x = new Xvtr(radio);
+        typeof(Xvtr).GetField("_index", any)!.SetValue(x, 0);
+        typeof(Xvtr).GetField("_maxPower", any)!.SetValue(x, dbm);
+        typeof(Xvtr).GetField("_valid", any)!.SetValue(x, true);
+        typeof(Radio).GetMethod("AddXvtr", any)!.Invoke(radio, new object[] { x });
+        var mine = (List<Xvtr>)typeof(FlexBase).GetField("myXvtrs", any)!.GetValue(r.Rig)!;
+        lock (mine) mine.Add(x);
+        Assert.Same(x, r.Rig.ActiveXvtr);                   // positive control: the drive setter's transverter
+        return x;
+    }
+
+    /// <summary>The off-air arrangement with a transverter whose cache reads +5 dBm, its check key written and reported transmitting.</summary>
+    private static async Task<(RouteRadio R, Xvtr X)> OffAirKeyedOverAStaleDriveCache(bool radioReportsTheDrive)
+    {
+        var r = new RouteRadio("AU-520");
+        var x = ValidTransverter(r, 5.0);
+        Assert.True(await r.OffAir());
+        Assert.Contains("xvtr set 0 max_power=-10", r.Commands);   // positive control: the check's own drive, raw, answered
+        Assert.Equal(5.0, x.MaxPower);                             // and FlexLib's cache never saw it
+        if (radioReportsTheDrive) r.C.F.Vendor.Status("xvtr 0 max_power=-10");
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim);
+        using (r.Rig.KeyBoundToPowerClaim(claim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        r.C.F.Vendor.Status("interlock state=TRANSMITTING source=SW");
+        Assert.NotNull(r.Rig.CheckHoldingTransmitterWhy());          // the check holds the transmitter
+        return (r, x);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Codexs_off_air_drive_raised_from_the_checks_accepted_minus_10_dBm_is_refused_whatever_FlexLibs_cache_says(bool radioReportsTheDrive)
+    {
+        // Codex's thirteenth recheck, blocking 2: the cache read +5, the check's
+        // accepted -10 never reached it, and -5 went out as a "lowering": 5 dB up.
+        var (r, x) = await OffAirKeyedOverAStaleDriveCache(radioReportsTheDrive);
+        using (r)
+        {
+            r.Rig.XvtrDrivePowerCentiDbm = -500;
+            r.Drain();
+            Assert.DoesNotContain(r.Commands, c => c.StartsWith("xvtr set 0 max_power=-5", StringComparison.Ordinal));
+            r.Rig.Transmit = false;
+            r.Drain();
+        }
+    }
+
+    [Fact]
+    public async Task Control_the_off_air_drive_at_the_checks_accepted_minus_10_dBm_still_goes_while_it_holds()
+    {
+        var (r, x) = await OffAirKeyedOverAStaleDriveCache(radioReportsTheDrive: false);
+        using (r)
+        {
+            r.Rig.XvtrDrivePowerCentiDbm = -1000;
+            r.Drain();
+            Assert.Contains("xvtr set 0 max_power=-10.00", r.Commands);
+            r.Rig.Transmit = false;
+            r.Drain();
+        }
+    }
 }
