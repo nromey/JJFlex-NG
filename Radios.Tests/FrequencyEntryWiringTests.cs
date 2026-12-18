@@ -127,7 +127,12 @@ namespace Radios.Tests
             int other = body.IndexOf("_entry?.OtherKey();", StringComparison.Ordinal);
             Assert.True(other < body.IndexOf("Entry.Delete(", StringComparison.Ordinal));
             string all = Handlers;
-            Assert.Contains("DoubleTapMs = () => Radios.AccessibilityConfig.Current.DoubleTapToleranceMs,", all);
+            // The operator's tolerance is the entry's own default, so the
+            // handler file keeps no tolerance read (FilterEdgeGrabTests holds
+            // the retired bracket double tap to that).
+            Assert.DoesNotContain("DoubleTapMs =", all);
+            Assert.Contains("public Func<int> DoubleTapMs { get; init; } = () => AccessibilityConfig.Current.DoubleTapToleranceMs;",
+                Read("Radios", "FrequencyFieldEntry.cs"));
             Assert.Contains("if (TypingSound != TypingSoundMode.Off) EarconPlayer.FrequencyClunkTone();", all);
             Assert.Contains("ClearSound = () => EarconPlayer.FrequencyClearTone(),", all);
             Assert.Contains("ReadTyped = text => ParseQuickTypeFreq(text)", all);

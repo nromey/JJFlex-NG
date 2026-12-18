@@ -68,8 +68,13 @@ namespace Radios
             public Action ClunkSound { get; init; } = () => { };
             /// <summary>The record scratch of a cleared field (design 4.11).</summary>
             public Action ClearSound { get; init; } = () => { };
-            /// <summary>The operator's double-tap tolerance, read at each Delete.</summary>
-            public Func<int> DoubleTapMs { get; init; } = () => 500;
+            /// <summary>
+            /// The double-tap tolerance, read at each Delete: the operator's own
+            /// setting (Settings, Accessibility) unless a test supplies one. Read
+            /// here and not in the window's handler file, whose filter keys
+            /// retired their double tap and are held to having no tolerance read.
+            /// </summary>
+            public Func<int> DoubleTapMs { get; init; } = () => AccessibilityConfig.Current.DoubleTapToleranceMs;
             /// <summary>The clock, in milliseconds.</summary>
             public Func<long> NowMs { get; init; } = () => Environment.TickCount64;
             /// <summary>The cleared field's text read as a frequency in hertz, as the Ctrl+F box reads it; null when it does not read.</summary>

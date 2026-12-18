@@ -1025,7 +1025,6 @@ public class FreqOutHandlers
             if (TypingSound != TypingSoundMode.Off) EarconPlayer.FrequencyClunkTone();
         },
         ClearSound = () => EarconPlayer.FrequencyClearTone(),
-        DoubleTapMs = () => Radios.AccessibilityConfig.Current.DoubleTapToleranceMs,
         NowMs = () => Environment.TickCount64,
         // The cleared field reads its text as the Ctrl+F box does. Step 6
         // makes that one shared reader.
