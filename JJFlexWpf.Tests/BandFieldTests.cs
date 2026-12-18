@@ -1,0 +1,131 @@
+using System.IO;
+using System.Threading;
+using System.Windows.Input;
+using HamBands;
+using JJFlexWpf.Controls;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #1429 step 7, Home's Band field (design 10; Q4, taken as recommended
+/// 2026-12-16 17:23): first in the Receiver group, it shows the band the
+/// active slice is on, or that it is on none, and its Up, Down, Home and End
+/// go through the band keys' own code rather than moving the shown value.
+/// </summary>
+/// <remarks>
+/// <b>Windowless, proved:</b> the pure helpers on the test thread, which
+/// asserts MTA (<see cref="NoiseReductionPerChannelTests.AssertWindowless"/>),
+/// and one <see cref="CycleFieldControl"/>, a UserControl never put in a
+/// window, on a private STA thread, driven through <c>HandleKey</c> as
+/// <see cref="CycleFieldSequenceTests"/> drives it. The panel itself is read
+/// from source for where the field sits and what it is wired to.
+/// <b>What this cannot see:</b> what the screen reader says on a band change
+/// while the field has focus, which is a press at the bench.
+/// </remarks>
+public sealed class BandFieldTests
+{
+    public BandFieldTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Lexicon.Load(Lexicon.Partitions);
+    }
+
+    [Fact]
+    public void The_options_are_the_stepped_bands_lowest_first_then_none()
+    {
+        string[] options = ScreenFieldsPanel.BandFieldOptions();
+        Assert.Equal(FreqOutHandlers.SteppedBands.Count + 1, options.Length);
+        Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m160), options[0]);
+        Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m6), options[^2]);
+        Assert.Equal(Lexicon.Get("settings.band.field_no_band"), options[^1]);
+    }
+
+    [Fact]
+    public void A_frequency_shows_its_band_or_none()
+    {
+        string[] options = ScreenFieldsPanel.BandFieldOptions();
+        Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m20), options[ScreenFieldsPanel.BandFieldIndex(14_225_000)]);
+        Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m60), options[ScreenFieldsPanel.BandFieldIndex(5_357_000)]);
+        Assert.Equal(options.Length - 1, ScreenFieldsPanel.BandFieldIndex(12_000_000));
+    }
+
+    [Fact]
+    public void Up_down_home_and_end_go_to_the_band_keys_and_nothing_else_is_taken()
+    {
+        var steps = new List<int>();
+        var ends = new List<bool>();
+        Assert.True(ScreenFieldsPanel.BandFieldKey(Key.Up, steps.Add, ends.Add));
+        Assert.True(ScreenFieldsPanel.BandFieldKey(Key.Down, steps.Add, ends.Add));
+        Assert.True(ScreenFieldsPanel.BandFieldKey(Key.Home, steps.Add, ends.Add));
+        Assert.True(ScreenFieldsPanel.BandFieldKey(Key.End, steps.Add, ends.Add));
+        Assert.Equal(new[] { +1, -1 }, steps);
+        Assert.Equal(new[] { false, true }, ends);
+        Assert.False(ScreenFieldsPanel.BandFieldKey(Key.Left, steps.Add, ends.Add));
+        Assert.False(ScreenFieldsPanel.BandFieldKey(Key.Space, steps.Add, ends.Add));
+        // With nothing wired the keys are still the field's: no cycling the shown band.
+        Assert.True(ScreenFieldsPanel.BandFieldKey(Key.Up, null, null));
+    }
+
+    [Fact]
+    public void A_cycle_field_with_a_key_first_owner_does_not_move_its_own_value()
+    {
+        Run(() =>
+        {
+            var steps = new List<int>();
+            var c = new CycleFieldControl();
+            c.Setup("Band", ScreenFieldsPanel.BandFieldOptions(), 5);
+            c.KeyFirst = key => ScreenFieldsPanel.BandFieldKey(key, steps.Add, null);
+            Assert.True(c.HandleKey(Key.Up));
+            Assert.True(c.HandleKey(Key.Down));
+            Assert.Equal(5, c.SelectedIndex);
+            Assert.Equal(new[] { +1, -1 }, steps);
+
+            // Positive control: without an owner the same field cycles.
+            var plain = new CycleFieldControl();
+            plain.Setup("Band", ScreenFieldsPanel.BandFieldOptions(), 5);
+            Assert.True(plain.HandleKey(Key.Up));
+            Assert.Equal(6, plain.SelectedIndex);
+        });
+    }
+
+    [Fact]
+    public void The_band_field_is_first_in_the_receiver_group_and_wired_to_the_band_keys()
+    {
+        string panel = Source("JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs");
+        int build = panel.IndexOf("private void BuildReceiverControls()", StringComparison.Ordinal);
+        Assert.True(build > 0);
+        int firstAdd = panel.IndexOf("ReceiverContent.Children.Add(", build, StringComparison.Ordinal);
+        Assert.Equal(firstAdd, panel.IndexOf("ReceiverContent.Children.Add(_bandControl);", build, StringComparison.Ordinal));
+        Assert.Contains("_bandControl.SelectedIndex = BandFieldIndex(_rig.RXFrequency);", panel, StringComparison.Ordinal);
+
+        string main = Source("JJFlexWpf", "MainWindow.xaml.cs");
+        Assert.Contains("FieldsPanel.BandStep = direction => _freqOutHandlers?.BandNavigate(direction);", main, StringComparison.Ordinal);
+        Assert.Contains("FieldsPanel.BandToEnd = highest => _freqOutHandlers?.BandToEnd(highest);", main, StringComparison.Ordinal);
+    }
+
+    private static string Source(params string[] parts)
+    {
+        string dir = AppContext.BaseDirectory;
+        while (dir != null && !File.Exists(Path.Combine(dir, "JJFlexRadio.sln")))
+            dir = Path.GetDirectoryName(dir)!;
+        Assert.NotNull(dir);
+        return File.ReadAllText(Path.Combine(new[] { dir! }.Concat(parts).ToArray()));
+    }
+
+    private static void Run(Action body)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { body(); }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(10)), "The test thread did not finish.");
+        if (failure != null) throw failure;
+    }
+}

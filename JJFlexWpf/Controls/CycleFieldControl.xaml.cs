@@ -192,9 +192,19 @@ public partial class CycleFieldControl : UserControl
         if (HandleKey(e.Key)) e.Handled = true;
     }
 
+    /// <summary>
+    /// Asked before the field's own keys: true when the owner took the key.
+    /// For a field whose value moves somewhere else first and is shown here
+    /// after, such as Home's Band field (#1429 step 7), whose Up and Down go
+    /// through the band keys' own code. Null, the default, leaves every key to
+    /// the field, so the other users of this control do not move.
+    /// </summary>
+    public Func<Key, bool>? KeyFirst { get; set; }
+
     /// <summary>The key handling itself, separate from the event so it can be driven without a window. True when the key was the field's.</summary>
     internal bool HandleKey(Key key)
     {
+        if (KeyFirst?.Invoke(key) == true) return true;
         if (_options.Length == 0) return false;
 
         switch (key)

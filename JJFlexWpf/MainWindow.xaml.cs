@@ -233,6 +233,9 @@ public partial class MainWindow : UserControl
         // Wire ScreenFieldsPanel Escape handler (Sprint 14) — once, not per-connect
         FieldsPanel.EscapePressed += (s, e) => FocusHome();
         FieldsPanel.ReturnFocusToFreqOut = () => FocusHome();
+        // Home's Band field (#1429 step 7, design 10) steps through the band keys' own code.
+        FieldsPanel.BandStep = direction => _freqOutHandlers?.BandNavigate(direction);
+        FieldsPanel.BandToEnd = highest => _freqOutHandlers?.BandToEnd(highest);
 
         // Wire MetersPanel Escape handler (Sprint 22 Phase 9)
         MetersPanel.EscapePressed += (s, e) => FocusHome();
