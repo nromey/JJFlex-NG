@@ -54,8 +54,9 @@ namespace JJFlexWpf
         /// ends the ownership: seen directly when the write is this instance's (Home, the menu, Settings), and at
         /// the next look at the disk otherwise (the layer's next write, or Escape), as a favourite that no longer
         /// stands as the layer left it. Another running copy's MOVE of an owned favourite ends it too (repair round
-        /// seven; Noel 2026-12-17, night question S1, "agreed"), seen at the next look against
-        /// <see cref="FavouritesSeen"/>; this instance's own moves do not. Escape puts every favourite still owned
+        /// seven; Noel 2026-12-17, night question S1, "agreed"), and a swap of two neighbours is a move of both
+        /// (repair round fourteen; Noel 2026-12-18, night question S1, "agreed with recommendation"), seen at the
+        /// next look against <see cref="FavouritesSeen"/>; this instance's own moves do not. Escape puts every favourite still owned
         /// back as <see cref="Favourites"/> held it.
         /// </summary>
         internal Dictionary<(string Engine, string Model), NoiseFavourite?> LayerFavourites { get; } = new();
@@ -64,7 +65,7 @@ namespace JJFlexWpf
         /// every write this instance noted left there (the layer's, Home's, the menu's, Settings' Apply), then what
         /// each later look found. A change between two looks that no write of this instance made is another
         /// running copy's, so comparing the next look with this is how that copy's move is seen (repair round
-        /// seven, S1).
+        /// seven, S1; repair round fourteen, S1 of 2026-12-18, for a swap).
         /// </summary>
         internal List<NoiseFavourite> FavouritesSeen { get; set; } = new();
         internal string MemoryXml { get; set; } = "";
@@ -825,7 +826,8 @@ namespace JJFlexWpf
                 // another order. Since repair round seven (S1, Noel 2026-12-17) that includes a
                 // favourite the layer changed that another running copy then moved: its claim ended,
                 // so Escape leaves it where that copy put it and says some settings stay changed,
-                // where before Escape moved it back and the move went unsaid.
+                // where before Escape moved it back and the move went unsaid. Since repair round
+                // fourteen (S1, Noel 2026-12-18) a swap of two neighbours counts as a move of both.
                 if (!NoiseFavouritesMerge.Same(standing, snap.Favourites)) LastRestoreKeptOutsideChanges = true;
                 if (snap.MemoryXml.Length > 0 && SerializeMemory(c.NoiseModeMemory) != snap.MemoryXml
                     && DeserializeMemory(snap.MemoryXml) is { } memory)

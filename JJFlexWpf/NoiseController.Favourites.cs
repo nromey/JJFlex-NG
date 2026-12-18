@@ -184,9 +184,11 @@ namespace JJFlexWpf
         /// <para>Another running copy's MOVE of an owned favourite ends the claim, as its add, removal or rename
         /// does (repair round seven; Noel 2026-12-17, night question S1: "agreed", so Escape never undoes anything
         /// another copy did, one rule for every kind of outside change, matching his 2026-12-15 19:43 ruling, "I'd
-        /// only undo what we did in the noise layer"). It is seen at the look at the disk before this write, against
+        /// only undo what we did in the noise layer"). A swap of two neighbours, which is what one Move up or Move
+        /// down makes, is a move of both (repair round fourteen; Noel 2026-12-18, night question S1: "agreed with
+        /// recommendation"). It is seen at the look at the disk before this write, against
         /// the list this instance last saw there (<see cref="ForgetOverwrittenFavourites"/>,
-        /// <see cref="SurelyMoved"/>). A move this write itself makes is this instance's (Settings' Apply, Home, the
+        /// <see cref="MayHaveMoved"/>). A move this write itself makes is this instance's (Settings' Apply, Home, the
         /// menu), and ends no claim, as before: <paramref name="write"/>'s own change is judged by presence and name
         /// alone, and the list it left becomes the list last seen, so the next look does not read it as another
         /// copy's.</para>
@@ -225,15 +227,16 @@ namespace JJFlexWpf
         /// A look at the disk (<paramref name="onDisk"/>, before a write this instance makes, or at Escape). Drop
         /// every favourite the layer owns that the list on disk no longer holds as the layer left it (present or
         /// absent, and its name), and every one another running copy moved since this instance last saw the list
-        /// (<see cref="NoiseSnapshot.FavouritesSeen"/>, judged by <see cref="SurelyMoved"/>; repair round seven,
-        /// Noel 2026-12-17, S1): another writer changed it, and the layer does not take back what it did not do.
+        /// (<see cref="NoiseSnapshot.FavouritesSeen"/>, judged by <see cref="MayHaveMoved"/>; repair round seven,
+        /// Noel 2026-12-17, S1, and its swap rule, repair round fourteen, Noel 2026-12-18, S1): another writer
+        /// changed it, and the layer does not take back what it did not do.
         /// The look then becomes the list last seen. (A favourite another copy took out and put back exactly as it
         /// was, or moved and moved back, between two looks cannot be told apart from one nobody touched; nothing on
         /// disk records who wrote an entry.)
         /// </summary>
         private static void ForgetOverwrittenFavourites(NoiseSnapshot snap, IReadOnlyList<NoiseFavourite> onDisk)
         {
-            var moved = SurelyMoved(snap.FavouritesSeen, onDisk);
+            var moved = MayHaveMoved(snap.FavouritesSeen, onDisk);
             foreach (var key in snap.LayerFavourites.Keys.ToList())
                 if (!SameFavouriteState(snap.LayerFavourites[key], NoiseFavouritesMerge.Find(onDisk, key)) || moved.Contains(key))
                     snap.LayerFavourites.Remove(key);
@@ -241,16 +244,20 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The favourites a change from <paramref name="before"/> to <paramref name="after"/> surely moved (repair
-        /// round seven, S1): of the favourites both lists hold, those that every fewest-moves explanation of the new
-        /// order moves. Two lists show only which pairs changed their order, not who moved, so this is the narrow
-        /// reading. One favourite moved past several others is surely the one that moved, and the others whose
-        /// place in the list shifted because of it are not. Two neighbours that swapped are ambiguous (either one
-        /// could have moved past the other), so neither surely moved. In fewest-moves terms: the favourites left
-        /// in place by an explanation form a longest common subsequence of the two orders, so a favourite surely
-        /// moved when it is in no longest common subsequence. Additions, removals and renames are not moves.
+        /// The favourites a change from <paramref name="before"/> to <paramref name="after"/> may have moved: of the
+        /// favourites both lists hold, those that SOME fewest-moves explanation of the new order moves (the broad
+        /// reading; repair round fourteen, Noel 2026-12-18, night question S1: "agreed with recommendation", so a
+        /// swap of two neighbours is a move of both and Escape never undoes another copy's Move up or Move down).
+        /// Two lists show only which pairs changed their order, not who moved. One favourite moved past several
+        /// others is the only one any explanation moves, so the others whose place in the list merely shifted are
+        /// not among these. Where the change is ambiguous, every favourite some explanation moves is: both
+        /// neighbours of a swap, and in a reversal every favourite reversed. In fewest-moves terms: the favourites
+        /// left in place by an explanation form a longest common subsequence of the two orders, so a favourite may
+        /// have moved when at least one longest common subsequence leaves it out. (Repair round seven built the
+        /// narrow reading, in no longest common subsequence at all, under which a swap moved neither.) Additions,
+        /// removals and renames are not moves.
         /// </summary>
-        internal static HashSet<(string Engine, string Model)> SurelyMoved(IReadOnlyList<NoiseFavourite> before, IReadOnlyList<NoiseFavourite> after)
+        internal static HashSet<(string Engine, string Model)> MayHaveMoved(IReadOnlyList<NoiseFavourite> before, IReadOnlyList<NoiseFavourite> after)
         {
             var was = before.Where(f => f != null).Select(NoiseFavouritesMerge.Key).Distinct().ToList();
             var now = after.Where(f => f != null).Select(NoiseFavouritesMerge.Key).Distinct().ToList();
@@ -272,9 +279,13 @@ namespace JJFlexWpf
             int longest = prefix[n, n];
             for (int i = 0; i < n; i++)
             {
-                int j = b.IndexOf(a[i]);
-                // The longest common subsequence that keeps this favourite in place: the best before it, it, and the best after it.
-                if (prefix[i, j] + 1 + suffix[i + 1, j + 1] < longest) moved.Add(a[i]);
+                // The longest common subsequence that leaves this favourite out: the best of a's favourites before it
+                // against some start of b, joined to the best of a's favourites after it against the rest of b (a
+                // common subsequence's earlier part comes earlier in b too, so some cut c of b separates the two).
+                // When that is as long as the longest, some fewest-moves explanation moves this favourite.
+                int without = 0;
+                for (int c = 0; c <= n; c++) without = Math.Max(without, prefix[i, c] + suffix[i + 1, c]);
+                if (without == longest) moved.Add(a[i]);
             }
             return moved;
         }
