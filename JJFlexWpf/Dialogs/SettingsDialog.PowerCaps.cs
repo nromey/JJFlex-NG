@@ -35,6 +35,17 @@ namespace JJFlexWpf.Dialogs
             SayTransmitHoldChangesCheckbox.IsChecked = _licenseConfig.SayTransmitHoldChanges;
             RadioProfilePicker.AddHandler(System.Windows.Controls.Primitives.TextBoxBase.TextChangedEvent,
                 new System.Windows.Controls.TextChangedEventHandler(RadioProfilePickerText_Changed));
+            // A typed serial settles when the typing pauses, the picker closes or the
+            // focus leaves it (ruled by Noel 2026-12-17, night question J3).
+            _typedSerialPause = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Input, Dispatcher)
+                { Interval = TypedSerialPause };
+            _typedSerialPause.Tick += (_, _) => { _typedSerialPause.Stop(); ShowTypedTargetsOwnSettings(); };
+            RadioProfilePicker.DropDownClosed += (_, _) => ShowTypedTargetsOwnSettings();
+            RadioProfilePicker.IsKeyboardFocusWithinChanged += (_, e) =>
+            {
+                if (e.NewValue is false) ShowTypedTargetsOwnSettings();
+            };
+            Closed += (_, _) => _typedSerialPause?.Stop();
             _holdsLedger = new TransmitHoldSettingsLedger(TransmitHoldSettingsKey());
 
             string group = Lexicon.Get("settings.profile.sixty_power_group");
@@ -194,7 +205,58 @@ namespace JJFlexWpf.Dialogs
             _typedProfileRadioId = id;
             _sixtyTextAtTyping = baseline;
             SetSixtyBoxes(show);
+            // Every other control follows once the typing settles, not on each keystroke,
+            // which would redraw the whole tab (J3).
+            _typedSerialPause?.Stop();
+            _typedSerialPause?.Start();
         }
+
+        /// <summary>How long the typing pauses before every control on the tab shows the
+        /// typed radio's own settings (J3). A choice of this round, not measured.</summary>
+        internal static readonly System.TimeSpan TypedSerialPause = System.TimeSpan.FromSeconds(1.5);
+
+        /// <summary>Restarted by each keystroke that retargets a typed serial; when it
+        /// fires the typing has settled (J3). Null until the tab's handlers are wired.</summary>
+        private System.Windows.Threading.DispatcherTimer? _typedSerialPause;
+
+        /// <summary>
+        /// The typed serial has settled (ruled by Noel 2026-12-17, night question J3:
+        /// "once you stop typing or close the picker, switch every control on the tab to
+        /// the typed radio's own settings"). Until then only the 60 m boxes followed a
+        /// typed serial and every other control still showed the radio loaded before, so
+        /// a tab through them read another radio's settings beside this one's serial.
+        /// Now every control shows the typed radio's own (its stash, else as saved),
+        /// except one the operator changed since the typing began, which stays their
+        /// choice for it. Not announced. Nothing is saved: the stash and the commit are
+        /// unchanged, and the baseline moves with the screen so what they keep for the
+        /// typed radio is exactly what it kept before (see <see cref="TypedTargetSettled"/>).
+        /// </summary>
+        private void ShowTypedTargetsOwnSettings()
+        {
+            _typedSerialPause?.Stop();
+            if (_suppressRadioProfileEvents) return;
+            if (_typedProfileRadioId is not string typed || _profileEditAtTyping is not RadioProfileEdit atTyping) return;
+            if (!string.Equals(CurrentPickerRadioId(), typed, System.StringComparison.OrdinalIgnoreCase)) return;
+            var cfg = RadioConfig.LoadForRadio(typed);
+            var own = _pendingProfileEdits.TryGetValue(typed, out var stashed) ? stashed : ProfileEditFromConfig(typed, cfg);
+            var (shown, baseline) = TypedTargetSettled(ProfileEditFromScreen(), atTyping, own);
+            ShowProfileEditOnScreen(shown, cfg);
+            _profileEditAtTyping = baseline;
+        }
+
+        /// <summary>
+        /// What the screen shows when a typed serial settles, and the baseline after it
+        /// (J3). Shown: each control the operator changed since the typing began keeps
+        /// their value, every other one is the typed radio's own (the stash's rule,
+        /// <see cref="MergeTypedRadioEdit"/>). Baseline: each changed control keeps its
+        /// value from when the typing began, so it still reads as changed; every other
+        /// one is now the typed radio's own, so it reads as unchanged. A later stash
+        /// therefore takes exactly what it would have taken without the settle. The 60 m
+        /// boxes are not part of either (they follow each keystroke on their own).
+        /// </summary>
+        private static (RadioProfileEdit Shown, RadioProfileEdit Baseline) TypedTargetSettled(RadioProfileEdit screen,
+            RadioProfileEdit atTyping, RadioProfileEdit own) =>
+            (MergeTypedRadioEdit(screen, atTyping, own), MergeTypedRadioEdit(atTyping, screen, own));
 
         /// <summary>A listed radio was chosen: typing is over, and the boxes are that radio's.</summary>
         private void EndTypedSerial()

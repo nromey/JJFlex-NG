@@ -210,6 +210,104 @@ public sealed class TypedRadioOwnSettingsTests
         }
     }
 
+    // ------------------------------------------------------------------
+    // Junk box batch 34 lane B, repair round 10, repair 5 (ruled by Noel 2026-12-17,
+    // night question J3, "agreed with recommendation"): once the typing settles or the
+    // picker closes, every control on the tab shows the typed radio's own settings.
+
+    private static readonly MethodInfo Settle =
+        typeof(SettingsDialog).GetMethod("TypedTargetSettled", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    private static (object Shown, object Baseline) Settled(object screen, object atTyping, object own)
+    {
+        Assert.NotNull(Settle);
+        object pair = Settle.Invoke(null, new[] { screen, atTyping, own })!;
+        var t = pair.GetType();
+        return (t.GetField("Item1")!.GetValue(pair)!, t.GetField("Item2")!.GetValue(pair)!);
+    }
+
+    /// <summary>A loaded: hole punch on port 4999, remote port allowed. B typed, its own:
+    /// automatic, no port, nothing allowed. The operator chose Forward only after typing
+    /// B. Settled, the tab shows B's port and B's remote-port box, and Forward only.</summary>
+    [Fact]
+    public void Settling_shows_the_typed_radios_own_settings_on_every_control_but_one_changed_for_it()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        object a = Edit(e => { e.Preference = RadioConnectionPreference.HolePunch; e.PunchPortText = "4999"; e.AllowRemotePort = true; e.NicknameText = "Shack"; e.LoadedNickname = "Shack"; });
+        object screen = Edit(e => { e.Preference = RadioConnectionPreference.ForwardOnly; e.PunchPortText = "4999"; e.AllowRemotePort = true; e.NicknameText = "Shack"; e.LoadedNickname = "Shack"; });
+        object b = Edit(e => { e.Preference = RadioConnectionPreference.Auto; e.PunchPortText = ""; e.AllowRemotePort = false; e.NicknameText = "Field"; e.LoadedNickname = "Field"; });
+        var (shown, _) = Settled(screen, a, b);
+        Assert.Equal(RadioConnectionPreference.ForwardOnly, Field(shown, "Preference"));
+        Assert.Equal("", Field(shown, "PunchPortText"));
+        Assert.Equal(false, Field(shown, "AllowRemotePort"));
+        Assert.Equal("Field", Field(shown, "NicknameText"));
+        Assert.Equal("Field", Field(shown, "LoadedNickname"));
+    }
+
+    /// <summary>Nothing is saved under the wrong radio: for every setting on the record, a
+    /// stash taken after the settle (from what the screen then shows, against the moved
+    /// baseline) is what it was without the settle, and an edit made after the settle is
+    /// still the operator's choice for the typed radio.</summary>
+    [Fact]
+    public void A_stash_after_settling_takes_exactly_what_it_took_before_and_a_later_edit_is_the_operators()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var exempt = new[] { "SixtyChannelText", "SixtySegmentText", "LoadedNickname", "NoPhysicalAccessTouched" };
+        var fields = EditType.GetFields(BindingFlags.Public | BindingFlags.Instance).Where(f => !exempt.Contains(f.Name)).ToList();
+        Assert.True(fields.Count >= 11, "the scan sees the record's fields");
+        foreach (var f in fields)
+        {
+            foreach (bool changedBeforeSettle in new[] { false, true })
+            {
+                object at = Edit(), own = Edit(), screen = Edit();
+                object v1 = Sample(f.FieldType, 1), v2 = Sample(f.FieldType, 2);
+                f.SetValue(at, v1); f.SetValue(own, v2);
+                f.SetValue(screen, changedBeforeSettle ? v2 : v1);
+                if (changedBeforeSettle) f.SetValue(own, v1);   // the operator's v2 against B's own v1
+                object without = Merged(screen, at, own);
+                var (shown, baseline) = Settled(screen, at, own);
+                Assert.True(Equals(f.GetValue(without), f.GetValue(shown)), f.Name + ": the screen after the settle is what the stash takes");
+                Assert.True(Equals(f.GetValue(without), f.GetValue(Merged(shown, baseline, own))),
+                    f.Name + (changedBeforeSettle ? ": changed before the settle, still the operator's" : ": untouched, still the typed radio's own"));
+                // A value neither shown nor the baseline's, the loaded radio's own first:
+                // set for the typed radio after the settle, it is the operator's choice
+                // and must not read as "unchanged since typing" (a two-valued setting
+                // changed before the settle has none: going back is an undo, judged above).
+                // The baseline after the settle: a setting changed before it keeps its value
+                // from when the typing began; an untouched one is now the typed radio's own.
+                object? movedBaseline = changedBeforeSettle ? f.GetValue(at) : f.GetValue(own);
+                Assert.True(Equals(movedBaseline, f.GetValue(baseline)), f.Name + ": the baseline moves with the screen");
+                object? later = new[] { f.GetValue(at) }.Concat(Enumerable.Range(1, 6).Select(n => Sample(f.FieldType, n)))
+                    .FirstOrDefault(v => !Equals(v, f.GetValue(shown)) && !Equals(v, movedBaseline));
+                if (later == null) continue;
+                f.SetValue(shown, later);
+                Assert.True(Equals(later, f.GetValue(Merged(shown, baseline, own))), f.Name + ": changed after the settle, so the operator's");
+            }
+        }
+    }
+
+    /// <summary>The settle runs when the typing pauses, when the picker closes and when
+    /// the focus leaves the picker, never on each keystroke (which would redraw the tab).</summary>
+    [Fact]
+    public void The_settle_runs_on_a_pause_a_closed_picker_or_the_focus_leaving_not_on_each_keystroke()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var dir = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!.FullName, "JJFlexWpf", "Dialogs", "SettingsDialog.PowerCaps.cs")).Replace("\r\n", "\n");
+        Assert.Contains("_typedSerialPause.Tick += (_, _) => { _typedSerialPause.Stop(); ShowTypedTargetsOwnSettings(); };", src, StringComparison.Ordinal);
+        Assert.Contains("RadioProfilePicker.DropDownClosed += (_, _) => ShowTypedTargetsOwnSettings();", src, StringComparison.Ordinal);
+        Assert.Contains("if (e.NewValue is false) ShowTypedTargetsOwnSettings();", src, StringComparison.Ordinal);
+        int handler = src.IndexOf("private void RadioProfilePickerText_Changed(", StringComparison.Ordinal);
+        int end = src.IndexOf("internal static readonly System.TimeSpan TypedSerialPause", handler, StringComparison.Ordinal);
+        Assert.True(handler > 0 && end > handler, "the picker's text handler was not found");
+        string body = src.Substring(handler, end - handler);
+        Assert.Contains("_typedSerialPause?.Start();", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ShowTypedTargetsOwnSettings()", body, StringComparison.Ordinal);
+        Assert.Equal(4, System.Text.RegularExpressions.Regex.Matches(src, "ShowTypedTargetsOwnSettings\\(").Count);
+    }
+
     private static object Sample(Type t, int n) =>
         t == typeof(string) ? "s" + n
         : t == typeof(bool) ? n == 2
