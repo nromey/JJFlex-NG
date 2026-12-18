@@ -27,13 +27,6 @@ namespace Radios
         /// was seen, on the radio or on a slice of ours); null when none was.</summary>
         private volatile int _reportedPaMaxWatts;
 
-        /// <summary>The radio's last PA maximum report taken on HF and on 6 meters (0 when
-        /// none), FOR WORDS ONLY (<see cref="PowerWordsScaleAt"/>, repair round 9): a report
-        /// belongs to the band the transmit slice, or the reporting slice, was on as it
-        /// arrived. The latest, not the largest, so a report put on the wrong band in a
-        /// frequency change is corrected by the next one taken there.</summary>
-        private volatile int _paMaxReportHfForWords, _paMaxReportSixForWords;
-
         /// <summary>The radio reported <c>tx_rf_power_changes_allowed</c> on this connection.
         /// FlexLib's own value starts false, which is not a report.</summary>
         private volatile bool _rfPowerChangesAllowedReported;
@@ -77,21 +70,12 @@ namespace Radios
 
         /// <summary>
         /// What a power setting is in watts at <paramref name="hz"/> on this radio, FOR
-        /// WORDS ONLY (<see cref="PowerWordsScale.For"/>, repair round 9): on an Aurora
-        /// 500 W on HF and 200 W on 6 meters, raised by a report taken on that band; on a
-        /// 100 W radio 100 W anywhere. Never read by a cap, a gate or the hold, which use
-        /// <see cref="CurrentPowerScale"/>.
+        /// WORDS ONLY (<see cref="PowerWordsScale.For"/>): the published figures, on an
+        /// Aurora 500 W on HF and 200 W on 6 meters, on a 100 W radio 100 W anywhere. The
+        /// radio's own PA maximum report does not feed it (repair round 10). Never read by
+        /// a cap, a gate or the hold, which use <see cref="CurrentPowerScale"/>.
         /// </summary>
-        public PowerWordsScale PowerWordsScaleAt(ulong? hz)
-        {
-            int report = PowerWordsScale.BandOf(hz) switch
-            {
-                PowerWordsBand.Hf => _paMaxReportHfForWords,
-                PowerWordsBand.SixMeters => _paMaxReportSixForWords,
-                _ => 0,
-            };
-            return PowerWordsScale.For(RadioModel, hz, report > 0 ? report : null);
-        }
+        public PowerWordsScale PowerWordsScaleAt(ulong? hz) => PowerWordsScale.For(RadioModel, hz);
 
         /// <summary>
         /// <see cref="PowerWordsScaleAt"/> on the band our transmit slice is on (the one
@@ -118,14 +102,6 @@ namespace Radios
                 try { return PowerWordsScaleAt(null); }
                 catch { return PowerWordsScale.Unknown("transmit slice unreadable"); }
             }
-        }
-
-        /// <summary>The transmit slice's frequency, to say which band the radio's own PA
-        /// maximum report was taken on (words only); null when it cannot be read.</summary>
-        private ulong? TransmitBandHzForWords()
-        {
-            try { return TransmitSliceSignal()?.Hz; }
-            catch { return null; }
         }
 
         /// <summary>
@@ -1039,8 +1015,6 @@ namespace Radios
                 _txFilterHeard = false;
                 _ceilingFigures = null;
                 _reportedPaMaxWatts = 0;
-                _paMaxReportHfForWords = 0;
-                _paMaxReportSixForWords = 0;
                 _rfPowerChangesAllowedReported = false;
                 _rfPowerChangesAllowedLastWord = false;
                 _txFilterChangesAllowedLastWord = false;
@@ -1074,24 +1048,18 @@ namespace Radios
                     break;
                 }
                 case "MaxInternalPaPowerWatts":
-                    NoteReportedPaMax(r.MaxInternalPaPowerWatts, "radio", TransmitBandHzForWords());
+                    NoteReportedPaMax(r.MaxInternalPaPowerWatts, "radio");
                     break;
             }
         }
 
-        /// <param name="watts">The maximum the radio reported.</param>
+        /// <param name="watts">The maximum the radio reported. The caps' scale takes it
+        /// (<see cref="CurrentPowerScale"/>); the words do not (repair round 10).</param>
         /// <param name="where">What carried it, for the trace.</param>
-        /// <param name="hz">The frequency it was taken at, for the words only
-        /// (<see cref="PowerWordsScaleAt"/>): the reporting slice's, or the transmit
-        /// slice's for the radio's own report; null when not known.</param>
-        private void NoteReportedPaMax(int watts, string where, ulong? hz)
+        private void NoteReportedPaMax(int watts, string where)
         {
             _reportedPaMaxWatts = watts;
-            PowerWordsBand band = PowerWordsScale.BandOf(hz);
-            if (band == PowerWordsBand.Hf) _paMaxReportHfForWords = watts;
-            else if (band == PowerWordsBand.SixMeters) _paMaxReportSixForWords = watts;
-            Tracing.TraceLine("MaxInternalPaPowerWatts:" + watts + " (" + where + "); power scale now " + CurrentPowerScale().Source
-                + "; for words, taken on " + band, TraceLevel.Info);
+            Tracing.TraceLine("MaxInternalPaPowerWatts:" + watts + " (" + where + "); power scale now " + CurrentPowerScale().Source, TraceLevel.Info);
             EvaluateTransmitHolds("PA maximum reported", null);
         }
 
@@ -1116,7 +1084,7 @@ namespace Radios
             {
                 if (!s.IsTransmitSlice || !myClient(s.ClientHandle)) return;
                 if (s.MaxInternalPaPowerWatts > 0 && s.MaxInternalPaPowerWatts != _reportedPaMaxWatts)
-                    NoteReportedPaMax(s.MaxInternalPaPowerWatts, "slice " + s.Index + " arrived", LibFreqtoLong(s.Freq));
+                    NoteReportedPaMax(s.MaxInternalPaPowerWatts, "slice " + s.Index + " arrived");
                 else EvaluateTransmitHolds("transmit slice arrived", null);
             }
             catch (Exception ex)
@@ -1133,7 +1101,7 @@ namespace Radios
                 switch (e.PropertyName)
                 {
                     case "MaxInternalPaPowerWatts":
-                        if (myClient(s.ClientHandle)) NoteReportedPaMax(s.MaxInternalPaPowerWatts, "slice " + s.Index, LibFreqtoLong(s.Freq));
+                        if (myClient(s.ClientHandle)) NoteReportedPaMax(s.MaxInternalPaPowerWatts, "slice " + s.Index);
                         break;
                     case "IsTransmitSlice":
                         if (myClient(s.ClientHandle)) EvaluateTransmitHolds("transmit slice designation", null);

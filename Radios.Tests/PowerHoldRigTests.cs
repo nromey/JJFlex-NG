@@ -412,28 +412,38 @@ public sealed class PowerHoldRigTests : IDisposable
         Assert.Equal(500, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
     }
 
+    /// <summary>
+    /// Repair round 10, repair 1 (ruled by Noel 2026-12-17: the published figures only).
+    /// Both Codex re-checks of round 9: a PA maximum report was filed under the band the
+    /// transmit slice was on as it arrived, and FlexLib does not promise the slice's
+    /// frequency is parsed first, so the HF report of a band change could be filed under
+    /// 6 meters and raise the words there to 500 W. A report no longer feeds the words
+    /// at all; the caps' own scale still takes it.
+    /// </summary>
     [Fact]
-    public void A_reported_200_watt_maximum_on_6_meters_is_the_words_figure_there_and_leaves_HF_alone()
+    public void A_PA_maximum_report_on_6_meters_does_not_raise_the_words_above_the_published_200_watts()
     {
         Property(_c.F.Vendor.Radio, "Model", "AU-510");
         TransmitSliceTo(50.125);
-        _c.F.Vendor.Status("transmit max_internal_pa_power=200");
+        _c.F.Vendor.Status("transmit max_internal_pa_power=500");   // HF's report, filed as the slice reads 6 m
         PowerWordsScale six = _c.F.Rig.TransmitPowerWordsScale();
         Assert.Equal(200, six.MaxWatts);
-        Assert.Contains("report of 200 W", six.Source, StringComparison.Ordinal);
         Assert.Equal("40 watts", Radios.ChainChecks.TxPowerPhrasing.Setting(20, six));
-        // The report was taken on 6 meters: HF keeps its own figure.
-        TransmitSliceTo(14.2);
-        Assert.Equal(500, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+        Assert.Equal("Aurora 200 W on 6 m", six.Source);
+        _c.F.Vendor.Status("transmit max_internal_pa_power=600");
+        Assert.Equal(200, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+        Assert.Equal(600, _c.F.Rig.CurrentPowerScale().MaxWatts);   // the caps' scale takes the report, as before
     }
 
     [Fact]
-    public void A_reported_maximum_above_the_recorded_one_raises_the_words_on_its_own_band_only()
+    public void A_PA_maximum_report_on_HF_neither_raises_nor_lowers_the_published_500_watts()
     {
         Property(_c.F.Vendor.Radio, "Model", "AU-510");
         TransmitSliceTo(14.2);
         _c.F.Vendor.Status("transmit max_internal_pa_power=600");
-        Assert.Equal(600, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+        Assert.Equal(500, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
+        _c.F.Vendor.Status("transmit max_internal_pa_power=200");   // 6 meters' report, filed as the slice reads HF
+        Assert.Equal(500, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
         TransmitSliceTo(50.125);
         Assert.Equal(200, _c.F.Rig.TransmitPowerWordsScale().MaxWatts);
     }

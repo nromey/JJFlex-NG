@@ -38,8 +38,8 @@ public sealed class PowerSettingWordsTests
     private const ulong Hf = 14_200_000UL;
     private const ulong Six = 50_125_000UL;
 
-    private static readonly PowerWordsScale AuroraHf = PowerWordsScale.For("AU-510", Hf, null);
-    private static readonly PowerWordsScale AuroraSix = PowerWordsScale.For("AU-510", Six, null);
+    private static readonly PowerWordsScale AuroraHf = PowerWordsScale.For("AU-510", Hf);
+    private static readonly PowerWordsScale AuroraSix = PowerWordsScale.For("AU-510", Six);
 
     // ------------------------------------------------------------ the words scale
 
@@ -48,9 +48,9 @@ public sealed class PowerSettingWordsTests
     {
         Assert.Equal(500, AuroraHf.MaxWatts);
         Assert.Equal(200, AuroraSix.MaxWatts);
-        Assert.Equal(500, PowerWordsScale.For("AU-520M", 1_800_000UL, null).MaxWatts);   // 160 m
-        Assert.Equal(500, PowerWordsScale.For("AU-510", 29_700_000UL, null).MaxWatts);   // 10 m
-        Assert.Equal(200, PowerWordsScale.For("AU-510", 54_000_000UL, null).MaxWatts);
+        Assert.Equal(500, PowerWordsScale.For("AU-520M", 1_800_000UL).MaxWatts);   // 160 m
+        Assert.Equal(500, PowerWordsScale.For("AU-510", 29_700_000UL).MaxWatts);   // 10 m
+        Assert.Equal(200, PowerWordsScale.For("AU-510", 54_000_000UL).MaxWatts);
         Assert.Contains("6 m", AuroraSix.Source, StringComparison.Ordinal);
     }
 
@@ -59,26 +59,30 @@ public sealed class PowerSettingWordsTests
     {
         foreach (ulong? hz in new ulong?[] { null, 0UL, 144_200_000UL, 40_000_000UL })
         {
-            PowerWordsScale s = PowerWordsScale.For("AU-510", hz, 600);
+            PowerWordsScale s = PowerWordsScale.For("AU-510", hz);
             Assert.False(s.Known);
             Assert.Null(s.WattsAt(20));
             Assert.Equal("20 percent", TxPowerPhrasing.Setting(20, s));
         }
     }
 
+    /// <summary>
+    /// Repair round 10, repair 1 (ruled by Noel 2026-12-17: the published figures only):
+    /// the words come from the model and the band, never from a report, so the scale
+    /// has nothing a report could be passed in as, and its source names the published
+    /// figure.
+    /// </summary>
     [Fact]
-    public void A_report_counts_only_on_its_own_band_and_only_ever_raises_the_recorded_figure()
+    public void The_words_scale_is_the_published_figure_for_the_band_and_takes_no_report()
     {
-        // The radio's own 200 W on 6 meters: the same as the recorded figure.
-        PowerWordsScale reportedSix = PowerWordsScale.For("AU-510", Six, 200);
-        Assert.Equal(200, reportedSix.MaxWatts);
-        Assert.Equal("40 watts", TxPowerPhrasing.Setting(20, reportedSix));
-        // A 200 W report taken on HF does not lower HF: it may belong to the band just left.
-        Assert.Equal(500, PowerWordsScale.For("AU-510", Hf, 200).MaxWatts);
-        // A report above the recorded figure is the radio's word, on its band.
-        PowerWordsScale higher = PowerWordsScale.For("AU-510", Hf, 600);
-        Assert.Equal(600, higher.MaxWatts);
-        Assert.StartsWith("reported 600 W", higher.Source, StringComparison.Ordinal);
+        Assert.Equal("Aurora 200 W on 6 m", AuroraSix.Source);
+        Assert.Equal("Aurora 500 W on HF", AuroraHf.Source);
+        Assert.Equal(500, PublishedPowerFigures.MaxWattsAt("AU-510", Hf));
+        Assert.Equal(200, PublishedPowerFigures.MaxWattsAt("AU-510", Six));
+        Assert.Null(PublishedPowerFigures.MaxWattsAt("AU-510", 144_200_000UL));
+        Assert.Equal(100, PublishedPowerFigures.MaxWattsAt("FLEX-8600", 144_200_000UL));
+        Assert.DoesNotContain(typeof(PowerWordsScale).GetMethods(), m => m.Name == "For" && m.GetParameters()
+            .Any(p => p.ParameterType == typeof(int?)));
     }
 
     [Fact]
@@ -86,11 +90,11 @@ public sealed class PowerSettingWordsTests
     {
         foreach (ulong? hz in new ulong?[] { null, Hf, Six, 144_200_000UL })
         {
-            PowerWordsScale s = PowerWordsScale.For("FLEX-8600", hz, null);
+            PowerWordsScale s = PowerWordsScale.For("FLEX-8600", hz);
             Assert.Equal(100, s.MaxWatts);
             Assert.Equal("20 watts", TxPowerPhrasing.Setting(20, s));
         }
-        Assert.Equal(100, PowerWordsScale.For(null, Six, null).MaxWatts);
+        Assert.Equal(100, PowerWordsScale.For(null, Six).MaxWatts);
     }
 
     // ------------------------------------------------------------ the phrasing
@@ -104,8 +108,8 @@ public sealed class PowerSettingWordsTests
         Assert.Equal("2 watts", TxPowerPhrasing.Setting(1, AuroraSix));
         Assert.Equal("0 watts", TxPowerPhrasing.Setting(0, AuroraSix));
         Assert.Equal("200 watts", TxPowerPhrasing.Setting(100, AuroraSix));
-        // A reported maximum that is not a whole number of watts per step.
-        Assert.Equal("5.5 watts", TxPowerPhrasing.Setting(1, PowerWordsScale.For("AU-510", Hf, 550)));
+        // A maximum that is not a whole number of watts per step.
+        Assert.Equal("5.5 watts", TxPowerPhrasing.Setting(1, new PowerWordsScale(550, "test")));
         Assert.Equal(40.0, TxPowerPhrasing.NominalWatts(20, AuroraSix));
     }
 
@@ -114,7 +118,7 @@ public sealed class PowerSettingWordsTests
     {
         Assert.Equal("20 watts", TxPowerPhrasing.Setting(20, PowerWordsScale.Standard));
         Assert.Equal("1 watt", TxPowerPhrasing.Setting(1, PowerWordsScale.Standard));
-        Assert.Equal(TxPowerPhrasing.Setting(37), TxPowerPhrasing.Setting(37, PowerWordsScale.For("FLEX-8600", Six, null)));
+        Assert.Equal(TxPowerPhrasing.Setting(37), TxPowerPhrasing.Setting(37, PowerWordsScale.For("FLEX-8600", Six)));
         Assert.Equal("1 watt", TxPowerPhrasing.Watts(1.0));
     }
 
@@ -126,7 +130,7 @@ public sealed class PowerSettingWordsTests
         Assert.Equal("20 W", TxPowerPhrasing.ForTheRecord(20, PowerWordsScale.Standard));
         Assert.Equal("0 W", TxPowerPhrasing.ForTheRecord(0, AuroraHf));
         Assert.StartsWith("setting 20 of 100 (watts not known",
-            TxPowerPhrasing.ForTheRecord(20, PowerWordsScale.For("AU-510", null, null)), StringComparison.Ordinal);
+            TxPowerPhrasing.ForTheRecord(20, PowerWordsScale.For("AU-510", null)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -134,7 +138,7 @@ public sealed class PowerSettingWordsTests
     {
         Assert.Equal("setting 20 of 100, 100 watts", TxPowerPhrasing.ForTheExport(20, AuroraHf));
         Assert.Equal("setting 20 of 100, 40 watts", TxPowerPhrasing.ForTheExport(20, AuroraSix));
-        Assert.Equal("setting 20 of 100", TxPowerPhrasing.ForTheExport(20, PowerWordsScale.For("AU-510", null, null)));
+        Assert.Equal("setting 20 of 100", TxPowerPhrasing.ForTheExport(20, PowerWordsScale.For("AU-510", null)));
         Assert.Equal("20 watts", TxPowerPhrasing.ForTheExport(20, PowerWordsScale.Standard));
         Match first = Regex.Match(TxPowerPhrasing.ForTheExport(20, AuroraSix), @"\d+");
         Assert.Equal("20", first.Value);
@@ -145,7 +149,7 @@ public sealed class PowerSettingWordsTests
     {
         Assert.Equal(40.0, TxPowerPhrasing.FactValue(20, AuroraSix));
         Assert.Equal(TxPowerPhrasing.SettingUnits, TxPowerPhrasing.FactUnits(AuroraSix));
-        PowerWordsScale unknown = PowerWordsScale.For("AU-510", null, null);
+        PowerWordsScale unknown = PowerWordsScale.For("AU-510", null);
         Assert.Equal(20.0, TxPowerPhrasing.FactValue(20, unknown));
         Assert.Equal(TxPowerPhrasing.PercentUnits, TxPowerPhrasing.FactUnits(unknown));
     }
@@ -195,7 +199,7 @@ public sealed class PowerSettingWordsTests
             (FixerLoadKind.DummyLoad, true), (FixerLoadKind.DummyLoad, false),
             (FixerLoadKind.NothingOrUnsure, false),
         };
-        var scales = new[] { AuroraHf, AuroraSix, PowerWordsScale.For("AU-510", null, null) };
+        var scales = new[] { AuroraHf, AuroraSix, PowerWordsScale.For("AU-510", null) };
         int compared = 0;
         foreach (var (kind, remote) in loads)
             foreach (PowerWordsScale scale in scales)
@@ -237,7 +241,7 @@ public sealed class PowerSettingWordsTests
         Assert.Contains(" at 4 watts into ANT1", sixTune, StringComparison.Ordinal);
         Assert.DoesNotContain("100 watts", six, StringComparison.Ordinal);
 
-        string unknown = Spoken(PowerWordsScale.For("AU-510", null, null), 20, 2, out _);
+        string unknown = Spoken(PowerWordsScale.For("AU-510", null), 20, 2, out _);
         Assert.Contains(" at 20 percent into ANT1", unknown, StringComparison.Ordinal);
         Assert.DoesNotContain("watts", unknown, StringComparison.Ordinal);
     }
@@ -267,7 +271,7 @@ public sealed class PowerSettingWordsTests
                 PowerWordsAt = words,
             }).CaptureFor(TransmitStageSet.SpokenTransmit).Single(p => p.Key == TransmitSettingProbes.RfPower);
 
-        Func<ulong?, PowerWordsScale?> aurora = hz => PowerWordsScale.For("AU-510", hz, null);
+        Func<ulong?, PowerWordsScale?> aurora = hz => PowerWordsScale.For("AU-510", hz);
         Assert.Equal("100 watts", Rf(Hf, aurora).Said);
         Assert.Equal("40 watts", Rf(Six, aurora).Said);
         Assert.Equal("20 percent", Rf(null, aurora).Said);
@@ -275,7 +279,7 @@ public sealed class PowerSettingWordsTests
         // Controls: no scale reader, and a 100 W radio, say the setting as before.
         Assert.Equal("20 watts", Rf(Six, null).Value);
         Assert.Equal("", Rf(Six, null).Said);
-        Assert.Equal("", Rf(Six, hz => PowerWordsScale.For("FLEX-8600", hz, null)).Said);
+        Assert.Equal("", Rf(Six, hz => PowerWordsScale.For("FLEX-8600", hz)).Said);
     }
 
     // ------------------------------------------------------------ the settings exports
@@ -318,11 +322,11 @@ public sealed class PowerSettingWordsTests
             return lines.Single(l => l.Key == "memory 1 rf power").Value;
         }
 
-        Func<ulong?, PowerWordsScale> aurora = hz => PowerWordsScale.For("AU-510", hz, null);
+        Func<ulong?, PowerWordsScale> aurora = hz => PowerWordsScale.For("AU-510", hz);
         Assert.Equal("setting 20 of 100, 40 watts", Line(50.125, aurora));
         Assert.Equal("setting 20 of 100, 100 watts", Line(14.2, aurora));
         Assert.Equal("setting 20 of 100", Line(0, aurora));
-        Assert.Equal("20 watts", Line(50.125, hz => PowerWordsScale.For("FLEX-8600", hz, null)));
+        Assert.Equal("20 watts", Line(50.125, hz => PowerWordsScale.For("FLEX-8600", hz)));
         Assert.Equal("20 watts", Line(50.125, null));
     }
 
@@ -336,7 +340,7 @@ public sealed class PowerSettingWordsTests
         Assert.Contains("put back to 40 watts", TransmitHoldSentences.ForPower(putBack, caps, AuroraSix)!, StringComparison.Ordinal);
         Assert.Contains("put back to 100 watts", TransmitHoldSentences.ForPower(putBack, caps, AuroraHf)!, StringComparison.Ordinal);
         Assert.Contains("put back to 20 percent",
-            TransmitHoldSentences.ForPower(putBack, caps, PowerWordsScale.For("AU-510", null, null))!, StringComparison.Ordinal);
+            TransmitHoldSentences.ForPower(putBack, caps, PowerWordsScale.For("AU-510", null))!, StringComparison.Ordinal);
         // With no words scale given, the caps' scale, as before round 9.
         Assert.Contains("put back to 100 watts", TransmitHoldSentences.ForPower(putBack, caps)!, StringComparison.Ordinal);
         // Control: a 100 W radio.

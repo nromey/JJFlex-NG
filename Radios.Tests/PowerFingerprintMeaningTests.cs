@@ -27,7 +27,7 @@ public sealed class PowerFingerprintMeaningTests
         {
             RfPowerWatts = () => rf,
             TxFrequencyHz = () => hz,
-            PowerWordsAt = at => PowerWordsScale.For(model, at, null),
+            PowerWordsAt = at => PowerWordsScale.For(model, at),
         });
 
     private static ulong HzOf(string mhz) => mhz == Six ? 50_125_000UL : 14_200_000UL;
