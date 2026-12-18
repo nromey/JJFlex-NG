@@ -82,6 +82,7 @@ public sealed class PcAudioAudioTabTests
         Assert.True(tab.Apply());
         Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));   // the commit ran and saved (reachability)
         Assert.DoesNotContain(Pending, tab.Status.Text);          // nothing pending after Apply
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);   // the file, read again
 
         tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff);
         Assert.Equal(PcAudioOnConnectModes.AlwaysOff, RadioConfig.LoadForRadio(a).PcAudioOnConnect);
