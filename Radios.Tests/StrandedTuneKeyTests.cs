@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Flex.Smoothlake.FlexLib;
+using Xunit;
+using static Radios.Tests.ListenbackRoundTwoTests;
+
+namespace Radios.Tests;
+
+/// <summary>
+/// #1452: another client's refused `xmit 0` or `transmit tune 0` makes the
+/// radio broadcast `transmit tune=0`. The radio stops the tune tone and keeps
+/// OUR transmitter keyed (interlock TRANSMITTING, source TUNE, our handle), in
+/// the slice's mode with the microphone path live. That fall is a STRANDED
+/// KEY, not the end of our tune: no tuneResult, no TuneCarrierFell, until the
+/// interlock lets go.
+/// </summary>
+/// <remarks>
+/// The real FlexBase on the vendor radio fixture, hearing the radio's property
+/// changes as a connection wires it, with the status lines the 8600 sent
+/// (for-claude/2026-12-17-research-1452-tune-status.md and
+/// 2026-12-17-1452-measurements-bench.md). What these cannot see is a radio:
+/// that `transmit tune 0` ends a stranded key on the 8600 was measured (M1).
+/// </remarks>
+[Collection(RadioConfigStaticsCollection.Name)]
+public sealed class StrandedTuneKeyTests : IDisposable
+{
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+    private readonly RadioConfigStaticsScope _scope = new(nameof(StrandedTuneKeyTests));
+    private readonly RadioCase _c = new();
+    private int _falls;
+    private readonly List<long> _stranded = new();
+
+    public StrandedTuneKeyTests()
+    {
+        var radio = _c.F.Vendor.Radio;
+        var binding = new StationConnect.ObservationBindingFor(radio).Binding;
+        var handler = typeof(FlexBase).GetMethod("radioPropertyChangedHandler", Any)!;
+        radio.PropertyChanged += (s, e) => handler.Invoke(_c.F.Rig, new object[] { s!, e, binding });
+        _c.F.Rig.TuneCarrierFell += () => _falls++;
+        _c.F.Rig.TuneKeyStrandedBegan += _stranded.Add;
+    }
+
+    public void Dispose()
+    {
+        _c.Dispose();
+        _scope.Dispose();
+    }
+
+    private FlexBase Rig => _c.F.Rig;
+
+    private void Drain()
+    {
+        while (Rig.q.Count > 0)
+            if (Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+    }
+
+    private int Sent(string command) => _c.F.Vendor.Transport.Commands.Count(x => x == command);
+
+    private void Status(string body) => _c.F.Vendor.Status(body);
+
+    private static string Hex(uint handle) => "0x" + handle.ToString("X8");
+
+    private const uint Ours = StationConnect.RigOnVendorRadio.OurHandle;
+    private const uint Theirs = 0x7679C3EB;
+
+    private bool CycleOpen => (bool)typeof(FlexBase).GetField("_tuneCycleActive", Any)!.GetValue(Rig)!;
+
+    /// <summary>The interlock as the radio reports it.</summary>
+    private void Interlock(string state, uint client = Ours, string source = "TUNE") =>
+        Status("interlock tx_client_handle=" + Hex(client) + " state=" + state + " reason= source=" + source);
+
+    /// <summary>Our tune carrier up and keyed, as the bench had it: the ON written, the radio TRANSMITTING on our handle, source TUNE.</summary>
+    private void OurTuneUp()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.True(_c.F.Vendor.Radio.TXTune, "control: our tune flag is up");
+        Interlock("TRANSMITTING");
+        Assert.True(CycleOpen, "control: the tune cycle opened");
+        Assert.Equal(0, _falls);
+    }
+
+    /// <summary>The line another client's refused `xmit 0` or `transmit tune 0` made the radio broadcast.</summary>
+    private void AnotherClientsRefusedUnkey() =>
+        Status("transmit tune=0 tune_mode=single_tone tx_rf_power_changes_allowed=1 max_power_level=100");
+
+    // ---- recognised, not read as the end of our tune ----
+
+    [Fact]
+    public void Another_clients_refused_unkey_strands_our_key_and_is_not_the_end_of_our_tune()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+
+        Assert.False(_c.F.Vendor.Radio.TXTune);              // the tone really stopped
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Equal(new[] { Rig.TuneKeyStrandedEpisode }, _stranded);   // said once
+        Assert.Equal(0, _falls);                              // no TuneCarrierFell
+        Assert.True(CycleOpen);                               // no tuneResult
+    }
+
+    /// <summary>M4: its refused `transmit tune 0` broadcasts the same line, and strands us the same way.</summary>
+    [Fact]
+    public void Another_clients_refused_tune_off_strands_our_key_the_same_way()
+    {
+        OurTuneUp();
+        // The 8600 at 22:23:13.97: `S7679C3EB|transmit tune=0`, then E2000000.
+        Status("transmit tune=0");
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Equal(0, _falls);
+    }
+
+    // ---- the deferred fall completes ----
+
+    [Theory]
+    [InlineData("READY")]
+    [InlineData("RECEIVE")]
+    [InlineData("NOT_READY")]
+    public void The_deferred_fall_completes_when_the_interlock_leaves_the_keyed_states(string state)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: stranded");
+
+        Interlock(state);
+
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+        Assert.False(CycleOpen);
+        Interlock("READY");
+        Assert.Equal(1, _falls);                              // once
+    }
+
+    [Fact]
+    public void The_deferred_fall_completes_when_the_radio_names_another_client()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: stranded");
+
+        Interlock("TRANSMITTING", Theirs, "SW");
+
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    [Fact]
+    public void The_interlock_still_keyed_and_ours_keeps_it_stranded()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Interlock("TRANSMITTING");                            // keyer4's 22:05:41.789 line
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Equal(0, _falls);
+    }
+
+    [Fact]
+    public void Our_tune_rising_again_clears_it_with_no_fall()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Status("transmit tune=1");                            // the tone back (the bench's first recovery press)
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(0, _falls);
+        Assert.True(CycleOpen);                               // the same tune carries on
+    }
+
+    [Fact]
+    public void The_connection_going_completes_it()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        typeof(FlexBase).GetMethod("ForgetTuneWrites", Any)!.Invoke(Rig, null);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+        Assert.False(CycleOpen);
+    }
+
+    // ---- what must not break ----
+
+    /// <summary>Our own off drops the flag 117 to 136 ms BEFORE the interlock leaves TRANSMITTING (measured): an ordinary fall.</summary>
+    [Fact]
+    public void Our_own_tune_off_with_the_interlock_still_keyed_is_an_ordinary_fall()
+    {
+        OurTuneUp();
+        Rig.TxTune = false;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+        Assert.Equal(1, _falls);
+        Assert.False(CycleOpen);
+        Interlock("UNKEY_REQUESTED");
+        Interlock("READY");
+        Status("transmit tune=0");                            // the radio's own line, 27 ms after
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>
+    /// Provenance: our own forced tune off while the tune is still asked (the
+    /// off behind a tune whose NotKeyed answer came while its writer ran,
+    /// #1442 repair round 5, which runs this very method) drops the flag on
+    /// the writing thread: never a stranded key.
+    /// </summary>
+    [Fact]
+    public void Our_own_forced_off_while_the_tune_is_still_asked_is_an_ordinary_fall()
+    {
+        OurTuneUp();
+        var radio = _c.F.Vendor.Radio;
+        long gen = (long)typeof(FlexBase).GetField("_tuneWriteGen", Any)!.GetValue(Rig)!;
+        var args = new object?[] { radio, radio.CurrentCommandConnection, gen, null, false, 0L };
+        var refused = (string?)typeof(FlexBase).GetMethod("OwnTuneOffOnPinnedTarget", Any)!.Invoke(Rig, args);
+        Assert.Null(refused);
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: our write went out and dropped the flag
+        Assert.False(radio.TXTune);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>A genuine radio-side stop, the interlock first: an ordinary fall.</summary>
+    [Fact]
+    public void A_radio_side_stop_with_the_interlock_first_is_an_ordinary_fall()
+    {
+        OurTuneUp();
+        Interlock("READY", Ours, "");
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>A radio-side stop with the tune flag first: stranded for the instant between, then the fall completes. M6 did not measure the order; this is the behaviour chosen.</summary>
+    [Fact]
+    public void A_radio_side_stop_with_the_tune_flag_first_completes_at_the_interlock()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Interlock("UNKEY_REQUESTED");                         // still a keyed state: on its way down
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Equal(0, _falls);
+        Interlock("READY");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>#1419: a tune the radio never keyed on our account cannot be stranded.</summary>
+    [Theory]
+    [InlineData("NOT_READY")]
+    [InlineData("READY")]
+    [InlineData("PTT_REQUESTED")]
+    public void A_tune_the_radio_never_keyed_for_us_is_an_ordinary_fall(string state)
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock(state, Ours, "");
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>Another client's carrier is never claimed as stranded or ours.</summary>
+    [Fact]
+    public void Another_clients_carrier_is_never_stranded()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("TRANSMITTING", Theirs, "TUNE");
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>A tune flag we never asked for (the ATU's own cycle, another client's tune) never strands us, whatever the interlock reads.</summary>
+    [Fact]
+    public void A_tune_flag_we_never_asked_for_is_never_stranded()
+    {
+        Status("transmit tune=1");
+        Interlock("TRANSMITTING", Ours, "TUNE");
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    [Fact]
+    public void After_an_off_was_asked_a_radio_report_is_an_ordinary_fall()
+    {
+        OurTuneUp();
+        Rig.TxTune = false;                                   // asked, still queued
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+        Drain();
+    }
+}

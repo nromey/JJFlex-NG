@@ -5615,6 +5615,8 @@ namespace Radios
                         // go the moment it reports receive (#835).
                         if (!RadioInterlockReportsTransmit) _checkRestorations?.Kick();
                         NoteInterlockForRefusals();
+                        // A stranded tune key ends with the keyed states (#1452).
+                        NoteInterlockForStrandedTune(r);
                     }
                     break;
                 case "InterlockReason":
@@ -5766,6 +5768,11 @@ namespace Radios
                         Tracing.TraceLine("ProfileMICList:" + line, TraceLevel.Info);
                     }
                     break;
+                case "TXClientHandle":
+                    // The radio naming another client as its transmitter ends a
+                    // stranded tune key of ours (#1452).
+                    NoteInterlockForStrandedTune(r);
+                    break;
                 case "PTTSource":
                     Tracing.TraceLine("PTTSource:" + r.PTTSource.ToString(), TraceLevel.Info);
                     break;
@@ -5833,6 +5840,11 @@ namespace Radios
                         Tracing.TraceLine("TXTune:" + r.TXTune.ToString(), TraceLevel.Info);
                         // Both edges, so a manual carrier gets a tuneResult line.
                         // Only the rising edge raises FlexAntTuneStartStop below.
+                        // A fall while our transmitter is still keyed by our tune is
+                        // a stranded key, not the end of our tune (#1452): its fall
+                        // waits for the interlock (FlexBase.StrandedTune.cs).
+                        if (!r.TXTune && RecogniseStrandedTuneKey(r)) break;
+                        if (r.TXTune) ClearStrandedTuneKeyOnRise();
                         noteTuneCarrier(r.TXTune);
                         if (!r.TXTune) OnTuneFlagFell();
                         if (r.TXTune)

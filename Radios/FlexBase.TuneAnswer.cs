@@ -448,6 +448,10 @@ namespace Radios
         /// <summary>The tune write of generation <paramref name="gen"/> reached the bytes (round 9). Never lowers the mark.</summary>
         private void NoteTuneWriteAtTheBytes(long gen)
         {
+            // A stranded key of ours ends here (#1452): our tune off has gone
+            // out (the Stop, M1: it ends one on the radio), or our tune ON has,
+            // whose rising flag already cleared it.
+            EndStrandedTuneKey("StrandedKeyOurTuneWrite", "a tune write of ours reached the bytes");
             long seen;
             do
             {
@@ -508,6 +512,8 @@ namespace Radios
                 _tuneWriteGen++;
                 _tuneOnQueued = false;
             }
+            // Nothing of a gone connection's transmitter is ours to show (#1452).
+            EndStrandedTuneKey("StrandedKeyConnectionGone", "the connection went");
         }
 
         /// <summary>
