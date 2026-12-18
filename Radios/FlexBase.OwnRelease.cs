@@ -503,7 +503,7 @@ public partial class FlexBase
                 }
             },
             debtIdentity: tuneOffFor, transmissionsAtAsk: asked);
-        if (refused == null && off) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); return; }
+        if (refused == null && off) { _ownTuneRequested = false; ForgetOurTuneOn("our tune off was written"); NoteOwnTuneOffWritten(tuneOffFor, offMark); return; }
         if (!LetTheCacheFallOnADeadLink(radio, tune: true) && refused != null)
             Tracing.TraceLine("TuneWrite: the " + what + " off NOT sent - " + refused, TraceLevel.Info);
     }

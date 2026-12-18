@@ -228,8 +228,16 @@ namespace Radios
                         // (#1442): one decision with the revocation.
                         var tuneConnection = radio.CurrentCommandConnection;
                         bool revokedAtTheBytes = false;
+                        // Our tune is ON THE AIR from its bytes, not from this
+                        // setter's return (#1452 repair round 2): a radio report
+                        // can land between the two, and must find it ours.
                         using (var pin = tuneConnection != null ? Flex.Smoothlake.FlexLib.CommandWritePin.Pin(tuneConnection,
-                            atTheBytes: () => TuneOnRevoked(onNumber) ? "the radio's NotKeyed answer to this tune was already said" : null) : null)
+                            atTheBytes: () =>
+                            {
+                                if (TuneOnRevoked(onNumber)) return "the radio's NotKeyed answer to this tune was already said";
+                                NoteOurTuneOnAtTheBytes(gen);
+                                return null;
+                            }) : null)
                         {
                             radio.TXTune = true;
                             tuneWritten = pin != null && pin.Written > 0;
@@ -293,7 +301,7 @@ namespace Radios
                                 System.Diagnostics.TraceLevel.Info);
                             string offRefused = OwnTuneOffOnPinnedTarget(radio, tuneConnection, gen, tuneKey,
                                 out offAfterItsAnswer, out offAfterItsAnswerMark);
-                            if (offRefused == null && offAfterItsAnswer) _ownTuneRequested = false;
+                            if (offRefused == null && offAfterItsAnswer) { _ownTuneRequested = false; ForgetOurTuneOn("its tune off went out behind its NotKeyed answer"); }
                             else
                             {
                                 offAfterItsAnswer = false;
@@ -314,7 +322,7 @@ namespace Radios
                         if (unconditional)
                         {
                             // Unconditional: a safety stop never asks whose carrier it is.
-                            if (WriteOwnOff(radio, r => r.SendTuneOff(), out long offMark)) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); NoteTuneWriteAtTheBytes(gen); }
+                            if (WriteOwnOff(radio, r => r.SendTuneOff(), out long offMark)) { _ownTuneRequested = false; ForgetOurTuneOn("a safety stop's tune off was written"); NoteOwnTuneOffWritten(tuneOffFor, offMark); NoteTuneWriteAtTheBytes(gen); }
                             // Unconditional: a safety stop never asks. A link that is down takes nothing; the cache falls.
                             else radio.TXTune = false;
                         }
@@ -344,6 +352,8 @@ namespace Radios
                             NoteTuneWriteAtTheBytes(gen);
                         }
                         else tuneKey.NoteNeverWent();
+                        // Its bytes did not go after all: not on the air (#1452 repair round 2).
+                        if (!tuneWritten) ForgetOurTuneOnThatNeverWent(gen);
                         // Its own OFF went out behind it (#1442, repair round 5).
                         if (offAfterItsAnswer) NoteOwnTuneOffWritten(tuneKey, offAfterItsAnswerMark);
                     }
@@ -386,6 +396,7 @@ namespace Radios
                         if (OwnTuneOffOnPinnedTarget(radio, connection, gen, noteOffFor, out bool owedOff, out long owedMark) == null && owedOff)
                         {
                             _ownTuneRequested = false;
+                            ForgetOurTuneOn("an owed tune off was written");
                             if (noteOffFor != null) NoteOwnTuneOffWritten(noteOffFor, owedMark);
                         }
                     }
@@ -421,7 +432,7 @@ namespace Radios
                     }
                 },
                 debtIdentity: tuneOffFor, transmissionsAtAsk: asked);
-            if (refused == null && off) { _ownTuneRequested = false; NoteOwnTuneOffWritten(tuneOffFor, offMark); }
+            if (refused == null && off) { _ownTuneRequested = false; ForgetOurTuneOn("the teardown's tune off was written"); NoteOwnTuneOffWritten(tuneOffFor, offMark); }
             else if (refused != NotOurs)
                 JJTrace.Tracing.TraceLine("TuneWrite: the " + what + " off NOT sent at its write - "
                     + (refused ?? "the transport did not take it"), System.Diagnostics.TraceLevel.Info);
@@ -449,9 +460,11 @@ namespace Radios
         private void NoteTuneWriteAtTheBytes(long gen)
         {
             // A stranded key of ours ends here (#1452): our tune off has gone
-            // out (the Stop, M1: it ends one on the radio), or our tune ON has,
-            // whose rising flag already cleared it.
-            EndStrandedTuneKey("StrandedKeyOurTuneWrite", "a tune write of ours reached the bytes");
+            // out (the Stop, M1: it ends one on the radio), or a later tune ON
+            // has, whose rising flag already cleared it. Only a write LATER
+            // than the key's own ON (repair round 2): that ON's writer notes
+            // its bytes after it returns, behind a fall that may have stranded it.
+            EndStrandedTuneKeyAfterWrite(gen, "a tune write of ours reached the bytes");
             long seen;
             do
             {
@@ -498,8 +511,9 @@ namespace Radios
             {
                 Radio radio = theRadio;
                 if (radio == null) return false;
-                // A stranded key of ours is up whatever a write holds (#1452).
-                if (TuneKeyStranded) return true;
+                // A stranded key of ours is up whatever a write holds (#1452),
+                // and so may be one whose fall the interlock has not decided.
+                if (TuneKeyStrandedOrUndecided) return true;
                 if (!System.Threading.Monitor.TryEnter(_tuneWriteGate)) return null;
                 try { return (_tuneOnQueued && !TuneOnRevoked(_latestQueuedTuneOn)) || TuneFlagIsOursLocked(radio); }
                 finally { System.Threading.Monitor.Exit(_tuneWriteGate); }
@@ -516,6 +530,7 @@ namespace Radios
             }
             // Nothing of a gone connection's transmitter is ours to show (#1452).
             EndStrandedTuneKey("StrandedKeyConnectionGone", "the connection went"); EndUnaskedTuneRise("the connection went");
+            ForgetOurTuneOn("the connection went");
         }
 
         /// <summary>
@@ -527,6 +542,9 @@ namespace Radios
 
         private void OnTuneFlagFell()
         {
+            // Our tune has ended, by whatever road (#1452 repair round 2): its
+            // ON no longer makes a tune flag ours. The release debt stays.
+            ForgetOurTuneOn("the tune flag fell");
             NoteTuneRequest(false);
             ReleaseTunerLatchOnCarrierFall();
             TuneCarrierFell?.Invoke();
@@ -544,7 +562,7 @@ namespace Radios
                 Radio radio = theRadio;
                 // A stranded key (#1452) is our tune's key still up without its
                 // tone: the reminder keeps reminding while it lasts.
-                return radio != null && (TuneFact.CarrierUp(radio.TXTune, ReadTuneStanding()) || TuneKeyStranded);
+                return radio != null && (TuneFact.CarrierUp(radio.TXTune, ReadTuneStanding()) || TuneKeyStrandedOrUndecided);
             }
         }
 
@@ -600,7 +618,8 @@ namespace Radios
                 lock (_tuneWriteGate)
                 {
                     // A stranded key (#1452) counts: the next press is a Stop.
-                    return _tuneOnQueued || radio.TXTune || TuneKeyStranded;
+                    // So does a fall the interlock has not yet decided.
+                    return _tuneOnQueued || radio.TXTune || TuneKeyStrandedOrUndecided;
                 }
             }
         }

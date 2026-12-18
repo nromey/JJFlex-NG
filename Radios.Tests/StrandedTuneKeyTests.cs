@@ -176,6 +176,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
     {
         OurTuneUp();
         AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: stranded before the connection goes");
+        Assert.Equal(0, _falls);
         typeof(FlexBase).GetMethod("ForgetTuneWrites", Any)!.Invoke(Rig, null);
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(1, _falls);
@@ -253,7 +255,6 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [Theory]
     [InlineData("NOT_READY")]
     [InlineData("READY")]
-    [InlineData("PTT_REQUESTED")]
     public void A_tune_the_radio_never_keyed_for_us_is_an_ordinary_fall(string state)
     {
         Rig.TxTune = true;
@@ -263,6 +264,162 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(1, _falls);
     }
+
+    /// <summary>
+    /// #1419 with the fall during PTT_REQUESTED (repair round 2): undecided,
+    /// so it waits, and the radio never keying (READY or NOT_READY next)
+    /// completes it as the ordinary fall it was. Nothing stranded.
+    /// </summary>
+    [Theory]
+    [InlineData("READY")]
+    [InlineData("NOT_READY")]
+    [InlineData("UNKEY_REQUESTED")]
+    public void A_fall_during_ptt_requested_that_never_keys_completes_as_an_ordinary_fall(string next)
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("PTT_REQUESTED", Ours, "");
+        AnotherClientsRefusedUnkey();
+        Assert.Equal(0, _falls);                              // held: the interlock has not decided
+        Assert.True(Rig.TuneAskedOrUp);                       // the next press, meanwhile, is a Stop
+        Interlock(next, Ours, "");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+        Assert.Equal(1, _falls);
+        Assert.False(Rig.TuneAskedOrUp);
+    }
+
+    // ---- every replayed report order (repair round 2, Codex's three replays) ----
+
+    /// <summary>
+    /// The ON writer race (Codex's stranded check, blocker 1, first replay):
+    /// our ON reaches the bytes, and before its writer returns the radio says
+    /// TRANSMITTING on our handle, then the refused unkey's tune=0. The fall
+    /// must be ours: ownership is recorded at the write boundary, not after
+    /// the setter returns. And our ON's own bytes, noted after its writer
+    /// returns, must not end the strand that arose behind them.
+    /// </summary>
+    [Fact]
+    public void A_fall_that_beats_the_return_of_our_ON_writer_strands_our_key()
+    {
+        bool once = false;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (once || command != "transmit tune 1") return;
+            once = true;
+            Interlock("TRANSMITTING");
+            AnotherClientsRefusedUnkey();
+        };
+        Rig.TxTune = true;
+        Drain();
+
+        Assert.True(once, "control: the replay ran inside our ON's writer");
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.False(_c.F.Vendor.Radio.TXTune);              // the tone stopped
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Single(_stranded);                             // recognised (the reachability control)
+        Assert.True(Rig.TuneKeyStranded);                     // and still standing after the writer noted its bytes
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+        Assert.Equal(0, _falls);
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>Codex's second replay: the fall while the interlock reads PTT_REQUESTED on our handle, then TRANSMITTING on our handle. Held, then stranded.</summary>
+    [Fact]
+    public void A_fall_during_ptt_requested_then_transmitting_on_our_handle_strands_our_key()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Assert.True(CycleOpen, "control: our tune's rise was seen");
+        Interlock("PTT_REQUESTED");
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);                    // not yet: undecided
+        Assert.Equal(0, _falls);
+
+        Interlock("TRANSMITTING");
+
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.Equal(0, _falls);
+        Assert.True(CycleOpen);
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+
+        Interlock("READY");                                   // and it ends as any stranded key does
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>Codex's third replay: the fall while the interlock reads TRANSMITTING naming no handle yet, then naming ours. Held, then stranded.</summary>
+    [Fact]
+    public void A_fall_before_the_interlock_names_any_handle_then_names_ours_strands_our_key()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("TRANSMITTING", 0);
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(0, _falls);
+
+        Interlock("TRANSMITTING", Ours);
+
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.Equal(0, _falls);
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+    }
+
+    /// <summary>A held fall the interlock then gives to another client is ordinary, never ours.</summary>
+    [Fact]
+    public void A_held_fall_the_interlock_gives_to_another_client_is_ordinary()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("TRANSMITTING", 0);
+        AnotherClientsRefusedUnkey();
+        Interlock("TRANSMITTING", Theirs, "SW");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>A held fall, then our own Stop at the bytes: the ordinary fall completes, once.</summary>
+    [Fact]
+    public void A_held_fall_completes_at_our_tune_off()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("PTT_REQUESTED");
+        AnotherClientsRefusedUnkey();
+        Assert.Equal(0, _falls);
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(1, _falls);
+        Interlock("TRANSMITTING");                            // a late report decides nothing now
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>The rule, pure: which interlock readings strand, hold, or pass a fall.</summary>
+    [Theory]
+    [InlineData(InterlockState.Transmitting, Ours, "Stranded")]
+    [InlineData(InterlockState.Transmitting, 0u, "Undecided")]
+    [InlineData(InterlockState.PTTRequested, Ours, "Undecided")]
+    [InlineData(InterlockState.PTTRequested, 0u, "Undecided")]
+    [InlineData(InterlockState.PTTRequested, Theirs, "Ordinary")]
+    [InlineData(InterlockState.Transmitting, Theirs, "Ordinary")]
+    [InlineData(InterlockState.UnkeyRequested, Ours, "Ordinary")]
+    [InlineData(InterlockState.Ready, Ours, "Ordinary")]
+    [InlineData(InterlockState.NotReady, Ours, "Ordinary")]
+    [InlineData(InterlockState.Receive, Ours, "Ordinary")]
+    public void The_interlock_decides_a_fall(InterlockState state, uint client, string verdict) =>
+        Assert.Equal(verdict, FlexBase.JudgeTuneFall(state, client, Ours).ToString());
 
     /// <summary>Another client's carrier is never claimed as stranded or ours.</summary>
     [Fact]
