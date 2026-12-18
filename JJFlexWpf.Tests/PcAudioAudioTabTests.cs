@@ -1,0 +1,284 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using JJFlexWpf.Controls;
+using JJFlexWpf.Dialogs;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #694 repair round 1: the Audio tab and Per-radio settings together, through the
+/// Settings dialog's own handlers on its own controls. The model tests in
+/// <see cref="PcAudioChoiceEditsTests"/> were green with every defect below in place,
+/// because none of them ran a handler: Codex's two checks of 2026-12-18 found that
+/// after Apply the Audio tab's next PC audio choice was lost, that a live checkbox save
+/// left the Audio combo showing a choice it had just discarded, that the status line
+/// described the saved mode while the combo showed a pending one, and that a save that
+/// failed was treated as a save.
+/// </summary>
+/// <remarks>
+/// <para><b>Windowless.</b> The Settings dialog is an uninitialized object
+/// (<c>RuntimeHelpers.GetUninitializedObject</c>, as in <c>ModeCycleSettingsTests</c>):
+/// its constructor never runs, so no window is built, shown or sourced. Its named
+/// controls are plain WPF controls put into its fields by reflection on a private STA
+/// thread, never placed in a window, with the XAML's handlers wired to them; the test
+/// thread is asserted MTA. The radio is an unconnected <see cref="FlexBase"/> marked
+/// connected by its fields, with PC audio marked on by its field, so no audio stream
+/// is ever started: every checkbox press here turns PC audio OFF. Speech goes to the
+/// silenced speech layer (<see cref="QuietRun"/>). Settings files are written in the
+/// test run's own isolated settings root (<see cref="TestSettingsRoot"/>), one fresh
+/// serial per test.</para>
+/// <para><b>What this cannot see:</b> what a screen reader says as the combo is
+/// repainted, and where the focus is. Those are the harness's.</para>
+/// </remarks>
+[Collection("TuneDoors")]
+public sealed class PcAudioAudioTabTests
+{
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+
+    public PcAudioAudioTabTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
+        Lexicon.Load(Lexicon.Partitions);
+    }
+
+    // ---------------------------------------------------------------- repair 1
+
+    /// <summary>
+    /// Codex's sequence (both checks): connected, "then as I leave it" saved; Always on
+    /// chosen on Per-radio settings; the Audio tab shows it; Apply pressed while the
+    /// Audio tab is showing. Then two choices on the Audio tab without leaving it: each
+    /// is saved. Until this round the commit dropped the Audio tab's cached settings and
+    /// nothing reloaded them, so the next choice returned at once and the file kept
+    /// Always on.
+    /// </summary>
+    [Fact]
+    public void After_Apply_on_the_Audio_tab_the_next_two_Audio_choices_are_saved() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        var tab = Tab.Open(a, pcAudioOn: false);
+
+        tab.PerRadioChoose(PcAudioConnectOutcome.AlwaysOn);
+        tab.AudioTabShown();
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);
+        Assert.Contains(Pending, tab.Status.Text);
+
+        Assert.True(tab.Apply());
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(a));   // the commit ran and saved (reachability)
+        Assert.DoesNotContain(Pending, tab.Status.Text);          // nothing pending after Apply
+
+        tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff);
+        Assert.Equal(PcAudioOnConnectModes.AlwaysOff, RadioConfig.LoadForRadio(a).PcAudioOnConnect);
+        tab.AudioChoose(PcAudioOnConnectModes.RememberLast);
+        Assert.Equal(PcAudioOnConnectModes.RememberLast, RadioConfig.LoadForRadio(a).PcAudioOnConnect);
+        Assert.Equal((int)PcAudioOnConnectModes.RememberLast, tab.AudioCombo.SelectedIndex);
+    });
+
+    /// <summary>The same after an Apply that saved PC audio for ANOTHER radio: the commit
+    /// dropped the cache on any PC audio save, so the connected radio's next Audio
+    /// choice was lost too.</summary>
+    [Fact]
+    public void After_Apply_saved_another_radio_the_next_Audio_choice_is_saved() => OnSta(() =>
+    {
+        string a = Serial(), b = Serial();
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        Seed(b, PcAudioConnectOutcome.OffThenAsLeft);
+        var tab = Tab.Open(a, pcAudioOn: false);
+
+        tab.MoveTo(b);
+        tab.PerRadioChoose(PcAudioConnectOutcome.AlwaysOn);
+        tab.AudioTabShown();
+        Assert.Equal((int)PcAudioOnConnectModes.RememberLast, tab.AudioCombo.SelectedIndex);   // A's, untouched
+
+        Assert.True(tab.Apply());
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(b));    // B saved (reachability)
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, OnFile(a));
+
+        tab.AudioChoose(PcAudioOnConnectModes.AlwaysOff);
+        Assert.Equal(PcAudioOnConnectModes.AlwaysOff, RadioConfig.LoadForRadio(a).PcAudioOnConnect);
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(b));
+    });
+
+    // ---------------------------------------------------------------- the dialog
+
+    /// <summary>The Settings dialog with its named controls, its PC audio handlers wired,
+    /// a connected radio and its Per-radio settings and Audio tab loaded.</summary>
+    private sealed class Tab
+    {
+        public SettingsDialog D = null!;
+        public FlexBase Rig = null!;
+        public ComboBox AudioCombo = null!;
+        public CheckBox Check = null!;
+        public TextBlock Status = null!;
+        public ComboBox PerRadioCombo = null!;
+        public ComboBox Picker = null!;
+
+        public static Tab Open(string connected, bool pcAudioOn)
+        {
+            var d = (SettingsDialog)RuntimeHelpers.GetUninitializedObject(typeof(SettingsDialog));
+            var framework = typeof(ComboBox).Assembly;
+            foreach (var f in typeof(SettingsDialog).GetFields(Any | BindingFlags.DeclaredOnly))
+            {
+                var t = f.FieldType;
+                if (!typeof(FrameworkElement).IsAssignableFrom(t) || typeof(Window).IsAssignableFrom(t) || t.IsAbstract) continue;
+                if (t.Assembly != framework && t != typeof(DecorativeText)) continue;
+                if (t.GetConstructor(Type.EmptyTypes) == null) continue;
+                f.SetValue(d, Activator.CreateInstance(t));
+            }
+            Put(d, "_pcAudioEdits", new PcAudioChoiceEdits());
+            var pending = Field(d, "_pendingProfileEdits");
+            Put(d, "_pendingProfileEdits", Activator.CreateInstance(pending.FieldType, StringComparer.OrdinalIgnoreCase));
+
+            var tab = new Tab
+            {
+                D = d,
+                AudioCombo = Get<ComboBox>(d, "PcAudioOnConnectCombo"),
+                Check = Get<CheckBox>(d, "PcAudioCheck"),
+                Status = Get<TextBlock>(d, "PcAudioStatusText"),
+                PerRadioCombo = Get<ComboBox>(d, "RadioProfilePcAudioCombo"),
+                Picker = Get<ComboBox>(d, "RadioProfilePicker"),
+            };
+            foreach (var words in new[] { "As I left it", "Always on for this radio", "Always off for this radio" })
+                tab.AudioCombo.Items.Add(new ComboBoxItem { Content = words });
+            tab.AudioCombo.SelectionChanged += (SelectionChangedEventHandler)Handler(typeof(SelectionChangedEventHandler), d, "PcAudioOnConnectCombo_SelectionChanged");
+            tab.Check.Click += (RoutedEventHandler)Handler(typeof(RoutedEventHandler), d, "PcAudioCheck_Click");
+            tab.Picker.SelectionChanged += (SelectionChangedEventHandler)Handler(typeof(SelectionChangedEventHandler), d, "RadioProfilePicker_SelectionChanged");
+
+            var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+            typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(rig, true);
+            typeof(FlexBase).GetField("_connectedSerial", Any)!.SetValue(rig, connected);
+            typeof(FlexBase).GetProperty(nameof(FlexBase.SelectedRadioSerial))!.SetValue(rig, connected);
+            typeof(FlexBase).GetField("_PCAudio", Any)!.SetValue(rig, pcAudioOn);
+            // No audio thread exists: turning PC audio off must not wait for one.
+            typeof(FlexBase).GetField("stopRemoteAudio", Any)!.SetValue(rig, true);
+            Put(d, "_rig", rig);
+            tab.Rig = rig;
+            tab.Check.IsChecked = pcAudioOn;
+
+            Invoke(d, "RadioProfileSection_Loaded", d, new RoutedEventArgs());
+            Assert.Equal(connected, (string?)Field(d, "_currentProfileRadioId").GetValue(d));   // Per-radio settings loaded the connected radio
+            tab.AudioTabShown();
+            Assert.Equal(Visibility.Visible, Get<StackPanel>(d, "PcAudioOnConnectPanel").Visibility);
+            Assert.Null(PresentationSource.FromVisual(tab.AudioCombo));   // unhosted: nothing on the desk
+            return tab;
+        }
+
+        /// <summary>The Audio tab's PC audio group is shown (its Loaded handler).</summary>
+        public void AudioTabShown() => Invoke(D, "PcAudioGroup_Loaded", D, new RoutedEventArgs());
+
+        public void PerRadioChoose(PcAudioConnectOutcome outcome)
+        {
+            var item = PerRadioCombo.Items.Cast<ComboBoxItem>().Single(i => (PcAudioConnectOutcome)i.Tag == outcome);
+            PerRadioCombo.SelectedItem = item;
+        }
+
+        public PcAudioConnectOutcome PerRadioShown =>
+            (PcAudioConnectOutcome)((ComboBoxItem)PerRadioCombo.SelectedItem).Tag;
+
+        public void AudioChoose(PcAudioOnConnectModes mode) => AudioCombo.SelectedIndex = (int)mode;
+
+        /// <summary>Turn PC audio off with the live checkbox, as a press does.</summary>
+        public void CheckOff()
+        {
+            Check.IsChecked = false;
+            Check.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        }
+
+        /// <summary>Move the Per-radio picker to <paramref name="id"/>, as a selection does.</summary>
+        public void MoveTo(string id)
+        {
+            var row = ((IEnumerable)Picker.ItemsSource).Cast<object>()
+                .Single(i => string.Equals((string)i.GetType().GetField("Id")!.GetValue(i)!, id, StringComparison.OrdinalIgnoreCase));
+            Picker.SelectedItem = row;
+        }
+
+        /// <summary>The Per-radio part of Apply: the dialog's own commit.</summary>
+        public bool Apply() => Apply(out _);
+
+        public bool Apply(out List<string> failed)
+        {
+            var queued = new List<string>();
+            var applied = new List<string>();
+            failed = new List<string>();
+            return (bool)typeof(SettingsDialog).GetMethod("CommitRadioProfiles", Any)!
+                .Invoke(D, new object[] { queued, applied, failed })!;
+        }
+
+        public PcAudioChoiceEdits Edits => (PcAudioChoiceEdits)Field(D, "_pcAudioEdits").GetValue(D)!;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static string Pending => Lexicon.Get("settings.audio.pc_audio_next_pending").Trim();
+
+    private static int _next;
+
+    /// <summary>A fresh well-formed serial for each radio, so tests never share a file.</summary>
+    private static string Serial()
+    {
+        int n = Interlocked.Increment(ref _next);
+        return $"9694-{Environment.ProcessId % 10000:D4}-8600-{n:D4}";
+    }
+
+    private static void Seed(string id, PcAudioConnectOutcome outcome)
+    {
+        if (File.Exists(ConfigFile(id))) File.Delete(ConfigFile(id));
+        Assert.True(RadioConfig.Update(id, cfg => { PcAudioConnectChoice.ApplyTo(cfg, outcome); }));
+        Assert.Equal(outcome, OnFile(id));
+    }
+
+    private static PcAudioConnectOutcome OnFile(string id) => PcAudioConnectChoice.From(RadioConfig.LoadForRadio(id));
+
+    private static string ConfigFile(string id) =>
+        Path.Combine(RadioConfig.ResolvedBaseDirectory!, "radios", id, "config.xml");
+
+    private static FieldInfo Field(object target, string name) =>
+        typeof(SettingsDialog).GetField(name, Any)
+        ?? throw new InvalidOperationException("SettingsDialog has no field " + name);
+
+    private static T Get<T>(object target, string name) => (T)Field(target, name).GetValue(target)!;
+
+    private static void Put(object target, string name, object? value) => Field(target, name).SetValue(target, value);
+
+    private static object? Invoke(object target, string name, params object?[] args) =>
+        (typeof(SettingsDialog).GetMethod(name, Any | BindingFlags.DeclaredOnly)
+            ?? throw new InvalidOperationException("SettingsDialog has no " + name)).Invoke(target, args);
+
+    private static Delegate Handler(Type type, object target, string name) =>
+        Delegate.CreateDelegate(type, target,
+            typeof(SettingsDialog).GetMethod(name, Any)
+            ?? throw new InvalidOperationException("SettingsDialog has no " + name));
+
+    private static void OnSta(Action body)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { body(); }
+            catch (TargetInvocationException ex) { failure = ex.InnerException ?? ex; }
+            catch (Exception ex) { failure = ex; }
+            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "The PC audio tab test did not finish.");
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+}

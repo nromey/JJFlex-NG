@@ -249,9 +249,21 @@ namespace JJFlexWpf.Dialogs
 
         /// <summary>The Audio tab is shown again: a Per-radio settings change made
         /// since is shown here (#694).</summary>
-        private void PcAudioGroup_Loaded(object sender, RoutedEventArgs e)
+        private void PcAudioGroup_Loaded(object sender, RoutedEventArgs e) =>
+            RefreshPcAudioOnAudioTab(reload: false);
+
+        /// <summary>
+        /// Repaint the Audio tab's PC audio combo and status line, with the combo's
+        /// selection events held (#694 repair round 1). With <paramref name="reload"/>
+        /// the connected radio's settings are read from its file again first: the
+        /// cached copy is what the combo's handler saves through, so it is replaced,
+        /// never only dropped, or the next choice on this tab would return unsaved
+        /// while the combo showed it chosen.
+        /// </summary>
+        private void RefreshPcAudioOnAudioTab(bool reload)
         {
             if (PcAudioOnConnectPanel == null) return;
+            if (reload) _pcAudioRadioCfg = null;
             RefreshPcAudioOnConnectCombo();
             RefreshPcAudioStatus();
         }

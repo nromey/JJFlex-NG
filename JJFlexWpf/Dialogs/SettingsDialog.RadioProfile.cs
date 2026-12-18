@@ -1418,7 +1418,6 @@ namespace JJFlexWpf.Dialogs
             string? keep = TypedSerialFigures.StashOwner(_currentProfileRadioId, _typedProfileRadioId);
             _pendingProfileEdits.Clear();
             KeepUnsavedPcAudioPending();   // #694: a PC audio choice that did not save stays pending
-            if (anyPcAudioSaved) _pcAudioRadioCfg = null;   // the Audio tab reads the saved file again
 
             if (anySaved)
             {
@@ -1440,6 +1439,12 @@ namespace JJFlexWpf.Dialogs
             {
                 ShowProfileRadio(keep);
             }
+
+            // The Audio tab may be the one showing, since Apply keeps the dialog open
+            // (#694 repair round 1, repair 1): its PC audio combo and status line are
+            // repainted now, from the file once PC audio was saved, so the next choice
+            // made there is saved too and nothing pending is still said.
+            RefreshPcAudioOnAudioTab(reload: anyPcAudioSaved);
 
             // The tab's own status line carries the re-readable record while
             // the dialog stays open (Apply-and-stay); the OK path additionally
