@@ -1,6 +1,8 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Flex.Smoothlake.FlexLib;
 
@@ -37,7 +39,23 @@ namespace Radios
         /// One slice status line's route facts, numbered across every
         /// connection in arrival order. Null where the line said nothing of it.
         /// </summary>
-        internal readonly record struct Report(long Sequence, int Slice, string? TxAnt, bool? Transmit, bool Removed);
+        /// <remarks>
+        /// <c>Owner</c> (repair round six): the GUI client the slice belongs to,
+        /// by the radio's <c>client_handle=</c> on this line or the last line
+        /// for this slice on this connection that carried one; null when the
+        /// radio has never said. Every client sees every slice's status, and in
+        /// MultiFlex each GUI client designates its own transmit slice, so
+        /// another client's <c>tx=1</c> says nothing about ours.
+        /// </remarks>
+        internal readonly record struct Report(long Sequence, int Slice, string? TxAnt, bool? Transmit, bool Removed, uint? Owner = null);
+
+        /// <summary>Each connection's last reported owner per slice index (repair round six).</summary>
+        private static readonly ConditionalWeakTable<CommandConnection, ConcurrentDictionary<int, uint>> Owners = new();
+
+        /// <summary>The owner the radio last reported for slice <paramref name="index"/> on <paramref name="connection"/>, or null.</summary>
+        internal static uint? OwnerOf(CommandConnection? connection, int index) =>
+            connection != null && Owners.TryGetValue(connection, out var owners) && owners.TryGetValue(index, out uint owner)
+                ? owner : null;
 
         private static long _sequence;
 
@@ -62,6 +80,7 @@ namespace Radios
             string? txant = null;
             bool? transmit = null;
             bool removed = false;
+            uint? handle = null;
             foreach (string token in rest.Substring(space + 1).Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 int eq = token.IndexOf('=');
@@ -72,11 +91,24 @@ namespace Radios
                     case "txant": txant = value; break;
                     case "tx": transmit = value == "1"; break;
                     case "in_use": if (value == "0") removed = true; break;
+                    case "client_handle": handle = Hex(value); break;
                 }
             }
+            var owners = Owners.GetValue(connection, _ => new ConcurrentDictionary<int, uint>());
+            if (handle is uint h) owners[index] = h;
+            uint? owner = owners.TryGetValue(index, out uint known) ? known : null;
+            // A removed slice's number is free for anyone's next slice.
+            if (removed) owners.TryRemove(index, out _);
             if (txant == null && transmit == null && !removed) return;
-            var report = new Report(Interlocked.Increment(ref _sequence), index, txant, transmit, removed);
+            var report = new Report(Interlocked.Increment(ref _sequence), index, txant, transmit, removed, owner);
             try { Reported?.Invoke(connection, report); } catch { }
+        }
+
+        /// <summary>A <c>client_handle=</c> value, <c>0x</c>-prefixed hex as the radio sends it, or null.</summary>
+        private static uint? Hex(string value)
+        {
+            if (value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) value = value.Substring(2);
+            return uint.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint h) ? h : null;
         }
     }
 }

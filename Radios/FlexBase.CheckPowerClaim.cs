@@ -691,7 +691,23 @@ public sealed class CheckPowerClaim
             if (sameSlice && report.Transmit == false) { BreakLocked("the radio reported the route's slice is no longer the transmit slice" + where); return; }
             if (!sameSlice && report.Transmit == true)
             {
-                BreakLocked("the radio reported slice " + report.Slice.ToString(CultureInfo.InvariantCulture) + " as the transmit slice" + where);
+                // Only a slice of THIS client's moves our transmitter (repair
+                // round six): in MultiFlex each GUI client designates its own
+                // transmit slice and every client sees every slice's status.
+                // Whose it is comes from the radio's client_handle; when that,
+                // or our own handle, is not known, it is treated as ours.
+                uint ours = _rig.OwnClientHandle;
+                if (report.Owner is uint owner && ours != FlexBase.NoClientHandle && owner != ours)
+                {
+                    Tracing.TraceLine("Check power " + Name + ": slice " + report.Slice.ToString(CultureInfo.InvariantCulture)
+                        + " of client 0x" + owner.ToString("X8", CultureInfo.InvariantCulture)
+                        + " is that client's transmit slice; not ours, so the claim stands", System.Diagnostics.TraceLevel.Verbose);
+                    return;
+                }
+                BreakLocked("the radio reported slice " + report.Slice.ToString(CultureInfo.InvariantCulture) + " as the transmit slice"
+                    + (report.Owner == null ? " (whose slice it is was never reported)"
+                        : ours == FlexBase.NoClientHandle ? " (this client's handle is not known)" : "")
+                    + where);
                 return;
             }
             if (!sameSlice || report.TxAnt == null) return;
@@ -1284,7 +1300,7 @@ public partial class FlexBase
                 }
                 long mark = key.ConfirmMark;
                 if (state != OwnKey.Asked && mark >= 0 && (!key.ExpectsReply || key.Reply == 0)
-                    && InterlockReports.TransmittingReportedSince(key.Connection, mark, clientHandle))
+                    && InterlockReports.TransmittingReportedSince(key.Connection, mark, OwnClientHandle))
                     return true;
                 long left = deadline - Environment.TickCount64;
                 if (left <= 0)

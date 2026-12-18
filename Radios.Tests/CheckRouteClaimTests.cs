@@ -472,6 +472,69 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.False(r.Keys(claim));
     }
 
+    // ── Whose transmit slice (#1444, repair round six, blocking 2) ─────────
+    //
+    // Every client sees every slice's status, and in MultiFlex each GUI client
+    // designates its own transmit slice. Round five broke the claim on ANY
+    // other slice's tx=1, so another operator's ordinary designation refused
+    // every check here. Only a slice of this client's breaks it.
+
+    private const uint OtherClient = 0x0BADBEEF;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Another_clients_transmit_slice_reported_during_a_good_start_keys(bool afterAdmission)
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        string line = "slice 7 client_handle=0x" + OtherClient.ToString("X8") + " tx=1 txant=ANT1 RF_frequency=7.100000 mode=LSB";
+        if (!afterAdmission) r.C.F.Vendor.Status(line);
+        bool keyed = r.Keys(claim, afterAdmission: afterAdmission ? () => r.C.F.Vendor.Status(line) : null);
+        Assert.True(keyed, "another client's transmit slice refused this check: " + r.Rig.CheckPowerClaimRefusal(claim));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_same_line_naming_this_client_never_keys(bool afterAdmission)
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        string line = "slice 7 client_handle=0x" + Radios.Tests.StationConnect.RigOnVendorRadio.OurHandle.ToString("X8") + " tx=1 txant=ANT1 RF_frequency=7.100000 mode=LSB";
+        if (!afterAdmission) r.C.F.Vendor.Status(line);
+        bool keyed = r.Keys(claim, afterAdmission: afterAdmission ? () => r.C.F.Vendor.Status(line) : null);
+        Assert.False(keyed, "a transmit slice of this client's own was reported and the check keyed");
+    }
+
+    [Fact]
+    public async Task A_transmit_slice_whose_owner_was_never_reported_never_keys()
+    {
+        // The conservative side: no client_handle on this line or any before
+        // it for slice 7, so it may be ours.
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        r.C.F.Vendor.Status("slice 7 tx=1");
+        string? why = r.Rig.CheckPowerClaimRefusal(claim);
+        Assert.True(why != null && why.Contains("never reported"), "refusal: " + why);
+        Assert.False(r.Keys(claim));
+    }
+
+    [Fact]
+    public async Task A_later_tx_line_without_a_handle_is_read_by_the_owner_the_radio_reported_earlier()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        r.C.F.Vendor.Status("slice 7 client_handle=0x" + OtherClient.ToString("X8") + " RF_frequency=7.100000 mode=LSB");
+        Assert.True(r.Keys(claim, afterAdmission: () => r.C.F.Vendor.Status("slice 7 tx=1")));
+    }
+
     // ── What a route command is ───────────────────────────────────────────
 
     [Theory]
