@@ -311,7 +311,9 @@ public sealed class CheckPowerClaim
         if (radio == null || string.IsNullOrWhiteSpace(command)) return null;
         try
         {
-            var change = typed ?? PowerRoute.Classify(command);
+            // A transmit slice's tune is read against the radio (repair round
+            // nine): it is a power change only when it leaves the band.
+            var change = typed ?? PowerRoute.Classify(command) ?? PowerRoute.TransmitSliceTuneOn(radio, command);
             NoticeSeen?.Invoke(radio, command.Trim(), change);
             if (change == null) return null;
             // The hold for the check's key's whole life (#1444, repair round
@@ -634,6 +636,49 @@ public sealed class CheckPowerClaim
         internal static string TransmitAntennaCommand(int index, string antenna) =>
             "slice set " + index.ToString(CultureInfo.InvariantCulture) + " txant=" + antenna;
 
+        /// <summary>A memory recall, <c>memory apply N</c> (repair round nine): a power change whatever it writes.</summary>
+        internal static readonly Change MemoryRecall = new(null, null, "a memory recall");
+
+        /// <summary>A tune of the transmit slice that leaves its band (repair round nine): a power change whatever it writes.</summary>
+        internal static readonly Change TransmitSliceToAnotherBand = new(null, null, "a tune of the transmit slice to another band");
+
+        /// <summary>
+        /// <c>slice tune N F</c> read against <paramref name="radio"/> (#1444,
+        /// repair round nine, blocking 4): <see cref="TransmitSliceToAnotherBand"/>
+        /// when slice N is the transmit slice and F is outside the band it is on
+        /// now, else null. A band change recalls that band's transmit power, and
+        /// on an Aurora the maximum differs by band. The band is the app's own
+        /// table (<see cref="HamBands.Bands.Query(ulong)"/>); a frequency in no
+        /// band counts as another band unless both ends are the same frequency.
+        /// "Now" is the radio's own report of the slice (FlexLib's
+        /// <see cref="Slice.Freq"/>), never a tune still on its way.
+        /// </summary>
+        internal static Change? TransmitSliceTuneOn(Radio? radio, string command)
+        {
+            if (radio == null) return null;
+            string[] parts = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 4 || !string.Equals(parts[0], "slice", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(parts[1], "tune", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int index)
+                || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double mhz)) return null;
+            Slice? slice;
+            try { slice = radio.FindSliceByIndex(index); }
+            catch { return TransmitSliceToAnotherBand; }   // unreadable: refused while held rather than guessed
+            if (slice == null || !slice.IsTransmitSlice) return null;
+            return SameBand(slice.Freq, mhz) ? null : TransmitSliceToAnotherBand;
+        }
+
+        /// <summary>Whether <paramref name="fromMhz"/> and <paramref name="toMhz"/> are in the same band of the app's table.</summary>
+        internal static bool SameBand(double fromMhz, double toMhz)
+        {
+            static ulong Hz(double mhz) => mhz <= 0 ? 0 : (ulong)Math.Round(mhz * 1_000_000.0);
+            ulong from = Hz(fromMhz), to = Hz(toMhz);
+            if (from == to) return true;
+            var a = HamBands.Bands.Query(from);
+            var b = HamBands.Bands.Query(to);
+            return a != null && b != null && a.Band == b.Band;
+        }
+
         /// <summary>A transverter's drive: a power change whatever it writes (repair round four).</summary>
         internal static readonly Change TransverterDrive = new(null, null, "a transverter's drive");
 
@@ -684,6 +729,12 @@ public sealed class CheckPowerClaim
         {
             string c = command.Trim().ToLowerInvariant();
             if (c.StartsWith("slice set ", StringComparison.Ordinal)) return ClassifySlice(command.Trim());
+            // A memory recall (repair round nine, Codex's twelfth recheck,
+            // blocking 4): the radio applies the memory's frequency and mode to
+            // its active slice, which can be the transmit slice, and a band
+            // change recalls that band's transmit power (the 8600 bench,
+            // 2026-11-09). A power change whatever it writes, as a profile load is.
+            if (c.StartsWith("memory apply ", StringComparison.Ordinal)) return MemoryRecall;
             // A slice's removal ends any route on it (repair round six).
             if (c.StartsWith("slice remove ", StringComparison.Ordinal))
             {

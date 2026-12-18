@@ -262,6 +262,8 @@ public partial class FlexBase
         if (change.Other != null)
             return change.Other.Contains("profile", StringComparison.Ordinal) ? "check-holds-transmitter-profile"
                 : change.Other.Contains("transverter", StringComparison.Ordinal) ? "check-holds-transmitter-transverter-drive"
+                : change.Other.Contains("memory", StringComparison.Ordinal) ? "check-holds-transmitter-memory-recall"
+                : change.Other.Contains("another band", StringComparison.Ordinal) ? "check-holds-transmitter-band-change"
                 : change.Other.Contains("Dummy Load", StringComparison.Ordinal) ? "check-holds-transmitter-dummy-load-release"
                 : "check-holds-transmitter-power-route";
         return change.Rf != null ? "check-holds-transmitter-rf-power" : "check-holds-transmitter-tune-power";

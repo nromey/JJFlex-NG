@@ -234,6 +234,15 @@ internal static class ZeroPowerDoors
     internal static bool RefuseKeyWhileCheckHolds(FlexBase? rig, string door, bool afterMenu = false)
         => RefuseCheckHoldsTransmitter(rig, door, afterMenu, SpeechSubject.TransmitKeyRefused);
 
+    /// <summary>
+    /// An operator's request that can move the transmit slice to another band
+    /// while an Audio Check holds the transmitter (#1444, repair round nine,
+    /// blocking 4): a memory recall. Refused at its door with the check's
+    /// sentence; the rig's recall asks again, and so does its send.
+    /// </summary>
+    internal static bool RefuseBandChangeWhileCheckHolds(FlexBase? rig, string door, bool afterMenu = false)
+        => RefuseCheckHoldsTransmitter(rig, door, afterMenu, SpeechSubject.TuneRefused);
+
     private static bool RefuseCheckHoldsTransmitter(FlexBase? rig, string door, bool afterMenu, string subject)
     {
         bool holds;

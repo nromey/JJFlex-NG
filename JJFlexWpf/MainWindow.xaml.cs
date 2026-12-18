@@ -7399,6 +7399,10 @@ public partial class MainWindow : UserControl
         {
             if (memRef is Flex.Smoothlake.FlexLib.Memory mem)
             {
+                // A recall can move the transmit slice to another band, so it is
+                // refused while an Audio Check holds the transmitter (#1444,
+                // repair round nine), before any landing is promised.
+                if (ZeroPowerDoors.RefuseBandChangeWhileCheckHolds(RigControl, "memory recall")) return;
                 // The landing after this window closes says what was asked for,
                 // not what the radio reports before it has answered (#1131).
                 // The recall is bound to THIS action (Sprint 49 Track N2 repair
