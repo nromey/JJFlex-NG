@@ -43,7 +43,12 @@ public sealed class StrandedTuneKeyTests : IDisposable
         radio.PropertyChanged += (s, e) => handler.Invoke(_c.F.Rig, new object[] { s!, e, binding });
         _c.F.Rig.TuneCarrierFell += () => _falls++;
         _c.F.Rig.TuneKeyStrandedBegan += _stranded.Add;
+        // The early zero's bound, run by the test rather than a timer (repair round 3).
+        _c.F.Rig.StartEarlyZeroBound = (ms, action) => { _boundMs = ms; _bound = action; return null; };
     }
+
+    private Action? _bound;
+    private int _boundMs;
 
     public void Dispose()
     {
@@ -399,6 +404,118 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Single(_stranded);
         Assert.Equal(0, _falls);
         Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+    }
+
+    // ---- an early zero does not erase a written ON (repair round 3, Codex's stranded recheck B1) ----
+
+    /// <summary>Our ON at the bytes, the interlock still reading idle from before it, then the radio's `transmit tune=0`: an early zero.</summary>
+    private void OurOnThenAnEarlyZero()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: our ON reached the bytes
+        Interlock("READY", 0, "");
+        Status("transmit tune=0");
+        Assert.False(_c.F.Vendor.Radio.TXTune, "control: the flag fell");
+        Assert.Equal(0, _falls);                              // held: nothing since our ON has decided it
+        Assert.True(Rig.TuneAskedOrUp, "held: the next press is a Stop");
+        Assert.False(Rig.TuneKeyStranded);
+    }
+
+    /// <summary>Codex's first replay: the early zero, then the interlock naming our handle TRANSMITTING. Our key is stranded, and the Stop is there.</summary>
+    [Fact]
+    public void An_early_zero_then_our_key_strands_our_key()
+    {
+        OurOnThenAnEarlyZero();
+        Interlock("TRANSMITTING", Ours);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.False(_c.F.Vendor.Radio.TXTune);
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.Equal(0, _falls);
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop: our forced tune off, never a tune ON
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>Codex's second replay: the early zero, then `transmit tune=1` before the interlock names us, then our key. The rise is ours, not another station's.</summary>
+    [Fact]
+    public void An_early_zero_then_a_rise_then_our_key_is_our_own_tune()
+    {
+        OurOnThenAnEarlyZero();
+        Status("transmit tune=1");
+        Assert.True(_c.F.Vendor.Radio.TXTune);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(Rig.TuneUpIsAnotherStations);
+        Assert.True(Rig.TuneAskedOrUp);
+        Assert.True(CycleOpen);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+        Assert.Equal(0, _falls);
+    }
+
+    /// <summary>The bound: nothing decides the early zero, so it completes as the ordinary fall it then was, once; a later report decides nothing.</summary>
+    [Fact]
+    public void An_early_zero_nothing_decides_completes_at_its_bound()
+    {
+        OurOnThenAnEarlyZero();
+        Assert.NotNull(_bound);
+        Assert.Equal(FlexBase.EarlyZeroHoldMs, _boundMs);
+        Assert.Equal(Radios.TuneAnswer.WaitMs, FlexBase.EarlyZeroHoldMs);
+        Interlock("READY", Ours, "");                         // a handle alone, the state still stale: decides nothing
+        Assert.Equal(0, _falls);
+        _bound!();
+        Assert.Equal(1, _falls);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.False(CycleOpen);
+        _bound();                                             // once
+        Assert.Equal(1, _falls);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(0, Sent("transmit tune 0"));            // nothing sent to end it
+        Assert.Equal(1, Sent("transmit tune 1"));            // and no tune ON as a way of stopping
+    }
+
+    /// <summary>Its tune's NotKeyed answer decides it: ordinary.</summary>
+    [Fact]
+    public void An_early_zero_completes_at_its_tunes_notkeyed_answer()
+    {
+        OurOnThenAnEarlyZero();
+        Rig.RevokeTuneOnsThrough(Rig.TuneOnsAsked, "the tune's answer was NotKeyed");
+        Assert.Equal(1, _falls);
+        Assert.False(Rig.TuneAskedOrUp);
+        _bound!();
+        Assert.Equal(1, _falls);
+    }
+
+    /// <summary>The interlock moving to an idle state with no transmitting client, after the zero, decides it: ordinary.</summary>
+    [Fact]
+    public void An_early_zero_completes_when_the_interlock_reports_idle_after_it()
+    {
+        OurOnThenAnEarlyZero();
+        Interlock("NOT_READY", 0, "");
+        Assert.Equal(1, _falls);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+    }
+
+    /// <summary>Our own Stop during the early zero completes it at its bytes, with our forced tune off.</summary>
+    [Fact]
+    public void An_early_zero_completes_at_our_tune_off()
+    {
+        OurOnThenAnEarlyZero();
+        Rig.TxTune = !Rig.TuneAskedOrUp;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(1, _falls);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
     }
 
     /// <summary>A held fall the interlock then gives to another client is ordinary, never ours.</summary>

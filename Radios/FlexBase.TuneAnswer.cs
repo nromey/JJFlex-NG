@@ -167,6 +167,9 @@ namespace Radios
             }
             if (requestedOn != 0 && System.Threading.Interlocked.Read(ref _latestTuneOnAtItsBytes) < requestedOn)
                 EndTuneRequestThatNeverWent(requestedOn, "revoked by its NotKeyed answer before its bytes");
+            // A fall held only because it came before any interlock report
+            // named a handle (#1452 repair round 3) is answered by this.
+            EndEarlyZeroHoldOnRevocation(through);
             // The queued-ON flag, cleared now when the write lock is free and
             // the latest queued tune write is one of these ONs; otherwise the
             // revoked ON clears it when the queue reaches it.
@@ -304,7 +307,7 @@ namespace Radios
                                 // Marked before the revocation question (#1455 repair round 3): see _latestTuneOnAtItsBytes.
                                 System.Threading.Interlocked.Exchange(ref _latestTuneOnAtItsBytes, onNumber);
                                 if (TuneOnRevoked(onNumber)) return "the radio's NotKeyed answer to this tune was already said";
-                                NoteOurTuneOnAtTheBytes(gen);
+                                NoteOurTuneOnAtTheBytes(gen, onNumber);
                                 return null;
                             }) : null)
                         {
