@@ -5781,9 +5781,12 @@ namespace Radios
                     // state: a late report of our tune key is judged when its
                     // source arrives (#1452 repair round 4).
                     DecideLateOwnKey(r, sourceJustReported: true);
-                    // And a late strand recognised on the previous line's
-                    // source is withdrawn if this key's own source is not a
-                    // tune (#1452 repair round 5).
+                    // A held fall decided on this key's own source (#1452
+                    // repair round 6): one that is not a tune is ordinary.
+                    DecideUndecidedTuneFall(r, lineWhole: true);
+                    // And a strand, however it was recognised, is withdrawn if
+                    // this key's own source is not a tune, and confirmed if it
+                    // is (#1452 repair rounds 5 and 6).
                     RevalidateLateStrandOnItsSource(r);
                     break;
                 case "RFPower":

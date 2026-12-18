@@ -1011,15 +1011,114 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
     }
 
+    // ---- a stranded key is judged on a fresh TUNE source everywhere (repair round 6, Codex's stranded recheck 5) ----
+
+    /// <summary>
+    /// Codex's probe (a), the real parser: our ON written and its early zero
+    /// held, before the bound; our handle PTT_REQUESTED, source TUNE; then
+    /// our handle TRANSMITTING, source MIC. The key the radio names is the
+    /// microphone's, not our tune's: never stranded, no Stop, nothing sent.
+    /// </summary>
+    [Fact]
+    public void Review5_HeldFallThenOurKeyOnTheMicrophoneIsNotStranded()
+    {
+        OurOnThenAnEarlyZero();
+        Interlock("PTT_REQUESTED", Ours);
+        Assert.True(Rig.TuneAskedOrUp, "control: still held while our key is on its way");
+        Interlock("TRANSMITTING", Ours, "MIC");
+
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(PTTSource.Mic, _c.F.Vendor.Radio.PTTSource);
+        Assert.False(_c.F.Vendor.Radio.TXTune);
+        Assert.Empty(_stranded);                              // never recognised, even for an instant
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.False(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.False(Rig.TuneCarrierUp);
+        Assert.Equal(1, _falls);                              // the held fall completed, ordinary
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+    }
+
+    /// <summary>The control for (a): the same history whose key names TUNE is stranded, with the Stop.</summary>
+    [Fact]
+    public void A_held_fall_then_our_key_on_tune_is_stranded()
+    {
+        OurOnThenAnEarlyZero();
+        Interlock("PTT_REQUESTED", Ours);
+        Interlock("TRANSMITTING", Ours, "TUNE");
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.Equal(0, _falls);
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+    }
+
+    /// <summary>
+    /// Codex's probe (b), the real parser: our ordinary Tune up, the radio
+    /// then names our handle TRANSMITTING with source MIC, and another
+    /// client's refused unkey drops the tune flag. The key is the
+    /// microphone's: an ordinary fall, no warning, no Stop, nothing sent.
+    /// </summary>
+    [Fact]
+    public void Review5_OrdinaryTuneThenOurKeyOnTheMicrophoneThenTheFlagFallsIsNotStranded()
+    {
+        OurTuneUp();
+        Interlock("TRANSMITTING", Ours, "MIC");
+        Assert.Equal(PTTSource.Mic, _c.F.Vendor.Radio.PTTSource);
+        AnotherClientsRefusedUnkey();
+
+        Assert.False(_c.F.Vendor.Radio.TXTune);
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Empty(_stranded);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.False(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.False(Rig.TuneCarrierUp);
+        Assert.Equal(1, _falls);                              // ordinary
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+    }
+
+    /// <summary>A stranded key whose own source the radio later names as the microphone is withdrawn, ordinary or late: its warning is retired, and nothing is sent.</summary>
+    [Fact]
+    public void An_ordinary_strand_whose_source_turns_to_the_microphone_is_withdrawn()
+    {
+        var ended = new List<long>();
+        Rig.TuneKeyStrandedEnded += ended.Add;
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: stranded on TUNE");
+        Interlock("TRANSMITTING", Ours, "MIC");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(_stranded, ended);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(new[] { _stranded[0] }, _fellFor);
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>The control: the same strand whose line restates TUNE stays.</summary>
+    [Fact]
+    public void An_ordinary_strand_whose_line_restates_tune_stays()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Interlock("TRANSMITTING", Ours, "TUNE");
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.True(Rig.TuneAskedOrUp);
+    }
+
     // ---- a stale source never strands a different key (repair round 5, Codex's stranded recheck 4) ----
 
     /// <summary>
     /// Codex's replay with the real parser: after the bound, our handle
     /// PTT_REQUESTED, source TUNE (still on its way), then the same handle
     /// TRANSMITTING, source MIC. FlexLib sets the state before the source, so
-    /// the previous line's TUNE is read at the state's change and the key is
-    /// recognised; its own source, MIC, arrives a moment later and withdraws
-    /// the recognition and its warning. Nothing is sent.
+    /// the previous line's TUNE is read at the state's change. Round 5
+    /// recognised the key there and withdrew it when MIC arrived; from repair
+    /// round 6 the decision waits for the line's end, on one report, so the
+    /// key is never recognised, even for an instant. Nothing is sent.
     /// </summary>
     [Fact]
     public void A_late_recognition_on_the_previous_lines_tune_source_is_withdrawn_by_a_microphone_source()
@@ -1037,9 +1136,9 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
         Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
         Assert.Equal(PTTSource.Mic, _c.F.Vendor.Radio.PTTSource);
-        Assert.Single(_stranded);                             // control: recognised on the stale TUNE at the state's change
+        Assert.Empty(_stranded);                              // never recognised: decided at the line's end, on MIC
         Assert.False(Rig.TuneKeyStranded, "a key whose own source is the microphone is not our tune stranded");
-        Assert.Equal(_stranded, ended);                       // withdrawn: its warning is retired with it
+        Assert.Empty(ended);
         Assert.False(Rig.TuneAskedOrUp);
         Assert.False(Rig.TuneAskedOrUpWithoutWaiting);
         Assert.False(Rig.TuneCarrierUp);

@@ -120,7 +120,22 @@ public partial class FlexBase
         {
             Episode = episode; Reading = reading; Radio = radio; OnGen = onGen; OnNumber = onNumber; FromWatch = fromWatch;
             OnCachedSource = onCachedSource;
+            _sourceConfirmed = onCachedSource ? 0 : 1;
         }
+
+        private int _sourceConfirmed;
+
+        /// <summary>
+        /// Its transmit source has been read as TUNE at a point where the
+        /// radio's interlock line was whole (repair round 6, Codex's stranded
+        /// recheck 5): the tone's fall, the source's own report, or the end of
+        /// an interlock line. A key recognised at a state's change, part-way
+        /// through its line, is unconfirmed until one of those.
+        /// </summary>
+        public bool SourceConfirmed => Volatile.Read(ref _sourceConfirmed) != 0;
+
+        /// <summary>Confirm it; true only for the call that did.</summary>
+        public bool ConfirmSource() => Interlocked.Exchange(ref _sourceConfirmed, 1) == 0;
 
         /// <summary>
         /// Recognised late on a transmit source not freshly reported for this
@@ -337,6 +352,15 @@ public partial class FlexBase
     }
 
     /// <summary>
+    /// The radio names a transmit source, and it is not a tune (repair round
+    /// 6, Codex's stranded recheck 5): a microphone, a footswitch, CW. Such a
+    /// key is not our tune's, whatever its state and handle say, so it is
+    /// never stranded, warned about or offered the Stop. None names nothing
+    /// and is not this.
+    /// </summary>
+    internal static bool SourceIsNotATune(PTTSource source) => source != PTTSource.TUNE && source != PTTSource.None;
+
+    /// <summary>
     /// The radio dropped its tune flag while our transmitter stayed keyed by
     /// our tune (#1452): the tune tone has stopped and the radio is still
     /// transmitting, under our client handle, in the slice's mode. Counted by
@@ -428,13 +452,26 @@ public partial class FlexBase
         if (DecideLateOwnKey(r, sourceJustReported: false)) return true;
         if (!TuneFallMayBeOurs(out long onGen, out long onNumber)) return false;
         uint ours = clientHandle;
-        switch (JudgeTuneFall(r.InterlockState, r.TXClientHandle, ours))
+        TuneFallVerdict atTheFall = JudgeTuneFall(r.InterlockState, r.TXClientHandle, ours);
+        // The source, at the fall (repair round 6, Codex's stranded recheck
+        // 5): the tune flag is on the transmit line, read after the interlock
+        // line it follows, so state, handle and source here are one report.
+        // A key the radio names with a source that is not a tune is not our
+        // tune's: the fall is ordinary. TUNE, or none named, as before.
+        if (atTheFall != TuneFallVerdict.Ordinary && SourceIsNotATune(r.PTTSource))
+        {
+            Tracing.TraceLine("StrandedTune: the radio's tune flag fell with the interlock " + r.InterlockState + " tx_client_handle=0x"
+                + r.TXClientHandle.ToString("X8") + " and source " + r.PTTSource + ", which is not a tune; an ordinary fall", TraceLevel.Info);
+            return false;
+        }
+        switch (atTheFall)
         {
             case TuneFallVerdict.Stranded:
                 StrandTuneKey(r, onGen, onNumber, "the radio's tune flag fell (a radio report)");
                 return true;
             case TuneFallVerdict.Undecided:
                 Volatile.Write(ref _undecidedTuneFall, new UndecidedTuneFall(r, onGen) { OnNumber = onNumber, Connection = r.CurrentCommandConnection });
+                WatchInterlockLineEnds(r);
                 Tracing.TraceLine("StrandedTune: the radio's tune flag fell while our tune was asked, with the interlock "
                     + r.InterlockState + " tx_client_handle=0x" + r.TXClientHandle.ToString("X8")
                     + "; not yet decided, so the fall waits for the interlock's next report", TraceLevel.Info);
@@ -464,6 +501,7 @@ public partial class FlexBase
             KeyOnsAt = Interlocked.Read(ref _keyOnsWritten),
             Connection = r.CurrentCommandConnection,
         };
+        WatchInterlockLineEnds(r);
         lock (hold)
         {
             Volatile.Write(ref _undecidedTuneFall, hold);
@@ -527,6 +565,7 @@ public partial class FlexBase
     /// </summary>
     private void WatchForOurLateKey(UndecidedTuneFall hold, string why)
     {
+        WatchInterlockLineEnds(hold.Radio);
         Volatile.Write(ref _lateOwnKeyWatch,
             new LateOwnKeyWatch(hold.Radio, hold.OnGen, hold.OnNumber, hold.StateAtHold, hold.KeyOnsAt));
         Tracing.TraceLine("StrandedTune: the early zero's question ended - " + why + "; its tune ON (write " + hold.OnGen
@@ -549,10 +588,12 @@ public partial class FlexBase
     /// </summary>
     /// <param name="sourceJustReported">Raised for the transmit source itself. FlexLib parses an interlock line's source AFTER its state, so at the state's change the source is the previous line's: only the source's own report may end the watch for naming a source that is not a tune.</param>
     /// <returns>True when it stranded our key (repair round 5: the tone's own fall asks it too).</returns>
-    private bool DecideLateOwnKey(Radio r, bool sourceJustReported)
+    /// <param name="midLine">Raised at a state's or handle's change, part-way through an interlock line (repair round 6): while the line's end is watched, it decides there.</param>
+    private bool DecideLateOwnKey(Radio r, bool sourceJustReported, bool midLine = false)
     {
         var watch = Volatile.Read(ref _lateOwnKeyWatch);
         if (watch == null || !ReferenceEquals(r, watch.Radio)) return false;
+        if (midLine && LineEndsAreWatched) return false;
         // A write that may replace the watched ON is in its writer (repair
         // round 6, both of Codex's rechecks of round 5): a key ON of ours
         // admitted at its bytes and not yet settled, or a newer tune ON of
@@ -705,15 +746,76 @@ public partial class FlexBase
     /// wrong key. Its end is told, and its fall completes, as any strand's.
     /// Nothing is sent.
     /// </summary>
-    private void RevalidateLateStrandOnItsSource(Radio r)
+    /// <param name="lineWhole">The source was read with its line whole: the source's own report or the line's end (repair round 6). A TUNE read then confirms the key.</param>
+    private void RevalidateLateStrandOnItsSource(Radio r, bool lineWhole = true)
     {
         var stranded = Volatile.Read(ref _strandedTune);
-        if (stranded == null || !stranded.OnCachedSource || !ReferenceEquals(r, stranded.Radio)) return;
+        if (stranded == null || !ReferenceEquals(r, stranded.Radio)) return;
         PTTSource source = r.PTTSource;
-        if (source == PTTSource.TUNE || source == PTTSource.None) return;
-        if (Interlocked.CompareExchange(ref _strandedTune, null, stranded) != stranded) return;
-        EndedStrandedTuneKey(stranded, "StrandedKeyNotATune", "it was recognised on the previous line's TUNE source, and the radio now names this key's source "
-            + source + ", which is not a tune");
+        // Every stranded key, not only a late one (repair round 6, Codex's
+        // stranded recheck 5): a key of ours whose source the radio now names
+        // as not a tune is not our tune's key, however it was recognised.
+        if (SourceIsNotATune(source))
+        {
+            if (Interlocked.CompareExchange(ref _strandedTune, null, stranded) != stranded) return;
+            EndedStrandedTuneKey(stranded, "StrandedKeyNotATune", "the radio now names this key's source "
+                + source + ", which is not a tune");
+            return;
+        }
+        if (lineWhole && source == PTTSource.TUNE && stranded.ConfirmSource())
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": its source reads TUNE with the interlock line whole; confirmed",
+                TraceLevel.Info);
+            OnStrandedSourceConfirmed(stranded);
+        }
+    }
+
+    /// <summary>A stranded key's TUNE source is confirmed (repair round 6). Repair 4 acts here.</summary>
+    private void OnStrandedSourceConfirmed(StrandedTuneKey stranded) { }
+
+    // ---- the end of an interlock line (repair round 6, Codex's stranded recheck 5) ----
+    //
+    // FlexLib raises an interlock line's fields one at a time, in the line's
+    // order (tx_client_handle, state, reason, source), so a decision at the
+    // state's change reads the previous line's source. InterlockReports
+    // raises Reported after the whole line is parsed: a point where state,
+    // handle and source are one report. Watched only while a fall is held, a
+    // key is stranded, or a late key is watched.
+
+    private Action<CommandConnection>? _lineEndWatch;
+
+    /// <summary>True while the end of each interlock line is watched for this rig.</summary>
+    private bool LineEndsAreWatched => Volatile.Read(ref _lineEndWatch) != null;
+
+    private bool LineEndDecisionPending =>
+        Volatile.Read(ref _undecidedTuneFall) != null || Volatile.Read(ref _strandedTune) != null || Volatile.Read(ref _lateOwnKeyWatch) != null;
+
+    /// <summary>Watch the end of each interlock line, when the radio's interlock reports can be read. Idempotent.</summary>
+    private void WatchInterlockLineEnds(Radio r)
+    {
+        if (LineEndsAreWatched || !InterlockReports.Watch(r)) return;
+        Action<CommandConnection> handler = InterlockLineEnded;
+        if (Interlocked.CompareExchange(ref _lineEndWatch, handler, null) == null) InterlockReports.Reported += handler;
+    }
+
+    private void StopWatchingInterlockLineEnds()
+    {
+        var handler = Interlocked.Exchange(ref _lineEndWatch, null);
+        if (handler != null) InterlockReports.Reported -= handler;
+    }
+
+    private void InterlockLineEnded(CommandConnection connection)
+    {
+        Radio r = theRadio;
+        if (r == null) { StopWatchingInterlockLineEnds(); return; }
+        if (!ReferenceEquals(connection, r.CurrentCommandConnection)) return;
+        DecideUndecidedTuneFall(r, lineWhole: true);
+        DecideLateOwnKey(r, sourceJustReported: true);
+        RevalidateLateStrandOnItsSource(r, lineWhole: true);
+        if (LineEndDecisionPending) return;
+        StopWatchingInterlockLineEnds();
+        // A record made meanwhile watches again.
+        if (LineEndDecisionPending) WatchInterlockLineEnds(r);
     }
 
     /// <summary>A tune write of ours of generation <paramref name="gen"/> reached the bytes: an early zero's watch for an older ON is over (repair round 4).</summary>
@@ -748,18 +850,27 @@ public partial class FlexBase
         TuneReading now = ReadTuneStanding();
         long episode = Interlocked.Increment(ref s_strandedTuneEpisodes);
         Interlocked.Exchange(ref _strandedTuneEpisodes, episode);
-        Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen, onNumber, fromWatch, onCachedSource)
+        WatchInterlockLineEnds(r);
+        var stranded = new StrandedTuneKey(episode, now, r, onGen, onNumber, fromWatch, onCachedSource)
         {
             Connection = r.CurrentCommandConnection,
-        });
+        };
+        Volatile.Write(ref _strandedTune, stranded);
         Tracing.TraceLine("StrandedTune: episode " + episode + ": " + how + " while our tune"
             + " was asked with no off since, and the interlock reads " + now
             + "; our transmitter is still keyed without the tune tone, so the fall waits for the interlock"
             + " (no tuneResult, no TuneCarrierFell)", TraceLevel.Warning);
         try { TuneKeyStrandedBegan?.Invoke(episode); }
         catch (Exception ex) { Tracing.TraceLine("StrandedTune: a listener threw - " + ex.Message, TraceLevel.Error); }
-        // J1 (night question for Noel): an automatic unkey would be one call
-        // here, `TxTune = false;`. Not built until he rules.
+        // Its source read with the line whole (repair round 6): confirmed now.
+        // Otherwise the source's own report or the line's end confirms it,
+        // and with no line ends to watch, the reading it was recognised on is
+        // all there will be.
+        if (!onCachedSource || !LineEndsAreWatched)
+        {
+            stranded.ConfirmSource();
+            OnStrandedSourceConfirmed(stranded);
+        }
     }
 
     /// <summary>
@@ -774,7 +885,7 @@ public partial class FlexBase
         if (r.TXClientHandle != 0 && OurTuneOnWritten) Volatile.Write(ref _interlockNamedSinceOurOn, 1);
         DecideUndecidedTuneFall(r);
         // An early zero's ON still watched after its question ended (repair round 4).
-        DecideLateOwnKey(r, sourceJustReported: false);
+        DecideLateOwnKey(r, sourceJustReported: false, midLine: true);
         var stranded = Volatile.Read(ref _strandedTune);
         if (stranded == null || !ReferenceEquals(r, stranded.Radio)) return;
         uint txClient = r.TXClientHandle;
@@ -792,12 +903,18 @@ public partial class FlexBase
     /// one line can arrive as two changes); anything else completes the
     /// ordinary fall it was. An off of ours asked meanwhile makes it ordinary.
     /// </summary>
-    private void DecideUndecidedTuneFall(Radio r)
+    /// <param name="lineWhole">The radio's interlock line has been read whole (repair round 6): the source's own report or the end of the line. At a state's or handle's change part-way through a line, the source read is the previous line's.</param>
+    private void DecideUndecidedTuneFall(Radio r, bool lineWhole = false)
     {
         var undecided = Volatile.Read(ref _undecidedTuneFall);
         if (undecided == null || !ReferenceEquals(r, undecided.Radio)) return;
         bool asked;
         lock (_tuneFactGate) asked = _tuneRequested;
+        // Part-way through an interlock line (repair round 6, Codex's stranded
+        // recheck 5): FlexLib raises the line's fields one at a time, so the
+        // state, handle and source read here may be from two lines. While the
+        // line's end is watched, it decides there, on one report.
+        if (asked && !lineWhole && LineEndsAreWatched) return;
         TuneFallVerdict verdict;
         lock (undecided)
         {
@@ -812,14 +929,21 @@ public partial class FlexBase
                 undecided.Bound?.Dispose();
             }
             verdict = asked ? JudgeTuneFall(r.InterlockState, r.TXClientHandle, clientHandle) : TuneFallVerdict.Ordinary;
+            // The source (repair round 6, Codex's stranded recheck 5): a key
+            // whose source is not a tune is not ours to strand. Part-way
+            // through a line that reading may be the previous line's, so it
+            // decides nothing until the source's own report or the line's end.
+            if (verdict != TuneFallVerdict.Ordinary && SourceIsNotATune(r.PTTSource)) verdict = TuneFallVerdict.Ordinary;
             if (verdict == TuneFallVerdict.Undecided) return;
             if (Interlocked.CompareExchange(ref _undecidedTuneFall, null, undecided) != undecided) return;
         }
         undecided.Bound?.Dispose();
         if (verdict == TuneFallVerdict.Stranded)
-            StrandTuneKey(r, undecided.OnGen, undecided.OnNumber, "the interlock now names our handle TRANSMITTING after the radio's tune flag fell");
+            StrandTuneKey(r, undecided.OnGen, undecided.OnNumber, "the interlock now names our handle TRANSMITTING after the radio's tune flag fell"
+                + (lineWhole ? "" : " (its source read before its line was whole)"),
+                onCachedSource: !lineWhole);
         else CompleteUndecidedTuneFall(undecided, "CarrierOff", "the interlock reads " + r.InterlockState + " tx_client_handle=0x"
-            + r.TXClientHandle.ToString("X8") + (asked ? "" : ", and an off of ours was asked"));
+            + r.TXClientHandle.ToString("X8") + " source " + r.PTTSource + (asked ? "" : ", and an off of ours was asked"));
     }
 
     /// <summary>

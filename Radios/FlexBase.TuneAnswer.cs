@@ -685,6 +685,8 @@ namespace Radios
             // Nor is an early zero's ON still watched (#1452 repair round 4).
             if (System.Threading.Interlocked.Exchange(ref _lateOwnKeyWatch, null) != null)
                 JJTrace.Tracing.TraceLine("StrandedTune: the early zero's tune ON is no longer watched - the connection went", System.Diagnostics.TraceLevel.Info);
+            // Nothing is left to decide at an interlock line's end (#1452 repair round 6).
+            StopWatchingInterlockLineEnds();
         }
 
         /// <summary>
