@@ -192,6 +192,13 @@ public static class RetiredKeyScopes
     /// gives way goes back to its built-in key only when no other row live
     /// beside it already holds that key.
     /// </param>
+    /// <param name="settledAny">
+    /// True when a choice between two rows was made: a command named under
+    /// both old modes, or a key the two modes let two commands share. That
+    /// choice rests on the operator file's retired tuning mode, which the next
+    /// ordinary operator save drops, so the caller writes the settled map once
+    /// to keep the same command on the same key after a restart.
+    /// </param>
     /// <returns>
     /// The rows to load: a command named twice keeps one row; a key two
     /// commands shared across the old modes stays with one of them. Each
@@ -199,8 +206,9 @@ public static class RetiredKeyScopes
     /// </returns>
     public static KeyDefType[] Settle(KeyDefType[] items, Func<string?> recordedModeOf,
         Func<CommandValues, bool> isCommand, Func<CommandValues, Keys> builtInKey,
-        Func<KeyDefType, KeyDefType, bool> liveTogether, Action<string> trace)
+        Func<KeyDefType, KeyDefType, bool> liveTogether, Action<string> trace, out bool settledAny)
     {
+        settledAny = false;
         if (items == null) return Array.Empty<KeyDefType>();
         if (!items.Any(r => r?.RetiredScopeName != null)) return items;
 
@@ -243,6 +251,7 @@ public static class RetiredKeyScopes
 
             var winner = Rank(row) < Rank(first) ? row : first;
             var loser = ReferenceEquals(winner, row) ? first : row;
+            settledAny = true;
             trace("KeyCommands: " + row.Id + " is saved twice, " + Describe(first) + " and "
                 + Describe(row) + "; kept " + Describe(winner) + ", set aside " + Describe(loser) + ".");
             if (ReferenceEquals(winner, row))
@@ -272,6 +281,7 @@ public static class RetiredKeyScopes
                 var loser = ReferenceEquals(winner, ra) ? rb : ra;
                 if (losers.Any(l => ReferenceEquals(l.loser, loser))) continue;
                 losers.Add((loser, winner, ra, rb));
+                settledAny = true;
             }
         }
 

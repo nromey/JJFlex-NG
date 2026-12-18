@@ -381,4 +381,80 @@ public sealed class OldKeyMapScopesTests : IDisposable
         Assert.Equal(Keys.None, again.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
         AssertTableAgreesWithDispatch(again);
     }
+    // ── Repair round 2, blocker 2 of the sweep recheck ──────────────────
+    // The choice rests on the retired tuning mode in the default operator's
+    // file, which the next ordinary operator save drops. A load that settles
+    // writes the map once, so the choice outlives that evidence.
+
+    private XDocument OldModesSharingF21()
+    {
+        var doc = CurrentShapedFile();
+        SetKey(doc, CommandValues.ShowFreq, Keys.F21);
+        SetScope(doc, CommandValues.ShowFreq, "Classic");
+        SetKey(doc, CommandValues.ShowMemory, Keys.F21);
+        SetScope(doc, CommandValues.ShowMemory, "Modern");
+        return doc;
+    }
+
+    private int WritesInTrace() { lock (_trace) return _trace.Count(t => t == "KeyCommands write"); }
+
+    [Fact]
+    public void A_settlement_keeps_its_command_after_the_recorded_mode_is_gone()
+    {
+        Save(OldModesSharingF21());
+
+        var first = Load("Classic");
+        Assert.Equal(CommandValues.ShowFreq, first.Lookup(Keys.F21)!.KeyDef.Id);
+
+        // An ordinary operator save has since dropped UIModeSetting: nothing
+        // is recorded any more, which on its own would choose Modern.
+        var second = Load(null);
+
+        Assert.Equal(CommandValues.ShowFreq, second.Lookup(Keys.F21)!.KeyDef.Id);
+        Assert.NotEqual(Keys.F21, second.Lookup(CommandValues.ShowMemory)!.KeyDef.Key);
+        Assert.Equal(Keys.F23, second.Lookup(CommandValues.SpeakContextHelp)!.KeyDef.Key);
+        AssertTableAgreesWithDispatch(second);
+    }
+
+    [Fact]
+    public void A_load_that_settles_writes_the_map_once_under_current_scopes()
+    {
+        Save(OldModesSharingF21());
+
+        Load("Classic");
+
+        Assert.Equal(1, WritesInTrace());
+        string xml = File.ReadAllText(KeyConfigType_V1.PathName);
+        Assert.DoesNotContain("Classic", xml);
+        Assert.DoesNotContain("Modern", xml);
+        var onDisk = ReadBack();
+        Assert.Equal(Keys.F21, KeyOnDisk(onDisk, CommandValues.ShowFreq));
+        Assert.NotEqual(Keys.F21, KeyOnDisk(onDisk, CommandValues.ShowMemory));
+        Assert.Equal(Keys.F23, KeyOnDisk(onDisk, CommandValues.SpeakContextHelp));
+
+        // The settled file is now an ordinary one: the next load leaves it be.
+        byte[] before = File.ReadAllBytes(KeyConfigType_V1.PathName);
+        _trace.Clear();
+        Load(null);
+        Assert.Equal(0, WritesInTrace());
+        Assert.True(before.SequenceEqual(File.ReadAllBytes(KeyConfigType_V1.PathName)));
+    }
+
+    [Fact]
+    public void Old_rows_that_never_met_are_read_and_the_file_is_left_alone()
+    {
+        // Control: retired rows with no collision involve no choice, so the
+        // load is read-only, as round 1 left it.
+        var doc = CurrentShapedFile();
+        SetScope(doc, CommandValues.ShowFreq, "Classic");
+        SetScope(doc, CommandValues.SpeakContextHelp, "Modern");
+        Save(doc);
+        byte[] before = File.ReadAllBytes(KeyConfigType_V1.PathName);
+
+        var keys = Load("Classic");
+
+        Assert.Equal(Keys.F24, keys.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+        Assert.Equal(0, WritesInTrace());
+        Assert.True(before.SequenceEqual(File.ReadAllBytes(KeyConfigType_V1.PathName)));
+    }
 }

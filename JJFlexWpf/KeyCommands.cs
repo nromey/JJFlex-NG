@@ -2771,16 +2771,20 @@ public class KeyCommands
             // A map saved before the one tuning model can carry the retired
             // Classic and Modern scopes, read as Radio by KeyDefType. Settle
             // the rows those two modes used to keep apart before anything
-            // else reads the map (#1430). The file is not rewritten for this:
-            // a load that needed no settling is read and left as it was, and
-            // one that did is settled again on the next start until an
-            // ordinary save writes the Radio rows.
+            // else reads the map (#1430). A load that needed no settling is
+            // read and left as it was. One that chose between two rows writes
+            // the settled map once, below: the choice rests on the retired
+            // tuning mode in the default operator's file, which the next
+            // ordinary operator save drops, so left unwritten the same key
+            // could run a different command after a restart (repair round 2).
+            int writesBeforeLoad = _writeCount;
             kData.Items = RetiredKeyScopes.Settle(kData.Items!,
                 () => _context.GetRetiredTuningMode(),
                 id => Lookup(id) != null,
                 id => GetDefaultKey(id)?.Key ?? Keys.None,
                 (a, b) => ScopesCollide(EffectiveScopeOf(a), EffectiveScopeOf(b)),
-                msg => Tracing.TraceLine(msg, System.Diagnostics.TraceLevel.Warning));
+                msg => Tracing.TraceLine(msg, System.Diagnostics.TraceLevel.Warning),
+                out bool settledOldModes);
 
             bool repairedCleanly = RepairSlippedKeyMap(kData.Items);
 
@@ -2810,6 +2814,17 @@ public class KeyCommands
                     Tracing.TraceLine("KeyCommands: repaired key map persisted — the file on disk"
                         + " is healed and the repair will not need to run again.",
                         System.Diagnostics.TraceLevel.Error);
+            }
+
+            // The settled old-mode map, written once so the choice no longer
+            // depends on the operator file. Every write above already carries
+            // the settled rows, so only a load that wrote nothing writes here.
+            if (settledOldModes && _writeCount == writesBeforeLoad)
+            {
+                if (Write())
+                    Tracing.TraceLine("KeyCommands: the settled key map is saved under current scopes;"
+                        + " the same keys run the same commands from now on.",
+                        System.Diagnostics.TraceLevel.Warning);
             }
         }
         catch (Exception ex)
@@ -2869,8 +2884,12 @@ public class KeyCommands
     //  Config persistence
     // ────────────────────────────────────────────────────────────────
 
+    /// <summary>How many times this map has been written; a load compares it.</summary>
+    private int _writeCount;
+
     private bool Write()
     {
+        _writeCount++;
         _context.Trace("KeyCommands write");
         Stream? cfgFile = null;
         try

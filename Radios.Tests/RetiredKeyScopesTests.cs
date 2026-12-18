@@ -84,7 +84,7 @@ public class RetiredKeyScopesTests
 
     private static KeyDefType[] Settle(KeyDefType[] rows, string? recorded, List<string>? trace = null) =>
         RetiredKeyScopes.Settle(rows, () => recorded, id => (int)id != 116,
-            id => (int)id == 2 ? Keys.F5 : Keys.None, LiveTogether, s => trace?.Add(s));
+            id => (int)id == 2 ? Keys.F5 : Keys.None, LiveTogether, s => trace?.Add(s), out _);
 
     [Fact]
     public void A_map_with_no_retired_row_is_returned_untouched_and_never_asks_the_operator_file()
@@ -92,9 +92,10 @@ public class RetiredKeyScopesTests
         var rows = new[] { RowOf(1, Keys.F21, null), RowOf(2, Keys.F21, null) };
         bool asked = false;
         var settled = RetiredKeyScopes.Settle(rows, () => { asked = true; return null; },
-            _ => true, _ => Keys.None, LiveTogether, _ => { });
+            _ => true, _ => Keys.None, LiveTogether, _ => { }, out bool settledAny);
         Assert.Same(rows, settled);
         Assert.False(asked);
+        Assert.False(settledAny);
     }
 
     [Theory]
@@ -139,6 +140,20 @@ public class RetiredKeyScopesTests
         Assert.Equal(2, settled.Length);
         Assert.Equal(kept, settled.Single(r => (int)r.Id == 1).Key);
         Assert.Contains(trace, t => t.Contains("saved twice") && t.Contains("F19") && t.Contains("F20"));
+    }
+
+    [Theory]
+    [InlineData(1, Keys.F21, 2, Keys.F21, true)]    // one key, two commands
+    [InlineData(1, Keys.F19, 1, Keys.F20, true)]    // one command, two rows
+    [InlineData(1, Keys.F19, 2, Keys.F20, false)]   // old rows that never met
+    public void Settling_says_whether_a_choice_was_made(int idA, Keys keyA, int idB, Keys keyB, bool chose)
+    {
+        var rows = new[] { RowOf(idA, keyA, "Classic"), RowOf(idB, keyB, "Modern") };
+
+        RetiredKeyScopes.Settle(rows, () => null, _ => true, _ => Keys.None, LiveTogether, _ => { },
+            out bool settledAny);
+
+        Assert.Equal(chose, settledAny);
     }
 
     [Fact]
