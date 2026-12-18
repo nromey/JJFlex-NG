@@ -359,24 +359,32 @@ public sealed class CheckHoldDirectionTests : IDisposable
     }
 
     /// <summary>
-    /// Codex's fifteenth recheck, failed typed send: a drive write whose writer
-    /// fails never reached the radio, so it is no evidence and leaves the bound
-    /// where the radio last put it. Round eleven's typed road recorded the
-    /// setter's own cache (-5) though no byte went, so after the radio reported
-    /// +5 a genuine lowering to 0 was refused. Now 0 goes, and +7 is still a raise.
+    /// Codex's fifteenth recheck, failed typed send: a drive write refused
+    /// before its writer was called never reached the radio, so it is no
+    /// evidence and leaves the bound where the radio last put it. Round
+    /// eleven's typed road recorded the setter's own cache (-5) though no byte
+    /// went, so after the radio reported +5 a genuine lowering to 0 was
+    /// refused. Now 0 goes, and +7 is still a raise.
+    /// <para>
+    /// Repair round thirteen: this used the fake's writer failure
+    /// (<c>FailEveryWriteOf</c>), which is now UNCERTAIN (the writer was
+    /// called; see <see cref="Round16_a_writer_failure_after_bytes_were_accepted_does_not_prove_nothing_went"/>),
+    /// so it moved to a refusal before the writer (<c>RefuseBeforeWriterOf</c>),
+    /// the case it describes.
+    /// </para>
     /// </summary>
     [Fact]
     public void A_typed_drive_whose_send_failed_leaves_the_bound_alone_and_a_later_genuine_lowering_goes()
     {
         using var c = new RadioCase();
         var x = Transverter(c, 5.0);
-        c.F.Vendor.Transport.FailEveryWriteOf = "xvtr set 0 max_power=-5";
+        c.F.Vendor.Transport.RefuseBeforeWriterOf = "xvtr set 0 max_power=-5";
         try
         {
             c.F.Rig.XvtrDrivePowerCentiDbm = -500;
             Drain(c);
         }
-        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        finally { c.F.Vendor.Transport.RefuseBeforeWriterOf = null; }
         Assert.Equal(0, Sent(c, "xvtr set 0 max_power=-5.00"));         // positive control: no byte of it went
         c.F.Vendor.Status("xvtr 0 max_power=5.00");
         Assert.Equal(5.0, x.MaxPower);
@@ -624,6 +632,46 @@ public sealed class CheckHoldDirectionTests : IDisposable
     }
 
     /// <summary>
+    /// A raw drive (the Loopback arrangement's road) moves the book, not the
+    /// cache. A typed drive's refusal, or its withdrawal before its writer,
+    /// then leaves the last word different from the cache, and the cache is
+    /// moved to it: the radio's acknowledged word, which its own echo of the
+    /// raw drive would have put there anyway.
+    /// </summary>
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("withdrawn")]
+    public void A_typed_drives_refusal_or_withdrawal_moves_the_cache_to_the_radios_last_word(string how)
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        FlexBase.SendReplyCommandRecorded(c.F.Vendor.Radio, (_, _, _) => { }, "xvtr set 0 max_power=-2.00", "a raw test road");
+        Assert.Equal(-2.0, Book(c).LastWord);                             // the raw drive, accepted
+        Assert.Equal(500, c.F.Rig.XvtrDrivePowerCentiDbm);                // the cache where it was
+        if (how == "refused")
+        {
+            var sequences = DrivesWithheld(c);
+            c.F.Rig.XvtrDrivePowerCentiDbm = 700;
+            Drain(c);
+            c.F.Vendor.Reply(sequences[0], 0x50000015, "");
+        }
+        else
+        {
+            c.F.Vendor.Transport.RefuseBeforeWriterOf = "xvtr set 0 max_power=7";
+            try
+            {
+                c.F.Rig.XvtrDrivePowerCentiDbm = 700;
+                Drain(c);
+            }
+            finally { c.F.Vendor.Transport.RefuseBeforeWriterOf = null; }
+            Assert.Equal(0, Sent(c, "xvtr set 0 max_power=7.00"));       // positive control: it never went
+        }
+        Assert.Empty(Book(c).Pending);
+        Assert.Equal(-200, c.F.Rig.XvtrDrivePowerCentiDbm);
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
     /// Two accepted drives: the readback is each acknowledged word as it comes,
     /// while the hold's bound stays the lowest of the last word and what is
     /// still pending (+5 while +7 waits: a held +6 is a raise, +4 a lowering).
@@ -700,6 +748,97 @@ public sealed class CheckHoldDirectionTests : IDisposable
         c.F.Vendor.ReplyOk(sequences[0]);
         Assert.Equal(5.0, TransverterDriveEvidence.On(old).Of(0).LastWord);   // the old book heard it
         Assert.Equal(0, c.F.Rig.XvtrDrivePowerCentiDbm);                   // the cache did not
+        GC.KeepAlive(x);
+    }
+
+    // ── Repair round thirteen, Step 3: a writer that was called and failed proves nothing ──
+
+    /// <summary>
+    /// Codex's sixteenth recheck, probe
+    /// <c>Round16_a_writer_failure_after_bytes_were_accepted_does_not_prove_nothing_went</c>:
+    /// the typed -5's bytes reach the radio, then its writer reports a failure;
+    /// the radio accepts -5. Round twelve withdrew the -5 on the failure, so
+    /// its later acceptance was no evidence, the cache stayed +5, and under a
+    /// hold +3 went as a "lowering" from +5 while the radio was at -5.
+    /// </summary>
+    [Fact]
+    public void Round16_a_writer_failure_after_bytes_were_accepted_does_not_prove_nothing_went()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        c.F.Vendor.Transport.FailAfterBytesOf = "xvtr set 0 max_power=-5";
+        try
+        {
+            c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+            Drain(c);
+        }
+        finally { c.F.Vendor.Transport.FailAfterBytesOf = null; }
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-5.00"));          // positive control: its bytes went
+        Assert.Single(Book(c).Pending);                                   // kept: the writer was called
+        c.F.Vendor.ReplyOk(c.F.Vendor.LastSequence);
+        Assert.Equal(-5.0, Book(c).LastWord);
+        Assert.Equal(-500, c.F.Rig.XvtrDrivePowerCentiDbm);
+        using var held = new Held(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 300;
+        Drain(c);
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=3.00"));
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// A writer that failed with nothing on the wire (the fake's
+    /// <c>FailEveryWriteOf</c>) is just as uncertain from here: the -5 bounds
+    /// the hold until a reply that never comes, and a new connection drops it.
+    /// </summary>
+    [Fact]
+    public void An_uncertain_drive_bounds_the_hold_until_the_connection_changes()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        c.F.Vendor.Transport.FailEveryWriteOf = "xvtr set 0 max_power=-5";
+        try
+        {
+            c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+            Drain(c);
+        }
+        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=-5.00"));          // nothing appended
+        Assert.Equal(-5.0, Book(c).Bound);
+        using (new Held(c))
+        {
+            c.F.Rig.XvtrDrivePowerCentiDbm = 300;
+            c.F.Rig.XvtrDrivePowerCentiDbm = -600;
+            Drain(c);
+            Assert.Equal(0, Sent(c, "xvtr set 0 max_power=3.00"));       // a raise from -5
+            Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-6.00"));
+        }
+        c.F.Vendor.Transport.Reconnect();
+        Assert.Empty(Book(c).Pending);
+        Assert.Null(Book(c).LastWord);
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// A drive refused by a pinned step's question at the bytes, after its
+    /// admission, never reached its writer: withdrawn, as a refusal before
+    /// admission is. Only the step's counted question tells it from a writer
+    /// failure, which the pin reports alike.
+    /// </summary>
+    [Fact]
+    public void A_drive_refused_by_its_steps_question_at_the_bytes_is_withdrawn()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        var connection = c.F.Vendor.Radio.CurrentCommandConnection;
+        string? why = c.F.Rig.StepOnPinnedTarget(c.F.Vendor.Radio, connection, () =>
+        {
+            FlexBase.SendReplyCommandRecorded(c.F.Vendor.Radio, (_, _, _) => { }, "xvtr set 0 max_power=-5.00", "a raw test road");
+            return null;
+        }, atTheBytes: () => "not now (test)");
+        Assert.Equal("not now (test)", why);                              // positive control: refused at the bytes
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=-5.00"));
+        Assert.Empty(Book(c).Pending);
+        Assert.Null(Book(c).Bound);
         GC.KeepAlive(x);
     }
 

@@ -503,6 +503,13 @@ public sealed class CheckHoldBandTests : IDisposable
         }
     }
 
+    /// <remarks>
+    /// Repair round thirteen: the "failed" case used the fake's writer failure
+    /// (<c>FailEveryWriteOf</c>), which is now uncertain and kept (see
+    /// <see cref="A_tune_whose_writer_failed_is_kept_until_its_reply_or_a_new_connection"/>);
+    /// it now refuses before the writer (<c>RefuseBeforeWriterOf</c>), the
+    /// "never written" this control names.
+    /// </remarks>
     [Theory]
     [InlineData("refused")]
     [InlineData("failed")]
@@ -510,10 +517,10 @@ public sealed class CheckHoldBandTests : IDisposable
     {
         using var c = NewCase(out _);
         TransmitSliceTunesUnanswered(c);
-        if (how == "failed") c.F.Vendor.Transport.FailEveryWriteOf = "slice tune 1 7.1";
+        if (how == "failed") c.F.Vendor.Transport.RefuseBeforeWriterOf = "slice tune 1 7.1";
         int seq;
         try { seq = FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"); }
-        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        finally { c.F.Vendor.Transport.RefuseBeforeWriterOf = null; }
         if (how == "refused") c.F.Vendor.Reply(seq, 0x50000015, "");
         else Assert.Equal(0, Sent(c, "slice tune 1 7.100000"));            // positive control: no byte of it went
         var tunes = SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1);
@@ -521,6 +528,65 @@ public sealed class CheckHoldBandTests : IDisposable
         Assert.Null(tunes.LastWord);
         using (new Held(c))
             Assert.Null(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+    }
+
+    /// <summary>
+    /// Repair round thirteen, Step 3: a tune whose writer was called and then
+    /// failed may have reached the radio. Its evidence is kept: unresolved, so
+    /// a held tune of the transmit slice to 14.250 is refused, until its own
+    /// reply (here an acceptance, the radio at 7.1) or a new connection.
+    /// Round twelve withdrew it, and 14.250 went.
+    /// </summary>
+    [Theory]
+    [InlineData("bytes went", "reply")]
+    [InlineData("nothing went", "new connection")]
+    public void A_tune_whose_writer_failed_is_kept_until_its_reply_or_a_new_connection(string wire, string ends)
+    {
+        using var c = NewCase(out _);
+        TransmitSliceTunesUnanswered(c);
+        if (wire == "bytes went") c.F.Vendor.Transport.FailAfterBytesOf = "slice tune 1 7.1";
+        else c.F.Vendor.Transport.FailEveryWriteOf = "slice tune 1 7.1";
+        try { FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "slice tune 1 7.100000", "a raw test road"); }
+        finally { c.F.Vendor.Transport.FailAfterBytesOf = null; c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        Assert.Equal(wire == "bytes went" ? 1 : 0, Sent(c, "slice tune 1 7.100000"));   // positive control
+        Assert.Single(SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1).Unresolved);
+        using (new Held(c))
+            Assert.NotNull(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+        if (ends == "reply") c.F.Vendor.ReplyOk(c.F.Vendor.LastSequence);
+        else c.F.Vendor.Transport.Reconnect();
+        var tunes = SliceTuneEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(1);
+        Assert.Empty(tunes.Unresolved);
+        Assert.Equal(ends == "reply" ? 7.1 : (double?)null, tunes.LastWord);
+    }
+
+    /// <summary>
+    /// A memory recall whose writer failed is uncertain too: the band stays
+    /// unknown (it may have run), and its later acceptance and a report after
+    /// it settle the slice as for any recall. Refused before its writer, it is
+    /// dropped at once.
+    /// </summary>
+    [Theory]
+    [InlineData("writer failed")]
+    [InlineData("refused before its writer")]
+    public void A_recall_whose_writer_failed_keeps_the_band_unknown_and_one_refused_before_it_is_dropped(string how)
+    {
+        using var c = NewCase(out _);
+        if (how == "writer failed") c.F.Vendor.Transport.FailAfterBytesOf = "memory apply 3";
+        else c.F.Vendor.Transport.RefuseBeforeWriterOf = "memory apply 3";
+        try { FlexBase.SendReplyCommandRecorded(c.F.Vendor.Radio, (_, _, _) => { }, "memory apply 3", "a raw test road"); }
+        finally { c.F.Vendor.Transport.FailAfterBytesOf = null; c.F.Vendor.Transport.RefuseBeforeWriterOf = null; }
+        var connection = c.F.Vendor.Radio.CurrentCommandConnection;
+        if (how != "writer failed")
+        {
+            Assert.Equal(0, Sent(c, "memory apply 3"));
+            Assert.False(SliceTuneEvidence.On(connection).BandUnknown(1));
+            return;
+        }
+        Assert.Equal(1, Sent(c, "memory apply 3"));
+        Assert.True(SliceTuneEvidence.On(connection).BandUnknown(1));
+        c.F.Vendor.ReplyOk(c.F.Vendor.LastSequence);
+        c.F.Vendor.Status("slice 1 RF_frequency=14.300000");
+        Assert.False(SliceTuneEvidence.On(connection).BandUnknown(1));
     }
 
     [Fact]
