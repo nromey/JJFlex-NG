@@ -8998,7 +8998,19 @@ namespace Radios
             // withholds it there. The same question COMMITS the key to its bytes
             // (repair round four), so a check that stops waiting for it can revoke
             // it first, and then it is never written (OwnKeyWrittenAsync).
-            Func<string> claimAtTheBytes = powerClaim == null ? null : () => powerClaim.CommitKeyAtTheBytes();
+            Func<string> claimAtTheBytes = powerClaim == null ? null : () =>
+            {
+                string refused = powerClaim.CommitKeyAtTheBytes();
+                // Admitted: marked here, at the bytes, under the write gate
+                // (repair round eleven, Codex's fourteenth recheck, blocking 3).
+                // Until this round the mark was taken before the key waited at
+                // the gate, so a TRANSMITTING and a READY the radio sent while it
+                // waited read as this key's carrier risen and ended, and the hold
+                // ended before the key's own carrier began. Memory only.
+                if (refused == null)
+                    key.MarkAtTheBytes(InterlockReports.Sequence, CheckKeyEarlierReportsMayFollow(key, keyedConnection as CommandConnection));
+                return refused;
+            };
             if (powerClaim != null) NoteKeyPowerClaim(key, powerClaim);
             // The automatic tuner's own queued key (#1444, repair round eight,
             // Codex's eleventh recheck): marked as the tuner's here, it asks at
@@ -9069,8 +9081,11 @@ namespace Radios
                         // Mox rises only on the radio's own interlock report, and
                         // with it ours. The OFF is forced, as ever, by _ownKeyRequested.
                         // Marked just before it goes out (repair round five): only
-                        // the radio's reports after this can confirm the key.
-                        key.MarkConfirmation(InterlockReports.Sequence, withReply: powerClaim != null);
+                        // the radio's reports after this can confirm the key. A
+                        // check's key is marked at its bytes instead (repair round
+                        // eleven, claimAtTheBytes above), so its mark is never taken
+                        // before it waits at the transport's gate.
+                        if (powerClaim == null) key.MarkConfirmation(InterlockReports.Sequence, withReply: false);
                         // FlexLib's count of Mox reports before its setter caches
                         // on (repair round ten): a put-back respects any newer one.
                         long moxReportsBefore = powerClaim == null ? MoxReportsOf(keyedOn) : -1;
@@ -13087,20 +13102,18 @@ namespace Radios
                     _lbDriveBand.MaxPower.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                     System.Globalization.CultureInfo.InvariantCulture);
                 var band = _lbDriveBand;
-                // The arrangement's claim records the drive it sets (#1444, repair
-                // round ten, Codex's thirteenth recheck, blocking 2): the raw write
-                // below is answered by a reply and never reaches FlexLib's cache, so
-                // the hold judges a later drive against this -10 dBm, not the cache.
-                var driveClaim = LoopbackPowerClaim;
+                // The drive the arrangement sets is evidence on the connection
+                // (#1444, repair rounds ten and eleven): the raw write below is
+                // answered by a reply and never reaches FlexLib's cache, so the
+                // hold judges a later drive against this -10 dBm, not the cache,
+                // whichever claim is open then (TransverterDriveEvidence).
                 if (confirmedPriorFullDuplex.HasValue)
                 {
                     if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
-                        $"xvtr set {band.Index} max_power=-10", "transverter drive setup",
-                        () => driveClaim?.OwnDriveSent(band.Index, -10.0)).ConfigureAwait(false))
+                        $"xvtr set {band.Index} max_power=-10", "transverter drive setup").ConfigureAwait(false))
                         throw new InvalidOperationException("xvtr-drive-setup-unconfirmed");
-                    driveClaim?.OwnDriveAccepted(band.Index, -10.0);
                 }
-                else q.Enqueue((FunctionDel)(() => { driveClaim?.OwnDriveSent(band.Index, -10.0); band.MaxPower = -10.0; }), "LoopbackDrive");
+                else q.Enqueue((FunctionDel)(() => WriteTransverterDrive(arrangementRadio, band, -10.0, "the Loopback arrangement")), "LoopbackDrive");
             }
 
             foreach (var saved in _lbSavedMutes)
@@ -13245,11 +13258,13 @@ namespace Radios
                     !ReferenceEquals(radio.CurrentCommandConnection, connection))
                     throw new InvalidOperationException("loopback-connection-changed");
                 beforeSend?.Invoke();
-                int sent = radio.SendReplyCommand((sequence, code, response) =>
+                // Recorded (#1444, repair round eleven): a drive this writes is
+                // evidence on the connection from before its bytes to its reply.
+                int sent = SendReplyCommandRecorded(radio, (sequence, code, response) =>
                 {
                     Tracing.TraceLine($"Loopback {purpose}: reply {sequence} {code:X8} {response}", TraceLevel.Info);
                     reply.TrySetResult(code == 0);
-                }, command);
+                }, command, "Loopback " + purpose);
                 Tracing.TraceLine($"Loopback {purpose}: sent {sent} {command}", TraceLevel.Info);
             }).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(ListenbackConfirmationWait);
@@ -13514,7 +13529,7 @@ namespace Radios
                     var band = driveBand;
                     double dbm = savedDriveDbm;
                     return RestoreWritesAtReceiveAsync("loopback transverter drive",
-                        () => EnqueueSettingWrite((FunctionDel)(() => { band.MaxPower = dbm; }),
+                        () => EnqueueSettingWrite((FunctionDel)(() => WriteTransverterDrive(theRadio, band, dbm, "the Loopback drive restore")),
                             RadioWrite("xvtr-drive", "xvtr set " + band.Index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " max_power="
                                 + dbm.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
                                 "xvtr " + band.Index.ToString(System.Globalization.CultureInfo.InvariantCulture), "max_power",

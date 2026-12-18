@@ -205,6 +205,58 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    /// <summary>
+    /// Repair round eleven (#1444, Codex's fourteenth recheck, blocking 3): the
+    /// radio reports a software key TRANSMITTING and then READY while the
+    /// check's own xmit 1 waits at the transport's write gate. Round ten marked
+    /// the key before that wait, so those two reports read as the check's
+    /// carrier risen and ended: the hold was over with the check's own carrier
+    /// not yet begun, and Home's 100 went out under it. Marked at the bytes,
+    /// they are before the mark: the hold stands, and only the radio's report
+    /// after the bytes confirms the key.
+    /// </summary>
+    [Fact]
+    public void Codexs_transmitting_and_ready_reported_while_the_checks_key_waits_at_the_gate_never_end_its_hold()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            b.RadioKeys = null;                                           // the radio's report of this key comes later, below
+            bool reportedAtTheGate = false;
+            b.R.Transport.AtTheGate = msg =>
+            {
+                if (reportedAtTheGate || !msg.Contains("|xmit 1", StringComparison.Ordinal)) return;
+                reportedAtTheGate = true;
+                b.R.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Transmitting, b.OurSoftwareKey);
+                b.R.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Ready);
+            };
+            bool heldAfterTheBytes = false, raisedAfterTheBytes = true;
+            bool keyed = b.Start(afterKey: () =>
+            {
+                heldAfterTheBytes = b.Rig.CheckHoldsTransmitter;
+                // Codex's probe: Home's 100, with the radio's own report of the key still to come.
+                b.Rig.OperatorWriteRefusedByCheck(() => b.Rig.XmitPower = 100);
+                b.R.RunQueued();
+                raisedAfterTheBytes = b.Commands.Contains("transmit set rfpower=100");
+                // The radio's own report of the check's key, after its bytes.
+                b.R.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Transmitting, b.OurSoftwareKey);
+            });
+
+            Assert.True(reportedAtTheGate);                                // positive control: the reports came at the gate
+            Assert.Equal(1, b.Count("xmit 1"));
+            Assert.True(heldAfterTheBytes, "the reports sent while the key waited at the gate ended the check's hold");
+            Assert.False(raisedAfterTheBytes, "Home's 100 went out under the check's hold");
+            Assert.True(keyed, "the check did not key on the radio's report after its bytes: " + string.Join(" / ", b.Commands));
+            Assert.True(b.Rig.CheckHoldsTransmitter);
+            Assert.True(b.Rig.OperatorWriteRefusedByCheck(() => b.Rig.XmitPower = 100), "Home's 100 was not refused");
+            b.R.RunQueued();
+            Assert.DoesNotContain("transmit set rfpower=100", b.Commands);
+            // Control: the radio's own report of the carrier ending, after the bytes, does end it.
+            b.R.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Ready);
+            Assert.False(b.Rig.CheckHoldsTransmitter, "the carrier's own end after its bytes did not end the hold");
+        });
+    }
+
     [Fact]
     public void Control_with_no_check_push_to_talk_keys_and_releases()
     {

@@ -83,7 +83,12 @@ internal sealed class LoopbackSliceResources
         SavedFrequency = Slice.Freq;
         SavedMode = Slice.DemodMode;
         SavedPanCenter = Pan.CenterFreq;
+        double before = Slice.Freq;
         Slice.Freq = transmitMhz;
+        // A typed tune of ours is evidence of where the slice may be (#1444,
+        // repair round eleven); FlexLib's setter sends only when its cache moves.
+        if (Slice.Freq != before)
+            SliceTuneEvidence.TypedWritten(Slice.Radio?.CurrentCommandConnection, Slice.Index, Slice.Freq, "the Loopback ears' tune");
         Slice.DemodMode = transmit.DemodMode;
         Slice.RXAnt = antenna;
         return true;

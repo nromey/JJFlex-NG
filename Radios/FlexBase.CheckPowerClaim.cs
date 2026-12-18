@@ -323,8 +323,6 @@ public sealed class CheckPowerClaim
             if (FlexBase.CheckHoldRefusalOn(radio, null, change.Value, whateverItWrites, route + ": " + command.Trim()) is { } held)
                 return held;
             try { PowerRouteNoticed?.Invoke(radio, command.Trim(), change.Value, whateverItWrites); } catch { }
-            // A drive of ours that passed is the hold's evidence from here (repair round ten).
-            DriveOfOursSent(radio, change.Value);
             CheckPowerClaim[] live;
             lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
             foreach (var claim in live) claim.OnCommandGoingOut(change.Value, command.Trim(), route, whateverItWrites);
@@ -450,21 +448,20 @@ public sealed class CheckPowerClaim
     /// <summary>
     /// The drive the hold judges a transverter drive change against, in dBm, on
     /// transverter <paramref name="index"/> of this claim's radio, or null when
-    /// the radio holds no such transverter (repair rounds nine and ten). Call
+    /// the radio holds no such transverter (repair rounds nine to eleven). Call
     /// holding <see cref="_gate"/>.
     /// </summary>
     /// <remarks>
-    /// The LOWEST of two pieces of evidence (repair round ten, Codex's
-    /// thirteenth recheck, blocking 2): FlexLib's <c>Xvtr.MaxPower</c>, and the
-    /// lowest drive of ours this claim has seen go out or be accepted on that
-    /// transverter (<see cref="_driveOurs"/>). FlexLib's cache alone is not
-    /// evidence of the drive in force: its setter caches before it sends, and
-    /// a raw <c>xvtr set N max_power=</c> answered by a reply with no status
-    /// (the off-air arrangement's own -10 dBm) never reaches it at all. So with
-    /// the cache at +5 dBm and the check's accepted -10, a later -5 dBm read as
-    /// a lowering and went out: a 5 dB raise. During a claim's life the drive
-    /// only goes down (every raise is refused), so the lowest drive of ours is
-    /// never above the radio's, and taking the lower of the two refuses more,
+    /// The LOWEST of FlexLib's <c>Xvtr.MaxPower</c> and the connection's
+    /// evidence (<see cref="TransverterDriveEvidence"/>, repair round eleven,
+    /// Codex's fourteenth recheck, blocking 1). FlexLib's cache alone is not
+    /// evidence of the drive in force: its setter caches before it sends, a
+    /// raw <c>xvtr set N max_power=</c> answered by a reply with no status never
+    /// reaches it, and an older report can put it back over a lowering of ours.
+    /// Round ten kept the evidence in the claim, from the claim's opening, so
+    /// a drive of ours written before the claim opened was not seen; the
+    /// evidence now lives on the connection, from the write until the radio
+    /// resolves it or the connection changes. Taking the lower refuses more,
     /// never less.
     /// </remarks>
     private double? DriveInForce(int index)
@@ -473,59 +470,10 @@ public sealed class CheckPowerClaim
         try { cache = Radio.FindXvtrByIndex(index)?.MaxPower; }
         catch { cache = null; }
         if (cache is not double inForce) return null;
-        if (_driveOurs.TryGetValue(index, out double ours) && ours < inForce) inForce = ours;
+        // The connection's evidence (repair round eleven), one lock-free read:
+        // every drive of ours written and unresolved, and the radio's last word.
+        if (TransverterDriveEvidence.On(Connection).Bound(index) is double evidence && evidence < inForce) inForce = evidence;
         return inForce;
-    }
-
-    // The lowest transverter drive of ours, per transverter index, seen since
-    // this claim opened (repair round ten): the check's own accepted drive
-    // (OwnDriveAccepted), any drive of ours sent and not yet known to the
-    // radio's report (OwnDriveSent, DriveOfOursSent). Never removed while the
-    // claim lives: a drive of ours that the radio then refused only keeps the
-    // hold stricter. Guarded by _gate.
-    private readonly System.Collections.Generic.Dictionary<int, double> _driveOurs = new();
-
-    /// <summary>
-    /// A transverter drive of ours, <paramref name="dbm"/> on transverter
-    /// <paramref name="index"/>, is being handed to the transport now (repair
-    /// round ten): from here the radio may be at it, so the hold judges a later
-    /// drive against it too. For the check's own raw drive write, which no
-    /// notice sees; every noticed drive is recorded by <see cref="DriveOfOursSent"/>.
-    /// </summary>
-    internal void OwnDriveSent(int index, double dbm)
-    {
-        lock (_gate) NoteDriveLocked(index, dbm, "sent");
-    }
-
-    /// <summary>
-    /// The radio accepted the check's own drive, <paramref name="dbm"/> on
-    /// transverter <paramref name="index"/>, by its reply (repair round ten):
-    /// the drive this claim holds there, whatever FlexLib's cache says.
-    /// </summary>
-    internal void OwnDriveAccepted(int index, double dbm)
-    {
-        lock (_gate) NoteDriveLocked(index, dbm, "accepted by the radio");
-    }
-
-    private void NoteDriveLocked(int index, double dbm, string how)
-    {
-        if (_driveOurs.TryGetValue(index, out double was) && was <= dbm) return;
-        _driveOurs[index] = dbm;
-        Tracing.TraceLine("Check power " + Name + ": transverter " + index.ToString(CultureInfo.InvariantCulture) + " drive "
-            + dbm.ToString("0.00", CultureInfo.InvariantCulture) + " dBm " + how + "; the hold judges a drive change against it",
-            System.Diagnostics.TraceLevel.Info);
-    }
-
-    /// <summary>
-    /// A drive change of ours passed the hold and is about to go out on
-    /// <paramref name="radio"/> (repair round ten): every claim that holds the
-    /// transmitter there, open or held by its check's key, records it, so a
-    /// later change is judged against the lower of it and FlexLib's cache.
-    /// </summary>
-    private static void DriveOfOursSent(Radio radio, PowerRoute.Change change)
-    {
-        if (change.Drive is not double dbm || change.DriveIndex is not int index) return;
-        foreach (var claim in FlexBase.ClaimsHoldingOn(radio)) claim.OwnDriveSent(index, dbm);
     }
 
     /// <summary>A transmit power setting that lowers what the check holds, or keeps it at or under the promise.</summary>
@@ -1563,7 +1511,48 @@ public partial class FlexBase
         // A power or route command an Audio Check's hold refuses is not sent
         // (repair round eight): 0, as for any send that did not go.
         if (CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites) != null) return 0;
-        return radio.SendReplyCommand(handler, command);
+        return SendReplyCommandRecorded(radio, handler, command, route);
+    }
+
+    /// <summary>
+    /// Send <paramref name="command"/> through FlexLib's public reply-bearing
+    /// path with the safety evidence it writes recorded (#1444, repair round
+    /// eleven): a transverter drive (<see cref="TransverterDriveEvidence"/>) or
+    /// a slice tune (<see cref="SliceTuneEvidence"/>), from before its bytes
+    /// until the radio resolves it, its reply resolving it ahead of
+    /// <paramref name="handler"/>. No hold is asked here: the noticed send asks
+    /// first, and a send that is never a power route (a Listenback listener's
+    /// own tune) comes here directly. Returns FlexLib's sequence number (0 when
+    /// not sent).
+    /// </summary>
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road)
+    {
+        var connection = radio.CurrentCommandConnection;
+        long drive = CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr }
+            ? TransverterDriveEvidence.RawWriting(connection, xvtr, dbm, road) : 0;
+        long tune = SliceTuneEvidence.ParseTune(command, out int slice, out double mhz)
+            ? SliceTuneEvidence.Writing(connection, slice, mhz, road) : 0;
+        ReplyHandler send = drive == 0 && tune == 0 ? handler : (seq, code, text) =>
+        {
+            TransverterDriveEvidence.Answered(connection, drive, code == 0);
+            SliceTuneEvidence.Answered(connection, slice, tune, code == 0, text);
+            handler?.Invoke(seq, code, text);
+        };
+        int sequence;
+        try { sequence = radio.SendReplyCommand(send, command); }
+        catch
+        {
+            // Whether the bytes went is not known: kept, and written as of now.
+            SliceTuneEvidence.WriteReturned(connection, slice, tune);
+            throw;
+        }
+        if (sequence == 0)
+        {
+            TransverterDriveEvidence.Withdrawn(connection, drive);
+            SliceTuneEvidence.Withdrawn(connection, slice, tune);
+        }
+        else SliceTuneEvidence.WriteReturned(connection, slice, tune);
+        return sequence;
     }
 
     /// <summary>
@@ -1694,7 +1683,11 @@ public partial class FlexBase
     // up on it to revoke it. Weak, so a key nobody holds takes its entry with it.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, CheckPowerClaim> s_keyClaims = new();
 
-    private static void NoteKeyPowerClaim(OwnKey key, CheckPowerClaim claim) => s_keyClaims.AddOrUpdate(key, claim);
+    private static void NoteKeyPowerClaim(OwnKey key, CheckPowerClaim claim)
+    {
+        s_keyClaims.AddOrUpdate(key, claim);
+        s_keysThatMayHold[key] = claim;
+    }
 
     private static CheckPowerClaim? KeyPowerClaimOf(OwnKey key) => s_keyClaims.TryGetValue(key, out var claim) ? claim : null;
 
@@ -1756,9 +1749,15 @@ public partial class FlexBase
                         + ", a refusal; not confirmed", System.Diagnostics.TraceLevel.Warning);
                     return false;
                 }
+                // The mark is a check key's bytes (repair round eleven). With an
+                // earlier carrier not reported ended then, a TRANSMITTING after
+                // the mark may be that carrier's late report; only one after a
+                // receive after the mark is this key's.
                 long mark = key.ConfirmMark;
                 if (state != OwnKey.Asked && mark >= 0 && (!key.ExpectsReply || key.Reply == 0)
-                    && InterlockReports.TransmittingReportedSince(key.Connection, mark, OwnClientHandle))
+                    && (key.EarlierReportsMayFollow
+                        ? InterlockReports.TransmittingAfterReceiveSince(key.Connection, mark, OwnClientHandle)
+                        : InterlockReports.TransmittingReportedSince(key.Connection, mark, OwnClientHandle)))
                     return true;
                 long left = deadline - Environment.TickCount64;
                 if (left <= 0)

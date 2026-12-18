@@ -366,6 +366,73 @@ public sealed class CheckHoldKeysTests : IDisposable
         Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());           // never ended, so it holds
     }
 
+    /// <summary>
+    /// Repair round eleven (Codex's fourteenth recheck, blocking 3): the radio's
+    /// interlock lines name no carrier. When the check's key reaches its bytes
+    /// with the radio's last report on the connection a TRANSMITTING (an earlier
+    /// carrier not yet reported ended), a TRANSMITTING and a READY after the mark
+    /// may both be that carrier's late reports, so they end nothing: the hold
+    /// lasts until the check's own OFF is written.
+    /// </summary>
+    [Fact]
+    public void A_check_key_marked_while_an_earlier_carrier_was_unreported_ended_holds_until_its_own_OFF()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));   // an earlier carrier, not reported ended
+        var key = CheckKeyOnTheAir(c, held, radioReportsIt: false);
+        Assert.True(key.EarlierReportsMayFollow);                       // positive control: marked as such at its bytes
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        c.F.Vendor.Status("interlock state=READY");
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());           // the earlier carrier's end, maybe: nothing ended
+        Assert.True(c.F.Rig.RefusedWhileCheckHolds("a test's power", new CheckPowerClaim.PowerRoute.Change(100, null, null)));
+        c.F.Rig.Transmit = false;                                       // the check's own OFF
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xmit 0"));
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+    }
+
+    [Fact]
+    public void Control_a_check_key_marked_after_a_receive_report_ends_on_its_own_carriers_reports()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        c.F.Vendor.Status("interlock state=READY");                     // the earlier carrier reported ended
+        var key = CheckKeyOnTheAir(c, held, radioReportsIt: false);
+        Assert.False(key.EarlierReportsMayFollow);
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        Assert.NotNull(c.F.Rig.CheckHoldingTransmitterWhy());
+        c.F.Vendor.Status("interlock state=READY");
+        Assert.Null(c.F.Rig.CheckHoldingTransmitterWhy());
+        c.F.Rig.Transmit = false;
+        Drain(c);
+    }
+
+    /// <summary>
+    /// The rise, for the same key (repair round eleven): with an earlier carrier
+    /// unreported ended at the bytes, a TRANSMITTING after the mark does not
+    /// confirm the check's key; one after a receive after the mark does.
+    /// </summary>
+    [Fact]
+    public void A_check_key_marked_while_an_earlier_carrier_was_unreported_ended_is_confirmed_only_after_a_receive()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        c.F.Rig.CheckKeyConfirmWait = TimeSpan.FromMilliseconds(150);
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        var key = CheckKeyOnTheAir(c, held, radioReportsIt: false);
+        Assert.True(key.EarlierReportsMayFollow);
+        key.NoteReply(0);
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        Assert.False(c.F.Rig.OwnKeyConfirmedAsync(key).GetAwaiter().GetResult(), "a TRANSMITTING that may be the earlier carrier's confirmed the check's key");
+        c.F.Vendor.Status("interlock state=READY");
+        c.F.Vendor.Status(OurSoftwareKeyTransmitting + RigOnVendorRadio.OurHandle.ToString("X8"));
+        Assert.True(c.F.Rig.OwnKeyConfirmedAsync(key).GetAwaiter().GetResult());
+        c.F.Rig.Transmit = false;
+        Drain(c);
+    }
+
     [Fact]
     public void Control_a_receive_report_with_no_transmitting_report_of_our_key_before_it_ends_nothing()
     {

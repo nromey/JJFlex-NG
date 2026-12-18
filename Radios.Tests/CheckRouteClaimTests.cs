@@ -1030,4 +1030,56 @@ public sealed class CheckRouteClaimTests : IDisposable
             r.Drain();
         }
     }
+
+    // ── Repair round eleven, Step 1: the drive evidence lives on the connection ──
+
+    [Fact]
+    public async Task Codexs_remade_claim_still_sees_the_arrangements_earlier_drive_lowering()
+    {
+        // ReassertArrangedPowerAsync makes a fresh claim for a new start. Round
+        // ten's evidence lived in the arrangement's first claim, so the new one
+        // judged -5 against FlexLib's +5 and let it go.
+        using var r = new RouteRadio("AU-520");
+        var x = ValidTransverter(r, 5.0);
+        Assert.True(await r.OffAir());
+        Assert.Contains("xvtr set 0 max_power=-10", r.Commands);   // positive control: the arrangement's raw drive, answered
+        var first = r.Rig.LoopbackPowerClaim;
+        Assert.True(await r.OffAir());                                // arranged already: the 1 W asked again, a fresh claim
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.NotNull(claim);
+        Assert.NotSame(first, claim);
+        Assert.Equal(5.0, x.MaxPower);                                // FlexLib's cache never saw the -10
+        using (r.Rig.KeyBoundToPowerClaim(claim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);
+        r.C.F.Vendor.Status("interlock state=TRANSMITTING source=SW");
+        Assert.NotNull(r.Rig.CheckHoldingTransmitterWhy());
+        r.Rig.XvtrDrivePowerCentiDbm = -500;
+        r.Drain();
+        Assert.DoesNotContain(r.Commands, c => c.StartsWith("xvtr set 0 max_power=-5", StringComparison.Ordinal));
+        r.Rig.Transmit = false;
+        r.Drain();
+    }
+
+    [Fact]
+    public async Task Control_a_report_above_the_accepted_lowering_is_the_radios_word_and_a_genuine_lowering_from_it_goes()
+    {
+        // The radio accepted the check's -10 by its reply; a report after that
+        // reply of +3 is a later change, so 0 dBm is a lowering from it.
+        var (r, x) = await OffAirKeyedOverAStaleDriveCache(radioReportsTheDrive: false);
+        using (r)
+        {
+            r.C.F.Vendor.Status("xvtr 0 max_power=3.00");
+            Assert.Equal(3.0, x.MaxPower);
+            r.Rig.XvtrDrivePowerCentiDbm = 0;
+            r.Drain();
+            Assert.Contains("xvtr set 0 max_power=0.00", r.Commands);
+            r.Rig.XvtrDrivePowerCentiDbm = 300;
+            r.Drain();
+            Assert.Equal(1, r.Commands.Count(c => c == "xvtr set 0 max_power=0.00"));
+            Assert.DoesNotContain("xvtr set 0 max_power=3.00", r.Commands);   // and the raise back is still refused
+            r.Rig.Transmit = false;
+            r.Drain();
+        }
+    }
 }

@@ -83,23 +83,6 @@ public partial class FlexBase
             yield return (keyClaim, key.State == OwnKey.Asked ? "the check's own key is asked" : "the check's own key is on the air");
     }
 
-    /// <summary>
-    /// Every claim that holds the transmitter on <paramref name="radio"/>'s
-    /// current connection, of any rig, each once (repair round ten): the claims
-    /// a drive of ours going out is recorded in (<c>CheckPowerClaim.DriveOfOursSent</c>).
-    /// </summary>
-    internal static System.Collections.Generic.List<CheckPowerClaim> ClaimsHoldingOn(Radio radio)
-    {
-        var claims = new System.Collections.Generic.List<CheckPowerClaim>();
-        object? connection;
-        try { connection = radio.CurrentCommandConnection; }
-        catch { return claims; }
-        if (connection == null) return claims;
-        foreach (var (claim, _) in HoldsOn(radio, null, connection))
-            if (!claims.Exists(c => ReferenceEquals(c, claim))) claims.Add(claim);
-        return claims;
-    }
-
     /// <summary>The check keys that still hold the transmitter on <paramref name="connection"/> (see <see cref="HoldsOn"/>).</summary>
     private static System.Collections.Generic.List<(OwnKey Key, CheckPowerClaim Claim)> HeldKeyClaimsOn(Radio radio, FlexBase? rig, object connection)
     {
@@ -149,7 +132,13 @@ public partial class FlexBase
         // Terminal (repair round ten): once the radio has reported this key's
         // carrier ended, it stays ended, whatever transmits after it.
         if (s_checkCarrierEnded.TryGetValue(key, out _)) return false;
-        if (key.State == OwnKey.OnWritten && key.ConfirmMark >= 0
+        // The end is read from the reports only when nothing before the key's
+        // bytes can still be reported after them (repair round eleven): the
+        // radio's interlock lines name no carrier, so with an earlier carrier of
+        // ours not yet reported ended at the bytes, a TRANSMITTING and a receive
+        // after the mark may be that carrier's late reports. Then the hold lasts
+        // until the check's own OFF is written or the connection changes.
+        if (key.State == OwnKey.OnWritten && key.ConfirmMark >= 0 && !key.EarlierReportsMayFollow
             && InterlockReports.CarrierEndedSince(key.Connection, key.ConfirmMark, claim.Rig.OwnClientHandle))
         {
             NoteCheckCarrierEnded(key, claim);
@@ -167,6 +156,28 @@ public partial class FlexBase
     // report was a transmit again, and the old key read as on the air. The end
     // is recorded on the key, once established, and never undone.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, object> s_checkCarrierEnded = new();
+
+    // The check keys that may still hold (repair round eleven): added as a key
+    // is bound to its claim, and dropped by NoteEndedCheckCarriers once it can
+    // hold no longer (never went out, OFF written, its end recorded, or its
+    // connection replaced), so a report with no check key about returns at once.
+    // Only the early return reads it; the hold itself still reads s_keyClaims.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<OwnKey, CheckPowerClaim> s_keysThatMayHold = new();
+
+    /// <summary>
+    /// At a check key's bytes (repair round eleven): whether a report after the
+    /// mark may still belong to an earlier carrier on <paramref name="connection"/>.
+    /// True when an earlier key of ours there has not been reported ended
+    /// (<see cref="OwnKey.WhyNotEndedOn"/>), or the radio's last interlock report
+    /// on it is not a recognised receive state. Memory only: asked under the
+    /// transport's write gate.
+    /// </summary>
+    internal static bool CheckKeyEarlierReportsMayFollow(OwnKey key, CommandConnection? connection)
+    {
+        if (connection == null) return true;
+        if (key.Previous?.WhyNotEndedOn(connection) != null) return true;
+        return InterlockReports.LastOn(connection) is { IsReceive: false };
+    }
 
     private static void NoteCheckCarrierEnded(OwnKey key, CheckPowerClaim claim)
     {
@@ -189,11 +200,29 @@ public partial class FlexBase
     /// </summary>
     private static void NoteEndedCheckCarriers(CommandConnection connection)
     {
+        // Every interlock report on every connection comes here, on the
+        // transport's reader: with no check key that may hold, nothing to do
+        // (repair round eleven).
+        if (s_keysThatMayHold.IsEmpty) return;
         try
         {
-            foreach (var pair in (System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<OwnKey, CheckPowerClaim>>)s_keyClaims)
-                if (pair.Key.State == OwnKey.OnWritten && ReferenceEquals(pair.Key.Connection, connection))
-                    CheckKeyHolds(pair.Key, pair.Value, connection);   // records the end when it is shown
+            foreach (var pair in s_keysThatMayHold)
+            {
+                var key = pair.Key;
+                // A key that can no longer hold leaves the set for good: never
+                // went out, OFF written, its end recorded, or its connection no
+                // longer the radio's (a key holds only on its own connection,
+                // CheckKeyHolds), so the set keeps nothing alive past a reconnect.
+                object keyConnection = key.Connection ?? key.AskedOn;
+                if (key.State is not (OwnKey.Asked or OwnKey.OnWritten) || s_checkCarrierEnded.TryGetValue(key, out _)
+                    || (keyConnection != null && !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection)))
+                {
+                    s_keysThatMayHold.TryRemove(key, out _);
+                    continue;
+                }
+                if (key.State == OwnKey.OnWritten && ReferenceEquals(key.Connection, connection))
+                    CheckKeyHolds(key, pair.Value, connection);   // records the end when it is shown
+            }
         }
         catch (Exception ex)
         {

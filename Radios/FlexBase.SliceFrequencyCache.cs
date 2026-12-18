@@ -182,7 +182,7 @@ namespace Radios
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Slice, FrequencyEchoGuard> _freqEcho = new();
 
         private FrequencyEchoGuard EchoGuardFor(Slice slice) =>
-            _freqEcho.GetValue(slice, s => IndexEchoGuard(s, new FrequencyEchoGuard("slice " + (s.Letter ?? s.Index.ToString()),
+            _freqEcho.GetValue(slice, s => new FrequencyEchoGuard("slice " + (s.Letter ?? s.Index.ToString()),
                 gaveUp: (requested, line) => q.Enqueue((FunctionDel)(() =>
                 {
                     // The give-up's trace is written here, on the command
@@ -193,44 +193,49 @@ namespace Radios
                     // radio is is not known; the late reply, or a late refusal,
                     // settles it (TuneReplied).
                     Reconcile(s, requested, null);
-                }), "TuneReconcile"))));
-
-        // The same guards, found by slice alone (#1444, repair round ten): the
-        // band gate at a raw send knows only the radio and the slice. An index
-        // of the one record, never a second record.
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Slice, FrequencyEchoGuard> s_echoGuardOf = new();
-
-        private static FrequencyEchoGuard IndexEchoGuard(Slice slice, FrequencyEchoGuard guard)
-        {
-            s_echoGuardOf.AddOrUpdate(slice, guard);
-            return guard;
-        }
+                }), "TuneReconcile")));
 
         /// <summary>
         /// Whether a tune of <paramref name="slice"/> to <paramref name="toMhz"/>
         /// stays in one band whatever band the slice is on now (#1444, repair
-        /// rounds nine and ten): the band of FlexLib's <see cref="Slice.Freq"/>,
-        /// and the band of every tune of ours to that slice already written and
-        /// not yet answered (<see cref="FrequencyEchoGuard.WrittenUnanswered"/>),
-        /// must each be the destination's. THE one decision of the check's band
-        /// gate: asked at the ask (<see cref="RequestTune"/>) and at the send
+        /// rounds nine to eleven): the band of FlexLib's <see cref="Slice.Freq"/>,
+        /// the band of the radio's last word on the slice, and the band of every
+        /// tune of ours to it written and not yet resolved by the radio
+        /// (<see cref="SliceTuneEvidence"/>), must each be the destination's. THE
+        /// one decision of the check's band gate: asked at the ask
+        /// (<see cref="RequestTune"/>) and at the send
         /// (<c>CheckPowerClaim.PowerRoute.TransmitSliceTuneOn</c>), so the two
         /// cannot disagree.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// Codex's thirteenth recheck, blocking 3: tuning 14.200 to 7.100 MHz,
         /// written and its reply not yet back, left <see cref="Slice.Freq"/> at
         /// 14.2, so a tune to 14.250 under the check's hold read as within the
-        /// band, though the radio could already be on 40 m and the second tune a
-        /// crossing back. A tune still queued is not counted: it has not reached
-        /// the radio, and it is judged here itself at its own write.
+        /// band, though the radio could already be on 40 m.
+        /// </para>
+        /// <para>
+        /// Codex's fourteenth recheck, blocking 2: round ten read that from the
+        /// echo guard, which forgot a written tune after ten seconds or past 64
+        /// queued requests, and never saw a raw <c>slice tune</c> at all. The
+        /// evidence now lives on the connection, recorded at every road's write,
+        /// resolved only by the radio, with no timeout (repair round eleven). The
+        /// last word and the unresolved tunes are one snapshot, so a tune is
+        /// never seen resolved without the frequency that resolved it. A tune
+        /// still queued is not counted: it has not reached the radio, and it is
+        /// judged here itself at its own write.
+        /// </para>
         /// </remarks>
         internal static bool TransmitSliceTuneStaysInBand(Slice slice, double toMhz)
         {
             if (!CheckPowerClaim.PowerRoute.SameBand(slice.Freq, toMhz)) return false;
-            if (!s_echoGuardOf.TryGetValue(slice, out var guard)) return true;
-            foreach (ulong hz in guard.WrittenUnanswered())
-                if (!CheckPowerClaim.PowerRoute.SameBand(hz / 1_000_000.0, toMhz)) return false;
+            object connection;
+            try { connection = slice.Radio?.CurrentCommandConnection; }
+            catch { return false; }   // unreadable: refused while held rather than guessed
+            var tunes = SliceTuneEvidence.On(connection).Of(slice.Index);
+            if (tunes.LastWord is double word && !CheckPowerClaim.PowerRoute.SameBand(word, toMhz)) return false;
+            foreach (var written in tunes.Unresolved)
+                if (!CheckPowerClaim.PowerRoute.SameBand(written.Mhz, toMhz)) return false;
             return true;
         }
 
