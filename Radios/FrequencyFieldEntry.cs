@@ -334,7 +334,13 @@ namespace Radios
             MoveCaret(place);
             _h.ClunkSound();
             _h.Say("0", true, SpeechSubject.FrequencyEntryEcho);
-            RestartPause();
+            // The zero is shown and said at once, but a Delete never tunes
+            // before the window for its second press has closed (repair round
+            // 1, the Codex check's blocker 2): the apply pause and the
+            // double-tap tolerance are separate settings, and with a 500 ms
+            // pause under a 1000 ms tolerance the first Delete used to tune
+            // before the second could clear. Enter still applies at once.
+            RestartPause(atLeastMs: _h.DoubleTapMs());
             _lastDeleteMs = now;
         }
 
@@ -439,11 +445,12 @@ namespace Radios
                 && _h.Slice() == _slice && _h.RadioHz() == StartHz;
         }
 
-        private void RestartPause()
+        private void RestartPause(int atLeastMs = 0)
         {
             long id = Id;
             long generation = ++_generation;
-            _h.After(FrequencyApplyPause.Normalize(_h.PauseMs()), () => PauseElapsed(id, generation));
+            int ms = System.Math.Max(FrequencyApplyPause.Normalize(_h.PauseMs()), atLeastMs);
+            _h.After(ms, () => PauseElapsed(id, generation));
         }
 
         private void PauseElapsed(long id, long generation)
