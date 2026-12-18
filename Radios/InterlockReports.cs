@@ -296,6 +296,13 @@ namespace Radios
                     TransmitRouteReports.Received(data!.Connection, text, bar + 1);
                     return;
                 }
+                // A transverter's drive, per connection (#1444, repair round
+                // eleven): the radio's word that resolves a drive of ours.
+                if (string.CompareOrdinal(text, bar + 1, "xvtr ", 0, 5) == 0)
+                {
+                    TransverterDriveEvidence.Received(data!.Connection, text, bar + 1);
+                    return;
+                }
                 if (string.CompareOrdinal(text, bar + 1, "interlock ", 0, 10) != 0) return;
                 string? state = StateIn(text, bar + 11);
                 if (state == null) return;   // a configuration line: says nothing about the state

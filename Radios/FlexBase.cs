@@ -13087,20 +13087,19 @@ namespace Radios
                     _lbDriveBand.MaxPower.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                     System.Globalization.CultureInfo.InvariantCulture);
                 var band = _lbDriveBand;
-                // The arrangement's claim records the drive it sets (#1444, repair
-                // round ten, Codex's thirteenth recheck, blocking 2): the raw write
-                // below is answered by a reply and never reaches FlexLib's cache, so
-                // the hold judges a later drive against this -10 dBm, not the cache.
-                var driveClaim = LoopbackPowerClaim;
+                // The drive the arrangement sets is evidence on the connection
+                // (#1444, repair rounds ten and eleven): the raw write below is
+                // answered by a reply and never reaches FlexLib's cache, so the
+                // hold judges a later drive against this -10 dBm, not the cache,
+                // whichever claim is open then (TransverterDriveEvidence).
                 if (confirmedPriorFullDuplex.HasValue)
                 {
                     if (!await LoopbackRadioCommandAsync(arrangementRadio, arrangementConnection,
                         $"xvtr set {band.Index} max_power=-10", "transverter drive setup",
-                        () => driveClaim?.OwnDriveSent(band.Index, -10.0)).ConfigureAwait(false))
+                        drive: (band.Index, -10.0)).ConfigureAwait(false))
                         throw new InvalidOperationException("xvtr-drive-setup-unconfirmed");
-                    driveClaim?.OwnDriveAccepted(band.Index, -10.0);
                 }
-                else q.Enqueue((FunctionDel)(() => { driveClaim?.OwnDriveSent(band.Index, -10.0); band.MaxPower = -10.0; }), "LoopbackDrive");
+                else q.Enqueue((FunctionDel)(() => WriteTransverterDrive(arrangementRadio, band, -10.0, "the Loopback arrangement")), "LoopbackDrive");
             }
 
             foreach (var saved in _lbSavedMutes)
@@ -13235,8 +13234,11 @@ namespace Radios
         /// <param name="beforeSend">Run on the command loop immediately before
         /// the bytes (#1444, repair round five): where the off-air take's power
         /// claim marks its own power command at its send.</param>
+        /// <param name="drive">A transverter drive this command writes (#1444,
+        /// repair round eleven): recorded on the connection before the bytes,
+        /// and resolved by the reply (<see cref="TransverterDriveEvidence"/>).</param>
         private async Task<bool> LoopbackRadioCommandAsync(Radio radio, CommandConnection connection,
-            string command, string purpose, Action beforeSend = null)
+            string command, string purpose, Action beforeSend = null, (int Index, double Dbm)? drive = null)
         {
             var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             await IqQueue(() =>
@@ -13245,11 +13247,14 @@ namespace Radios
                     !ReferenceEquals(radio.CurrentCommandConnection, connection))
                     throw new InvalidOperationException("loopback-connection-changed");
                 beforeSend?.Invoke();
+                long driveToken = drive is { } d ? TransverterDriveEvidence.RawWriting(connection, d.Index, d.Dbm, purpose) : 0;
                 int sent = radio.SendReplyCommand((sequence, code, response) =>
                 {
+                    TransverterDriveEvidence.Answered(connection, driveToken, code == 0);
                     Tracing.TraceLine($"Loopback {purpose}: reply {sequence} {code:X8} {response}", TraceLevel.Info);
                     reply.TrySetResult(code == 0);
                 }, command);
+                if (sent == 0) TransverterDriveEvidence.Withdrawn(connection, driveToken);
                 Tracing.TraceLine($"Loopback {purpose}: sent {sent} {command}", TraceLevel.Info);
             }).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(ListenbackConfirmationWait);
@@ -13514,7 +13519,7 @@ namespace Radios
                     var band = driveBand;
                     double dbm = savedDriveDbm;
                     return RestoreWritesAtReceiveAsync("loopback transverter drive",
-                        () => EnqueueSettingWrite((FunctionDel)(() => { band.MaxPower = dbm; }),
+                        () => EnqueueSettingWrite((FunctionDel)(() => WriteTransverterDrive(theRadio, band, dbm, "the Loopback drive restore")),
                             RadioWrite("xvtr-drive", "xvtr set " + band.Index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " max_power="
                                 + dbm.ToString("F2", System.Globalization.CultureInfo.InvariantCulture),
                                 "xvtr " + band.Index.ToString(System.Globalization.CultureInfo.InvariantCulture), "max_power",

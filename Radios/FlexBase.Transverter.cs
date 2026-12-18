@@ -158,9 +158,28 @@ namespace Radios
                     // (until repair four this notice lacked the "=", so it was
                     // classified as no power route at all and broke nothing).
                     if (CheckPowerClaim.TransverterDriveGoingOut(theRadio, x.Index, dbm, "the transverter drive setter") != null) return;
-                    x.MaxPower = dbm;
+                    WriteTransverterDrive(theRadio, x, dbm, "the transverter drive setter");
                 }), "XvtrDrive");
             }
+        }
+
+        /// <summary>
+        /// FlexLib's typed drive setter, <c>Xvtr.MaxPower</c>, with what it wrote
+        /// recorded on the connection as evidence (#1444, repair round eleven,
+        /// blocking 1): the value after FlexLib's clamp, and only when the setter
+        /// sent (it sends nothing when the clamped value is already its cache).
+        /// Every typed drive write of ours comes through here, so none can leave
+        /// the radio unrecorded.
+        /// </summary>
+        private static void WriteTransverterDrive(Radio radio, Xvtr x, double dbm, string road)
+        {
+            CommandConnection connection = null;
+            try { connection = radio?.CurrentCommandConnection; } catch { }
+            double before = x.MaxPower;
+            x.MaxPower = dbm;
+            double after = x.MaxPower;
+            // FlexLib's own test for a send: the clamped value differs from its cache.
+            if (after != before) TransverterDriveEvidence.TypedWritten(connection, x.Index, after, road);
         }
 
         #endregion
