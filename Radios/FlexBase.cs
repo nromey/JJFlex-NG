@@ -13671,14 +13671,16 @@ namespace Radios
                 }
 
                 // While an Audio Check holds the transmitter (#1444, repair round
-                // eight), the pair is asked as a whole first: its release raises
-                // the power, and its engage writes a tune power the check did not
-                // write. Refused, nothing is written and the mode stays as it was,
-                // never half applied.
-                if (RefusedWhileCheckHolds(value ? "dummy-load engage" : "dummy-load release",
-                        new CheckPowerClaim.PowerRoute.Change(value ? 0 : Math.Clamp(_savedRFPower, 0, 100), null, null))
-                    || RefusedWhileCheckHolds(value ? "dummy-load engage" : "dummy-load release",
-                        new CheckPowerClaim.PowerRoute.Change(null, value ? 0 : Math.Clamp(_savedTunePower, 0, 100), null)))
+                // eight), the pair is asked as a whole first, never half applied.
+                // Repair round nine (Codex's twelfth recheck, blocking 3): the
+                // engage goes when each of its writes is at or under what the
+                // check holds (transmit 0 and tune 0 always are); the release
+                // raises the power back, so it is refused while the hold stands,
+                // whatever the saved powers read.
+                if (value
+                        ? RefusedWhileCheckHolds("dummy-load engage", new CheckPowerClaim.PowerRoute.Change(0, null, null))
+                          || RefusedWhileCheckHolds("dummy-load engage", new CheckPowerClaim.PowerRoute.Change(null, 0, null))
+                        : RefusedWhileCheckHolds("dummy-load release", new CheckPowerClaim.PowerRoute.Change(null, null, "a Dummy Load release")))
                     return;
 
                 // The zero-and-restore pair is mechanical, not an operator
