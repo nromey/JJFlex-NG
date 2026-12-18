@@ -721,8 +721,10 @@ public sealed class CheckPowerClaim
         /// on an Aurora the maximum differs by band. The band is the app's own
         /// table (<see cref="HamBands.Bands.Query(ulong)"/>); a frequency in no
         /// band counts as another band unless both ends are the same frequency.
-        /// "Now" is the radio's own report of the slice (FlexLib's
-        /// <see cref="Slice.Freq"/>), never a tune still on its way.
+        /// "Now" is every band the slice may be on (repair round ten): the
+        /// radio's own report of the slice (FlexLib's <see cref="Slice.Freq"/>)
+        /// and every tune of ours to it written and not yet answered
+        /// (<see cref="FlexBase.TransmitSliceTuneStaysInBand"/>).
         /// </summary>
         internal static Change? TransmitSliceTuneOn(Radio? radio, string command)
         {
@@ -736,7 +738,9 @@ public sealed class CheckPowerClaim
             try { slice = radio.FindSliceByIndex(index); }
             catch { return TransmitSliceToAnotherBand; }   // unreadable: refused while held rather than guessed
             if (slice == null || !slice.IsTransmitSlice) return null;
-            return SameBand(slice.Freq, mhz) ? null : TransmitSliceToAnotherBand;
+            // Every band the slice may be on, a tune of ours still unanswered
+            // included (repair round ten): the one decision RequestTune asks too.
+            return FlexBase.TransmitSliceTuneStaysInBand(slice, mhz) ? null : TransmitSliceToAnotherBand;
         }
 
         /// <summary>Whether <paramref name="fromMhz"/> and <paramref name="toMhz"/> are in the same band of the app's table.</summary>

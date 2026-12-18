@@ -164,6 +164,92 @@ public sealed class CheckHoldBandTests : IDisposable
         Assert.Equal(1, SentStarting(c, "slice tune 1 7.100000"));
     }
 
+    // ── Repair round ten, Step 3: a tune of ours still unanswered counts ──
+
+    /// <summary>The transmit slice tuned to <paramref name="hz"/> with no hold, written, its reply withheld.</summary>
+    private static void TunedAndUnanswered(RadioCase c, ulong hz)
+    {
+        string mhz = (hz / 1_000_000.0).ToString("F6", System.Globalization.CultureInfo.InvariantCulture);
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("slice tune 1 " + mhz, StringComparison.Ordinal)) return;   // no reply, no status
+            answer?.Invoke(command);
+        };
+        c.F.Rig.RXFrequency = hz;
+        Assert.Equal(true, c.F.Rig.TuneAdmittedHere);
+        Drain(c);
+        Assert.Equal(1, SentStarting(c, "slice tune 1 " + mhz));            // positive control: written
+        Assert.Equal(14.2, c.Tx.Freq);                                      // and FlexLib's cache has not moved
+    }
+
+    [Fact]
+    public void Codexs_cross_band_tune_still_unanswered_when_the_hold_opens_makes_a_later_tune_back_a_crossing()
+    {
+        // Codex's thirteenth recheck, blocking 3: 14.200 to 7.100 written, no
+        // reply yet; the radio may already be on 40 m, so 14.250 may cross back.
+        using var c = NewCase(out _);
+        TunedAndUnanswered(c, 7_100_000);
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 14_250_000;
+            Assert.Equal(false, c.F.Rig.TuneAdmittedHere);
+            Assert.Equal(FlexBase.TuneRefusal.CheckHoldsTransmitter, c.F.Rig.TuneRefusedBecause);
+            Drain(c);
+            Assert.Equal(0, SentStarting(c, "slice tune 1 14.250000"));
+            // And at the send, by the same decision.
+            Assert.NotNull(CheckPowerClaim.CommandGoingOut(c.F.Vendor.Radio, "slice tune 1 14.250000", "a band test"));
+        }
+    }
+
+    [Fact]
+    public void Control_a_tune_still_unanswered_within_the_band_leaves_a_later_tune_in_that_band_free()
+    {
+        using var c = NewCase(out _);
+        TunedAndUnanswered(c, 14_300_000);
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 14_250_000;
+            Assert.Equal(true, c.F.Rig.TuneAdmittedHere);
+            Drain(c);
+            Assert.Equal(1, SentStarting(c, "slice tune 1 14.250000"));
+        }
+    }
+
+    [Fact]
+    public void Control_a_receive_slice_with_a_cross_band_tune_unanswered_is_still_never_refused()
+    {
+        using var c = NewCase(out var receive);
+        Field(c.F.Rig, "_RXVFO", 1);
+        c.F.Rig.RXFrequency = 3_700_000;                                    // 40 m to 80 m, written, unanswered
+        Drain(c);
+        Assert.Equal(1, SentStarting(c, "slice tune 2 3.700000"));
+        using (new Held(c))
+        {
+            c.F.Rig.RXFrequency = 7_150_000;                                // and back again
+            Assert.Equal(true, c.F.Rig.TuneAdmittedHere);
+            Drain(c);
+            Assert.Equal(1, SentStarting(c, "slice tune 2 7.150000"));
+        }
+        Field(c.F.Rig, "_RXVFO", 0);
+    }
+
+    [Fact]
+    public void The_echo_guard_counts_every_written_unanswered_tune_until_its_own_answer()
+    {
+        var guard = new FrequencyEchoGuard("test");
+        long a = guard.Requested(7_100_000);
+        long b = guard.Requested(14_250_000);
+        Assert.Empty(guard.WrittenUnanswered());                            // queued is not on the radio yet
+        guard.Sending(a);
+        guard.Sending(b);
+        Assert.Equal(new ulong[] { 7_100_000, 14_250_000 }, guard.WrittenUnanswered());
+        guard.Acknowledged(a);                                              // an older request's own answer
+        Assert.Equal(new ulong[] { 14_250_000 }, guard.WrittenUnanswered());
+        guard.Refused(b, "a test");
+        Assert.Empty(guard.WrittenUnanswered());
+    }
+
     [Theory]
     [InlineData("slice tune 1 7.100000", true)]
     [InlineData("slice tune 1 14.350000", false)]
