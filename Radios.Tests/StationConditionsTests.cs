@@ -27,10 +27,11 @@ namespace Radios.Tests
         // The app's dotted grouping: megahertz, kilohertz, hertz.
         [InlineData("14.250.000", 14_250_000UL)]
         [InlineData("3.573.100", 3_573_100UL)]
-        [InlineData("14.25.0", 14_250_000UL)]
         // Bare digits are kilohertz. "14250" is 20 metres, not 14.25 kHz.
         [InlineData("14250", 14_250_000UL)]
         [InlineData("50313", 50_313_000UL)]
+        // A comma groups thousands of kilohertz (#1429 step 6, the one reader).
+        [InlineData("14,250", 14_250_000UL)]
         // Whitespace is the operator's, not a refusal.
         [InlineData("  14.250  ", 14_250_000UL)]
         public void A_frequency_an_operator_would_type_is_read(string typed, ulong hz)
@@ -43,7 +44,15 @@ namespace Radios.Tests
         [InlineData("")]
         [InlineData("   ")]
         [InlineData("twenty metres")]
-        [InlineData("14,250")]        // a comma is not our separator
+        // "14,250" was here ("a comma is not our separator") until #1429
+        // step 6 gave every door one reader: a comma groups thousands of
+        // kilohertz, as Noel ruled for typed entry on 2026-10-25. It is read
+        // in A_frequency_an_operator_would_type_is_read below.
+        [InlineData("14,25")]         // a malformed group of thousands
+        // "14.25.0" read as 14.250.000 here until step 6. The one reader
+        // takes the Ctrl+F box's rule for the dotted form: the kilohertz
+        // group is exactly three digits, and a shorter one is a slip.
+        [InlineData("14.25.0")]
         [InlineData("14.")]
         [InlineData(".250")]
         [InlineData("14.250.000.1")]  // four groups is not a frequency
@@ -53,7 +62,7 @@ namespace Radios.Tests
         public void Anything_that_is_not_a_frequency_is_refused_rather_than_guessed(string typed)
         {
             // REFUSED, not approximated. This value goes to a transmitter: a
-            // parser that took its best guess at "14,250" would move the
+            // parser that took its best guess at "14,25" would move the
             // operator somewhere they did not ask to go, and they would find out
             // by keying there.
             Assert.False(StationConditions.TryParse(typed, out ulong got));

@@ -1074,9 +1074,9 @@ public class FreqOutHandlers
         },
         ClearSound = () => EarconPlayer.FrequencyClearTone(),
         NowMs = () => Environment.TickCount64,
-        // The cleared field reads its text as the Ctrl+F box does. Step 6
-        // makes that one shared reader.
-        ReadTyped = text => ParseQuickTypeFreq(text) is double mhz ? (ulong)Math.Round(mhz * 1_000_000) : null,
+        // The cleared field reads its text as the Ctrl+F box does: through
+        // the one reader of a typed frequency (step 6, design 8, Q15).
+        ReadTyped = text => Radios.TypedFrequency.TryRead(text, out ulong hz) ? hz : null,
     });
 
     /// <summary>True while a typed change waits on the Frequency field.</summary>
@@ -1136,6 +1136,15 @@ public class FreqOutHandlers
     /// to, and is said only if that tune is still what the radio is doing when
     /// the window gets to it (round five, Codex's re-check T1).
     /// </summary>
+    /// <summary>
+    /// Tune to a frequency typed outside the field, in the Ctrl+F box or the
+    /// Logging pane's box (#1429 step 6, design 8, Q15): the same path a
+    /// frequency typed on the field takes, which waits for the radio's answer
+    /// and says only what the radio did. The band-edge check runs with the
+    /// answer, on the slice it was typed on.
+    /// </summary>
+    public void TuneTypedFrequency(ulong freqHz) => SendTypedTune(freqHz);
+
     private void SendTypedTune(ulong freqHz)
     {
         string display = FormatFreqForSpeech(freqHz);
@@ -1145,48 +1154,6 @@ public class FreqOutHandlers
         else
             rig.TuneAwaitingAnswer(freqHz, (answer, tune) =>
                 _window.Dispatcher.BeginInvoke(new Action(() => SayTypedTuneAnswer(answer, tune, display))));
-    }
-
-    /// <summary>
-    /// Parse the quick-type buffer into a frequency in MHz.
-    /// Digits without decimal = kHz. With decimal = MHz. A thousands separator
-    /// in the whole part (a comma) means
-    /// the number was written in kHz, decimal or not: "14,225.000" and
-    /// "14,225" are both 14.225 MHz.
-    /// </summary>
-    internal static double? ParseQuickTypeFreq(string input)
-    {
-        if (string.IsNullOrWhiteSpace(input)) return null;
-
-        int point = input.IndexOf('.');
-        string whole = point < 0 ? input : input.Substring(0, point);
-        if (whole.Contains(','))
-        {
-            // Grouped thousands: kilohertz, with the decimal (if any) a
-            // fraction of a kilohertz.
-            if (double.TryParse(input.Replace(",", ""), System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double groupedKhz)
-                && groupedKhz > 100 && groupedKhz < 500000)
-                return groupedKhz / 1000.0;
-            return null;
-        }
-        input = input.Replace(",", "");
-
-        if (input.Contains('.'))
-        {
-            // Contains decimal — treat as MHz
-            if (double.TryParse(input, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double mhz)
-                && mhz > 0.1 && mhz < 500)
-                return mhz;
-        }
-        else
-        {
-            // No decimal — treat as kHz, convert to MHz
-            if (double.TryParse(input, out double khz) && khz > 100 && khz < 500000)
-                return khz / 1000.0;
-        }
-        return null;
     }
 
     /// <summary>
@@ -3442,11 +3409,17 @@ public class FreqOutHandlers
     // the menu's hint and the key say one sentence from one place.
     public void SpeakCurrentStepFromMenu()
     {
-        Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.tuning.steps_coarse_fine",
-                ("coarse", FormatStepForSpeech(_coarseStep)), ("fine", FormatStepForSpeech(_fineStep))),
-            VerbosityLevel.Terse, true);
+        Radios.ScreenReaderOutput.Speak(DescribeTuningSteps(), VerbosityLevel.Terse, true);
     }
+
+    /// <summary>
+    /// The operator's two steps as one sentence ("Coarse 1 kilohertz, fine
+    /// 10 hertz"): the step key's sentence, and the Logging pane's read-only
+    /// steps box (#1429 step 6).
+    /// </summary>
+    public string DescribeTuningSteps() =>
+        Lexicon.Get("settings.tuning.steps_coarse_fine",
+            ("coarse", FormatStepForSpeech(_coarseStep)), ("fine", FormatStepForSpeech(_fineStep)));
 
     /// <summary>
     /// Format a step size in Hz to a spoken string like "5 kilohertz" or "100 hertz".

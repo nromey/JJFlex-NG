@@ -265,97 +265,22 @@ namespace Radios.ChainChecks
         }
 
         /// <summary>
-        /// Read a frequency the way an operator types one: megahertz with a
-        /// decimal point, or the app's own dotted MHz.kHz.Hz grouping, or a
-        /// bare number of kilohertz.
+        /// Read a frequency the way an operator types one, through the one
+        /// reader every door that takes a typed frequency shares
+        /// (<see cref="Radios.TypedFrequency"/>, #1429 step 6, design 8).
         /// </summary>
         /// <remarks>
-        /// <para>
-        /// Accepted forms, and they are the same three the app's frequency entry
-        /// has always accepted: <c>14.250.000</c> (MHz.kHz.Hz), <c>14.250</c>
-        /// (MHz.kHz), and <c>14250</c> (kHz). A single group with a decimal
-        /// point and more than three digits after it is read as megahertz, so
-        /// <c>14.25</c> and <c>14.250000</c> both land on 14.250000 MHz.
-        /// </para>
-        /// <para>
-        /// <b>There is a third copy of this idea in the VB app</b> —
-        /// <c>FormatFreqForRadio</c> in <c>globals.vb</c>, which is <c>Friend</c>
-        /// in the executable's own assembly and therefore unreachable from here
-        /// or from JJFlexWpf. Unifying them means moving that function into
-        /// Radios, which is a file this track does not own. Reported rather than
-        /// done.
-        /// </para>
+        /// This kept a reader of its own until step 6, and so did the Ctrl+F
+        /// box and the Frequency field; each refused something the others
+        /// read. It accepted the dotted MHz.kHz.Hz grouping, one point as
+        /// megahertz and bare kilohertz, and those still read exactly as
+        /// they did. What changed is that a comma now groups thousands of
+        /// kilohertz before the point, as Noel ruled for typed entry on
+        /// 2026-10-25, and that 1,000 MHz and above are refused.
         /// </remarks>
         /// <returns>True when <paramref name="text"/> named a frequency; false
         /// leaves <paramref name="hz"/> at zero and the caller refuses.</returns>
         public static bool TryParse(string text, out ulong hz)
-        {
-            hz = 0UL;
-            string s = (text ?? "").Trim().Replace(" ", "");
-            if (s.Length == 0) return false;
-
-            foreach (char c in s)
-                if (!char.IsDigit(c) && c != '.') return false;
-
-            string[] parts = s.Split('.');
-            switch (parts.Length)
-            {
-                case 1:
-                {
-                    // Bare digits are kilohertz — "14250" is 20 metres, not
-                    // 14.25 kHz. That is the convention the app's own entry has
-                    // always used and the one an operator types fastest.
-                    if (!ulong.TryParse(parts[0], NumberStyles.None,
-                                        CultureInfo.InvariantCulture, out ulong khz))
-                        return false;
-                    hz = khz * 1_000UL;
-                    return hz > 0UL;
-                }
-
-                case 2:
-                {
-                    if (parts[0].Length == 0 || parts[1].Length == 0) return false;
-                    if (!ulong.TryParse(parts[0], NumberStyles.None,
-                                        CultureInfo.InvariantCulture, out ulong mhz))
-                        return false;
-                    // "14.250" is 14 MHz plus 250 kHz; "14.250000" is 14 MHz
-                    // plus 250000 Hz. The digit count decides, which is what
-                    // makes both an operator's shorthand and our own printed
-                    // form read back correctly.
-                    if (!ulong.TryParse(parts[1], NumberStyles.None,
-                                        CultureInfo.InvariantCulture, out ulong frac))
-                        return false;
-                    int digits = parts[1].Length;
-                    if (digits > 6) return false;
-                    ulong scale = 1UL;
-                    for (int i = digits; i < 6; i++) scale *= 10UL;
-                    hz = mhz * 1_000_000UL + frac * scale;
-                    return hz > 0UL;
-                }
-
-                case 3:
-                {
-                    if (parts[0].Length == 0 || parts[1].Length == 0 || parts[2].Length == 0)
-                        return false;
-                    if (parts[1].Length > 3 || parts[2].Length > 3) return false;
-                    if (!ulong.TryParse(parts[0], NumberStyles.None,
-                                        CultureInfo.InvariantCulture, out ulong m)
-                        || !ulong.TryParse(parts[1], NumberStyles.None,
-                                           CultureInfo.InvariantCulture, out ulong k)
-                        || !ulong.TryParse(parts[2], NumberStyles.None,
-                                           CultureInfo.InvariantCulture, out ulong h))
-                        return false;
-                    // Each group is padded to its own width: "14.25.0" is
-                    // 14.250000 MHz, the same as the display form it mirrors.
-                    for (int i = parts[1].Length; i < 3; i++) k *= 10UL;
-                    for (int i = parts[2].Length; i < 3; i++) h *= 10UL;
-                    hz = m * 1_000_000UL + k * 1_000UL + h;
-                    return hz > 0UL;
-                }
-
-                default:
-                    return false;
-            }
-        }
+            => Radios.TypedFrequency.TryRead(text, out hz);
     }
 }

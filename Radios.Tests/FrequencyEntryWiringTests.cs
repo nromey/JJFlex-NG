@@ -141,7 +141,8 @@ namespace Radios.Tests
                 Read("Radios", "FrequencyFieldEntry.cs"));
             Assert.Contains("if (TypingSound != TypingSoundMode.Off) EarconPlayer.FrequencyClunkTone();", all);
             Assert.Contains("ClearSound = () => EarconPlayer.FrequencyClearTone(),", all);
-            Assert.Contains("ReadTyped = text => ParseQuickTypeFreq(text)", all);
+            // One reader since step 6 (TypedFrequencyTests holds the rest).
+            Assert.Contains("ReadTyped = text => Radios.TypedFrequency.TryRead(text, out ulong hz) ? hz : null", all);
             Assert.Contains("if (Entry.NavigationKey()) e.Handled = true;", body);
         }
 

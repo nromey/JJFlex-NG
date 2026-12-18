@@ -3471,6 +3471,8 @@ namespace Radios.Tests
                 "settings.tuning.amounts_off",
                 "settings.tuning.amount_first_plus",
                 "settings.tuning.amount_first_minus",
+                // #1429 step 6: the Logging pane's key hint. DRAFT.
+                "logging.radio_pane.keys",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3559,7 +3561,11 @@ namespace Radios.Tests
             // Four fewer (2991 to 2987): #1429 retired the step multiplier's
             // four sentences (step entry, plus only, the multiplier, reset);
             // amounts replace it.
-            Assert.Equal(2987, unclassified);
+            // Three fewer (2987 to 2984): #1429 step 6 retired the Ctrl+F
+            // box's early "Tuned to" (connect.tune.tuned_to; the box waits for
+            // the radio's answer now) and the Logging pane's "Frequency set"
+            // and "Tune step" (its private step list and its own box went).
+            Assert.Equal(2984, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

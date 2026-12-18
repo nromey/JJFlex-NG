@@ -7308,30 +7308,20 @@ public partial class MainWindow : UserControl
 
         LoggingRadioPane.IsRadioPowered = () => RigControl is { IsConnected: true } rig && rig.Power;
         LoggingRadioPane.GetRXFrequency = () => RigControl?.RXFrequency ?? 0UL;
-        LoggingRadioPane.SetRXFrequency = hz => { if (RigControl != null) RigControl.RXFrequency = hz; };
         LoggingRadioPane.GetTXFrequency = () => RigControl?.TXFrequency ?? 0UL;
         LoggingRadioPane.GetMode = () => RigControl?.Mode;
         LoggingRadioPane.GetBandName = hz => HamBands.Bands.Query(hz)?.Name;
         LoggingRadioPane.FormatFrequency = hz =>
             OpenParms?.FormatFreq?.Invoke(hz) ?? (hz / 1_000_000.0).ToString("F6", invariant);
-        LoggingRadioPane.SetFrequencyManual = hz => { if (RigControl != null && hz > 0) RigControl.RXFrequency = (ulong)hz; };
-        LoggingRadioPane.ShowFrequencyInputDialog = () =>
-        {
-            // The same entry dialog the Fixer uses, pre-filled with where the
-            // radio is so a screen reader entering the field reads the current
-            // frequency and the operator edits from there.
-            var dlg = new Dialogs.FreqInputDialog { Owner = System.Windows.Window.GetWindow(this) };
-            ulong before = RigControl?.RXFrequency ?? 0UL;
-            if (before != 0UL) dlg.FreqBox.Text = Radios.ChainChecks.StationConditions.Format(before).Replace(" MHz", "");
-            dlg.ValidateFrequency = text =>
-                Radios.ChainChecks.StationConditions.TryParse(text, out ulong parsed) ? parsed.ToString(invariant) : null;
-            if (dlg.ShowDialog() != true) return null;
-            return ulong.TryParse(dlg.ResultFrequency, System.Globalization.NumberStyles.None, invariant, out ulong hz)
-                ? (long)hz : null;
-        };
-        LoggingRadioPane.SpeakAction = text =>
-            Radios.ScreenReaderOutput.Speak(text, Radios.Speech.SpeechIntent.Latest, Radios.VerbosityLevel.Terse,
-                subject: Radios.Speech.SpeechSubject.LoggingRadioPane);
+        // One tuning model (#1429 step 6, design 11): the pane tunes with the
+        // two chords through the one Home tuning path, and Ctrl+F opens the
+        // Ctrl+F box itself, which reads through the one reader and waits for
+        // the radio's answer. Until step 6 the pane wrote the radio's
+        // frequency directly, from a private step list and its own box, and
+        // said "Frequency set" before the radio had answered.
+        LoggingRadioPane.TuneByStep = (coarse, direction) => FreqHandlers?.TuneByStep(coarse, direction);
+        LoggingRadioPane.EnterFrequency = () => KeyCommandsRef?.Context.WriteFreq();
+        LoggingRadioPane.DescribeTuningSteps = () => FreqHandlers?.DescribeTuningSteps();
     }
 
     /// <summary>

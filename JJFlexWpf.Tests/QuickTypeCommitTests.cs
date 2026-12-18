@@ -103,16 +103,16 @@ public sealed class QuickTypeCommitTests
     [InlineData("0.5", 0.5)]
     public void A_comma_in_a_typed_frequency_is_a_thousands_separator(string typed, double mhz)
     {
-        var parsed = FreqOutHandlers.ParseQuickTypeFreq(typed);
-        Assert.NotNull(parsed);
-        Assert.Equal(mhz, parsed!.Value, 6);
+        // The one reader of a typed frequency since #1429 step 6.
+        Assert.True(Radios.TypedFrequency.TryRead(typed, out ulong hz), typed);
+        Assert.Equal(mhz, hz / 1_000_000.0, 6);
     }
 
     [Fact]
     public void Grouping_never_rescues_a_frequency_out_of_range()
     {
-        Assert.Null(FreqOutHandlers.ParseQuickTypeFreq("1,000,000"));   // a gigahertz
-        Assert.Null(FreqOutHandlers.ParseQuickTypeFreq("14225.000"));   // ungrouped, read as megahertz, as before
+        Assert.False(Radios.TypedFrequency.TryRead("1,000,000", out _));   // a gigahertz
+        Assert.False(Radios.TypedFrequency.TryRead("14225.000", out _));   // ungrouped, read as megahertz, as before
     }
 
     // ---------------- leaving the field (Noel, 2026-10-25 20:49) ----------------

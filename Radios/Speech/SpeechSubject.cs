@@ -634,6 +634,11 @@ namespace Radios.Speech
         /// from the same owner about the same condition. Sprint 48 Track D
         /// (#483, #591): the pane's ten hooks were never assigned, so these
         /// sentences had never been heard before.
+        /// <para><b>Nothing speaks under it since #1429 step 6.</b> The pane's
+        /// step list and its own box went: it tunes through the one Home
+        /// tuning path and its Ctrl+F opens the Ctrl+F box, which speak under
+        /// their own subjects. Kept, not deleted, because a subject is a shared
+        /// symbol; retiring it is the keyboard audit's call to report.</para>
         /// </summary>
         public const string LoggingRadioPane = "logging-radio-pane";
 

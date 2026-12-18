@@ -796,7 +796,6 @@
   "connect.tier_offer.title": {"text": "Allow another SmartLink connection method?", "delivery": null},
   "connect.tier_offer.upnp": {"text": "{radioName} offers only ports its own router opened by UPnP, which the account {email} does not allow. Allow UPnP ports, Tier 2, for every radio on this account? Yes allows it and connects again. No keeps this account's tier as it is, and you will not be asked again. Cancel decides nothing now. You can change the tier later in Manage SmartLink Accounts, in the Radio menu.", "delivery": null},
   "connect.tune.no_radio": "No radio, can't tune",
-  "connect.tune.tuned_to": "Tuned to {display}",
   "connect.tx.controls_not_ready": "Transmit controls are not available yet",
   "connect.update.advisory_title": "Check for Updates",
   "connect.update.available_speech": "Update available: {availableVersion} on the {channel} channel. Full installer is {fullSize}.",

@@ -1659,7 +1659,6 @@ connect.tester.type_local	0d09bed1e6890fa3
 connect.tester.type_remote	96f0945486f43827
 connect.tester.user_delay_negative	f13bb4d38c45e75e
 connect.tune.no_radio	465c70c3a1b97a37
-connect.tune.tuned_to	abe7dfa117e1f355
 connect.tx.controls_not_ready	b8857029f5fb19ad
 connect.update.advisory_title	458950a801f9a6d6
 connect.update.available_speech	61d95158d8c2a65a
@@ -1952,8 +1951,6 @@ logging.problems.save_failed	0f507fce7faf969b
 logging.problems.save_title	2fdba38ea387235e
 logging.problems.saved	eb4ed0003f5158f9
 logging.problems.unknown_size	09f4aed9a5934ec7
-logging.radio_pane.frequency_set	d4692ba3ec427017
-logging.radio_pane.tune_step	8e41851d6df0f37e
 logging.recording.health.archive_failed_detail	ba1b70251db022ab
 logging.recording.health.archive_failed_detail_no_log	196e07aac9c41bad
 logging.recording.health.archive_failed_what	4687fa4ea2569617

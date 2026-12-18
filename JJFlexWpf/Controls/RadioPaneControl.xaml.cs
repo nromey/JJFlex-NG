@@ -10,12 +10,21 @@ namespace JJFlexWpf.Controls;
 /// WPF replacement for RadioPane.vb — minimal radio status pane for Logging Mode.
 /// Shows frequency, mode, band, and tune step from the connected radio.
 ///
-/// Key behavior:
-/// - Tab cycles through focusable status items (Freq, Mode, Band, TuneStep)
-/// - Up/Down arrows tune the radio by current step size
-/// - Shift+Up/Down tunes by 10x the step size
-/// - Left/Right cycles through available tune step sizes
-/// - Ctrl+F opens manual frequency entry (via delegate)
+/// Key behavior, one tuning model (#1429 step 6, design 11, Q11 "keep it
+/// minimal"):
+/// - Tab cycles through the read-only boxes (Freq, Mode, Band, steps), and
+///   plain arrows read them, as arrows do in read-only text
+/// - Ctrl+Up/Down tune by the operator's coarse step and Shift+Up/Down by
+///   the fine step, through FreqOutHandlers.TuneByStep, so refusals, band
+///   edges and speech are what they are everywhere
+/// - Ctrl+F opens the Ctrl+F box, which reads through the one reader and
+///   waits for the radio's answer
+///
+/// Until step 6 the pane had a tuning vocabulary of its own: plain Up and
+/// Down tuned by a private step, Shift by ten of them, Left and Right
+/// changed that step from a private list, and it wrote the radio's
+/// frequency directly. The steps are changed where they are changed
+/// everywhere: the Tuning Steps list, or the JJ key's tuning layer.
 ///
 /// This is a "peek at the radio" during logging — exit Logging Mode for full control.
 ///
@@ -23,32 +32,12 @@ namespace JJFlexWpf.Controls;
 /// </summary>
 public partial class RadioPaneControl : UserControl
 {
-    #region Tune Step Constants
-
-    /// <summary>
-    /// Available tune step sizes in Hz.
-    /// Mirrors FlexLib Slice.TuneStepList: 1, 10, 50, 100, 500, 1000, 2000, 3000 Hz.
-    /// </summary>
-    private static readonly int[] TuneStepList = { 1, 10, 50, 100, 500, 1000, 2000, 3000 };
-
-    /// <summary>
-    /// Current index into TuneStepList. Default = 1 (10 Hz).
-    /// </summary>
-    private int _currentStepIndex = 1;
-
-    #endregion
-
     #region Delegates (rig wiring)
 
     /// <summary>
     /// Get the current RX frequency from the rig (in Hz, ulong).
     /// </summary>
     public Func<ulong>? GetRXFrequency { get; set; }
-
-    /// <summary>
-    /// Set the RX frequency on the rig (in Hz, ulong).
-    /// </summary>
-    public Action<ulong>? SetRXFrequency { get; set; }
 
     /// <summary>
     /// Get the TX frequency for band lookup (in Hz, ulong).
@@ -76,20 +65,22 @@ public partial class RadioPaneControl : UserControl
     public Func<bool>? IsRadioPowered { get; set; }
 
     /// <summary>
-    /// Set the frequency from manual entry (long, Hz).
+    /// Tune by one coarse (true) or fine (false) step, up (above zero) or
+    /// down: the one Home tuning path, FreqOutHandlers.TuneByStep.
     /// </summary>
-    public Action<long>? SetFrequencyManual { get; set; }
+    public Action<bool, int>? TuneByStep { get; set; }
 
     /// <summary>
-    /// Show manual frequency entry dialog.
-    /// Returns the entered frequency in Hz, or null if cancelled.
+    /// Open the Ctrl+F box: the same box, reader and answer as Ctrl+F on
+    /// Home (design 8).
     /// </summary>
-    public Func<long?>? ShowFrequencyInputDialog { get; set; }
+    public Action? EnterFrequency { get; set; }
 
     /// <summary>
-    /// Speak text via screen reader.
+    /// The operator's two tuning steps, as they would be said ("Coarse 1
+    /// kilohertz, fine 10 hertz"), for the read-only steps box.
     /// </summary>
-    public Action<string>? SpeakAction { get; set; }
+    public Func<string?>? DescribeTuningSteps { get; set; }
 
     #endregion
 
@@ -131,7 +122,7 @@ public partial class RadioPaneControl : UserControl
             BandBox.Text = "---";
             AutomationProperties.SetName(BandBox, "Band: none");
             TuneStepBox.Text = "---";
-            AutomationProperties.SetName(TuneStepBox, "Tune step: none");
+            AutomationProperties.SetName(TuneStepBox, "Tuning steps: none");
             StatusLabel.Text = "Connect a radio first";
             return;
         }
@@ -162,13 +153,17 @@ public partial class RadioPaneControl : UserControl
         BandBox.Text = bandText;
         AutomationProperties.SetName(BandBox, "Band " + (bandText != "---" ? bandText : "none"));
 
-        // Tune step
-        var stepText = FormatStepSize(TuneStepList[_currentStepIndex]);
-        TuneStepBox.Text = "Step: " + stepText;
-        AutomationProperties.SetName(TuneStepBox, "Tune step " + stepText);
+        // The operator's two steps, read-only: they change where they
+        // change everywhere (design 11).
+        var steps = DescribeTuningSteps?.Invoke() ?? "---";
+        TuneStepBox.Text = steps;
+        AutomationProperties.SetName(TuneStepBox, steps);
 
-        StatusLabel.Text = "Up/Down tune\nLeft/Right step size\nShift+Up/Down coarse";
+        StatusLabel.Text = KeysHint();
     }
+
+    /// <summary>The pane's key hint, from the lexicon. DRAFT words (#1429 step 6).</summary>
+    internal static string KeysHint() => Radios.Lexicon.Get("logging.radio_pane.keys");
 
     /// <summary>
     /// Clear delegate references on disconnect.
@@ -176,14 +171,14 @@ public partial class RadioPaneControl : UserControl
     public void Cleanup()
     {
         GetRXFrequency = null;
-        SetRXFrequency = null;
         GetTXFrequency = null;
         GetMode = null;
         GetBandName = null;
         FormatFrequency = null;
         IsRadioPowered = null;
-        SetFrequencyManual = null;
-        ShowFrequencyInputDialog = null;
+        TuneByStep = null;
+        EnterFrequency = null;
+        DescribeTuningSteps = null;
     }
 
     #endregion
@@ -191,149 +186,37 @@ public partial class RadioPaneControl : UserControl
     #region Keyboard Handlers
 
     /// <summary>
-    /// Handle arrow keys for tuning and step-size changes.
-    /// Matches RadioPane.vb ProcessCmdKey.
+    /// The pane's keys: the two tuning chords and Ctrl+F (design 11). Plain
+    /// arrows are left to the focused read-only box.
     /// </summary>
     private void RadioPane_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (IsRadioPowered == null || !IsRadioPowered())
             return;
-
-        bool handled = true;
-
-        if (Keyboard.Modifiers == ModifierKeys.None)
-        {
-            switch (e.Key)
-            {
-                case Key.Up:
-                    TuneBySteps(1);
-                    break;
-                case Key.Down:
-                    TuneBySteps(-1);
-                    break;
-                case Key.Right:
-                    ChangeTuneStep(1);
-                    break;
-                case Key.Left:
-                    ChangeTuneStep(-1);
-                    break;
-                default:
-                    handled = false;
-                    break;
-            }
-        }
-        else if (Keyboard.Modifiers == ModifierKeys.Shift)
-        {
-            switch (e.Key)
-            {
-                case Key.Up:
-                    TuneBySteps(10);
-                    break;
-                case Key.Down:
-                    TuneBySteps(-10);
-                    break;
-                default:
-                    handled = false;
-                    break;
-            }
-        }
-        else if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
-        {
-            EnterManualFrequency();
-        }
-        else
-        {
-            handled = false;
-        }
-
-        if (handled)
-        {
-            UpdateFromRadio();
-            e.Handled = true;
-        }
-    }
-
-    #endregion
-
-    #region Tuning Logic
-
-    /// <summary>
-    /// Tune the radio by the given number of steps.
-    /// Matches RadioPane.vb TuneBySteps().
-    /// </summary>
-    private void TuneBySteps(int steps)
-    {
-        try
-        {
-            if (GetRXFrequency == null || SetRXFrequency == null)
-                return;
-
-            int stepHz = TuneStepList[_currentStepIndex];
-            ulong currentFreq = GetRXFrequency();
-            long delta = (long)steps * stepHz;
-            long newFreq = (long)currentFreq + delta;
-
-            if (newFreq > 0)
-            {
-                SetRXFrequency((ulong)newFreq);
-            }
-        }
-        catch (Exception)
-        {
-            // Swallow — same as RadioPane.vb
-        }
+        if (!HandlePaneKey(e.Key, Keyboard.Modifiers)) return;
+        UpdateFromRadio();
+        e.Handled = true;
     }
 
     /// <summary>
-    /// Show the FreqInput dialog to enter a frequency manually.
-    /// Matches RadioPane.vb EnterManualFrequency().
+    /// One pane key: true when the pane took it. Ctrl+Up and Ctrl+Down tune by
+    /// the coarse step, Shift+Up and Shift+Down by the fine step, Ctrl+F opens
+    /// the Ctrl+F box. Everything else, plain arrows included, is not the
+    /// pane's.
     /// </summary>
-    private void EnterManualFrequency()
+    internal bool HandlePaneKey(Key key, ModifierKeys modifiers)
     {
-        try
+        if (modifiers == ModifierKeys.Control && key == Key.F)
         {
-            if (ShowFrequencyInputDialog == null)
-                return;
-
-            var freqHz = ShowFrequencyInputDialog();
-            if (freqHz.HasValue && SetFrequencyManual != null)
-            {
-                SetFrequencyManual(freqHz.Value);
-                SpeakAction?.Invoke(Radios.Lexicon.Get("logging.radio_pane.frequency_set"));
-            }
+            EnterFrequency?.Invoke();
+            return true;
         }
-        catch (Exception)
-        {
-            // Swallow
-        }
-    }
-
-    /// <summary>
-    /// Cycle through the TuneStepList.
-    /// direction = +1 (larger step) or -1 (smaller step).
-    /// Announces new step size via screen reader.
-    /// </summary>
-    private void ChangeTuneStep(int direction)
-    {
-        int newIdx = _currentStepIndex + direction;
-        if (newIdx < 0) newIdx = 0;
-        if (newIdx >= TuneStepList.Length) newIdx = TuneStepList.Length - 1;
-        _currentStepIndex = newIdx;
-
-        var stepText = FormatStepSize(TuneStepList[_currentStepIndex]);
-        TuneStepBox.Text = "Step: " + stepText;
-        AutomationProperties.SetName(TuneStepBox, "Tune step " + stepText);
-        SpeakAction?.Invoke(Radios.Lexicon.Get("logging.radio_pane.tune_step", ("step", stepText)));
-    }
-
-    /// <summary>
-    /// Format a step size in Hz for display. E.g. 10 → "10 Hz", 1000 → "1 kHz".
-    /// </summary>
-    private static string FormatStepSize(int hz)
-    {
-        return hz >= 1000
-            ? (hz / 1000) + " kHz"
-            : hz + " Hz";
+        if (key != Key.Up && key != Key.Down) return false;
+        int direction = key == Key.Up ? 1 : -1;
+        if (modifiers == ModifierKeys.Control) TuneByStep?.Invoke(true, direction);
+        else if (modifiers == ModifierKeys.Shift) TuneByStep?.Invoke(false, direction);
+        else return false;
+        return true;
     }
 
     #endregion

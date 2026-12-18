@@ -417,35 +417,16 @@ public partial class TNFDialog : JJFlexDialog
     /// <remarks>
     /// <para><b>The shown form.</b> The box shows the app's own frequency
     /// format, megahertz, a point, three kilohertz digits, a point, three hertz
-    /// digits ("14.201.000", <c>globals.FormatFreqUlong</c>). The tuning
-    /// entry's parser reads a second point as nothing at all, so an edit of
-    /// that text was refused. Two points are therefore read here, exactly, in
-    /// whole hertz: megahertz, then kilohertz, then the rest read as a decimal
-    /// fraction of a kilohertz, so "14.201.1" is 14,201,100 Hz, as
-    /// "14.201.100" is.</para>
-    /// <para><b>Everything else</b> goes to the tuning entry's own parser,
-    /// <see cref="FreqOutHandlers.ParseQuickTypeFreq"/>: one point is
-    /// megahertz, no point kilohertz, and a comma groups kilohertz.</para>
+    /// digits ("14.201.000", <c>globals.FormatFreqUlong</c>), and an edit of it
+    /// reads back exactly: "14.201.1" is 14,201,100 Hz, as "14.201.100" is.</para>
+    /// <para><b>One reader.</b> Since #1429 step 6 this reads through
+    /// <see cref="Radios.TypedFrequency"/>, the reader the Ctrl+F box, the
+    /// Frequency field and the Logging pane share: one point is megahertz, no
+    /// point kilohertz, and a comma groups kilohertz. It kept its own reading
+    /// of the two-point form until then, beside the field's.</para>
     /// </remarks>
     internal static ulong? ParseFrequencyHz(string text)
-    {
-        text = text.Trim();
-        string[] parts = text.Split('.');
-        if (parts.Length == 3)
-        {
-            if (parts[0].Length == 0 || parts[1].Length != 3 || parts[2].Length == 0 || parts[2].Length > 3) return null;
-            foreach (string part in parts)
-                foreach (char c in part)
-                    if (c < '0' || c > '9') return null;
-            if (!ulong.TryParse(parts[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ulong mhz)
-                || mhz > 999) return null;
-            ulong khz = ulong.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
-            ulong rest = ulong.Parse(parts[2].PadRight(3, '0'), System.Globalization.CultureInfo.InvariantCulture);
-            return mhz * 1_000_000UL + khz * 1_000UL + rest;
-        }
-        double? typedMhz = FreqOutHandlers.ParseQuickTypeFreq(text);
-        return typedMhz == null ? null : (ulong)Math.Round(typedMhz.Value * 1_000_000.0);
-    }
+        => Radios.TypedFrequency.TryRead(text, out ulong hz) ? hz : null;
 
     private void MoveTo(int idx, ulong hz)
     {
