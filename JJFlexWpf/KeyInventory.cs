@@ -555,6 +555,13 @@ public static class KeyInventory
             new[] { "noise", "layer", "nr", "nb", "reduction", "blanker", "notch", "neural", "spectral",
                     "peak", "apf", "filter", "wideband", "hiss", "static", "crackle", "birdie", "leader" }, "Radio", "DSP")
             { OpensLayer = NoiseLayerContext },
+        // JJ key T — the tuning layer (#518, the letter ruled 2026-11-09 20:42)
+        // and JJ key B — the band layer (#1429 step 7, design 9.3 and 9.4;
+        // both ruled 2026-12-16 17:32, Q5). DRAFT descriptions (#1429):
+        // Codex writes the words.
+        new("Leader", "JJ key", "Ctrl+J, T", "Enter the tuning layer: C or F picks a step for the arrows, Ctrl or Shift with the arrows tunes, S speaks, Ctrl+D tuning speech debounce",
+            new[] { "tuning", "tune", "layer", "step", "coarse", "fine", "debounce", "round", "kilohertz", "leader" }, "Radio", "General")
+            { OpensLayer = TuningLayerContext },
         // Plain M is RULED for the mode layer (#515: "JJ key M A for AM, JJ key
         // M S for SAM") and is free for it since Sprint 48 Track C moved the
         // memories dialog to Alt+M. No row here until the layer exists: a row
@@ -757,16 +764,11 @@ public static class KeyInventory
 
         // ── Not yet in the grammar — each with the reason, and a home ──
         // A toggle whose Ctrl initial is spoken for cannot derive a chord,
-        // and a plain letter cannot be a one-shot under #515. What stays here
-        // waits for the layer that owns it — the tuning layer, whose letter
-        // is Noel's (#518). JjKeyGrammarTests lists every one of these as
-        // debt and fails if one is missing or paid. Sprint 48 Track F paid
-        // nine lines of this list: the noise family (S, Shift+N, Shift+R,
-        // Shift+S, P) went into the noise layer, and the compander (plain C)
-        // and the speech processor (Shift+P) into the audio layer beside
-        // their levels, per #518.
-        new("Leader", "JJ key", "Ctrl+J, D", "Toggle tuning speech debounce",
-            new[] { "debounce", "tuning", "speech", "leader" }, "Global", "General"),
+        // and a plain letter cannot be a one-shot under #515. JjKeyGrammarTests
+        // lists every one of these as debt and fails if one is missing or
+        // paid. Sprint 48 Track F paid nine lines of this list into the noise
+        // and audio layers (#518); #1429 step 7 paid the last plain letter,
+        // D for tuning speech debounce, into the tuning layer as its Ctrl+D.
         // Two Ctrl chords that are not toggles, kept on purpose. Ctrl+C is
         // copy because it is copy everywhere in Windows (#433), and that rule
         // outranks ours. Ctrl+F stays where it is: Alt+F, where the grammar
@@ -1066,6 +1068,8 @@ public static class KeyInventory
     public const string AudioLayerContext = "AudioLayer";
     public const string FilterLayerContext = "FilterLayer";
     public const string NoiseLayerContext = "NoiseLayer";
+    public const string TuningLayerContext = "TuningLayer";
+    public const string BandLayerContext = "BandLayer";
 
     // Sprint 44 Track N (#524): V, Ctrl+M, Ctrl+A and Ctrl+B are PROVISIONAL
     // letters — Noel has not ruled the map. They sit on keys that were free
@@ -1225,6 +1229,41 @@ public static class KeyInventory
         new(NoiseLayerContext, "Noise layer", "H", "List the noise layer's keys",
             new[] { "help", "keys", "list", "what" }, "Radio", "help"),
         new(NoiseLayerContext, "Noise layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
+            new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
+            { KeySpoken = "Shift slash" },
+    };
+
+    // ────────────────────────────────────────────────────────────────
+    //  The tuning layer, JJ key T (#1429 step 7, design 9.3; ruled by Noel
+    //  2026-12-16 17:32, Q5). The keys inside are the design's proposals;
+    //  #518 says the letters are Noel's to walk. DRAFT descriptions (#1429):
+    //  Codex writes the words. See KeyCommands.EnterTuningLayer.
+    // ────────────────────────────────────────────────────────────────
+    private static readonly FixedKeyEntry[] TuningLayerCommands =
+    {
+        new(TuningLayerContext, "Tuning layer", "Ctrl+Up / Ctrl+Down", "Tune by the coarse step — the same chord as everywhere",
+            new[] { "tune", "coarse", "step", "up", "down" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Shift+Up / Shift+Down", "Tune by the fine step — the same chord as everywhere",
+            new[] { "tune", "fine", "step", "up", "down" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "C", "Coarse step size — Up and Down make it larger or smaller along your list, Home and End go to its ends",
+            new[] { "coarse", "step", "size", "pick" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "F", "Fine step size — Up and Down make it larger or smaller along your list, Home and End go to its ends",
+            new[] { "fine", "step", "size", "pick" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "S", "Speak the frequency and both step sizes — changes nothing",
+            new[] { "speak", "say", "frequency", "steps", "status" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "K", "Round to the nearest kilohertz — the Frequency field's own K",
+            new[] { "round", "kilohertz", "khz", "even" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Ctrl+D", "Tuning speech debounce on or off — it moved here from the JJ key's D",
+            new[] { "debounce", "tuning", "speech", "toggle", "switch" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer — tuning follows you to it",
+            new[] { "slice", "jump", "letter" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Enter", "Keep every change and leave the tuning layer",
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Escape", "Put back the frequency, both steps and the debounce switch, and leave the tuning layer",
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "H", "List the tuning layer's keys",
+            new[] { "help", "keys", "list", "what" }, "Radio", "help"),
+        new(TuningLayerContext, "Tuning layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
             new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
             { KeySpoken = "Shift slash" },
     };
@@ -1545,6 +1584,7 @@ public static class KeyInventory
         foreach (var e in AudioLayerCommands) yield return e;
         foreach (var e in FilterLayerCommands) yield return e;
         foreach (var e in NoiseLayerCommands) yield return e;
+        foreach (var e in TuningLayerCommands) yield return e;
         foreach (var e in AudioWorkshopKeys) yield return e;
         foreach (var e in CheckYourAudioKeys) yield return e;
         foreach (var e in CategoryNavigationKeys) yield return e;

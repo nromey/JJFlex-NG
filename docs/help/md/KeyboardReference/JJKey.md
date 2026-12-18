@@ -42,6 +42,8 @@ A plain letter after the JJ key opens a layer: a set of keys about one subject, 
 - **Alt+P** — Enter the audio layer with pan already picked — Left and Right, or Up and Down, place the slice you're on in the stereo field, Shift moves by one, 0 centers, Home and End are hard left and hard right, Escape reverts changes, Enter accepts. Speaks the number every time, on a 0-to-100 scale. The one chord on Alt that opens a layer rather than doing something: pan lives in the audio layer now (`A`, then `P`), and this door stays open for the fingers that learned pan mode
 - **F** — Enter the filter layer — hold Left Shift for the low edge or Right Shift for the high edge, the arrows move it, Home and End send it straight to its limit, `T` and `R` switch between the transmit and receive filters, and `S` speaks it. Plain `H` lists the layer’s keys
 - **N** — Enter the noise layer — every key in it is a switch, and one press flips it and says which way it went: `A` auto notch, `B` noise blanker, `W` wideband blanker, `N` noise reduction, `R` the radio's neural NR, `S` the radio's spectral NR, `Ctrl+N` the NR filter, `P` the audio peak filter, and `Ctrl+R` and `Ctrl+S` the neural and spectral NR that run on your computer. Escape puts back every switch you flipped, Enter keeps them, plain `H` lists the layer's keys. The letters are provisional and the full walk is on the Keyboard Reference page
+<!-- DRAFT (#1429) -->
+- **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
 
 ## Slices — Shift plus the letter
 
@@ -86,7 +88,6 @@ Alt plus a letter does something that is neither a layer nor a switch: speaks a 
 
 One switch is left here. Tuning speech debounce wants `Ctrl+D`, which is the detailed capture, and its home is a tuning layer that does not exist yet. Everything else that used to wait in this section has found its room — the noise family in the noise layer (`N`), the compander and the speech processor in the audio layer beside their levels (`A`, then `Ctrl+C` or `Ctrl+S`), and PC audio's switch with them (`A`, then `Ctrl+P`). Two Ctrl chords sit here on purpose, because they are not switches: `Ctrl+C` copies because `Ctrl+C` copies everywhere in Windows, and `Ctrl+F` is waiting on a decision about what the Alt tier should mean.
 
-- **D** — Toggle tuning speech debounce on or off
 - **Ctrl+C** — Copy the message the history walk is sitting on to the clipboard. Walk to the one you want first with `Ctrl+F4` (back) and `Ctrl+F5` (forward), or press it straight away to copy the most recent thing said. Works with no radio connected — the moment you most want to paste an error is usually just after the radio has gone away
 - **Ctrl+F** — Open the direct frequency-entry box
 <!-- DRAFT (#1429) -->

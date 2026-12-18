@@ -81,6 +81,8 @@ The second key follows a grammar, and the grammar is the point: you work out a c
 - **Alt+P** — Enter the audio layer with pan already picked — Left and Right, or Up and Down, place the slice you're on in the stereo field, Shift moves by one, 0 centers, Home and End are hard left and hard right, Escape reverts changes, Enter accepts. Speaks the number every time, on a 0-to-100 scale. The one Alt chord that opens a layer rather than doing something; pan's home is `A` then `P`
 - **F** — Enter the filter layer — hold Left Shift for the low edge or Right Shift for the high edge, the arrows move it, Home and End send it straight to its limit, `T` and `R` switch between the transmit and receive filters, and `S` speaks it (see "The filter layer" below)
 - **N** — Enter the noise layer — ten switches, a letter each, one press flips one and says which way it went; Escape puts back every switch you flipped, Enter keeps them (see "The noise layer" below)
+<!-- DRAFT (#1429) -->
+- **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
 
 Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it lands, pressing `M` tells you the memories moved to `Alt+M`.
 
@@ -123,7 +125,6 @@ Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it
 
 One switch is left here: tuning speech debounce wants `Ctrl+D`, which is the detailed capture, and its home is a tuning layer that does not exist yet. The noise family went into the noise layer (`N`); the compander and the speech processor went into the audio layer beside their levels (`A`, then `Ctrl+C` or `Ctrl+S`), and PC audio's switch with them (`A`, then `Ctrl+P`). Two Ctrl chords sit here too, because they are not switches: `Ctrl+C` copies because `Ctrl+C` copies everywhere in Windows, and `Ctrl+F` is waiting on a decision about the Alt tier.
 
-- **D** — Toggle tuning speech debounce
 - **Ctrl+C** — Copy what was just spoken to the clipboard — walk back with `Ctrl+F4` to the message you want first, then copy it (see "Copying what the app said" below)
 - **Ctrl+F** — Enter a frequency
 <!-- DRAFT (#1429) -->

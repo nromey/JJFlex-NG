@@ -4565,8 +4565,9 @@ public class KeyCommands
         // lists and both help pages walk) and the explorer tree, which sorts
         // by tier for you.
         //
-        //   plain letter  — OPENS A LAYER: A audio, F filter, N noise. M is
-        //                   ruled for the mode layer and is free, waiting for it.
+        //   plain letter  — OPENS A LAYER: A audio, F filter, N noise, T tuning,
+        //                   B band. M is ruled for the mode layer and is free,
+        //                   waiting for it.
         //   Shift+letter  — JUMPS TO THAT SLICE, A to H, from anywhere.
         //   Ctrl+letter   — TOGGLES the thing whose initial it is.
         //   Alt+letter    — an ACTION that is neither: speak, open, send,
@@ -4576,10 +4577,11 @@ public class KeyCommands
         //                   digits only, top level only. See
         //                   JjKeyGrammarTests for the rules it must keep.
         //
-        // Still outside the grammar, each with the reason at its arm: one
-        // plain-letter toggle whose Ctrl initial is spoken for (D, waiting
-        // on the tuning layer), the Ctrl chords that are not toggles (Ctrl+C
-        // copy, Ctrl+F frequency), and the Alt+P door into the audio layer.
+        // Still outside the grammar, each with the reason at its arm: the
+        // Ctrl chords that are not toggles (Ctrl+C copy, Ctrl+F frequency),
+        // and the Alt+P door into the audio layer. The last plain-letter
+        // toggle, D for tuning speech debounce, moved into the tuning layer
+        // as its Ctrl+D (#1429 step 7, Q5).
         // The Shift tier carries NO debt since Sprint 48 Track F — every
         // Shift+letter is a slice jump, here as inside every layer.
         // JjKeyGrammarTests holds that list in both directions, so it can
@@ -4817,14 +4819,12 @@ public class KeyCommands
                 LeaderGoHome();
                 break;
 
-            // Plain D — tuning speech debounce. NOT YET IN THE GRAMMAR: a
-            // toggle, so Ctrl+D, and Ctrl+D is the detailed capture, also a
-            // toggle, also on its own initial, and the one of the two that
-            // has to work from inside a misbehaving dialog. Two toggles, one
-            // initial. Its natural home is the tuning layer, whose letter is
-            // not yet ruled (#518). Recorded in JjKeyGrammarTests.PlainTierDebt.
-            case Keys.D:
-                ToggleTuneDebounce();
+            // JJ key T — the tuning layer (#518, the letter ruled 2026-11-09
+            // 20:42; the contents ruled 2026-12-16 17:32, Q5, #1429 step 7).
+            // Tuning speech debounce, which sat on plain D here because Ctrl+D
+            // is the detailed capture, is its Ctrl+D now.
+            case Keys.T:
+                EnterTuningLayer();
                 break;
 
             // Ctrl+D = Diagnostics: start or stop a detailed capture from
@@ -6441,6 +6441,211 @@ public class KeyCommands
     }
 
     // ────────────────────────────────────────────────────────────────
+    //  The tuning layer, JJ key T (#518; #1429 step 7, design 9.3; the
+    //  contents ruled by Noel 2026-12-16 17:32, Q5, and Escape's rule by
+    //  Q16, taken as recommended)
+    //
+    //  Ctrl and Shift with Up and Down tune by the coarse and fine step,
+    //  whatever is picked: the same chords as everywhere, through
+    //  FreqOutHandlers.TuneByStep, so they speak as tuning speaks in the
+    //  window. C picks the coarse step and F the fine one; plain Up and Down
+    //  then walk the picked step along the operator's own list (WalkStep, the
+    //  walk the Tuning Steps keys use), and Home and End go to its ends. S
+    //  speaks the frequency and both steps; K rounds to the nearest kilohertz,
+    //  the Frequency field's own K; Ctrl+D switches tuning speech debounce,
+    //  moved here from the top-level D.
+    //
+    //  THE ONE PATH, NOT A SECOND ONE. Every key here that changes something
+    //  calls the code the window's own keys call. The engine holds only which
+    //  step is picked and the debounce switch; the step pickers' plain arrows
+    //  and Home and End are host keys, so the step speech, the list's ends and
+    //  the coalescing stay WalkStep's.
+    //
+    //  ESCAPE PUTS BACK what the layer changed: the frequency the slice was on
+    //  when the layer opened (or when a Shift+letter jump reached it), both
+    //  steps and the debounce switch. Enter keeps them (Q16: no exception for
+    //  this layer). The keys inside are the design's proposals; #518 says the
+    //  letters are Noel's to walk.
+    // ────────────────────────────────────────────────────────────────
+
+    /// <summary>The tuning keys' handlers, from the main window.</summary>
+    private FreqOutHandlers? TuningHandlers => _context.GetMainWindow()?.FreqHandlers;
+
+    /// <summary>
+    /// Switch tuning speech debounce and keep the choice: the setting the
+    /// Tuning page shows, saved at once as the top-level D saved it.
+    /// </summary>
+    private void SetTuneDebounce(AudioOutputConfig config, bool on)
+    {
+        config.TuneDebounceEnabled = on;
+        var configDir = _context.GetConfigDirectory();
+        if (configDir != null)
+            config.Save(configDir);
+    }
+
+    /// <summary>
+    /// Enter the tuning layer. See the region comment for its keys and why
+    /// each is the window's own code.
+    /// </summary>
+    internal void EnterTuningLayer()
+    {
+        var rig = _context.GetRigControl();
+        var tuning = TuningHandlers;
+        if (rig == null || tuning == null) { LeaderNoRadio(); return; }
+        var config = _context.GetMainWindow()?.CurrentAudioConfig;
+
+        string StepNow(bool coarse) => Radios.Lexicon.Get(
+            coarse ? "settings.tuning.coarse_step_now" : "settings.tuning.fine_step_now",
+            ("step", FreqOutHandlers.FormatStepForSpeech(coarse ? tuning.CoarseTuneStep : tuning.FineTuneStep)));
+
+        // A picker: the engine holds that it is picked and says its step; the
+        // host keys below do the walking.
+        Radios.ValueTarget StepPicker(string id, Keys select, bool coarse) => new Radios.ValueTarget
+        {
+            Id = id,
+            Name = "",
+            SelectKey = select,
+            Read = () => 0,
+            Apply = _ => { },
+            Min = 0,
+            Max = 0,
+            Step = 1,
+            FineStep = 1,
+            Number = _ => StepNow(coarse),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.tuning_layer.up_down_only"),
+        };
+        var coarseStep = StepPicker("coarse-step", Keys.C, coarse: true);
+        var fineStep = StepPicker("fine-step", Keys.F, coarse: false);
+
+        // Today's words for the switch (the lexicon's own on and off), and the
+        // top-level D's refusal when no audio configuration is loaded.
+        string Debounce(bool on) => Radios.Lexicon.Get(on ? "settings.tune_debounce.on" : "settings.tune_debounce.off");
+        var debounce = SwitchTarget("debounce", Keys.D | Keys.Control,
+            () => config?.TuneDebounceEnabled == true,
+            on =>
+            {
+                if (config == null) return;
+                SetTuneDebounce(config, on);
+                ToggleFeedback.LayerTone(on);
+            },
+            Debounce,
+            describe: on =>
+            {
+                if (config != null) return Debounce(on);
+                EarconPlayer.LeaderInvalidTone();
+                return Radios.Lexicon.Get("settings.tune_debounce.no_audio_config");
+            });
+
+        // What Escape puts back. The frequency belongs to one slice: a
+        // Shift+letter jump keeps what was done on the old slice (the audio
+        // layer's rule) and takes the new slice's frequency as its own start.
+        int startSlice = rig.RXVFO;
+        ulong? startHz = tuning.TuningFrequencyNow;
+        int startCoarse = tuning.CoarseTuneStep, startFine = tuning.FineTuneStep;
+        bool? startDebounce = config?.TuneDebounceEnabled;
+        bool putBack = false;
+
+        Action Restore() => () =>
+        {
+            bool any = false;
+            if (startHz is ulong hz && rig.RXVFO == startSlice && tuning.TuningFrequencyNow != hz)
+                any |= tuning.PutTuningFrequencyBack(hz);
+            if (tuning.CoarseTuneStep != startCoarse || tuning.FineTuneStep != startFine)
+            {
+                tuning.ApplyStepSizes(startCoarse, startFine, speak: false);
+                any = true;
+            }
+            if (config != null && startDebounce is bool d && config.TuneDebounceEnabled != d)
+            {
+                SetTuneDebounce(config, d);
+                any = true;
+            }
+            putBack = any;
+        };
+
+        bool TuningKeys(Keys k)
+        {
+            int sliceBefore = rig.RXVFO;
+            if (LayerSliceJump(k))
+            {
+                if (rig.RXVFO != sliceBefore)
+                {
+                    startSlice = rig.RXVFO;
+                    startHz = tuning.TuningFrequencyNow;
+                }
+                return true;
+            }
+            switch (k)
+            {
+                case Keys.Up | Keys.Control: tuning.TuneByStep(true, +1); return true;
+                case Keys.Down | Keys.Control: tuning.TuneByStep(true, -1); return true;
+                case Keys.Up | Keys.Shift: tuning.TuneByStep(false, +1); return true;
+                case Keys.Down | Keys.Shift: tuning.TuneByStep(false, -1); return true;
+                case Keys.S:
+                    {
+                        string subject = Radios.Speech.SpeechSubject.ValueLayer("tuning", "speak");
+                        Radios.ScreenReaderOutput.Speak(tuning.DescribeFrequencyAndSteps(),
+                            Radios.Speech.SpeechIntent.Latest, Radios.VerbosityLevel.Terse,
+                            coalesceKey: subject, kind: Radios.Speech.SpeechCoalesceKind.Query,
+                            subject: subject);
+                        return true;
+                    }
+                case Keys.K: tuning.RoundToKilohertzAndSay(); return true;
+            }
+
+            var picked = _valueLayer?.CurrentTarget;
+            if (picked != coarseStep && picked != fineStep) return false;
+            bool coarse = picked == coarseStep;
+            switch (k)
+            {
+                case Keys.Up: tuning.WalkStep(coarse, +1); return true;
+                case Keys.Down: tuning.WalkStep(coarse, -1); return true;
+                case Keys.Home: tuning.StepToEnd(coarse, largest: false); return true;
+                case Keys.End: tuning.StepToEnd(coarse, largest: true); return true;
+            }
+            return false;
+        }
+
+        var def = new Radios.ValueSubLayerDefinition
+        {
+            Id = "tuning",
+            Selection = Radios.ValueLayerSelection.ByLetter,
+            Targets = new List<Radios.ValueTarget> { coarseStep, fineStep, debounce },
+            InitialTarget = -1,
+            // Entry says where you are and stops, as the noise layer does; H
+            // does the rest.
+            DescribeLayerEntry = layer => Radios.Lexicon.Get("settings.tuning_layer.entered"),
+            DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.TuningLayerContext),
+            DescribeClosed = () => Radios.Lexicon.Get("settings.tuning_layer.closed"),
+            DescribeLayerRestored = (layer, restored) => Radios.Lexicon.Get(
+                putBack ? "settings.tuning_layer.restored" : "settings.tuning_layer.restored_nothing"),
+            PickTargetHint = () => Radios.Lexicon.Get("settings.tuning_layer.pick_step"),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.tuning_layer.up_down_only"),
+            Snapshot = Restore,
+            PassThroughKeys = ActsInPlaceInsideALayer,
+            DescribeUnavailableHere = LayerKeyUnavailableHere,
+            HostKeys = TuningKeys,
+            MeansSomethingOutside = MeansSomethingOutsideTheLayer,
+            DescribeNearMiss = key => LayerNearMiss(KeyInventory.TuningLayerContext, key),
+            DescribeUnknownKey = (key, why) => LayerUnknownKey(KeyInventory.TuningLayerContext, key, why),
+            // No fine-step sentence after a typed number: Shift with the
+            // arrows TUNES in this layer, it is not the picked value's fine step.
+            ListCommands = () => TryShowLayerCommandList(KeyInventory.TuningLayerContext),
+            OpenExplorer = () => TryOpenLayerExplorer(KeyInventory.TuningLayerContext),
+            Cues = new Radios.ValueLayerCues
+            {
+                Entered = EarconPlayer.LeaderEnterTone,
+                Closed = EarconPlayer.LeaderCancelTone,
+                Invalid = EarconPlayer.LeaderInvalidTone,
+                Help = EarconPlayer.LeaderHelpTone,
+                Audible = () => EarconPlayer.IsOn(EarconPlayer.EarconCategory.CommandsAndConfirmations),
+            },
+        };
+
+        _valueLayer = Radios.ValueSubLayer.Enter(def);
+    }
+
+    // ────────────────────────────────────────────────────────────────
     //  Hooks every layer shares
     // ────────────────────────────────────────────────────────────────
 
@@ -7034,26 +7239,6 @@ public class KeyCommands
         var newVal = rig.ToggleOffOn(current);
         setter(newVal);
         ToggleFeedback.Announce(label, newVal == FlexBase.OffOnValues.on);
-    }
-
-    private void ToggleTuneDebounce()
-    {
-        var mainWindow = _context.GetMainWindow();
-        var config = mainWindow?.CurrentAudioConfig;
-        if (config == null)
-        {
-            EarconPlayer.LeaderInvalidTone();
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.tune_debounce.no_audio_config"), Radios.VerbosityLevel.Critical);
-            return;
-        }
-
-        config.TuneDebounceEnabled = !config.TuneDebounceEnabled;
-        ToggleFeedback.Announce("Tune debounce", config.TuneDebounceEnabled);
-
-        // Persist immediately.
-        var configDir = _context.GetConfigDirectory();
-        if (configDir != null)
-            config.Save(configDir);
     }
 
     private void SpeakRXFilterWidth()

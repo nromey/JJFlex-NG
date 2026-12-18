@@ -311,6 +311,27 @@ public class FreqOutHandlers
     }
 
     /// <summary>
+    /// The tuning layer's Home and End on a picked step (#1429 step 7, design
+    /// 9.3): the smallest or the largest step on the operator's own list, said
+    /// with the words and the coalescing <see cref="WalkStep"/> uses at an end.
+    /// </summary>
+    public void StepToEnd(bool coarse, bool largest)
+    {
+        var ladder = coarse ? Radios.TuningSteps.Coarse : Radios.TuningSteps.Fine;
+        if (ladder.Count == 0) return;
+        int hz = largest ? ladder.Max(c => c.Hz) : ladder.Min(c => c.Hz);
+        ApplyStepSizes(coarse ? hz : _coarseStep, coarse ? _fineStep : hz, speak: false);
+        string key = largest
+            ? (coarse ? "settings.tuning.coarse_step_largest" : "settings.tuning.fine_step_largest")
+            : (coarse ? "settings.tuning.coarse_step_smallest" : "settings.tuning.fine_step_smallest");
+        Radios.ScreenReaderOutput.Speak(
+            Lexicon.Get(key, ("step", FormatStepForSpeech(hz))),
+            Radios.Speech.SpeechIntent.Latest,
+            VerbosityLevel.Terse,
+            coalesceKey: coarse ? "tuning-step:coarse" : "tuning-step:fine");
+    }
+
+    /// <summary>
     /// Tune the slice you are on by one coarse or fine step (#703, #877).
     /// </summary>
     /// <param name="coarse">True for the coarse step, false for the fine one.</param>
@@ -3421,6 +3442,57 @@ public class FreqOutHandlers
         Lexicon.Get("settings.tuning.steps_coarse_fine",
             ("coarse", FormatStepForSpeech(_coarseStep)), ("fine", FormatStepForSpeech(_fineStep)));
 
+    // ── What the JJ key's tuning and band layers ask of the one tuning path
+    // (#1429 step 7, design 9.3 and 9.4). Each is a door onto code the field
+    // and the band keys already use, so the layers carry no tuning of their
+    // own. ──
+
+    /// <summary>The frequency the tuning keys move now (receive, or transmit when shown), or null with no radio.</summary>
+    public ulong? TuningFrequencyNow => Rig != null && GetRXFrequency != null ? GetRXFrequency() : null;
+
+    /// <summary>
+    /// Put the tuning frequency back to <paramref name="hz"/> without a word,
+    /// for a layer's Escape. Nothing is written when it is already there, and
+    /// a slice that refuses (locked, transmitting) stays where it is: Escape
+    /// is never a way round a refusal. True when the frequency moved.
+    /// </summary>
+    public bool PutTuningFrequencyBack(ulong hz)
+    {
+        if (Rig == null || GetRXFrequency == null || SetRXFrequency == null || hz == 0) return false;
+        if (GetRXFrequency() == hz) return false;
+        bool moved = TuneTo(hz);
+        // The band notices follow the restore, so the next step is judged
+        // from where the slice now is, not from where the layer took it.
+        if (moved) InitializeBandTracking(hz);
+        return moved;
+    }
+
+    /// <summary>
+    /// The tuning layer's S: the frequency and both steps, changing nothing
+    /// (design 9.3). DRAFT words (#1429 step 7).
+    /// </summary>
+    public string DescribeFrequencyAndSteps()
+    {
+        ulong? hz = TuningFrequencyNow;
+        return hz is ulong f
+            ? Lexicon.Get("settings.tuning_layer.speak", ("frequency", FormatFreqForSpeech(f)), ("steps", DescribeTuningSteps()))
+            : DescribeTuningSteps();
+    }
+
+    /// <summary>
+    /// The tuning layer's K: round to the nearest kilohertz, the Frequency
+    /// field's own K, said as a tuning step is said (the layer has no field
+    /// to show it on).
+    /// </summary>
+    public void RoundToKilohertzAndSay()
+    {
+        if (Rig == null || GetRXFrequency == null || SetRXFrequency == null) return;
+        ulong current = GetRXFrequency();
+        ulong rounded = ((current + 500) / 1000) * 1000;
+        if (rounded == 0) return;
+        TuneFreqTo(current, rounded);
+    }
+
     /// <summary>
     /// Format a step size in Hz to a spoken string like "5 kilohertz" or "100 hertz".
     /// </summary>
@@ -4211,6 +4283,44 @@ public class FreqOutHandlers
         }
 
         BandJump(FlexBands[nextIndex]);
+    }
+
+    /// <summary>The lowest and the highest band the band keys step through (160 m and 6 m).</summary>
+    public static Bands.BandNames LowestBand => FlexBands[0];
+
+    /// <inheritdoc cref="LowestBand"/>
+    public static Bands.BandNames HighestBand => FlexBands[FlexBands.Length - 1];
+
+    /// <summary>The bands the band keys step through, lowest first: the Band field's options (#1429 step 7, design 10).</summary>
+    public static IReadOnlyList<Bands.BandNames> SteppedBands => FlexBands;
+
+    /// <summary>
+    /// Where the band keys' list puts <paramref name="hz"/>: its index in
+    /// <see cref="SteppedBands"/>, or -1 when the frequency is on no band of
+    /// that list.
+    /// </summary>
+    public static int SteppedBandIndex(ulong hz)
+    {
+        var info = Bands.Query(hz);
+        return info == null ? -1 : Array.IndexOf(FlexBands, info.Band);
+    }
+
+    /// <summary>A band's spoken name, as the band keys say it.</summary>
+    public static string BandWords(Bands.BandNames band) => BandDisplayName(band);
+
+    /// <summary>
+    /// The band layer's S: the band and the frequency, changing nothing
+    /// (design 9.4). DRAFT words (#1429 step 7).
+    /// </summary>
+    public string DescribeBandAndFrequency()
+    {
+        ulong? hz = TuningFrequencyNow;
+        if (hz is not ulong f) return Lexicon.Get("connect.command_needs_radio");
+        string freq = FormatFreqForSpeech(f);
+        var info = Bands.Query(f);
+        return info == null
+            ? Lexicon.Get("settings.band_layer.speak_no_band", ("frequency", freq))
+            : Lexicon.Get("settings.band_layer.speak", ("band", BandDisplayName(info.Band)), ("frequency", freq));
     }
 
     /// <summary>

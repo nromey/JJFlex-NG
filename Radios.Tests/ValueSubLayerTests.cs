@@ -39,6 +39,14 @@ namespace Radios.Tests
     [Collection(RadioConfigStaticsCollection.Name)]
     public sealed class ValueSubLayerTests : IDisposable
     {
+        /// <summary>
+        /// The value layers KeyCommands ships, for the counts that pin a hook
+        /// every layer must wire: audio, filter, noise, and since #1429 step 7
+        /// the tuning layer (JJ key T). The fine-step sentence is NOT wired by
+        /// the tuning layer, whose Shift arrows tune, so that count stays 3.
+        /// </summary>
+        private const int ShippedLayerCount = 4;
+
         private readonly RadioConfigStaticsScope _scope = new(nameof(ValueSubLayerTests));
 
         public ValueSubLayerTests()
@@ -1594,7 +1602,7 @@ namespace Radios.Tests
             Assert.DoesNotContain("VerbosityLevel", source);
             Assert.Contains("public static void LeaderInvalidTone()", source);
             string commands = ReadSource("JJFlexWpf/KeyCommands.cs");
-            Assert.Equal(3, Regex.Matches(commands, @"Invalid = EarconPlayer\.LeaderInvalidTone,").Count);
+            Assert.Equal(ShippedLayerCount, Regex.Matches(commands, @"Invalid = EarconPlayer\.LeaderInvalidTone,").Count);
         }
 
         [Fact]
@@ -2814,7 +2822,7 @@ namespace Radios.Tests
             // the thunk will sound. All three shipped layers wire it (the
             // noise layer since Sprint 48 Track F); a layer that forgot would
             // speak every hint at every level, which is safe and wrong.
-            Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(
+            Assert.Equal(ShippedLayerCount, System.Text.RegularExpressions.Regex.Matches(
                 source, @"Audible = \(\) => EarconPlayer\.IsOn\(EarconPlayer\.EarconCategory\.CommandsAndConfirmations\)").Count);
 
             // #547: every shipped layer asks the registry whether a refused
@@ -2823,9 +2831,9 @@ namespace Radios.Tests
             // either never catch a slip or catch keys that meant something —
             // and neither failure announces itself, which is why the count is
             // pinned rather than the presence. Three layers since Track F.
-            Assert.Equal(3, Regex.Matches(
+            Assert.Equal(ShippedLayerCount, Regex.Matches(
                 source, @"MeansSomethingOutside = MeansSomethingOutsideTheLayer").Count);
-            Assert.Equal(3, Regex.Matches(source, @"DescribeNearMiss = key => LayerNearMiss\(").Count);
+            Assert.Equal(ShippedLayerCount, Regex.Matches(source, @"DescribeNearMiss = key => LayerNearMiss\(").Count);
             Assert.Contains("KeyLayerHelp.SpokenList(KeyInventory.NoiseLayerContext)", source);
             Assert.Contains("KeyInventory.TryFindLayerNearMiss(context, pressed", source);
             Assert.Contains("private bool MeansSomethingOutsideTheLayer(Keys k) => Lookup(k) != null;", source);
@@ -2834,7 +2842,7 @@ namespace Radios.Tests
             // was refused and kept inside and is no near miss. A layer that
             // forgot would answer those keys with the tone alone, which is
             // safe and wrong in the same way as above, so the count is pinned.
-            Assert.Equal(3, Regex.Matches(
+            Assert.Equal(ShippedLayerCount, Regex.Matches(
                 source, @"DescribeUnknownKey = \(key, why\) => LayerUnknownKey\(").Count);
             Assert.Contains("private static string LayerUnknownKey(string context, Keys pressed, Radios.ValueLayerRefusal why)", source);
             Assert.Contains("KeyLayerHelp.LayerName(context)", source);
@@ -2845,7 +2853,7 @@ namespace Radios.Tests
             // verbosity-only lambda would refuse push to talk inside it, out
             // loud; the count is pinned for the same reason as above, and the
             // mirror's InPlaceChord is held to the shipped body here.
-            Assert.Equal(3, Regex.Matches(source, @"PassThroughKeys = ActsInPlaceInsideALayer,").Count);
+            Assert.Equal(ShippedLayerCount, Regex.Matches(source, @"PassThroughKeys = ActsInPlaceInsideALayer,").Count);
             Assert.DoesNotContain("PassThroughKeys = key => Lookup(key)?.KeyDef.Id == CommandValues.CycleVerbosity", source);
             Assert.Contains("=> InPlaceVerdictFor(k) == InPlaceVerdict.ActsHere;", source);
             // #778b: ONE verdict per key decides both the pass-through and the
@@ -2854,7 +2862,7 @@ namespace Radios.Tests
             // table), never the route.
             Assert.Contains("return row != null ? InPlaceVerdict.ActsHere : InPlaceVerdict.NotFromHere;", source);
             Assert.DoesNotContain("_layerKeyFromDialog", source);
-            Assert.Equal(3, Regex.Matches(source, @"DescribeUnavailableHere = LayerKeyUnavailableHere,").Count);
+            Assert.Equal(ShippedLayerCount, Regex.Matches(source, @"DescribeUnavailableHere = LayerKeyUnavailableHere,").Count);
             Assert.Contains("return mods == Keys.Control || mods == Keys.Shift;", source);
             Assert.Contains("return code == Keys.OemOpenBrackets || code == Keys.OemCloseBrackets;", source);
             Assert.Equal(3, Regex.Matches(source, @"DescribeFineStep = LayerFineStep,").Count);

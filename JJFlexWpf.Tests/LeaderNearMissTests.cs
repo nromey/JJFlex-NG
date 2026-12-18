@@ -211,14 +211,18 @@ namespace JJFlexWpf.Tests
             // (the old earcons chord) is unbound. A Shift+T press — the wrong
             // modifier on the right letter — must be told the Ctrl form.
             // This used Alt+T until Unified takes bound Alt+T to Play takes
-            // (proposed 2026-11-02); Shift+T keeps the test's intent, a
-            // slipped modifier on a letter whose toggle moved to Ctrl.
+            // (proposed 2026-11-02); Shift+T kept the test's intent, a
+            // slipped modifier on a letter whose toggle moved to Ctrl, until
+            // #1429 step 7 gave plain T the tuning layer: the bare form is
+            // named first (#206), so Shift+T names T now, as it should. Shift+X
+            // keeps the intent: plain X is bound to nothing and Ctrl+X is the
+            // full duplex switch.
             bool found = KeyInventory.TryFindLeaderNearMiss(
-                Keys.T | Keys.Shift, out string key, out string what);
+                Keys.X | Keys.Shift, out string key, out string what);
 
             Assert.True(found);
-            Assert.Equal("Ctrl+T", key);
-            Assert.Contains("meter tones", what, System.StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("Ctrl+X", key);
+            Assert.Contains("duplex", what, System.StringComparison.OrdinalIgnoreCase);
         }
 
         [Fact]
@@ -398,6 +402,7 @@ namespace JJFlexWpf.Tests
             foreach (var context in new[]
             {
                 KeyInventory.AudioLayerContext, KeyInventory.FilterLayerContext, KeyInventory.NoiseLayerContext,
+                KeyInventory.TuningLayerContext,
             })
             {
                 for (var code = Keys.A; code <= Keys.Z; code++)

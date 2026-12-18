@@ -3477,6 +3477,27 @@ namespace Radios.Tests
                 "leader.home.needs_window",
                 "leader.home.close_window_first",
                 "leader.home.not_in_logging",
+                // #1429 step 7: the tuning layer (JJ key T), the band layer
+                // (JJ key B) and Home's Band field. DRAFT.
+                "settings.tuning_layer.entered",
+                "settings.tuning_layer.closed",
+                "settings.tuning_layer.restored",
+                "settings.tuning_layer.restored_nothing",
+                "settings.tuning_layer.pick_step",
+                "settings.tuning_layer.up_down_only",
+                "settings.tuning_layer.speak",
+                "settings.band_layer.entered",
+                "settings.band_layer.closed",
+                "settings.band_layer.restored",
+                "settings.band_layer.restored_nothing",
+                "settings.band_layer.bands_picked",
+                "settings.band_layer.channels_picked",
+                "settings.band_layer.pick_hint",
+                "settings.band_layer.up_down_only",
+                "settings.band_layer.speak",
+                "settings.band_layer.speak_no_band",
+                "settings.band.field_label",
+                "settings.band.field_no_band",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
