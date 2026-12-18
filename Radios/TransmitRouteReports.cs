@@ -52,6 +52,31 @@ namespace Radios
         /// <summary>Each connection's last reported owner per slice index (repair round six).</summary>
         private static readonly ConditionalWeakTable<CommandConnection, ConcurrentDictionary<int, uint>> Owners = new();
 
+        /// <summary>
+        /// THE one ownership rule for a competing transmit designation (#1444,
+        /// repair round seven): true only on positive evidence that ANOTHER
+        /// client owns the slice. That is a non-zero <c>client_handle</c> the
+        /// radio reported for it (<paramref name="reportedOwner"/>, from this
+        /// record: on the claim's connection, and since the slice's last
+        /// removal, which clears it), that differs from this client's own
+        /// known, non-zero handle (<paramref name="ours"/>). Zero, never
+        /// reported, or our own handle unknown: not another client's, so the
+        /// caller treats the slice as ours and refuses.
+        /// </summary>
+        /// <remarks>
+        /// Asked at the report path (<c>CheckPowerClaim.OnRouteReport</c>, with
+        /// the report's own <see cref="Report.Owner"/>) and at the roster path
+        /// (<c>CheckPowerClaim.DesignationRefusalNow</c>, with
+        /// <see cref="OwnerOf"/> for the slice's index, plus FlexLib's own
+        /// cached handle for that slice object agreeing, which binds the record
+        /// to the object's lifetime). Both read this record; the roster only
+        /// adds a condition, so it can refuse where the report path would not,
+        /// never the other way.
+        /// </remarks>
+        internal static bool IsAnotherClients(uint? reportedOwner, uint ours) =>
+            reportedOwner is uint owner && owner != 0
+            && ours != 0 && ours != FlexBase.NoClientHandle && owner != ours;
+
         /// <summary>The owner the radio last reported for slice <paramref name="index"/> on <paramref name="connection"/>, or null.</summary>
         internal static uint? OwnerOf(CommandConnection? connection, int index) =>
             connection != null && Owners.TryGetValue(connection, out var owners) && owners.TryGetValue(index, out uint owner)
@@ -95,7 +120,14 @@ namespace Radios
                 }
             }
             var owners = Owners.GetValue(connection, _ => new ConcurrentDictionary<int, uint>());
-            if (handle is uint h) owners[index] = h;
+            // A zero handle is no owner (repair round seven): FlexLib's own
+            // default is zero, so the radio saying zero is not evidence of any
+            // client, and it withdraws whatever owner was recorded before.
+            if (handle is uint h)
+            {
+                if (h == 0) owners.TryRemove(index, out _);
+                else owners[index] = h;
+            }
             uint? owner = owners.TryGetValue(index, out uint known) ? known : null;
             // A removed slice's number is free for anyone's next slice.
             if (removed) owners.TryRemove(index, out _);

@@ -535,6 +535,89 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.True(r.Keys(claim, afterAdmission: () => r.C.F.Vendor.Status("slice 7 tx=1")));
     }
 
+    // ── Another client's only on positive evidence (#1444, repair round seven) ──
+    //
+    // Codex's tenth recheck: the roster skipped every other designated slice
+    // whose CACHED owner differed from ours, and FlexLib's cache defaults to
+    // zero; the report path skipped an explicit client_handle=0x00000000. Zero
+    // is no evidence of another GUI client, so both let the old Aurora
+    // over-power key out. Now a designation is another client's only on a
+    // non-zero owner the radio reported in that slice's lifetime, on the
+    // claim's connection, that is not our known handle.
+
+    [Fact]
+    public async Task Codexs_probe_the_ears_slice_with_its_cached_owner_zero_designated_after_admission_never_keys()
+    {
+        var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
+        using var _ = r;
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+        {
+            Field(r.C.Ears, "_clientHandle", 0u);       // the ownership cache made unknown
+            r.C.Ears.IsTransmitSlice = true;            // FlexLib's ordinary setter
+        });
+        Assert.Equal(0u, r.C.Ears.ClientHandle);        // positive control: the probe's state
+        Assert.Contains("slice set 0 tx=1", r.Commands);
+        Assert.False(keyed, "the key went out with the ears slice's owner unknown: " + string.Join(" / ", r.Commands));
+    }
+
+    [Fact]
+    public async Task An_explicit_zero_owner_with_tx_1_reported_after_admission_never_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);
+        bool keyed = r.Keys(claim, afterAdmission: () =>
+            r.C.F.Vendor.Status("slice 7 client_handle=0x00000000 tx=1 txant=ANT1 RF_frequency=7.100000 mode=LSB"));
+        Assert.False(keyed, "a transmit slice reported with owner zero was read as another client's");
+    }
+
+    [Fact]
+    public async Task A_slice_reported_as_another_clients_then_removed_and_reused_with_no_owner_never_keys()
+    {
+        // Before the arrangement, so only the roster can see it at the key:
+        // the report path counts lines after the route was accepted.
+        using var r = new RouteRadio("AU-520");
+        r.C.F.Vendor.Status("slice 7 in_use=1 client_handle=0x" + OtherClient.ToString("X8") + " RF_frequency=7.100000 mode=LSB");
+        r.C.F.Vendor.Status("slice 7 in_use=0");
+        r.C.F.Vendor.Status("slice 7 in_use=1 tx=1 txant=ANT1 RF_frequency=7.150000 mode=LSB");
+        var reused = r.C.F.Vendor.Radio.SliceList.Single(s => s.Index == 7);
+        Assert.True(reused.IsTransmitSlice);            // positive control: a designated slice at the reused index
+        Assert.Equal(0u, reused.ClientHandle);
+        Assert.Null(TransmitRouteReports.OwnerOf(r.C.F.Vendor.Radio.CurrentCommandConnection, 7));
+        // The arrangement itself may refuse here (its claim is asked as it is
+        // made); either way nothing keys.
+        bool arranged = await r.OffAir();
+        var claim = r.Rig.LoopbackPowerClaim;
+        bool keyed = arranged && claim != null && r.Keys(claim);
+        Assert.False(keyed, "the reused slice's earlier owner, or its zero cache, let the key out");
+        Assert.DoesNotContain("xmit 1", r.Commands);
+    }
+
+    [Fact]
+    public async Task Control_a_slice_reused_by_another_client_whose_owner_is_reported_again_keys()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.C.F.Vendor.Status("slice 7 in_use=1 client_handle=0x" + OtherClient.ToString("X8") + " RF_frequency=7.100000 mode=LSB");
+        r.C.F.Vendor.Status("slice 7 in_use=0");
+        r.C.F.Vendor.Status("slice 7 in_use=1 client_handle=0x0BADF00D tx=1 txant=ANT1 RF_frequency=7.150000 mode=LSB");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(r.Keys(claim), "another client's reported transmit slice refused this check: " + r.Rig.CheckPowerClaimRefusal(claim));
+    }
+
+    [Fact]
+    public void The_ownership_rule_counts_only_a_non_zero_reported_owner_that_is_not_our_known_handle()
+    {
+        const uint ours = 0x1A2B3C4D;
+        Assert.True(TransmitRouteReports.IsAnotherClients(OtherClient, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(null, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(0, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(ours, ours));
+        Assert.False(TransmitRouteReports.IsAnotherClients(OtherClient, FlexBase.NoClientHandle));
+        Assert.False(TransmitRouteReports.IsAnotherClients(OtherClient, 0));
+    }
+
     // ── What a route command is ───────────────────────────────────────────
 
     [Theory]

@@ -694,20 +694,21 @@ public sealed class CheckPowerClaim
                 // Only a slice of THIS client's moves our transmitter (repair
                 // round six): in MultiFlex each GUI client designates its own
                 // transmit slice and every client sees every slice's status.
-                // Whose it is comes from the radio's client_handle; when that,
-                // or our own handle, is not known, it is treated as ours.
+                // Another client's only on positive evidence (repair round
+                // seven, TransmitRouteReports.IsAnotherClients): a non-zero
+                // owner the radio reported in this slice's lifetime, on this
+                // connection, that is not our known handle. Zero, never
+                // reported, or our handle unknown is treated as ours.
                 uint ours = _rig.OwnClientHandle;
-                if (report.Owner is uint owner && ours != FlexBase.NoClientHandle && owner != ours)
+                if (TransmitRouteReports.IsAnotherClients(report.Owner, ours))
                 {
                     Tracing.TraceLine("Check power " + Name + ": slice " + report.Slice.ToString(CultureInfo.InvariantCulture)
-                        + " of client 0x" + owner.ToString("X8", CultureInfo.InvariantCulture)
+                        + " of client 0x" + report.Owner!.Value.ToString("X8", CultureInfo.InvariantCulture)
                         + " is that client's transmit slice; not ours, so the claim stands", System.Diagnostics.TraceLevel.Verbose);
                     return;
                 }
                 BreakLocked("the radio reported slice " + report.Slice.ToString(CultureInfo.InvariantCulture) + " as the transmit slice"
-                    + (report.Owner == null ? " (whose slice it is was never reported)"
-                        : ours == FlexBase.NoClientHandle ? " (this client's handle is not known)" : "")
-                    + where);
+                    + OwnershipUnproven(report.Owner, ours) + where);
                 return;
             }
             if (!sameSlice || report.TxAnt == null) return;
@@ -787,19 +788,37 @@ public sealed class CheckPowerClaim
         if (Array.IndexOf(slices, slice) < 0)
             return where + ", which holds the check's route, is no longer in the radio's slice roster";
         uint ours = _rig.OwnClientHandle;
+        var connection = Connection as CommandConnection;
         foreach (var other in slices)
         {
             if (other == null || ReferenceEquals(other, slice) || !other.IsTransmitSlice) continue;
             // Another client's own transmit slice is ordinary MultiFlex (each
-            // GUI client designates one); only ours moves our transmitter. Our
-            // handle unknown: anyone's could be ours, so it refuses.
-            if (ours != FlexBase.NoClientHandle && other.ClientHandle != ours) continue;
-            return "slice " + other.Index.ToString(CultureInfo.InvariantCulture) + " of this client is designated transmit too"
-                + (ours == FlexBase.NoClientHandle ? " (this client's handle is not known)" : "")
+            // GUI client designates one); only ours moves our transmitter.
+            // Another client's only on positive evidence (repair round seven):
+            // the one rule the report path asks, on the radio's own reported
+            // owner for this index on the claim's connection, AND FlexLib's
+            // cached handle on this very slice object agreeing with it. The
+            // cache alone is not evidence (it defaults to zero, and a slice
+            // index reused after a removal starts a new object at zero); the
+            // agreement ties the report to this object's lifetime, since one
+            // status line sets both.
+            uint? reported = TransmitRouteReports.OwnerOf(connection, other.Index);
+            if (TransmitRouteReports.IsAnotherClients(reported, ours) && other.ClientHandle == reported) continue;
+            return "slice " + other.Index.ToString(CultureInfo.InvariantCulture) + " is designated transmit too and is not proven another client's"
+                + OwnershipUnproven(reported, ours)
+                + (reported is uint r && r != other.ClientHandle ? " (the slice's own cached owner is 0x"
+                    + other.ClientHandle.ToString("X8", CultureInfo.InvariantCulture) + ")" : "")
                 + ", so the transmitter may no longer be on " + where;
         }
         return null;
     }
+
+    /// <summary>Why a designation's owner is not positive evidence of another client, for the trace (repair round seven).</summary>
+    private static string OwnershipUnproven(uint? reported, uint ours) =>
+        reported == null ? " (whose slice it is was never reported in its lifetime)"
+        : ours == FlexBase.NoClientHandle || ours == 0 ? " (this client's handle is not known)"
+        : reported == ours ? " (it is this client's)"
+        : "";
 
     private void BreakLocked(string why)
     {
