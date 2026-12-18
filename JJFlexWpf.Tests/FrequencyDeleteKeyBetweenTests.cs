@@ -97,4 +97,21 @@ public sealed class FrequencyDeleteKeyBetweenTests : System.IDisposable
             Assert.True(rig.Entry!.Cleared);
         });
     }
+    [Fact]
+    public void A_caret_move_inside_the_field_is_not_a_key_between()
+    {
+        // Repair round 2: moving the caret within Frequency, as a pointer
+        // does, keeps the double press; only its timer was ever at issue, and
+        // that is pinned with a clock in Radios.Tests' FrequencyDeleteWindowTests.
+        FrequencyRowRig.OnSta(() =>
+        {
+            var rig = OnDigit();
+            rig.Route(Key.Delete);
+            rig.Put("Freq", 7);
+            Assert.Equal(("Freq", 7), rig.Where);
+            Assert.True(rig.Entry!.Pending);
+            rig.Route(Key.Delete);
+            Assert.True(rig.Entry!.Cleared);
+        });
+    }
 }

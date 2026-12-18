@@ -162,5 +162,102 @@ namespace Radios.Tests
             AdvanceTo(t0 + 501);
             Assert.Equal(new[] { 14_295_000UL }, _applied);
         }
+            // ── Repair round 2: the Codex entry recheck's blocker ─────────────
+        // A caret move during the double-Delete window re-arms the pause; it
+        // must keep the first Delete's deadline, not shorten it to the plain
+        // pause. A caret move does not break the gesture (no ruling says so).
+
+        private const int Place10k = 6;
+
+        [Fact]
+        public void A_caret_move_inside_the_window_does_not_let_the_zero_tune_before_the_second_Delete()
+        {
+            // The checker's sequence: 500 ms pause, 1000 ms tolerance, caret
+            // moved onto the 10 kHz digit 50 ms after the first Delete.
+            var entry = Entry(pauseMs: 500, toleranceMs: 1000);
+            long t0 = _now;
+            entry.Delete(Place100k, repeat: false);
+            AdvanceTo(t0 + 50);
+            entry.CaretRested(Place10k);
+            Assert.Equal(Place10k, entry.Cursor);
+
+            AdvanceTo(t0 + 700);
+            Assert.Empty(_applied);
+            entry.Delete(Place10k, repeat: false);
+
+            Assert.True(entry.Cleared);
+            AdvanceTo(t0 + 10_000);
+            Assert.Empty(_applied);
+        }
+
+        [Fact]
+        public void A_caret_move_then_no_second_Delete_applies_once_at_the_protected_deadline()
+        {
+            var entry = Entry(pauseMs: 500, toleranceMs: 1000);
+            long t0 = _now;
+            entry.Delete(Place100k, repeat: false);
+            AdvanceTo(t0 + 50);
+            entry.CaretRested(Place10k);
+
+            AdvanceTo(t0 + 999);
+            Assert.Empty(_applied);
+            AdvanceTo(t0 + 1001);
+            Assert.Equal(new[] { 14_095_000UL }, _applied);
+            AdvanceTo(t0 + 10_000);
+            Assert.Single(_applied);
+        }
+
+        [Fact]
+        public void A_genuine_key_between_still_breaks_the_gesture()
+        {
+            // Control, unchanged from before: another key ends the double
+            // press, so a caret move after it re-arms the ordinary pause and
+            // a later Delete zeroes rather than clears.
+            var entry = Entry(pauseMs: 500, toleranceMs: 1000);
+            long t0 = _now;
+            entry.Delete(Place100k, repeat: false);
+            AdvanceTo(t0 + 40);
+            entry.OtherKey();
+            AdvanceTo(t0 + 50);
+            entry.CaretRested(Place10k);
+
+            AdvanceTo(t0 + 551);
+            Assert.Equal(new[] { 14_095_000UL }, _applied);
+        }
+
+        [Fact]
+        public void A_genuine_key_between_makes_the_next_Delete_a_second_zero_not_a_clear()
+        {
+            var entry = Entry(pauseMs: 500, toleranceMs: 1000);
+            long t0 = _now;
+            entry.Delete(Place100k, repeat: false);
+            AdvanceTo(t0 + 50);
+            entry.OtherKey();
+            AdvanceTo(t0 + 700);
+            entry.Delete(Place10k, repeat: false);
+
+            Assert.False(entry.Cleared);
+            Assert.True(entry.Pending);
+            Assert.Equal(14_005_000UL, entry.WorkingHz);
+        }
+
+        [Fact]
+        public void A_caret_move_late_in_the_window_runs_the_plain_pause_and_the_old_callback_is_dead()
+        {
+            // Control: the deadline is a floor, not a fixed time. A rest at
+            // 600 ms re-arms the ordinary 500 ms pause (due at 1100, past the
+            // deadline), and the first Delete's own callback at 1000 no
+            // longer runs.
+            var entry = Entry(pauseMs: 500, toleranceMs: 1000);
+            long t0 = _now;
+            entry.Delete(Place100k, repeat: false);
+            AdvanceTo(t0 + 600);
+            entry.CaretRested(Place10k);
+
+            AdvanceTo(t0 + 1050);
+            Assert.Empty(_applied);
+            AdvanceTo(t0 + 1101);
+            Assert.Equal(new[] { 14_095_000UL }, _applied);
+        }
     }
 }

@@ -475,6 +475,17 @@ namespace Radios
             long id = Id;
             long generation = ++_generation;
             int ms = System.Math.Max(FrequencyApplyPause.Normalize(_h.PauseMs()), atLeastMs);
+            // While a first Delete's mark is live its second press may still
+            // come, so no re-arm of the pause may fall before the first
+            // Delete's own deadline (repair round 2, the Codex entry
+            // recheck's blocker): a caret move used to restart the plain
+            // pause and let the zero tune before the second Delete could
+            // clear. A genuine key clears the mark first and is unaffected.
+            if (_lastDeleteMs is long mark)
+            {
+                long untilWindowCloses = mark + _h.DoubleTapMs() - _h.NowMs();
+                if (untilWindowCloses > ms) ms = (int)untilWindowCloses;
+            }
             _h.After(ms, () => PauseElapsed(id, generation));
         }
 
