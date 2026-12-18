@@ -35,7 +35,7 @@ public partial class FlexBase
     //   never used as a timer);
     // - while a tune of ours is asked and no off has been asked since
     //   (_tuneRequested, which an off clears at its ask, before any bytes);
-    // - and our tune ON has reached the bytes with no end of ours since
+    // - and our tune ON has reached the bytes with no end of it since
     //   (_ourTuneOnGen, recorded AT the write boundary, repair round 2: a
     //   report can beat the return of the ON's writer, so a mark set after
     //   the setter returns read that fall as ordinary), so a tune flag we never

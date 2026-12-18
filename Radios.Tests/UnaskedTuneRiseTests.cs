@@ -73,6 +73,95 @@ public sealed class UnaskedTuneRiseTests : IDisposable
 
     private void TheirTuneFlag(bool on) => Status("transmit tune=" + (on ? "1" : "0"));
 
+    private int Sent(string command) => _c.F.Vendor.Transport.Commands.Count(x => x == command);
+
+    // ---- with history: our own tune before theirs (repair round 2, Codex's unasked check B2) ----
+
+    /// <summary>
+    /// Our own Tune, keyed on our handle, then ended BY THE RADIO with no off
+    /// of ours (its timeout, a fold, a tuner end): the interlock first, or the
+    /// tune flag first. Its release debt outlives it on purpose; its ownership
+    /// must not.
+    /// </summary>
+    private void OurTuneEndedByTheRadio(bool interlockFirst)
+    {
+        Rig.TxTune = true;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: our ON at the bytes
+        Interlock("TRANSMITTING", Ours);
+        Assert.True(CycleOpen, "control: our tune's cycle opened");
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.OurOwn }, _moxRises);
+        if (interlockFirst)
+        {
+            Interlock("UNKEY_REQUESTED", Ours);
+            Interlock("READY", Ours, "");
+            TheirTuneFlag(false);
+        }
+        else
+        {
+            TheirTuneFlag(false);
+            Interlock("UNKEY_REQUESTED", Ours);
+            Interlock("READY", Ours, "");
+        }
+        Assert.False(CycleOpen, "control: our tune ended on the radio's side");
+        Assert.Equal(0, Sent("transmit tune 0"));            // control: no off of ours
+        Assert.False(Rig.TuneKeyStranded);
+        _moxRises.Clear();
+        _tunerStatus.Clear();
+    }
+
+    private void AnotherClientsTune()
+    {
+        TheirTuneFlag(true);
+        Assert.True(_c.F.Vendor.Radio.TXTune, "control: their tune set our flag");
+        Interlock("PTT_REQUESTED", Theirs);
+        Interlock("TRANSMITTING", Theirs);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void After_the_radio_ended_our_tune_another_clients_tune_is_not_ours(bool interlockFirst)
+    {
+        OurTuneEndedByTheRadio(interlockFirst);
+        AnotherClientsTune();
+        Assert.True(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(CycleOpen);                              // our cycle did not reopen
+        Assert.Empty(_tunerStatus);                           // no FlexAntTunerStartStop of ours
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
+    }
+
+    /// <summary>The control: our own explicit off ends our tune, and their Tune after it is not ours.</summary>
+    [Fact]
+    public void After_our_own_tune_off_another_clients_tune_is_not_ours()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("TRANSMITTING", Ours);
+        Rig.TxTune = false;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Interlock("UNKEY_REQUESTED", Ours);
+        Interlock("READY", Ours, "");
+        Assert.False(CycleOpen);
+        _moxRises.Clear();
+        _tunerStatus.Clear();
+
+        AnotherClientsTune();
+        Assert.True(Rig.TuneRiseHeldAsNotOurs);
+        Assert.False(CycleOpen);
+        Assert.Empty(_tunerStatus);
+        Assert.Equal(new[] { FlexBase.CarrierRiseKind.AnotherStation }, _moxRises);
+    }
+
+    /// <summary>The debt itself is kept (#1442, #596): a radio-ended tune leaves its owed-release marker, which only stops counting as ownership.</summary>
+    [Fact]
+    public void A_radio_ended_tune_keeps_its_release_debt()
+    {
+        OurTuneEndedByTheRadio(interlockFirst: true);
+        Assert.True((bool)typeof(FlexBase).GetField("_ownTuneRequested", Any)!.GetValue(Rig)!);
+    }
+
     // ---- another client's Tune, in either order ----
 
     /// <summary>The order measured on the 8600: their `tune=1` first, the interlock naming them about 30 ms later.</summary>

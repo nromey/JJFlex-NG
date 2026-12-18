@@ -46,16 +46,32 @@ public partial class FlexBase
     /// <summary>Whether a tune flag rise is held as not (yet) ours (#1455).</summary>
     internal bool TuneRiseHeldAsNotOurs => Volatile.Read(ref _unaskedTuneRise) != 0;
 
-    /// <summary>A tune of ours is asked: a request standing, an ON queued, an ON of ours written, or our own antenna tuner started.</summary>
+    /// <summary>A tune of ours is asked: a request standing, an ON queued, an ON of ours on the air, or our own antenna tuner started.</summary>
+    /// <remarks>
+    /// <b>Provenance, not release debt</b> (#1452 repair round 2, Codex's
+    /// unasked check B2). This read <c>_ownTuneRequested</c> until then, which
+    /// is the debt of an off still owed: it outlives our tune when the radio
+    /// ends it with no off of ours (its timeout, a fold, a tuner end), so the
+    /// next station's Tune opened our cycle and was judged our own key. The
+    /// debt stays for #1442 and #596; what counts here is our ON reaching the
+    /// bytes with no end of that tune seen since (<see cref="OurTuneOnWritten"/>).
+    /// </remarks>
     private bool TuneOfOursAsked()
+    {
+        if (OurTuneAskedOrOnTheAir()) return true;
+        // Our own antenna tuner start: the radio reports a tune carrier for
+        // the cycle we asked for (the 8600 bench at b4016bba).
+        return _FlexTunerOn;
+    }
+
+    /// <summary>Our plain tune carrier is asked, queued, or on the air by its own ON's bytes, with no end of it seen since (#1452 repair round 2).</summary>
+    private bool OurTuneAskedOrOnTheAir()
     {
         lock (_tuneFactGate)
         {
             if (_tuneRequested) return true;
         }
-        // Our own antenna tuner start: the radio reports a tune carrier for
-        // the cycle we asked for (the 8600 bench at b4016bba).
-        return _tuneOnQueued || _ownTuneRequested || _FlexTunerOn;
+        return _tuneOnQueued || OurTuneOnWritten;
     }
 
     /// <summary>The interlock names our handle in a keyed state.</summary>
