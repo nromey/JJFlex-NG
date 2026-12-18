@@ -5781,6 +5781,10 @@ namespace Radios
                     // state: a late report of our tune key is judged when its
                     // source arrives (#1452 repair round 4).
                     DecideLateOwnKey(r, sourceJustReported: true);
+                    // And a late strand recognised on the previous line's
+                    // source is withdrawn if this key's own source is not a
+                    // tune (#1452 repair round 5).
+                    RevalidateLateStrandOnItsSource(r);
                     break;
                 case "RFPower":
                     Tracing.TraceLine("RFPower:" + theRadio.RFPower, TraceLevel.Info);

@@ -728,6 +728,59 @@ public sealed class StrandedTuneKeyTests : IDisposable
         TheLateReportOfOurKeyIsOurKeyStranded();
     }
 
+    // ---- a stale source never strands a different key (repair round 5, Codex's stranded recheck 4) ----
+
+    /// <summary>
+    /// Codex's replay with the real parser: after the bound, our handle
+    /// PTT_REQUESTED, source TUNE (still on its way), then the same handle
+    /// TRANSMITTING, source MIC. FlexLib sets the state before the source, so
+    /// the previous line's TUNE is read at the state's change and the key is
+    /// recognised; its own source, MIC, arrives a moment later and withdraws
+    /// the recognition and its warning. Nothing is sent.
+    /// </summary>
+    [Fact]
+    public void A_late_recognition_on_the_previous_lines_tune_source_is_withdrawn_by_a_microphone_source()
+    {
+        var ended = new List<long>();
+        Rig.TuneKeyStrandedEnded += ended.Add;
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Interlock("PTT_REQUESTED", Ours);                     // source TUNE: on its way, waits
+        Assert.True(Rig.LateOwnKeyWatched, "control: still waiting");
+        Assert.False(Rig.TuneKeyStranded);
+
+        Interlock("TRANSMITTING", Ours, "MIC");
+
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(PTTSource.Mic, _c.F.Vendor.Radio.PTTSource);
+        Assert.Single(_stranded);                             // control: recognised on the stale TUNE at the state's change
+        Assert.False(Rig.TuneKeyStranded, "a key whose own source is the microphone is not our tune stranded");
+        Assert.Equal(_stranded, ended);                       // withdrawn: its warning is retired with it
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.False(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.False(Rig.TuneCarrierUp);
+        Assert.False(Rig.LateOwnKeyWatched);
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+    }
+
+    /// <summary>The control: the same history whose key names TUNE stays stranded, and nothing withdraws it.</summary>
+    [Fact]
+    public void A_late_recognition_whose_key_names_tune_stays_stranded()
+    {
+        var ended = new List<long>();
+        Rig.TuneKeyStrandedEnded += ended.Add;
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Interlock("PTT_REQUESTED", Ours);
+        Interlock("TRANSMITTING", Ours, "TUNE");
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.Empty(ended);
+        Assert.True(Rig.TuneAskedOrUp);
+    }
+
     // ---- a late key's tone can come back (repair round 5, Codex's stranded recheck 4) ----
 
     /// <summary>After the bound, the radio's tone comes back and the interlock names our handle TRANSMITTING, source TUNE: the rise is adopted as ours, and the watch is kept.</summary>

@@ -115,10 +115,21 @@ public partial class FlexBase
     /// <summary>One stranded key: what the radio read when it was recognised, and the tune write of ours whose ON it strands.</summary>
     private sealed class StrandedTuneKey
     {
-        public StrandedTuneKey(long episode, TuneReading reading, Radio radio, long onGen, long onNumber, LateOwnKeyWatch? fromWatch = null)
+        public StrandedTuneKey(long episode, TuneReading reading, Radio radio, long onGen, long onNumber, LateOwnKeyWatch? fromWatch = null,
+            bool onCachedSource = false)
         {
             Episode = episode; Reading = reading; Radio = radio; OnGen = onGen; OnNumber = onNumber; FromWatch = fromWatch;
+            OnCachedSource = onCachedSource;
         }
+
+        /// <summary>
+        /// Recognised late on a transmit source not freshly reported for this
+        /// key (repair round 5, Codex's stranded recheck 4): FlexLib sets an
+        /// interlock line's state before its source, so at the state's change
+        /// the source read is the previous line's. A fresh source for the same
+        /// key that is not a tune withdraws it.
+        /// </summary>
+        public bool OnCachedSource { get; }
 
         /// <summary>
         /// The late-key watch this key was recognised from, or null for a key
@@ -545,8 +556,10 @@ public partial class FlexBase
         }
         if (strand)
             StrandTuneKey(r, watch.OnGen, watch.OnNumber,
-                "the interlock names our handle TRANSMITTING, source TUNE, with the tune flag down, after the early zero's question ended",
-                watch);
+                "the interlock names our handle TRANSMITTING, source TUNE"
+                    + (sourceJustReported ? "" : " (a source not yet reported afresh for this key)")
+                    + ", with the tune flag down, after the early zero's question ended",
+                watch, onCachedSource: !sourceJustReported);
         else
             Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") is no longer watched - " + why, TraceLevel.Info);
         return strand;
@@ -568,6 +581,28 @@ public partial class FlexBase
         if (watch != null && Interlocked.CompareExchange(ref _lateOwnKeyWatch, null, watch) == watch)
             Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") is no longer watched - a key ON of ours ("
                 + what + ") reached its bytes", TraceLevel.Info);
+    }
+
+    /// <summary>
+    /// The radio reported its transmit source (repair round 5, Codex's
+    /// stranded recheck 4): a late strand recognised on a source not freshly
+    /// reported for its key is withdrawn when the source arrives and is not a
+    /// tune. FlexLib parses the state before the source, so a TUNE left from
+    /// the previous line (PTT_REQUESTED, source TUNE) was read for a key whose
+    /// own source, a microphone or a footswitch, came a moment later. That
+    /// key is not our tune's: its warning and its Stop were claims about the
+    /// wrong key. Its end is told, and its fall completes, as any strand's.
+    /// Nothing is sent.
+    /// </summary>
+    private void RevalidateLateStrandOnItsSource(Radio r)
+    {
+        var stranded = Volatile.Read(ref _strandedTune);
+        if (stranded == null || !stranded.OnCachedSource || !ReferenceEquals(r, stranded.Radio)) return;
+        PTTSource source = r.PTTSource;
+        if (source == PTTSource.TUNE || source == PTTSource.None) return;
+        if (Interlocked.CompareExchange(ref _strandedTune, null, stranded) != stranded) return;
+        EndedStrandedTuneKey(stranded, "StrandedKeyNotATune", "it was recognised on the previous line's TUNE source, and the radio now names this key's source "
+            + source + ", which is not a tune");
     }
 
     /// <summary>A tune write of ours of generation <paramref name="gen"/> reached the bytes: an early zero's watch for an older ON is over (repair round 4).</summary>
@@ -596,12 +631,13 @@ public partial class FlexBase
 
     /// <summary>Record a stranded key and tell the listeners. Once per key.</summary>
     /// <param name="fromWatch">The late-key watch it was recognised from (repair round 5); null otherwise.</param>
-    private void StrandTuneKey(Radio r, long onGen, long onNumber, string how, LateOwnKeyWatch? fromWatch = null)
+    /// <param name="onCachedSource">Recognised late on a source not freshly reported for this key (repair round 5): revalidated when the source arrives.</param>
+    private void StrandTuneKey(Radio r, long onGen, long onNumber, string how, LateOwnKeyWatch? fromWatch = null, bool onCachedSource = false)
     {
         TuneReading now = ReadTuneStanding();
         long episode = Interlocked.Increment(ref s_strandedTuneEpisodes);
         Interlocked.Exchange(ref _strandedTuneEpisodes, episode);
-        Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen, onNumber, fromWatch));
+        Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen, onNumber, fromWatch, onCachedSource));
         Tracing.TraceLine("StrandedTune: episode " + episode + ": " + how + " while our tune"
             + " was asked with no off since, and the interlock reads " + now
             + "; our transmitter is still keyed without the tune tone, so the fall waits for the interlock"
