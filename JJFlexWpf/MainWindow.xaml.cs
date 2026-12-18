@@ -3102,10 +3102,13 @@ public partial class MainWindow : UserControl
         // #1288 repair 1 (N5): Escape on the Offset field with a size typed
         // and not set drops that size first; it reaches the field instead of
         // closing an open field group, or the typed digits would stay pending
-        // and a later plus would set them.
+        // and a later plus would set them. One question since #1429, not a
+        // second special case: is a number pending on the focused slice-row
+        // field, the Offset field's size or a Frequency field entry (#1414's
+        // second blocker was this same gate missed for the Frequency field).
         if (rawKey == Key.Escape && Keyboard.Modifiers == ModifierKeys.None &&
             (FreqOut.IsKeyboardFocusWithin || FieldsPanel.IsKeyboardFocusWithin) &&
-            !(FreqOut.IsKeyboardFocusWithin && _freqOutHandlers?.OffsetSizeBeingTyped == true) &&
+            !(FreqOut.IsKeyboardFocusWithin && _freqOutHandlers?.SliceRowEntryPending == true) &&
             FieldsPanel.TryCloseExpandedGroups())
         {
             e.Handled = true;
@@ -5098,6 +5101,8 @@ public partial class MainWindow : UserControl
             // Leaving the Frequency field ends a number nobody finished
             // typing (Noel, 2026-10-25 20:49).
             FreqOut.FieldLeft += (from, to) => _freqOutHandlers?.FieldLeft(from.Key, to?.Key);
+            // A typed change follows the caret on the Frequency field (#1429).
+            FreqOut.FrequencyPlaceRested += place => _freqOutHandlers?.FrequencyPlaceRested(place);
             // Typing sound and keyboard sounds applied later in PowerOn
             // after CurrentAudioConfig is loaded from disk.
         }
@@ -5214,8 +5219,12 @@ public partial class MainWindow : UserControl
             ulong freq = RigControl.Transmit
                 ? RigControl.TXFrequency
                 : RigControl.VirtualRXFrequency;
+            // A typed change still waiting owns the field's text (#1429, design
+            // 4.3): the radio's frequency is not written over the working copy.
+            // The entry first checks the slice has not moved out from under it.
+            _freqOutHandlers?.WatchFrequencyEntry();
             bool suppressFreqWrite = _freqOutHandlers != null &&
-                DateTime.UtcNow < _freqOutHandlers.TuningSpeechUntil;
+                (DateTime.UtcNow < _freqOutHandlers.TuningSpeechUntil || _freqOutHandlers.FrequencyEntryPending);
             if (freq > 0 && !suppressFreqWrite)
             {
                 FreqOut.Write("Freq", OpenParms.FormatFreq(freq));

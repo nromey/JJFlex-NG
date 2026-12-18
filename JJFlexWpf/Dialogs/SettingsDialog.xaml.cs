@@ -368,6 +368,12 @@ namespace JJFlexWpf.Dialogs
             DebounceDelayBox.Text = _audioConfig.TuneDebounceMs.ToString();
             DebounceDelayPanel.IsEnabled = _audioConfig.TuneDebounceEnabled;
 
+            // #1429: the Frequency field's apply pause, as named choices.
+            FrequencyApplyPauseCombo.Items.Clear();
+            foreach (int ms in Radios.FrequencyApplyPause.ChoicesMs)
+                FrequencyApplyPauseCombo.Items.Add(Radios.FrequencyApplyPause.Label(ms));
+            FrequencyApplyPauseCombo.SelectedIndex = IndexOfApplyPause(_audioConfig.FrequencyApplyPauseMs);
+
             // Frequency units combo
             FreqUnitsCombo.Items.Add(Lexicon.Get("settings.tuning.frequency_units_dotted"));
             FreqUnitsCombo.Items.Add(Lexicon.Get("settings.tuning.frequency_units_kilohertz"));
@@ -692,6 +698,20 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private void SliceArrowOrderRadio_Checked(object sender, RoutedEventArgs e)
         {
+        }
+
+        /// <summary>
+        /// The apply pause's position in the list (#1429): a stored value that
+        /// is not a choice shows as the nearest one.
+        /// </summary>
+        private static int IndexOfApplyPause(int ms)
+        {
+            int index = 0;
+            var choices = Radios.FrequencyApplyPause.ChoicesMs;
+            int normal = Radios.FrequencyApplyPause.Normalize(ms);
+            for (int i = 0; i < choices.Count; i++)
+                if (choices[i] == normal) index = i;
+            return index;
         }
 
         /// <summary>
@@ -1760,6 +1780,10 @@ namespace JJFlexWpf.Dialogs
                 _audioConfig.TuneDebounceMs = Math.Clamp(debounceMs, 50, 1000);
             else
                 _audioConfig.TuneDebounceMs = 300;
+            // #1429: the apply pause, saved with the debounce it sits beside.
+            int pauseIndex = FrequencyApplyPauseCombo.SelectedIndex;
+            if (pauseIndex >= 0 && pauseIndex < Radios.FrequencyApplyPause.ChoicesMs.Count)
+                _audioConfig.FrequencyApplyPauseMs = Radios.FrequencyApplyPause.ChoicesMs[pauseIndex];
 
             // License tab — write back to LicenseConfig. The class only when
             // the operator moved the list (#1309, #1281): an untouched tab

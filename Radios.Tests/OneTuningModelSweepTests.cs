@@ -198,6 +198,9 @@ namespace Radios.Tests
         [InlineData("help.tuning.switch_terse")]
         [InlineData("help.tuning.switch_unbound")]
         [InlineData("settings.tuning_mode.in_logging_mode")]
+        // #1429: the quick-type prompt went with quick-type.
+        [InlineData("settings.tuning.quick_type_confirm")]
+        [InlineData("settings.tuning.quick_type_invalid_prompt")]
         public void A_string_that_named_a_tuning_mode_is_retired(string key)
         {
             foreach (string file in Directory.EnumerateFiles(Path.Combine(Root, "Radios", "Lexicon"), "*.json"))

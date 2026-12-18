@@ -923,5 +923,19 @@ namespace Radios.Speech
         /// change of mode covers an unheard older one.
         /// </summary>
         public const string OperatingModeChange = "operating-mode-change";
+
+        /// <summary>
+        /// The echo of a key typed into a Frequency field entry (#1429): a
+        /// digit as it is typed. One subject, so a later echo covers an
+        /// unheard earlier one and every echo has one place to be switched off.
+        /// </summary>
+        public const string FrequencyEntryEcho = "frequency-entry-echo";
+
+        /// <summary>
+        /// What happened to a Frequency field entry (#1429): cancelled, refused
+        /// before it was sent, and what F reports while one is open. A newer
+        /// state covers an unheard older one.
+        /// </summary>
+        public const string FrequencyEntryState = "frequency-entry-state";
     }
 }

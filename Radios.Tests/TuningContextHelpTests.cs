@@ -84,10 +84,11 @@ namespace Radios.Tests
         // still here because those steps have not run yet.
 
         [Fact]
-        public void The_one_frequency_map_holds_its_thirteen_rows()
+        public void The_one_frequency_map_holds_its_sixteen_rows()
         {
             var rows = RowsFor("Freq");
-            Assert.Equal(13, rows.Count);
+            // Sixteen since #1429: Enter, Escape, and period and comma doing nothing.
+            Assert.Equal(16, rows.Count);
             Assert.Equal("Up / Down", rows[0].Key);
             Assert.Empty(RowsFor("Freq.Classic"));
             Assert.Empty(RowsFor("Freq.Modern"));
@@ -187,7 +188,10 @@ namespace Radios.Tests
                 "U / D, Tune up or down (same as Up and Down). " +
                 "Alt+Left / Alt+Right, Make your coarse step smaller or larger. " +
                 "Shift+Left / Shift+Right, Make your fine step smaller or larger. " +
-                "Digits, Type a frequency, then Enter to apply. " +
+                "Digits, Type over the digit under the cursor; the change applies after a pause or on Enter. " +
+                "Enter, Apply a typed change now. " +
+                "Escape, Cancel a typed change. " +
+                "Period / Comma, Do nothing on this field. " +
                 "K, Round to the nearest kilohertz. " +
                 "Plus then digits, Set a step multiplier for Up and Down. " +
                 "Minus, Reminds you that step entry uses Plus only. " +
@@ -214,7 +218,10 @@ namespace Radios.Tests
                 "U / D, Tune up or down (same as Up and Down). " +
                 "Alt+Left / Alt+Right, Make your coarse step smaller or larger. " +
                 "Shift+Left / Shift+Right, Make your fine step smaller or larger. " +
-                "Digits, Type a frequency, then Enter to apply. " +
+                "Digits, Type over the digit under the cursor; the change applies after a pause or on Enter. " +
+                "Enter, Apply a typed change now. " +
+                "Escape, Cancel a typed change. " +
+                "Period / Comma, Do nothing on this field. " +
                 "K, Round to the nearest kilohertz. " +
                 "Plus then digits, Set a step multiplier for Up and Down. " +
                 "Minus, Reminds you that step entry uses Plus only. " +

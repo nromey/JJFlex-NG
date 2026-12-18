@@ -1,0 +1,123 @@
+using System;
+using System.IO;
+using Xunit;
+
+namespace Radios.Tests
+{
+    /// <summary>
+    /// #1429 step 3: how the window hands the Frequency field's keys to a
+    /// typed change (<see cref="FrequencyFieldEntry"/>, whose rules
+    /// <see cref="FrequencyFieldEntryTests"/> holds). Read from source,
+    /// because the handlers take a WPF key event and this suite builds no
+    /// window. Each of the three blockers Codex's check of #1414 found has its
+    /// own test here, beside the rule test that holds its behaviour.
+    /// </summary>
+    /// <remarks>
+    /// None of this replaces typing a frequency on a real build; the press
+    /// list is in the build report.
+    /// </remarks>
+    public sealed class FrequencyEntryWiringTests
+    {
+        private static string Read(params string[] parts) =>
+            File.ReadAllText(Path.Combine(IntegrationPassTree.Root, Path.Combine(parts))).Replace("\r\n", "\n");
+
+        private static string Handlers => Read("JJFlexWpf", "FreqOutHandlers.cs");
+        private static string Main => Read("JJFlexWpf", "MainWindow.xaml.cs");
+
+        private static string AdjustFreq =>
+            SourceMember.CSharpBlock(Handlers, "public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
+
+        /// <summary>
+        /// Blocker one: an abandoned digit joined the next number. No buffer
+        /// of typed characters exists any more; a digit goes to the entry,
+        /// which overtypes the frequency, and only a digit does.
+        /// </summary>
+        [Fact]
+        public void Blocker_one_a_digit_goes_to_the_entry_and_nothing_keeps_typed_characters()
+        {
+            string body = AdjustFreq;
+            int digit = body.IndexOf("if (ch >= '0' && ch <= '9')\n        {\n            Entry.Digit(posInField, ch);", StringComparison.Ordinal);
+            Assert.True(digit >= 0, "a digit on the Frequency field no longer goes to the typed change");
+            Assert.Equal(1, body.Split("Entry.Digit(").Length - 1);
+            string all = Handlers;
+            Assert.DoesNotContain("_quickTypeBuffer", all);
+            Assert.DoesNotContain("_inQuickType", all);
+            Assert.DoesNotContain("HandleQuickTypeKey", all);
+            Assert.DoesNotContain("EnterFreqDigit", all);
+        }
+
+        /// <summary>
+        /// Blocker two: a first Escape closed an open Home field group and left
+        /// the entry pending. The window's Escape rule asks one question, a
+        /// number pending on the focused slice-row field, and the Frequency
+        /// entry is part of it.
+        /// </summary>
+        [Fact]
+        public void Blocker_two_Escape_reaches_a_pending_entry_before_an_open_field_group()
+        {
+            Assert.Contains("!(FreqOut.IsKeyboardFocusWithin && _freqOutHandlers?.SliceRowEntryPending == true) &&", Main);
+            Assert.Contains("internal bool SliceRowEntryPending => OffsetSizeBeingTyped || FrequencyEntryPending;", Handlers);
+            Assert.Contains("internal bool FrequencyEntryPending => _entry?.Pending == true;", Handlers);
+            string body = AdjustFreq;
+            Assert.Contains("if (key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None && Entry.Escape())", body);
+            Assert.Contains("if (key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && Entry.Enter())", body);
+        }
+
+        /// <summary>
+        /// Blocker three: bare F was swallowed as a letter of the number. The
+        /// entry takes no letter at all; F during a typed change reports what
+        /// is typed and where the radio is.
+        /// </summary>
+        [Fact]
+        public void Blocker_three_F_is_never_taken_into_the_number()
+        {
+            string body = AdjustFreq;
+            int f = body.IndexOf("else if (ch == 'F' && Keyboard.Modifiers == ModifierKeys.None)", StringComparison.Ordinal);
+            Assert.True(f >= 0);
+            string branch = SourceMember.CSharpAt(body, f);
+            Assert.Contains("_entry?.Report() is string report", branch);
+            Assert.Contains("_window.SpeakFrequency();", branch);
+            string entry = Read("Radios", "FrequencyFieldEntry.cs");
+            Assert.Contains("if (digit < '0' || digit > '9') return;", entry);
+        }
+
+        [Fact]
+        public void A_tuning_key_during_an_entry_sends_its_one_tune_through_the_entry()
+        {
+            string step = SourceMember.CSharpBlock(Handlers, "public void TuneByStep(bool coarse, int direction)");
+            int entry = step.IndexOf("if (_entry?.TuningKey(direction > 0 ? step : -step) == true) return;", StringComparison.Ordinal);
+            int tune = step.IndexOf("TuneFreq(direction > 0", StringComparison.Ordinal);
+            Assert.True(entry >= 0 && tune > entry, "the tuning chords tune from the radio during a typed change");
+            Assert.Contains("if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));", AdjustFreq);
+        }
+
+        [Fact]
+        public void The_poll_watches_the_entry_and_leaves_its_working_copy_on_screen()
+        {
+            string show = SourceMember.CSharpBlock(Main, "private void ShowFrequency()");
+            int watch = show.IndexOf("_freqOutHandlers?.WatchFrequencyEntry();", StringComparison.Ordinal);
+            int suppress = show.IndexOf("_freqOutHandlers.FrequencyEntryPending", StringComparison.Ordinal);
+            Assert.True(watch >= 0 && suppress > watch, "the poll writes the radio's frequency over a typed change");
+        }
+
+        [Fact]
+        public void The_entry_follows_the_caret_and_leaving_the_field_cancels_it()
+        {
+            Assert.Contains("FreqOut.FrequencyPlaceRested += place => _freqOutHandlers?.FrequencyPlaceRested(place);", Main);
+            string display = Read("JJFlexWpf", "Controls", "FrequencyDisplay.xaml.cs");
+            Assert.Contains("FrequencyPlaceRested?.Invoke(offset);", SourceMember.CSharpBlock(display, "private void NoteFrequencyPlace()"));
+            string left = SourceMember.CSharpBlock(Handlers, "public void FieldLeft(string fromKey, string? toKey)");
+            Assert.Contains("_entry!.FieldLeft();", left);
+        }
+
+        [Fact]
+        public void The_apply_pause_is_read_from_the_settings_and_the_typed_tune_waits_for_the_radio()
+        {
+            string all = Handlers;
+            Assert.Contains("PauseMs = () => _window.CurrentAudioConfig?.FrequencyApplyPauseMs ?? Radios.FrequencyApplyPause.DefaultMs,", all);
+            Assert.Contains("Apply = SendTypedTune,", all);
+            string send = SourceMember.CSharpBlock(all, "private void SendTypedTune(ulong freqHz)");
+            Assert.Contains("rig.TuneAwaitingAnswer(freqHz,", send);
+        }
+    }
+}

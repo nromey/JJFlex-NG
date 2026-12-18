@@ -567,7 +567,11 @@ When focused on the Frequency field in Classic tuning mode:
 - `Ctrl+Up` and `Ctrl+Down` tune up or down by the coarse step, independently of the cursor position.
 - `Shift+Up` and `Shift+Down` tune up or down by the fine step, independently of the cursor position.
 - **U / D** — Same as Up and Down
-- **Digits** — Type a frequency, then Enter to apply
+<!-- DRAFT (#1429), awaiting Codex's words: the four lines below are the one tuning model's typed change, written as the minimum the key inventory's test needs. -->
+- **Digits** — Type over the digit under the cursor; the change applies after a pause or on Enter
+- **Enter** — Apply a typed change now
+- **Escape** — Cancel a typed change
+- **Period / Comma** — Do nothing on this field
 - **K** — Round to the nearest kilohertz
 - **+ then digits** — Set a step multiplier (for example, + then 25 at the 1 kHz position tunes by 25 kHz)
 - **- (minus)** — Reminds you that step entry uses plus only (there is no minus step entry)

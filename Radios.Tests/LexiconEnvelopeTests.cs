@@ -3451,6 +3451,13 @@ namespace Radios.Tests
                 // #1429 (2026-12-17): the Frequency field's cursor reaches
                 // the 100 megahertz place, blank or not, and names it. DRAFT.
                 "settings.tuning.step_name_100_megahertz",
+                // #1429 (2026-12-17): F's report of an open Frequency entry,
+                // and the apply pause's choices on the Settings Tuning page.
+                // DRAFT.
+                "settings.tuning.entry_pending_report",
+                "settings.tuning.apply_pause_half_second",
+                "settings.tuning.apply_pause_one_second",
+                "settings.tuning.apply_pause_seconds",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3533,7 +3540,10 @@ namespace Radios.Tests
             // and the Logging-mode answer to Ctrl+Shift+M) and reworded and
             // classified three (connect.home.arrival, arrival_no_radio and
             // settings.menu.coming_soon), which stop naming a tuning mode.
-            Assert.Equal(2993, unclassified);
+            // Two fewer (2993 to 2991): #1429 retired the quick-type entry's
+            // one-second prompt and its invalid-prompt sentence; a typed
+            // change applies after its pause, it does not ask.
+            Assert.Equal(2991, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

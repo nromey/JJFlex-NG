@@ -301,6 +301,18 @@
                                  Style="{StaticResource DialogTextBox}"
                                  AutomationProperties.Name="Debounce delay in milliseconds, 50 to 1000"/>
                     </StackPanel>
+
+                    <!-- #1429 (design 7): how long a digit typed on the
+                         Frequency field waits before the change applies.
+                         Named choices, filled in code from
+                         Radios.FrequencyApplyPause. Label DRAFT, for Codex. -->
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <controls:DecorativeText Text="Apply a typed frequency after:" VerticalAlignment="Center"
+                                   Style="{StaticResource DialogLabel}" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="FrequencyApplyPauseCombo" Width="160"
+                                  Style="{StaticResource DialogComboBox}"
+                                  AutomationProperties.Name="Apply a typed frequency after"/>
+                    </StackPanel>
                 </StackPanel>
             </TabItem>
 

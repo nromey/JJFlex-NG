@@ -19,7 +19,7 @@ namespace JJFlexWpf.Tests;
 /// nothing more; a refusal speaks about the MODE only. Round one's sentences
 /// ("..., mode set to CW for digital segment", "..., and nothing was changed
 /// because you are transmitting") fail these assertions.</para>
-/// <para><b>What this cannot see:</b> that <c>CommitQuickType</c> and
+/// <para><b>What this cannot see:</b> that <c>SendTypedTune</c> (a typed change's apply, #1429) and
 /// <c>BandJump</c> hand these to <c>SixtyMeterModeDelivery.Deliver</c>; that is
 /// read in the source. Bench half: type 5.360 and Enter on the frequency field
 /// while on AM, jump to 60 meters on LSB, and listen. Rewritten for the 2026
@@ -232,7 +232,9 @@ public sealed class QuickTypeCommitTests
         while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
         Assert.NotNull(dir);
         string text = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!.FullName, "JJFlexWpf", "FreqOutHandlers.cs"));
-        int commit = text.IndexOf("private void CommitQuickType()", System.StringComparison.Ordinal);
+        // The commit is SendTypedTune since #1429 (CommitQuickType went with
+        // quick-type); the same rules hold for the one tune a typed change sends.
+        int commit = text.IndexOf("private void SendTypedTune(ulong freqHz)", System.StringComparison.Ordinal);
         int end = text.IndexOf("internal static (SixtyMeterChannels.ModeCorrection? Correction, string Arrival) QuickTypeCommitOutcome(", commit, System.StringComparison.Ordinal);
         Assert.True(commit > 0 && end > commit);
         string body = text.Substring(commit, end - commit);

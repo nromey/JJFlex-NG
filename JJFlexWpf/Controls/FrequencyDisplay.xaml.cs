@@ -202,8 +202,17 @@ public partial class FrequencyDisplay : UserControl
         var field = PositionToField(caret);
         if (field == null || field.Key != "Freq") return;
         int offset = caret - (field.Position + field.LeftDelim.Length);
-        if (Radios.FrequencyFieldPlaces.IsPlace(offset)) _frequencyPlace = offset;
+        if (!Radios.FrequencyFieldPlaces.IsPlace(offset)) return;
+        _frequencyPlace = offset;
+        FrequencyPlaceRested?.Invoke(offset);
     }
+
+    /// <summary>
+    /// The caret came to rest on a Frequency place, by any means: the place,
+    /// as an offset within the field. A typed change follows its cursor with
+    /// it and restarts its pause (#1429).
+    /// </summary>
+    public event System.Action<int>? FrequencyPlaceRested;
 
     #endregion
 

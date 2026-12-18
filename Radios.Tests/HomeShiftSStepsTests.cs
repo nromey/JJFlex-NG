@@ -28,7 +28,7 @@ namespace Radios.Tests
         public void Shift_S_is_a_universal_Home_key_with_no_mode_test()
         {
             string src = FieldKeyMapScan.ReadSource(FieldKeyMapScan.HandlersFile);
-            string universal = Body(src, "private bool TryHandleUniversalHomeKey(KeyEventArgs e, bool numberEntryActive = false)");
+            string universal = Body(src, "private bool TryHandleUniversalHomeKey(KeyEventArgs e)");
             const string branch = "if (key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift)";
             int at = universal.IndexOf(branch, StringComparison.Ordinal);
             Assert.True(at >= 0, "Shift+S is no longer a universal Home key");
@@ -38,7 +38,7 @@ namespace Radios.Tests
             // One home: the Frequency field keeps no copy of its own.
             string freq = Body(src, "public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
             Assert.DoesNotContain("key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift", freq);
-            Assert.Contains("TryHandleUniversalHomeKey(e, numberEntryActive: _inQuickType);", freq);
+            Assert.Contains("TryHandleUniversalHomeKey(e);", freq);
         }
 
         [Fact]

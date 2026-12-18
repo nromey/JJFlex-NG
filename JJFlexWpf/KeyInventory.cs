@@ -267,8 +267,19 @@ public static class KeyInventory
         new("Freq", "Frequency field", "Shift+Left / Shift+Right", "Make your fine step smaller or larger",
             new[] { "step", "fine", "size", "smaller", "larger", "bigger", "change", "set",
                     "increment", "tuning", "shift" }),
-        new("Freq", "Frequency field", "Digits", "Type a frequency, then Enter to apply",
-            new[] { "frequency", "enter", "type", "digits" }),
+        // A typed change (#1429, design 4.3 and 4.4): overtype from the
+        // cursor, applied after the apply pause or on Enter, cancelled by
+        // Escape. Period and comma do nothing on this field (ruled 2026-12-16
+        // 17:23); the universal rows say what they do everywhere else. DRAFT
+        // PROSE, awaiting Codex.
+        new("Freq", "Frequency field", "Digits", "Type over the digit under the cursor; the change applies after a pause or on Enter",
+            new[] { "frequency", "enter", "type", "digits", "overtype", "change" }),
+        new("Freq", "Frequency field", "Enter", "Apply a typed change now",
+            new[] { "apply", "enter", "typed", "frequency" }),
+        new("Freq", "Frequency field", "Escape", "Cancel a typed change",
+            new[] { "cancel", "escape", "typed", "frequency" }),
+        new("Freq", "Frequency field", "Period / Comma", "Do nothing on this field",
+            new[] { "period", "comma", "slice" }),
         new("Freq", "Frequency field", "K", "Round to the nearest kilohertz",
             new[] { "round", "kilohertz", "khz" }),
         new("Freq", "Frequency field", "Plus then digits", "Set a step multiplier for Up and Down",

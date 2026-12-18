@@ -121,7 +121,9 @@ namespace Radios.Tests
         {
             string body = Body(Handlers.Replace("\r\n", "\n"),
                 "public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
-            Assert.Matches(new Regex(@"case Key\.Up:\s*_inStepEntry = false;\s*TuneFreq\(step\);"), body);
+            // During a typed change the key sends one tune to the typed value
+            // plus the step instead (#1429, Q10); at rest it tunes by the digit.
+            Assert.Matches(new Regex(@"case Key\.Up:\s*_inStepEntry = false;\s*if \(!Entry\.TuningKey\(\(long\)step\)\) TuneFreq\(step\);"), body);
         }
 
         /// <summary>

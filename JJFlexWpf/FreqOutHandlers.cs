@@ -332,6 +332,9 @@ public class FreqOutHandlers
         if (Rig == null || direction == 0) return;
         _inStepEntry = false;
         long step = coarse ? _coarseStep : _fineStep;
+        // During a typed change on the Frequency field: one tune, to the typed
+        // value plus the step (Q10).
+        if (_entry?.TuningKey(direction > 0 ? step : -step) == true) return;
         TuneFreq(direction > 0 ? (ulong)step : unchecked((ulong)(-step)));
     }
 
@@ -339,12 +342,6 @@ public class FreqOutHandlers
     /// Filter presets for the current operator. Set by ApplicationEvents.vb during radio connect.
     /// </summary>
     public Radios.FilterPresets? FilterPresets { get; set; }
-
-    // Quick-type frequency entry — accumulate digits, confirm with Enter
-    private string _quickTypeBuffer = "";
-    private DateTime _lastDigitTime = DateTime.MinValue;
-    private CancellationTokenSource? _quickTypeTimeout;
-    private bool _inQuickType;
 
     public FreqOutHandlers(MainWindow window)
     {
@@ -469,9 +466,10 @@ public class FreqOutHandlers
     #region AdjustFreq
 
     /// <summary>
-    /// Frequency field handler — digit-by-digit tuning.
-    /// Up/Down tune by position (with optional step multiplier), digits enter frequency, K rounds to KHz.
-    /// +N/-N sets a step multiplier (e.g. +25 at 1kHz position → Up/Down tunes by 25kHz).
+    /// Frequency field handler — digit-by-digit tuning (#1429).
+    /// Up/Down tune by the place under the cursor (with optional step multiplier), a digit
+    /// overtypes that place in a typed change (Radios.FrequencyFieldEntry), K rounds to kHz.
+    /// +N sets a step multiplier (e.g. +25 at the 1 kHz place → Up/Down tunes by 25 kHz).
     /// </summary>
     public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)
     {
@@ -533,8 +531,37 @@ public class FreqOutHandlers
             return;
         }
 
-        // Quick-type frequency entry: digits, dot, Enter, Escape
-        if (HandleQuickTypeKey(key, ch, e)) return;
+        // A typed change (#1429, design 4.3 and 4.4): a digit overtypes the
+        // place under the cursor and moves on; the change applies after the
+        // apply pause or on Enter, and Escape cancels it. Enter and Escape
+        // are claimed only while a change is pending, so at rest they go on
+        // to the window's own rules.
+        if (ch >= '0' && ch <= '9')
+        {
+            Entry.Digit(posInField, ch);
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && Entry.Enter())
+        {
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None && Entry.Escape())
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // Period and comma do nothing on the Frequency field (ruled by Noel
+        // 2026-12-16 17:23, correcting the design's 4.9): they are not slice
+        // keys here and not number keys. They stay the slice keys on every
+        // other Home field. Taken here so they never reach the universal keys.
+        if (ch == '.' || ch == ',')
+        {
+            e.Handled = true;
+            return;
+        }
 
         // Reset tune debounce on non-tuning keys (Up/Down/U/D are tuning keys)
         if (key != Key.Up && key != Key.Down && ch != 'U' && ch != 'D')
@@ -542,15 +569,17 @@ public class FreqOutHandlers
 
         switch (key)
         {
+            // During a typed change a tuning key sends ONE tune, to the typed
+            // value plus the step (Q10); at rest it tunes from the radio.
             case Key.Up:
                 _inStepEntry = false;
-                TuneFreq(step);
+                if (!Entry.TuningKey((long)step)) TuneFreq(step);
                 e.Handled = true;
                 break;
 
             case Key.Down:
                 _inStepEntry = false;
-                TuneFreq(unchecked((ulong)(-(long)step)));
+                if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));
                 e.Handled = true;
                 break;
 
@@ -644,19 +673,25 @@ public class FreqOutHandlers
                 else if (ch == 'U')
                 {
                     _inStepEntry = false;
-                    TuneFreq(step);
+                    if (!Entry.TuningKey((long)step)) TuneFreq(step);
                     e.Handled = true;
                 }
                 else if (ch == 'D')
                 {
                     _inStepEntry = false;
-                    TuneFreq(unchecked((ulong)(-(long)step)));
+                    if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));
                     e.Handled = true;
                 }
                 else if (ch == 'F' && Keyboard.Modifiers == ModifierKeys.None)
                 {
-                    // F: One-shot read current frequency
-                    _window.SpeakFrequency();
+                    // F: One-shot read current frequency. During a typed change
+                    // it says both what is typed and where the radio is: F is
+                    // never taken into the number (#1414's third blocker).
+                    if (_entry?.Report() is string report)
+                        Radios.ScreenReaderOutput.Speak(report, VerbosityLevel.Terse, true,
+                            subject: Radios.Speech.SpeechSubject.FrequencyEntryState);
+                    else
+                        _window.SpeakFrequency();
                     e.Handled = true;
                 }
                 // 2026-04-24: universal Home keys, so M/R/X/Q/= work from the
@@ -702,11 +737,9 @@ public class FreqOutHandlers
                 break;
         }
 
-        // Period and comma: create and release a slice, unless number entry
-        // owns them. Quick-type ran above and has already taken a period
-        // that is a decimal point; this passes it the same state so a comma
-        // typed mid-number releases nothing either (Noel, 2026-10-25 19:31).
-        if (!e.Handled) TryHandleUniversalHomeKey(e, numberEntryActive: _inQuickType);
+        // The universal Home keys. Period and comma never reach them from
+        // here: the Frequency field took both above (2026-12-16 17:23).
+        if (!e.Handled) TryHandleUniversalHomeKey(e);
         // A letter nothing above claimed must not vanish in silence (#338).
         if (!e.Handled) AnnounceDeadHomeKey(field, e);
     }
@@ -717,20 +750,30 @@ public class FreqOutHandlers
         ulong current = GetRXFrequency();
         ulong newFreq = current + delta;
         if (newFreq > 0 && newFreq < 100_000_000_000UL) // sanity limit
+            TuneFreqTo(current, newFreq);
+    }
+
+    /// <summary>
+    /// One tuning step, from <paramref name="current"/> to
+    /// <paramref name="newFreq"/>: sent, said as a step is said, and judged
+    /// for a band boundary. Also the one tune a tuning key sends during a
+    /// typed change (Q10), whose step starts from the typed value.
+    /// </summary>
+    private void TuneFreqTo(ulong current, ulong newFreq)
+    {
+        if (Rig == null || SetRXFrequency == null) return;
+        // Spoken only when the rig admitted the tune (integration fix): a
+        // locked or gone slice did not move, so its number is not said.
+        if (!TuneTo(newFreq)) { SayStepRefusedWhileTransmitting(); return; }
+        if (_freqReadout)
         {
-            // Spoken only when the rig admitted the tune (integration fix): a
-            // locked or gone slice did not move, so its number is not said.
-            if (!TuneTo(newFreq)) { SayStepRefusedWhileTransmitting(); return; }
-            if (_freqReadout)
-            {
-                SpeakTuningDebounced(FormatFreqForSpeech(newFreq));
-            }
-            // A step is judged from where it started, not from the band
-            // remembered at the last notice: a 60 m channel stop, a slice
-            // change or a band jump elsewhere can leave that memory on another
-            // band, and every step then said "Entering 60 meter band" again.
-            CheckBandBoundary(newFreq, fromHz: current);
+            SpeakTuningDebounced(FormatFreqForSpeech(newFreq));
         }
+        // A step is judged from where it started, not from the band
+        // remembered at the last notice: a 60 m channel stop, a slice
+        // change or a band jump elsewhere can leave that memory on another
+        // band, and every step then said "Entering 60 meter band" again.
+        CheckBandBoundary(newFreq, fromHz: current);
     }
 
     /// <summary>
@@ -844,41 +887,6 @@ public class FreqOutHandlers
         return i > 0 && i < s.Length ? s.Substring(i) : s;
     }
 
-    private void EnterFreqDigit(char digit, int posInField, int fieldLen)
-    {
-        if (Rig == null || FreqInt64 == null || SetRXFrequency == null) return;
-        string fieldText = _window.FreqOut.Read("Freq");
-        // Convert posInField (raw position with dots/spaces) to digit-only index
-        int digitIndex = 0;
-        for (int i = 0; i < posInField && i < fieldText.Length; i++)
-        {
-            if (fieldText[i] != '.' && fieldText[i] != ' ')
-                digitIndex++;
-        }
-        // Strip formatting (spaces, dots)
-        string clean = fieldText.Trim().Replace(" ", "").Replace(".", "");
-        if (digitIndex >= 0 && digitIndex < clean.Length)
-        {
-            char[] chars = clean.ToCharArray();
-            chars[digitIndex] = digit;
-            string newText = new string(chars);
-            try
-            {
-                ulong newFreq = FreqInt64(newText);
-                if (newFreq > 0)
-                {
-                    if (!TuneTo(newFreq)) return;
-                    if (FormatFreq != null)
-                        Radios.ScreenReaderOutput.Speak(FormatFreq(newFreq.ToString()), VerbosityLevel.Terse);
-                }
-            }
-            catch { /* ignore parse errors */ }
-        }
-        // Advance cursor
-        if (posInField < fieldLen - 1)
-            _window.FreqOut.SelectionStart++;
-    }
-
     /// <summary>
     /// Ask the rig for <paramref name="hz"/> and say whether it was admitted
     /// (integration fix). A rig that reports nothing about it (no answer on
@@ -984,115 +992,86 @@ public class FreqOutHandlers
 
     #endregion
 
-    #region QuickType
+    #region Typed changes on the Frequency field
+
+    // The quick-type entry that stood here (a buffer of typed characters, a
+    // one-second "Change frequency to ...?" prompt, a silent restart after a
+    // pause of a second and a half, and letters taken into the number) went
+    // with the tuning modes (#1430). A typed change is overtype from the
+    // cursor now, in Radios.FrequencyFieldEntry (#1429, design 4.3 to 4.8);
+    // the field's keys reach it from AdjustFreq. The calibration references it
+    // also read stay on the Ctrl+F box alone (design 8, Q17).
+
+    private Radios.FrequencyFieldEntry? _entry;
+
+    /// <summary>The Frequency field's typed change, built on first use with this handler's hooks.</summary>
+    private Radios.FrequencyFieldEntry Entry => _entry ??= new Radios.FrequencyFieldEntry(new Radios.FrequencyFieldEntry.Hooks
+    {
+        RadioHz = () => GetRXFrequency?.Invoke() ?? 0,
+        Connection = () => Rig is { IsConnected: true } rig ? rig : null,
+        Slice = () => Rig?.RXVFO ?? -1,
+        Show = ShowInFrequencyField,
+        PutCaret = place => _window.FreqOut.SelectionStart = _window.FreqOut.GetFieldPosition("Freq") + place,
+        Apply = SendTypedTune,
+        StepTune = TuneFreqTo,
+        TypingSound = digit => EarconPlayer.PlayTypingSound(digit, TypingSound),
+        // The entry is taken: the typewriter bell in mechanical mode, the
+        // ding otherwise, as the Ctrl+F box plays (Q8). It claims nothing about
+        // the radio.
+        AcceptSound = () =>
+        {
+            if (TypingSound == TypingSoundMode.Mechanical) EarconPlayer.TypewriterBellTone();
+            else EarconPlayer.DingTone();
+        },
+        RefuseSound = EarconPlayer.LeaderInvalidTone,
+        Say = (text, interrupt, subject) =>
+            Radios.ScreenReaderOutput.Speak(text, VerbosityLevel.Terse, interrupt, subject: subject),
+        PauseMs = () => _window.CurrentAudioConfig?.FrequencyApplyPauseMs ?? Radios.FrequencyApplyPause.DefaultMs,
+        After = (ms, run) => Task.Delay(ms).ContinueWith(_ => _window.Dispatcher.BeginInvoke(run)),
+        Spoken = FormatFreqForSpeech,
+    });
+
+    /// <summary>True while a typed change waits on the Frequency field.</summary>
+    internal bool FrequencyEntryPending => _entry?.Pending == true;
 
     /// <summary>
-    /// Accumulate a digit into the quick-type frequency entry buffer.
-    /// After a 1-second pause, prompts for confirmation.
+    /// True while a number is being typed on a slice-row field and not yet
+    /// set or dropped: the Offset field's size (#1288 repair 1, N5) or a
+    /// Frequency field entry (#1429). Escape must reach the field then, not
+    /// close an open Home field group first (#1414's second blocker).
     /// </summary>
-    private void QuickTypeDigit(char digit)
+    internal bool SliceRowEntryPending => OffsetSizeBeingTyped || FrequencyEntryPending;
+
+    /// <summary>The caret came to rest on a Frequency place (FrequencyDisplay watches it).</summary>
+    public void FrequencyPlaceRested(int place) => _entry?.CaretRested(place);
+
+    /// <summary>Every poll: ends a typed change the slice has moved out from under.</summary>
+    public void WatchFrequencyEntry() => _entry?.Watch();
+
+    private void ShowInFrequencyField(ulong hz)
     {
-        var now = DateTime.Now;
-        if (!_inQuickType || (now - _lastDigitTime).TotalMilliseconds > 1500)
-        {
-            // Start new quick-type session
-            _quickTypeBuffer = "";
-            _inQuickType = true;
-        }
-
-        _quickTypeBuffer += digit;
-        _lastDigitTime = now;
-
-        // Play typing sound
-        EarconPlayer.PlayTypingSound(digit, TypingSound);
-
-        // Speak the digit for feedback
-        Radios.ScreenReaderOutput.Speak(digit.ToString(), VerbosityLevel.Terse, true);
-
-        // Cancel any pending timeout
-        _quickTypeTimeout?.Cancel();
-        _quickTypeTimeout = new CancellationTokenSource();
-        var token = _quickTypeTimeout.Token;
-
-        // Prompt after 1 second of no input
-        Task.Delay(1000, token).ContinueWith(t =>
-        {
-            if (!t.IsCanceled)
-                _window.Dispatcher.BeginInvoke(new Action(PromptQuickType));
-        });
+        if (FormatFreq == null) return;
+        _window.FreqOut.Write("Freq", FormatFreq(hz.ToString()));
+        _window.FreqOut.Display();
     }
 
     /// <summary>
-    /// Accept a decimal point during quick-type entry.
+    /// Send a typed frequency through the path that waits for the radio's
+    /// answer, and say that answer when it comes (J28, ruled by Noel
+    /// 2026-11-06 16:52): nothing is said about the frequency until the radio
+    /// has answered THIS tune. The answer comes with the typed tune it belongs
+    /// to, and is said only if that tune is still what the radio is doing when
+    /// the window gets to it (round five, Codex's re-check T1).
     /// </summary>
-    private void QuickTypeDot()
+    private void SendTypedTune(ulong freqHz)
     {
-        if (!_inQuickType) return;
-        if (_quickTypeBuffer.Contains('.')) return; // only one decimal allowed
-
-        _quickTypeBuffer += '.';
-        _lastDigitTime = DateTime.Now;
-        Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.tuning.quick_type_point"), VerbosityLevel.Terse, true);
-
-        // Reset the timeout
-        _quickTypeTimeout?.Cancel();
-        _quickTypeTimeout = new CancellationTokenSource();
-        var token = _quickTypeTimeout.Token;
-        Task.Delay(1000, token).ContinueWith(t =>
-        {
-            if (!t.IsCanceled)
-                _window.Dispatcher.BeginInvoke(new Action(PromptQuickType));
-        });
-    }
-
-    /// <summary>
-    /// A comma during quick-type entry: a thousands separator, accepted and
-    /// otherwise ignored (Noel, 2026-10-25 20:35: "if you're typing
-    /// frequencies, it could be a thousands separator"). It is kept in the
-    /// buffer only so the parse can see that the whole part was grouped, which
-    /// makes the number kilohertz: "14,225.000" is 14.225 megahertz. After the
-    /// decimal point a comma groups nothing and is dropped. Says nothing: it
-    /// changes no digit, and the digits already speak. A separator setting is
-    /// #825, not this.
-    /// </summary>
-    private void QuickTypeSeparator()
-    {
-        if (!_inQuickType) return;
-        if (!_quickTypeBuffer.Contains('.')) _quickTypeBuffer += ',';
-        _lastDigitTime = DateTime.Now;
-
-        // Reset the timeout, as a digit or the point does, so the
-        // confirmation prompt does not land in the middle of the number.
-        _quickTypeTimeout?.Cancel();
-        _quickTypeTimeout = new CancellationTokenSource();
-        var token = _quickTypeTimeout.Token;
-        Task.Delay(1000, token).ContinueWith(t =>
-        {
-            if (!t.IsCanceled)
-                _window.Dispatcher.BeginInvoke(new Action(PromptQuickType));
-        });
-    }
-
-    /// <summary>
-    /// Speak confirmation prompt after typing pause.
-    /// </summary>
-    private void PromptQuickType()
-    {
-        if (!_inQuickType || string.IsNullOrEmpty(_quickTypeBuffer)) return;
-
-        double? freqMhz = ParseQuickTypeFreq(_quickTypeBuffer);
-        if (freqMhz == null)
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.tuning.quick_type_invalid_prompt"), VerbosityLevel.Critical, true);
-            return;
-        }
-
-        string display = FormatFreqForSpeech(freqMhz.Value);
-        Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.tuning.quick_type_confirm", ("freq", display)),
-            VerbosityLevel.Terse, true);
+        string display = FormatFreqForSpeech(freqHz);
+        var rig = Rig;
+        if (rig == null)
+            SayTypedTuneSpeech(TypedTuneSpeech(FlexBase.TuneAnswer.Refused, Radios.ScreenReaderOutput.CurrentVerbosity));
+        else
+            rig.TuneAwaitingAnswer(freqHz, (answer, tune) =>
+                _window.Dispatcher.BeginInvoke(new Action(() => SayTypedTuneAnswer(answer, tune, display))));
     }
 
     /// <summary>
@@ -1135,69 +1114,6 @@ public class FreqOutHandlers
                 return khz / 1000.0;
         }
         return null;
-    }
-
-    /// <summary>
-    /// Format a frequency in MHz for spoken output.
-    /// </summary>
-    private static string FormatFreqForSpeech(double mhz)
-    {
-        if (mhz >= 1.0)
-            return Lexicon.Get("settings.tuning.freq_megahertz", ("mhz", mhz.ToString("F3")));
-        return Lexicon.Get("settings.tuning.freq_kilohertz", ("khz", (mhz * 1000).ToString("F0")));
-    }
-
-    /// <summary>
-    /// Commit the quick-type frequency entry.
-    /// </summary>
-    private void CommitQuickType()
-    {
-        if (!_inQuickType || string.IsNullOrEmpty(_quickTypeBuffer)) return;
-        _quickTypeTimeout?.Cancel();
-
-        // Check for calibration reference before frequency parsing
-        string? calibRef = CalibrationEngine.VerifyCalibration(_quickTypeBuffer);
-        if (calibRef != null)
-        {
-            HandleCalibrationUnlock(calibRef);
-            CancelQuickType();
-            return;
-        }
-
-        double? freqMhz = ParseQuickTypeFreq(_quickTypeBuffer);
-        if (freqMhz == null)
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.tuning.quick_type_invalid"), VerbosityLevel.Critical, true);
-            CancelQuickType();
-            return;
-        }
-
-        // Convert MHz to Hz (ulong, our internal format)
-        ulong freqHz = (ulong)(freqMhz.Value * 1_000_000);
-
-        // Typewriter bell in mechanical mode, regular ding otherwise: the
-        // entry is taken. It claims nothing about the radio.
-        if (TypingSound == TypingSoundMode.Mechanical)
-            EarconPlayer.TypewriterBellTone();
-        else
-            EarconPlayer.DingTone();
-        string display = FormatFreqForSpeech(freqMhz.Value);
-        // J28 (ruled by Noel 2026-11-06 16:52): nothing is said about the
-        // frequency until the radio has answered THIS tune. The second bench
-        // typed 60 MHz and heard "Frequency set to 60.000 megahertz", then the
-        // frequency the radio kept. The tune goes out exactly as before
-        // (VirtualRXFrequency), and the answer is said on the window's thread.
-        // The answer comes with the typed tune it belongs to, and is said only
-        // if that tune is still what the radio is doing when the window gets to
-        // it (round five, Codex's re-check T1).
-        var rig = Rig;
-        if (rig == null)
-            SayTypedTuneSpeech(TypedTuneSpeech(FlexBase.TuneAnswer.Refused, Radios.ScreenReaderOutput.CurrentVerbosity));
-        else
-            rig.TuneAwaitingAnswer(freqHz, (answer, tune) =>
-                _window.Dispatcher.BeginInvoke(new Action(() => SayTypedTuneAnswer(answer, tune, display))));
-        CancelQuickType();
     }
 
     /// <summary>
@@ -1254,7 +1170,7 @@ public class FreqOutHandlers
         string? stale = TypedTuneAnswerStale(Rig, tune, answer);
         if (stale != null)
         {
-            Tracing.TraceLine("CommitQuickType: the radio's " + answer + " is not said - " + stale, TraceLevel.Info);
+            Tracing.TraceLine("Typed change: the radio's " + answer + " is not said - " + stale, TraceLevel.Info);
             return;
         }
         var said = TypedTuneSpeech(answer, Radios.ScreenReaderOutput.CurrentVerbosity);
@@ -1306,92 +1222,29 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// The caret left a Home field. Leaving the Frequency field cancels an
-    /// unfinished number (Noel, 2026-10-25 20:49), so that coming back later,
-    /// a period there is a slice create again and not the decimal point of a
-    /// number typed and abandoned minutes ago.
+    /// The caret left a Home field. Leaving the Frequency field cancels a
+    /// typed change still waiting to apply: nothing is sent, the field shows
+    /// the radio's frequency again, and "Cancelled" is said (Q8, ruled by Noel
+    /// 2026-12-16 17:30). A tune the operator did not finish is never sent
+    /// because a window opened.
     /// </summary>
     /// <param name="fromKey">The field left.</param>
     /// <param name="toKey">Where the caret went, or null when focus left the display.</param>
     public void FieldLeft(string fromKey, string? toKey)
     {
         OffsetFieldLeft(fromKey, toKey);
-        if (!LeavingEndsNumberEntry(fromKey, toKey) || !_inQuickType) return;
-        Tracing.TraceLine("FreqOutHandlers: left the Frequency field with an unfinished number ("
-            + _quickTypeBuffer + "); cancelled", TraceLevel.Info);
-        CancelQuickType();
+        if (!LeavingEndsNumberEntry(fromKey, toKey) || !FrequencyEntryPending) return;
+        Tracing.TraceLine("FreqOutHandlers: left the Frequency field with a typed change pending; cancelled", TraceLevel.Info);
+        _entry!.FieldLeft();
     }
 
     /// <summary>
     /// Whether moving from <paramref name="fromKey"/> to
     /// <paramref name="toKey"/> leaves the Frequency field, which is what
-    /// ends number entry. A move that stays on it does not.
+    /// ends a typed change. A move that stays on it does not.
     /// </summary>
     internal static bool LeavingEndsNumberEntry(string fromKey, string? toKey)
         => fromKey == "Freq" && toKey != "Freq";
-
-    /// <summary>
-    /// Cancel quick-type entry and restore previous state.
-    /// </summary>
-    private void CancelQuickType()
-    {
-        _inQuickType = false;
-        _quickTypeBuffer = "";
-        _quickTypeTimeout?.Cancel();
-    }
-
-    /// <summary>
-    /// Handle Enter/Escape/digit/dot keys during quick-type mode in a frequency field.
-    /// Returns true if the key was consumed by quick-type.
-    /// </summary>
-    private bool HandleQuickTypeKey(Key key, char ch, KeyEventArgs e)
-    {
-        if (key == Key.Escape && _inQuickType)
-        {
-            CancelQuickType();
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.tuning.quick_type_cancelled"), VerbosityLevel.Terse, true);
-            e.Handled = true;
-            return true;
-        }
-        if (key == Key.Enter && _inQuickType)
-        {
-            CommitQuickType();
-            e.Handled = true;
-            return true;
-        }
-        if (ch >= '0' && ch <= '9')
-        {
-            QuickTypeDigit(ch);
-            e.Handled = true;
-            return true;
-        }
-        if (ch == '.' && _inQuickType)
-        {
-            QuickTypeDot();
-            e.Handled = true;
-            return true;
-        }
-        // Once a digit is typed, number entry owns the comma too: a thousands
-        // separator (Noel, 2026-10-25 20:35). A bare comma, with no digit
-        // typed, never gets here and releases a slice instead.
-        if (ch == ',' && _inQuickType)
-        {
-            QuickTypeSeparator();
-            e.Handled = true;
-            return true;
-        }
-        // Letters: accumulate only when ALREADY in quick-type mode (for calibration references).
-        // Do NOT start quick-type with letters — that would eat C (coarse/fine), F (speak freq), etc.
-        if (_inQuickType && (ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'))
-        {
-            _quickTypeBuffer += ch;
-            _lastDigitTime = DateTime.Now;
-            e.Handled = true;
-            return true;
-        }
-        return false;
-    }
 
     #endregion
 
@@ -2579,14 +2432,7 @@ public class FreqOutHandlers
     /// audit (Split, VOX, Offset, Mute, Volume, RIT, XIT) so the doc claim
     /// "M/V/R/X/Q/= work from any Home field" matches reality.
     /// </summary>
-    /// <param name="numberEntryActive">
-    /// The Frequency field's own number-entry state, <c>_inQuickType</c>,
-    /// passed only by the two Frequency handlers: true from the first digit
-    /// typed until Enter commits the entry or Escape cancels it. While it
-    /// holds, period and comma belong to number entry. Every other field
-    /// passes nothing, because on them a period has never been a number.
-    /// </param>
-    private bool TryHandleUniversalHomeKey(KeyEventArgs e, bool numberEntryActive = false)
+    private bool TryHandleUniversalHomeKey(KeyEventArgs e)
     {
         if (e.Handled) return false;
         if (Rig == null) return false;
@@ -2675,19 +2521,16 @@ public class FreqOutHandlers
         }
 
         // Period creates a slice and comma releases the current one, from
-        // EVERY field on the slice row, Frequency included, decided by
-        // context (Noel, 2026-10-25 19:31). Once a digit has been typed on
-        // the Frequency field, number entry owns both keys and period is the
-        // decimal point; quick-type takes that period before this runs. A
-        // period with no digit before it is never a decimal: "you should
-        // always type a zero first."
-        if (ch == '.' && !numberEntryActive)
+        // every field on the slice row (Noel, 2026-10-25 19:31) but the
+        // Frequency field, where they do nothing (ruled 2026-12-16 17:23) and
+        // which takes them before this runs.
+        if (ch == '.')
         {
             CreateSliceAndAnnounce();
             e.Handled = true;
             return true;
         }
-        if (ch == ',' && !numberEntryActive)
+        if (ch == ',')
         {
             ReleaseActiveSliceAndAnnounce();
             e.Handled = true;
@@ -3329,7 +3172,7 @@ public class FreqOutHandlers
     /// <paramref name="repeat"/> is the key event's auto-repeat flag.
     /// <paramref name="e"/> is the key event, null from a test; it is passed so
     /// the field key map (Radios.Tests, FieldKeyMapScan) follows this call as
-    /// it follows <c>HandleQuickTypeKey(key, ch, e)</c>, and nothing here reads it.
+    /// it follows any helper handed the key event, and nothing here reads it.
     /// </summary>
     internal bool OffsetEntryKey(FlexBase rig, Key key, char ch, ModifierKeys mods, bool repeat, Func<bool> registryBound, KeyEventArgs? e)
     {

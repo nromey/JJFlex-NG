@@ -2964,9 +2964,7 @@ settings.tuning.frequency_units_dotted	1426188ffb2a66fa
 settings.tuning.frequency_units_kilohertz	31cb819fd4a3763b
 settings.tuning.frequency_units_megahertz	decee953e5581c48
 settings.tuning.quick_type_cancelled	9863f11d60b2fa9b
-settings.tuning.quick_type_confirm	75964e717fc4f4c9
 settings.tuning.quick_type_invalid	1f2b1147022eb655
-settings.tuning.quick_type_invalid_prompt	9fe561040985293f
 settings.tuning.quick_type_point	22cd0b628853ccea
 settings.tuning.step_entry	7278bbb54787f550
 settings.tuning.step_entry_plus_only	548af79568fff35e
