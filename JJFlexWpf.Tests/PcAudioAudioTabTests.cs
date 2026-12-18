@@ -116,6 +116,66 @@ public sealed class PcAudioAudioTabTests
         Assert.Equal(PcAudioConnectOutcome.AlwaysOn, OnFile(b));
     });
 
+    // ---------------------------------------------------------------- repair 2
+
+    /// <summary>
+    /// Codex's sequence (both checks): connected, Always off saved, PC audio on now.
+    /// "On when it connects, then as I leave it" is chosen on Per-radio settings and the
+    /// Audio tab shows it as "As I left it". The live checkbox then turns PC audio off,
+    /// which saves the remembered choice: the pending choice it overlaps is dropped (the
+    /// later deliberate edit wins), so the Audio combo must say Always off, as Per-radio
+    /// settings and the file do. Until this round it went on saying "As I left it".
+    /// </summary>
+    [Fact]
+    public void A_checkbox_save_that_drops_a_pending_choice_repaints_the_Audio_combo() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOff);
+        var tab = Tab.Open(a, pcAudioOn: true);
+
+        tab.PerRadioChoose(PcAudioConnectOutcome.OnThenAsLeft);
+        tab.AudioTabShown();
+        Assert.Equal((int)PcAudioOnConnectModes.RememberLast, tab.AudioCombo.SelectedIndex);
+
+        tab.CheckOff();
+        Assert.False(tab.Rig.PCAudio);                                               // the handler ran (reachability)
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOff, tab.PerRadioShown);            // the pending choice was dropped
+        Assert.Equal(PcAudioOnConnectModes.AlwaysOff, RadioConfig.LoadForRadio(a).PcAudioOnConnect);
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOff, tab.AudioCombo.SelectedIndex);
+        Assert.DoesNotContain(Pending, tab.Status.Text);
+
+        // The next choice on the Audio tab is still saved.
+        tab.AudioChoose(PcAudioOnConnectModes.AlwaysOn);
+        Assert.Equal(PcAudioOnConnectModes.AlwaysOn, RadioConfig.LoadForRadio(a).PcAudioOnConnect);
+    });
+
+    /// <summary>Control, the ruled overlap rule: a pending Always choice survives a
+    /// checkbox save, which records only the remembered on or off, so the Audio combo
+    /// keeps showing it, and Apply saves it.</summary>
+    [Fact]
+    public void Control_a_pending_Always_choice_survives_a_checkbox_save_and_the_Audio_combo_keeps_it() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.OffThenAsLeft);
+        var tab = Tab.Open(a, pcAudioOn: true);
+
+        tab.PerRadioChoose(PcAudioConnectOutcome.AlwaysOn);
+        tab.AudioTabShown();
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);
+
+        tab.CheckOff();
+        Assert.False(tab.Rig.PCAudio);
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, tab.PerRadioShown);
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOn, tab.AudioCombo.SelectedIndex);
+        Assert.Contains(Pending, tab.Status.Text);
+
+        Assert.True(tab.Apply());
+        var saved = RadioConfig.LoadForRadio(a);
+        Assert.Equal(PcAudioOnConnectModes.AlwaysOn, saved.PcAudioOnConnect);
+        Assert.True(saved.PcAudioLastStateKnown);
+        Assert.False(saved.PcAudioLastOn);                                           // the checkbox's remembered off
+    });
+
     // ---------------------------------------------------------------- the dialog
 
     /// <summary>The Settings dialog with its named controls, its PC audio handlers wired,

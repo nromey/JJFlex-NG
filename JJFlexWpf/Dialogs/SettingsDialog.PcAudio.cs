@@ -180,6 +180,15 @@ namespace JJFlexWpf.Dialogs
                 _profileEditAtTyping, _profileScreenAtTyping, stashed);
             if (string.Equals(_pcAudioComboRadioId, serial, System.StringComparison.OrdinalIgnoreCase))
                 ShowPcAudioOnScreen(cfg, now);
+
+            // And the Audio tab itself, from the file as it now reads (#694 repair round
+            // 1, repair 2): a checkbox save that dropped a pending "then as I leave it"
+            // choice left the Audio combo showing that discarded choice. The combo is
+            // repainted with its selection events held; a pending Always choice that
+            // survived is still what it shows.
+            if (string.Equals(_pcAudioRadioSerial, serial, System.StringComparison.OrdinalIgnoreCase))
+                _pcAudioRadioCfg = cfg;
+            RefreshPcAudioOnAudioTab(reload: false);
         }
 
         /// <summary>
