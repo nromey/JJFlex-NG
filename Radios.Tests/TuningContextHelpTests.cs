@@ -196,8 +196,8 @@ namespace Radios.Tests
                 "Delete, Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency. " +
                 "Backspace, Set the digit to the left of the cursor to zero and move onto it. " +
                 "K, Round to the nearest kilohertz. " +
-                "Plus then digits, Set a step multiplier for Up and Down. " +
-                "Minus, Reminds you that step entry uses Plus only. " +
+                "Plus / Minus, Turn amounts on, adding or subtracting: digits then tune by that many of the place under the cursor. " +
+                "Shift+Minus, Underscore: turn amounts off (so does 0 typed as an amount's first digit). " +
                 "F, Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads). " +
                 "S, Choose both step sizes from a list. " +
                 "Shift+S, Speak the coarse and fine step sizes. " +
@@ -228,8 +228,8 @@ namespace Radios.Tests
                 "Delete, Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency. " +
                 "Backspace, Set the digit to the left of the cursor to zero and move onto it. " +
                 "K, Round to the nearest kilohertz. " +
-                "Plus then digits, Set a step multiplier for Up and Down. " +
-                "Minus, Reminds you that step entry uses Plus only. " +
+                "Plus / Minus, Turn amounts on, adding or subtracting: digits then tune by that many of the place under the cursor. " +
+                "Shift+Minus, Underscore: turn amounts off (so does 0 typed as an amount's first digit). " +
                 "F, Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads). " +
                 "S, Choose both step sizes from a list. " +
                 "Shift+S, Speak the coarse and fine step sizes. " +

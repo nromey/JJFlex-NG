@@ -3465,6 +3465,12 @@ namespace Radios.Tests
                 "settings.tuning.entry_so_far",
                 "settings.tuning.entry_cleared_report",
                 "settings.tuning.entry_cleared_report_empty",
+                // #1429 step 5: amounts. DRAFT.
+                "settings.tuning.amounts_adding",
+                "settings.tuning.amounts_subtracting",
+                "settings.tuning.amounts_off",
+                "settings.tuning.amount_first_plus",
+                "settings.tuning.amount_first_minus",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3550,7 +3556,10 @@ namespace Radios.Tests
             // Two fewer (2993 to 2991): #1429 retired the quick-type entry's
             // one-second prompt and its invalid-prompt sentence; a typed
             // change applies after its pause, it does not ask.
-            Assert.Equal(2991, unclassified);
+            // Four fewer (2991 to 2987): #1429 retired the step multiplier's
+            // four sentences (step entry, plus only, the multiplier, reset);
+            // amounts replace it.
+            Assert.Equal(2987, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

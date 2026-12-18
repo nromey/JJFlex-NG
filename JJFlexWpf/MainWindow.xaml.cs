@@ -6172,6 +6172,8 @@ public partial class MainWindow : UserControl
         // back to the 1 kHz place (#1429, design 4.1). Not on a re-raised
         // power event, which is not a connect.
         if (wasOff) FreqOut.ResetFrequencyPlace();
+        // And a connect turns amounts off (#1429, Q6).
+        if (wasOff) _freqOutHandlers?.FrequencyEntryConnected();
 
         // Setup frequency display
         SetupFreqout();

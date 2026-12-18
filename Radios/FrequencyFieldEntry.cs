@@ -90,6 +90,11 @@ namespace Radios
         private bool _movingCaret;
         private long? _lastDeleteMs;
         private long _lastClearedKeyMs;
+        private string _amountDigits = "";
+        private bool _amountValid = true;
+
+        /// <summary>The most digits an amount takes.</summary>
+        public const int AmountMaxDigits = 6;
 
         public FrequencyFieldEntry(Hooks hooks) => _h = hooks ?? throw new ArgumentNullException(nameof(hooks));
 
@@ -120,6 +125,17 @@ namespace Radios
         /// <summary>What has been typed into the cleared field.</summary>
         public string TypedText { get; private set; } = "";
 
+        /// <summary>
+        /// Amounts (design 4.7): 0 off, +1 adding, -1 subtracting. While they
+        /// are on, digits gather into one amount counted in the place under
+        /// the cursor. They stay on until underscore, a leading zero, leaving
+        /// the field or a connect turns them off (Q6).
+        /// </summary>
+        public int AmountSign { get; private set; }
+
+        /// <summary>A pending entry is an amount, not a typed change.</summary>
+        public bool AmountPending => Pending && _amountDigits.Length > 0;
+
         /// <summary><paramref name="hz"/> with the digit at <paramref name="place"/> replaced. Pure.</summary>
         public static ulong WithDigit(ulong hz, int place, int digit)
         {
@@ -139,6 +155,7 @@ namespace Radios
             _lastDeleteMs = null;
             if (Pending && !StillValid()) Drop();
             if (Cleared) { ClearedCharacter(digit); return; }
+            if (AmountSign != 0) { AmountDigit(caretPlace, digit); return; }
             int place = FrequencyFieldPlaces.Snap(caretPlace);
             if (!Pending) Begin(place);
             WorkingHz = WithDigit(WorkingHz, place, digit - '0');
@@ -159,6 +176,7 @@ namespace Radios
         {
             if (!Pending || _movingCaret || Cleared) return;
             Cursor = FrequencyFieldPlaces.Snap(place);
+            if (AmountPending) ShowAmount();
             RestartPause();
         }
 
@@ -184,6 +202,40 @@ namespace Radios
         public void FieldLeft()
         {
             if (Pending) Cancel(returnCaret: false, interrupt: true);
+            AmountSign = 0;
+        }
+
+        /// <summary>
+        /// Plus: amounts on, adding (or the sign of a pending amount turned
+        /// round). Refused while a typed change or a cleared field is open.
+        /// </summary>
+        public void Plus() => SetSign(+1);
+
+        /// <summary>Minus: amounts on, subtracting. Refused as plus is.</summary>
+        public void Minus() => SetSign(-1);
+
+        /// <summary>
+        /// Underscore: amounts off, and said. A pending amount is dropped
+        /// unsent. Refused while a typed change or a cleared field is open.
+        /// </summary>
+        public void Underscore()
+        {
+            _lastDeleteMs = null;
+            if (Pending && !StillValid()) Drop();
+            if (Pending && !AmountPending) { _h.RefuseSound(); return; }
+            if (AmountPending) { ulong start = StartHz; End(); _h.Show(start); }
+            AmountSign = 0;
+            _h.Say(Lexicon.Get("settings.tuning.amounts_off"), true, SpeechSubject.FrequencyEntryState);
+        }
+
+        /// <summary>
+        /// Amounts off without a word, and any pending amount dropped unsent:
+        /// on a connect (Q6), when nobody is listening for it.
+        /// </summary>
+        public void AmountsOff()
+        {
+            if (AmountPending) End();
+            AmountSign = 0;
         }
 
         /// <summary>
@@ -198,6 +250,7 @@ namespace Radios
             _lastDeleteMs = null;
             if (!StillValid()) { Drop(); return false; }
             if (Cleared) { _h.RefuseSound(); return true; }
+            if (AmountPending && !_amountValid) { End(); _h.RefuseSound(); _h.Show(StartHz); return true; }
             long target = (long)WorkingHz + deltaHz;
             End();
             if (target <= 0 || (ulong)target >= FieldLimitHz)
@@ -247,6 +300,9 @@ namespace Radios
         {
             if (repeat) return;
             if (Pending && !StillValid()) Drop();
+            // No digit is being set while amounts are on, so there is none to
+            // zero; underscore first (design 4.7).
+            if (AmountSign != 0) { _lastDeleteMs = null; _h.RefuseSound(); return; }
             long now = _h.NowMs();
             if (Cleared)
             {
@@ -295,6 +351,25 @@ namespace Radios
                 _lastClearedKeyMs = _h.NowMs();
                 _h.ShowText(TypedText);
                 _h.ClunkSound();
+                return;
+            }
+            if (AmountSign != 0)
+            {
+                // Backspace removes the last digit of a pending amount; with
+                // none pending there is nothing to remove.
+                if (!AmountPending) { _h.RefuseSound(); return; }
+                _amountDigits = _amountDigits.Substring(0, _amountDigits.Length - 1);
+                _h.ClunkSound();
+                if (_amountDigits.Length == 0)
+                {
+                    ulong start = StartHz;
+                    End();
+                    _h.Show(start);
+                    MoveCaret(Cursor);
+                    return;
+                }
+                ShowAmount();
+                RestartPause();
                 return;
             }
             int place = FrequencyFieldPlaces.Snap(caretPlace);
@@ -375,6 +450,17 @@ namespace Radios
         private void ApplyNow()
         {
             if (!StillValid()) { Drop(); return; }
+            if (AmountPending && !_amountValid)
+            {
+                ulong was = StartHz;
+                int wasPlace = StartPlace;
+                End();
+                _h.RefuseSound();
+                _h.Say(Lexicon.Get("settings.tuning.quick_type_invalid"), true, SpeechSubject.FrequencyEntryState);
+                _h.Show(was);
+                MoveCaret(wasPlace);
+                return;
+            }
             ulong hz = WorkingHz;
             ulong start = StartHz;
             int startPlace = StartPlace;
@@ -390,6 +476,59 @@ namespace Radios
             _h.AcceptSound();
             _h.Apply(hz);
             MoveCaret(startPlace);
+        }
+
+        private void SetSign(int sign)
+        {
+            _lastDeleteMs = null;
+            if (Pending && !StillValid()) Drop();
+            if (Pending && !AmountPending) { _h.RefuseSound(); return; }
+            AmountSign = sign;
+            _h.Say(Lexicon.Get(sign > 0 ? "settings.tuning.amounts_adding" : "settings.tuning.amounts_subtracting"),
+                true, SpeechSubject.FrequencyEntryState);
+            if (AmountPending) { ShowAmount(); RestartPause(); }
+        }
+
+        /// <summary>
+        /// A digit while amounts are on: it joins the amount, the cursor does
+        /// not move, and the field shows the result. The first digit of every
+        /// amount is said with its sign; a leading zero turns amounts off
+        /// instead (Q6), since an amount never needs one.
+        /// </summary>
+        private void AmountDigit(int caretPlace, char digit)
+        {
+            if (!AmountPending && digit == '0')
+            {
+                AmountSign = 0;
+                _h.Say(Lexicon.Get("settings.tuning.amounts_off"), true, SpeechSubject.FrequencyEntryState);
+                return;
+            }
+            if (_amountDigits.Length >= AmountMaxDigits) { _h.RefuseSound(); return; }
+            bool first = !AmountPending;
+            if (first)
+            {
+                Begin(FrequencyFieldPlaces.Snap(caretPlace));
+                Cursor = StartPlace;
+            }
+            _amountDigits += digit;
+            ShowAmount();
+            _h.TypingSound(digit);
+            string echo = !first ? digit.ToString()
+                : Lexicon.Get(AmountSign > 0 ? "settings.tuning.amount_first_plus" : "settings.tuning.amount_first_minus",
+                    ("digit", digit.ToString()));
+            _h.Say(echo, true, SpeechSubject.FrequencyEntryEcho);
+            RestartPause();
+        }
+
+        /// <summary>The pending amount's result, from the starting frequency, shown with the cursor held.</summary>
+        private void ShowAmount()
+        {
+            long amount = long.Parse(_amountDigits, System.Globalization.CultureInfo.InvariantCulture);
+            long target = (long)StartHz + AmountSign * amount * (long)FrequencyFieldPlaces.PlaceValueHz(Cursor);
+            _amountValid = target > 0 && (ulong)target < FieldLimitHz;
+            WorkingHz = _amountValid ? (ulong)target : StartHz;
+            _h.Show(WorkingHz);
+            MoveCaret(Cursor);
         }
 
         private void BecomeCleared(long now)
@@ -476,6 +615,8 @@ namespace Radios
             Pending = false;
             Cleared = false;
             TypedText = "";
+            _amountDigits = "";
+            _amountValid = true;
             _lastDeleteMs = null;
             ++_generation;
         }

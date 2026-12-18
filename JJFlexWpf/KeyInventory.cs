@@ -288,12 +288,12 @@ public static class KeyInventory
             new[] { "backspace", "zero", "erase", "left" }),
         new("Freq", "Frequency field", "K", "Round to the nearest kilohertz",
             new[] { "round", "kilohertz", "khz" }),
-        new("Freq", "Frequency field", "Plus then digits", "Set a step multiplier for Up and Down",
-            new[] { "step", "multiplier", "plus" }),
-        // The key exists to answer, not to act: it speaks "Step entry uses
-        // plus only" (#358).
-        new("Freq", "Frequency field", "Minus", "Reminds you that step entry uses Plus only",
-            new[] { "step", "minus", "plus", "multiplier" }),
+        // Amounts (#1429, design 4.7), replacing the step multiplier and
+        // minus's "plus only" answer. DRAFT PROSE, awaiting Codex.
+        new("Freq", "Frequency field", "Plus / Minus", "Turn amounts on, adding or subtracting: digits then tune by that many of the place under the cursor",
+            new[] { "amount", "plus", "minus", "add", "subtract", "up", "down", "by", "step", "multiplier" }),
+        new("Freq", "Frequency field", "Shift+Minus", "Underscore: turn amounts off (so does 0 typed as an amount's first digit)",
+            new[] { "amount", "underscore", "off", "zero" }),
         new("Freq", "Frequency field", "F", "Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads)",
             new[] { "frequency", "speak", "read", "transmit", "split", "slice" }),
         new("Freq", "Frequency field", "S", "Choose both step sizes from a list",

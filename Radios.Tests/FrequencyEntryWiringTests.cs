@@ -134,6 +134,32 @@ namespace Radios.Tests
             Assert.Contains("if (Entry.NavigationKey()) e.Handled = true;", body);
         }
 
+        /// <summary>
+        /// Step 5's wiring: plus and minus reach the entry as amounts, and
+        /// underscore is Shift with the minus key by the raw key (a shifted
+        /// minus has no character here); the step multiplier is gone, and a
+        /// connect turns amounts off (Q6).
+        /// </summary>
+        [Fact]
+        public void Plus_minus_and_underscore_are_amounts_and_the_multiplier_is_gone()
+        {
+            string body = AdjustFreq;
+            Assert.Contains("if (ch == '+') { Entry.Plus(); e.Handled = true; return; }", body);
+            Assert.Contains("if (ch == '-') { Entry.Minus(); e.Handled = true; return; }", body);
+            Assert.Contains("if (key == Key.OemMinus && Keyboard.Modifiers == ModifierKeys.Shift)", body);
+            Assert.Contains("Entry.Underscore();", body);
+            Assert.Contains("ulong step = baseStep;", body);
+            string all = Handlers;
+            Assert.DoesNotContain("_stepMultiplier", all);
+            Assert.DoesNotContain("_inStepEntry", all);
+            Assert.DoesNotContain("_stepBuffer", all);
+            Assert.Contains("public void FrequencyEntryConnected() => _entry?.AmountsOff();", all);
+            string power = Main;
+            int reset = power.IndexOf("if (wasOff) FreqOut.ResetFrequencyPlace();", StringComparison.Ordinal);
+            int off = power.IndexOf("if (wasOff) _freqOutHandlers?.FrequencyEntryConnected();", StringComparison.Ordinal);
+            Assert.True(reset >= 0 && off > reset, "a connect no longer turns amounts off");
+        }
+
         [Fact]
         public void The_two_sounds_are_embedded_and_catalogued()
         {

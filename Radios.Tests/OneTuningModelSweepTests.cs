@@ -201,6 +201,11 @@ namespace Radios.Tests
         // #1429: the quick-type prompt went with quick-type.
         [InlineData("settings.tuning.quick_type_confirm")]
         [InlineData("settings.tuning.quick_type_invalid_prompt")]
+        // #1429 step 5: the step multiplier went with amounts.
+        [InlineData("settings.tuning.step_entry")]
+        [InlineData("settings.tuning.step_entry_plus_only")]
+        [InlineData("settings.tuning.step_multiplier")]
+        [InlineData("settings.tuning.step_reset")]
         public void A_string_that_named_a_tuning_mode_is_retired(string key)
         {
             foreach (string file in Directory.EnumerateFiles(Path.Combine(Root, "Radios", "Lexicon"), "*.json"))

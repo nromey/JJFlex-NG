@@ -2966,12 +2966,9 @@ settings.tuning.frequency_units_megahertz	decee953e5581c48
 settings.tuning.quick_type_cancelled	9863f11d60b2fa9b
 settings.tuning.quick_type_invalid	1f2b1147022eb655
 settings.tuning.quick_type_point	22cd0b628853ccea
-settings.tuning.step_entry	7278bbb54787f550
-settings.tuning.step_entry_plus_only	548af79568fff35e
 settings.tuning.step_hertz	4471eba4917f3883
 settings.tuning.step_kilohertz	fc9e873ad4a0e9e6
 settings.tuning.step_megahertz	14c8a7bf8159c3c1
-settings.tuning.step_multiplier	4f4474d592534faf
 settings.tuning.step_name_1000_hertz	d4cd21e86df9743a
 settings.tuning.step_name_100_hertz	1bfe4367be5a536a
 settings.tuning.step_name_100_kilohertz	072c052518a9a7e8
@@ -2981,7 +2978,6 @@ settings.tuning.step_name_10_megahertz	3d06d6aa1c6b9646
 settings.tuning.step_name_1_hertz	661835441ecdc919
 settings.tuning.step_name_1_kilohertz	dfb0da87adc56400
 settings.tuning.step_name_1_megahertz	ad54f3f92d3948a4
-settings.tuning.step_reset	fc144c5f7ad95ffa
 settings.tuning.steps_coarse_fine	c59acf03d2918d94
 settings.txslice.cleared	c22d8bf19fab824c
 settings.txslice.none_set	13fba98c2747ee71

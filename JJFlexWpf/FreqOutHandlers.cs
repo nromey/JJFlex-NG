@@ -64,10 +64,9 @@ public class FreqOutHandlers
     public Func<string, string>? FormatFreq { get; set; }
     public Func<string, ulong>? FreqInt64 { get; set; }
 
-    // Step multiplier for +N/-N step size override
-    private int _stepMultiplier = 1;
-    private string _stepBuffer = "";
-    private bool _inStepEntry;
+    // The step multiplier that stood here (plus then digits set a multiplier
+    // for Up and Down) went with #1429: plus and minus turn amounts on in
+    // Radios.FrequencyFieldEntry, and Up and Down always step by the place.
 
     // Frequency readout toggle — when off, tuning doesn't speak the new frequency
     private bool _freqReadout = true;
@@ -322,15 +321,14 @@ public class FreqOutHandlers
     /// the path the Frequency field's own arrows use. One tuning path: the
     /// readout, the debounce, the band-edge notices and the "a locked slice
     /// does not move" rule come with it rather than being copied.</para>
-    /// <para>Ends a Classic step-multiplier entry the way a plain Up or Down
-    /// on the Frequency field does: a tuning key means the entry is over.</para>
+    /// <para>During a typed change or a pending amount on the Frequency field
+    /// it sends ONE tune, to the pending value plus the step (Q10).</para>
     /// <para>A held key writes once per key repeat, exactly as a held plain Up
     /// does today; the write path is not this method's to change.</para>
     /// </remarks>
     public void TuneByStep(bool coarse, int direction)
     {
         if (Rig == null || direction == 0) return;
-        _inStepEntry = false;
         long step = coarse ? _coarseStep : _fineStep;
         // During a typed change on the Frequency field: one tune, to the typed
         // value plus the step (Q10).
@@ -469,7 +467,7 @@ public class FreqOutHandlers
     /// Frequency field handler — digit-by-digit tuning (#1429).
     /// Up/Down tune by the place under the cursor (with optional step multiplier), a digit
     /// overtypes that place in a typed change (Radios.FrequencyFieldEntry), K rounds to kHz.
-    /// +N sets a step multiplier (e.g. +25 at the 1 kHz place → Up/Down tunes by 25 kHz).
+    /// Plus or minus turns amounts on: then +25 at the 1 kHz place tunes up 25 kHz.
     /// </summary>
     public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)
     {
@@ -513,7 +511,7 @@ public class FreqOutHandlers
         // the blank 100 MHz place 10 MHz.
         string fieldText = _window.FreqOut.Read("Freq");
         ulong baseStep = Radios.FrequencyFieldPlaces.PlaceValueHz(Radios.FrequencyFieldPlaces.Snap(posInField));
-        ulong step = baseStep * (ulong)_stepMultiplier;
+        ulong step = baseStep;
 
         // Delete and Backspace (#1429, design 4.5 and 4.6): Delete zeroes the
         // digit under the cursor, Backspace the digit to its left, each
@@ -523,50 +521,36 @@ public class FreqOutHandlers
         bool plain = Keyboard.Modifiers == ModifierKeys.None;
         if (key == Key.Delete && plain)
         {
-            _inStepEntry = false;
             Entry.Delete(posInField, e.IsRepeat);
             e.Handled = true;
             return;
         }
         if (key == Key.Back && plain)
         {
-            _inStepEntry = false;
             Entry.Backspace(posInField);
             e.Handled = true;
             return;
         }
         // The cleared field has no cursor to move and no frequency to step:
         // Left, Right, Home and End are refused there (the display offers them
-        // here first), as are plus and minus. Anywhere else they are not this
-        // handler's, and go back to the display.
+        // here first). Anywhere else they are not this handler's, and go back
+        // to the display.
         if (plain && (key == Key.Left || key == Key.Right || key == Key.Home || key == Key.End))
         {
             if (Entry.NavigationKey()) e.Handled = true;
             return;
         }
-        if (_entry?.Cleared == true
-            && (key == Key.OemPlus || key == Key.Add || key == Key.OemMinus || key == Key.Subtract))
-        {
-            EarconPlayer.LeaderInvalidTone();
-            e.Handled = true;
-            return;
-        }
 
-        // In step-entry mode, digits accumulate into the step buffer instead of entering frequency
-        if (_inStepEntry && ch >= '0' && ch <= '9')
+        // Amounts (#1429, design 4.7): plus turns them on adding, minus
+        // subtracting, underscore off. Underscore is Shift with the minus key,
+        // tested by the raw key because CharFor gives a shifted minus no
+        // character. All three are refused while a typed change or a cleared
+        // field is open.
+        if (ch == '+') { Entry.Plus(); e.Handled = true; return; }
+        if (ch == '-') { Entry.Minus(); e.Handled = true; return; }
+        if (key == Key.OemMinus && Keyboard.Modifiers == ModifierKeys.Shift)
         {
-            _stepBuffer += ch;
-            if (int.TryParse(_stepBuffer, out int mult) && mult > 0)
-            {
-                _stepMultiplier = mult;
-                string? stepUnit = Controls.FrequencyDisplay.GetStepNameForKey("Freq", posInField, fieldLen, fieldText);
-                // stepUnit is like "1 kilohertz", "10 kilohertz" — strip the leading number
-                // so "Step 5 1 kilohertz" becomes "Step 5 kilohertz"
-                string unit = StripLeadingNumber(stepUnit) ?? "";
-                Radios.ScreenReaderOutput.Speak(
-                    Lexicon.Get("settings.tuning.step_multiplier", ("mult", mult), ("unit", unit)).Trim(),
-                    VerbosityLevel.Terse);
-            }
+            Entry.Underscore();
             e.Handled = true;
             return;
         }
@@ -615,13 +599,11 @@ public class FreqOutHandlers
             // During a typed change a tuning key sends ONE tune, to the typed
             // value plus the step (Q10); at rest it tunes from the radio.
             case Key.Up:
-                _inStepEntry = false;
                 if (!Entry.TuningKey((long)step)) TuneFreq(step);
                 e.Handled = true;
                 break;
 
             case Key.Down:
-                _inStepEntry = false;
                 if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));
                 e.Handled = true;
                 break;
@@ -658,32 +640,9 @@ public class FreqOutHandlers
                     _window.ShowTuningStepsDialog();
                     e.Handled = true;
                 }
-                else if (ch == '+')
-                {
-                    _inStepEntry = true;
-                    _stepBuffer = "";
-                    _stepMultiplier = 1;
-                    Radios.ScreenReaderOutput.Speak(Lexicon.Get("settings.tuning.step_entry"));
-                    e.Handled = true;
-                }
-                else if (ch == '-')
-                {
-                    Radios.ScreenReaderOutput.Speak(
-                        Lexicon.Get("settings.tuning.step_entry_plus_only"), VerbosityLevel.Terse);
-                    e.Handled = true;
-                }
                 else if (ch == 'K')
                 {
                     RoundToKHz();
-                    // Also reset step multiplier
-                    if (_stepMultiplier != 1)
-                    {
-                        _stepMultiplier = 1;
-                        _inStepEntry = false;
-                        _stepBuffer = "";
-                        Radios.ScreenReaderOutput.Speak(
-                            Lexicon.Get("settings.tuning.step_reset"), VerbosityLevel.Terse);
-                    }
                     e.Handled = true;
                 }
                 else if (ch == 'P' && Keyboard.Modifiers == ModifierKeys.None)
@@ -715,13 +674,11 @@ public class FreqOutHandlers
                 }
                 else if (ch == 'U')
                 {
-                    _inStepEntry = false;
                     if (!Entry.TuningKey((long)step)) TuneFreq(step);
                     e.Handled = true;
                 }
                 else if (ch == 'D')
                 {
-                    _inStepEntry = false;
                     if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));
                     e.Handled = true;
                 }
@@ -919,18 +876,6 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Strip leading number from step names like "1 kilohertz" → "kilohertz".
-    /// </summary>
-    private static string? StripLeadingNumber(string? s)
-    {
-        if (string.IsNullOrEmpty(s)) return s;
-        int i = 0;
-        while (i < s.Length && (char.IsDigit(s[i]) || s[i] == ' '))
-            i++;
-        return i > 0 && i < s.Length ? s.Substring(i) : s;
-    }
-
-    /// <summary>
     /// Ask the rig for <paramref name="hz"/> and say whether it was admitted
     /// (integration fix). A rig that reports nothing about it (no answer on
     /// this thread) counts as admitted, as before.
@@ -1103,6 +1048,9 @@ public class FreqOutHandlers
 
     /// <summary>Every poll: ends a typed change the slice has moved out from under.</summary>
     public void WatchFrequencyEntry() => _entry?.Watch();
+
+    /// <summary>A radio connected: amounts turn off (Q6), so the mode is never found still on later.</summary>
+    public void FrequencyEntryConnected() => _entry?.AmountsOff();
 
     /// <summary>
     /// The cleared field's typed text, left-aligned, with the caret after it
