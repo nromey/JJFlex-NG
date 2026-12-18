@@ -559,4 +559,46 @@ public sealed class CheckRouteClaimTests : IDisposable
     {
         Assert.Null(CheckPowerClaim.PowerRoute.Classify(command));
     }
+
+    // ── Repair round six, blocking 3: a Loopback take's power is a setting ──
+
+    /// <summary>
+    /// Codex's ninth recheck (#1444, repair round six): a Loopback playback take
+    /// on an Aurora wrote setting 1 as 5 W, the amplifier's scale, while the
+    /// setting drove the XVT port. Created state: the arrangement confirmed and
+    /// its route held, the take's facts read as its admission reads them.
+    /// </summary>
+    [Theory]
+    [InlineData("AU-520")]
+    [InlineData("FLEX-8600")]
+    public async Task A_Loopback_playback_take_with_its_XVT_route_held_records_setting_1_on_the_transverter_route(string model)
+    {
+        using var r = new RouteRadio(model);
+        Assert.True(await r.Loopback());
+        Assert.True(r.Rig.LoopbackPowerClaim!.RouteHeld);   // positive control: the route is held
+        Assert.Equal(1, r.C.F.Vendor.Radio.RFPower);          // positive control: the radio's setting is 1
+
+        var facts = r.Rig.PlaybackTakeFacts("looped-back", SliceRecorderTarget.LoopbackEars, "loopback");
+        string? Get(string key) => facts.LastOrDefault(f => f.Key == key).Value;
+        Assert.Equal("1", Get("rf-power"));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Transverter, Get(Radios.Listenback.TakePowerFacts.RouteKey));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Setting, Get(Radios.Listenback.TakePowerFacts.UnitKey));
+        Assert.Equal("1", Get(Radios.Listenback.TakePowerFacts.SettingKey));
+        Assert.Single(facts, f => f.Key == "rf-power");
+    }
+
+    /// <summary>The control: an AU-520 on HF, the amplifier at setting 2 (a 10 W cap), records 10 W on the amplifier route.</summary>
+    [Fact]
+    public void Control_an_Aurora_HF_amplifier_take_at_a_10_W_cap_records_10_watts_on_the_amplifier_route()
+    {
+        using var r = new RouteRadio("AU-520");
+        r.C.F.Vendor.Status("transmit rfpower=2");
+        Assert.False(Radios.Listenback.TakePowerFacts.IsTransverterPort(r.C.Tx.TXAnt), r.C.Tx.TXAnt);   // positive control: an amplifier port
+        var facts = r.Rig.PlaybackTakeFacts("playback", SliceRecorderTarget.TransmitSlice, "playback");
+        string? Get(string key) => facts.LastOrDefault(f => f.Key == key).Value;
+        Assert.Equal("10", Get("rf-power"));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Amplifier, Get(Radios.Listenback.TakePowerFacts.RouteKey));
+        Assert.Equal(Radios.Listenback.TakePowerFacts.Watts, Get(Radios.Listenback.TakePowerFacts.UnitKey));
+        Assert.Equal("2", Get(Radios.Listenback.TakePowerFacts.SettingKey));
+    }
 }

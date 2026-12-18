@@ -267,7 +267,11 @@ public static class TakeSetup
         if (pl != null && ph != null && cl != null && ch != null &&
             (!SameNumber(pl, cl) || !SameNumber(ph, ch)))
             changes.Add(new("tx-filter", pl + " " + ph, cl + " " + ch));
-        AddIfDifferent(changes, previous, current, "rf-power", numeric: true);
+        // Only between takes whose power is the same kind of figure (#1444,
+        // repair round six): same route, same unit, and a ceiling only against
+        // a ceiling. Otherwise, and for a header older than those facts,
+        // nothing is said about power at all.
+        if (TakePowerFacts.Change(previous, current) is { } power) changes.Add(power);
         return changes;
     }
 
@@ -278,6 +282,7 @@ public static class TakeSetup
     public static string GroupOf(string changeKey) => changeKey switch
     {
         "mic-input" or "pc-microphone-device" => GroupMicrophone,
+        TakePowerFacts.SettingChangeKey => GroupPower,
         _ => changeKey
     };
 

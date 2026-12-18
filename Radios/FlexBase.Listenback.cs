@@ -528,7 +528,7 @@ public partial class FlexBase
                 ["pan-id"] = pan.StreamID.ToString("X"), ["receive-antenna"] = pan.RXAnt,
                 ["rf-gain"] = pan.RFGain.ToString(CultureInfo.InvariantCulture),
                 ["tx-frequency-mhz"] = txMhz.ToString("R", CultureInfo.InvariantCulture), ["mode"] = tx.DemodMode,
-                ["tx-antenna"] = tx.TXAnt, ["rf-power"] = radio.RFPower.ToString(CultureInfo.InvariantCulture),
+                ["tx-antenna"] = tx.TXAnt,
                 ["dummy-load"] = DummyLoadMode.ToString(), ["tx-filter-low"] = TXFilterLow.ToString(CultureInfo.InvariantCulture),
                 ["tx-filter-high"] = TXFilterHigh.ToString(CultureInfo.InvariantCulture), ["mic-input"] = MicSource,
                 ["pc-microphone-device"] = remoteInputDevice?.Name ?? "unavailable",
@@ -558,6 +558,12 @@ public partial class FlexBase
                 ["preflight"] = RemoteRig ? _listenbackPreflightResult : "LAN; not required",
                 ["kind"] = options.OffAir ? "off-air" : "receive-only-diagnostic"
             };
+            // The transmit power with what it is a power OF (#1444, repair round
+            // six): on the off-air take's XVT route the radio's setting, marked
+            // a setting; on the amplifier, watts on the model's scale. This key
+            // carried the bare setting on every route until now, while the
+            // playback take carried watts, and the two were compared as one.
+            TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, radio.RFPower));
             // The pan centre is written only once the radio has REPORTED it
             // (#835, fix round 2026-10-28). It was read here from FlexLib's
             // cache, which for a pan we had just moved could still hold the

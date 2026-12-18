@@ -81,6 +81,20 @@ public partial class FlexBase
     /// <param name="kind"><see cref="TakeKind.RadioRecording"/> or <see cref="TakeKind.LoopedBack"/>.</param>
     /// <param name="recorded">The slice that records, and later plays, the take.</param>
     /// <param name="method">The check method, as a token (<c>record-playback</c> or <c>loopback</c>).</param>
+    /// <summary>
+    /// A take's power facts for <paramref name="setting"/> on the route
+    /// <paramref name="tx"/> transmits on (#1444, repair round six): a
+    /// transverter port, or a check's held XVT route, records the setting as a
+    /// setting; the amplifier records watts on the model's scale, marked a
+    /// ceiling on an Aurora's 6 m. One reading for every take producer.
+    /// </summary>
+    internal TakePowerFacts.Facts TakePowerFactsFor(Slice tx, int setting)
+    {
+        bool transverter = TakePowerFacts.IsTransverterPort(tx?.TXAnt) || LoopbackPowerClaim?.RouteHeld == true;
+        bool ceiling = tx != null && TakePowerFacts.IsCeiling(theRadio?.Model ?? RadioModel, tx.Freq);
+        return TakePowerFacts.For(transverter, setting, CheckPowerScale, ceiling);
+    }
+
     public IReadOnlyList<KeyValuePair<string, string>> PlaybackTakeFacts(string kind, SliceRecorderTarget recorded, string method)
     {
         var radio = theRadio;
@@ -126,13 +140,16 @@ public partial class FlexBase
 
         // The transmit chain, through the one registry (design section 7).
         string device = PcMicrophoneDeviceName;
-        // In watts, as the header's rf-power is everywhere a check writes it and
-        // as the result sentence speaks it (#1444, repair round five): the
-        // setting converted on the model's scale, so an Aurora's 2 is 10 W.
-        int power = (int)Math.Round(CheckPowerScale.WattsAt(radio?.RFPower ?? XmitPower));
+        // In watts on the amplifier, as the result sentence speaks it (#1444,
+        // repair round five): the setting converted on the model's scale, so an
+        // Aurora's 2 is 10 W. On a transverter port (Loopback's held XVT route)
+        // the setting itself, marked a setting (repair round six), with the
+        // route and unit beside it so no reader compares the two as one kind.
+        var power = TakePowerFactsFor(tx, radio?.RFPower ?? XmitPower);
         foreach (var fact in TakeSetup.Snapshot(new TakeSetup.SetupSource(
-                     AudioChainPreset.CaptureFrom(this, "playback take", device), CurrentMicProfileName ?? "", power, device)))
+                     AudioChainPreset.CaptureFrom(this, "playback take", device), CurrentMicProfileName ?? "", power.Power, device)))
             facts.Add(fact);
+        TakePowerFacts.WriteInto(facts, power);
         // The tone and reference as at admission; the keying edge's source wins.
         Add("tone-engaged", TxToneEngaged.ToString());
         Add("tone-hz", TxToneFrequency.ToString(CultureInfo.InvariantCulture));

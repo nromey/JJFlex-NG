@@ -382,16 +382,18 @@ public sealed class UnifiedTakesRunTests : IDisposable
     }
 
     [Theory]
-    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.EngageDummyLoad, 0, 50, false, "dummy-load", 0, true)]
-    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.None, 0, 0, true, "dummy-load", 0, true)]        // the operator's own dummy load, left theirs
-    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.SetPower, 1, 50, false, "dummy-load", 1, false)]  // a radio that cannot run at zero: its floor
-    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.SetPower, 10, 50, false, "low-power", 10, false)]  // the cap
-    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.None, 0, 5, false, "low-power", 5, false)]         // already under the cap
+    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.EngageDummyLoad, 0, 50, false, "dummy-load", 0, true, 0)]
+    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.None, 0, 0, true, "dummy-load", 0, true, 0)]        // the operator's own dummy load, left theirs
+    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.SetPower, 1, 50, false, "dummy-load", 1, false, 1)]  // a radio that cannot run at zero: its floor
+    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.SetPower, 10, 50, false, "low-power", 10, false, 10)]  // the cap
+    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.None, 0, 5, false, "low-power", 5, false, 5)]         // already under the cap
     public void The_power_the_check_commanded_is_what_the_header_records(AudioCheckPowerModes mode, AudioCheckPowerAct act, int watts,
-        int current, bool dummyBefore, string choice, int rf, bool dummy)
+        int current, bool dummyBefore, string choice, int rf, bool dummy, int setting)
     {
         var p = CheckTakePower.From(mode, new AudioCheckPowerStep(act, watts), current, dummyBefore);
-        Assert.Equal(new CheckTakePower(choice, rf, dummy), p);
+        // The commanded setting is kept beside the watts (#1444, repair round
+        // six), for a transverter route's header and for restore.
+        Assert.Equal(new CheckTakePower(choice, rf, dummy) { CommandedSetting = setting }, p);
     }
 
     /// <summary>
