@@ -78,7 +78,12 @@ public sealed class BandFieldTests
             var c = new CycleFieldControl();
             c.Setup("Band", ScreenFieldsPanel.BandFieldOptions(), 5);
             c.KeyFirst = key => ScreenFieldsPanel.BandFieldKey(key, steps.Add, null);
+            // After EACH key (the steps 6 to 8 repair round, repair 6): an Up
+            // that moved the shown value and a Down that moved it back would
+            // cancel out in a check made only at the end.
             Assert.True(c.HandleKey(Key.Up));
+            Assert.Equal(5, c.SelectedIndex);
+            Assert.Equal(new[] { +1 }, steps);
             Assert.True(c.HandleKey(Key.Down));
             Assert.Equal(5, c.SelectedIndex);
             Assert.Equal(new[] { +1, -1 }, steps);
@@ -89,6 +94,85 @@ public sealed class BandFieldTests
             Assert.True(plain.HandleKey(Key.Up));
             Assert.Equal(6, plain.SelectedIndex);
         });
+    }
+
+    /// <summary>
+    /// The field as Home runs it, on the vendored radio: each key moves the
+    /// radio's receive slice and leaves the shown band alone, and each poll
+    /// then shows the band the radio is on. Asserted after every key and every
+    /// poll (repair 6), never only at the end.
+    /// </summary>
+    [Fact]
+    public void Each_key_moves_the_radio_and_each_poll_shows_where_it_went()
+    {
+        Run(() =>
+        {
+            using var s = new TuningDoorTargetTests.Station(split: false);
+            s.Main.CurrentAudioConfig = new AudioOutputConfig { TuneDebounceEnabled = false };
+            var (step, toEnd) = MainWindow.BandFieldDoors(() => s.Tuning);
+            var c = new CycleFieldControl();
+            c.Setup("Band", ScreenFieldsPanel.BandFieldOptions(), ScreenFieldsPanel.BandFieldIndex(s.Rig.RXFrequency));
+            c.KeyFirst = key => ScreenFieldsPanel.BandFieldKey(key, step, toEnd);
+            string[] options = ScreenFieldsPanel.BandFieldOptions();
+            void Poll() => c.SelectedIndex = ScreenFieldsPanel.BandFieldIndex(s.Rig.RXFrequency);   // as PollReceiver does
+            string Shown() => options[c.SelectedIndex];
+            Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m20), Shown());
+
+            Assert.True(c.HandleKey(Key.Up));
+            Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m20), Shown());     // the key moved the radio, not the field
+            Assert.Equal(Bands.BandNames.m17, Bands.Query(s.Rig.RXFrequency)!.Band);
+            s.AnswerLastTune(ok: true);
+            Poll();
+            Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m17), Shown());
+
+            Assert.True(c.HandleKey(Key.Down));
+            Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m17), Shown());
+            Assert.Equal(Bands.BandNames.m20, Bands.Query(s.Rig.RXFrequency)!.Band);
+            s.AnswerLastTune(ok: true);
+            Poll();
+            Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m20), Shown());
+
+            Assert.True(c.HandleKey(Key.End));
+            Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m20), Shown());
+            Assert.Equal(Bands.BandNames.m6, Bands.Query(s.Rig.RXFrequency)!.Band);
+            s.AnswerLastTune(ok: true);
+            Poll();
+            Assert.Equal(FreqOutHandlers.BandWords(Bands.BandNames.m6), Shown());
+        });
+    }
+
+    /// <summary>
+    /// Repair 6: the Band field's value is the radio's, so its value pattern
+    /// is read-only and refuses a value set through it. Positive control: a
+    /// field that is not read-only still takes one.
+    /// </summary>
+    [Fact]
+    public void The_band_field_s_value_cannot_be_set_through_ui_automation()
+    {
+        Run(() =>
+        {
+            string[] options = ScreenFieldsPanel.BandFieldOptions();
+            var c = new CycleFieldControl();
+            c.Setup("Band", options, 5);
+            c.ValueReadOnly = true;
+            Assert.Null(System.Windows.PresentationSource.FromVisual(c));
+            var value = (System.Windows.Automation.Provider.IValueProvider)System.Windows.Automation.Peers.UIElementAutomationPeer
+                .CreatePeerForElement(c).GetPattern(System.Windows.Automation.Peers.PatternInterface.Value);
+            Assert.True(value.IsReadOnly);
+            Assert.Throws<InvalidOperationException>(() => value.SetValue(options[0]));
+            Assert.Equal(5, c.SelectedIndex);
+
+            var plain = new CycleFieldControl();
+            plain.Setup("Band", options, 5);
+            var plainValue = (System.Windows.Automation.Provider.IValueProvider)System.Windows.Automation.Peers.UIElementAutomationPeer
+                .CreatePeerForElement(plain).GetPattern(System.Windows.Automation.Peers.PatternInterface.Value);
+            Assert.False(plainValue.IsReadOnly);
+            plainValue.SetValue(options[0]);
+            Assert.Equal(0, plain.SelectedIndex);
+        });
+
+        string panel = Source("JJFlexWpf", "Controls", "ScreenFieldsPanel.xaml.cs");
+        Assert.Contains("_bandControl.ValueReadOnly = true;", panel, StringComparison.Ordinal);
     }
 
     [Fact]

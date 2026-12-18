@@ -6812,14 +6812,23 @@ public class KeyCommands
             }
 
             var picked = _valueLayer?.CurrentTarget;
+            // Home and End are the band ends whatever is picked (the steps 6
+            // to 8 repair round, repair 6, a builder's choice): with the 60
+            // metre channels picked they pick the bands again, as B would,
+            // and jump, so Up and Down afterwards step bands from the end
+            // reached rather than a channel back on 60 metres.
+            if (k is Keys.Home or Keys.End)
+            {
+                if (picked != bands) _valueLayer?.Select(bands);
+                tuning.BandToEnd(highest: k == Keys.End, onSlice);
+                return true;
+            }
             if (picked == bands)
             {
                 switch (k)
                 {
                     case Keys.Up: tuning.BandNavigate(+1, onSlice); return true;
                     case Keys.Down: tuning.BandNavigate(-1, onSlice); return true;
-                    case Keys.Home: tuning.BandToEnd(highest: false, onSlice); return true;
-                    case Keys.End: tuning.BandToEnd(highest: true, onSlice); return true;
                 }
             }
             else if (picked == channels)

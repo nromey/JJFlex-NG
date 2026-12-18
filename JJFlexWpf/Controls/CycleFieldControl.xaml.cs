@@ -201,6 +201,17 @@ public partial class CycleFieldControl : UserControl
     /// </summary>
     public Func<Key, bool>? KeyFirst { get; set; }
 
+    /// <summary>
+    /// True when the value only shows something set elsewhere (Home's Band
+    /// field, whose band is the radio's: the steps 6 to 8 repair round, repair
+    /// 6). The value pattern then says it is read-only and refuses a value
+    /// set through it, so an assistive technology or a script cannot make the
+    /// field show a band the radio never moved to. Its keys are unchanged:
+    /// <see cref="KeyFirst"/> still takes them. False, the default, leaves
+    /// every other field settable as before.
+    /// </summary>
+    public bool ValueReadOnly { get; set; }
+
     /// <summary>The key handling itself, separate from the event so it can be driven without a window. True when the key was the field's.</summary>
     internal bool HandleKey(Key key)
     {
@@ -325,13 +336,16 @@ public partial class CycleFieldControl : UserControl
                 ? this
                 : base.GetPattern(patternInterface);
 
-        bool IValueProvider.IsReadOnly => false;
+        bool IValueProvider.IsReadOnly => Control.ValueReadOnly;
 
         string IValueProvider.Value => Control.SelectedOption;
 
         void IValueProvider.SetValue(string value)
         {
             var ctl = Control;
+            // UI Automation's rule for a read-only value: refuse.
+            if (ctl.ValueReadOnly)
+                throw new InvalidOperationException("This field shows a value set elsewhere; it cannot be set here.");
             for (int i = 0; i < ctl._options.Length; i++)
             {
                 if (string.Equals(ctl._options[i], value, StringComparison.OrdinalIgnoreCase))

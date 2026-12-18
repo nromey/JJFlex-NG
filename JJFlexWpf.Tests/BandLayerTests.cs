@@ -177,6 +177,28 @@ public sealed class BandLayerTests : IDisposable
         Assert.Equal("bands", commands.LiveValueLayer!.CurrentTarget?.Id);
     }
 
+    /// <summary>
+    /// Repair 6 (a builder's choice): with the 60 metre channels picked, Home
+    /// and End still go to the band ends, and pick the bands again, so Up then
+    /// steps a band from there rather than a channel back on 60 metres.
+    /// </summary>
+    [Theory]
+    [InlineData(Keys.Home, Bands.BandNames.m160, Bands.BandNames.m80)]
+    [InlineData(Keys.End, Bands.BandNames.m6, Bands.BandNames.m10)]
+    public void After_c_home_and_end_pick_the_bands_and_jump(Keys key, Bands.BandNames end, Bands.BandNames next)
+    {
+        var commands = Open();
+        Press(commands, Keys.C);
+        Assert.Equal("channels", commands.LiveValueLayer!.CurrentTarget?.Id);
+        Press(commands, key);
+        Assert.Equal("bands", commands.LiveValueLayer!.CurrentTarget?.Id);
+        Assert.Equal(end, BandNow);
+        _station.AnswerLastTune(ok: true);
+        Press(commands, key == Keys.Home ? Keys.Up : Keys.Down);
+        Assert.Equal(next, BandNow);
+        Assert.True(commands.LiveValueLayer!.IsLive);
+    }
+
     [Fact]
     public void S_speaks_the_band_and_the_frequency_and_changes_nothing()
     {

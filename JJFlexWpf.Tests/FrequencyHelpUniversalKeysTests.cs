@@ -98,6 +98,38 @@ public sealed class FrequencyHelpUniversalKeysTests
         Assert.DoesNotContain("Transceive", KeyInventory.SpeakTextFor("RIT", "RIT"), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The steps 6 to 8 repair round, repair 6: rows that name their keys as
+    /// a list ("Space, Up, Down, or V", "Space or M") are compared key by key,
+    /// so the VOX, Squelch and Mute fields no longer also list the universal V
+    /// (cycle the slice), Q (squelch) and M (mute the slice) beside their own.
+    /// </summary>
+    [Theory]
+    [InlineData("VOX", "V", "Cycle to the next slice")]
+    [InlineData("Squelch", "Q", "Toggle squelch on or off")]
+    [InlineData("Mute", "M", "Mute or unmute the active slice")]
+    public void A_composite_row_s_keys_each_replace_the_universal_row(string field, string key, string universal)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.Contains(key, KeyInventory.All().Where(e => e.Context == field).SelectMany(e => KeyInventory.SingleKeys(e.KeyDisplay)));
+        Assert.DoesNotContain(KeyInventory.UniversalHomeFor(field), u => u.KeyDisplay == key);
+        Assert.DoesNotContain(KeyInventory.HelpItemsFor(field), i => i.key == key && i.description == universal);
+        // The other universal rows stay: only the field's own keys are replaced.
+        Assert.Contains(KeyInventory.UniversalHomeFor(field), u => u.KeyDisplay == "R");
+    }
+
+    [Fact]
+    public void Single_keys_are_read_out_of_each_way_a_row_names_them()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.Equal(new[] { "Space", "Up", "Down", "V" }, KeyInventory.SingleKeys("Space, Up, Down, or V"));
+        Assert.Equal(new[] { "Space", "M" }, KeyInventory.SingleKeys("Space or M"));
+        Assert.Equal(new[] { "Up", "Down", "U", "D" }, KeyInventory.SingleKeys("Up / Down or U / D"));
+        Assert.Equal(new[] { "Ctrl+Up", "Ctrl+Down" }, KeyInventory.SingleKeys("Ctrl+Up / Ctrl+Down"));
+        Assert.Equal(new[] { "0-9", "A-H" }, KeyInventory.SingleKeys("0-9 or A-H"));
+        Assert.Equal(new[] { "Q" }, KeyInventory.SingleKeys("Q"));
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

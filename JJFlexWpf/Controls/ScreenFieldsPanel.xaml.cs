@@ -997,6 +997,9 @@ public partial class ScreenFieldsPanel : UserControl
         _bandControl = MakeCycle(Lexicon.Get("settings.band.field_label"), BandFieldOptions());
         _bandControl.SelectedIndex = BandFieldOptions().Length - 1;
         _bandControl.KeyFirst = key => BandFieldKey(key, BandStep, BandToEnd);
+        // The band shown is the radio's; only the band keys move it (the
+        // steps 6 to 8 repair round, repair 6).
+        _bandControl.ValueReadOnly = true;
         // Ctrl+F1 (design 15). DRAFT PROSE (#1429 step 8): Codex writes the words.
         JJFlexHelp.SetText(_bandControl, Lexicon.Get("settings.band.field_help"));
         ReceiverContent.Children.Add(_bandControl);

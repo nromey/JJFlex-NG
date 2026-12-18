@@ -1753,14 +1753,35 @@ public static class KeyInventory
     /// (Period and Comma on Frequency, which do nothing there; = on RIT,
     /// which copies RIT to XIT).
     /// </summary>
+    /// <remarks>
+    /// Keys are compared one by one, exactly, after <see cref="SingleKeys"/>
+    /// takes a row's display apart (the steps 6 to 8 repair round, repair 6):
+    /// splitting on " / " alone left composite rows whole, so VOX's
+    /// "Space, Up, Down, or V", Squelch's "Space, Up, Down, or Q" and Mute's
+    /// "Space or M" never matched the universal V, Q and M, and each of those
+    /// fields' lists said its own key twice with two meanings.
+    /// </remarks>
     internal static IEnumerable<FixedKeyEntry> UniversalHomeFor(string fieldKey)
     {
         var own = new HashSet<string>(
             FieldKeys.Where(e => e.Context == fieldKey)
-                .SelectMany(e => e.KeyDisplay.Split(" / ")),
+                .SelectMany(e => SingleKeys(e.KeyDisplay)),
             StringComparer.Ordinal);
-        return UniversalHome.Where(u => !u.KeyDisplay.Split(" / ").All(own.Contains));
+        return UniversalHome.Where(u => !SingleKeys(u.KeyDisplay).All(own.Contains));
     }
+
+    /// <summary>
+    /// The single keys a row's display names, in order: "Up / Down" is Up and
+    /// Down, "Space, Up, Down, or V" is Space, Up, Down and V, "Up / Down or
+    /// U / D" is Up, Down, U and D. A range such as "0-9" stays one entry,
+    /// which matches no single key.
+    /// </summary>
+    internal static IEnumerable<string> SingleKeys(string keyDisplay) =>
+        keyDisplay.Split(new[] { " / ", ", " }, StringSplitOptions.RemoveEmptyEntries)
+            .SelectMany(part => part.Split(" or ", StringSplitOptions.RemoveEmptyEntries))
+            .Select(key => key.StartsWith("or ", StringComparison.Ordinal) ? key.Substring(3) : key)
+            .Select(key => key.Trim())
+            .Where(key => key.Length > 0);
 
     /// <summary>
     /// The universal Home keys as every Home help answer says them: the '?'
