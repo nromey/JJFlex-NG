@@ -754,6 +754,34 @@ public sealed class StrandedTuneKeyTests : IDisposable
         TheNewerOnsKeyIsStranded(older, strandsBefore: 1);
     }
 
+    /// <summary>The same for a held fall: an older ON's fall held at PTT_REQUESTED, then a newer ON written whose zero beats its writer. The zero is the newer ON's, held on its own, and our key named TRANSMITTING strands it.</summary>
+    [Fact]
+    public void A_newer_on_written_over_a_held_fall_whose_zero_beats_its_writer_is_held_for_the_newer_on()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("PTT_REQUESTED");
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded, "control: held, undecided");
+        Assert.True(Rig.TuneAskedOrUp, "control: held");
+
+        ZeroOnTheNextTuneOnsBytes();
+        Rig.TxTune = true;                                    // a newer ON, not a press
+        Drain();
+        Assert.Equal(2, Sent("transmit tune 1"));
+        Assert.True(Rig.TuneAskedOrUp, "the newer ON's fall is held, so the Stop is there");
+        Assert.Equal(0, _falls);
+
+        Interlock("TRANSMITTING");
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.Equal(OurTuneOnGen, StrandedOnGen);
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(2, Sent("transmit tune 1"));
+    }
+
     /// <summary>The control: the same newer ON with its zero later, after its writer returned, strands on that zero too.</summary>
     [Fact]
     public void A_newer_on_whose_zero_comes_after_its_writer_strands_on_that_zero()
