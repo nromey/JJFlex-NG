@@ -49,8 +49,25 @@ internal sealed class TuneReminder
         _tone = tone ?? EarconPlayer.Warning1Beep;
     }
 
-    private static void SayIt() => ScreenReaderOutput.Speak(Lexicon.Get("audio.tune.still_on"), SpeechIntent.Queue,
-        VerbosityLevel.Critical, subject: SpeechSubject.TuneStillOn);
+    /// <summary>
+    /// Whether the radio has dropped the tune tone while it keeps our key up
+    /// (#1452), asked as the reminder speaks: then "a carrier, not audio" is
+    /// false (the microphone path is live), and the stranded key's own
+    /// sentence is said in its place. Null reads as no.
+    /// </summary>
+    internal Func<bool>? Stranded { get; set; }
+
+    /// <summary>The reminder's sentence: the stranded key's while one holds (#1452), the carrier's otherwise.</summary>
+    internal static string Sentence(bool stranded) =>
+        stranded ? Lexicon.Get("audio.tune.key_stranded") : Lexicon.Get("audio.tune.still_on");
+
+    private void SayIt()
+    {
+        bool stranded = false;
+        try { stranded = Stranded?.Invoke() == true; } catch { stranded = false; }
+        ScreenReaderOutput.Speak(Sentence(stranded), SpeechIntent.Queue,
+            VerbosityLevel.Critical, subject: SpeechSubject.TuneStillOn);
+    }
 
     /// <summary>Called each second, on the UI thread.</summary>
     /// <param name="up">The radio reports this client's tune on the air.</param>

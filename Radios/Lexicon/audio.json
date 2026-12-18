@@ -1765,6 +1765,8 @@
   "audio.check.power_not_reported": {"text": "The radio hasn't reported its power yet. Try again in a moment.", "delivery": null},
   "audio.power.range_watts_floor": {"text": "Range 1 to 100 watts on this rig, whole watts only. Arrows adjust by 1, type digits then Enter for an exact value.", "delivery": null},
   "audio.tune.still_on": {"text": "Tune is still on. You're sending a carrier, not audio.", "delivery": null},
+  "_note_1452_key_stranded": "DRAFT (junk box #1452, 2026-12-17): said once, about half a second after the radio drops its tune tone while it keeps our transmitter keyed under our own client handle (another client's refused unkey or tune off makes the radio do this; measured on the 8600), and again in place of audio.tune.still_on by the tune reminder while that lasts. The radio is then transmitting in the slice's mode with the microphone path live, not a carrier. Pressing Tune (the Tune carrier button, Ctrl+Shift+T, Ctrl+T) stops it. For Codex to word.",
+  "audio.tune.key_stranded": {"text": "The tune tone stopped, but the radio is still transmitting. Press Tune to stop it.", "delivery": null},
   "audio.tune.turn_off_first": {"text": "Tune is on. Turn it off first.", "delivery": null},
   "audio.tune.wont_go_out": {"text": "Tune is on, so this recording won't go out on the air.", "delivery": null},
   "audio.tune.cw_message_wont_go_out": {"text": "Tune is on, so this message won't go out on the air.", "delivery": null},

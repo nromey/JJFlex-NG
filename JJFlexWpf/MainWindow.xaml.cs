@@ -4785,6 +4785,7 @@ public partial class MainWindow : UserControl
             RigControl.TransmitChange -= TransmitChangeHandler;
             RigControl.TransmitChange -= TuneReminderTransmitEdge;
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
+            RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
@@ -6468,6 +6469,7 @@ public partial class MainWindow : UserControl
             // refusal's error tone (#1419). A property, so no unwiring is owed.
             RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
             RigControl.TuneCarrierFell += TuneCarrierFellHandler;
+            RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
             RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent += ConnectedEventHandler;
         }
@@ -7019,6 +7021,7 @@ public partial class MainWindow : UserControl
             RigControl.TransmitChange -= TransmitChangeHandler;
             RigControl.TransmitChange -= TuneReminderTransmitEdge;
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
+            RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
@@ -8054,6 +8057,8 @@ public partial class MainWindow : UserControl
             Interval = TimeSpan.FromSeconds(1),
         };
         _tuneReminderTimer.Tick += (_, _) => TuneReminderTick();
+        // While a stranded key holds, the reminder says so instead of "a carrier" (#1452).
+        _tuneReminder.Stranded = () => RigControl?.TuneKeyStranded == true;
         _tuneReminderTimer.Start();
     }
 
@@ -8068,10 +8073,48 @@ public partial class MainWindow : UserControl
         // Its "Tune on" too, by whatever road the carrier went (#1127, repair round 2).
         TuneAnswers.RadioDropped("the radio dropping tune");
         _tuneReminder.End("the radio dropping tune");
+        // A stranded key's sentence too, still unheard (#1452): the key has let go.
+        _strandedTuneNotice?.End("the radio dropping tune");   // null only in a test's uninitialized window
         // The Tune carrier button follows the flag down (#1442, repair round 6):
         // a tune off written behind a refused tune clears the flag with no
         // press, and the button the press checked showed a carrier that was gone.
         TuneToggleFollowsTheFlag();
+    }
+
+    private readonly StrandedTuneNotice _strandedTuneNotice = new();
+    private DispatcherTimer? _strandedTuneSay;
+
+    /// <summary>
+    /// The radio dropped its tune tone and kept our transmitter keyed (#1452),
+    /// raised on FlexLib's read loop. Nothing here waits there: the sentence is
+    /// said from this window's thread <see cref="StrandedTuneNotice.SayAfterMs"/>
+    /// later, if that same stranded key still holds. The Tune carrier button is
+    /// left checked (the key is ours and up), and the next Tune press is a Stop,
+    /// which sends the tune off that ends it (measured on the 8600, M1).
+    /// </summary>
+    private void TuneKeyStrandedHandler(long episode)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(new Action(() => TuneKeyStrandedHandler(episode)));
+            return;
+        }
+        FlexBase? rig = RigControl;
+        if (rig == null) return;
+        _strandedTuneSay?.Stop();
+        var timer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (ReferenceEquals(_strandedTuneSay, timer)) _strandedTuneSay = null;
+            bool same = ReferenceEquals(RigControl, rig);
+            _strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode);
+        };
+        _strandedTuneSay = timer;
+        timer.Start();
     }
 
     /// <summary>

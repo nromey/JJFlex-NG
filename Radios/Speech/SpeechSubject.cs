@@ -213,6 +213,14 @@ namespace Radios.Speech
         public const string TuneStillOn = "tune-still-on";
 
         /// <summary>
+        /// The radio dropped its tune tone while it kept our transmitter keyed
+        /// (#1452): said once, a moment after, while it still holds. Critical:
+        /// the radio is on the air with the microphone path live. The key
+        /// letting go, by any road, retires one still unheard.
+        /// </summary>
+        public const string TuneKeyStranded = "tune-key-stranded";
+
+        /// <summary>
         /// A recorder or send door turned away while tune is up (#860): the
         /// answer to the key just pressed, out of date the moment tune goes off.
         /// </summary>

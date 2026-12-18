@@ -6,6 +6,9 @@ using Flex.Smoothlake.FlexLib;
 using Xunit;
 using static Radios.Tests.ListenbackRoundTwoTests;
 
+// LEXICON_SCANNER_EXEMPT: the pins below quote source lines, escaped quotes and
+// all, so the scanner would read each as a call with a mangled key.
+
 namespace Radios.Tests;
 
 /// <summary>
@@ -344,6 +347,33 @@ public sealed class StrandedTuneKeyTests : IDisposable
         string root = RepoRoot();
         string src = System.IO.File.ReadAllText(System.IO.Path.Combine(root, file));
         Assert.Contains(line, src);
+    }
+
+    // ---- it is said once ----
+
+    /// <summary>The window hears the stranded key, says it through its notice, and retires it when the key lets go; the reminder asks whether one holds.</summary>
+    [Theory]
+    [InlineData("RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;", 1)]
+    [InlineData("RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;", 2)]
+    [InlineData("_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode);", 1)]
+    [InlineData("Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),", 1)]
+    [InlineData("_strandedTuneNotice?.End(\"the radio dropping tune\");", 1)]
+    [InlineData("_tuneReminder.Stranded = () => RigControl?.TuneKeyStranded == true;", 1)]
+    public void The_window_says_a_stranded_key_once_and_retires_it(string line, int times)
+    {
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf/MainWindow.xaml.cs"));
+        int count = 0;
+        for (int i = src.IndexOf(line, StringComparison.Ordinal); i >= 0; i = src.IndexOf(line, i + 1, StringComparison.Ordinal)) count++;
+        Assert.Equal(times, count);
+    }
+
+    [Fact]
+    public void Its_sentence_is_keyed_by_its_own_subject()
+    {
+        Assert.Equal("tune-key-stranded", Speech.SpeechSubject.TuneKeyStranded);
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf/StrandedTuneNotice.cs"));
+        Assert.Contains("Lexicon.Get(\"audio.tune.key_stranded\")", src);
+        Assert.Contains("subject: SpeechSubject.TuneKeyStranded", src);
     }
 
     private static string RepoRoot()
