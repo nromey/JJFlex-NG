@@ -232,7 +232,11 @@ namespace Radios
             object connection;
             try { connection = slice.Radio?.CurrentCommandConnection; }
             catch { return false; }   // unreadable: refused while held rather than guessed
-            var tunes = SliceTuneEvidence.On(connection).Of(slice.Index);
+            var evidence = SliceTuneEvidence.On(connection);
+            // A memory recall of ours not yet settled for this slice (repair
+            // round twelve, Step 4): the slice may be on any band.
+            if (evidence.BandUnknown(slice.Index)) return false;
+            var tunes = evidence.Of(slice.Index);
             if (tunes.LastWord is double word && !CheckPowerClaim.PowerRoute.SameBand(word, toMhz)) return false;
             foreach (var written in tunes.Unresolved)
                 if (!CheckPowerClaim.PowerRoute.SameBand(written.Mhz, toMhz)) return false;

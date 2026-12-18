@@ -27,7 +27,8 @@ namespace Radios
 
     /// <summary>
     /// Every tune of ours WRITTEN to a slice and not yet resolved by the radio,
-    /// with the radio's last word on that slice's frequency, per command
+    /// with the radio's last word on that slice's frequency, and every memory
+    /// recall of ours whose destination band is not yet known, per command
     /// connection and slice index (#1444, repair rounds eleven and twelve). The
     /// evidence the band gate (<see cref="FlexBase.TransmitSliceTuneStaysInBand"/>)
     /// reads: every band the slice may be on.
@@ -68,8 +69,22 @@ namespace Radios
     /// token, was ignored: the band gate then saw only the old band.
     /// </para>
     /// <para>
-    /// <b>One coherent snapshot.</b> The slice's last word and its unresolved
-    /// tunes are published together, immutable,
+    /// <b>A memory recall's band is unknown until it is settled</b> (repair round
+    /// twelve, Step 4). <c>memory apply N</c> names no slice and no frequency:
+    /// the radio decides which slice, and FlexLib's cached <c>Memory.Freq</c> is
+    /// optimistic and can be stale (Codex). So a recall that is written makes
+    /// the band unknown for EVERY slice index on the connection, until, for that
+    /// index: the recall's own reply accepted it AND the radio reported that
+    /// slice's frequency after the recall was written (on the 8600 capture of
+    /// 2026-11-24 the recall's <c>slice RF_frequency</c> status arrived before
+    /// its reply, so either order counts); or a tune of ours to that slice,
+    /// recorded after the recall was written, was settled by its reply; or the
+    /// slice was removed. A refused or unwritten recall changed nothing. A
+    /// connection change drops it.
+    /// </para>
+    /// <para>
+    /// <b>One coherent snapshot.</b> The slice's last word, its unresolved tunes
+    /// and the connection's unsettled recalls are published together, immutable,
     /// with one <see cref="Volatile"/> write, so a reader never sees a tune
     /// resolved without the frequency that resolved it. Read with one read, no
     /// lock, no FlexLib collection, no I/O, so a future write gate (S4) can ask
@@ -105,20 +120,72 @@ namespace Radios
             internal bool IsEmpty => LastWord == null && Unresolved.Count == 0 && ReportedAt == 0 && SettledFrom == 0;
         }
 
+        /// <summary>
+        /// One memory recall of ours whose destination band is not yet settled
+        /// for every slice (repair round twelve, Step 4). <see cref="Done"/> is
+        /// where its write was really written (<see cref="long.MaxValue"/> until
+        /// then); <see cref="Accepted"/> its own reply's yes; <see cref="Removed"/>
+        /// the slice indexes removed since it was recorded.
+        /// </summary>
+        internal sealed class Recall
+        {
+            internal Recall(long token, int memory, long recorded, long done, bool accepted, int[] removed, string road)
+            {
+                Token = token; Memory = memory; Recorded = recorded; Done = done; Accepted = accepted; Removed = removed; Road = road;
+            }
+            internal long Token { get; }
+            internal int Memory { get; }
+            internal long Recorded { get; }
+            internal long Done { get; }
+            internal bool Accepted { get; }
+            internal int[] Removed { get; }
+            internal string Road { get; }
+
+            /// <summary>Whether this recall's band is settled for slice <paramref name="index"/>, given that slice's evidence <paramref name="tunes"/>.</summary>
+            internal bool SettledFor(int index, Tunes tunes)
+            {
+                if (Array.IndexOf(Removed, index) >= 0) return true;
+                // A tune of ours to that slice, recorded after this recall was
+                // written, settled by its reply: the radio ran the recall first.
+                if (Done != long.MaxValue && tunes.SettledFrom > Done) return true;
+                // The recall's own yes, with the radio's word on that slice's
+                // frequency after the recall was written (before or after the yes).
+                return Accepted && Done != long.MaxValue && tunes.ReportedAt > Done;
+            }
+        }
+
         /// <summary>One connection's evidence, published whole and never changed.</summary>
         internal sealed class Snapshot
         {
-            internal static readonly Snapshot None = new(new Dictionary<int, Tunes>());
+            internal static readonly Snapshot None = new(new Dictionary<int, Tunes>(), Array.Empty<Recall>());
             private readonly Dictionary<int, Tunes> _byIndex;
-            internal Snapshot(Dictionary<int, Tunes> byIndex) { _byIndex = byIndex; }
+            internal Snapshot(Dictionary<int, Tunes> byIndex, Recall[] recalls) { _byIndex = byIndex; Recalls = recalls; }
             /// <summary>Slice <paramref name="index"/>'s evidence; <see cref="Tunes.Empty"/> when none.</summary>
             internal Tunes Of(int index) => _byIndex.TryGetValue(index, out var t) ? t : Tunes.Empty;
+            /// <summary>Memory recalls of ours written or being written on this connection, oldest first, settled or not.</summary>
+            internal IReadOnlyList<Recall> Recalls { get; }
+
+            /// <summary>
+            /// True while a memory recall of ours may have moved slice
+            /// <paramref name="index"/> to a band nothing yet says (Step 4): the
+            /// slice may be on any band, so a held tune of it is refused.
+            /// </summary>
+            internal bool BandUnknown(int index)
+            {
+                if (Recalls.Count == 0) return false;
+                var tunes = Of(index);
+                foreach (var r in Recalls) if (!r.SettledFor(index, tunes)) return true;
+                return false;
+            }
+
             internal Snapshot With(int index, Tunes tunes)
             {
                 var copy = new Dictionary<int, Tunes>(_byIndex);
                 if (tunes.IsEmpty) copy.Remove(index); else copy[index] = tunes;
-                return new Snapshot(copy);
+                return new Snapshot(copy, (Recall[])Recalls);
             }
+
+            internal Snapshot WithRecalls(Recall[] recalls) => new(_byIndex, recalls);
 
             internal IEnumerable<int> Indexes => _byIndex.Keys;
         }
@@ -153,6 +220,17 @@ namespace Radios
                 && string.Equals(parts[1], "tune", StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out index)
                 && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out mhz);
+        }
+
+        /// <summary><paramref name="command"/> is a <c>memory apply N</c> (FlexLib's <c>Memory.Select</c> shape): its memory index.</summary>
+        internal static bool ParseRecall(string? command, out int memory)
+        {
+            memory = -1;
+            if (command == null) return false;
+            string[] parts = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 3 && string.Equals(parts[0], "memory", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(parts[1], "apply", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out memory);
         }
 
         /// <summary>
@@ -257,11 +335,73 @@ namespace Radios
             Change(connection, index, t => new Tunes(mhz, (Written[])t.Unresolved, at, t.SettledFrom));
         }
 
-        /// <summary>Slice <paramref name="index"/> is gone on <paramref name="connection"/>: its evidence with it.</summary>
+        /// <summary>Slice <paramref name="index"/> is gone on <paramref name="connection"/>: its evidence with it, and every recall's question for that index.</summary>
         internal static void Removed(CommandConnection? connection, int index)
         {
             if (connection == null) return;
-            Change(connection, index, _ => Tunes.Empty);
+            var book = Books.GetValue(connection, _ => new Book());
+            lock (book.Lock)
+            {
+                var now = book.Current.With(index, Tunes.Empty);
+                if (now.Recalls.Count > 0)
+                {
+                    var recalls = new Recall[now.Recalls.Count];
+                    for (int i = 0; i < recalls.Length; i++)
+                    {
+                        var r = now.Recalls[i];
+                        var removed = new List<int>(r.Removed);
+                        if (!removed.Contains(index)) removed.Add(index);
+                        recalls[i] = new Recall(r.Token, r.Memory, r.Recorded, r.Done, r.Accepted, removed.ToArray(), r.Road);
+                    }
+                    now = now.WithRecalls(recalls);
+                }
+                Volatile.Write(ref book.Current, now);
+            }
+        }
+
+        // ── Memory recalls (Step 4) ─────────────────────────────────────────
+
+        /// <summary>
+        /// A <c>memory apply</c> of ours is about to be handed to the transport:
+        /// recorded before its bytes, the band unknown for every slice index on
+        /// the connection from now. Returns its token (0 with no connection).
+        /// </summary>
+        internal static long RecallWriting(CommandConnection? connection, int memory, string road)
+        {
+            if (connection == null) return 0;
+            long token = Interlocked.Increment(ref _token);
+            long at = EvidenceOrder.Next();
+            ChangeRecalls(connection, recalls =>
+            {
+                var list = new List<Recall>(recalls) { new Recall(token, memory, at, long.MaxValue, false, Array.Empty<int>(), road) };
+                return list.ToArray();
+            });
+            Tracing.TraceLine("Slice tune evidence: memory " + memory.ToString(CultureInfo.InvariantCulture) + " about to be recalled by "
+                + road + "; every slice's band is unknown until the radio settles it", System.Diagnostics.TraceLevel.Info);
+            return token;
+        }
+
+        /// <summary>The recall <paramref name="token"/> was really written at <paramref name="doneAt"/>.</summary>
+        internal static void RecallWriteReturned(CommandConnection? connection, long token, long doneAt)
+        {
+            if (connection == null || token == 0) return;
+            ChangeRecall(connection, token, r => new Recall(r.Token, r.Memory, r.Recorded, doneAt, r.Accepted, r.Removed, r.Road));
+        }
+
+        /// <summary>The recall <paramref name="token"/> was refused or failed at the transport: it moved nothing.</summary>
+        internal static void RecallWithdrawn(CommandConnection? connection, long token)
+        {
+            if (connection == null || token == 0) return;
+            ChangeRecall(connection, token, _ => null);
+        }
+
+        /// <summary>The radio answered the recall <paramref name="token"/>: refused, it moved nothing; accepted, it is half of what settles each slice.</summary>
+        internal static void RecallAnswered(CommandConnection? connection, long token, bool accepted)
+        {
+            if (connection == null || token == 0) return;
+            ChangeRecall(connection, token, r => accepted
+                ? new Recall(r.Token, r.Memory, r.Recorded, r.Done, true, r.Removed, r.Road)
+                : null);
         }
 
         /// <summary>
@@ -317,6 +457,35 @@ namespace Radios
                 var before = now.Of(index);
                 var after = change(before);
                 if (!ReferenceEquals(before, after)) Volatile.Write(ref book.Current, now.With(index, after));
+            }
+        }
+
+        private static void ChangeRecalls(CommandConnection connection, Func<IReadOnlyList<Recall>, Recall[]> change)
+        {
+            var book = Books.GetValue(connection, _ => new Book());
+            lock (book.Lock)
+            {
+                var now = book.Current;
+                Volatile.Write(ref book.Current, now.WithRecalls(change(now.Recalls)));
+            }
+        }
+
+        /// <summary>Replace recall <paramref name="token"/> by <paramref name="change"/>'s answer, or drop it when that is null.</summary>
+        private static void ChangeRecall(CommandConnection connection, long token, Func<Recall, Recall?> change)
+        {
+            if (!Books.TryGetValue(connection, out var book)) return;
+            lock (book.Lock)
+            {
+                var now = book.Current;
+                var list = new List<Recall>(now.Recalls.Count);
+                bool found = false;
+                foreach (var r in now.Recalls)
+                {
+                    if (r.Token != token) { list.Add(r); continue; }
+                    found = true;
+                    if (change(r) is { } kept) list.Add(kept);
+                }
+                if (found) Volatile.Write(ref book.Current, now.WithRecalls(list.ToArray()));
             }
         }
 

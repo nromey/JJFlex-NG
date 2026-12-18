@@ -1553,8 +1553,8 @@ public partial class FlexBase
     /// than sending it on a connection whose book never saw it.
     /// </para>
     /// <para>
-    /// A command that is neither a drive nor a tune is sent as it always was,
-    /// unpinned.
+    /// A command that is none of a drive, a tune or a memory recall is sent as
+    /// it always was, unpinned.
     /// </para>
     /// </remarks>
     internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written)
@@ -1564,7 +1564,10 @@ public partial class FlexBase
             ? TransverterDriveEvidence.Writing(connection, xvtr, dbm, road) : 0;
         long tune = SliceTuneEvidence.ParseTune(command, out int slice, out double mhz)
             ? SliceTuneEvidence.Writing(connection, slice, mhz, road) : 0;
-        if (drive == 0 && tune == 0)
+        // A memory recall's destination band is unknown until it is settled (Step 4).
+        long recall = SliceTuneEvidence.ParseRecall(command, out int memory)
+            ? SliceTuneEvidence.RecallWriting(connection, memory, road) : 0;
+        if (drive == 0 && tune == 0 && recall == 0)
         {
             // No evidence to keep, so no pin: sent as it always was. The flag is
             // FlexLib's sequence here, which no caller of this path reads.
@@ -1576,6 +1579,7 @@ public partial class FlexBase
         {
             TransverterDriveEvidence.Answered(connection, drive, code == 0);
             SliceTuneEvidence.Answered(connection, slice, tune, code == 0, text);
+            SliceTuneEvidence.RecallAnswered(connection, recall, code == 0);
             handler?.Invoke(seq, code, text);
         };
         // The pinned step's pin when this runs in one (as WriteOwnOff and
@@ -1606,11 +1610,13 @@ public partial class FlexBase
                 if (doneAt == 0) doneAt = EvidenceOrder.Next();
                 TransverterDriveEvidence.WriteReturned(connection, drive, doneAt);
                 SliceTuneEvidence.WriteReturned(connection, slice, tune, doneAt);
+                SliceTuneEvidence.RecallWriteReturned(connection, recall, doneAt);
             }
             else
             {
                 TransverterDriveEvidence.Withdrawn(connection, drive);
                 SliceTuneEvidence.Withdrawn(connection, slice, tune);
+                SliceTuneEvidence.RecallWithdrawn(connection, recall);
             }
         }
         return sequence;
