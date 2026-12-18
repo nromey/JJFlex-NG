@@ -2542,6 +2542,7 @@ Module globals
             .GetRigControl = Function() RigControl,
             .GetPower = Function() Power,
             .GetActiveUIMode = Function() CInt(WpfMainWindow.ActiveUIMode),
+            .GetRetiredTuningMode = Function() Radios.RetiredKeyScopes.ModeRecordedByDefaultOperator(BaseConfigDir & "\Operators"),
             .GetMainWindow = Function() WpfMainWindow,
             .Trace = Sub(msg) Tracing.TraceLine(msg, TraceLevel.Info),
             .GetScanRunning = Function() ScanInProcess,

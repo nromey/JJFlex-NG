@@ -2768,6 +2768,19 @@ public class KeyCommands
             // — it only acts when a default was REMOVED, and here every current
             // default is a real present key, so its branch never runs. See
             // Radios/KeyMapIntegrity.cs and task #209.
+            // A map saved before the one tuning model can carry the retired
+            // Classic and Modern scopes, read as Radio by KeyDefType. Settle
+            // the rows those two modes used to keep apart before anything
+            // else reads the map (#1430). The file is not rewritten for this:
+            // a load that needed no settling is read and left as it was, and
+            // one that did is settled again on the next start until an
+            // ordinary save writes the Radio rows.
+            kData.Items = RetiredKeyScopes.Settle(kData.Items!,
+                () => _context.GetRetiredTuningMode(),
+                id => Lookup(id) != null,
+                id => GetDefaultKey(id)?.Key ?? Keys.None,
+                msg => Tracing.TraceLine(msg, System.Diagnostics.TraceLevel.Warning));
+
             bool repairedCleanly = RepairSlippedKeyMap(kData.Items);
 
             // v5+: Load saved bindings, then smart-merge changed defaults.
@@ -3120,9 +3133,12 @@ public class KeyCommands
         bool needWrite = false;
         foreach (var item in _keydefDictionary.Values)
         {
-            if (!checkDict.ContainsKey(item.KeyDef.Id))
+            // Only a command that actually gains a key changes the map. An
+            // unbound command is never in KeyDictionary, so before #1430's
+            // repair round every unbound command read as "new" and every load
+            // of every saved map rewrote the file, needed or not.
+            if (!checkDict.ContainsKey(item.KeyDef.Id) && AddToKeyDictionary(item))
             {
-                AddToKeyDictionary(item);
                 needWrite = true;
                 _context.Trace("KeyCommands:merged new item:" + item.KeyDef.Id + " " + item.KeyDef.Key);
             }

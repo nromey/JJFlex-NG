@@ -25,6 +25,14 @@ public class KeyCommandContext
     /// </summary>
     public Func<int> GetActiveUIMode { get; init; } = () => 0;
 
+    /// <summary>
+    /// The retired tuning mode ("Classic" or "Modern") the operator's own
+    /// settings last recorded, or null when it cannot be read. Asked only
+    /// while loading a key map that still carries rows saved under those
+    /// modes, to choose between two rows they used to keep apart (#1430).
+    /// </summary>
+    public Func<string?> GetRetiredTuningMode { get; init; } = () => null;
+
     // ── WPF MainWindow ──
     public Func<MainWindow?> GetMainWindow { get; init; } = () => null;
 

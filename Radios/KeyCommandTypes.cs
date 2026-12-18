@@ -394,7 +394,44 @@ public class KeyDefType
     }
 
     public int i;
+
+    [XmlIgnore]
     public KeyScope Scope = KeyScope.Global;
+
+    /// <summary>
+    /// XML proxy for <see cref="Scope"/>, written exactly as the enum field was
+    /// (its name) so a file that needs nothing is read and written unchanged.
+    /// </summary>
+    /// <remarks>
+    /// The proxy exists for one reason: a file saved before the one tuning
+    /// model (#1430) can carry the retired scope names <c>Classic</c> and
+    /// <c>Modern</c>. Read straight into the enum they threw, the whole file was
+    /// abandoned for the defaults, and the next ordinary save wrote the defaults
+    /// over every key the operator had chosen. They are read as
+    /// <see cref="KeyScope.Radio"/> here, with the old name kept in
+    /// <see cref="RetiredScopeName"/> so the load can settle rows that the two
+    /// modes used to keep apart (<see cref="RetiredKeyScopes"/>). The tuning
+    /// modes do not come back: nothing at runtime ever sees the old names.
+    /// Any other unknown name still fails the read, as it always did.
+    /// </remarks>
+    [XmlElement("Scope")]
+    public string ScopeAsString
+    {
+        get => Scope.ToString();
+        set
+        {
+            Scope = RetiredKeyScopes.Read(value, out var retired);
+            RetiredScopeName = retired;
+        }
+    }
+
+    /// <summary>
+    /// The retired scope name this row was saved under (<c>Classic</c> or
+    /// <c>Modern</c>), or null for a row saved under a current scope.
+    /// Never written back.
+    /// </summary>
+    [XmlIgnore]
+    public string? RetiredScopeName;
 
     /// <summary>
     /// Command ID. Stored as integer in XML because Vista's XmlSerializer
