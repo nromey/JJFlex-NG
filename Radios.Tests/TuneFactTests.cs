@@ -29,6 +29,11 @@ public sealed class TuneFactTests : IDisposable
         _rig.theRadio = _radio;
         typeof(FlexBase).GetField("clientHandle", Private | BindingFlags.Public)!.SetValue(_rig, Ours);
         _rig.TuneFactClock = () => _now;
+        // The queue takes the tune write and holds it, as the main loop would
+        // before running it: an ask here is QUEUED. Until #1455 repair round 4
+        // this bare rig's queue refused every write, and a refused ask still
+        // read as pending; it now ends at the refusal, as it should.
+        _rig.q.MainLoop = true;
     }
 
     public void Dispose()

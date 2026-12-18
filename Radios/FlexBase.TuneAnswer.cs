@@ -454,9 +454,26 @@ namespace Radios
                         if (offAfterItsAnswer) NoteOwnTuneOffWritten(tuneKey, offAfterItsAnswerMark);
                     }
                 }
-            }), "TXTune", () => tuneKey?.NoteNeverWent());
+            }), "TXTune", () => NeverRan("accepted by the command queue and dropped when it closed"));
             // Never gone out only on the queue's own answer (round 12, B18).
-            if (!queued) tuneKey?.NoteNeverWent();
+            if (!queued) NeverRan("refused by the command queue");
+
+            // The queue refused it, or accepted it and dropped it unrun when
+            // it closed (#1455 repair round 4, Codex's unasked recheck 3):
+            // neither runs the item's finally above, which ends a request
+            // whose ON never reached the radio, so it is ended here, by the
+            // ON's own number. The queued flag is cleared only while this ON
+            // is still the latest queued write, so a newer ask stands.
+            void NeverRan(string why)
+            {
+                tuneKey?.NoteNeverWent();
+                if (!value) return;
+                lock (_tuneWriteGate)
+                {
+                    if (_tuneOnQueued && _latestQueuedTuneOn == onNumber) _tuneOnQueued = false;
+                }
+                EndTuneRequestThatNeverWent(onNumber, why);
+            }
         }
 
         /// <summary>

@@ -397,6 +397,56 @@ public sealed class UnaskedTuneRiseTests : IDisposable
         Assert.Equal(1, Sent("transmit tune 1"));
     }
 
+    /// <summary>
+    /// A Tune the command queue refuses, or accepts and then drops unrun when
+    /// it closes (repair round 4, Codex's unasked recheck 3): neither runs
+    /// the item, so its request ends here, by its ON's number. Nothing was
+    /// sent, nothing is asked, and nothing shows a tune of ours.
+    /// </summary>
+    [Theory]
+    [InlineData("admission closed")]
+    [InlineData("queue closed after acceptance")]
+    public void A_tune_the_queue_refuses_or_drops_ends_its_request(string how)
+    {
+        try
+        {
+            if (how == "admission closed")
+            {
+                Rig.q.MainLoop = false;                       // the queue takes no work
+                Rig.TxTune = true;
+            }
+            else
+            {
+                Rig.TxTune = true;
+                Assert.Equal(1, Rig.q.Count);                 // control: accepted
+                Assert.True(Asked(), "control: asked");
+                Rig.CloseCommandQueue();                      // dropped unrun
+            }
+            Assert.Equal(0, Rig.q.Count);
+            Assert.Equal(0, Sent("transmit tune 1"));
+            Assert.False(Asked());
+            Assert.False(Rig.TuneAskedOrUp);
+            Assert.False(Rig.TuneAskedOrUpWithoutWaiting);
+        }
+        finally { Rig.q.MainLoop = true; }
+        // The next station's Tune is theirs: no ask of ours stands to claim it.
+        TheNextStationsTuneIsTheirs();
+    }
+
+    /// <summary>The control: an older Tune's drop, told after a newer Tune was asked, leaves the newer ask and its queued ON standing.</summary>
+    [Fact]
+    public void An_older_tunes_drop_leaves_a_newer_ask_standing()
+    {
+        Rig.TxTune = true;
+        var older = Rig.q.Dequeue();                          // the older ON, taken off the queue unrun
+        Rig.TxTune = true;                                    // a newer Tune, queued
+        older.OnDropped!();                                   // the older one's drop is told now
+        Assert.True(Asked(), "the newer ask stands");
+        Assert.True(Rig.TuneAskedOrUp, "the newer ON is still queued");
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));            // and it goes out
+    }
+
     // ---- another client's Tune, in either order ----
 
     /// <summary>The order measured on the 8600: their `tune=1` first, the interlock naming them about 30 ms later.</summary>
