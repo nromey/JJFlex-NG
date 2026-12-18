@@ -164,22 +164,84 @@ namespace Radios
         }
 
         /// <summary>
-        /// FlexLib's typed drive setter, <c>Xvtr.MaxPower</c>, with what it wrote
-        /// recorded on the connection as evidence (#1444, repair round eleven,
-        /// blocking 1): the value after FlexLib's clamp, and only when the setter
-        /// sent (it sends nothing when the clamped value is already its cache).
-        /// Every typed drive write of ours comes through here, so none can leave
-        /// the radio unrecorded.
+        /// Write transverter <paramref name="x"/>'s drive, <paramref name="dbm"/>
+        /// clamped as FlexLib's <c>Xvtr.MaxPower</c> setter clamps it, on a road
+        /// whose bytes and outcome this app sees (#1444, repair round twelve,
+        /// Codex's fifteenth recheck, blocking 1). Every drive write of ours that
+        /// is not raw already comes through here.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// <b>Why not FlexLib's setter.</b> Round eleven called the setter and
+        /// recorded only when <c>MaxPower</c> read differently before and after
+        /// it. Those are two cache reads, not the write: the setter caches, sends,
+        /// then returns, and the radio's status updates the same cache on the
+        /// reader. Codex delivered an older +5 report while the setter's
+        /// <c>xvtr set 0 max_power=-5.00</c> was at the transport, so before and
+        /// after both read +5, the lowering on the wire was never recorded, and a
+        /// +3 went out under a check's hold: possibly 8 dB up.
+        /// </para>
+        /// <para>
+        /// <b>What is sent instead.</b> The setter's own line, built here with its
+        /// clamp and its format (<see cref="ClampedTransverterDrive"/>,
+        /// <see cref="CheckPowerClaim.PowerRoute.TransverterDriveCommand"/>), through
+        /// <see cref="SendReplyCommandRecorded(Radio, ReplyHandler, string, string, out bool)"/>:
+        /// the value recorded is the value written, kept only when the write pin
+        /// says it was written, and resolved by its own reply. It is always sent,
+        /// where the setter sent nothing when the clamped value equalled its cache
+        /// (a cache an older report can have put back is no reason to skip a write).
+        /// </para>
+        /// <para>
+        /// <b>FlexLib's cache follows the radio, never the setter.</b> On the
+        /// radio's acceptance the cache is moved the way FlexLib's own status
+        /// parser moves it (<c>Xvtr.StatusUpdate</c>, public; it sends nothing),
+        /// and only when that acceptance became the radio's last word. Until then
+        /// it says what the radio last reported, which the hold never reads alone:
+        /// <c>DriveInForce</c> takes the lower of it and the evidence.
+        /// </para>
+        /// </remarks>
         private static void WriteTransverterDrive(Radio radio, Xvtr x, double dbm, string road)
         {
+            if (radio == null || x == null) return;
+            double value = ClampedTransverterDrive(radio, x, dbm);
+            string command = CheckPowerClaim.PowerRoute.TransverterDriveCommand(x.Index, value);
             CommandConnection connection = null;
-            try { connection = radio?.CurrentCommandConnection; } catch { }
-            double before = x.MaxPower;
-            x.MaxPower = dbm;
-            double after = x.MaxPower;
-            // FlexLib's own test for a send: the clamped value differs from its cache.
-            if (after != before) TransverterDriveEvidence.TypedWritten(connection, x.Index, after, road);
+            try { connection = radio.CurrentCommandConnection; } catch { }
+            SendReplyCommandRecorded(radio, (seq, code, text) =>
+            {
+                // The evidence has already taken this reply (the recorded send
+                // answers it first): an acceptance that is the radio's last word
+                // now is where FlexLib's cache goes.
+                if (code != 0) return;
+                var now = TransverterDriveEvidence.On(connection).Of(x.Index);
+                if (now.LastWord is double word && Math.Abs(word - value) < 0.0001 && now.Pending.Count == 0
+                    && x.MaxPower != value)
+                    x.StatusUpdate("max_power=" + value.ToString("f2", System.Globalization.CultureInfo.InvariantCulture));
+            }, command, road, out bool written);
+            if (!written)
+                Tracing.TraceLine("Transverter drive: '" + command + "' (" + road + ") was not written, so it is no evidence",
+                    TraceLevel.Warning);
+        }
+
+        /// <summary>
+        /// <paramref name="dbm"/> clamped exactly as FlexLib's <c>Xvtr.MaxPower</c>
+        /// setter clamps it (FlexLib 4.2.20, <c>Xvtr.cs</c>): with an IF below
+        /// 80 MHz at most +10 dBm on a 6400 or 6600 (M or not) and +15 dBm on
+        /// any other model, with an IF at or above 80 MHz at most +8 dBm; and
+        /// never below -10 dBm.
+        /// </summary>
+        internal static double ClampedTransverterDrive(Radio radio, Xvtr x, double dbm)
+        {
+            double value = dbm;
+            if (x.IFFreq < 80.0)
+            {
+                string model = radio?.Model ?? string.Empty;
+                double max = model == "FLEX-6400M" || model == "FLEX-6400" || model == "FLEX-6600M" || model == "FLEX-6600" ? 10.0 : 15.0;
+                if (value > max) value = max;
+            }
+            else if (value > 8.0) value = 8.0;
+            if (value < -10.0) value = -10.0;
+            return value;
         }
 
         #endregion

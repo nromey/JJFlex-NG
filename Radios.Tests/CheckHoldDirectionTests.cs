@@ -5,6 +5,7 @@ using System.Reflection;
 using Flex.Smoothlake.FlexLib;
 using Xunit;
 using static Radios.Tests.ListenbackRoundTwoTests;
+using Radios.Tests.StationConnect;
 
 namespace Radios.Tests;
 
@@ -139,7 +140,7 @@ public sealed class CheckHoldDirectionTests : IDisposable
         using var held = new Held(c);
         // The check's own drive, raw, accepted by its reply: the connection's evidence (repair round eleven).
         var connection = c.F.Vendor.Radio.CurrentCommandConnection;
-        TransverterDriveEvidence.Answered(connection, TransverterDriveEvidence.RawWriting(connection, 0, 0.0, "the check's own drive"), accepted: true);
+        TransverterDriveEvidence.Answered(connection, TransverterDriveEvidence.Writing(connection, 0, 0.0, "the check's own drive"), accepted: true);
         Assert.Equal(5.0, x.MaxPower);                                   // positive control: the cache still reads +5
         string command = "xvtr set 0 max_power=" + (centiDbm / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
         c.F.Rig.XvtrDrivePowerCentiDbm = centiDbm;
@@ -169,20 +170,29 @@ public sealed class CheckHoldDirectionTests : IDisposable
 
     /// <summary>
     /// Codex's fourteenth recheck, blocking 1, probe one: the typed setter took
-    /// the drive from +5 to -5 with no check holding, then a report of the old
-    /// +5, already in flight, put FlexLib's cache back. A claim opened after
-    /// that judged a +3 against the cache and sent it: an 8 dB raise.
+    /// the drive from +5 to -5 with no check holding, and a report of the old
+    /// +5, already in flight, landed after it. A claim opened after that judged
+    /// a +3 against the cache and sent it: an 8 dB raise.
     /// </summary>
+    /// <remarks>
+    /// Repair round twelve: the typed drive is now a reply-bearing command, so
+    /// the in-flight report is delivered where it belongs, before the lowering's
+    /// own reply (a report the radio sent after that reply is genuinely newer:
+    /// one connection, one order). Round eleven delivered it after a setter
+    /// whose reply FlexLib kept.
+    /// </remarks>
     [Fact]
     public void Codexs_typed_lowering_written_before_the_claim_still_bounds_a_later_drive_after_an_older_report()
     {
         using var c = new RadioCase();
         var x = Transverter(c, 5.0);
+        var lastDrive = DriveRepliesWithheld(c);
         c.F.Rig.XvtrDrivePowerCentiDbm = -500;
         Drain(c);
         Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-5.00"));         // positive control: the lowering went, no check holding
         c.F.Vendor.Status("xvtr 0 max_power=5.00");                       // the old report lands
-        Assert.Equal(5.0, x.MaxPower);                                    // and FlexLib's cache reads +5 again
+        Assert.Equal(5.0, x.MaxPower);                                    // and FlexLib's cache reads +5
+        c.F.Vendor.ReplyOk(lastDrive());                         // then the lowering's own reply
         using var held = new Held(c);
         c.F.Rig.XvtrDrivePowerCentiDbm = 300;
         Drain(c);
@@ -210,19 +220,22 @@ public sealed class CheckHoldDirectionTests : IDisposable
     }
 
     /// <summary>
-    /// Control for both probes: a report AT or under a typed lowering resolves
-    /// it, so once the radio reports -5 a lowering to -7 goes while a +3 is
-    /// still refused.
+    /// Control for both probes (repair round twelve): a typed lowering's own
+    /// reply resolves it, the radio's last word is then the lowering, and
+    /// FlexLib's cache follows it, so a lowering to -7 goes while a +3 is still
+    /// refused.
     /// </summary>
     [Fact]
-    public void Control_a_report_at_the_typed_lowering_resolves_it_and_a_genuine_lowering_still_goes()
+    public void Control_the_typed_lowerings_own_reply_resolves_it_and_a_genuine_lowering_still_goes()
     {
         using var c = new RadioCase();
-        Transverter(c, 5.0);
-        c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+        var x = Transverter(c, 5.0);
+        c.F.Rig.XvtrDrivePowerCentiDbm = -500;                            // answered at once by the fake radio
         Drain(c);
-        c.F.Vendor.Status("xvtr 0 max_power=-5.00");
-        Assert.Null(TransverterDriveEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(0).TypedLowest);   // resolved
+        var drive = TransverterDriveEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Of(0);
+        Assert.Empty(drive.Pending);                                      // resolved by its reply
+        Assert.Equal(-5.0, drive.LastWord);
+        Assert.Equal(-5.0, x.MaxPower);                                   // and the cache followed the radio's acceptance
         using var held = new Held(c);
         c.F.Rig.XvtrDrivePowerCentiDbm = -700;
         c.F.Rig.XvtrDrivePowerCentiDbm = 300;
@@ -240,7 +253,7 @@ public sealed class CheckHoldDirectionTests : IDisposable
     {
         using var c = new RadioCase();
         var connection = c.F.Vendor.Radio.CurrentCommandConnection;
-        TransverterDriveEvidence.RawWriting(connection, 0, -10.0, "a test road");
+        TransverterDriveEvidence.Writing(connection, 0, -10.0, "a test road");
         Assert.Equal(-10.0, TransverterDriveEvidence.On(connection).Bound(0));
         Assert.Null(TransverterDriveEvidence.On(new object()).Bound(0));
         Assert.Null(TransverterDriveEvidence.On(null).Bound(0));
@@ -256,19 +269,131 @@ public sealed class CheckHoldDirectionTests : IDisposable
     {
         using var c = new RadioCase();
         var connection = c.F.Vendor.Radio.CurrentCommandConnection;
-        long refused = TransverterDriveEvidence.RawWriting(connection, 1, -8.0, "a test road");
+        long refused = TransverterDriveEvidence.Writing(connection, 1, -8.0, "a test road");
         TransverterDriveEvidence.Answered(connection, refused, accepted: false);
         Assert.Null(TransverterDriveEvidence.On(connection).Bound(1));
-        TransverterDriveEvidence.RawWriting(connection, 1, -6.0, "a test road");
+        TransverterDriveEvidence.Writing(connection, 1, -6.0, "a test road");
         TransverterDriveEvidence.Reported(connection, 1, 2.0);            // above: may predate the write
         Assert.Equal(-6.0, TransverterDriveEvidence.On(connection).Bound(1));
         TransverterDriveEvidence.Reported(connection, 1, -6.0);           // at it: resolved
-        Assert.Empty(TransverterDriveEvidence.On(connection).Of(1).Raw);
+        Assert.Empty(TransverterDriveEvidence.On(connection).Of(1).Pending);
         Assert.Equal(-6.0, TransverterDriveEvidence.On(connection).Bound(1));   // the radio's word
-        long accepted = TransverterDriveEvidence.RawWriting(connection, 1, -20.0, "a test road");
+        long accepted = TransverterDriveEvidence.Writing(connection, 1, -20.0, "a test road");
         Assert.Equal(-10.0, TransverterDriveEvidence.On(connection).Bound(1));   // FlexLib's floor, as the radio applies it
         TransverterDriveEvidence.Answered(connection, accepted, accepted: true);
         Assert.Equal(-10.0, TransverterDriveEvidence.On(connection).Of(1).LastWord);
+    }
+
+    // ── Repair round twelve: the typed drive's own bytes, and every drive resolved by its own outcome ──
+
+    /// <summary>
+    /// The fake radio takes every <c>xvtr set</c> and answers none, running
+    /// <paramref name="atTheWrite"/> instead, inside the write; every other
+    /// command is answered as before. Returns a reader of the last drive
+    /// command's sequence number.
+    /// </summary>
+    private static Func<int> DriveRepliesWithheld(RadioCase c, Action<string>? atTheWrite = null)
+    {
+        int last = 0;
+        var answer = c.F.Vendor.Transport.CommandWritten;
+        c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            if (command.StartsWith("xvtr set ", StringComparison.Ordinal))
+            {
+                last = c.F.Vendor.LastSequence;
+                atTheWrite?.Invoke(command);
+                return;
+            }
+            answer?.Invoke(command);
+        };
+        return () => last;
+    }
+
+    /// <summary>
+    /// Codex's fifteenth recheck, blocking 1, probe <c>Round15_typed_drive_overwritten_before_setter_returns_must_still_count</c>:
+    /// cache +5, no check, the rig's typed setter to -5. On the actual
+    /// <c>xvtr set 0 max_power=-5.00</c> write an older +5 status, through the
+    /// vendor parser, lands before the setter returns, then the reply. Round
+    /// eleven compared FlexLib's cache before and after the setter, read +5 both
+    /// times, and recorded nothing, so a +3 went out under a later hold: possibly
+    /// an 8 dB raise.
+    /// </summary>
+    [Fact]
+    public void Round15_typed_drive_overwritten_before_setter_returns_must_still_count()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        DriveRepliesWithheld(c, command =>
+        {
+            c.F.Vendor.Status("xvtr 0 max_power=5.00");                   // older, in flight, before the setter returns
+            c.F.Vendor.ReplyOk(c.F.Vendor.LastSequence);                  // then the lowering's own reply
+        });
+        c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+        Drain(c);
+        Assert.Equal(1, c.F.Vendor.Transport.Commands.Count(s => s.StartsWith("xvtr set 0 max_power=", StringComparison.Ordinal)));
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-5.00"));         // positive control: one lowering on the wire
+        using var held = new Held(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 300;
+        Drain(c);
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=3.00"));
+        GC.KeepAlive(x);
+    }
+
+    /// <summary>
+    /// Codex's fifteenth recheck, failed typed send: a drive write whose writer
+    /// fails never reached the radio, so it is no evidence and leaves the bound
+    /// where the radio last put it. Round eleven's typed road recorded the
+    /// setter's own cache (-5) though no byte went, so after the radio reported
+    /// +5 a genuine lowering to 0 was refused. Now 0 goes, and +7 is still a raise.
+    /// </summary>
+    [Fact]
+    public void A_typed_drive_whose_send_failed_leaves_the_bound_alone_and_a_later_genuine_lowering_goes()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        c.F.Vendor.Transport.FailEveryWriteOf = "xvtr set 0 max_power=-5";
+        try
+        {
+            c.F.Rig.XvtrDrivePowerCentiDbm = -500;
+            Drain(c);
+        }
+        finally { c.F.Vendor.Transport.FailEveryWriteOf = null; }
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=-5.00"));         // positive control: no byte of it went
+        c.F.Vendor.Status("xvtr 0 max_power=5.00");
+        Assert.Equal(5.0, x.MaxPower);
+        Assert.Equal(5.0, TransverterDriveEvidence.On(c.F.Vendor.Radio.CurrentCommandConnection).Bound(0));   // only the radio's word
+        using var held = new Held(c);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 0;
+        c.F.Rig.XvtrDrivePowerCentiDbm = 700;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=0.00"));
+        Assert.Equal(0, Sent(c, "xvtr set 0 max_power=7.00"));
+    }
+
+    /// <summary>
+    /// The typed drive is sent as FlexLib's setter would build it (repair round
+    /// twelve): clamped as the setter clamps, in its format, and always sent,
+    /// where the setter sent nothing when the value equalled its cache.
+    /// </summary>
+    [Fact]
+    public void The_typed_drive_is_built_with_FlexLibs_clamp_and_format_and_always_sent()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5.0);
+        typeof(Xvtr).GetField("_ifFreq", Any)!.SetValue(x, 28.0);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 2000;                            // an 8600, IF under 80 MHz: at most +15
+        c.F.Rig.XvtrDrivePowerCentiDbm = -2000;                           // and never under -10
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=15.00"));
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=-10.00"));
+        Assert.Equal(-10.0, x.MaxPower);                                  // the cache follows the radio's acceptance
+        c.F.Rig.XvtrDrivePowerCentiDbm = -1000;                           // equal to the cache: sent all the same
+        Drain(c);
+        Assert.Equal(2, Sent(c, "xvtr set 0 max_power=-10.00"));
+        typeof(Xvtr).GetField("_ifFreq", Any)!.SetValue(x, 144.0);
+        c.F.Rig.XvtrDrivePowerCentiDbm = 1200;                            // IF at or over 80 MHz: at most +8
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xvtr set 0 max_power=8.00"));
     }
 
     [Fact]

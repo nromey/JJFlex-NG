@@ -1525,33 +1525,96 @@ public partial class FlexBase
     /// own tune) comes here directly. Returns FlexLib's sequence number (0 when
     /// not sent).
     /// </summary>
-    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road)
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road) =>
+        SendReplyCommandRecorded(radio, handler, command, road, out _);
+
+    /// <summary>
+    /// <see cref="SendReplyCommandRecorded(Radio, ReplyHandler, string, string)"/>,
+    /// saying whether the command was really written (#1444, repair round
+    /// twelve, Codex's fifteenth recheck, blocking 2).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The record follows the write's own outcome.</b> The command's
+    /// evidence is recorded before its bytes, then kept only when the write pin
+    /// says its writer returned without an exception (<c>CommandWritePin.Written</c>,
+    /// MIGRATION.md item 22), dated at that moment through the pin's
+    /// <c>OnWritten</c>. A write the pin refused (another connection, an ended
+    /// one, a question at the bytes) or whose writer failed is withdrawn: it
+    /// never reached the radio. FlexLib's positive sequence number is NOT
+    /// evidence that a write happened (<c>Radio.SendCommand</c> returns it
+    /// whatever the pin decided), so it is returned to the caller unchanged and
+    /// never read here.
+    /// </para>
+    /// <para>
+    /// <b>The pin.</b> Inside a pinned step (<c>StepOnPinnedTarget</c>) its pin
+    /// is used (a new pin would take its questions away); otherwise a pin of its own on the connection
+    /// captured here, as <c>Radio.SendCommandForced</c> makes one, so the
+    /// evidence is recorded on the connection the bytes really go to: a
+    /// reconnect between the capture and the write refuses the write rather
+    /// than sending it on a connection whose book never saw it.
+    /// </para>
+    /// <para>
+    /// A command that is neither a drive nor a tune is sent as it always was,
+    /// unpinned.
+    /// </para>
+    /// </remarks>
+    internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written)
     {
         var connection = radio.CurrentCommandConnection;
         long drive = CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr }
-            ? TransverterDriveEvidence.RawWriting(connection, xvtr, dbm, road) : 0;
+            ? TransverterDriveEvidence.Writing(connection, xvtr, dbm, road) : 0;
         long tune = SliceTuneEvidence.ParseTune(command, out int slice, out double mhz)
             ? SliceTuneEvidence.Writing(connection, slice, mhz, road) : 0;
-        ReplyHandler send = drive == 0 && tune == 0 ? handler : (seq, code, text) =>
+        if (drive == 0 && tune == 0)
+        {
+            // No evidence to keep, so no pin: sent as it always was. The flag is
+            // FlexLib's sequence here, which no caller of this path reads.
+            int plain = radio.SendReplyCommand(handler, command);
+            written = plain != 0;
+            return plain;
+        }
+        ReplyHandler send = (seq, code, text) =>
         {
             TransverterDriveEvidence.Answered(connection, drive, code == 0);
             SliceTuneEvidence.Answered(connection, slice, tune, code == 0, text);
             handler?.Invoke(seq, code, text);
         };
-        int sequence;
+        // The pinned step's pin when this runs in one (as WriteOwnOff and
+        // SetMicInputTracked read it), else a pin of its own: never one nested
+        // inside the step's, which would skip that pin's questions.
+        var outer = t_stepPin;
+        using var own = outer == null && connection != null ? CommandWritePin.Pin(connection) : null;
+        var pin = outer ?? own;
+        int writtenBefore = pin?.Written ?? 0;
+        long doneAt = 0;
+        var chained = pin?.OnWritten;
+        if (pin != null)
+            pin.OnWritten = () =>
+            {
+                // The moment the writer returned, in the evidence's own order: a
+                // report arriving after it is after this command's bytes.
+                if (doneAt == 0) doneAt = EvidenceOrder.Next();
+                chained?.Invoke();
+            };
+        int sequence = 0;
         try { sequence = radio.SendReplyCommand(send, command); }
-        catch
+        finally
         {
-            // Whether the bytes went is not known: kept, and written as of now.
-            SliceTuneEvidence.WriteReturned(connection, slice, tune);
-            throw;
+            if (pin != null) pin.OnWritten = chained;
+            written = pin != null && pin.Written > writtenBefore;
+            if (written)
+            {
+                if (doneAt == 0) doneAt = EvidenceOrder.Next();
+                TransverterDriveEvidence.WriteReturned(connection, drive, doneAt);
+                SliceTuneEvidence.WriteReturned(connection, slice, tune);
+            }
+            else
+            {
+                TransverterDriveEvidence.Withdrawn(connection, drive);
+                SliceTuneEvidence.Withdrawn(connection, slice, tune);
+            }
         }
-        if (sequence == 0)
-        {
-            TransverterDriveEvidence.Withdrawn(connection, drive);
-            SliceTuneEvidence.Withdrawn(connection, slice, tune);
-        }
-        else SliceTuneEvidence.WriteReturned(connection, slice, tune);
         return sequence;
     }
 

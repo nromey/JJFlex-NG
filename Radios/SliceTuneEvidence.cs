@@ -10,6 +10,22 @@ using JJTrace;
 namespace Radios
 {
     /// <summary>
+    /// One process-wide order for the safety evidence of our own commands and
+    /// the radio's reports of them (#1444, repair round twelve): a command
+    /// recorded before its bytes, its write returning, and a report arriving
+    /// each take a place, so "this command's write had returned before that
+    /// one was recorded" and "this report arrived after that write" are
+    /// comparisons of two numbers.
+    /// </summary>
+    internal static class EvidenceOrder
+    {
+        private static long _order;
+
+        /// <summary>The next place in the order.</summary>
+        internal static long Next() => Interlocked.Increment(ref _order);
+    }
+
+    /// <summary>
     /// Every tune of ours WRITTEN to a slice and not yet resolved by the radio,
     /// with the radio's last word on that slice's frequency, per command
     /// connection and slice index (#1444, repair round eleven, Codex's
