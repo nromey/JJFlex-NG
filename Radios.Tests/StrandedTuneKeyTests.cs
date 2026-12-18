@@ -217,6 +217,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(1, Sent("transmit tune 0"));            // control: our write went out and dropped the flag
         Assert.False(radio.TXTune);
         Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);                              // never recognised, even for an instant
         Assert.Equal(1, _falls);
     }
 
