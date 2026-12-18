@@ -131,6 +131,9 @@ public partial class FlexBase
         /// </summary>
         public bool OnCachedSource { get; }
 
+        /// <summary>The command connection it was recognised on (repair round 6): a fall on another connection is not its repeat. Null in a hand-built record: unknown, so it matches.</summary>
+        public object? Connection { get; init; }
+
         /// <summary>
         /// The late-key watch this key was recognised from, or null for a key
         /// recognised at its tone's own fall (repair round 5, Codex's stranded
@@ -227,7 +230,21 @@ public partial class FlexBase
 
         /// <summary>The bound's timer, kept so it is not collected before it fires.</summary>
         public IDisposable? Bound { get; set; }
+
+        /// <summary>The command connection it was held on (repair round 6): a fall on another connection is not its repeat.</summary>
+        public object? Connection { get; init; }
     }
+
+    /// <summary>
+    /// A fall of the tune flag is a repeat of the one a record already holds
+    /// (repair round 6, Codex's stranded recheck 5): no newer tune ON of ours
+    /// has reached its bytes since the record's ON (<paramref name="onGen"/>),
+    /// and it is on the record's own connection. Otherwise the fall belongs
+    /// to the newer tune, and is judged afresh.
+    /// </summary>
+    private bool IsTheSameTunesFall(Radio r, long onGen, object? connection) =>
+        Interlocked.Read(ref _ourTuneOnGen) <= onGen
+        && (connection == null || ReferenceEquals(connection, r.CurrentCommandConnection));
 
     /// <summary>
     /// How long an early zero is held when no report decides it (repair round
@@ -374,11 +391,33 @@ public partial class FlexBase
         if (t_ownCarrierOffWrite > 0) return false;
         // The same fall told again: FlexLib's setter raises its own change
         // after its send returns, when a report may already have dropped the
-        // flag (repair round 2, the ON writer race). It was judged once.
+        // flag (repair round 2, the ON writer race). It was judged once. But
+        // only while it is the SAME tune's fall (repair round 6, Codex's
+        // stranded recheck 5): a record for an older ON, or for another
+        // connection, is not this fall. A Tune retried while an older key is
+        // stranded writes a newer ON, and a zero that beats that ON's writer
+        // is the newer ON's own fall; taken as the old one's repeat it was
+        // lost, and the newer ON's bytes then ended the old record, so our
+        // transmitter was keyed with no Stop and no warning.
         var already = Volatile.Read(ref _strandedTune);
-        if (already != null && ReferenceEquals(already.Radio, r)) return true;
+        if (already != null && ReferenceEquals(already.Radio, r))
+        {
+            if (IsTheSameTunesFall(r, already.OnGen, already.Connection)) return true;
+            if (Interlocked.CompareExchange(ref _strandedTune, null, already) == already)
+                EndedStrandedTuneKey(already, "StrandedKeyNewerTuneOn", "a newer tune ON of ours (write "
+                    + Interlocked.Read(ref _ourTuneOnGen) + ") or a new connection has taken its place, and this fall is that tune's");
+        }
         var undecided = Volatile.Read(ref _undecidedTuneFall);
-        if (undecided != null && ReferenceEquals(undecided.Radio, r)) return true;
+        if (undecided != null && ReferenceEquals(undecided.Radio, r))
+        {
+            if (IsTheSameTunesFall(r, undecided.OnGen, undecided.Connection)) return true;
+            if (Interlocked.CompareExchange(ref _undecidedTuneFall, null, undecided) == undecided)
+            {
+                undecided.Bound?.Dispose();
+                CompleteUndecidedTuneFall(undecided, "StrandedKeyNewerTuneOn", "a newer tune ON of ours (write "
+                    + Interlocked.Read(ref _ourTuneOnGen) + ") or a new connection has taken its place, and this fall is that tune's");
+            }
+        }
         // A late key of ours whose tone came back and has fallen again
         // (repair round 5, Codex's stranded recheck 4): the bound ended its
         // ON's provenance and request, so only the watch can still read this
@@ -393,7 +432,7 @@ public partial class FlexBase
                 StrandTuneKey(r, onGen, onNumber, "the radio's tune flag fell (a radio report)");
                 return true;
             case TuneFallVerdict.Undecided:
-                Volatile.Write(ref _undecidedTuneFall, new UndecidedTuneFall(r, onGen) { OnNumber = onNumber });
+                Volatile.Write(ref _undecidedTuneFall, new UndecidedTuneFall(r, onGen) { OnNumber = onNumber, Connection = r.CurrentCommandConnection });
                 Tracing.TraceLine("StrandedTune: the radio's tune flag fell while our tune was asked, with the interlock "
                     + r.InterlockState + " tx_client_handle=0x" + r.TXClientHandle.ToString("X8")
                     + "; not yet decided, so the fall waits for the interlock's next report", TraceLevel.Info);
@@ -421,6 +460,7 @@ public partial class FlexBase
             StateAtHold = state,
             OnNumber = onNumber,
             KeyOnsAt = Interlocked.Read(ref _keyOnsAtTheBytes),
+            Connection = r.CurrentCommandConnection,
         };
         lock (hold)
         {
@@ -637,7 +677,10 @@ public partial class FlexBase
         TuneReading now = ReadTuneStanding();
         long episode = Interlocked.Increment(ref s_strandedTuneEpisodes);
         Interlocked.Exchange(ref _strandedTuneEpisodes, episode);
-        Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen, onNumber, fromWatch, onCachedSource));
+        Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen, onNumber, fromWatch, onCachedSource)
+        {
+            Connection = r.CurrentCommandConnection,
+        });
         Tracing.TraceLine("StrandedTune: episode " + episode + ": " + how + " while our tune"
             + " was asked with no off since, and the interlock reads " + now
             + "; our transmitter is still keyed without the tune tone, so the fall waits for the interlock"

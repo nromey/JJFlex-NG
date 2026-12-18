@@ -660,6 +660,114 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneAskedOrUp);
     }
 
+    // ---- an older strand never swallows a newer ON's fall (repair round 6, Codex's stranded recheck 5) ----
+
+    /// <summary>On our newer ON's own bytes, the radio's `transmit tune=0` before its writer returns.</summary>
+    private void ZeroOnTheNextTuneOnsBytes()
+    {
+        bool once = false;
+        var prior = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            prior?.Invoke(command);
+            if (once || command != "transmit tune 1") return;
+            once = true;
+            AnotherClientsRefusedUnkey();
+        };
+    }
+
+    /// <summary>The newer ON's key is stranded, on its own episode, and the next press is our one forced tune off.</summary>
+    private void TheNewerOnsKeyIsStranded(long olderEpisode, int strandsBefore)
+    {
+        Assert.Equal(2, Sent("transmit tune 1"));            // control: the newer ON reached the radio
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        Assert.False(_c.F.Vendor.Radio.TXTune);              // the tone is down
+        Assert.True(Rig.TuneKeyStranded, "the newer ON's key, its tone fallen before its writer returned, is our key stranded");
+        Assert.True(Rig.TuneKeyStrandedEpisode > olderEpisode, "on its own episode, not the older strand's");
+        Assert.Equal(strandsBefore + 1, _stranded.Count);    // its own warning's begin, once
+        Assert.Equal(OurTuneOnGen, StrandedOnGen);            // it belongs to the newer ON
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+        Assert.True(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.True(Rig.TuneCarrierUp);
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // our forced tune off, once
+        Assert.Equal(2, Sent("transmit tune 1"));            // no third ON
+        Assert.False(Rig.TuneKeyStranded);
+    }
+
+    private long StrandedOnGen
+    {
+        get
+        {
+            object? s = typeof(FlexBase).GetField("_strandedTune", Any)!.GetValue(Rig);
+            return s == null ? 0 : (long)s.GetType().GetProperty("OnGen")!.GetValue(s)!;
+        }
+    }
+
+    /// <summary>
+    /// Codex's replay (stranded recheck 5): after the bound, the operator
+    /// retries while the first Tune reads stopped; before the queue runs it,
+    /// the first key's delayed report strands the old key; then the retry's
+    /// ON is written, and the radio's `transmit tune=0` beats its writer's
+    /// return. That zero is the newer ON's own fall. Before this, the old
+    /// record swallowed it as a repeat, the newer ON's bytes then ended the
+    /// old record, and our transmitter was keyed with no Stop and no warning.
+    /// </summary>
+    [Fact]
+    public void Review5_RetryQueuedBeforeLateRecognitionThenZeroBeatsWriterReturn()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.False(Rig.TuneAskedOrUp, "control: the first Tune reads stopped");
+        Rig.TxTune = true;                                    // the retry, queued
+        Assert.Equal(1, Rig.q.Count);
+        Interlock("TRANSMITTING", Ours);                      // the first key's delayed report
+        Assert.True(Rig.TuneKeyStranded, "control: the old key is recognised stranded");
+        Assert.Single(_stranded);
+        long older = Rig.TuneKeyStrandedEpisode;
+        Assert.Equal(1, Rig.q.Count);                         // control: the retry still waits
+
+        ZeroOnTheNextTuneOnsBytes();
+        Drain();
+
+        TheNewerOnsKeyIsStranded(older, strandsBefore: 1);
+    }
+
+    /// <summary>The direct form: an ordinary strand of ours, then a newer tune ON written over it, its zero before its writer returns.</summary>
+    [Fact]
+    public void A_newer_on_written_over_a_strand_whose_zero_beats_its_writer_strands_on_that_zero()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "control: our first key stranded");
+        long older = Rig.TuneKeyStrandedEpisode;
+
+        ZeroOnTheNextTuneOnsBytes();
+        Rig.TxTune = true;                                    // a newer ON, not a press (the press reads Stop here)
+        Drain();
+
+        TheNewerOnsKeyIsStranded(older, strandsBefore: 1);
+    }
+
+    /// <summary>The control: the same newer ON with its zero later, after its writer returned, strands on that zero too.</summary>
+    [Fact]
+    public void A_newer_on_whose_zero_comes_after_its_writer_strands_on_that_zero()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long older = Rig.TuneKeyStrandedEpisode;
+        Rig.TxTune = true;
+        Drain();
+        Assert.False(Rig.TuneKeyStranded, "control: the newer ON's rise cleared the older strand");
+        AnotherClientsRefusedUnkey();
+        TheNewerOnsKeyIsStranded(older, strandsBefore: 1);
+    }
+
     /// <summary>Our key reported while the question was ending (after the bound took its record, before the watch began): judged when the watch begins, not missed.</summary>
     [Fact]
     public void A_late_report_that_lands_while_the_question_ends_is_not_missed()
