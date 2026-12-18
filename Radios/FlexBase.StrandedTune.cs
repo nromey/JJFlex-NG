@@ -91,6 +91,14 @@ public partial class FlexBase
     // held fall completes only ITS ON's provenance and request: a newer ON
     // of ours at its bytes in between is a tune of its own, not ended by it.
     //
+    // A LATE KEY'S TONE CAN COME BACK (repair round 5, Codex's stranded
+    // recheck 4): the radio raises `tune=1` again and the rise is adopted as
+    // ours when the interlock names us. The bound already ended that ON's
+    // provenance and request, so the watch is all that can read the tone's
+    // next fall: a fall with the interlock still naming our handle
+    // TRANSMITTING, source TUNE, is judged against the watched ON, and is our
+    // key stranded. A late strand whose tone comes back is watched again.
+    //
     // The Stop is our ordinary tune off: `transmit tune 0`, forced through
     // SendTuneOff whatever FlexLib's cache reads (it reads off here). M1
     // measured that this ends a stranded key (UNKEY_REQUESTED, READY, about
@@ -106,10 +114,19 @@ public partial class FlexBase
     /// <summary>One stranded key: what the radio read when it was recognised, and the tune write of ours whose ON it strands.</summary>
     private sealed class StrandedTuneKey
     {
-        public StrandedTuneKey(long episode, TuneReading reading, Radio radio, long onGen, long onNumber)
+        public StrandedTuneKey(long episode, TuneReading reading, Radio radio, long onGen, long onNumber, LateOwnKeyWatch? fromWatch = null)
         {
-            Episode = episode; Reading = reading; Radio = radio; OnGen = onGen; OnNumber = onNumber;
+            Episode = episode; Reading = reading; Radio = radio; OnGen = onGen; OnNumber = onNumber; FromWatch = fromWatch;
         }
+
+        /// <summary>
+        /// The late-key watch this key was recognised from, or null for a key
+        /// recognised at its tone's own fall (repair round 5, Codex's stranded
+        /// recheck 4). Such a key's ON has no provenance left but the watch:
+        /// the bound ended the rest. So when its tone comes back, the watch is
+        /// kept, and a later fall of that tone is judged against it again.
+        /// </summary>
+        public LateOwnKeyWatch? FromWatch { get; }
         public long Episode { get; }
         public TuneReading Reading { get; }
         public Radio Radio { get; }
@@ -344,6 +361,12 @@ public partial class FlexBase
         if (already != null && ReferenceEquals(already.Radio, r)) return true;
         var undecided = Volatile.Read(ref _undecidedTuneFall);
         if (undecided != null && ReferenceEquals(undecided.Radio, r)) return true;
+        // A late key of ours whose tone came back and has fallen again
+        // (repair round 5, Codex's stranded recheck 4): the bound ended its
+        // ON's provenance and request, so only the watch can still read this
+        // fall, against the written ON and the interlock naming our handle
+        // TRANSMITTING, source TUNE.
+        if (DecideLateOwnKey(r, sourceJustReported: false)) return true;
         if (!TuneFallMayBeOurs(out long onGen, out long onNumber)) return false;
         uint ours = clientHandle;
         switch (JudgeTuneFall(r.InterlockState, r.TXClientHandle, ours))
@@ -464,10 +487,11 @@ public partial class FlexBase
     /// ours asked since ends it too: a key of ours after it is that one's.
     /// </summary>
     /// <param name="sourceJustReported">Raised for the transmit source itself. FlexLib parses an interlock line's source AFTER its state, so at the state's change the source is the previous line's: only the source's own report may end the watch for naming a source that is not a tune.</param>
-    private void DecideLateOwnKey(Radio r, bool sourceJustReported)
+    /// <returns>True when it stranded our key (repair round 5: the tone's own fall asks it too).</returns>
+    private bool DecideLateOwnKey(Radio r, bool sourceJustReported)
     {
         var watch = Volatile.Read(ref _lateOwnKeyWatch);
-        if (watch == null || !ReferenceEquals(r, watch.Radio)) return;
+        if (watch == null || !ReferenceEquals(r, watch.Radio)) return false;
         bool strand = false;
         string why;
         lock (watch)
@@ -479,16 +503,16 @@ public partial class FlexBase
                 uint txClient = r.TXClientHandle;
                 if (!watch.Moved)
                 {
-                    if (state == watch.StateAtHold) return;
+                    if (state == watch.StateAtHold) return false;
                     watch.Moved = true;
                 }
                 switch (JudgeTuneFall(state, txClient, clientHandle))
                 {
                     case TuneFallVerdict.Undecided:
-                        return;
+                        return false;
                     case TuneFallVerdict.Stranded:
                         // The tone back up is a tune the rise rules judge, not a key without its tone.
-                        if (r.TXTune) return;
+                        if (r.TXTune) return false;
                         PTTSource source = r.PTTSource;
                         if (source == PTTSource.TUNE)
                         {
@@ -497,20 +521,22 @@ public partial class FlexBase
                         }
                         else if (sourceJustReported && source != PTTSource.None)
                             why = "the radio names our transmitter's source " + source + ", which is not a tune";
-                        else return;   // this key's source not yet reported
+                        else return false;   // this key's source not yet reported
                         break;
                     default:
                         why = "the interlock reads " + state + " tx_client_handle=0x" + txClient.ToString("X8") + ", so our key has ended";
                         break;
                 }
             }
-            if (Interlocked.CompareExchange(ref _lateOwnKeyWatch, null, watch) != watch) return;
+            if (Interlocked.CompareExchange(ref _lateOwnKeyWatch, null, watch) != watch) return false;
         }
         if (strand)
             StrandTuneKey(r, watch.OnGen, watch.OnNumber,
-                "the interlock names our handle TRANSMITTING, source TUNE, with the tune flag down, after the early zero's question ended");
+                "the interlock names our handle TRANSMITTING, source TUNE, with the tune flag down, after the early zero's question ended",
+                watch);
         else
             Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") is no longer watched - " + why, TraceLevel.Info);
+        return strand;
     }
 
     /// <summary>A tune write of ours of generation <paramref name="gen"/> reached the bytes: an early zero's watch for an older ON is over (repair round 4).</summary>
@@ -538,12 +564,13 @@ public partial class FlexBase
     }
 
     /// <summary>Record a stranded key and tell the listeners. Once per key.</summary>
-    private void StrandTuneKey(Radio r, long onGen, long onNumber, string how)
+    /// <param name="fromWatch">The late-key watch it was recognised from (repair round 5); null otherwise.</param>
+    private void StrandTuneKey(Radio r, long onGen, long onNumber, string how, LateOwnKeyWatch? fromWatch = null)
     {
         TuneReading now = ReadTuneStanding();
         long episode = Interlocked.Increment(ref s_strandedTuneEpisodes);
         Interlocked.Exchange(ref _strandedTuneEpisodes, episode);
-        Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen, onNumber));
+        Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen, onNumber, fromWatch));
         Tracing.TraceLine("StrandedTune: episode " + episode + ": " + how + " while our tune"
             + " was asked with no off since, and the interlock reads " + now
             + "; our transmitter is still keyed without the tune tone, so the fall waits for the interlock"
@@ -725,8 +752,26 @@ public partial class FlexBase
         if (stranded == null) return;
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - the tune flag rose again; the tune carries on",
             TraceLevel.Info);
+        // A late key's tone back (repair round 5, Codex's stranded recheck 4):
+        // its watch is all that is left of its ON's provenance, so it is kept,
+        // already moved, and a later fall of this tone is judged against it.
+        // Not when this rise is our own newer ON's (its setter's own rise, or
+        // its bytes already gone): that tune is its own.
+        WatchAgainOnItsRise(stranded);
         // No fall comes, so this is the only word that what was said about the
         // stranded key is no longer true (repair round 2).
         RaiseTuneKeyStrandedEnded(stranded.Episode);
+    }
+
+    /// <summary>A late stranded key's tone rose again (repair round 5): its ON is watched again, unless a newer ON of ours is the one rising.</summary>
+    private void WatchAgainOnItsRise(StrandedTuneKey stranded)
+    {
+        var from = stranded.FromWatch;
+        if (from == null) return;
+        if (t_ownTuneOnWrite > 0 || Interlocked.Read(ref _ourTuneOnGen) > stranded.OnGen) return;
+        var again = new LateOwnKeyWatch(from.Radio, from.OnGen, from.OnNumber, from.StateAtHold, from.TransmissionsAt) { Moved = true };
+        if (Interlocked.CompareExchange(ref _lateOwnKeyWatch, again, null) != null) return;
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + "'s tune ON (write " + from.OnGen + ", number " + from.OnNumber
+            + ") is watched again - its tone came back, and a later fall of it is judged against that ON", TraceLevel.Info);
     }
 }

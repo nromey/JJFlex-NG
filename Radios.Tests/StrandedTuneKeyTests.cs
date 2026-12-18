@@ -657,6 +657,99 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneAskedOrUp);
     }
 
+    // ---- a late key's tone can come back (repair round 5, Codex's stranded recheck 4) ----
+
+    /// <summary>After the bound, the radio's tone comes back and the interlock names our handle TRANSMITTING, source TUNE: the rise is adopted as ours, and the watch is kept.</summary>
+    private void TheLateKeysToneComesBack()
+    {
+        Status("transmit tune=1");
+        Assert.True(_c.F.Vendor.Radio.TXTune, "control: the tone is back");
+        Interlock("TRANSMITTING", Ours);
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs, "control: the rise is adopted as ours");
+        Assert.True(CycleOpen, "control: the adopted rise opened a cycle");
+        Assert.True(Rig.TuneAskedOrUp, "control: the Stop is there while the tone is up");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.True(Rig.LateOwnKeyWatched, "the adopted rise keeps the watch");
+    }
+
+    /// <summary>Another client's refused unkey drops the returned tone with our key still up: our key stranded, judged against the watched ON, and the Stop is one forced tune off.</summary>
+    private void TheReturnedTonesFallIsOurKeyStranded(int strandsBefore)
+    {
+        AnotherClientsRefusedUnkey();
+
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        Assert.False(_c.F.Vendor.Radio.TXTune);              // the tone is down again
+        Assert.True(Rig.TuneKeyStranded, "a late key whose tone came back and fell again is still our key stranded");
+        Assert.Equal(strandsBefore + 1, _stranded.Count);    // the warning's begin, once more
+        Assert.Equal(1, _falls);                              // no fall: only the bound's
+        Assert.True(CycleOpen);                               // no tuneResult yet
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+        Assert.True(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.True(Rig.TuneCarrierUp);
+        Assert.Equal(0, Sent("transmit tune 0"));
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // our forced tune off, once
+        Assert.Equal(1, Sent("transmit tune 1"));            // never a tune ON
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(2, _falls);                              // the key's own end is told
+        Assert.False(CycleOpen);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.False(Rig.LateOwnKeyWatched);
+    }
+
+    /// <summary>Codex's replay: the early zero, its bound, the tone back and adopted as ours, then another client's refused unkey drops it with our key still up.</summary>
+    [Fact]
+    public void A_late_keys_tone_that_comes_back_and_falls_again_is_still_our_key_stranded()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.Equal(1, _falls);                              // control: the question ended, as ordinary
+        Assert.False(Rig.TuneAskedOrUp, "control: the question ended");
+        TheLateKeysToneComesBack();
+        TheReturnedTonesFallIsOurKeyStranded(strandsBefore: 0);
+    }
+
+    /// <summary>The same class one step on: our late key recognised stranded, its tone back, then dropped again. It is stranded again.</summary>
+    [Fact]
+    public void A_late_strands_tone_that_comes_back_and_falls_again_strands_it_again()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Interlock("TRANSMITTING", Ours);
+        Assert.True(Rig.TuneKeyStranded, "control: our late key stranded");
+        Assert.Single(_stranded);
+        Status("transmit tune=1");                            // the tone back
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.True(Rig.LateOwnKeyWatched, "a late strand whose tone comes back is watched again");
+        Assert.True(CycleOpen);
+        Assert.True(Rig.TuneAskedOrUp);
+        TheReturnedTonesFallIsOurKeyStranded(strandsBefore: 1);
+    }
+
+    /// <summary>The control: the returned tone ended on the radio's side, the interlock first, is an ordinary fall, and nothing is stranded.</summary>
+    [Fact]
+    public void A_late_keys_returned_tone_the_radio_ends_is_an_ordinary_fall()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        TheLateKeysToneComesBack();
+        Interlock("UNKEY_REQUESTED", Ours);
+        Interlock("READY", Ours, "");
+        Assert.False(Rig.LateOwnKeyWatched);                  // our key has ended
+        Status("transmit tune=0");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+        Assert.Equal(2, _falls);
+        Assert.False(CycleOpen);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
     /// <summary>Its tune's NotKeyed answer decides it: ordinary.</summary>
     [Fact]
     public void An_early_zero_completes_at_its_tunes_notkeyed_answer()
