@@ -134,26 +134,13 @@ namespace JJFlexWpf.Dialogs
                 PcAudioCheck.IsEnabled = connected;
                 PcAudioCheck.IsChecked = connected && rig!.PCAudio;
 
-                // Per-radio on-connect mode: keyed by serial, so only shown
-                // when a radio is connected (collapsed keeps it out of the
-                // tab order, house rule for controls that can't act).
-                string serial = connected ? rig!.SelectedRadioSerial : "";
-                if (string.IsNullOrEmpty(serial))
-                {
-                    _pcAudioRadioCfg = null;
-                    _pcAudioRadioSerial = "";
-                    PcAudioOnConnectPanel.Visibility = Visibility.Collapsed;
-                }
-                else
-                {
-                    if (_pcAudioRadioCfg == null || _pcAudioRadioSerial != serial)
-                    {
-                        _pcAudioRadioCfg = RadioConfig.LoadForRadio(serial);
-                        _pcAudioRadioSerial = serial;
-                    }
-                    PcAudioOnConnectCombo.SelectedIndex = (int)_pcAudioRadioCfg.PcAudioOnConnect;
-                    PcAudioOnConnectPanel.Visibility = Visibility.Visible;
-                }
+                // With no radio there is no "this radio" (#694): the checkbox and
+                // the on-connect combo collapse (out of the tab order, house rule),
+                // and the button to Per-radio settings stands in their place.
+                PcAudioCheck.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
+                PcAudioForARadioButton.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+
+                RefreshPcAudioOnConnectCombo();
 
                 // App-level, so refreshed regardless of connection — another
                 // surface (menu, leader volume mode, Home expander) may have
@@ -223,6 +210,52 @@ namespace JJFlexWpf.Dialogs
                     ("headphone", rig.HeadphoneGain), ("lineout", rig.LineoutGain), ("mutes", mutes)));
         }
 
+        /// <summary>
+        /// The per-radio on-connect mode, for the connected radio only: keyed by
+        /// serial, so shown only when a radio is connected. A Per-radio settings
+        /// change pending for that radio is shown as its mode, and the status line
+        /// says it is not saved yet (#694); changing this combo after that is the
+        /// later deliberate edit, and wins.
+        /// </summary>
+        private void RefreshPcAudioOnConnectCombo()
+        {
+            var rig = _rig;
+            bool connected = rig != null && rig.IsConnected;
+            string serial = connected ? rig!.SelectedRadioSerial : "";
+            bool was = _suppressRadioOutputEvents;
+            _suppressRadioOutputEvents = true;
+            try
+            {
+                if (string.IsNullOrEmpty(serial))
+                {
+                    _pcAudioRadioCfg = null;
+                    _pcAudioRadioSerial = "";
+                    PcAudioOnConnectPanel.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                if (_pcAudioRadioCfg == null || _pcAudioRadioSerial != serial)
+                {
+                    _pcAudioRadioCfg = RadioConfig.LoadForRadio(serial);
+                    _pcAudioRadioSerial = serial;
+                }
+                var mode = PendingPcAudioFor(serial) is PcAudioConnectOutcome pending
+                    ? PcAudioConnectChoice.ModeOf(pending)
+                    : _pcAudioRadioCfg.PcAudioOnConnect;
+                PcAudioOnConnectCombo.SelectedIndex = (int)mode;
+                PcAudioOnConnectPanel.Visibility = Visibility.Visible;
+            }
+            finally { _suppressRadioOutputEvents = was; }
+        }
+
+        /// <summary>The Audio tab is shown again: a Per-radio settings change made
+        /// since is shown here (#694).</summary>
+        private void PcAudioGroup_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (PcAudioOnConnectPanel == null) return;
+            RefreshPcAudioOnConnectCombo();
+            RefreshPcAudioStatus();
+        }
+
         private void RefreshPcAudioStatus()
         {
             if (PcAudioStatusText == null) return;
@@ -230,8 +263,11 @@ namespace JJFlexWpf.Dialogs
             var rig = _rig;
             if (rig == null || !rig.IsConnected)
             {
+                // #694: no longer "available once a radio is connected"; it is set
+                // for each radio on Per-radio settings. (The frozen key
+                // pc_audio_needs_radio is no longer read.)
                 AudioDevicesDialog.SetStatusLine(PcAudioStatusText,
-                    Lexicon.Get("settings.audio.pc_audio_needs_radio"));
+                    Lexicon.Get("settings.audio.pc_audio_no_radio"));
                 return;
             }
 
@@ -259,6 +295,9 @@ namespace JJFlexWpf.Dialogs
                     Lexicon.Get("settings.audio.pc_audio_next_always_off"),
                 _ => Lexicon.Get("settings.audio.pc_audio_next_remember"),
             };
+            // A Per-radio settings change for this radio, not saved yet (#694).
+            if (PendingPcAudioFor(_pcAudioRadioSerial) != null)
+                next += Lexicon.Get("settings.audio.pc_audio_next_pending");
             AudioDevicesDialog.SetStatusLine(PcAudioStatusText, now + next);
         }
 
@@ -276,9 +315,14 @@ namespace JJFlexWpf.Dialogs
             if (idx < 0) return;
 
             var mode = (PcAudioOnConnectModes)idx;
-            if (cfg.PcAudioOnConnect == mode) return;
+            // A Per-radio settings change pending for this radio is shown here as
+            // its mode, so choosing the saved mode again is still a deliberate
+            // later edit, and it wins (#694).
+            var pending = PendingPcAudioFor(_pcAudioRadioSerial);
+            if (cfg.PcAudioOnConnect == mode && pending == null) return;
             cfg.PcAudioOnConnect = mode;
             RadioConfig.RecordPcAudioOnConnect(_pcAudioRadioSerial, mode);
+            PcAudioSavedOnAudioTab(_pcAudioRadioSerial, PcAudioAudioTabSave.Mode, pending);
             Tracing.TraceLine(
                 $"Settings: PcAudioOnConnect for {_pcAudioRadioSerial} set to {mode}",
                 TraceLevel.Info);
@@ -418,6 +462,9 @@ namespace JJFlexWpf.Dialogs
                 return;
             }
 
+            // What Per-radio settings has pending for this radio, before the save (#694).
+            var pendingOnPerRadio = PendingPcAudioFor(rig.SelectedRadioSerial);
+
             rig.PCAudio = wanted;
 
             // Threads Track (2026-08-12): remember the operator's choice per
@@ -426,6 +473,7 @@ namespace JJFlexWpf.Dialogs
             // carrying forward. (The declined-picker path above returns
             // before this, so an abandoned attempt records nothing.)
             RadioConfig.RecordPcAudioUserChoice(rig.SelectedRadioSerial, wanted);
+            PcAudioSavedOnAudioTab(rig.SelectedRadioSerial, PcAudioAudioTabSave.RememberedChoice, pendingOnPerRadio);
 
             // Read the radio back rather than trusting the request: turning PC
             // audio on can fail on a machine with no usable sound device, and

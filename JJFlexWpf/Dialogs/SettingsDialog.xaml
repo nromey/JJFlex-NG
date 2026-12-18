@@ -454,10 +454,21 @@
                          The old "quietly fight the remote auto-on" trap this
                          section used to warn about is closed by announcing the
                          applied state out loud on every connect.
+
+                         With no radio connected there is no "this radio" (#694):
+                         the checkbox and the combo collapse, and the button below
+                         takes their place, opening Per-radio settings on its radio
+                         picker, where PC audio is set for the radio you choose.
                          ============================================================ -->
                     <GroupBox Header="Radio Audio Through This Computer" Margin="0,4,0,8"
-                              AutomationProperties.Name="Radio Audio Through This Computer">
+                              AutomationProperties.Name="Radio Audio Through This Computer"
+                              Loaded="PcAudioGroup_Loaded">
                         <StackPanel Margin="4">
+                            <!-- #694: words, spoken name and Ctrl+F1 text set in code
+                                 from DRAFT Lexicon keys (SettingsDialog.PcAudio.cs). -->
+                            <Button x:Name="PcAudioForARadioButton" HorizontalAlignment="Left"
+                                    Padding="12,4" Margin="0,0,0,4" Visibility="Collapsed"
+                                    Click="PcAudioForARadioButton_Click"/>
                             <CheckBox x:Name="PcAudioCheck"
                                       Content="Play radio audio through this computer"
                                       Margin="0,0,0,4"
@@ -470,10 +481,12 @@
                                        Margin="0,0,0,8"
                                        AutomationProperties.LiveSetting="Polite"
                                        AutomationProperties.Name="Radio audio through this computer, status"/>
-                            <!-- Per-radio on-connect behaviour. Collapsed (out of the
-                                 tab order, house rule) when no radio is connected —
-                                 the setting is keyed by the radio's serial. Saves as
-                                 it changes, like its live neighbors above. -->
+                            <!-- Per-radio on-connect behaviour for the connected radio.
+                                 Collapsed (out of the tab order, house rule) when no
+                                 radio is connected: the setting is keyed by the radio's
+                                 serial, and with no radio it is set on Per-radio
+                                 settings, through the button above (#694). Saves as it
+                                 changes, like its live neighbors above. -->
                             <StackPanel x:Name="PcAudioOnConnectPanel" Visibility="Collapsed">
                                 <TextBlock Text="When this radio connects"
                                            Style="{StaticResource DialogLabel}" Margin="0,0,0,2"/>

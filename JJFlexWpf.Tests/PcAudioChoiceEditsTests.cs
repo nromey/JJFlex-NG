@@ -328,6 +328,47 @@ public sealed class PcAudioChoiceEditsTests
         Assert.True(Same(Edit(PcAudioConnectOutcome.AlwaysOn), Edit(PcAudioConnectOutcome.AlwaysOn)));
     }
 
+    // ---- the Audio tab saving a radio Per-radio settings is showing ----
+
+    private static void BringAlong(string serial, PcAudioConnectOutcome now, string? combo, string? current,
+        string? typed, object? atTyping, object? screenAtTyping, object? stashed) =>
+        typeof(SettingsDialog).GetMethod("BringPcAudioAlong", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new[] { serial, now, combo, current, typed, atTyping, screenAtTyping, stashed });
+
+    /// <summary>A is loaded and connected, B is typed but not settled, so the combo is
+    /// still A's. The Audio tab saves A as Always on. B's stash must still be B's own:
+    /// A's change is never moved onto the typed radio.</summary>
+    [Fact]
+    public void An_Audio_tab_save_before_a_typed_serial_settles_stays_the_loaded_radios()
+    {
+        AssertWindowless();
+        object atTyping = Edit(PcAudioConnectOutcome.NotChosenYet);
+        object screenAtTyping = Edit(PcAudioConnectOutcome.NotChosenYet);
+        object ownB = Edit(PcAudioConnectOutcome.OffThenAsLeft);
+        BringAlong("A", PcAudioConnectOutcome.AlwaysOn, combo: "A", current: "A", typed: "B", atTyping, screenAtTyping, null);
+        // The combo now shows A's Always on; the typed radio's stash is its own.
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, Pc(Merged(Edit(PcAudioConnectOutcome.AlwaysOn), atTyping, ownB)));
+        // And leaving B puts A's saved value back on screen, not the old one.
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOn, Pc(screenAtTyping));
+    }
+
+    /// <summary>B is typed, settled, and is the connected radio. The Audio tab saves
+    /// B: the combo shows the saved value and the baseline is B's own from the settle,
+    /// so the next stash keeps the saved value for B.</summary>
+    [Fact]
+    public void An_Audio_tab_save_after_the_settle_is_the_typed_radios()
+    {
+        AssertWindowless();
+        object baselineB = Edit(PcAudioConnectOutcome.OffThenAsLeft);   // B's own, at the settle
+        object stashB = Edit(PcAudioConnectOutcome.OffThenAsLeft);
+        object screenAtTyping = Edit(PcAudioConnectOutcome.NotChosenYet);   // A's
+        BringAlong("B", PcAudioConnectOutcome.AlwaysOff, combo: "B", current: "A", typed: "B", baselineB, screenAtTyping, stashB);
+        Assert.Equal(PcAudioConnectOutcome.OffThenAsLeft, Pc(baselineB));
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOff, Pc(stashB));
+        Assert.Equal(PcAudioConnectOutcome.NotChosenYet, Pc(screenAtTyping));
+        Assert.Equal(PcAudioConnectOutcome.AlwaysOff, Pc(Merged(Edit(PcAudioConnectOutcome.AlwaysOff), baselineB, stashB)));
+    }
+
     // ---- receipts, through the pure commit announcement ----
 
     private static string Note(PcAudioConnectOutcome o) => PcAudioChoiceEdits.WaitingNote("K5NER FLEX-8600", o);

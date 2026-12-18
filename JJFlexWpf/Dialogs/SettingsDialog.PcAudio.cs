@@ -50,6 +50,7 @@ namespace JJFlexWpf.Dialogs
             // Ctrl+F1 rather than standing in the tab order (#211).
             JJFlexHelp.SetNoteFor(RadioProfilePcAudioNote, RadioProfilePcAudioCombo);
             ShowPcAudioOnScreen(null, PcAudioConnectOutcome.NotChosenYet);
+            InitializeAudioTabPcAudioButton();
         }
 
         /// <summary>
@@ -114,6 +115,92 @@ namespace JJFlexWpf.Dialogs
             if (!_pcAudioEdits.IsChange(radioId, edit.PcAudio)) return false;
             notesQueued.Add(PcAudioChoiceEdits.WaitingNote(disp, edit.PcAudio));
             return true;
+        }
+
+        // ---- the Audio tab (design section 6) ----
+
+        /// <summary>The Audio tab's own words for the no-radio button.</summary>
+        private void InitializeAudioTabPcAudioButton()
+        {
+            string words = Lexicon.Get("settings.audio.pc_audio_choose_radio_button");
+            PcAudioForARadioButton.Content = words;
+            AutomationProperties.SetName(PcAudioForARadioButton, words);
+            JJFlexHelp.SetText(PcAudioForARadioButton, Lexicon.Get("settings.audio.pc_audio_choose_radio_help"));
+        }
+
+        /// <summary>
+        /// "Choose a radio for PC audio", shown on the Audio tab only while no radio
+        /// is connected: Per-radio settings, with the focus on its radio picker.
+        /// </summary>
+        private void PcAudioForARadioButton_Click(object sender, RoutedEventArgs e)
+        {
+            SelectTabByHeader("Per-radio settings");
+            // After the tab's content has loaded, so the focus lands (a field on a
+            // tab not yet shown fails silently, as the PTT route found).
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input,
+                new System.Action(() => RadioProfilePicker.Focus()));
+        }
+
+        /// <summary>
+        /// The PC audio choice Per-radio settings has pending for
+        /// <paramref name="serial"/>, not saved yet; null when there is none. Read
+        /// from the combo while it is bound to that radio (the tab stashes only when
+        /// its radio changes, when it is shown again and at the commit), else from
+        /// the stash.
+        /// </summary>
+        private PcAudioConnectOutcome? PendingPcAudioFor(string? serial)
+        {
+            if (string.IsNullOrEmpty(serial)) return null;
+            PcAudioConnectOutcome chosen;
+            if (string.Equals(_pcAudioComboRadioId, serial, System.StringComparison.OrdinalIgnoreCase))
+                chosen = PcAudioOnScreen();
+            else if (_pendingProfileEdits.TryGetValue(serial!, out var stashed))
+                chosen = stashed.PcAudio;
+            else
+                return null;
+            return _pcAudioEdits.IsChange(serial!, chosen) ? chosen : null;
+        }
+
+        /// <summary>
+        /// The Audio tab has just saved <paramref name="serial"/>'s PC audio (its mode
+        /// or its remembered on or off). The later of the two deliberate edits wins
+        /// (<see cref="PcAudioChoiceEdits.AudioTabSaved"/>), and Per-radio settings is
+        /// brought to it: the stash, the combo when it is for that radio, and the
+        /// typing baselines that belong to that radio, so a later typed serial never
+        /// carries this radio's choice and leaving one never brings the old one back.
+        /// </summary>
+        private void PcAudioSavedOnAudioTab(string? serial, PcAudioAudioTabSave what, PcAudioConnectOutcome? pending)
+        {
+            if (string.IsNullOrEmpty(serial)) return;
+            var cfg = RadioConfig.LoadForRadio(serial!);
+            var now = _pcAudioEdits.AudioTabSaved(serial!, PcAudioConnectChoice.From(cfg), what, pending);
+
+            _pendingProfileEdits.TryGetValue(serial!, out var stashed);
+            BringPcAudioAlong(serial!, now, _pcAudioComboRadioId, _currentProfileRadioId, _typedProfileRadioId,
+                _profileEditAtTyping, _profileScreenAtTyping, stashed);
+            if (string.Equals(_pcAudioComboRadioId, serial, System.StringComparison.OrdinalIgnoreCase))
+                ShowPcAudioOnScreen(cfg, now);
+        }
+
+        /// <summary>
+        /// The records Per-radio settings keeps that belong to <paramref name="serial"/>,
+        /// brought to <paramref name="now"/> after the Audio tab saved it: its stash; the
+        /// screen as the typing began, when that was this radio's; and the typing
+        /// baseline while a typed serial has not settled and the combo is still this
+        /// radio's, or the change would read as an edit made for the typed radio and be
+        /// moved onto it. After the settle the baseline is the typed radio's own and is
+        /// left alone, so the screen's value, changed or not, stays the operator's.
+        /// </summary>
+        private static void BringPcAudioAlong(string serial, PcAudioConnectOutcome now,
+            string? comboRadioId, string? currentRadioId, string? typedRadioId,
+            RadioProfileEdit? editAtTyping, RadioProfileEdit? screenAtTyping, RadioProfileEdit? stashed)
+        {
+            static bool Same(string? a, string? b) => string.Equals(a, b, System.StringComparison.OrdinalIgnoreCase);
+            if (stashed != null) stashed.PcAudio = now;
+            if (editAtTyping != null && typedRadioId != null && Same(comboRadioId, serial) && !Same(serial, typedRadioId))
+                editAtTyping.PcAudio = now;
+            if (screenAtTyping != null && Same(serial, currentRadioId))
+                screenAtTyping.PcAudio = now;
         }
 
         /// <summary>
