@@ -712,6 +712,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
     /// <summary>The window hears the stranded key, says it through its notice, and retires it when the key lets go; the reminder asks whether one holds.</summary>
     [Theory]
     [InlineData("RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;", 1)]
+    [InlineData("if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode))", 1)]
     [InlineData("RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;", 2)]
     [InlineData("if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))", 1)]
     [InlineData("Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),", 1)]

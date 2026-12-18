@@ -81,6 +81,17 @@ internal sealed class StrandedTuneNotice
         return true;
     }
 
+    /// <summary>
+    /// Whether stranded key <paramref name="episode"/> belongs to the rig the
+    /// window holds now, as its newest (repair round 3, Codex's stranded
+    /// recheck B2): a begin raised by a rig that has since been replaced, or
+    /// posted and run after the replacement, is not this window's to say or
+    /// to act on. Episode numbers are unique across rigs, so a replaced
+    /// rig's number never matches the new rig's.
+    /// </summary>
+    internal static bool FromTheRigNow(FlexBase? rigNow, long episode) =>
+        rigNow != null && episode > 0 && rigNow.TuneKeyStrandedEpisode == episode;
+
     /// <summary>Stranded key <paramref name="episode"/> began (repair round 2). On the thread that recognised it, before anything is posted: from here its first sentence is this notice's. Any thread.</summary>
     internal void Began(long episode)
     {

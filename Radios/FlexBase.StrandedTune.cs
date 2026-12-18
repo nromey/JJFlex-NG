@@ -105,6 +105,18 @@ public partial class FlexBase
     }
 
     private StrandedTuneKey? _strandedTune;
+
+    /// <summary>
+    /// Every stranded key's number, across every rig this process has made
+    /// (repair round 3, Codex's stranded recheck B2). The main window keeps
+    /// one notice for the life of the app while a reconnect makes a new
+    /// FlexBase; numbered per rig, the new rig's first stranded key was
+    /// number 1 again, which the notice had already settled, so its first
+    /// warning was never said.
+    /// </summary>
+    private static long s_strandedTuneEpisodes;
+
+    /// <summary>This rig's newest stranded key's number; 0 before its first.</summary>
     private long _strandedTuneEpisodes;
 
     /// <summary>A fall the interlock has not yet decided (repair round 2): held, with no fall raised, until an interlock report decides it.</summary>
@@ -227,7 +239,7 @@ public partial class FlexBase
     /// </summary>
     public bool TuneKeyStranded => Volatile.Read(ref _strandedTune) != null;
 
-    /// <summary>The number of the current stranded key, or of the last one; 0 before the first. A host that speaks later asks whether it is still the same one.</summary>
+    /// <summary>The number of this rig's current stranded key, or of its last one; 0 before the first. Numbers are unique across rigs (repair round 3), so a host that speaks later can ask whether it is still the same key on the same rig.</summary>
     public long TuneKeyStrandedEpisode => Interlocked.Read(ref _strandedTuneEpisodes);
 
     /// <summary>
@@ -379,7 +391,8 @@ public partial class FlexBase
     private void StrandTuneKey(Radio r, long onGen, string how)
     {
         TuneReading now = ReadTuneStanding();
-        long episode = Interlocked.Increment(ref _strandedTuneEpisodes);
+        long episode = Interlocked.Increment(ref s_strandedTuneEpisodes);
+        Interlocked.Exchange(ref _strandedTuneEpisodes, episode);
         Volatile.Write(ref _strandedTune, new StrandedTuneKey(episode, now, r, onGen));
         Tracing.TraceLine("StrandedTune: episode " + episode + ": " + how + " while our tune"
             + " was asked with no off since, and the interlock reads " + now

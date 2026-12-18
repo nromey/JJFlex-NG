@@ -8115,6 +8115,14 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void TuneKeyStrandedHandler(long episode)
     {
+        // Only the rig this window holds now (#1452 repair round 3): a begin
+        // from a rig since replaced, or posted before a reconnect and run
+        // after it, would stop the new rig's pending notice.
+        if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode))
+        {
+            Tracing.TraceLine("StrandedTune: episode " + episode + " is not the current rig's newest; nothing said or withdrawn for it", TraceLevel.Info);
+            return;
+        }
         if (!Dispatcher.CheckAccess())
         {
             // On the thread that recognised it, before anything is posted

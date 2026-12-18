@@ -208,3 +208,128 @@ public sealed class StrandedTuneNoticeTests
         Assert.Equal(1, _said);
     }
 }
+
+/// <summary>
+/// #1452 repair round 3 (Codex's stranded recheck B2): the main window keeps
+/// one <see cref="StrandedTuneNotice"/> for the life of the app, while a
+/// reconnect makes a new <see cref="FlexBase"/>. A stranded key on the new rig
+/// still gets its first warning, and a begin from the replaced rig, run after
+/// the replacement, is not acted on.
+/// </summary>
+/// <remarks>
+/// Windowless: an MTA thread, unconnected rigs whose radio objects are built
+/// bare, and the notice's own seams in place of the speech arbiter. The
+/// order is the app's: a strand on the first rig, said; it ends; the
+/// connection is torn down (the window's teardown ends the notice); a new rig
+/// is made and assigned; it strands.
+/// </remarks>
+[Collection("TuneDoors")]
+public sealed class ReplacedRigStrandedTuneNoticeTests : IDisposable
+{
+    private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic
+        | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+    private readonly List<FlexBase> _rigs = new();
+    private readonly List<(string Subject, string Why)> _retired = new();
+    private int _said;
+
+    public ReplacedRigStrandedTuneNoticeTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
+        Lexicon.Load(Lexicon.Partitions);
+    }
+
+    public void Dispose()
+    {
+        foreach (var rig in _rigs)
+        {
+            typeof(FlexBase).GetField("theRadio", Any)!.SetValue(rig, null);
+            try { rig.Dispose(); } catch { }
+        }
+    }
+
+    private StrandedTuneNotice Notice() => new((subject, why) => _retired.Add((subject, why)), () => _said++);
+
+    /// <summary>A new rig, as NewRigControl makes one, with a bare radio object.</summary>
+    private FlexBase NewRig()
+    {
+        var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+        var field = typeof(FlexBase).GetField("theRadio", Any)!;
+        field.SetValue(rig, Activator.CreateInstance(field.FieldType, Any, null, new object[] { false }, null));
+        _rigs.Add(rig);
+        return rig;
+    }
+
+    /// <summary>The rig recognises a stranded key, as its read loop does.</summary>
+    private static long Strand(FlexBase rig)
+    {
+        object radio = typeof(FlexBase).GetField("theRadio", Any)!.GetValue(rig)!;
+        typeof(FlexBase).GetMethod("StrandTuneKey", Any)!.Invoke(rig, new object[] { radio, 1L, "a test strand" });
+        Assert.True(rig.TuneKeyStranded, "control: stranded");
+        return rig.TuneKeyStrandedEpisode;
+    }
+
+    private static void EndStrand(FlexBase rig) =>
+        typeof(FlexBase).GetMethod("EndStrandedTuneKey", Any)!.Invoke(rig, new object[] { "StrandedKeyEnded", "the interlock let go" });
+
+    /// <summary>What the window does for a begin, on the read loop and then on its own thread, with the rig it holds now.</summary>
+    private static bool BeginAndSay(StrandedTuneNotice notice, FlexBase rigNow, long episode)
+    {
+        if (!StrandedTuneNotice.FromTheRigNow(rigNow, episode)) return false;
+        notice.Began(episode);
+        return notice.SayIfStillStranded(rigNow.TuneKeyStranded, rigNow.TuneKeyStrandedEpisode, episode);
+    }
+
+    [Fact]
+    public void A_new_rigs_first_stranded_key_is_said_after_a_reconnect()
+    {
+        var notice = Notice();
+        FlexBase first = NewRig();
+        long a = Strand(first);
+        Assert.True(BeginAndSay(notice, first, a));           // the first rig's warning
+        EndStrand(first);
+        notice.End("the stranded tune key ended");            // its end handler
+        notice.End("the radio's events were unwired");        // CloseTheRadio's teardown
+
+        FlexBase second = NewRig();                           // NewRigControl, assigned to the same window
+        Assert.Equal(0, second.TuneKeyStrandedEpisode);       // control: nothing stranded on it yet
+        long b = Strand(second);
+        Assert.NotEqual(a, b);
+        Assert.True(BeginAndSay(notice, second, b));          // and the new rig's, too
+        Assert.Equal(2, _said);
+    }
+
+    [Fact]
+    public void A_begin_from_the_replaced_rig_run_after_the_replacement_is_not_acted_on()
+    {
+        var notice = Notice();
+        FlexBase first = NewRig();
+        long a = Strand(first);                               // recognised; its post is still queued
+        notice.End("the radio's events were unwired");        // teardown before the post ran
+        FlexBase second = NewRig();
+
+        Assert.False(StrandedTuneNotice.FromTheRigNow(second, a));   // the late post, run against the new rig
+        Assert.False(BeginAndSay(notice, second, a));
+        Assert.Equal(0, _said);
+
+        long b = Strand(second);                              // the new rig's own stranded key
+        Assert.True(StrandedTuneNotice.FromTheRigNow(second, b));
+        Assert.True(BeginAndSay(notice, second, b));
+        Assert.Equal(1, _said);
+        Assert.False(StrandedTuneNotice.FromTheRigNow(second, a));   // and a late one after that is still not acted on
+    }
+
+    [Fact]
+    public void A_superseded_episode_on_the_same_rig_is_not_the_rigs_now()
+    {
+        FlexBase rig = NewRig();
+        long a = Strand(rig);
+        EndStrand(rig);
+        long b = Strand(rig);
+        Assert.True(b > a);
+        Assert.False(StrandedTuneNotice.FromTheRigNow(rig, a));
+        Assert.True(StrandedTuneNotice.FromTheRigNow(rig, b));
+        Assert.False(StrandedTuneNotice.FromTheRigNow(null, b));
+    }
+}
