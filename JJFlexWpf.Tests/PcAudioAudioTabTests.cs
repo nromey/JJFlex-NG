@@ -176,6 +176,47 @@ public sealed class PcAudioAudioTabTests
         Assert.False(saved.PcAudioLastOn);                                           // the checkbox's remembered off
     });
 
+    // ---------------------------------------------------------------- repair 3
+
+    /// <summary>
+    /// The tabs check's sequence: Always off saved, Always on chosen on Per-radio
+    /// settings, then the Audio tab. Its combo shows Always on, so its status line says
+    /// what Always on does, and that the change is not saved yet. Until this round it
+    /// said what the saved Always off does, beside a combo saying Always on.
+    /// </summary>
+    [Theory]
+    [InlineData(PcAudioConnectOutcome.AlwaysOff, PcAudioConnectOutcome.AlwaysOn, "settings.audio.pc_audio_next_always_on", "settings.audio.pc_audio_next_always_off")]
+    [InlineData(PcAudioConnectOutcome.AlwaysOn, PcAudioConnectOutcome.OffThenAsLeft, "settings.audio.pc_audio_next_remember", "settings.audio.pc_audio_next_always_on")]
+    [InlineData(PcAudioConnectOutcome.OnThenAsLeft, PcAudioConnectOutcome.AlwaysOff, "settings.audio.pc_audio_next_always_off", "settings.audio.pc_audio_next_remember")]
+    public void The_Audio_status_says_what_the_pending_choice_the_combo_shows_would_do(
+        PcAudioConnectOutcome saved, PcAudioConnectOutcome pending, string says, string notSays) => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, saved);
+        var tab = Tab.Open(a, pcAudioOn: false);
+
+        tab.PerRadioChoose(pending);
+        tab.AudioTabShown();
+        Assert.Equal((int)PcAudioConnectChoice.ModeOf(pending), tab.AudioCombo.SelectedIndex);
+        Assert.Contains(Lexicon.Get(says).Trim(), tab.Status.Text);
+        Assert.DoesNotContain(Lexicon.Get(notSays).Trim(), tab.Status.Text);
+        Assert.Contains(Pending, tab.Status.Text);                                   // and that it is not saved yet
+    });
+
+    /// <summary>Control: with nothing pending the status line says what the saved choice
+    /// does, and says nothing about a change.</summary>
+    [Fact]
+    public void Control_with_nothing_pending_the_Audio_status_says_what_the_saved_choice_does() => OnSta(() =>
+    {
+        string a = Serial();
+        Seed(a, PcAudioConnectOutcome.AlwaysOff);
+        var tab = Tab.Open(a, pcAudioOn: false);
+
+        Assert.Equal((int)PcAudioOnConnectModes.AlwaysOff, tab.AudioCombo.SelectedIndex);
+        Assert.Contains(Lexicon.Get("settings.audio.pc_audio_next_always_off").Trim(), tab.Status.Text);
+        Assert.DoesNotContain(Pending, tab.Status.Text);
+    });
+
     // ---------------------------------------------------------------- the dialog
 
     /// <summary>The Settings dialog with its named controls, its PC audio handlers wired,

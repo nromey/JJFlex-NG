@@ -298,8 +298,16 @@ namespace JJFlexWpf.Dialogs
             }
 
             // Say what the next connect will do — the combo below holds the
-            // choice, this line holds the consequence.
-            string next = _pcAudioRadioCfg?.PcAudioOnConnect switch
+            // choice, this line holds the consequence. The choice is the one the
+            // combo shows (#694 repair round 1, repair 3): a Per-radio settings
+            // change pending for this radio, said with the note that it is not saved
+            // yet, else the saved one. Until then this read the saved mode while the
+            // combo showed the pending one, so the two contradicted each other.
+            var pending = PendingPcAudioFor(_pcAudioRadioSerial);
+            var shown = pending is PcAudioConnectOutcome p
+                ? PcAudioConnectChoice.ModeOf(p)
+                : _pcAudioRadioCfg?.PcAudioOnConnect;
+            string next = shown switch
             {
                 PcAudioOnConnectModes.AlwaysOn =>
                     Lexicon.Get("settings.audio.pc_audio_next_always_on"),
@@ -307,8 +315,7 @@ namespace JJFlexWpf.Dialogs
                     Lexicon.Get("settings.audio.pc_audio_next_always_off"),
                 _ => Lexicon.Get("settings.audio.pc_audio_next_remember"),
             };
-            // A Per-radio settings change for this radio, not saved yet (#694).
-            if (PendingPcAudioFor(_pcAudioRadioSerial) != null)
+            if (pending != null)
                 next += Lexicon.Get("settings.audio.pc_audio_next_pending");
             AudioDevicesDialog.SetStatusLine(PcAudioStatusText, now + next);
         }
