@@ -46,7 +46,11 @@ internal sealed class FrequencyRowRig
     public readonly MainWindow Window;
     public readonly FreqOutHandlers Handlers;
     public readonly FlexBase Rig;
+    /// <summary>Every frequency write, admitted or not.</summary>
     public readonly List<ulong> Sent = new();
+
+    /// <summary>When set, every frequency write is refused for this cause, as a locked slice refuses it.</summary>
+    public FlexBase.TuneRefusal? RefuseTunes;
     public ulong RadioHz;
 
     public FrequencyRowRig(ulong radioHz = 7_150_000)
@@ -80,7 +84,15 @@ internal sealed class FrequencyRowRig
             .Invoke(Window, null);
         Handlers = Window.FreqHandlers!;
         Handlers.GetRXFrequency = () => RadioHz;
-        Handlers.SetRXFrequency = hz => { Sent.Add(hz); RadioHz = hz; };
+        Handlers.SetRXFrequency = hz =>
+        {
+            Sent.Add(hz);
+            // As the rig's own setter does: say on this thread whether the set
+            // was admitted, and why not (FlexBase.VirtualRXFrequency).
+            SetRigStatic("t_tuneAdmitted", (bool?)(RefuseTunes == null));
+            SetRigStatic("t_tuneRefusal", RefuseTunes ?? FlexBase.TuneRefusal.None);
+            if (RefuseTunes == null) RadioHz = hz;
+        };
         Handlers.FormatFreq = FormatDial;
         // T shows the transmit frequency, as the app wires it (ApplicationEvents).
         Handlers.GetShowXmitFrequency = () => Rig.ShowingXmitFrequency;
@@ -102,6 +114,10 @@ internal sealed class FrequencyRowRig
         SetRigField("_TXVFO", 0);
         return slices;
     }
+
+    private static void SetRigStatic(string name, object? value) =>
+        (typeof(FlexBase).GetField(name, BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("FlexBase has no static " + name)).SetValue(null, value);
 
     /// <summary>Set one of the stand-in radio's private fields (its connection flag, its slice).</summary>
     public void SetRigField(string name, object value) =>

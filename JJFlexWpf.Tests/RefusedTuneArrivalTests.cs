@@ -114,7 +114,13 @@ public sealed class RefusedTuneArrivalTests
         // and the step says nothing, unless the radio is transmitting (#1419,
         // repair round 1: below).
         string src = Source("JJFlexWpf", "FreqOutHandlers.cs");
-        Assert.Contains("if (!TuneTo(newFreq)) { SayStepRefusedWhileTransmitting(); return; }", src, StringComparison.Ordinal);
+        // A plain step (no typed change pending) keeps the convention; only
+        // the one tune that ends a typed change says every refusal (#1429,
+        // repair round 1, FrequencyEntryRefusedStepTests).
+        string tuneFreqTo = Method(src, "private void TuneFreqTo(");
+        Assert.Contains("if (sayEveryRefusal) SayTuneRefused(\"the tuning step that ended a typed change\");", tuneFreqTo, StringComparison.Ordinal);
+        Assert.Contains("else SayStepRefusedWhileTransmitting();", tuneFreqTo, StringComparison.Ordinal);
+        Assert.Contains("TuneFreqTo(current, newFreq);", Method(src, "private void TuneFreq("), StringComparison.Ordinal);
         string tuneTo = Method(src, "private bool TuneTo(");
         Assert.Contains("return Rig?.TuneAdmittedHere != false;", tuneTo, StringComparison.Ordinal);
         Assert.DoesNotContain("Speak", tuneTo, StringComparison.Ordinal);

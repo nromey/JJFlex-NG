@@ -763,12 +763,23 @@ public class FreqOutHandlers
     /// for a band boundary. Also the one tune a tuning key sends during a
     /// typed change (Q10), whose step starts from the typed value.
     /// </summary>
-    private void TuneFreqTo(ulong current, ulong newFreq)
+    /// <param name="sayEveryRefusal">
+    /// True for the tune a tuning key sends for a typed change: a refusal is
+    /// said whatever its cause, the locked slice included. False for a plain
+    /// step, which keeps its own convention (a step refused on a locked slice
+    /// is silent; one refused while transmitting is said once per press).
+    /// </param>
+    private void TuneFreqTo(ulong current, ulong newFreq, bool sayEveryRefusal = false)
     {
         if (Rig == null || SetRXFrequency == null) return;
         // Spoken only when the rig admitted the tune (integration fix): a
         // locked or gone slice did not move, so its number is not said.
-        if (!TuneTo(newFreq)) { SayStepRefusedWhileTransmitting(); return; }
+        if (!TuneTo(newFreq))
+        {
+            if (sayEveryRefusal) SayTuneRefused("the tuning step that ended a typed change");
+            else SayStepRefusedWhileTransmitting();
+            return;
+        }
         if (_freqReadout)
         {
             SpeakTuningDebounced(FormatFreqForSpeech(newFreq));
@@ -1009,7 +1020,10 @@ public class FreqOutHandlers
         Show = ShowInFrequencyField,
         PutCaret = place => _window.FreqOut.SelectionStart = _window.FreqOut.GetFieldPosition("Freq") + place,
         Apply = SendTypedTune,
-        StepTune = TuneFreqTo,
+        // The one tune a tuning key sends for a typed change (Q10). Refused, it
+        // says why, whatever the cause: the typed change has already ended,
+        // so a silent refusal would lose it (repair round 1).
+        StepTune = (from, to) => TuneFreqTo(from, to, sayEveryRefusal: true),
         TypingSound = digit => EarconPlayer.PlayTypingSound(digit, TypingSound),
         // The entry is taken: the typewriter bell in mechanical mode, the
         // ding otherwise, as the Ctrl+F box plays (Q8). It claims nothing about
