@@ -1179,6 +1179,61 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    // ── Repair round seven, step 2: no tune carrier while a check holds the transmitter ──
+
+    private static string NotDuringCheck => Lexicon.Get("audio.tune.not_during_check");
+
+    [Fact]
+    public void During_a_low_power_check_holding_MOX_Homes_tune_the_Fix_tools_tune_and_the_ATU_start_nothing_and_are_refused()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Assert.True(b.Start(), "the low power check did not key: " + string.Join(" / ", b.Commands));
+            Assert.True(b.Ptt.IsTransmitting);                                    // positive control: the check holds MOX
+            Assert.True(b.Rig.CheckHoldsTransmitter);
+            typeof(FlexBase).GetField("_FlexTunerType", Any)!.SetValue(b.Rig, FlexBase.FlexTunerTypes.auto);
+            int from = b.Commands.Length;
+            var said = Listen();
+
+            // Home's Tune button, the menu and Ctrl+Shift+T all meet this door first.
+            Assert.True(ZeroPowerDoors.RefuseTunePress(b.Rig, "the tune carrier"));
+            b.Rig.TxTune = true;                                                  // and the setter refuses too
+            // The ATU tune: its door, then its setter.
+            ZeroPowerDoors.Forget();
+            Assert.True(ZeroPowerDoors.RefuseTunerStart(b.Rig, "the antenna tuner"));
+            b.Rig.FlexTunerOn = true;
+            // The Fix tool's tune check.
+            bool raised;
+            using (TransmitKillSwitch.Arm(b.Rig, "the transmitter check"))
+                raised = TransmitKillSwitch.RaiseCarrier(b.Rig, TransmitKillSwitch.Carrier.Tune);
+            b.R.RunQueued();
+
+            Assert.False(raised);
+            Assert.Equal(NotDuringCheck, TransmitKillSwitch.LastRaiseRefusal);
+            var after = b.Commands.Skip(from).ToArray();
+            Assert.DoesNotContain("transmit tune 1", after);
+            Assert.DoesNotContain("atu start", after);
+            Assert.DoesNotContain(after, c => c.StartsWith("xmit 1", StringComparison.Ordinal));
+            Assert.Contains(NotDuringCheck, said());
+            Assert.True(b.Ptt.IsTransmitting, "the check's own key was disturbed");
+        });
+    }
+
+    [Fact]
+    public void Control_with_no_check_the_tune_door_lets_the_press_through_and_tune_starts()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.Monitor, AudioCheckPowerModes.LowPower, lowPowerWatts: 10);
+            Assert.False(b.Rig.CheckHoldsTransmitter);
+            Assert.False(ZeroPowerDoors.RefuseTunePress(b.Rig, "the tune carrier"));
+            b.Rig.TxTune = true;
+            b.R.RunQueued();
+            Assert.Contains("transmit tune 1", b.Commands);
+        });
+    }
+
     // ── Repair round three, step 4: the radio's 0x50000043 ────────────────
 
     [Fact]

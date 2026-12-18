@@ -40,6 +40,7 @@ public sealed class ZeroPowerDoorsTests : IDisposable
     private bool _transmitAtZero = true, _tuneAtZero = true;
     private long _now = 1_000_000;
     private readonly List<string> _answers = new();
+    private readonly bool _callsignCheckWas = FlexBase.CallsignCheckOn;
 
     public ZeroPowerDoorsTests()
     {
@@ -60,6 +61,10 @@ public sealed class ZeroPowerDoorsTests : IDisposable
     public void Dispose()
     {
         ZeroPowerDoors.AtZeroOverride = null;
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = null;
+        ZeroPowerDoors.NoCallsignOverride = null;
+        ZeroPowerDoors.TeardownOverride = null;
+        FlexBase.CallsignCheckOn = _callsignCheckWas;
         ZeroPowerDoors.Answered = null;
         ZeroPowerDoors.Clock = () => Environment.TickCount64;
         ZeroPowerDoors.Forget();
@@ -531,6 +536,44 @@ public sealed class ZeroPowerDoorsTests : IDisposable
         _transmitAtZero = transmitAtZero;
         var main = Window();
         Assert.Equal(refused, (bool)typeof(MainWindow).GetMethod("TunerStartRefused", Any)!.Invoke(main, null)!);
+    }
+
+    // ── Repair round seven (#1444): a check holding the transmitter is said first ──
+
+    private static string NotDuringCheck => Lexicon.Get("audio.tune.not_during_check");
+
+    [Fact]
+    public void A_tune_press_while_a_check_holds_the_transmitter_says_the_checks_refusal_before_the_callsign_and_zero_tune_power()
+    {
+        FlexBase.CallsignCheckOn = true;
+        ZeroPowerDoors.NoCallsignOverride = rig => true;          // no callsign either
+        _tuneAtZero = true;                                        // and tune power at zero
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = rig => ReferenceEquals(rig, _rig);
+        bool refused = false;
+        Assert.Equal(new[] { NotDuringCheck }, Said(() => refused = ZeroPowerDoors.RefuseTunePress(_rig, "the tune carrier")));
+        Assert.True(refused);
+    }
+
+    [Fact]
+    public void A_tuner_start_while_a_check_holds_the_transmitter_says_the_checks_refusal_before_a_teardowns()
+    {
+        ZeroPowerDoors.TeardownOverride = rig => true;
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = rig => ReferenceEquals(rig, _rig);
+        var main = Window();
+        bool refused = false;
+        Assert.Equal(new[] { NotDuringCheck },
+            Said(() => refused = (bool)typeof(MainWindow).GetMethod("TunerStartRefused", Any)!.Invoke(main, null)!));
+        Assert.True(refused);
+    }
+
+    [Fact]
+    public void Control_with_no_check_holding_the_tune_press_is_asked_as_before()
+    {
+        Keyable();
+        ZeroPowerDoors.CheckHoldsTransmitterOverride = rig => false;
+        Assert.False(ZeroPowerDoors.RefuseTunePress(_rig, "the tune carrier"));
+        _tuneAtZero = true;
+        Assert.Equal(new[] { Tune }, Said(() => ZeroPowerDoors.RefuseTunePress(_rig, "the tune carrier")));
     }
 
     [Fact]

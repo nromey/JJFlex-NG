@@ -193,6 +193,24 @@ public sealed class CheckPowerClaim
     private static readonly System.Collections.Generic.List<CheckPowerClaim> s_live = new();
 
     /// <summary>
+    /// An open claim of a check on <paramref name="radio"/> (of
+    /// <paramref name="rig"/>, or of any rig when null) and
+    /// <paramref name="connection"/>, or null (#1444, repair round seven): the
+    /// check is starting its transmitter or holds it, so no tune carrier
+    /// starts (<see cref="FlexBase.CheckHoldingTransmitterWhy"/>). A claim is
+    /// open from its opening until it is released or closed by its key's run.
+    /// </summary>
+    internal static CheckPowerClaim? OpenOn(Radio radio, FlexBase? rig, object connection)
+    {
+        lock (s_live)
+            return s_live.Find(c => ReferenceEquals(c.Radio, radio) && (rig == null || ReferenceEquals(c._rig, rig))
+                                    && ReferenceEquals(c.Connection, connection) && Volatile.Read(ref c._state) != 2);
+    }
+
+    /// <summary>The rig whose check this claim is.</summary>
+    internal FlexBase Rig => _rig;
+
+    /// <summary>
     /// A command that may change transmit or tune power is about to be handed to
     /// <paramref name="radio"/>'s transport (#1444, repair round three): every live
     /// claim on that radio breaks unless the command writes exactly what it holds.
@@ -1123,6 +1141,15 @@ public partial class FlexBase
     internal static int SendReplyCommandNoticed(Radio radio, ReplyHandler handler, string command,
         string route, bool whateverItWrites = false)
     {
+        // A raw tune start is not sent while a check holds the transmitter
+        // (#1444, repair round seven): the one gate at the rig, for a path that
+        // reaches no setter.
+        if (IsRawTuneStart(command) && CheckHoldingTransmitterWhyOn(radio, null) is { } held)
+        {
+            Tracing.TraceLine("Not sent while an Audio Check holds the transmitter (" + held + "): " + route + ": " + command.Trim(),
+                System.Diagnostics.TraceLevel.Warning);
+            return 0;
+        }
         CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites);
         return radio.SendReplyCommand(handler, command);
     }

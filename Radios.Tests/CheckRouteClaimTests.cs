@@ -618,6 +618,124 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.False(TransmitRouteReports.IsAnotherClients(OtherClient, 0));
     }
 
+    // ── A check holds the transmitter: no tune carrier starts (#1444, repair round seven) ──
+    //
+    // Codex's tenth recheck: a tune carrier, at the TUNE power, could start
+    // while a check started or held the transmitter, from every door but the
+    // check's own window. One gate at the rig: the TxTune and FlexTunerOn
+    // setters, their queued writes at the run, the kill switch's tune carrier
+    // (the Fix tool's tune check) and a raw tune start sent noticed. Stopping
+    // is never refused.
+
+    private static bool TuneStarted(RouteRadio r, int from) =>
+        r.Commands.Skip(from).Any(c => c == "transmit tune 1" || c == "atu start" || c == "xmit 1");
+
+    /// <summary>The automatic tuner, as an 8600 with its ATU reports it.</summary>
+    private static void AutoTuner(RouteRadio r) => Field(r.Rig, "_FlexTunerType", FlexBase.FlexTunerTypes.auto);
+
+    [Fact]
+    public async Task While_a_checks_claim_is_open_no_tune_carrier_or_tuner_start_goes_out_from_any_door()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        Assert.NotNull(r.Rig.LoopbackPowerClaim);
+        Assert.True(r.Rig.CheckHoldsTransmitter, "the check's open claim was not read as holding the transmitter");
+        AutoTuner(r);
+        int from = r.Commands.Count;
+
+        r.Rig.TxTune = true;                                                    // Home's Tune button, menu, Ctrl+Shift+T
+        r.Rig.FlexTunerOn = true;                                               // the ATU tune
+        bool raised;
+        using (TransmitKillSwitch.Arm(r.Rig, "the transmitter check"))         // the Fix tool's tune check
+            raised = TransmitKillSwitch.RaiseCarrier(r.Rig, TransmitKillSwitch.Carrier.Tune);
+        int raw = FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "transmit tune 1", "a raw route");
+        r.Drain();
+
+        Assert.False(raised, "the Fix tool's tune carrier was raised during a check");
+        Assert.Equal(FlexBase.CheckHoldsTransmitterRefusal, TransmitKillSwitch.LastRaiseRefusal);
+        Assert.Equal(0, raw);
+        Assert.False(r.Rig.FlexTunerOn, "the tuner's latch was left set by a refused start");
+        Assert.False(TuneStarted(r, from), "a tune start went out during the check: " + string.Join(" / ", r.Commands.Skip(from)));
+    }
+
+    [Fact]
+    public void A_tune_or_tuner_start_queued_before_the_check_opened_is_held_at_its_run()
+    {
+        using var r = new RouteRadio("AU-520");
+        AutoTuner(r);
+        int from = r.Commands.Count;
+        r.Rig.TxTune = true;            // queued, not yet run
+        r.Rig.FlexTunerOn = true;
+        var radio = r.C.F.Vendor.Radio;
+        var claim = new CheckPowerClaim(r.Rig, radio, radio.CurrentCommandConnection, "a check starting");
+        try
+        {
+            r.Drain();
+            Assert.False(TuneStarted(r, from), "a tune start queued before the check ran during it: " + string.Join(" / ", r.Commands.Skip(from)));
+            Assert.False(r.Rig.FlexTunerOn);
+        }
+        finally { claim.Close(); }
+    }
+
+    [Fact]
+    public async Task While_the_checks_own_key_is_on_the_air_no_tune_carrier_starts_and_after_its_off_one_does()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+        using (r.Rig.KeyBoundToPowerClaim(claim)) r.Rig.Transmit = true;
+        r.Drain();
+        Assert.Contains("xmit 1", r.Commands);                                  // positive control: the check keyed
+        Assert.True(r.Rig.CheckHoldsTransmitter, "the check's key on the air was not read as holding the transmitter");
+
+        int from = r.Commands.Count;
+        r.Rig.TxTune = true;
+        r.Drain();
+        Assert.DoesNotContain("transmit tune 1", r.Commands.Skip(from));
+
+        r.Rig.Transmit = false;
+        r.Drain();
+        Assert.False(r.Rig.CheckHoldsTransmitter, "the hold outlived the check key's off");
+    }
+
+    [Fact]
+    public async Task Control_stopping_a_tune_carrier_during_a_check_is_never_refused()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.Loopback());
+        Assert.True(r.Rig.CheckHoldsTransmitter);
+        Field(r.C.F.Vendor.Radio, "_txTune", true);       // a tune carrier is up
+        int from = r.Commands.Count;
+        r.Rig.TxTune = false;
+        r.Drain();
+        Assert.Contains("transmit tune 0", r.Commands.Skip(from));
+        int raw = FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "transmit tune 0", "a raw route");
+        Assert.NotEqual(0, raw);
+    }
+
+    [Fact]
+    public void Control_tune_with_no_check_starts()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.False(r.Rig.CheckHoldsTransmitter);
+        int from = r.Commands.Count;
+        r.Rig.TxTune = true;
+        r.Drain();
+        Assert.Contains("transmit tune 1", r.Commands.Skip(from));
+    }
+
+    [Theory]
+    [InlineData("transmit tune 1", true)]
+    [InlineData("transmit tune on", true)]
+    [InlineData("transmit tune=1", true)]
+    [InlineData("  ATU START ", true)]
+    [InlineData("transmit tune 0", false)]
+    [InlineData("transmit set tunepower=10", false)]
+    [InlineData("atu bypass", false)]
+    public void What_a_raw_tune_start_is(string command, bool start) =>
+        Assert.Equal(start, FlexBase.IsRawTuneStart(command));
+
     // ── What a route command is ───────────────────────────────────────────
 
     [Theory]

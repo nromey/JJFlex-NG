@@ -411,7 +411,9 @@ public sealed class CallsignGateTests : IDisposable
 
         string doors = Src("JJFlexWpf/ZeroPowerDoors.cs");
         Assert.Contains("=> RefuseNoCallsign(rig, door, afterMenu) || RefuseTransmit(rig, door, afterMenu);", doors, StringComparison.Ordinal);
-        Assert.Contains("=> RefuseNoCallsign(rig, door, afterMenu) || RefuseTune(rig, door, afterMenu);", doors, StringComparison.Ordinal);
+        // A check holding the transmitter is asked first (#1444, repair round
+        // seven): its refusal is the true reason when a check holds it.
+        Assert.Contains("=> RefuseCheckHoldsTransmitter(rig, door, afterMenu)\n        || RefuseNoCallsign(rig, door, afterMenu) || RefuseTune(rig, door, afterMenu);", doors, StringComparison.Ordinal);
         Assert.Contains("FlexBase.NoCallsignRefusal", doors, StringComparison.Ordinal);
 
         // Every operator door that keys asks the keying form; only the slice
