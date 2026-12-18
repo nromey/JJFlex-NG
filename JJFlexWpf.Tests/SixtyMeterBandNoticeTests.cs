@@ -111,7 +111,10 @@ public sealed class SixtyMeterBandNoticeTests
         string text = Source("JJFlexWpf", "MainWindow.xaml.cs");
         int nav = text.IndexOf("public void SixtyMeterChannelNavigate(int direction)", StringComparison.Ordinal);
         Assert.True(nav > 0);
-        string body = text.Substring(nav, 2500);
+        // The whole method, not a fixed width: a fixed width read more or less
+        // of it by the file's line endings, and failed on a CRLF checkout once
+        // the steps 6 to 8 repair round (repair 4) added a few lines.
+        string body = text.Substring(nav, text.IndexOf("#endregion", nav, StringComparison.Ordinal) - nav);
         int tune = body.IndexOf("RigControl.Frequency = stop.FrequencyHz;", StringComparison.Ordinal);
         int note = body.IndexOf("_freqOutHandlers?.FollowChannelStop(stop.FrequencyHz, RigControl.RXFrequency);", StringComparison.Ordinal);
         Assert.True(tune > 0 && note > tune, "a 60 m channel stop tunes without telling the band notices");
