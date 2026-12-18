@@ -398,6 +398,53 @@ public sealed class UnaskedTuneRiseTests : IDisposable
     }
 
     /// <summary>
+    /// The same with no new rise of the flag (#1455 repair round 5, Codex's
+    /// unasked recheck 4's replay): the radio ended our tune with its
+    /// interlock and never lowered the flag, so the cache still reads high
+    /// when another station keys its Tune over it, and there is no rising
+    /// edge to hold as theirs. The interlock positively names them keyed, so
+    /// the fresh Tune's no-op is over their carrier: it continues nothing of
+    /// ours, and the earlier off stays owed and goes out once they have gone.
+    /// </summary>
+    [Fact]
+    public void A_no_op_tune_over_their_carrier_with_no_new_flag_rise_leaves_an_earlier_owed_off_owed()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: our ON at the bytes
+        Interlock("TRANSMITTING", Ours);
+        Interlock("UNKEY_REQUESTED", Ours);
+        Interlock("READY", Ours, "");
+        Assert.True(_c.F.Vendor.Radio.TXTune, "control: the flag was never lowered");
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Rig.TxTune = false;                                   // our off, queued
+        Rig.TxTune = true;                                    // a fresh Tune, queued behind it
+        Assert.Equal(2, Rig.q.Count);
+        Interlock("PTT_REQUESTED", Theirs);
+        TheirTuneFlag(true);                                  // repeated: no edge
+        Interlock("TRANSMITTING", Theirs);
+        Assert.False(Rig.TuneRiseHeldAsNotOurs, "control: no rise to hold");
+        Assert.NotNull(Rig.AnotherStationsCarrier(_c.F.Vendor.Radio));   // control: positively theirs
+
+        Rig.RunQueuedItem(Rig.q.Dequeue());                   // our off: refused over their carrier
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(1, Rig.OwedOwnReleases);                 // control: a real owed off
+        Rig.RunQueuedItem(Rig.q.Dequeue());                   // the fresh Tune: the flag up, FlexLib writes nothing
+        Assert.Equal(1, Sent("transmit tune 1"));            // only our earlier one, ever
+        Assert.Equal(0, Sent("transmit tune 0"));            // nothing over their carrier
+        Assert.False(Asked());
+        Assert.Equal(1, Rig.OwedOwnReleases);
+
+        TheirTuneFlag(false);
+        Interlock("UNKEY_REQUESTED", Theirs);
+        Assert.Equal(0, Sent("transmit tune 0"));            // still theirs
+        Interlock("READY", 0, "");
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // the owed off, once their carrier has gone
+        Assert.Equal(1, Sent("transmit tune 1"));
+    }
+
+    /// <summary>
     /// A Tune the command queue refuses, or accepts and then drops unrun when
     /// it closes (repair round 4, Codex's unasked recheck 3): neither runs
     /// the item, so its request ends here, by its ON's number. Nothing was

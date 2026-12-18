@@ -292,7 +292,13 @@ namespace Radios
                         // Our tune ON goes out when the cache read off; a report may
                         // clear the cache again at once, so the request is what counts.
                         bool wasOn = radio.TXTune;
-                        overATuneNotOurs = wasOn && TuneRiseHeldAsNotOurs;
+                        // Or over a carrier the interlock positively names as
+                        // another client's, with no new rise of the flag to
+                        // hold (#1455 repair round 5, Codex's unasked recheck
+                        // 4): a cache left high by our radio-ended tune is
+                        // then their tune's, and a no-op over it continues
+                        // nothing of ours and must not consume an owed off.
+                        overATuneNotOurs = wasOn && (TuneRiseHeldAsNotOurs || AnotherStationsCarrier(radio) != null);
                         // Whether it really went out (repair round 10, B16), and
                         // at its bytes whether its NotKeyed answer came first
                         // (#1442): one decision with the revocation.
