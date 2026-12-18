@@ -32,8 +32,10 @@ namespace Radios;
 /// kept, deterministically: the row saved under the mode the operator's own
 /// settings file last recorded, when that can still be read, and otherwise the
 /// Modern row. Both rows are traced; the row that gives way goes back to its
-/// built-in key rather than vanishing. Rows for commands that no longer exist
-/// (the retired tuning-mode toggle, 116) never take part.
+/// built-in key rather than vanishing, unless another row live beside it
+/// already holds that key: the operator's own keys come first, so then it is
+/// left with no key, and the trace says which row holds it. Rows for commands
+/// that no longer exist (the retired tuning-mode toggle, 116) never take part.
 /// </para>
 /// </remarks>
 public static class RetiredKeyScopes
@@ -183,6 +185,13 @@ public static class RetiredKeyScopes
     /// </param>
     /// <param name="isCommand">Whether an id is still a command. Rows that are not never take part.</param>
     /// <param name="builtInKey">A command's built-in key, which a row that gives way goes back to.</param>
+    /// <param name="liveTogether">
+    /// Whether two rows can be live at the same moment, judged on the scopes
+    /// the load will actually give them (the key map's own
+    /// <c>ScopesCollide</c>: Global is live beside everything). A row that
+    /// gives way goes back to its built-in key only when no other row live
+    /// beside it already holds that key.
+    /// </param>
     /// <returns>
     /// The rows to load: a command named twice keeps one row; a key two
     /// commands shared across the old modes stays with one of them. Each
@@ -190,7 +199,7 @@ public static class RetiredKeyScopes
     /// </returns>
     public static KeyDefType[] Settle(KeyDefType[] items, Func<string?> recordedModeOf,
         Func<CommandValues, bool> isCommand, Func<CommandValues, Keys> builtInKey,
-        Action<string> trace)
+        Func<KeyDefType, KeyDefType, bool> liveTogether, Action<string> trace)
     {
         if (items == null) return Array.Empty<KeyDefType>();
         if (!items.Any(r => r?.RetiredScopeName != null)) return items;
@@ -243,8 +252,11 @@ public static class RetiredKeyScopes
             }
         }
 
-        // One key on two commands, where the old modes kept them apart.
+        // One key on two commands, where the old modes kept them apart. Decide
+        // every winner first, then send the losers home, so a loser's new key
+        // never joins a comparison it was not part of.
         var live = keep.Where(r => isCommand(r.Id) && r.Key != Keys.None).ToList();
+        var losers = new List<(KeyDefType loser, KeyDefType winner, KeyDefType a, KeyDefType b)>();
         for (int a = 0; a < live.Count; a++)
         {
             for (int b = a + 1; b < live.Count; b++)
@@ -258,13 +270,47 @@ public static class RetiredKeyScopes
 
                 var winner = Rank(ra) <= Rank(rb) ? ra : rb;
                 var loser = ReferenceEquals(winner, ra) ? rb : ra;
-                Keys back = builtInKey(loser.Id);
-                if (back == winner.Key) back = Keys.None;
-                trace("KeyCommands: " + winner.Key + " was " + Describe(ra) + " and " + Describe(rb)
-                    + "; it stays with " + Describe(winner) + ", and " + loser.Id
-                    + " goes back to its built-in key (" + back + ").");
-                loser.Key = back;
+                if (losers.Any(l => ReferenceEquals(l.loser, loser))) continue;
+                losers.Add((loser, winner, ra, rb));
             }
+        }
+
+        // The keys the losers give up are no longer theirs while their way
+        // home is judged.
+        var leaving = new HashSet<KeyDefType>(losers.Select(l => l.loser));
+        foreach (var (loser, winner, ra, rb) in losers)
+        {
+            Keys contested = loser.Key;
+            Keys back = builtInKey(loser.Id);
+            KeyDefType? holder = null;
+            if (back != Keys.None)
+            {
+                // The operator's own keys come first: a built-in key another
+                // live row already holds is not free, whoever holds it.
+                holder = keep.FirstOrDefault(r => !ReferenceEquals(r, loser) && !leaving.Contains(r)
+                    && isCommand(r.Id) && r.Key == back && liveTogether(loser, r));
+            }
+
+            string where;
+            if (back == Keys.None)
+            {
+                where = "it has no built-in key, so it is left with no key";
+            }
+            else if (holder != null)
+            {
+                where = "its built-in key " + back + " is already " + Describe(holder)
+                    + ", so it is left with no key";
+                back = Keys.None;
+            }
+            else
+            {
+                where = "it goes back to its built-in key (" + back + ")";
+            }
+
+            trace("KeyCommands: " + contested + " was " + Describe(ra) + " and " + Describe(rb)
+                + "; it stays with " + Describe(winner) + ", and " + loser.Id + " gives it up: " + where + ".");
+            loser.Key = back;
+            leaving.Remove(loser);
         }
 
         return keep.ToArray();

@@ -77,9 +77,14 @@ public class RetiredKeyScopesTests
     private static KeyDefType RowOf(int id, Keys key, string? retired) =>
         new(key, (CommandValues)id, KeyScope.Radio) { RetiredScopeName = retired };
 
+    // The key map's own rule (KeyCommands.ScopesCollide): one scope beside
+    // itself, and Global beside everything.
+    private static bool LiveTogether(KeyDefType a, KeyDefType b) =>
+        a.Scope == b.Scope || a.Scope == KeyScope.Global || b.Scope == KeyScope.Global;
+
     private static KeyDefType[] Settle(KeyDefType[] rows, string? recorded, List<string>? trace = null) =>
         RetiredKeyScopes.Settle(rows, () => recorded, id => (int)id != 116,
-            id => (int)id == 2 ? Keys.F5 : Keys.None, s => trace?.Add(s));
+            id => (int)id == 2 ? Keys.F5 : Keys.None, LiveTogether, s => trace?.Add(s));
 
     [Fact]
     public void A_map_with_no_retired_row_is_returned_untouched_and_never_asks_the_operator_file()
@@ -87,7 +92,7 @@ public class RetiredKeyScopesTests
         var rows = new[] { RowOf(1, Keys.F21, null), RowOf(2, Keys.F21, null) };
         bool asked = false;
         var settled = RetiredKeyScopes.Settle(rows, () => { asked = true; return null; },
-            _ => true, _ => Keys.None, _ => { });
+            _ => true, _ => Keys.None, LiveTogether, _ => { });
         Assert.Same(rows, settled);
         Assert.False(asked);
     }
@@ -142,6 +147,63 @@ public class RetiredKeyScopesTests
         var rows = new[] { RowOf(116, Keys.F21, "Classic"), RowOf(2, Keys.F21, "Modern") };
         var settled = Settle(rows, "Classic");
         Assert.Equal(Keys.F21, settled.Single(r => (int)r.Id == 2).Key);
+    }
+
+    // Repair round 2 (the sweep recheck's blocker 1): the row that gives way
+    // goes home only to a key nobody live beside it already holds.
+
+    [Theory]
+    [InlineData(KeyScope.Radio)]
+    [InlineData(KeyScope.Global)]
+    public void A_loser_whose_built_in_key_is_held_is_left_with_no_key(KeyScope holderScope)
+    {
+        var trace = new List<string>();
+        // Command 2 loses F21 (Classic recorded) and its built-in key is F5,
+        // which the operator gave to command 3.
+        var rows = new[]
+        {
+            RowOf(1, Keys.F21, "Classic"), RowOf(2, Keys.F21, "Modern"),
+            new KeyDefType(Keys.F5, (CommandValues)3, holderScope),
+        };
+
+        var settled = Settle(rows, "Classic", trace);
+
+        Assert.Equal(Keys.F21, settled.Single(r => (int)r.Id == 1).Key);
+        Assert.Equal(Keys.None, settled.Single(r => (int)r.Id == 2).Key);
+        Assert.Equal(Keys.F5, settled.Single(r => (int)r.Id == 3).Key);
+        Assert.Contains(trace, t => t.Contains("F5") && t.Contains("already") && t.Contains("no key")
+            && t.Contains("(" + holderScope + ")"));
+    }
+
+    [Fact]
+    public void A_loser_goes_home_beside_a_row_that_is_never_live_with_it()
+    {
+        // Logging rows are never live beside Radio rows, so F5 is free for it.
+        var rows = new[]
+        {
+            RowOf(1, Keys.F21, "Classic"), RowOf(2, Keys.F21, "Modern"),
+            new KeyDefType(Keys.F5, (CommandValues)3, KeyScope.Logging),
+        };
+
+        var settled = Settle(rows, "Classic");
+
+        Assert.Equal(Keys.F5, settled.Single(r => (int)r.Id == 2).Key);
+        Assert.Equal(Keys.F5, settled.Single(r => (int)r.Id == 3).Key);
+    }
+
+    [Fact]
+    public void A_retired_command_on_the_built_in_key_holds_nothing()
+    {
+        // 116 no longer exists, so its old row does not keep the loser out.
+        var rows = new[]
+        {
+            RowOf(1, Keys.F21, "Classic"), RowOf(2, Keys.F21, "Modern"),
+            new KeyDefType(Keys.F5, (CommandValues)116, KeyScope.Radio),
+        };
+
+        var settled = Settle(rows, "Classic");
+
+        Assert.Equal(Keys.F5, settled.Single(r => (int)r.Id == 2).Key);
     }
 
     private static string OperatorFile(bool isDefault, string? uiMode) =>

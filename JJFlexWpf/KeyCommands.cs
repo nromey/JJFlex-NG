@@ -2779,6 +2779,7 @@ public class KeyCommands
                 () => _context.GetRetiredTuningMode(),
                 id => Lookup(id) != null,
                 id => GetDefaultKey(id)?.Key ?? Keys.None,
+                (a, b) => ScopesCollide(EffectiveScopeOf(a), EffectiveScopeOf(b)),
                 msg => Tracing.TraceLine(msg, System.Diagnostics.TraceLevel.Warning));
 
             bool repairedCleanly = RepairSlippedKeyMap(kData.Items);
@@ -2972,26 +2973,33 @@ public class KeyCommands
             var t = Lookup(def.Id);
             if (t != null)
             {
-                // Migrate legacy KeyDefs.xml: if a key was saved without scope info it
-                // deserializes as Global (the field default). When the command's built-in
-                // default scope is NOT Global, honour the built-in scope.
-                var effectiveScope = def.Scope;
+                var effectiveScope = EffectiveScopeOf(def);
                 var effectiveKey = def.Key;
                 var builtIn = GetDefaultKey(def.Id);
 
-                if (effectiveScope == KeyScope.Global)
-                {
-                    if (builtIn != null && builtIn.Scope != KeyScope.Global)
-                        effectiveScope = builtIn.Scope;
-                }
-
                 // BUG-014 contamination guard: if the file has Keys.None but the
                 // built-in default has a real binding, preserve the default.
+                // Not when another row live beside it already holds that key
+                // (#1430, repair round 2): putting the default back there makes
+                // the table advertise and save two commands on one key while
+                // the dispatch map, which refuses the second, runs only one.
+                // A key the operator gave to another command, a row a settled
+                // old key map left with no key, a key taken in the Keys editor:
+                // the holder keeps it and this command stays unbound.
                 if (effectiveKey == Keys.None && builtIn != null && builtIn.Key != Keys.None)
                 {
-                    effectiveKey = builtIn.Key;
-                    restoredDefaults = true;
-                    _context.Trace("SetValues:restored default key for " + def.Id + " = " + effectiveKey);
+                    var holder = HolderBeside(builtIn.Key, effectiveScope, def.Id, defs);
+                    if (holder != null)
+                    {
+                        _context.Trace("KeyCommands: " + def.Id + " has no key and its built-in key "
+                            + builtIn.Key + " is held by " + holder + "; it stays unbound.");
+                    }
+                    else
+                    {
+                        effectiveKey = builtIn.Key;
+                        restoredDefaults = true;
+                        _context.Trace("SetValues:restored default key for " + def.Id + " = " + effectiveKey);
+                    }
                 }
 
                 t.KeyDef.Key = effectiveKey;
@@ -3004,6 +3012,48 @@ public class KeyCommands
 
         if (wrt || restoredDefaults)
             Write();
+    }
+
+    /// <summary>
+    /// The scope a saved row loads under. Migrates legacy KeyDefs.xml: a key
+    /// saved without scope info deserializes as Global (the field default), so
+    /// when the command's built-in default scope is NOT Global, the built-in
+    /// scope is honoured.
+    /// </summary>
+    private KeyScope EffectiveScopeOf(KeyDefType def)
+    {
+        if (def.Scope == KeyScope.Global)
+        {
+            var builtIn = GetDefaultKey(def.Id);
+            if (builtIn != null && builtIn.Scope != KeyScope.Global)
+                return builtIn.Scope;
+        }
+        return def.Scope;
+    }
+
+    /// <summary>
+    /// The command already holding <paramref name="key"/> in a scope live
+    /// beside <paramref name="scope"/>: one in the dispatch map, or a row of
+    /// <paramref name="defs"/> that will load onto it. Null when it is free.
+    /// </summary>
+    private CommandValues? HolderBeside(Keys key, KeyScope scope, CommandValues forId, KeyDefType[] defs)
+    {
+        if (KeyDictionary.TryGetValue(key, out var entries))
+        {
+            foreach (var e in entries)
+            {
+                if (e.KeyDef.Id != forId && ScopesCollide(scope, e.Scope))
+                    return e.KeyDef.Id;
+            }
+        }
+        foreach (var other in defs)
+        {
+            if (other == null || other.Id == forId || other.Key != key) continue;
+            if (Lookup(other.Id) == null) continue;
+            if (ScopesCollide(scope, EffectiveScopeOf(other)))
+                return other.Id;
+        }
+        return null;
     }
 
     /// <summary>
@@ -3133,11 +3183,30 @@ public class KeyCommands
         bool needWrite = false;
         foreach (var item in _keydefDictionary.Values)
         {
+            if (checkDict.ContainsKey(item.KeyDef.Id)) continue;
+
+            // SetValues leaves an empty row empty when its built-in key is
+            // held (#1430, repair round 2). SmartMergeDefaults may since have
+            // cleared that holder as a stale binding, precisely so this
+            // command can take its key over; give it the key now that it is
+            // free, so the key is never left running nothing.
+            if (item.KeyDef.Key == Keys.None)
+            {
+                var builtIn = GetDefaultKey(item.KeyDef.Id);
+                if (builtIn != null && builtIn.Key != Keys.None
+                    && HolderBeside(builtIn.Key, item.Scope, item.KeyDef.Id, Array.Empty<KeyDefType>()) == null)
+                {
+                    item.KeyDef.Key = builtIn.Key;
+                    _context.Trace("KeyCommands: " + item.KeyDef.Id + " takes its built-in key "
+                        + builtIn.Key + ", free again.");
+                }
+            }
+
             // Only a command that actually gains a key changes the map. An
             // unbound command is never in KeyDictionary, so before #1430's
             // repair round every unbound command read as "new" and every load
             // of every saved map rewrote the file, needed or not.
-            if (!checkDict.ContainsKey(item.KeyDef.Id) && AddToKeyDictionary(item))
+            if (AddToKeyDictionary(item))
             {
                 needWrite = true;
                 _context.Trace("KeyCommands:merged new item:" + item.KeyDef.Id + " " + item.KeyDef.Key);

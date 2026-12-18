@@ -214,4 +214,171 @@ public sealed class OldKeyMapScopesTests : IDisposable
         Assert.Null(keys.Lookup(other));
         Assert.Equal(Keys.F23, keys.Lookup(CommandValues.SpeakContextHelp)!.KeyDef.Key);
     }
+    // ── Repair round 2, blocker 1 of the sweep recheck ──────────────────
+    // A row that gives way goes back to its built-in key only when nothing
+    // live beside it holds that key, and nothing puts it back later.
+
+    /// <summary>
+    /// Every command the table shows on a key is the one the dispatch map holds
+    /// there, so what the Keys editor and the saved file say is what runs.
+    /// </summary>
+    private static void AssertTableAgreesWithDispatch(KeyCommands keys)
+    {
+        foreach (var e in keys.CurrentKeys())
+        {
+            if (e.KeyDef.Key == Keys.None) continue;
+            Assert.True(keys.KeyDictionary.TryGetValue(e.KeyDef.Key, out var held)
+                    && held.Any(h => h.KeyDef.Id == e.KeyDef.Id),
+                e.KeyDef.Id + " is shown on " + e.KeyDef.Key + " but does not run from it.");
+        }
+    }
+
+    private XDocument OldModesOnF21WithSetFreqOnF2(Keys showFreqKey = Keys.F21, bool setFreqOnF2 = true)
+    {
+        var doc = CurrentShapedFile();
+        SetKey(doc, CommandValues.ShowFreq, showFreqKey);
+        SetScope(doc, CommandValues.ShowFreq, "Classic");
+        SetKey(doc, CommandValues.ShowMemory, showFreqKey);
+        SetScope(doc, CommandValues.ShowMemory, "Modern");
+        // ShowFreq's built-in key is F2. In both old modes F2 was free, since
+        // ShowFreq sat on F21, so the operator gave it to SetFreq.
+        if (setFreqOnF2) SetKey(doc, CommandValues.SetFreq, Keys.F2);
+        return doc;
+    }
+
+    [Theory]
+    [InlineData("Modern")]
+    [InlineData(null)]
+    public void A_loser_never_takes_a_key_the_operator_gave_another_command(string? recorded)
+    {
+        Save(OldModesOnF21WithSetFreqOnF2());
+
+        var keys = Load(recorded);
+
+        Assert.Equal(CommandValues.ShowMemory, keys.Lookup(Keys.F21)!.KeyDef.Id);
+        Assert.Equal(CommandValues.SetFreq, keys.Lookup(Keys.F2)!.KeyDef.Id);
+        Assert.Equal(Keys.None, keys.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+        Assert.Equal(Keys.F23, keys.Lookup(CommandValues.SpeakContextHelp)!.KeyDef.Key);
+        AssertTableAgreesWithDispatch(keys);
+    }
+
+    [Fact]
+    public void A_loser_left_with_no_key_stays_so_through_a_save_and_a_reload()
+    {
+        Save(OldModesOnF21WithSetFreqOnF2());
+
+        var keys = Load("Modern");
+        Assert.True(keys.ApplyBinding(CommandValues.ToggleLoggingMode, Keys.F22, false));
+
+        var onDisk = ReadBack();
+        Assert.Equal(Keys.F2, KeyOnDisk(onDisk, CommandValues.SetFreq));
+        Assert.Equal(Keys.None, KeyOnDisk(onDisk, CommandValues.ShowFreq));
+        Assert.Equal(Keys.F21, KeyOnDisk(onDisk, CommandValues.ShowMemory));
+        Assert.Single(onDisk.Items!, r => r.Key == Keys.F2);
+
+        _trace.Clear();
+        var again = Load();
+        Assert.Equal(CommandValues.SetFreq, again.Lookup(Keys.F2)!.KeyDef.Id);
+        Assert.Equal(Keys.None, again.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+        Assert.Equal(CommandValues.ShowMemory, again.Lookup(Keys.F21)!.KeyDef.Id);
+        Assert.Contains(_trace, t => t.Contains("ShowFreq") && t.Contains("held by SetFreq"));
+        AssertTableAgreesWithDispatch(again);
+    }
+
+    [Fact]
+    public void A_loser_never_shadows_a_Global_key_the_operator_chose()
+    {
+        // A Global row is live beside a Radio row. Were ShowFreq (Radio) put
+        // back on F2, the Radio row would win F2 over the operator's Global key.
+        var doc = OldModesOnF21WithSetFreqOnF2();
+        SetKey(doc, CommandValues.SetFreq, Keys.F | Keys.Control);
+        SetKey(doc, CommandValues.SpeakContextHelp, Keys.F2);
+        Save(doc);
+
+        var keys = Load("Modern");
+
+        Assert.Equal(CommandValues.SpeakContextHelp, keys.Lookup(Keys.F2)!.KeyDef.Id);
+        Assert.Equal(Keys.None, keys.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+        AssertTableAgreesWithDispatch(keys);
+
+        Assert.True(keys.ApplyBinding(CommandValues.ToggleLoggingMode, Keys.F22, false));
+        var again = Load();
+        Assert.Equal(CommandValues.SpeakContextHelp, again.Lookup(Keys.F2)!.KeyDef.Id);
+        Assert.Equal(Keys.None, again.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+        AssertTableAgreesWithDispatch(again);
+    }
+
+    [Fact]
+    public void A_loser_whose_built_in_key_is_the_winners_stays_unbound()
+    {
+        // Both old rows on F2, ShowFreq's own built-in key. SetFreq (Modern)
+        // keeps it; the guard that restores an empty row's default must not
+        // give it back to ShowFreq, which comes first in the file.
+        var doc = CurrentShapedFile();
+        SetKey(doc, CommandValues.ShowFreq, Keys.F2);
+        SetScope(doc, CommandValues.ShowFreq, "Classic");
+        SetKey(doc, CommandValues.SetFreq, Keys.F2);
+        SetScope(doc, CommandValues.SetFreq, "Modern");
+        Save(doc);
+
+        var keys = Load("Modern");
+
+        Assert.Equal(CommandValues.SetFreq, keys.Lookup(Keys.F2)!.KeyDef.Id);
+        Assert.Equal(Keys.None, keys.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+        AssertTableAgreesWithDispatch(keys);
+    }
+
+    [Fact]
+    public void A_settled_key_the_untracked_default_rule_strips_is_never_left_dead()
+    {
+        // The winner here, ShowMemory, has no built-in key, and SmartMergeDefaults
+        // already clears such a command from another command's built-in key on
+        // every load (main does the same). Which command ends on F2 is that
+        // older rule's, filed for the register; this pins only that F2 is not
+        // left running nothing and that what the table shows is what runs.
+        Save(OldModesOnF21WithSetFreqOnF2(showFreqKey: Keys.F2, setFreqOnF2: false));
+
+        var keys = Load("Modern");
+
+        Assert.NotNull(keys.Lookup(Keys.F2));
+        AssertTableAgreesWithDispatch(keys);
+        var again = Load();
+        Assert.NotNull(again.Lookup(Keys.F2));
+        AssertTableAgreesWithDispatch(again);
+    }
+
+    [Fact]
+    public void A_built_in_key_free_again_is_still_given_back()
+    {
+        // Positive control for the guard: an empty row whose built-in key
+        // nobody holds gets it back, exactly as before.
+        var doc = CurrentShapedFile();
+        SetKey(doc, CommandValues.SetFreq, Keys.None);
+        Save(doc);
+
+        var keys = Load();
+
+        Assert.Equal(Keys.F | Keys.Control, keys.Lookup(CommandValues.SetFreq)!.KeyDef.Key);
+        Assert.Equal(CommandValues.SetFreq, keys.Lookup(Keys.F | Keys.Control)!.KeyDef.Id);
+    }
+
+    [Fact]
+    public void A_key_taken_in_the_Keys_editor_stays_taken_after_a_restart()
+    {
+        // The same guard, reached without any old row: taking ShowFreq's F2
+        // for SetFreq leaves ShowFreq with no key, and a restart keeps it so.
+        var doc = CurrentShapedFile();
+        SetKey(doc, CommandValues.ShowFreq, Keys.F2);
+        Save(doc);
+        var keys = Load();
+        Assert.Equal(CommandValues.ShowFreq, keys.Lookup(Keys.F2)!.KeyDef.Id);
+        Assert.True(keys.ApplyBinding(CommandValues.SetFreq, Keys.F2, stealConflicts: true));
+        Assert.Equal(Keys.None, keys.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+
+        var again = Load();
+
+        Assert.Equal(CommandValues.SetFreq, again.Lookup(Keys.F2)!.KeyDef.Id);
+        Assert.Equal(Keys.None, again.Lookup(CommandValues.ShowFreq)!.KeyDef.Key);
+        AssertTableAgreesWithDispatch(again);
+    }
 }
