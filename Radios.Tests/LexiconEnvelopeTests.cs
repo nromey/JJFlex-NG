@@ -3448,6 +3448,9 @@ namespace Radios.Tests
                 "help.tuning.state_terse",
                 "help.tuning.steps_state_chatty",
                 "help.tuning.steps_state_terse",
+                // #1429 (2026-12-17): the Frequency field's cursor reaches
+                // the 100 megahertz place, blank or not, and names it. DRAFT.
+                "settings.tuning.step_name_100_megahertz",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

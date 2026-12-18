@@ -505,20 +505,13 @@ public class FreqOutHandlers
         if (posInField < 0) posInField = 0;
         if (posInField >= fieldLen) posInField = fieldLen - 1;
 
-        // Tune step: count actual digits to the right of cursor position.
-        // Freq field text has dots and leading spaces (e.g. "   3.828.750"),
-        // so we can't use fieldLen - skipping non-digit chars gives the correct exponent.
+        // Tune step: the value of the place under the cursor, by position
+        // (#1429). Every one of the nine places counts, blank leading ones
+        // included, so Up on the blank 10 MHz place of 7.150.000 goes to
+        // 17.150.000. The old count of the digits to the cursor's right gave
+        // the blank 100 MHz place 10 MHz.
         string fieldText = _window.FreqOut.Read("Freq");
-        int digitsToRight = 0;
-        for (int i = posInField + 1; i < fieldText.Length; i++)
-        {
-            char c = fieldText[i];
-            if (c != '.' && c != ' ')
-                digitsToRight++;
-        }
-        ulong baseStep = 1;
-        for (int i = 0; i < digitsToRight; i++)
-            baseStep *= 10;
+        ulong baseStep = Radios.FrequencyFieldPlaces.PlaceValueHz(Radios.FrequencyFieldPlaces.Snap(posInField));
         ulong step = baseStep * (ulong)_stepMultiplier;
 
         // In step-entry mode, digits accumulate into the step buffer instead of entering frequency

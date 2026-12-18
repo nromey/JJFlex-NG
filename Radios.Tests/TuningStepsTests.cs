@@ -342,8 +342,9 @@ namespace Radios.Tests
                 StringComparison.Ordinal);
             Assert.True(branch >= 0, "the Left/Right navigation branch has moved or been renamed");
 
-            // The whole branch, up to the Home branch that follows it.
-            int end = source.IndexOf("if (e.Key == Key.Home)", branch, StringComparison.Ordinal);
+            // The whole branch, up to the Home and End branch that follows it
+            // (one branch for both since #1429, which offers End too).
+            int end = source.IndexOf("if (e.Key == Key.Home || e.Key == Key.End)", branch, StringComparison.Ordinal);
             Assert.True(end > branch, "could not find the end of the Left/Right branch");
             string body = source.Substring(branch, end - branch);
 

@@ -1435,6 +1435,7 @@
   "settings.tuning.step_name_10_hertz": "10 hertz",
   "settings.tuning.step_name_10_kilohertz": "10 kilohertz",
   "settings.tuning.step_name_10_megahertz": "10 megahertz",
+  "settings.tuning.step_name_100_megahertz": {"text": "100 megahertz", "delivery": null},
   "settings.tuning.step_name_1_hertz": "1 hertz",
   "settings.tuning.step_name_1_kilohertz": "1 kilohertz",
   "settings.tuning.step_name_1_megahertz": "1 megahertz",

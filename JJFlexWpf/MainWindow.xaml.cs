@@ -5035,7 +5035,10 @@ public partial class MainWindow : UserControl
             HelpItems = KeyInventory.HelpItemsFor("Slice") });
         fields.Add(new FrequencyDisplay.DisplayField("SliceOps", 3, "", "") { Label = "Slice operations",
             HelpItems = KeyInventory.HelpItemsFor("SliceOps") });
-        fields.Add(new FrequencyDisplay.DisplayField("Freq", 12, "", "") { Label = "Frequency", DefaultCursorOffset = 8,
+        // No DefaultCursorOffset: the Frequency field lands on the place last
+        // worked on (#1429; FrequencyDisplay.RememberedFrequencyPlace). It was
+        // 8, the separator between kilohertz and hertz.
+        fields.Add(new FrequencyDisplay.DisplayField("Freq", 12, "", "") { Label = "Frequency",
             MarkWidth = 1,   // #1288: "+" or "-" while a repeater offset is in force
             HelpItems = KeyInventory.HelpItemsFor("Freq") });
         fields.Add(new FrequencyDisplay.DisplayField("SMeter", 4, " ", "") { Label = "S Meter",
@@ -6155,6 +6158,11 @@ public partial class MainWindow : UserControl
         // scope is open (a re-raised power event mid-session) this records
         // nothing.
         _connectQuiet.NotePowerOn();
+
+        // A radio arrived: the Frequency field's place last worked on goes
+        // back to the 1 kHz place (#1429, design 4.1). Not on a re-raised
+        // power event, which is not a connect.
+        if (wasOff) FreqOut.ResetFrequencyPlace();
 
         // Setup frequency display
         SetupFreqout();

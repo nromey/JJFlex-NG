@@ -406,12 +406,15 @@ public static class KeyInventory
     {
         new("HomeNav", "JJ Flexible Home", "Left / Right", "Move one character at a time across the fields",
             new[] { "navigate", "cursor", "left", "right" }),
-        new("HomeNav", "JJ Flexible Home", "Home", "Jump to the first field (on the Slice field: pan center)",
-            new[] { "navigate", "first", "field", "home" }),
-        new("HomeNav", "JJ Flexible Home", "End", "Jump to the last field",
-            new[] { "navigate", "last", "field", "end" }),
-        new("HomeNav", "JJ Flexible Home", "Page Down", "Jump to the Frequency field (where the field itself doesn't use Page Down)",
-            new[] { "navigate", "frequency", "jump" }),
+        // Home and End on the Frequency field go to the first or last digit
+        // place first, and pressed there on to the first or last field (#1429,
+        // design 4.2). The Page Down row that stood after End described a jump
+        // to the Frequency field removed on 2026-09-21 (#517); it went with
+        // these. DRAFT PROSE, awaiting Codex.
+        new("HomeNav", "JJ Flexible Home", "Home", "Jump to the first field (on the Slice field: pan center; on the Frequency field: the first digit place, then the first field)",
+            new[] { "navigate", "first", "field", "home", "digit", "place" }),
+        new("HomeNav", "JJ Flexible Home", "End", "Jump to the last field (on the Frequency field: the last digit place, then the last field)",
+            new[] { "navigate", "last", "field", "end", "digit", "place" }),
         new("HomeNav", "JJ Flexible Home", "?", "Speak the keys for the field you're on",
             new[] { "help", "keys", "question", "shift slash", "field", "speak" })
             { KeySpoken = "Shift slash" },
