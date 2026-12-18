@@ -129,6 +129,17 @@ namespace Radios
                 }
                 Tracing.TraceLine($"Antenna:TX request slice {s.Index} ({basis}): '{s.TXAnt}' -> '{value}'",
                                   TraceLevel.Info);
+                // While an Audio Check holds the transmitter, a different
+                // transmit antenna is refused before anything records it (#1444,
+                // repair round eight). Inside a restore the refusal is the
+                // restore's: a write not made.
+                if (value != null && RefusedWhileCheckHolds("tx-antenna",
+                        new CheckPowerClaim.PowerRoute.Change(null, null, null, s.Index, value, null)))
+                {
+                    RestoreWriteReplies.Ambient?.NotSent("slice set " + s.Index.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        + " txant=" + value, "an Audio Check holds the transmitter");
+                    return;
+                }
                 NoteRadioSettingWritten("TXAntennaName", value);   // the hold after a cut needs to know whose write this is (#571)
                 _txAntRequested = value;
                 _txAntRequestedSlice = s.Index;
@@ -144,7 +155,8 @@ namespace Radios
                     // FlexLib's setter caches and sends with no reply: its notice
                     // first, so a check's claim holding another route on this
                     // slice breaks before the bytes (#1444, repair round five).
-                    CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, "the transmit antenna setter");
+                    // Refused there, nothing is sent (repair round eight).
+                    if (CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, "the transmit antenna setter") != null) return;
                     s.TXAnt = value;
                 }
             }

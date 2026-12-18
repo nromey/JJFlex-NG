@@ -99,7 +99,9 @@ internal sealed class LoopbackSliceResources
         // A surviving pan can outlive our slice; never close it if another
         // slice has since adopted it.
         if (hasPan && roster.Any(s => !ReferenceEquals(s, Slice) && ReferenceEquals(s.Panadapter, Pan))) return false;
-        if (hasSlice) FlexBase.CloseSliceNoticed(Slice, "the Loopback check's own slice released");
+        // Refused while an Audio Check's route is on it (#1444, repair round
+        // eight): then neither it nor its panadapter is closed.
+        if (hasSlice && !FlexBase.CloseSliceNoticed(Slice, "the Loopback check's own slice released")) return false;
         if (hasPan) Pan.Close();
         return true;
     }

@@ -220,6 +220,13 @@ public partial class FlexBase
         private readonly object _gate = new();
         private readonly long _mark = TransmitPowerReports.Sequence;
         private int _ownThread;
+        /// <summary>
+        /// The zero's own writes asked and not yet noticed (repair round eight,
+        /// Step 3): each excuses exactly one setter-shaped notice of transmit
+        /// power 0, the one its own send makes, so the excuse is bound to the
+        /// zero's own write by SEQUENCE, never by its value alone.
+        /// </summary>
+        private int _ownZerosOwed;
         private string? _changed;
         private int? _lastRf;  // the radio's last reported power, from its last report before the watch
         private int? _lastTune;  // likewise its tune power (repair round seven)
@@ -272,12 +279,21 @@ public partial class FlexBase
             // change only stops the retry.
             _onNoticed = (radio, command, change, whateverItWrites) =>
             {
+                if (_rig.theRadio is not { } mine || !ReferenceEquals(radio, mine)) return;
                 // The zero's own setter write is noticed too, on the queue's
-                // thread: a setter's notice of transmit power 0 and nothing
-                // else is that zero, not a change. A raw route (a take's
-                // restore) counts whatever it writes.
-                if (!whateverItWrites && change.Rf == 0 && change.Tune == null && change.Other == null) return;
-                if (_rig.theRadio is { } mine && ReferenceEquals(radio, mine)) Change("a power write was sent: " + command);
+                // thread. Excused only while one of the zero's own writes is
+                // owed its notice (repair round eight, Codex's eleventh
+                // recheck): a transmit power 0 noticed from anything else, a
+                // station step's raw command for one, is a change. A raw route
+                // (a take's restore) counts whatever it writes.
+                if (!whateverItWrites && change.Rf == 0 && change.Tune == null && change.Other == null)
+                {
+                    lock (_gate)
+                    {
+                        if (_ownZerosOwed > 0) { _ownZerosOwed--; return; }
+                    }
+                }
+                Change("a power write was sent: " + command);
             };
             rig.OperatorChangedRadioSetting += _onOperator;
             rig.AppInitiatedRadioSettingWritten += _onApp;
@@ -289,7 +305,18 @@ public partial class FlexBase
 
         private void Change(string why) { lock (_gate) _changed ??= why; }
 
-        internal void OwnWrite(bool on) { lock (_gate) _ownThread = on ? Environment.CurrentManagedThreadId : 0; }
+        /// <summary>
+        /// Around each of the zero's own writes: the thread its setter asks on
+        /// (for the app's setting event), and one notice owed (for the send).
+        /// </summary>
+        internal void OwnWrite(bool on)
+        {
+            lock (_gate)
+            {
+                _ownThread = on ? Environment.CurrentManagedThreadId : 0;
+                if (on) _ownZerosOwed++;
+            }
+        }
         internal string? Changed { get { lock (_gate) return _changed; } }
 
         /// <summary>The transmit power this connection's radio last reported after the watch began; null when it reported none.</summary>

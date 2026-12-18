@@ -15,6 +15,12 @@ namespace Radios.Tests;
 /// radio reports its tune power on the claim's connection, any tune write
 /// breaks the claim; once it has, a write of the reported value does not.
 /// </summary>
+/// <remarks>
+/// Repair round eight (#1444): from the claim's opening the check holds the
+/// transmitter, so a tune write the claim does not hold is now REFUSED and never
+/// sent, rather than sent and breaking the claim. The baseline rule is the
+/// same: until the radio reports its tune power, no tune write is the claim's.
+/// </remarks>
 [Collection(RadioConfigStaticsCollection.Name)]
 public sealed class CheckClaimTuneBaselineTests : IDisposable
 {
@@ -39,36 +45,44 @@ public sealed class CheckClaimTuneBaselineTests : IDisposable
         while (c.F.Rig.q.Count > 0) if (c.F.Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
     }
 
+    private static int Sent(RadioCase c, string command)
+    {
+        int n = 0;
+        foreach (var written in c.F.Vendor.Transport.Commands) if (written == command) n++;
+        return n;
+    }
+
     [Fact]
-    public void A_tune_write_equal_to_FlexLibs_stale_cache_breaks_the_claim()
+    public void A_tune_write_equal_to_FlexLibs_stale_cache_is_not_the_claims_and_is_refused()
     {
         var (c, claim) = Opened();
         using var _ = c;
 
-        // The app's own write, as another of its features makes one (the
-        // setter outside any scope only notes an operator change; FlexLib then
-        // skips a value equal to its cache, so nothing would be sent at all).
+        // The app's own write, as another of its features makes one.
         using (c.F.Rig.AppInitiatedSettingChanges()) c.F.Rig.TunePower = 10;
         Drain(c);
 
-        Assert.NotNull(c.F.Rig.CheckPowerClaimRefusal(claim));
+        Assert.Equal(0, Sent(c, "transmit set tunepower=10"));
+        Assert.Null(c.F.Rig.CheckPowerClaimRefusal(claim));   // refused, so nothing changed and the claim stands
         claim.Close();
     }
 
     [Fact]
-    public void A_raw_tune_command_equal_to_the_cache_breaks_the_claim()
+    public void A_raw_tune_command_equal_to_the_cache_is_not_the_claims_and_is_not_sent()
     {
         var (c, claim) = Opened();
         using var _ = c;
 
-        FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "transmit set tunepower=10", "a raw tune command");
+        int seq = FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "transmit set tunepower=10", "a raw tune command");
 
-        Assert.NotNull(c.F.Rig.CheckPowerClaimRefusal(claim));
+        Assert.Equal(0, seq);
+        Assert.Equal(0, Sent(c, "transmit set tunepower=10"));
+        Assert.Null(c.F.Rig.CheckPowerClaimRefusal(claim));
         claim.Close();
     }
 
     [Fact]
-    public void Control_once_the_radio_reports_its_tune_power_a_write_of_that_value_keeps_the_claim()
+    public void Control_once_the_radio_reports_its_tune_power_a_write_of_that_value_goes_and_keeps_the_claim()
     {
         var (c, claim) = Opened();
         using var _ = c;
@@ -76,9 +90,11 @@ public sealed class CheckClaimTuneBaselineTests : IDisposable
 
         FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "transmit set tunepower=10", "the same tune power");
 
+        Assert.Equal(1, Sent(c, "transmit set tunepower=10"));
         Assert.Null(c.F.Rig.CheckPowerClaimRefusal(claim));
         FlexBase.SendReplyCommandNoticed(c.F.Vendor.Radio, (_, _, _) => { }, "transmit set tunepower=11", "another tune power");
-        Assert.NotNull(c.F.Rig.CheckPowerClaimRefusal(claim));   // and a different one still breaks it
+        Assert.Equal(0, Sent(c, "transmit set tunepower=11"));   // and a different one is still not the claim's: refused
+        Assert.Null(c.F.Rig.CheckPowerClaimRefusal(claim));
         claim.Close();
     }
 }

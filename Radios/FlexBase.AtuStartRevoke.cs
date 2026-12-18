@@ -66,10 +66,42 @@ namespace Radios
                 if (CheckHoldsTransmitterSilently("the automatic tuner's " + what))
                 {
                     _FlexTunerOn = false;
+                    // And the tuner's key already queued by this start's first
+                    // write is revoked with it (repair round eight): it would
+                    // otherwise run after this and key over the check.
+                    System.Threading.Volatile.Read(ref _tunerKeyTicket)?.Revoke(
+                        "an Audio Check holds the transmitter, so the automatic tuner's start was held");
                     return;
                 }
                 write();
             }
+        }
+
+        // ── The automatic tuner's own queued key (#1444, repair round eight) ──
+
+        /// <summary>
+        /// The automatic tuner's latest queued key: revoked when its start is
+        /// held, read at the key's write and at its bytes. Only that one key: a
+        /// check's own key and every other key are never revoked by it, which
+        /// <see cref="RevokeAdmittedTransmitWork"/> would do (it revokes all
+        /// admitted transmit work, the check's key included).
+        /// </summary>
+        private TunerKeyTicket _tunerKeyTicket;
+
+        private TunerKeyTicket IssueTunerKeyTicket()
+        {
+            var ticket = new TunerKeyTicket();
+            System.Threading.Volatile.Write(ref _tunerKeyTicket, ticket);
+            return ticket;
+        }
+
+        /// <summary>One tuner key's revocation, read with nothing but memory at its bytes.</summary>
+        internal sealed class TunerKeyTicket
+        {
+            private string _revoked;
+            /// <summary>Why this key may not be written, or null.</summary>
+            internal string Revoked => System.Threading.Volatile.Read(ref _revoked);
+            internal void Revoke(string why) => System.Threading.Interlocked.CompareExchange(ref _revoked, why, null);
         }
     }
 }

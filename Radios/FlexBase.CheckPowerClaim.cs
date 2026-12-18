@@ -110,6 +110,8 @@ public sealed class CheckPowerClaim
         // hook is the one the interlock record already has; installed here too,
         // so a claim never opens on a radio nobody is listening to.
         InterlockReports.Watch(radio);
+        // The hold's backstop reads the same reports (repair round eight).
+        FlexBase.EnsureCheckHoldBackstop();
         _reportMark = TransmitPowerReports.Sequence;
         lock (s_live) s_live.Add(this);
         rig.AppInitiatedRadioSettingWritten += _onAppWrite;
@@ -230,7 +232,11 @@ public sealed class CheckPowerClaim
     /// <c>Radios.Tests.CheckPowerNoticeShapeTests</c> holds every call site to
     /// the command its path really writes.
     /// </remarks>
-    internal static void CommandGoingOut(Radio? radio, string? command, string route, bool whateverItWrites = false) =>
+    /// <returns>Null when the command may go; otherwise why it must not, because
+    /// an Audio Check holds the transmitter and the command would raise its power
+    /// or move its route (#1444, repair round eight,
+    /// <see cref="FlexBase.CheckHoldRefusalOn"/>). The caller then sends nothing.</returns>
+    internal static string? CommandGoingOut(Radio? radio, string? command, string route, bool whateverItWrites = false) =>
         Notice(radio, command, null, route, whateverItWrites);
 
     /// <summary>
@@ -241,7 +247,7 @@ public sealed class CheckPowerClaim
     /// whatever the text; the text is FlexLib's own shape
     /// (<see cref="PowerRoute.TransverterDriveCommand"/>), for the trace.
     /// </summary>
-    internal static void TransverterDriveGoingOut(Radio? radio, int index, double dbm, string route) =>
+    internal static string? TransverterDriveGoingOut(Radio? radio, int index, double dbm, string route) =>
         Notice(radio, PowerRoute.TransverterDriveCommand(index, dbm), PowerRoute.TransverterDrive, route, false);
 
     /// <summary>
@@ -251,10 +257,10 @@ public sealed class CheckPowerClaim
     /// different route on that slice. Typed, like the drive's; the text is
     /// FlexLib's own shape (<see cref="PowerRoute.TransmitAntennaCommand"/>).
     /// </summary>
-    internal static void TransmitAntennaGoingOut(Radio? radio, int index, string? antenna, string route)
+    internal static string? TransmitAntennaGoingOut(Radio? radio, int index, string? antenna, string route)
     {
-        if (antenna == null) return;
-        Notice(radio, PowerRoute.TransmitAntennaCommand(index, antenna),
+        if (antenna == null) return null;
+        return Notice(radio, PowerRoute.TransmitAntennaCommand(index, antenna),
             new PowerRoute.Change(null, null, null, index, antenna, null), route, false);
     }
 
@@ -268,7 +274,7 @@ public sealed class CheckPowerClaim
     /// <paramref name="radio"/> that holds one. Typed; the text is FlexLib's
     /// own shape (<see cref="PowerRoute.TransmitSliceCommand"/>).
     /// </summary>
-    internal static void TransmitSliceGoingOut(Radio? radio, int index, bool transmit, string route) =>
+    internal static string? TransmitSliceGoingOut(Radio? radio, int index, bool transmit, string route) =>
         Notice(radio, PowerRoute.TransmitSliceCommand(index, transmit),
             new PowerRoute.Change(null, null, null, index, null, transmit), route, false);
 
@@ -278,7 +284,7 @@ public sealed class CheckPowerClaim
     /// slice ends its route, so it breaks every claim on <paramref name="radio"/>
     /// whose route is on that slice. Typed, like the designation's.
     /// </summary>
-    internal static void SliceRemovalGoingOut(Radio? radio, int index, string route) =>
+    internal static string? SliceRemovalGoingOut(Radio? radio, int index, string route) =>
         Notice(radio, PowerRoute.SliceRemoveCommand(index),
             new PowerRoute.Change(null, null, null, index, null, null, RouteRemoved: true), route, false);
 
@@ -300,23 +306,163 @@ public sealed class CheckPowerClaim
     /// </summary>
     internal static event Action<Radio, string, PowerRoute.Change, bool>? PowerRouteNoticed;
 
-    private static void Notice(Radio? radio, string? command, PowerRoute.Change? typed, string route, bool whateverItWrites)
+    private static string? Notice(Radio? radio, string? command, PowerRoute.Change? typed, string route, bool whateverItWrites)
     {
-        if (radio == null || string.IsNullOrWhiteSpace(command)) return;
+        if (radio == null || string.IsNullOrWhiteSpace(command)) return null;
         try
         {
             var change = typed ?? PowerRoute.Classify(command);
             NoticeSeen?.Invoke(radio, command.Trim(), change);
-            if (change == null) return;
+            if (change == null) return null;
+            // The hold for the check's key's whole life (#1444, repair round
+            // eight): a command that would raise the power or move the route an
+            // Audio Check holds the transmitter on is not sent at all, so no claim
+            // and no watch is told of it: nothing changed.
+            if (FlexBase.CheckHoldRefusalOn(radio, null, change.Value, whateverItWrites, route + ": " + command.Trim()) is { } held)
+                return held;
             try { PowerRouteNoticed?.Invoke(radio, command.Trim(), change.Value, whateverItWrites); } catch { }
             CheckPowerClaim[] live;
             lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
             foreach (var claim in live) claim.OnCommandGoingOut(change.Value, command.Trim(), route, whateverItWrites);
+            return null;
         }
         catch (Exception ex)
         {
             Tracing.TraceLine("Check power: a power route's notice threw: " + ex.Message, System.Diagnostics.TraceLevel.Error);
+            return null;
         }
+    }
+
+    // ── The hold for the check's key's whole life (#1444, repair round eight) ──
+
+    /// <summary>
+    /// Every claim of a check on <paramref name="radio"/> (of <paramref name="rig"/>,
+    /// or of any rig when null) and <paramref name="connection"/> that is still
+    /// open (repair round eight): the claims that hold the transmitter before
+    /// their key's run.
+    /// </summary>
+    internal static CheckPowerClaim[] AllOpenOn(Radio radio, FlexBase? rig, object connection)
+    {
+        lock (s_live)
+            return s_live.FindAll(c => ReferenceEquals(c.Radio, radio) && (rig == null || ReferenceEquals(c._rig, rig))
+                                       && ReferenceEquals(c.Connection, connection) && Volatile.Read(ref c._state) != 2).ToArray();
+    }
+
+    /// <summary>True while some live claim on <paramref name="radio"/> is making its check's own writes on this thread.</summary>
+    internal static bool OwnWritesOnThisThreadOn(Radio radio)
+    {
+        CheckPowerClaim[] live;
+        lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
+        foreach (var claim in live)
+            if (claim.OwnWritesOnThisThread) return true;
+        return false;
+    }
+
+    /// <summary>True while this thread is making this claim's check's own writes (<see cref="BeginOwnWrites"/>).</summary>
+    internal bool OwnWritesOnThisThread
+    {
+        get { lock (_gate) return _collectingThread != 0 && _collectingThread == Environment.CurrentManagedThreadId; }
+    }
+
+    // The settings that keep the check's promise, once Promise has been asked:
+    // what a write may still go up to while the check holds the transmitter.
+    private AudioCheckPowerSettings? _promiseSettings;
+
+    /// <summary>
+    /// Why <paramref name="change"/> must not go out while this claim's check
+    /// holds the transmitter (#1444, repair round eight), or null when it may:
+    /// it would raise the transmit power above what the check holds and above
+    /// the promise, raise the tune power above what the claim holds, change a
+    /// power whatever it writes (a profile load, a band's power, the power
+    /// level ceiling, a transverter's drive, a take's restore), change the
+    /// transmit antenna or the transmit slice designation, or remove the slice
+    /// the check's route is on. A write that lowers a power, or keeps it at or
+    /// under the promise, may go. The check's own writes on this thread always
+    /// may. Asked of every claim that holds, by
+    /// <see cref="FlexBase.CheckHoldRefusalOn"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Tune power: only the check's own.</b> Every tune power the check did
+    /// not write is refused, lower ones included (the brief's rule): only a
+    /// write of the very tune power the claim holds goes. The operator's Dummy
+    /// Load engage writes tune power 0 beside transmit power 0, so the engage is
+    /// asked as a whole first (<see cref="FlexBase.DummyLoadMode"/>) and never
+    /// left half applied.
+    /// </para>
+    /// <para>
+    /// <b>A transmit antenna or designation, whatever it writes.</b> Only a
+    /// write of the very route the claim holds (the check's own route write,
+    /// and an arrangement asking for it again) goes.
+    /// </para>
+    /// </remarks>
+    internal string? HoldRefusal(PowerRoute.Change change, bool whateverItWrites)
+    {
+        lock (_gate)
+        {
+            if (_collectingThread != 0 && _collectingThread == Environment.CurrentManagedThreadId) return null;
+            if (whateverItWrites) return "a route that changes the power whatever it writes";
+            if (change.Other != null) return change.Other;
+            if (change.RouteSlice is int slice)
+            {
+                bool routed = _routeSlice != null && _routeAnt != null;
+                bool sameSlice = routed && slice == _routeSlice!.Index;
+                string where = " on slice " + slice.ToString(CultureInfo.InvariantCulture);
+                if (change.RouteRemoved)
+                    return sameSlice ? "removing the slice the check's transmit route is on" + where : null;
+                if (change.RouteAnt != null && !(sameSlice && string.Equals(change.RouteAnt, _routeAnt, StringComparison.Ordinal)))
+                    return "a transmit antenna change to " + change.RouteAnt + where;
+                if (change.RouteTransmit != null && !(sameSlice && change.RouteTransmit == true))
+                    return "a transmit slice designation" + where;
+                return null;
+            }
+            if (change.Rf is int rf && !RfKeepsLocked(rf))
+                return "transmit power " + rf.ToString(CultureInfo.InvariantCulture) + ", above the check's "
+                    + (_rfUnseen || _rf == null ? "unknown power" : "setting " + _rf.Value.ToString(CultureInfo.InvariantCulture))
+                    + (_promiseSettings is { } p ? " and its promise (" + p + ")" : "");
+            if (change.Tune is int tune && !(_tune is int heldTune && tune == heldTune))
+                return "tune power " + tune.ToString(CultureInfo.InvariantCulture) + ", which the check did not write (it holds "
+                    + (_tune is int t ? t.ToString(CultureInfo.InvariantCulture) : "no tune power of its own") + ")";
+            return null;
+        }
+    }
+
+    /// <summary>A transmit power setting that lowers what the check holds, or keeps it at or under the promise.</summary>
+    private bool RfKeepsLocked(int rf) =>
+        rf == 0
+        || (!_rfUnseen && _rf is int held && rf <= held)
+        || (_promiseSettings is { IsEmpty: false } p && rf <= p.Max);
+
+    /// <summary>
+    /// The backstop's question of a transmit report, while this claim's check
+    /// holds the transmitter (#1444, repair round eight): why the radio's own
+    /// report breaks the promise, or null. Only a transmit power ABOVE the
+    /// promise (or, before a promise is held, above what the check holds); a
+    /// report at or under it does nothing.
+    /// </summary>
+    internal string? BackstopPowerRefusal(TransmitPowerReports.Report report)
+    {
+        if (report.Rf is not int rf) return null;
+        lock (_gate)
+        {
+            int? ceiling = _promiseSettings is { IsEmpty: false } p ? p.Max : (_rfUnseen ? null : _rf);
+            if (ceiling is not int top || rf <= top) return null;
+            return "the radio reported transmit power " + rf.ToString(CultureInfo.InvariantCulture)
+                + ", above the check's " + (_promiseSettings is { } q ? "promise (" + q + ")" : "setting " + top.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    /// <summary>
+    /// The backstop's question of a slice report, while this claim's check holds
+    /// the transmitter (#1444, repair round eight): why the radio's own report
+    /// moves the route that gives the check's setting its meaning, or null. The
+    /// same reading as <see cref="OnRouteReport"/>'s; only a claim that holds a
+    /// route can have one moved (a claim on the amplifier's scale is already
+    /// bounded by that scale's maximum, whatever the antenna).
+    /// </summary>
+    internal string? BackstopRouteRefusal(TransmitRouteReports.Report report)
+    {
+        lock (_gate) return RouteReportBreaksLocked(report, afterAcceptanceOnly: true);
     }
 
     private void OnCommandGoingOut(PowerRoute.Change change, string command, string route, bool whateverItWrites)
@@ -712,40 +858,10 @@ public sealed class CheckPowerClaim
         lock (_gate)
         {
             if (_state == 2 || _routeAnt == null || _routeSlice == null) return;
+            if (RouteReportBreaksLocked(report, afterAcceptanceOnly: true) is { } broke) { BreakLocked(broke); return; }
             if (report.Sequence <= _routeAskedMark) return;
             if (_routeAcceptedMark is not long accepted || report.Sequence <= accepted) return;
-            bool sameSlice = report.Slice == _routeSlice.Index;
-            string where = " (the check holds " + _routeAnt + " on slice " + _routeSlice.Index.ToString(CultureInfo.InvariantCulture) + ")";
-            if (sameSlice && report.Removed) { BreakLocked("the radio removed the slice the check's transmit route is on" + where); return; }
-            if (sameSlice && report.Transmit == false) { BreakLocked("the radio reported the route's slice is no longer the transmit slice" + where); return; }
-            if (!sameSlice && report.Transmit == true)
-            {
-                // Only a slice of THIS client's moves our transmitter (repair
-                // round six): in MultiFlex each GUI client designates its own
-                // transmit slice and every client sees every slice's status.
-                // Another client's only on positive evidence (repair round
-                // seven, TransmitRouteReports.IsAnotherClients): a non-zero
-                // owner the radio reported in this slice's lifetime, on this
-                // connection, that is not our known handle. Zero, never
-                // reported, or our handle unknown is treated as ours.
-                uint ours = _rig.OwnClientHandle;
-                if (TransmitRouteReports.IsAnotherClients(report.Owner, ours))
-                {
-                    Tracing.TraceLine("Check power " + Name + ": slice " + report.Slice.ToString(CultureInfo.InvariantCulture)
-                        + " of client 0x" + report.Owner!.Value.ToString("X8", CultureInfo.InvariantCulture)
-                        + " is that client's transmit slice; not ours, so the claim stands", System.Diagnostics.TraceLevel.Verbose);
-                    return;
-                }
-                BreakLocked("the radio reported slice " + report.Slice.ToString(CultureInfo.InvariantCulture) + " as the transmit slice"
-                    + OwnershipUnproven(report.Owner, ours) + where);
-                return;
-            }
-            if (!sameSlice || report.TxAnt == null) return;
-            if (!string.Equals(report.TxAnt, _routeAnt, StringComparison.Ordinal))
-            {
-                BreakLocked("the radio reported transmit antenna " + report.TxAnt + where);
-                return;
-            }
+            if (report.Slice != _routeSlice.Index || report.TxAnt == null || report.Removed || report.Transmit == false) return;
             if (_routeHeld) return;
             _routeHeld = true;
             Tracing.TraceLine("Check power " + Name + ": the radio reported transmit antenna " + _routeAnt + " on slice "
@@ -753,6 +869,51 @@ public sealed class CheckPowerClaim
                 System.Diagnostics.TraceLevel.Info);
             _routeSettled.TrySetResult(true);
         }
+    }
+
+    /// <summary>
+    /// Why the radio's slice report moves the route this claim holds, or null
+    /// (factored out of <see cref="OnRouteReport"/> in repair round eight, so the
+    /// claim's break and the backstop watch read a report the same way). Only a
+    /// report after the route's own acceptance counts. Caller holds <c>_gate</c>.
+    /// </summary>
+    private string? RouteReportBreaksLocked(TransmitRouteReports.Report report, bool afterAcceptanceOnly)
+    {
+        if (_routeAnt == null || _routeSlice == null) return null;
+        if (afterAcceptanceOnly)
+        {
+            if (report.Sequence <= _routeAskedMark) return null;
+            if (_routeAcceptedMark is not long accepted || report.Sequence <= accepted) return null;
+        }
+        bool sameSlice = report.Slice == _routeSlice.Index;
+        string where = " (the check holds " + _routeAnt + " on slice " + _routeSlice.Index.ToString(CultureInfo.InvariantCulture) + ")";
+        if (sameSlice && report.Removed) return "the radio removed the slice the check's transmit route is on" + where;
+        if (sameSlice && report.Transmit == false) return "the radio reported the route's slice is no longer the transmit slice" + where;
+        if (!sameSlice && report.Transmit == true)
+        {
+            // Only a slice of THIS client's moves our transmitter (repair
+            // round six): in MultiFlex each GUI client designates its own
+            // transmit slice and every client sees every slice's status.
+            // Another client's only on positive evidence (repair round
+            // seven, TransmitRouteReports.IsAnotherClients): a non-zero
+            // owner the radio reported in this slice's lifetime, on this
+            // connection, that is not our known handle. Zero, never
+            // reported, or our handle unknown is treated as ours.
+            uint ours = _rig.OwnClientHandle;
+            if (TransmitRouteReports.IsAnotherClients(report.Owner, ours))
+            {
+                Tracing.TraceLine("Check power " + Name + ": slice " + report.Slice.ToString(CultureInfo.InvariantCulture)
+                    + " of client 0x" + report.Owner!.Value.ToString("X8", CultureInfo.InvariantCulture)
+                    + " is that client's transmit slice; not ours, so the claim stands", System.Diagnostics.TraceLevel.Verbose);
+                return null;
+            }
+            return "the radio reported slice " + report.Slice.ToString(CultureInfo.InvariantCulture) + " as the transmit slice"
+                + OwnershipUnproven(report.Owner, ours) + where;
+        }
+        if (!sameSlice || report.TxAnt == null) return null;
+        if (!string.Equals(report.TxAnt, _routeAnt, StringComparison.Ordinal))
+            return "the radio reported transmit antenna " + report.TxAnt + where;
+        return null;
     }
 
     /// <summary>
@@ -928,6 +1089,10 @@ public sealed class CheckPowerClaim
     {
         lock (_gate)
         {
+            // What a write may still go up to while the check holds the
+            // transmitter, and what the backstop reads a report against
+            // (repair round eight).
+            _promiseSettings = settings;
             if (_rfUnseen || _rf == null)
             {
                 BreakLocked("no transmit power of the check's own was seen to hold against its promise of " + promise);
@@ -952,15 +1117,19 @@ public sealed class CheckPowerClaim
     }
 
     /// <summary>
-    /// Close it whoever holds it. Idempotent. Closed by its own key's run, the
-    /// route it held stays held: that key went out on it, and a take of that
-    /// carrier is labelled by it. Closed with no key, it holds no route (repair
-    /// round seven).
+    /// Close it whoever holds it. Idempotent. Closed by its own key's run with
+    /// that key WRITTEN (<paramref name="keyWritten"/>), the route it held stays
+    /// held: that key went out on it, and a take of that carrier is labelled by
+    /// it. Closed any other way, it holds no route (repair rounds seven and eight).
     /// </summary>
-    internal void Close()
+    internal void Close(bool keyWritten = false)
     {
         int was = Interlocked.Exchange(ref _state, 2);
-        if (was == 0) _routeHeld = false;
+        // Whenever no key of its was written (repair round eight, Codex's
+        // eleventh recheck): a key that took the claim and was then withheld
+        // at its bytes, or never ran, went out on no route, so nothing labels
+        // a take by it. Only its own key's write keeps the route held.
+        if (!keyWritten) _routeHeld = false;
         if (was != 2) Unsubscribe();
     }
 
@@ -1080,7 +1249,9 @@ public partial class FlexBase
     /// </summary>
     internal void DesignateTransmitSlice(Slice s, bool transmit, string route)
     {
-        CheckPowerClaim.TransmitSliceGoingOut(s.Radio ?? theRadio, s.Index, transmit, route);
+        // Refused while an Audio Check holds the transmitter on another route
+        // (repair round eight): nothing is sent.
+        if (CheckPowerClaim.TransmitSliceGoingOut(s.Radio ?? theRadio, s.Index, transmit, route) != null) return;
         s.IsTransmitSlice = transmit;
     }
 
@@ -1092,10 +1263,14 @@ public partial class FlexBase
     /// slice is broken as the removal is sent; the claim's roster read catches
     /// a close that comes any other way.
     /// </summary>
-    internal static void CloseSliceNoticed(Slice slice, string route)
+    /// <returns>False when the removal was refused and nothing was sent (repair round eight).</returns>
+    internal static bool CloseSliceNoticed(Slice slice, string route)
     {
-        CheckPowerClaim.SliceRemovalGoingOut(slice.Radio, slice.Index, route);
+        // Refused while an Audio Check's route is on this slice (repair round
+        // eight): the slice stays.
+        if (CheckPowerClaim.SliceRemovalGoingOut(slice.Radio, slice.Index, route) != null) return false;
         slice.Close();
+        return true;
     }
 
     [ThreadStatic] private static CheckPowerClaim? t_keyPowerClaim;
@@ -1165,11 +1340,14 @@ public partial class FlexBase
     /// notice and the setter meet, so neither can be called without the other.
     /// The transmit load is our own power write, as it always was.
     /// </summary>
-    private void LoadProfileOnRadio(Radio radio, ProfileTypes type, string name)
+    /// <returns>False when nothing was loaded because an Audio Check holds the
+    /// transmitter (repair round eight); the refusal is traced.</returns>
+    private bool LoadProfileOnRadio(Radio radio, ProfileTypes type, string name)
     {
         string kind = type == ProfileTypes.tx ? "tx" : type.ToString();
-        CheckPowerClaim.CommandGoingOut(radio, CheckPowerClaim.PowerRoute.ProfileLoadCommand(type, name),
-            "the " + kind + " profile setter");
+        if (CheckPowerClaim.CommandGoingOut(radio, CheckPowerClaim.PowerRoute.ProfileLoadCommand(type, name),
+                "the " + kind + " profile setter") != null)
+            return false;
         switch (type)
         {
             case ProfileTypes.global: radio.ProfileGlobalSelection = name; break;
@@ -1177,6 +1355,7 @@ public partial class FlexBase
             case ProfileTypes.mic: radio.ProfileMICSelection = name; break;
             default: throw new ArgumentOutOfRangeException(nameof(type), type, "not a profile a check's power notice covers");
         }
+        return true;
     }
 
     /// <summary>
@@ -1197,7 +1376,9 @@ public partial class FlexBase
                 System.Diagnostics.TraceLevel.Warning);
             return 0;
         }
-        CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites);
+        // A power or route command an Audio Check's hold refuses is not sent
+        // (repair round eight): 0, as for any send that did not go.
+        if (CheckPowerClaim.CommandGoingOut(radio, command, route, whateverItWrites) != null) return 0;
         return radio.SendReplyCommand(handler, command);
     }
 

@@ -213,8 +213,12 @@ public sealed class CheckRouteClaimTests : IDisposable
     // ── The off-air take, its antenna moved back after admission ──────────
 
     [Fact]
-    public async Task An_off_air_take_whose_antenna_the_app_setter_moves_back_to_ANT1_after_admission_never_keys()
+    public async Task An_off_air_take_whose_antenna_the_app_setter_would_move_back_to_ANT1_after_admission_keeps_its_route()
     {
+        // Repair round eight (#1444): the check holds the transmitter from its
+        // claim's opening, so the app's move is refused and never sent, and the
+        // take keys on the route it holds. Round five sent the move and broke
+        // the claim, which kept the key down but let the route move.
         using var r = new RouteRadio("AU-520");
         Assert.True(await r.OffAir());
         var claim = r.Rig.LoopbackPowerClaim;
@@ -224,9 +228,40 @@ public sealed class CheckRouteClaimTests : IDisposable
 
         bool keyed = r.Keys(claim, afterAdmission: () => r.Rig.TXAntennaName = "ANT1");
 
-        Assert.Contains("slice set 1 txant=ANT1", r.Commands); // the move really went out
-        Assert.False(keyed, "the key went out on ANT1 at setting 1: " + string.Join(" / ", r.Commands));
-        Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));
+        Assert.DoesNotContain("slice set 1 txant=ANT1", r.Commands); // the move never went out
+        Assert.Equal("XVT-A", r.C.Tx.TXAnt);
+        Assert.True(keyed, "the take did not key on its held route: " + string.Join(" / ", r.Commands));
+    }
+
+    // ── Step 3 of repair round eight: the route stays held only when its key was written ──
+
+    [Fact]
+    public async Task A_claim_taken_by_a_key_that_was_then_never_written_holds_no_route()
+    {
+        // Codex's eleventh recheck: Close cleared the held route only when no
+        // key had taken the claim, so a key that took it and was then withheld
+        // left RouteHeld true, and a take could be labelled by a route nothing
+        // went out on.
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);   // positive control
+
+        bool keyed = r.Keys(claim, afterAdmission: () => r.Rig.RevokeAdmittedTransmitWork("a test's revocation after admission"));
+
+        Assert.False(keyed);
+        Assert.False(claim.RouteHeld, "a key that never went out left the route held");
+    }
+
+    [Fact]
+    public async Task Control_a_claim_whose_key_was_written_keeps_its_route_held()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+
+        Assert.True(r.Keys(claim));
+        Assert.True(claim!.RouteHeld);
     }
 
     [Fact]
@@ -238,16 +273,40 @@ public sealed class CheckRouteClaimTests : IDisposable
     }
 
     [Fact]
-    public async Task A_route_moved_by_a_raw_command_or_by_FlexLibs_own_setter_or_by_the_radio_breaks_the_claim()
+    public async Task A_route_the_app_would_move_is_refused_and_never_sent_and_the_claim_stands()
     {
-        // The radio's own echo of a local move is held back, so each local
-        // path is caught by its own guard: the notice at the send, or the
-        // at-the-bytes read of FlexLib's record (which its setter writes first).
+        // Repair round eight (#1444): the app's own paths are refused at their
+        // common send path while the check holds the transmitter.
         foreach (var move in new Action<RouteRadio>[]
         {
-            r => r.C.F.Rig.TXAntennaName = "ANT1",                                   // the app's setter: notice, and the cache
+            r => r.C.F.Rig.TXAntennaName = "ANT1",                                   // the app's setter
+            r => FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice set 1 txant=ANT1", "a raw command"), // the raw helper
+        })
+        {
+            using var r = new RouteRadio("AU-520");
+            Assert.True(await r.OffAir());
+            r.AnswerWithoutEcho("slice set 1 txant=ANT1");
+            var claim = r.Rig.LoopbackPowerClaim;
+            Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+            move(r);
+            r.Drain();
+            Assert.DoesNotContain("slice set 1 txant=ANT1", r.Commands);
+            Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+            Assert.True(r.Keys(claim));
+        }
+    }
+
+    [Fact]
+    public async Task A_route_moved_by_FlexLibs_own_setter_or_by_the_radio_breaks_the_claim()
+    {
+        // The radio's own echo of a local move is held back, so each path is
+        // caught by its own guard: the at-the-bytes read of FlexLib's record
+        // (which its setter writes first), or the radio's report. FlexLib's
+        // setter sends without a notice, so the hold cannot refuse it; no
+        // production path writes Slice.TXAnt directly (repair round eight).
+        foreach (var move in new Action<RouteRadio>[]
+        {
             r => r.C.Tx.TXAnt = "ANT1",                                              // FlexLib's, no notice: the cache
-            r => FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice set 1 txant=ANT1", "a raw command"), // the notice
             r => r.C.F.Vendor.Status("slice 1 txant=ANT1"),                           // another client, on the radio's word
             r => r.C.F.Vendor.Status("slice 0 tx=1"),                                 // another slice now transmits
         })
@@ -367,23 +426,18 @@ public sealed class CheckRouteClaimTests : IDisposable
     }
 
     [Fact]
-    public async Task An_off_air_take_whose_transmit_designation_the_app_setter_moves_to_the_ANT1_slice_never_keys()
+    public async Task An_off_air_take_whose_transmit_designation_the_app_setter_would_move_to_the_ANT1_slice_keeps_its_route()
     {
+        // Repair round eight (#1444): refused at the setter while the check
+        // holds the transmitter, so nothing is queued and nothing is sent.
         var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
         using var _ = r;
-        // The app's TXVFO setter, asked before the key: its move is queued
-        // ahead of the key and goes out first.
         r.Rig.TXVFO = 0;
-        // Still queued: FlexLib has seen nothing, and slice 1 alone reads as
-        // designated. The key asked now is refused.
-        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);
-        Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));   // refused at admission, not only at the bytes
-        Assert.False(r.Keys(claim), "the key was admitted with a designation move queued: " + string.Join(" / ", r.Commands));
-        // Sent, and the radio's status held back: refused still.
         r.Drain();
-        Assert.Contains("slice set 0 tx=1", r.Commands);   // the move really went out
-        bool keyed = r.Keys(claim);
-        Assert.False(keyed, "the key went out after the designation moved to the ANT1 slice: " + string.Join(" / ", r.Commands));
+        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);
+        Assert.Equal(1, r.Rig.TXVFO);
+        Assert.Null(r.Rig.CheckPowerClaimRefusal(claim));
+        Assert.True(r.Keys(claim), "the take did not key on its held route: " + string.Join(" / ", r.Commands));
     }
 
     [Fact]
@@ -408,25 +462,25 @@ public sealed class CheckRouteClaimTests : IDisposable
     }
 
     [Fact]
-    public async Task A_raw_slice_set_tx_1_on_the_ANT1_slice_after_admission_never_keys()
+    public async Task A_raw_slice_set_tx_1_on_the_ANT1_slice_after_admission_is_not_sent_and_the_route_holds()
     {
         var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
         using var _ = r;
         bool keyed = r.Keys(claim, afterAdmission: () =>
             FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice set 0 tx=1", "a raw command"));
-        Assert.Contains("slice set 0 tx=1", r.Commands);
-        Assert.False(keyed);
+        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);   // repair round eight: refused at the raw helper
+        Assert.True(keyed);
     }
 
     [Fact]
-    public async Task A_raw_slice_remove_of_the_route_slice_after_admission_never_keys()
+    public async Task A_raw_slice_remove_of_the_route_slice_after_admission_is_not_sent_and_the_route_holds()
     {
         var (r, claim) = await OffAirHeldBack("slice remove 1");
         using var _ = r;
         bool keyed = r.Keys(claim, afterAdmission: () =>
             FlexBase.SendReplyCommandNoticed(r.C.F.Vendor.Radio, (_, _, _) => { }, "slice remove 1", "a raw command"));
-        Assert.Contains("slice remove 1", r.Commands);
-        Assert.False(keyed, "the key went out after the route's slice was removed: " + string.Join(" / ", r.Commands));
+        Assert.DoesNotContain("slice remove 1", r.Commands);   // repair round eight: refused at the raw helper
+        Assert.True(keyed);
     }
 
     [Fact]
@@ -441,23 +495,24 @@ public sealed class CheckRouteClaimTests : IDisposable
     }
 
     [Fact]
-    public async Task A_queued_RemoveSlice_of_the_route_slice_never_keys()
+    public async Task A_RemoveSlice_of_the_route_slice_is_refused_when_asked_and_nothing_is_closed()
     {
+        // Repair round eight (#1444): the route's slice is refused when the
+        // removal is asked, while the check holds the transmitter, and again
+        // at the queued close (CloseSliceNoticed): its panadapter stays too.
         var (r, claim) = await OffAirHeldBack("slice remove 1");
         using var _ = r;
-        // Asked while slice 1 was neither selected nor transmitting, so the
-        // request-time refusal let it through; its close is still queued
-        // when the slice carries the route and the check keys.
         Field(r.Rig, "_RXVFO", 0); Field(r.Rig, "_TXVFO", 0);
-        Assert.True(r.Rig.RemoveSlice(r.C.Tx));
+        Assert.False(r.Rig.RemoveSlice(r.C.Tx));
         Field(r.Rig, "_RXVFO", 1); Field(r.Rig, "_TXVFO", 1);
         bool keyed = r.Keys(claim);
-        Assert.Contains("slice remove 1", r.Commands);   // positive control: the close went out
-        Assert.False(keyed, "the key went out after the queued removal: " + string.Join(" / ", r.Commands));
+        Assert.DoesNotContain("slice remove 1", r.Commands);
+        Assert.DoesNotContain(r.Commands, c => c.StartsWith("display pan remove", StringComparison.Ordinal));
+        Assert.True(keyed, "the take did not key on its held route: " + string.Join(" / ", r.Commands));
     }
 
     [Fact]
-    public async Task A_queued_TXVFO_move_is_where_the_place_check_reads_the_transmit_slice_and_nothing_keys()
+    public async Task A_TXVFO_move_refused_while_the_check_holds_leaves_the_place_check_on_the_held_slice()
     {
         var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
         using var _ = r;
@@ -466,10 +521,12 @@ public sealed class CheckRouteClaimTests : IDisposable
         var before = SliceRoles.Of(r.Rig);
         Assert.True(before.HasTransmit);                 // positive control: letters present
         Assert.Equal("B", before.TransmitLetter);
-        r.Rig.TXVFO = 0;                                 // queued, not yet sent
+        // Repair round eight (#1444): refused at the setter while the check
+        // holds the transmitter, so the place check still reads B.
+        r.Rig.TXVFO = 0;
         var now = SliceRoles.Of(r.Rig);
-        Assert.Equal("A", now.TransmitLetter);           // the move asked for, not the old designation
-        Assert.False(r.Keys(claim));
+        Assert.Equal("B", now.TransmitLetter);
+        Assert.True(r.Keys(claim));
     }
 
     // ── Whose transmit slice (#1444, repair round six, blocking 2) ─────────

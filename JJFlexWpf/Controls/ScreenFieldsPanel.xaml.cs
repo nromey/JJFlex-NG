@@ -881,8 +881,12 @@ public partial class ScreenFieldsPanel : UserControl
         _txPowerControl.ValueChanged += (s, v) =>
         {
             if (_rig == null || _polling) return;
-            if (_txPowerXvtrMode) _rig.XvtrDrivePowerCentiDbm = v;
-            else _rig.XmitPower = v;
+            RefusedByCheck(() =>
+                {
+                    if (_txPowerXvtrMode) _rig.XvtrDrivePowerCentiDbm = v;
+                    else _rig.XmitPower = v;
+                },
+                () => _txPowerControl.Value = _txPowerXvtrMode ? _rig.XvtrDrivePowerCentiDbm : _rig.XmitPower);
         };
         // A radio that cannot run at zero (#859), in watts only: the same
         // field on the transverter port is dBm, where zero is an ordinary value.
@@ -961,7 +965,11 @@ public partial class ScreenFieldsPanel : UserControl
         TxContent.Children.Add(_voxSendBoxCheck);
 
         _tunePowerControl = MakeValue(Lexicon.Get("audio.fields.tune_power"), 0, 100, 1);
-        _tunePowerControl.ValueChanged += (s, v) => { if (_rig != null && !_polling) _rig.TunePower = v; };
+        _tunePowerControl.ValueChanged += (s, v) =>
+        {
+            if (_rig == null || _polling) return;
+            RefusedByCheck(() => _rig.TunePower = v, () => _tunePowerControl.Value = _rig.TunePower);
+        };
         PowerFieldFloor.Apply(_tunePowerControl, () => _rig);
         TxContent.Children.Add(_tunePowerControl);
 
@@ -1102,10 +1110,17 @@ public partial class ScreenFieldsPanel : UserControl
         _txAntennaControl.SelectionChanged += (s, idx) =>
         {
             // No Speak — the control announces its new value natively.
-            if (_rig == null) return;
+            // Not while the poll shows the radio's own antenna (#1444, repair
+            // round eight): writing it back is no operator change, and during
+            // an Audio Check the hold would refuse it and say so.
+            if (_rig == null || _polling) return;
             var list = _rig.TXAntennaList;
             if (idx >= 0 && idx < list.Count)
-                _rig.TXAntennaName = list[idx];
+                RefusedByCheck(() => _rig.TXAntennaName = list[idx], () =>
+                {
+                    int now = _rig.TXAntennaList.IndexOf(_rig.TXAntennaName);
+                    if (now >= 0) _txAntennaControl.SelectedIndex = now;
+                });
         };
         AntennaContent.Children.Add(_txAntennaControl);
 
@@ -1695,6 +1710,24 @@ public partial class ScreenFieldsPanel : UserControl
         {
             _txPowerControl.Setup(Lexicon.Get("audio.fields.tx_power"), 0, 100, 1, _rig?.XmitPower ?? 0);
         }
+    }
+
+    /// <summary>
+    /// The operator's <paramref name="write"/> to the radio, and when an Audio
+    /// Check holding the transmitter refused it (#1444, repair round eight): the
+    /// radio's own value shown again by <paramref name="reshow"/>, as SetAtu
+    /// puts back a change the tuner kept back, and the invalid tone. The rig has
+    /// already said why (the check's sentence) and traced it. True when refused.
+    /// </summary>
+    private bool RefusedByCheck(Action write, Action reshow)
+    {
+        if (_rig == null || !_rig.OperatorWriteRefusedByCheck(write)) return false;
+        bool wasPolling = _polling;
+        _polling = true;
+        try { reshow(); }
+        finally { _polling = wasPolling; }
+        EarconPlayer.LeaderInvalidTone();
+        return true;
     }
 
     private void PollTX()

@@ -347,7 +347,9 @@ public sealed class RadioPowerFloorTests
         int item = menu.IndexOf("\"Dummy &Load Mode\"", StringComparison.Ordinal);
         int asks = menu.IndexOf("Radios.RadioPowerFloor.Applies(Rig.RadioModel)", item, StringComparison.Ordinal);
         int says = menu.IndexOf("SpeakAfterMenuClose(Radios.RadioPowerFloor.DummyLoadUnavailable);", item, StringComparison.Ordinal);
-        int write = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode;", item, StringComparison.Ordinal);
+        // Asked through the check's hold since #1444 repair round eight, so the
+        // write is no longer a statement of its own.
+        int write = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode", item, StringComparison.Ordinal);
         Assert.True(item > 0 && asks > item && says > asks && write > says, "the menu must answer before it writes");
     }
 

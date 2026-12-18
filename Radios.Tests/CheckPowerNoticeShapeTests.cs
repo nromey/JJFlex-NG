@@ -316,13 +316,16 @@ public sealed class CheckPowerNoticeShapeTests : IDisposable
     /// </summary>
     internal static int CallSites(string text, string name) =>
         Regex.Matches(text, @"(?<![\w""=/])" + name + @"\s*\(").Count
-            - Regex.Matches(text, @"(?:void|int)\s+" + name + @"\s*\(").Count;
+            - Regex.Matches(text, @"(?:void|int|bool|string\??)\s+" + name + @"\s*\(").Count;   // repair round eight: the notices return the hold's refusal
 
     [Theory]
     [InlineData("CheckPowerClaim.CommandGoingOut (radio, command, route);", "CommandGoingOut", 1)]
     [InlineData("CheckPowerClaim.CommandGoingOut\t(radio, command, route);", "CommandGoingOut", 1)]
     [InlineData("CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, \"r\");", "TransmitAntennaGoingOut", 1)]
     [InlineData("internal static void CommandGoingOut (Radio? radio) { }", "CommandGoingOut", 0)]
+    [InlineData("internal static string? CommandGoingOut(Radio? radio) { }", "CommandGoingOut", 0)]
+    [InlineData("private bool LoadProfileOnRadio(Radio radio) { }", "LoadProfileOnRadio", 0)]
+    [InlineData("if (CheckPowerClaim.CommandGoingOut(radio, command, route) != null) return 0;", "CommandGoingOut", 1)]
     [InlineData("<see cref=\"CommandGoingOut\"/>", "CommandGoingOut", 0)]
     public void The_census_counts_a_call_whatever_its_spacing(string text, string name, int calls)
     {

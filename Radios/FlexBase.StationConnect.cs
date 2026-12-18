@@ -576,8 +576,14 @@ namespace Radios
             {
                 return "sending '" + command + "' threw: " + ex.Message;
             }
-            // FlexLib returns 0 without sending when its transport is down.
-            return seq == 0 ? "the radio's command transport refused the send" : null;
+            // FlexLib returns 0 without sending when its transport is down; so
+            // does the noticed send when an Audio Check's hold refuses a power or
+            // route command (#1444, repair round eight).
+            if (seq != 0) return null;
+            return radio.Connected && CheckHoldingTransmitterWhyOn(radio, null) is { } held
+                && CheckPowerClaim.PowerRoute.Classify(command) != null
+                ? "an Audio Check holds the transmitter (" + held + ")"
+                : "the radio's command transport refused the send";
         }
 
         /// <summary>The <c>profile ... load</c> command for a type, as

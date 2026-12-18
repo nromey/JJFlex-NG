@@ -219,6 +219,15 @@ namespace Radios.Speech
         public const string ZeroPowerRefused = "zero-power-refused";
 
         /// <summary>
+        /// A setting the operator changed while an Audio Check holds the
+        /// transmitter was refused (#1444, repair round eight): a power raised,
+        /// the Dummy Load released, a profile loaded, the transmit antenna,
+        /// transmit slice or a transverter's drive changed. The answer to the
+        /// change just made; a later refusal replaces an unheard earlier one.
+        /// </summary>
+        public const string CheckHoldRefused = "check-hold-refused";
+
+        /// <summary>
         /// Reflected power is high enough to warn about, whether or not a cut
         /// follows (#224, #571).
         ///

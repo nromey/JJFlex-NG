@@ -146,13 +146,17 @@ namespace Radios
                 var x = ActiveXvtr;
                 if (x == null) return;
                 double dbm = value / 100.0;
+                // A drive change is refused at the ask while an Audio Check holds
+                // the transmitter (#1444, repair round eight), and again as it is
+                // sent, below.
+                if (RefusedWhileCheckHolds("transverter-drive", CheckPowerClaim.PowerRoute.TransverterDrive)) return;
                 q.Enqueue((FunctionDel)(() =>
                 {
                     // A power route (#1444, repairs three and four): a drive change
                     // is a power change, seen as it is sent, on a typed route
                     // (until repair four this notice lacked the "=", so it was
                     // classified as no power route at all and broke nothing).
-                    CheckPowerClaim.TransverterDriveGoingOut(theRadio, x.Index, dbm, "the transverter drive setter");
+                    if (CheckPowerClaim.TransverterDriveGoingOut(theRadio, x.Index, dbm, "the transverter drive setter") != null) return;
                     x.MaxPower = dbm;
                 }), "XvtrDrive");
             }

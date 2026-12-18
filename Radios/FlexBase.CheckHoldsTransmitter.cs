@@ -60,8 +60,30 @@ public partial class FlexBase
         try { connection = radio.CurrentCommandConnection; }
         catch { return null; }
         if (connection == null) return null;
-        if (CheckPowerClaim.OpenOn(radio, rig, connection) is { } claim)
-            return "the check's power claim " + claim.Name + " is open";
+        foreach (var (_, why) in HoldsOn(radio, rig, connection)) return why;
+        return null;
+    }
+
+    /// <summary>
+    /// Every claim that holds the transmitter on <paramref name="radio"/> and
+    /// <paramref name="connection"/> (of <paramref name="rig"/>, or any rig when
+    /// null), with why it holds (repair round eight, factored from repair round
+    /// seven's question so the hold and its rules read one list): every check's
+    /// power claim still open, then every claim whose check's key is the rig's
+    /// latest own key, asked or on the air, its off not yet written.
+    /// </summary>
+    private static System.Collections.Generic.IEnumerable<(CheckPowerClaim Claim, string Why)> HoldsOn(Radio radio, FlexBase? rig, object connection)
+    {
+        foreach (var claim in CheckPowerClaim.AllOpenOn(radio, rig, connection))
+            yield return (claim, "the check's power claim " + claim.Name + " is open");
+        foreach (var (key, keyClaim) in HeldKeyClaimsOn(radio, rig, connection))
+            yield return (keyClaim, key.State == OwnKey.Asked ? "the check's own key is asked" : "the check's own key is on the air");
+    }
+
+    /// <summary>The check keys that still hold the transmitter on <paramref name="connection"/> (see <see cref="HoldsOn"/>).</summary>
+    private static System.Collections.Generic.List<(OwnKey Key, CheckPowerClaim Claim)> HeldKeyClaimsOn(Radio radio, FlexBase? rig, object connection)
+    {
+        var held = new System.Collections.Generic.List<(OwnKey, CheckPowerClaim)>();
         foreach (var pair in (System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<OwnKey, CheckPowerClaim>>)s_keyClaims)
         {
             var key = pair.Key;
@@ -72,9 +94,9 @@ public partial class FlexBase
             if (!ReferenceEquals(keyClaim.Rig.LatestOwnKey, key)) continue;
             if (key.State is not (OwnKey.Asked or OwnKey.OnWritten)) continue;
             if (!ReferenceEquals(key.Connection ?? key.AskedOn, connection)) continue;
-            return key.State == OwnKey.Asked ? "the check's own key is asked" : "the check's own key is on the air";
+            held.Add((key, keyClaim));
         }
-        return null;
+        return held;
     }
 
     /// <summary>
@@ -134,4 +156,201 @@ public partial class FlexBase
             : null;
         return value is "1" or "on" or "true";
     }
+
+    // ── The hold for the check's key's whole life (#1444, repair round eight) ──
+    //
+    // Codex's eleventh recheck: repair round seven stopped a tune carrier
+    // overtaking a check, but Home's transmit power, the Dummy Load's release,
+    // a profile load, the transmit antenna, the transmit slice and a
+    // transverter's drive still went out while a check held the transmitter,
+    // and the radio raised the power under a confirmed check. Now, from the
+    // check's power claim opening until its key's off is written, every write
+    // that would raise the power past the check's promise or move its route is
+    // refused, at the one place each meets:
+    //   a power or route command sent raw, at CheckPowerClaim.Notice (every
+    //     CommandGoingOut, TransmitAntennaGoingOut, TransmitSliceGoingOut,
+    //     SliceRemovalGoingOut and TransverterDriveGoingOut, and through them
+    //     SendReplyCommandNoticed, LoadProfileOnRadio, DesignateTransmitSlice,
+    //     CloseSliceNoticed, the transmit antenna and transverter drive
+    //     setters' queued writes, and every restore write);
+    //   a FlexLib setter write, at the setter (XmitPower, TunePower,
+    //     DummyLoadMode, TXAntennaName, XvtrDrivePowerCentiDbm, TXVFO,
+    //     ClearTransmitSlice) and again at its queued run.
+    // Never refused: a write that lowers the transmit power or keeps it at or
+    // under the promise, the check's own writes, every stop (the forced OFF,
+    // the kill switch, transmit tune 0), and anything once the hold has ended.
+    // The rules are CheckPowerClaim.HoldRefusal's.
+    //
+    // THE BACKSTOP: while a check holds the transmitter, a report off the
+    // transport that breaks its promise (a transmit power above it) or moves
+    // its route brings the check's key down at once (CheckHoldBackstop).
+
+    /// <summary>
+    /// Why <paramref name="change"/> must not go out on <paramref name="radio"/>
+    /// now, because an Audio Check holds the transmitter there and the change
+    /// would raise its power or move its route (repair round eight); null when it
+    /// may. Traced with a reason code naming the setting. Says nothing.
+    /// </summary>
+    internal static string? CheckHoldRefusalOn(Radio radio, FlexBase? rig, CheckPowerClaim.PowerRoute.Change change,
+        bool whateverItWrites, string what)
+    {
+        object? connection;
+        try { connection = radio.CurrentCommandConnection; }
+        catch { return null; }
+        if (connection == null) return null;
+        foreach (var (claim, why) in HoldsOn(radio, rig, connection))
+        {
+            if (claim.HoldRefusal(change, whateverItWrites) is not { } refused) continue;
+            Tracing.TraceLine("CheckHold: refused " + CheckHoldReasonCode(change, whateverItWrites) + " (" + what + "): "
+                + refused + ", while " + why, TraceLevel.Warning);
+            return refused;
+        }
+        return null;
+    }
+
+    /// <summary>The trace's reason code for a refused change: the setting it would have changed.</summary>
+    internal static string CheckHoldReasonCode(CheckPowerClaim.PowerRoute.Change change, bool whateverItWrites)
+    {
+        if (whateverItWrites) return "check-holds-transmitter-power-route";
+        if (change.RouteSlice != null)
+            return change.RouteRemoved ? "check-holds-transmitter-slice-removal"
+                : change.RouteAnt != null ? "check-holds-transmitter-tx-antenna"
+                : "check-holds-transmitter-transmit-slice";
+        if (change.Other != null)
+            return change.Other.Contains("profile", StringComparison.Ordinal) ? "check-holds-transmitter-profile"
+                : change.Other.Contains("transverter", StringComparison.Ordinal) ? "check-holds-transmitter-transverter-drive"
+                : "check-holds-transmitter-power-route";
+        return change.Rf != null ? "check-holds-transmitter-rf-power" : "check-holds-transmitter-tune-power";
+    }
+
+    /// <summary>
+    /// The refusal at a setter's ask (repair round eight): true when an Audio
+    /// Check holding the transmitter refuses <paramref name="change"/>, which
+    /// <paramref name="setting"/> would make. Traced; and when the change is the
+    /// operator's (not the app's own, or the app carrying out the operator's
+    /// command), said with the check's sentence, throttled like the tune
+    /// refusal, and counted so the control that asked can show the radio's
+    /// value again (<see cref="OperatorWriteRefusedByCheck"/>).
+    /// </summary>
+    /// <remarks>
+    /// <b>S3 is Noel's open question, and this is its one place:</b> should a
+    /// setting refused here be applied once the check ends? Today it is refused
+    /// and not kept; nothing queues it. If he rules it kept, it is kept here.
+    /// </remarks>
+    internal bool RefusedWhileCheckHolds(string setting, CheckPowerClaim.PowerRoute.Change change)
+    {
+        var radio = theRadio;
+        if (radio == null) return false;
+        if (CheckHoldRefusalOn(radio, this, change, false, setting) is null) return false;
+        t_checkHoldRefusals++;
+        bool operators = _operatorChoseSettingDepth > 0 || _appInitiatedSettingDepth == 0;
+        if (operators) SayCheckHoldRefusal();
+        return true;
+    }
+
+    /// <summary>The same question at a setter's queued run, silent: the write was asked before the check held the transmitter.</summary>
+    internal bool HeldAtRunWhileCheckHolds(string setting, CheckPowerClaim.PowerRoute.Change change)
+    {
+        var radio = theRadio;
+        return radio != null && CheckHoldRefusalOn(radio, this, change, false, setting + ", at its queued run") != null;
+    }
+
+    /// <summary>The change a <paramref name="type"/> profile load makes, as its notice classifies it.</summary>
+    internal static CheckPowerClaim.PowerRoute.Change ProfileLoadChange(ProfileTypes type) =>
+        new(null, null, "a " + (type == ProfileTypes.tx ? "tx" : type.ToString()) + " profile load");
+
+    private void SayCheckHoldRefusal()
+    {
+        long now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _lastCheckHoldsSpokenMs) <= 1500) return;
+        Interlocked.Exchange(ref _lastCheckHoldsSpokenMs, now);
+        ScreenReaderOutput.Speak(CheckHoldsTransmitterRefusal, Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
+            subject: Speech.SpeechSubject.CheckHoldRefused);
+    }
+
+    // Refusals made on this thread (repair round eight): how a control learns
+    // that the setter it just assigned was refused.
+    [ThreadStatic] private static int t_checkHoldRefusals;
+
+    /// <summary>
+    /// Run the operator's <paramref name="write"/> (a setter assignment) and say
+    /// whether an Audio Check holding the transmitter refused it (#1444, repair
+    /// round eight). When it did, the refusal has already been said and traced;
+    /// the caller shows the radio's own value again. For JJFlexWpf's controls.
+    /// </summary>
+    public bool OperatorWriteRefusedByCheck(Action write)
+    {
+        int before = t_checkHoldRefusals;
+        write();
+        return t_checkHoldRefusals != before;
+    }
+
+    // ── The backstop (#1444, repair round eight) ──
+    //
+    // Whatever this app refuses, the radio can still raise the power or move
+    // the route under a check: another client, the front panel, a profile a
+    // remote tool loads. So while a check's key holds the transmitter, this
+    // connection's own transmit and slice reports (never FlexLib's cache, never
+    // Mox or TXTune read as ours) are read against its promise, and a report
+    // that breaks it brings the check's key down at once: revoked before its
+    // bytes when it has not reached them, else the forced OFF the kill switch
+    // uses. Nothing new is said; the check's own ending follows the carrier's
+    // fall (see the report's WORDS ITEMS).
+
+    private static int s_backstopInstalled;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, object> s_backstopFired = new();
+
+    /// <summary>Install the backstop once, the first time a check's power claim opens.</summary>
+    internal static void EnsureCheckHoldBackstop()
+    {
+        if (Interlocked.Exchange(ref s_backstopInstalled, 1) == 1) return;
+        TransmitPowerReports.Reported += (connection, report) =>
+            BackstopRead(connection, claim => claim.BackstopPowerRefusal(report));
+        TransmitRouteReports.Reported += (connection, report) =>
+            BackstopRead(connection, claim => claim.BackstopRouteRefusal(report));
+    }
+
+    private static void BackstopRead(CommandConnection connection, Func<CheckPowerClaim, string?> breaks)
+    {
+        try
+        {
+            foreach (var pair in (System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<OwnKey, CheckPowerClaim>>)s_keyClaims)
+            {
+                var key = pair.Key;
+                var claim = pair.Value;
+                if (!ReferenceEquals(key.Connection ?? key.AskedOn, connection)) continue;
+                if (!ReferenceEquals(claim.Rig.LatestOwnKey, key)) continue;
+                if (key.State is not (OwnKey.Asked or OwnKey.OnWritten)) continue;
+                if (breaks(claim) is not { } why) continue;
+                ForceCheckKeyDown(key, claim, why);
+            }
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("CheckHold backstop: reading a report threw: " + ex.Message, TraceLevel.Error);
+        }
+    }
+
+    /// <summary>
+    /// The radio reported the check's promise broken while its key holds the
+    /// transmitter: the key comes down now. Once per key.
+    /// </summary>
+    private static void ForceCheckKeyDown(OwnKey key, CheckPowerClaim claim, string why)
+    {
+        lock (s_backstopFired)
+        {
+            if (s_backstopFired.TryGetValue(key, out _)) return;
+            s_backstopFired.Add(key, why);
+        }
+        if (key.State == OwnKey.Asked && claim.RevokeKey("the backstop: " + why))
+        {
+            Tracing.TraceLine("CheckHold backstop: check-key-revoked-promise-broken (" + claim.Name + "): " + why
+                + "; the check's key had not reached its bytes, and now never will", TraceLevel.Warning);
+            return;
+        }
+        Tracing.TraceLine("CheckHold backstop: check-key-forced-off-promise-broken (" + claim.Name + "): " + why
+            + "; the check's key is brought down by the forced OFF", TraceLevel.Warning);
+        claim.Rig.Transmit = false;
+    }
 }
+
