@@ -117,7 +117,7 @@ namespace Radios.Tests
             clock(TuneAnswer.WaitMs);
 
             Assert.Equal(TuneWatchStep.NotKeyed, w.Step());
-            string said = TuneAnswer.NotKeyedSentence(w.Last);
+            string said = TuneAnswer.NotKeyedSentence(w.Last, tune: true);
             Assert.Contains("the radio is transmitting", said, StringComparison.Ordinal);
             Assert.DoesNotContain("has not reported", said, StringComparison.Ordinal);
         }
@@ -134,7 +134,7 @@ namespace Radios.Tests
         [MemberData(nameof(OnTheAirButNotProvablyThisTune))]
         public void The_sentence_never_denies_a_transmission_the_radio_reported(string who, TuneReading now)
         {
-            string said = TuneAnswer.NotKeyedSentence(now);
+            string said = TuneAnswer.NotKeyedSentence(now, tune: true);
 
             Assert.False(string.IsNullOrEmpty(who));
             Assert.Contains("transmitting", said, StringComparison.Ordinal);
@@ -151,13 +151,13 @@ namespace Radios.Tests
                 TxAllowed = false, NotReady = true, Reason = InterlockReason.OUT_OF_BAND,
             };
 
-            Assert.DoesNotContain("refused", TuneAnswer.NotKeyedSentence(now), StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("refused", TuneAnswer.NotKeyedSentence(now, tune: true), StringComparison.OrdinalIgnoreCase);
         }
 
         [Fact]
         public void A_radio_that_is_not_transmitting_is_not_said_to_be()
         {
-            Assert.DoesNotContain("is transmitting", TuneAnswer.NotKeyedSentence(NotKeyed(allowed: true)), StringComparison.Ordinal);
+            Assert.DoesNotContain("is transmitting", TuneAnswer.NotKeyedSentence(NotKeyed(allowed: true), tune: true), StringComparison.Ordinal);
         }
 
         [Fact]
@@ -199,14 +199,14 @@ namespace Radios.Tests
         [InlineData(InterlockReason.None, "audio.tune.refused")]
         public void A_refusal_carries_the_radios_reason(InterlockReason reason, string key)
         {
-            Assert.Equal(Lexicon.Get(key), TuneAnswer.NotKeyedSentence(NotKeyed(allowed: false, reason: reason)));
+            Assert.Equal(Lexicon.Get(key), TuneAnswer.NotKeyedSentence(NotKeyed(allowed: false, reason: reason), tune: true));
         }
 
         [Fact]
         public void An_interlock_that_says_not_ready_is_a_refusal_with_TXAllowed_unread()
         {
             Assert.Equal(Lexicon.Get("audio.tune.refused_out_of_band"),
-                TuneAnswer.NotKeyedSentence(NotKeyed(notReady: true, reason: InterlockReason.OUT_OF_BAND)));
+                TuneAnswer.NotKeyedSentence(NotKeyed(notReady: true, reason: InterlockReason.OUT_OF_BAND), tune: true));
         }
 
         [Theory]
@@ -214,7 +214,7 @@ namespace Radios.Tests
         [InlineData(true)]   // reported, and the radio still did not key
         public void An_unknown_reading_is_never_a_refusal(bool? allowed)
         {
-            string said = TuneAnswer.NotKeyedSentence(NotKeyed(allowed: allowed));
+            string said = TuneAnswer.NotKeyedSentence(NotKeyed(allowed: allowed), tune: true);
 
             Assert.Equal(Lexicon.Get("audio.tune.unconfirmed"), said);
             Assert.DoesNotContain("refused", said, StringComparison.OrdinalIgnoreCase);
@@ -225,7 +225,7 @@ namespace Radios.Tests
         {
             // The interlock keeps its last reason; alone it says nothing.
             Assert.Equal(Lexicon.Get("audio.tune.unconfirmed"),
-                TuneAnswer.NotKeyedSentence(NotKeyed(reason: InterlockReason.OUT_OF_BAND)));
+                TuneAnswer.NotKeyedSentence(NotKeyed(reason: InterlockReason.OUT_OF_BAND), tune: true));
         }
 
         [Theory]

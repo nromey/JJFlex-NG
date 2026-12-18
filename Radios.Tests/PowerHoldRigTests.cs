@@ -778,7 +778,27 @@ public sealed class PowerHoldRigTests : IDisposable
         var reading = _c.F.Rig.ReadTuneStanding();
         Assert.True(reading.RadioRefuses);
         Assert.Equal(SixtyMeterReason.Dial, reading.SixtyMeter);
-        Assert.Equal(Lexicon.Get("audio.tune.refused_sixty_dial"), TuneAnswer.NotKeyedSentence(reading));
+        Assert.Equal(Lexicon.Get("audio.tune.refused_sixty_dial"), TuneAnswer.NotKeyedSentence(reading, tune: true));
+    }
+
+    /// <summary>#1462: the radio's own refusal warning, for a key nothing of ours
+    /// answers (VOX, a foot switch, a hand microphone), is a transmission and says
+    /// the transmit form, through the rig's production handler: "Transmit refused on
+    /// 60 meters", never "Tune refused".</summary>
+    [Fact]
+    public void The_radios_own_refusal_warning_on_60_meters_says_transmit_refused_on_60_meters()
+    {
+        Lexicon.Load(Lexicon.Partitions);
+        var said = new List<string>();
+        _c.F.Rig.SuppressSpeech = true;
+        _c.F.Rig.RadioRefusalSaid = said.Add;
+        TransmitSliceTo(5.3320);   // on channel 1, but 1.5 kHz above the USB dial
+        _c.F.Vendor.Status("interlock state=NOT_READY reason=");
+        Assert.Equal(SixtyMeterReason.Dial, _c.F.Rig.ReadTuneStanding().SixtyMeter);   // control: the 60 m branch is reached
+        typeof(FlexBase).GetMethod("messageReceivedHandler", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(_c.F.Rig, new object[] { MessageSeverity.Warning, "Interlock is preventing transmission" });
+        Assert.Equal(new[] { Lexicon.Get("audio.transmit_answer.refused_sixty_dial") }, said);
+        Assert.StartsWith("Transmit refused on 60 meters", said[0], StringComparison.Ordinal);
     }
 
     /// <summary>Repair round 2, item 10: the bench counted the judge's trace line 63

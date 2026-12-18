@@ -119,11 +119,14 @@ namespace Radios
         /// <summary>The sentence once the radio has not keyed in time, or has
         /// keyed and we cannot say it was this tune.</summary>
         /// <param name="now">The radio's report.</param>
-        /// <param name="tune">True for a tune carrier (today's words, "Tune refused,
-        /// ..."); false for any other transmission, push to talk, the lock and the
-        /// radio's own warning ("Transmit refused, ..."). Optional, so every caller
-        /// written before the transmit form still says the tune words.</param>
-        public static string NotKeyedSentence(TuneReading now, bool tune = true)
+        /// <param name="tune">True for a tune carrier or the automatic tuner's start
+        /// ("Tune refused, ..."); false for any other transmission, push to talk, the
+        /// lock and the radio's own warning ("Transmit refused, ..."). Required, with
+        /// no default (#1462): while it defaulted to the tune words, the three
+        /// transmit callers never said which they were and so said "Tune refused"
+        /// for every transmission. Every caller now states its form, and one that
+        /// does not will not compile.</param>
+        public static string NotKeyedSentence(TuneReading now, bool tune)
         {
             // Never deny what the radio reported: RF is up here, whoever's it is.
             if (now.Transmitting) return Say(tune, "audio.tune.transmitting_unconfirmed", "audio.transmit_answer.transmitting_unconfirmed");

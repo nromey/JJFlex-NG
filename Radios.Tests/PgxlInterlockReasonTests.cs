@@ -136,12 +136,12 @@ namespace Radios.Tests
 
             var reading = new TuneReading(Transmitting: false, Busy: false, TxAllowed: false, NotReady: true,
                                           Reason: radio.InterlockReason, Source: PTTSource.None, AnotherClient: false);
-            string said = TuneAnswer.NotKeyedSentence(reading);
+            string said = TuneAnswer.NotKeyedSentence(reading, tune: true);
 
             var stale = new TuneReading(Transmitting: false, Busy: false, TxAllowed: false, NotReady: true,
                                         Reason: InterlockReason.OUT_OF_BAND, Source: PTTSource.None, AnotherClient: false);
             Assert.Equal(Lexicon.Get("audio.tune.refused"), said);
-            Assert.NotEqual(TuneAnswer.NotKeyedSentence(stale), said);
+            Assert.NotEqual(TuneAnswer.NotKeyedSentence(stale, tune: true), said);
         }
 
         [Fact]
@@ -156,7 +156,7 @@ namespace Radios.Tests
         {
             var reading = new TuneReading(Transmitting: false, Busy: false, TxAllowed: false, NotReady: true,
                                           Reason: InterlockReason.PGXL, Source: PTTSource.None, AnotherClient: false);
-            string said = TuneAnswer.NotKeyedSentence(reading);
+            string said = TuneAnswer.NotKeyedSentence(reading, tune: true);
 
             Assert.Equal(Lexicon.Get("audio.tune.refused_power_amplifier"), said);
             Assert.NotEqual(Lexicon.Get("audio.tune.refused_amplifier"), said);
