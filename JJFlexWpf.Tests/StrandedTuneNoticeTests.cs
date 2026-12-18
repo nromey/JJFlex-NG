@@ -265,7 +265,7 @@ public sealed class ReplacedRigStrandedTuneNoticeTests : IDisposable
     private static long Strand(FlexBase rig)
     {
         object radio = typeof(FlexBase).GetField("theRadio", Any)!.GetValue(rig)!;
-        typeof(FlexBase).GetMethod("StrandTuneKey", Any)!.Invoke(rig, new object[] { radio, 1L, 1L, "a test strand" });
+        typeof(FlexBase).GetMethod("StrandTuneKey", Any)!.Invoke(rig, new object?[] { radio, 1L, 1L, "a test strand", null });
         Assert.True(rig.TuneKeyStranded, "control: stranded");
         return rig.TuneKeyStrandedEpisode;
     }

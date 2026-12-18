@@ -198,7 +198,7 @@ public sealed class AnotherStationsTuneDoorsTests : IDisposable
     private void OurKeyStranded()
     {
         var keyType = typeof(FlexBase).GetNestedType("StrandedTuneKey", Any)!;
-        object key = Activator.CreateInstance(keyType, Any, null, new object[] { 1L, TuneReading.Unknown, _radio, 1L, 1L }, null)!;
+        object key = Activator.CreateInstance(keyType, Any, null, new object?[] { 1L, TuneReading.Unknown, _radio, 1L, 1L, null }, null)!;
         typeof(FlexBase).GetField("_strandedTune", Any)!.SetValue(_rig, key);
         typeof(FlexBase).GetField("_tuneRequested", Any)!.SetValue(_rig, true);
         typeof(FlexBase).GetField("_ownTuneRequested", Any)!.SetValue(_rig, true);
