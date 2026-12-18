@@ -159,8 +159,9 @@ public partial class FlexBase
 
     // The check keys that may still hold (repair round eleven): added as a key
     // is bound to its claim, and dropped by NoteEndedCheckCarriers once it can
-    // hold no longer (never went out, OFF written, or its end recorded), so a
-    // report with no check key about returns at once.
+    // hold no longer (never went out, OFF written, its end recorded, or its
+    // connection replaced), so a report with no check key about returns at once.
+    // Only the early return reads it; the hold itself still reads s_keyClaims.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<OwnKey, CheckPowerClaim> s_keysThatMayHold = new();
 
     /// <summary>
@@ -208,8 +209,13 @@ public partial class FlexBase
             foreach (var pair in s_keysThatMayHold)
             {
                 var key = pair.Key;
-                // A key that can no longer hold leaves the set for good.
-                if (key.State is not (OwnKey.Asked or OwnKey.OnWritten) || s_checkCarrierEnded.TryGetValue(key, out _))
+                // A key that can no longer hold leaves the set for good: never
+                // went out, OFF written, its end recorded, or its connection no
+                // longer the radio's (a key holds only on its own connection,
+                // CheckKeyHolds), so the set keeps nothing alive past a reconnect.
+                object keyConnection = key.Connection ?? key.AskedOn;
+                if (key.State is not (OwnKey.Asked or OwnKey.OnWritten) || s_checkCarrierEnded.TryGetValue(key, out _)
+                    || (keyConnection != null && !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection)))
                 {
                     s_keysThatMayHold.TryRemove(key, out _);
                     continue;
