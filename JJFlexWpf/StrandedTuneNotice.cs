@@ -137,4 +137,27 @@ internal sealed class StrandedTuneNotice
         Settle(System.Threading.Interlocked.Read(ref _began));
         _retire(SpeechSubject.TuneKeyStranded, why);
     }
+
+    /// <summary>
+    /// Stranded key <paramref name="episode"/> is over (repair round 4, Codex's
+    /// stranded recheck 3): it is settled and its sentence retired, unless a
+    /// newer stranded key has begun since, which an old end must not touch.
+    /// An end delivered late, from a replaced rig or behind a newer strand,
+    /// once settled the newest key and retired its warning unsaid. False when
+    /// it was such an old end. Any thread.
+    /// </summary>
+    internal bool End(long episode, string why)
+    {
+        long began = System.Threading.Interlocked.Read(ref _began);
+        if (episode < began)
+        {
+            Tracing.TraceLine("StrandedTune: the end of episode " + episode + " arrived after episode " + began
+                + " began; it ends nothing of the newer one", TraceLevel.Info);
+            return false;
+        }
+        // Its own end, or one that beat its own begin here: settled either way, so a begin after it says nothing.
+        Settle(episode);
+        _retire(SpeechSubject.TuneKeyStranded, why);
+        return true;
+    }
 }

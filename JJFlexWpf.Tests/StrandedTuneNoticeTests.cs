@@ -396,3 +396,88 @@ public sealed class AnswerEndStrandedTuneNoticeTests
         Assert.Equal(0, _said);
     }
 }
+
+/// <summary>
+/// #1452 repair round 4 (Codex's stranded recheck 3): an old end retires only
+/// its own episode. A stranded key's end raised on another thread can arrive
+/// after a newer strand has begun: from a replaced rig, or behind a newer key
+/// on the same one. It used to settle the newest episode and withdraw the
+/// reminder, so the newer key's first warning was never said.
+/// </summary>
+/// <remarks>
+/// Windowless: an MTA thread and the main window built as an uninitialized
+/// object, with the notice and the reminder on their own seams; the real
+/// private end handler is invoked.
+/// </remarks>
+[Collection("TuneDoors")]
+public sealed class OldEndStrandedTuneNoticeTests
+{
+    private const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic
+        | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+    private readonly List<(string Subject, string Why)> _retired = new();
+    private readonly List<(string Subject, string Why)> _reminderRetired = new();
+    private int _said;
+    private readonly StrandedTuneNotice _notice;
+    private readonly MainWindow _window;
+
+    public OldEndStrandedTuneNoticeTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Lexicon.Load(Lexicon.Partitions);
+        _notice = new StrandedTuneNotice((subject, why) => _retired.Add((subject, why)), () => _said++);
+        _window = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+        typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(_window, _notice);
+        typeof(MainWindow).GetField("_tuneReminder", Any)!.SetValue(_window,
+            new TuneReminder((subject, why) => _reminderRetired.Add((subject, why)), () => { }, () => { }));
+    }
+
+    private void Ended(long episode) =>
+        typeof(MainWindow).GetMethod("TuneKeyStrandedEndedHandler", Any)!.Invoke(_window, new object[] { episode });
+
+    private void Teardown() =>
+        typeof(MainWindow).GetMethod("StopStrandedTuneNotice", Any)!.Invoke(_window, new object[] { "the connection fell" });
+
+    /// <summary>Codex's probe: begin 41, end at teardown, begin 42, then an old end for 41 arrives. 42's warning is still said.</summary>
+    [Fact]
+    public void An_old_end_leaves_a_newer_strands_warning_to_be_said()
+    {
+        _notice.Began(41);
+        Teardown();
+        _notice.Began(42);
+        Assert.True(_notice.OwnsTheFirstSentence(42), "control: 42's first sentence is the notice's");
+        _retired.Clear();
+
+        Ended(41);                                            // the old end, delivered late
+
+        Assert.True(_notice.OwnsTheFirstSentence(42));
+        Assert.DoesNotContain(_retired, r => r.Subject == SpeechSubject.TuneKeyStranded);
+        Assert.Empty(_reminderRetired);                       // the reminder is not withdrawn for it either
+        Assert.True(_notice.SayIfStillStranded(strandedNow: true, episodeNow: 42, episode: 42));
+        Assert.Equal(1, _said);
+    }
+
+    /// <summary>The control: its own end settles it and retires its sentence and the reminder's.</summary>
+    [Fact]
+    public void Its_own_end_still_settles_it()
+    {
+        _notice.Began(42);
+        Ended(42);
+        Assert.Contains((SpeechSubject.TuneKeyStranded, "the stranded tune key ended"), _retired);
+        Assert.NotEmpty(_reminderRetired);
+        Assert.False(_notice.SayIfStillStranded(true, 42, 42));
+        Assert.Equal(0, _said);
+    }
+
+    /// <summary>An end that beats its own begin here settles it, so the begin that follows says nothing.</summary>
+    [Fact]
+    public void An_end_that_beats_its_own_begin_still_settles_it()
+    {
+        _notice.Began(42);
+        Ended(43);
+        _notice.Began(43);
+        Assert.False(_notice.OwnsTheFirstSentence(43));
+        Assert.False(_notice.SayIfStillStranded(true, 43, 43));
+        Assert.Equal(0, _said);
+    }
+}

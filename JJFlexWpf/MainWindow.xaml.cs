@@ -8170,7 +8170,11 @@ public partial class MainWindow : UserControl
     /// </summary>
     private void TuneKeyStrandedEndedHandler(long episode)
     {
-        _strandedTuneNotice.End("the stranded tune key ended");
+        // Only the episode it names (repair round 4, Codex's stranded recheck
+        // 3): an end delivered after a newer strand began, from a replaced rig
+        // or behind a newer key on this one, leaves that one's warning and the
+        // reminder alone.
+        if (!_strandedTuneNotice.End(episode, "the stranded tune key ended")) return;
         _tuneReminder.Withdraw("the stranded tune key ended");
     }
 
