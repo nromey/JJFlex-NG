@@ -10,69 +10,93 @@ using JJTrace;
 namespace Radios
 {
     /// <summary>
+    /// One process-wide order for the safety evidence of our own commands and
+    /// the radio's reports of them (#1444, repair round twelve): a command
+    /// recorded before its bytes, its write returning, and a report arriving
+    /// each take a place, so "this command's write had returned before that
+    /// one was recorded" and "this report arrived after that write" are
+    /// comparisons of two numbers.
+    /// </summary>
+    internal static class EvidenceOrder
+    {
+        private static long _order;
+
+        /// <summary>The next place in the order.</summary>
+        internal static long Next() => Interlocked.Increment(ref _order);
+    }
+
+    /// <summary>
     /// Every tune of ours WRITTEN to a slice and not yet resolved by the radio,
-    /// with the radio's last word on that slice's frequency, per command
-    /// connection and slice index (#1444, repair round eleven, Codex's
-    /// fourteenth recheck, blocking 2). The evidence the band gate
-    /// (<see cref="FlexBase.TransmitSliceTuneStaysInBand"/>) reads: every band
-    /// the slice may be on.
+    /// with the radio's last word on that slice's frequency, and every memory
+    /// recall of ours whose destination band is not yet known, per command
+    /// connection and slice index (#1444, repair rounds eleven and twelve). The
+    /// evidence the band gate (<see cref="FlexBase.TransmitSliceTuneStaysInBand"/>)
+    /// reads: every band the slice may be on.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Why it is not the echo guard's any more.</b> Round ten counted the
-    /// echo guard's written, unanswered requests, which the guard forgot after
-    /// ten seconds, or (asked and not yet written) past the newest 64, and which
-    /// only the guarded tune road ever reached. Codex showed all three: a clock
-    /// past the bound, 65 queued requests, and a raw <c>slice tune</c> sent past
-    /// the guard each left a cross-band tune possibly on the radio and uncounted.
-    /// The guard keeps its reader model (what to show as the slice's one value,
-    /// and when to give up on that); this keeps the safety evidence, which has
-    /// no timeout and no cap.
-    /// </para>
-    /// <para>
     /// <b>Recorded at the write, with the value written.</b> Every raw road
     /// comes through <see cref="FlexBase.SendReplyCommandRecorded"/>, which
-    /// records a <c>slice tune N F</c> before its bytes and marks it written when
-    /// FlexLib's synchronous write returns. A typed tune (FlexLib's
-    /// <c>Slice.Freq</c> setter, whose reply FlexLib keeps) is recorded after the
-    /// setter returns (<see cref="TypedWritten"/>).
+    /// records a <c>slice tune N F</c> before its bytes, keeps it only if the
+    /// write's own outcome says it was written (the write pin's counter,
+    /// MIGRATION.md item 22, never FlexLib's sequence number), and marks when it
+    /// was written. A typed tune (FlexLib's <c>Slice.Freq</c> setter, whose reply
+    /// FlexLib keeps) is recorded after the setter returns (<see cref="TypedWritten"/>).
     /// </para>
     /// <para>
-    /// <b>What resolves it: the radio, never time.</b>
+    /// <b>What resolves a tune: its own outcome, never a matching report</b>
+    /// (repair round twelve, Codex's fifteenth recheck, blocking 2):
     /// </para>
     /// <list type="bullet">
     /// <item><b>Its own reply.</b> Accepted: the radio is on its frequency as of
     /// that reply, which becomes the slice's last word. Refused with the
     /// frequency the radio kept: that becomes the last word. Refused with
     /// nothing readable: it is dropped (it changed nothing).</item>
-    /// <item><b>A reply that settles where the slice is also settles every tune
-    /// of ours FULLY WRITTEN BEFORE that reply's own tune was recorded</b>: those
-    /// bytes were on the wire first, so the radio ran them first (one
-    /// connection, run in order), and the later tune's outcome is where the
-    /// slice is after them. A tune written concurrently is not settled by it.
-    /// This is how a typed tune, whose reply FlexLib keeps, is resolved.</item>
-    /// <item><b>A status reporting the slice at exactly a tune's frequency</b>
-    /// resolves that tune; nothing is lost, since the last word then names the
-    /// same band. A status reporting any other frequency resolves nothing: it
-    /// may have left the radio before our tune was run.</item>
-    /// <item><b>A connection change drops all of it, and so does the slice's
-    /// removal</b> (<c>slice N in_use=0</c>), after which its index may be
-    /// another slice's.</item>
+    /// <item><b>A later tune of ours that superseded it</b>: a reply that settles
+    /// where the slice is also settles every tune of ours FULLY WRITTEN BEFORE
+    /// that reply's own tune was recorded (one connection, run in order). A tune
+    /// written concurrently is not settled by it. This is how a typed tune,
+    /// whose reply FlexLib keeps, is resolved.</item>
+    /// <item><b>A connection change, or the slice's removal</b>
+    /// (<c>slice N in_use=0</c>), after which its index may be another
+    /// slice's.</item>
     /// </list>
     /// <para>
-    /// <b>One coherent snapshot.</b> The slice's last word and its unresolved
-    /// tunes are published together, immutable, with one <see cref="Volatile"/>
-    /// write, so a reader never sees a tune resolved without the frequency that
-    /// resolved it: never neither. Read with one read, no lock, no FlexLib
-    /// collection, no I/O, so a future write gate (S4) can ask it at the bytes.
+    /// <b>A status updates the last word and nothing else.</b> Round eleven let a
+    /// status at a tune's exact frequency resolve it, so an older status that
+    /// happened to match a tune still in flight erased its token, a second older
+    /// status then set the last word back, and the tune's own reply, finding no
+    /// token, was ignored: the band gate then saw only the old band.
+    /// </para>
+    /// <para>
+    /// <b>A memory recall's band is unknown until it is settled</b> (repair round
+    /// twelve, Step 4). <c>memory apply N</c> names no slice and no frequency:
+    /// the radio decides which slice, and FlexLib's cached <c>Memory.Freq</c> is
+    /// optimistic and can be stale (Codex). So a recall that is written makes
+    /// the band unknown for EVERY slice index on the connection, until, for that
+    /// index: the recall's own reply accepted it AND the radio reported that
+    /// slice's frequency after the recall was written (on the 8600 capture of
+    /// 2026-11-24 the recall's <c>slice RF_frequency</c> status arrived before
+    /// its reply, so either order counts); or a tune of ours to that slice,
+    /// recorded after the recall was written, was settled by its reply; or the
+    /// slice was removed. A refused or unwritten recall changed nothing. A
+    /// connection change drops it.
+    /// </para>
+    /// <para>
+    /// <b>One coherent snapshot.</b> The slice's last word, its unresolved tunes
+    /// and the connection's unsettled recalls are published together, immutable,
+    /// with one <see cref="Volatile"/> write, so a reader never sees a tune
+    /// resolved without the frequency that resolved it. Read with one read, no
+    /// lock, no FlexLib collection, no I/O, so a future write gate (S4) can ask
+    /// it at the bytes.
     /// </para>
     /// </remarks>
     internal static class SliceTuneEvidence
     {
         /// <summary>
         /// One tune of ours, written and unresolved. <see cref="Recorded"/> and
-        /// <see cref="Done"/> are places in one process-wide order: recorded
-        /// before its bytes, done when its write returned
+        /// <see cref="Done"/> are places in <see cref="EvidenceOrder"/>: recorded
+        /// before its bytes, done when its write was really written
         /// (<see cref="long.MaxValue"/> until then).
         /// </summary>
         internal readonly record struct Written(long Token, double Mhz, long Recorded, long Done, string Road);
@@ -81,27 +105,89 @@ namespace Radios
         internal sealed class Tunes
         {
             internal static readonly Tunes Empty = new(null, Array.Empty<Written>());
-            internal Tunes(double? lastWord, Written[] unresolved) { LastWord = lastWord; Unresolved = unresolved; }
+            internal Tunes(double? lastWord, Written[] unresolved, long reportedAt = 0, long settledFrom = 0)
+            {
+                LastWord = lastWord; Unresolved = unresolved; ReportedAt = reportedAt; SettledFrom = settledFrom;
+            }
             /// <summary>The radio's last word on the slice's frequency on this connection, in MHz: a status, or a tune of ours its reply settled; null before either.</summary>
             internal double? LastWord { get; }
             /// <summary>Tunes of ours written and not yet resolved, oldest first.</summary>
             internal IReadOnlyList<Written> Unresolved { get; }
+            /// <summary>Where the radio's last frequency status for the slice arrived, in <see cref="EvidenceOrder"/>; 0 when none.</summary>
+            internal long ReportedAt { get; }
+            /// <summary>The <see cref="Written.Recorded"/> place of the latest tune of ours whose reply settled the slice; 0 when none.</summary>
+            internal long SettledFrom { get; }
+            internal bool IsEmpty => LastWord == null && Unresolved.Count == 0 && ReportedAt == 0 && SettledFrom == 0;
+        }
+
+        /// <summary>
+        /// One memory recall of ours whose destination band is not yet settled
+        /// for every slice (repair round twelve, Step 4). <see cref="Done"/> is
+        /// where its write was really written (<see cref="long.MaxValue"/> until
+        /// then); <see cref="Accepted"/> its own reply's yes; <see cref="Removed"/>
+        /// the slice indexes removed since it was recorded.
+        /// </summary>
+        internal sealed class Recall
+        {
+            internal Recall(long token, int memory, long recorded, long done, bool accepted, int[] removed, string road)
+            {
+                Token = token; Memory = memory; Recorded = recorded; Done = done; Accepted = accepted; Removed = removed; Road = road;
+            }
+            internal long Token { get; }
+            internal int Memory { get; }
+            internal long Recorded { get; }
+            internal long Done { get; }
+            internal bool Accepted { get; }
+            internal int[] Removed { get; }
+            internal string Road { get; }
+
+            /// <summary>Whether this recall's band is settled for slice <paramref name="index"/>, given that slice's evidence <paramref name="tunes"/>.</summary>
+            internal bool SettledFor(int index, Tunes tunes)
+            {
+                if (Array.IndexOf(Removed, index) >= 0) return true;
+                // A tune of ours to that slice, recorded after this recall was
+                // written, settled by its reply: the radio ran the recall first.
+                if (Done != long.MaxValue && tunes.SettledFrom > Done) return true;
+                // The recall's own yes, with the radio's word on that slice's
+                // frequency after the recall was written (before or after the yes).
+                return Accepted && Done != long.MaxValue && tunes.ReportedAt > Done;
+            }
         }
 
         /// <summary>One connection's evidence, published whole and never changed.</summary>
         internal sealed class Snapshot
         {
-            internal static readonly Snapshot None = new(new Dictionary<int, Tunes>());
+            internal static readonly Snapshot None = new(new Dictionary<int, Tunes>(), Array.Empty<Recall>());
             private readonly Dictionary<int, Tunes> _byIndex;
-            internal Snapshot(Dictionary<int, Tunes> byIndex) { _byIndex = byIndex; }
+            internal Snapshot(Dictionary<int, Tunes> byIndex, Recall[] recalls) { _byIndex = byIndex; Recalls = recalls; }
             /// <summary>Slice <paramref name="index"/>'s evidence; <see cref="Tunes.Empty"/> when none.</summary>
             internal Tunes Of(int index) => _byIndex.TryGetValue(index, out var t) ? t : Tunes.Empty;
+            /// <summary>Memory recalls of ours written or being written on this connection, oldest first, settled or not.</summary>
+            internal IReadOnlyList<Recall> Recalls { get; }
+
+            /// <summary>
+            /// True while a memory recall of ours may have moved slice
+            /// <paramref name="index"/> to a band nothing yet says (Step 4): the
+            /// slice may be on any band, so a held tune of it is refused.
+            /// </summary>
+            internal bool BandUnknown(int index)
+            {
+                if (Recalls.Count == 0) return false;
+                var tunes = Of(index);
+                foreach (var r in Recalls) if (!r.SettledFor(index, tunes)) return true;
+                return false;
+            }
+
             internal Snapshot With(int index, Tunes tunes)
             {
                 var copy = new Dictionary<int, Tunes>(_byIndex);
-                if (tunes.LastWord == null && tunes.Unresolved.Count == 0) copy.Remove(index); else copy[index] = tunes;
-                return new Snapshot(copy);
+                if (tunes.IsEmpty) copy.Remove(index); else copy[index] = tunes;
+                return new Snapshot(copy, (Recall[])Recalls);
             }
+
+            internal Snapshot WithRecalls(Recall[] recalls) => new(_byIndex, recalls);
+
+            internal IEnumerable<int> Indexes => _byIndex.Keys;
         }
 
         private sealed class Book
@@ -111,7 +197,6 @@ namespace Radios
         }
 
         private static readonly ConditionalWeakTable<CommandConnection, Book> Books = new();
-        private static long _order;
         private static long _token;
 
         /// <summary>The evidence on <paramref name="connection"/> now, with one read and no lock; <see cref="Snapshot.None"/> when none (or no connection).</summary>
@@ -120,7 +205,11 @@ namespace Radios
 
         /// <summary>
         /// <paramref name="command"/> is a <c>slice tune N F</c>: its slice index
-        /// and its frequency in MHz, as the radio reads them.
+        /// and its frequency in MHz, as the radio reads them. THE one reading of
+        /// that grammar (repair round twelve, Codex's fifteenth recheck): the
+        /// evidence and the band gate's notice
+        /// (<c>CheckPowerClaim.PowerRoute.TransmitSliceTuneOn</c>) both ask here,
+        /// so their coverage cannot drift apart.
         /// </summary>
         internal static bool ParseTune(string? command, out int index, out double mhz)
         {
@@ -133,6 +222,17 @@ namespace Radios
                 && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out mhz);
         }
 
+        /// <summary><paramref name="command"/> is a <c>memory apply N</c> (FlexLib's <c>Memory.Select</c> shape): its memory index.</summary>
+        internal static bool ParseRecall(string? command, out int memory)
+        {
+            memory = -1;
+            if (command == null) return false;
+            string[] parts = command.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 3 && string.Equals(parts[0], "memory", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(parts[1], "apply", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out memory);
+        }
+
         /// <summary>
         /// A raw tune of ours, slice <paramref name="index"/> to
         /// <paramref name="mhz"/>, is about to be handed to the transport: recorded
@@ -143,30 +243,39 @@ namespace Radios
         {
             if (connection == null) return 0;
             long token = Interlocked.Increment(ref _token);
-            Change(connection, index, t => Add(t, new Written(token, mhz, Interlocked.Increment(ref _order), long.MaxValue, road)));
-            Trace(index, mhz, "about to be written by " + road + ", unresolved until the radio answers it");
+            long at = EvidenceOrder.Next();
+            Change(connection, index, t => Add(t, new Written(token, mhz, at, long.MaxValue, road)));
+            Trace(index, mhz, "about to be written by " + road + ", unresolved until its own reply, a later settled tune of ours,"
+                + " the slice's removal or a new connection");
             return token;
         }
 
-        /// <summary>FlexLib's write of <paramref name="token"/> returned: its bytes are on the wire, ahead of anything recorded from now.</summary>
-        internal static void WriteReturned(CommandConnection? connection, int index, long token)
+        /// <summary>
+        /// The write of <paramref name="token"/> was really written, its writer
+        /// returning at <paramref name="doneAt"/> in <see cref="EvidenceOrder"/>:
+        /// its bytes are on the wire, ahead of anything recorded after that.
+        /// </summary>
+        internal static void WriteReturned(CommandConnection? connection, int index, long token, long doneAt)
         {
             if (connection == null || token == 0) return;
-            long done = Interlocked.Increment(ref _order);
             Change(connection, index, t =>
             {
                 var list = new List<Written>(t.Unresolved.Count);
                 bool found = false;
                 foreach (var w in t.Unresolved)
                 {
-                    if (w.Token == token) { list.Add(w with { Done = done }); found = true; }
+                    if (w.Token == token) { list.Add(w with { Done = doneAt }); found = true; }
                     else list.Add(w);
                 }
-                return found ? new Tunes(t.LastWord, list.ToArray()) : t;
+                return found ? new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom) : t;
             });
         }
 
-        /// <summary>The raw tune <paramref name="token"/> never reached the transport: no evidence.</summary>
+        /// <summary><see cref="WriteReturned(CommandConnection?, int, long, long)"/>, dated now.</summary>
+        internal static void WriteReturned(CommandConnection? connection, int index, long token) =>
+            WriteReturned(connection, index, token, EvidenceOrder.Next());
+
+        /// <summary>The raw tune <paramref name="token"/> was refused or failed: it never reached the radio, and is no evidence.</summary>
         internal static void Withdrawn(CommandConnection? connection, int index, long token)
         {
             if (connection == null || token == 0) return;
@@ -176,23 +285,25 @@ namespace Radios
         /// <summary>
         /// A typed tune of ours (FlexLib's <c>Slice.Freq</c> setter) has just
         /// written slice <paramref name="index"/> to <paramref name="mhz"/>: its
-        /// bytes are on the wire. Resolved by a status at its frequency, or by a
-        /// later tune of ours whose reply settles where the slice is.
+        /// bytes are on the wire. FlexLib keeps its reply, so it is resolved only
+        /// by a later tune of ours whose reply settles where the slice is, by the
+        /// slice's removal, or by a new connection; never by a matching report.
         /// </summary>
         internal static void TypedWritten(CommandConnection? connection, int index, double mhz, string road)
         {
             if (connection == null) return;
             long token = Interlocked.Increment(ref _token);
-            long at = Interlocked.Increment(ref _order);
+            long at = EvidenceOrder.Next();
             Change(connection, index, t => Add(t, new Written(token, mhz, at, at, road)));
-            Trace(index, mhz, "written by " + road + ", whose reply FlexLib keeps; unresolved until the radio settles the slice");
+            Trace(index, mhz, "written by " + road + ", whose reply FlexLib keeps; unresolved until a later settled tune of ours,"
+                + " the slice's removal or a new connection");
         }
 
         /// <summary>
         /// The radio answered the raw tune <paramref name="token"/>, on the
-        /// receive thread, in order with its statuses: see the class remarks.
-        /// <paramref name="text"/> is the reply's body, which on a refusal can name
-        /// the frequency the radio kept.
+        /// receive thread, in order with its statuses: see the class remarks. A
+        /// reply whose token is gone changes nothing. <paramref name="text"/> is
+        /// the reply's body, which on a refusal can name the frequency the radio kept.
         /// </summary>
         internal static void Answered(CommandConnection? connection, int index, long token, bool accepted, string? text)
         {
@@ -207,30 +318,90 @@ namespace Radios
                 // Settled: so is every tune of ours fully written before this one was recorded.
                 var list = new List<Written>();
                 foreach (var w in rest.Unresolved) if (w.Done >= answered.Recorded) list.Add(w);
-                return new Tunes(at, list.ToArray());
+                return new Tunes(at, list.ToArray(), rest.ReportedAt, Math.Max(rest.SettledFrom, answered.Recorded));
             });
         }
 
         /// <summary>
         /// The radio reported slice <paramref name="index"/> at <paramref name="mhz"/>:
-        /// its last word, and a tune of ours at exactly that frequency is resolved.
+        /// its last word, and nothing else. A tune of ours still unresolved stays,
+        /// whatever frequency the report names: it may have left the radio before
+        /// our tune was run, and only the tune's own outcome answers it.
         /// </summary>
         internal static void Reported(CommandConnection? connection, int index, double mhz)
         {
             if (connection == null) return;
-            Change(connection, index, t =>
-            {
-                var list = new List<Written>();
-                foreach (var w in t.Unresolved) if (Hz(w.Mhz) != Hz(mhz)) list.Add(w);
-                return new Tunes(mhz, list.ToArray());
-            });
+            long at = EvidenceOrder.Next();
+            Change(connection, index, t => new Tunes(mhz, (Written[])t.Unresolved, at, t.SettledFrom));
         }
 
-        /// <summary>Slice <paramref name="index"/> is gone on <paramref name="connection"/>: its evidence with it.</summary>
+        /// <summary>Slice <paramref name="index"/> is gone on <paramref name="connection"/>: its evidence with it, and every recall's question for that index.</summary>
         internal static void Removed(CommandConnection? connection, int index)
         {
             if (connection == null) return;
-            Change(connection, index, _ => Tunes.Empty);
+            var book = Books.GetValue(connection, _ => new Book());
+            lock (book.Lock)
+            {
+                var now = book.Current.With(index, Tunes.Empty);
+                if (now.Recalls.Count > 0)
+                {
+                    var recalls = new Recall[now.Recalls.Count];
+                    for (int i = 0; i < recalls.Length; i++)
+                    {
+                        var r = now.Recalls[i];
+                        var removed = new List<int>(r.Removed);
+                        if (!removed.Contains(index)) removed.Add(index);
+                        recalls[i] = new Recall(r.Token, r.Memory, r.Recorded, r.Done, r.Accepted, removed.ToArray(), r.Road);
+                    }
+                    now = now.WithRecalls(recalls);
+                }
+                Volatile.Write(ref book.Current, now);
+            }
+        }
+
+        // ── Memory recalls (Step 4) ─────────────────────────────────────────
+
+        /// <summary>
+        /// A <c>memory apply</c> of ours is about to be handed to the transport:
+        /// recorded before its bytes, the band unknown for every slice index on
+        /// the connection from now. Returns its token (0 with no connection).
+        /// </summary>
+        internal static long RecallWriting(CommandConnection? connection, int memory, string road)
+        {
+            if (connection == null) return 0;
+            long token = Interlocked.Increment(ref _token);
+            long at = EvidenceOrder.Next();
+            ChangeRecalls(connection, recalls =>
+            {
+                var list = new List<Recall>(recalls) { new Recall(token, memory, at, long.MaxValue, false, Array.Empty<int>(), road) };
+                return list.ToArray();
+            });
+            Tracing.TraceLine("Slice tune evidence: memory " + memory.ToString(CultureInfo.InvariantCulture) + " about to be recalled by "
+                + road + "; every slice's band is unknown until the radio settles it", System.Diagnostics.TraceLevel.Info);
+            return token;
+        }
+
+        /// <summary>The recall <paramref name="token"/> was really written at <paramref name="doneAt"/>.</summary>
+        internal static void RecallWriteReturned(CommandConnection? connection, long token, long doneAt)
+        {
+            if (connection == null || token == 0) return;
+            ChangeRecall(connection, token, r => new Recall(r.Token, r.Memory, r.Recorded, doneAt, r.Accepted, r.Removed, r.Road));
+        }
+
+        /// <summary>The recall <paramref name="token"/> was refused or failed at the transport: it moved nothing.</summary>
+        internal static void RecallWithdrawn(CommandConnection? connection, long token)
+        {
+            if (connection == null || token == 0) return;
+            ChangeRecall(connection, token, _ => null);
+        }
+
+        /// <summary>The radio answered the recall <paramref name="token"/>: refused, it moved nothing; accepted, it is half of what settles each slice.</summary>
+        internal static void RecallAnswered(CommandConnection? connection, long token, bool accepted)
+        {
+            if (connection == null || token == 0) return;
+            ChangeRecall(connection, token, r => accepted
+                ? new Recall(r.Token, r.Memory, r.Recorded, r.Done, true, r.Removed, r.Road)
+                : null);
         }
 
         /// <summary>
@@ -257,12 +428,10 @@ namespace Radios
             if (reported is double at) Reported(connection, index, at);
         }
 
-        private static long Hz(double mhz) => (long)Math.Round(mhz * 1_000_000.0);
-
         private static Tunes Add(Tunes t, Written w)
         {
             var list = new List<Written>(t.Unresolved) { w };
-            return new Tunes(t.LastWord, list.ToArray());
+            return new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom);
         }
 
         /// <summary><paramref name="t"/> without <paramref name="token"/>, or null when it does not hold it.</summary>
@@ -276,7 +445,7 @@ namespace Radios
                 if (w.Token == token) { removed = w; found = true; continue; }
                 list.Add(w);
             }
-            return found ? new Tunes(t.LastWord, list.ToArray()) : null;
+            return found ? new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom) : null;
         }
 
         private static void Change(CommandConnection connection, int index, Func<Tunes, Tunes> change)
@@ -288,6 +457,35 @@ namespace Radios
                 var before = now.Of(index);
                 var after = change(before);
                 if (!ReferenceEquals(before, after)) Volatile.Write(ref book.Current, now.With(index, after));
+            }
+        }
+
+        private static void ChangeRecalls(CommandConnection connection, Func<IReadOnlyList<Recall>, Recall[]> change)
+        {
+            var book = Books.GetValue(connection, _ => new Book());
+            lock (book.Lock)
+            {
+                var now = book.Current;
+                Volatile.Write(ref book.Current, now.WithRecalls(change(now.Recalls)));
+            }
+        }
+
+        /// <summary>Replace recall <paramref name="token"/> by <paramref name="change"/>'s answer, or drop it when that is null.</summary>
+        private static void ChangeRecall(CommandConnection connection, long token, Func<Recall, Recall?> change)
+        {
+            if (!Books.TryGetValue(connection, out var book)) return;
+            lock (book.Lock)
+            {
+                var now = book.Current;
+                var list = new List<Recall>(now.Recalls.Count);
+                bool found = false;
+                foreach (var r in now.Recalls)
+                {
+                    if (r.Token != token) { list.Add(r); continue; }
+                    found = true;
+                    if (change(r) is { } kept) list.Add(kept);
+                }
+                if (found) Volatile.Write(ref book.Current, now.WithRecalls(list.ToArray()));
             }
         }
 

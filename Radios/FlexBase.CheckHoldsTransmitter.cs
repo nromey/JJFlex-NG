@@ -158,25 +158,90 @@ public partial class FlexBase
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, object> s_checkCarrierEnded = new();
 
     // The check keys that may still hold (repair round eleven): added as a key
-    // is bound to its claim, and dropped by NoteEndedCheckCarriers once it can
-    // hold no longer (never went out, OFF written, its end recorded, or its
-    // connection replaced), so a report with no check key about returns at once.
-    // Only the early return reads it; the hold itself still reads s_keyClaims.
+    // is bound to its claim. Retired at the key's own settlement (never went
+    // out, OFF written: OwnKey calls RetireCheckKey), when its end is recorded,
+    // and when its connection ends or is replaced (repair round twelve, Codex's
+    // fifteenth recheck: until then only the next interlock report retired
+    // one, so a failed key or a disconnect followed by silence rooted the key,
+    // its claim, its rig and its radio for good). A report with no check key
+    // about still returns at once. Only the early return reads it; the hold
+    // itself still reads s_keyClaims.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<OwnKey, CheckPowerClaim> s_keysThatMayHold = new();
 
-    /// <summary>
-    /// At a check key's bytes (repair round eleven): whether a report after the
-    /// mark may still belong to an earlier carrier on <paramref name="connection"/>.
-    /// True when an earlier key of ours there has not been reported ended
-    /// (<see cref="OwnKey.WhyNotEndedOn"/>), or the radio's last interlock report
-    /// on it is not a recognised receive state. Memory only: asked under the
-    /// transport's write gate.
-    /// </summary>
-    internal static bool CheckKeyEarlierReportsMayFollow(OwnKey key, CommandConnection? connection)
+    /// <summary><paramref name="key"/> can hold no longer: out of the early-return set (repair round twelve).</summary>
+    private static void RetireCheckKey(OwnKey? key)
     {
+        if (key != null && !s_keysThatMayHold.IsEmpty) s_keysThatMayHold.TryRemove(key, out _);
+    }
+
+    /// <summary>For tests: whether <paramref name="key"/> is still in the early-return set.</summary>
+    internal static bool CheckKeyMayStillHoldForTests(OwnKey key) => s_keysThatMayHold.ContainsKey(key);
+
+    /// <summary>
+    /// A command connection changed state (repair round twelve): every check key
+    /// whose connection has ended, or is no longer its radio's, is retired from
+    /// the early-return set now, not at some later report that may never come.
+    /// </summary>
+    private static void RetireCheckKeysOffTheirConnection()
+    {
+        if (s_keysThatMayHold.IsEmpty) return;
+        try
+        {
+            foreach (var pair in s_keysThatMayHold)
+            {
+                var key = pair.Key;
+                var keyConnection = key.Connection ?? key.AskedOn;
+                if (keyConnection == null) continue;
+                if (keyConnection.State == CommandConnectionState.Disconnected
+                    || !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection))
+                    s_keysThatMayHold.TryRemove(key, out _);
+            }
+        }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("CheckHold: retiring keys at a connection change threw: " + ex.Message, TraceLevel.Error);
+        }
+    }
+
+    /// <summary>
+    /// At a check key's bytes (repair rounds eleven and twelve): whether a report
+    /// after the mark may still belong to an earlier carrier on
+    /// <paramref name="connection"/>, and the mark itself, both from ONE record
+    /// of the connection's reports (<see cref="InterlockReports.AtTheBytesOn"/>).
+    /// True when that record was not settled (a report was being published
+    /// between the reads), when an earlier key of ours there had not been
+    /// reported ended by that record, when our own latest TUNE carrier
+    /// (<paramref name="tune"/>) had not, or when the record's last report is
+    /// not a recognised receive state. Memory only: asked under the transport's
+    /// write gate.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Codex's fifteenth recheck, blocking 3: round eleven read the global
+    /// sequence for the mark, then asked the predecessor and the latest report
+    /// separately, so an earlier carrier's TRANSMITTING and READY parsed between
+    /// the reads made the key look unambiguous with a mark from before them,
+    /// and those two reports then ended the new key's hold as its own carrier
+    /// began. The mark is now read AFTER the record, so a report already in the
+    /// record is never after it, and one published between them is caught.
+    /// </para>
+    /// <para>
+    /// Our own carrier history, key and tune both (Codex's probe
+    /// <c>Round15_prior_tune_carriers_delayed_reports_must_not_end_the_check</c>):
+    /// a tune carrier of ours not yet reported ended makes the key ambiguous.
+    /// This attributes nothing to the tune: a TUNE-source report still never
+    /// confirms or ends a software key (<c>OursTransmittingSince</c> asks SW).
+    /// </para>
+    /// </remarks>
+    internal static bool CheckKeyEarlierReportsMayFollow(OwnKey key, OwnKey? tune, CommandConnection? connection, out long mark)
+    {
+        var at = InterlockReports.AtTheBytesOn(connection);
+        mark = at.Mark;
         if (connection == null) return true;
-        if (key.Previous?.WhyNotEndedOn(connection) != null) return true;
-        return InterlockReports.LastOn(connection) is { IsReceive: false };
+        if (!at.Settled) return true;
+        if (key.Previous?.WhyNotEndedAt(connection, at.Record) != null) return true;
+        if (tune != null && !ReferenceEquals(tune, key) && tune.WhyNotEndedAt(connection, at.Record) != null) return true;
+        return at.Record?.Last is { IsReceive: false };
     }
 
     private static void NoteCheckCarrierEnded(OwnKey key, CheckPowerClaim claim)
@@ -187,6 +252,8 @@ public partial class FlexBase
             added = !s_checkCarrierEnded.TryGetValue(key, out _);
             if (added) s_checkCarrierEnded.Add(key, claim.Name);
         }
+        // Its end recorded, it can hold no more (repair round twelve).
+        RetireCheckKey(key);
         if (added)
             Tracing.TraceLine("CheckHold: check-carrier-ended (" + claim.Name + "): the radio reported the check key's carrier ended;"
                 + " its hold is over for good", TraceLevel.Info);
@@ -451,6 +518,8 @@ public partial class FlexBase
             BackstopRead(connection, claim => claim.BackstopRouteRefusal(report));
         // A check key's end, recorded at the report that shows it (repair round ten).
         InterlockReports.Reported += NoteEndedCheckCarriers;
+        // And retired when its connection ends or is replaced (repair round twelve).
+        InterlockReports.ConnectionChanged += _ => RetireCheckKeysOffTheirConnection();
     }
 
     private static void BackstopRead(CommandConnection connection, Func<CheckPowerClaim, string?> breaks)

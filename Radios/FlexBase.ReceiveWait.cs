@@ -252,7 +252,11 @@ namespace Radios
                 // holds evidence, so a run of keys that never went out is one hop.
                 var previous = Previous;
                 if (previous != null && previous.State == NeverWentState) Volatile.Write(ref _previous, previous.Previous);
-                return Interlocked.CompareExchange(ref _state, NeverWentState, Asked) == Asked;
+                bool moved = Interlocked.CompareExchange(ref _state, NeverWentState, Asked) == Asked;
+                // A check key that never went out can hold nothing: retired from
+                // the early-return set at its settlement (repair round twelve).
+                RetireCheckKey(this);
+                return moved;
             }
 
             /// <summary>
@@ -265,7 +269,10 @@ namespace Radios
                 var target = State == NeverWentState ? Previous : this;
                 if (target == null || target.State != OnWritten) return false;
                 Interlocked.Exchange(ref target._offMark, mark);
-                return Interlocked.CompareExchange(ref target._state, OffWritten, OnWritten) == OnWritten;
+                bool moved = Interlocked.CompareExchange(ref target._state, OffWritten, OnWritten) == OnWritten;
+                // Its OFF written, a check key holds no more (repair round twelve).
+                RetireCheckKey(target);
+                return moved;
             }
 
             /// <summary>
@@ -273,12 +280,20 @@ namespace Radios
             /// reported a recognised receive state on the connection its ON went
             /// out on, which is still up. Reads only.
             /// </summary>
-            internal bool ReceiveReportedAfterOff()
+            internal bool ReceiveReportedAfterOff() => ReceiveReportedAfterOff(null, false);
+
+            /// <summary>
+            /// <see cref="ReceiveReportedAfterOff()"/>, read from <paramref name="last"/>
+            /// when <paramref name="given"/> (repair round twelve): the last report of
+            /// one record a check key's bytes read, so its predecessor's end and its
+            /// mark come from the same moment. Otherwise the connection's latest.
+            /// </summary>
+            private bool ReceiveReportedAfterOff(InterlockReports.Report? last, bool given)
             {
                 if (State != OffWritten) return false;
                 var c = Connection;
                 if (c == null || c.State != CommandConnectionState.Connected) return false;
-                var last = InterlockReports.LastOn(c);
+                if (!given) last = InterlockReports.LastOn(c);
                 return last != null && last.IsReceive && last.Sequence > Interlocked.Read(ref _offMark);
             }
 
@@ -291,7 +306,20 @@ namespace Radios
             /// ended (our xmit 0 written and a receive reported after it); else
             /// why it has not.
             /// </summary>
-            internal string? WhyNotEndedOn(CommandConnection? target)
+            internal string? WhyNotEndedOn(CommandConnection? target) => WhyNotEnded(target, null, false);
+
+            /// <summary>
+            /// <see cref="WhyNotEndedOn"/> answered from <paramref name="reports"/>,
+            /// one record of <paramref name="target"/>'s reports (repair round twelve,
+            /// Codex's fifteenth recheck, blocking 3): a check key's bytes ask it of
+            /// their predecessors with the very record their mark was taken against,
+            /// so a report published between two reads cannot make an earlier mark
+            /// look unambiguous.
+            /// </summary>
+            internal string? WhyNotEndedAt(CommandConnection? target, InterlockReports.Record? reports) =>
+                WhyNotEnded(target, reports?.Last, true);
+
+            private string? WhyNotEnded(CommandConnection? target, InterlockReports.Report? last, bool given)
             {
                 int state = State;
                 // Asked and not yet settled (round 11, Codex's #596 B17): its ON
@@ -302,13 +330,13 @@ namespace Radios
                 if (state == Asked)
                     return target != null && ReferenceEquals(AskedOn, target)
                         ? "our own " + What + " has been asked for and may be going out"
-                        : Previous?.WhyNotEndedOn(target);
+                        : Previous?.WhyNotEnded(target, last, given);
                 // Never went out: nothing of its own to end, but its predecessor's
                 // carrier or unfinished receive still answers (round 11, F1).
-                if (state == NeverWentState) return Previous?.WhyNotEndedOn(target);
+                if (state == NeverWentState) return Previous?.WhyNotEnded(target, last, given);
                 if (target == null || !ReferenceEquals(Connection, target)) return null;
                 if (state == OnWritten) return "our own " + What + " went out and its off has not been written";
-                return ReceiveReportedAfterOff() ? null
+                return ReceiveReportedAfterOff(last, given) ? null
                     : "the radio has not reported receive since our own " + What + "'s off went out";
             }
 

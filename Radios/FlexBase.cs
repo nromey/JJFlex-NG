@@ -9007,8 +9007,15 @@ namespace Radios
                 // the gate, so a TRANSMITTING and a READY the radio sent while it
                 // waited read as this key's carrier risen and ended, and the hold
                 // ended before the key's own carrier began. Memory only.
+                // The mark and the earlier-carrier question come from ONE record of
+                // the connection's reports, with our own tune carrier asked too
+                // (repair round twelve, Codex's fifteenth recheck, blocking 3).
                 if (refused == null)
-                    key.MarkAtTheBytes(InterlockReports.Sequence, CheckKeyEarlierReportsMayFollow(key, keyedConnection as CommandConnection));
+                {
+                    bool mayFollow = CheckKeyEarlierReportsMayFollow(key, Volatile.Read(ref _latestOwnTune),
+                        keyedConnection as CommandConnection, out long mark);
+                    key.MarkAtTheBytes(mark, mayFollow);
+                }
                 return refused;
             };
             if (powerClaim != null) NoteKeyPowerClaim(key, powerClaim);
