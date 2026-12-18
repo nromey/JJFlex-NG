@@ -9768,6 +9768,13 @@ namespace Radios
             {
                 if (_TXVFO != value)
                 {
+                    // While an Audio Check holds the transmitter, moving the
+                    // transmit slice is refused before anything records it
+                    // (#1444, repair round eight).
+                    if (ValidVFO(value) && VFOToSlice(value) is Slice moving
+                        && RefusedWhileCheckHolds("transmit-slice",
+                            new CheckPowerClaim.PowerRoute.Change(null, null, null, moving.Index, null, true)))
+                        return;
                     _TXVFO = value;
                     if (ValidVFO(value))
                     {
@@ -9799,6 +9806,10 @@ namespace Radios
         {
             int vfo = _TXVFO;
             var s = VFOToSlice(vfo);
+            // As TXVFO's (#1444, repair round eight).
+            if (s != null && RefusedWhileCheckHolds("transmit-slice",
+                    new CheckPowerClaim.PowerRoute.Change(null, null, null, s.Index, null, false)))
+                return;
             if (s != null)
                 QueueTransmitDesignation(s, false, "clearing the transmit slice");
             _TXVFO = noVFO;
@@ -10684,7 +10695,9 @@ namespace Radios
                         var s = theRadio.ActiveSlice;
                         if (s == null) return;
                         // A transmit route change: its notice first (#1444, repair round five).
-                        CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, "the active slice's transmit antenna");
+                        // Refused there while an Audio Check holds another route
+                        // (repair round eight): nothing is sent.
+                        if (CheckPowerClaim.TransmitAntennaGoingOut(theRadio, s.Index, value, "the active slice's transmit antenna") != null) return;
                         s.TXAnt = value;
                     }), "TXAnt");
                 }
@@ -13575,6 +13588,17 @@ namespace Radios
                     return;
                 }
 
+                // While an Audio Check holds the transmitter (#1444, repair round
+                // eight), the pair is asked as a whole first: its release raises
+                // the power, and its engage writes a tune power the check did not
+                // write. Refused, nothing is written and the mode stays as it was,
+                // never half applied.
+                if (RefusedWhileCheckHolds(value ? "dummy-load engage" : "dummy-load release",
+                        new CheckPowerClaim.PowerRoute.Change(value ? 0 : Math.Clamp(_savedRFPower, 0, 100), null, null))
+                    || RefusedWhileCheckHolds(value ? "dummy-load engage" : "dummy-load release",
+                        new CheckPowerClaim.PowerRoute.Change(null, value ? 0 : Math.Clamp(_savedTunePower, 0, 100), null)))
+                    return;
+
                 // The zero-and-restore pair is mechanical, not an operator
                 // settings change — it must not arm the provisional-change
                 // receipt or the disconnect save offer (#225). Whether it is
@@ -13657,10 +13681,20 @@ namespace Radios
             }
             set
             {
+                // While an Audio Check holds the transmitter, a power above its
+                // promise is refused here, before anything records it, and again
+                // at the queued run (#1444, repair round eight).
+                var change = new CheckPowerClaim.PowerRoute.Change(Math.Clamp(value, 0, 100), null, null);
+                if (RefusedWhileCheckHolds("rf-power", change)) return;
+                bool own = theRadio != null && CheckPowerClaim.OwnWritesOnThisThreadOn(theRadio);
                 NoteRadioSettingWritten("XmitPower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Inside a check's restore the write carries its own reply (round 1030 repairs).
                 string rf = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                EnqueueSettingWrite((FunctionDel)(() => { using (OurPowerWrite()) theRadio.RFPower = value; }),
+                EnqueueSettingWrite((FunctionDel)(() =>
+                    {
+                        if (!own && HeldAtRunWhileCheckHolds("rf-power", change)) return;
+                        using (OurPowerWrite()) theRadio.RFPower = value;
+                    }),
                     RadioWrite("rf-power", "transmit set rfpower=" + rf, "transmit", "rfpower", rf));
             }
         }
@@ -13724,10 +13758,19 @@ namespace Radios
             }
             set
             {
+                // As XmitPower's (#1444, repair round eight): only the check's
+                // own tune power goes while it holds the transmitter.
+                var change = new CheckPowerClaim.PowerRoute.Change(null, Math.Clamp(value, 0, 100), null);
+                if (RefusedWhileCheckHolds("tune-power", change)) return;
+                bool own = theRadio != null && CheckPowerClaim.OwnWritesOnThisThreadOn(theRadio);
                 NoteRadioSettingWritten("TunePower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Inside a check's restore the write carries its own reply (round 1030 repairs).
                 string tune = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                EnqueueSettingWrite((FunctionDel)(() => { using (OurPowerWrite()) theRadio.TunePower = value; }),
+                EnqueueSettingWrite((FunctionDel)(() =>
+                    {
+                        if (!own && HeldAtRunWhileCheckHolds("tune-power", change)) return;
+                        using (OurPowerWrite()) theRadio.TunePower = value;
+                    }),
                     RadioWrite("tune-power", "transmit set tunepower=" + tune, "transmit", "tunepower", tune));
             }
         }

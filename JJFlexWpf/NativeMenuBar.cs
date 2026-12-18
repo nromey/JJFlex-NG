@@ -1718,7 +1718,12 @@ public partial class NativeMenuBar : IDisposable
             AddChecked(txSub, antName, () =>
             {
                 if (Rig == null) { SpeakNoRadio(); return; }
-                Rig.TXAntennaName = antName;
+                if (Rig.OperatorWriteRefusedByCheck(() => Rig.TXAntennaName = antName))
+                {
+                    // #1444 repair round eight: refused while an Audio Check holds the transmitter; the refusal, not a confirmation, is said after the menu closes.
+                    SpeakAfterMenuClose(Radios.Lexicon.Get("audio.tune.not_during_check"));
+                    return;
+                }
                 if (string.Equals(antName, "XVTR", StringComparison.OrdinalIgnoreCase))
                     SpeakAfterMenuClose(Radios.Lexicon.Get("settings.antenna.tx_xvtr"));
                 else
@@ -2294,8 +2299,16 @@ public partial class NativeMenuBar : IDisposable
             // the operator's, so the hold after a reflected-power cut lifts on
             // it. The Audio Check sets the same property without this scope,
             // and its engage must not lift the hold.
+            bool refusedByCheck;
             using (Rig.OperatorChoseThisChange())
-                Rig.DummyLoadMode = !Rig.DummyLoadMode;
+                refusedByCheck = Rig.OperatorWriteRefusedByCheck(() => Rig.DummyLoadMode = !Rig.DummyLoadMode);
+            if (refusedByCheck)
+            {
+                // #1444 repair round eight: refused while an Audio Check holds the transmitter; the refusal, not a confirmation, is said after the menu closes.
+                EarconPlayer.LeaderInvalidTone();
+                SpeakAfterMenuClose(Radios.Lexicon.Get("audio.tune.not_during_check"));
+                return;
+            }
             EarconPlayer.ToggleTone(Rig.DummyLoadMode);
             if (Rig.DummyLoadMode)
                 SpeakAfterMenuClose(Radios.Lexicon.Get("settings.dummy_load.on"));
@@ -2676,7 +2689,12 @@ public partial class NativeMenuBar : IDisposable
                         () =>
                         {
                             if (Rig == null || !Rig.ValidVFO(sliceNum)) { SpeakNoRadio(); return; }
-                            Rig.TXVFO = sliceNum;
+                            if (Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = sliceNum))
+                            {
+                                // #1444 repair round eight: refused while an Audio Check holds the transmitter; the refusal, not a confirmation, is said after the menu closes.
+                                SpeakAfterMenuClose(Radios.Lexicon.Get("audio.tune.not_during_check"));
+                                return;
+                            }
                             SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.transmit",
                                 ("letter", Rig.VFOToLetter(sliceNum))));
                         },
@@ -2692,7 +2710,12 @@ public partial class NativeMenuBar : IDisposable
                             SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.no_transmit_slice"));
                             return;
                         }
-                        Rig.ClearTransmitSlice();
+                        if (Rig.OperatorWriteRefusedByCheck(Rig.ClearTransmitSlice))
+                        {
+                            // #1444 repair round eight: refused while an Audio Check holds the transmitter; the refusal, not a confirmation, is said after the menu closes.
+                            SpeakAfterMenuClose(Radios.Lexicon.Get("audio.tune.not_during_check"));
+                            return;
+                        }
                         SpeakAfterMenuClose(Radios.Lexicon.Get("settings.slice.transmit_cleared"));
                     },
                     () => Rig?.HasTransmitSlice == false);

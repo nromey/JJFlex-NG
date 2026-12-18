@@ -36,7 +36,7 @@ namespace JJFlexWpf.Tests;
 /// Nothing reaches a radio: the transport writes into a list.
 /// </para>
 /// </remarks>
-public sealed class CheckPowerAcceptedBeforeKeyTests
+public sealed partial class CheckPowerAcceptedBeforeKeyTests
 {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
     private const string ZeroRf = "transmit set rfpower=0";
@@ -593,30 +593,36 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
     }
 
     [Fact]
-    public void The_operator_turning_dummy_load_off_after_the_zero_was_accepted_keys_nothing()
+    public void The_operator_turning_dummy_load_off_after_the_zero_was_accepted_is_refused_and_the_check_keys_at_zero()
     {
         OnItsOwnThread(() =>
         {
             using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
             b.Answers[ZeroTune] = Answer.Hold;
             var said = Listen();
+            bool refused = false;
 
-            Assert.False(b.Start(whileWaiting: () =>
+            Assert.True(b.Start(whileWaiting: () =>
             {
                 // The zero is accepted and the tune reply is still out: the
                 // operator turns Dummy Load off from the Transmit menu, which
-                // writes 50 again, and only then does the tune reply arrive.
+                // would write 50 again, and only then does the tune reply arrive.
+            // Repair round eight (#1444): the check holds the transmitter from its
+            // claim's opening, so this write is REFUSED and nothing that raises the
+            // power goes out; the check then keys on the power it holds. Until round
+            // eight it went out and broke the claim, and the check refused.
                 Assert.True(b.RunUntil(() => b.Held.Any(h => h.Command == ZeroTune)), "the tune write never went out");
                 using (b.Rig.OperatorChoseThisChange())
-                    b.Rig.DummyLoadMode = false;
+                    refused = b.Rig.OperatorWriteRefusedByCheck(() => b.Rig.DummyLoadMode = false);
                 b.R.RunQueued();
-                Assert.True(b.Wrote("transmit set rfpower=50"), "the release did not write the power back");
                 b.Reply(ZeroTune, accept: true);
-            }));
+            }), "the check did not key: " + string.Join(" / ", b.Commands));
 
-            NeverKeyed(b);
-            Assert.False(b.Rig.DummyLoadMode);
-            Assert.Contains(CouldNotStart, said());
+            Assert.True(refused, "the release was not refused");
+            Assert.False(b.Wrote("transmit set rfpower=50"), "the release wrote the power back under the check");
+            Assert.True(b.Rig.DummyLoadMode, "the refused release turned the mode off anyway");
+            Assert.True(b.KeyWritten);
+            Assert.Contains(NotDuringCheck, said());
         });
     }
 
@@ -644,7 +650,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
     }
 
     [Fact]
-    public void A_power_write_queued_ahead_of_the_key_after_its_admission_keys_nothing()
+    public void A_power_write_asked_as_the_key_is_admitted_is_refused_and_the_key_goes_out_at_the_checks_power()
     {
         OnItsOwnThread(() =>
         {
@@ -662,16 +668,20 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(atFirstPowerWrite: () => armed = true);
+            // Repair round eight (#1444): the check holds the transmitter from its
+            // claim's opening, so this write is REFUSED and nothing that raises the
+            // power goes out; the check then keys on the power it holds. Until round
+            // eight it went out and broke the claim, and the check refused.
+            Assert.True(b.Start(atFirstPowerWrite: () => armed = true), "the check did not key: " + string.Join(" / ", b.Commands));
 
             b.R.RunQueued();
-            Assert.True(b.Wrote("transmit set rfpower=50"), "the write ahead of the key never went out");
-            Assert.False(b.KeyWritten, "the key went out after another power: " + string.Join(" / ", b.Commands));
+            Assert.False(b.Wrote("transmit set rfpower=50"), "the app's power write went out under the check");
+            Assert.True(b.KeyWritten);
         });
     }
 
     [Fact]
-    public void A_power_restored_with_its_reply_ahead_of_the_key_keys_nothing()
+    public void A_power_restored_with_its_reply_as_the_key_is_admitted_is_refused_and_the_key_goes_out_at_the_checks_power()
     {
         OnItsOwnThread(() =>
         {
@@ -694,12 +704,16 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(atFirstPowerWrite: () => armed = true);
+            // Repair round eight (#1444): the check holds the transmitter from its
+            // claim's opening, so this write is REFUSED and nothing that raises the
+            // power goes out; the check then keys on the power it holds. Until round
+            // eight it went out and broke the claim, and the check refused.
+            Assert.True(b.Start(atFirstPowerWrite: () => armed = true), "the check did not key: " + string.Join(" / ", b.Commands));
 
             b.R.RunQueued();
-            Assert.True(b.Wrote("transmit set rfpower=50"), "the restore's write never went out");
+            Assert.False(b.Wrote("transmit set rfpower=50"), "the restore's power went out under the check");
             Assert.Equal(0, b.R.Radio.RFPower);
-            Assert.False(b.KeyWritten, "the key went out after another power: " + string.Join(" / ", b.Commands));
+            Assert.True(b.KeyWritten);
         });
     }
 
@@ -993,7 +1007,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
     }
 
     [Fact]
-    public void A_takes_raw_restore_sent_after_admission_with_its_reply_and_report_held_keys_nothing()
+    public void A_takes_raw_restore_asked_after_admission_is_not_sent_and_the_key_goes_out_at_the_checks_power()
     {
         OnItsOwnThread(() =>
         {
@@ -1025,30 +1039,33 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 {
                     armed = false;
                     restoring = b.Rig.RestoreListenbackSnapshotAsync(snapshot, operatorApproved: true);
-                    WaitFor(() => b.Wrote(restore) || restoring.IsCompleted, "the take's restore never went out");
-                    Assert.True(b.Wrote(restore), "the take's restore ended without sending: "
-                        + (restoring.IsFaulted ? restoring.Exception!.ToString() : restoring.Result.ToString()));
+                    WaitFor(() => restoring.IsCompleted, "the take's restore never finished");
                 }
                 return true;
             };
 
-            b.Start(atFirstPowerWrite: () => armed = true);
+            // Repair round eight (#1444): the check holds the transmitter from its
+            // claim's opening, so this write is REFUSED and nothing that raises the
+            // power goes out; the check then keys on the power it holds. Until round
+            // eight it went out and broke the claim, and the check refused.
+            Assert.True(b.Start(atFirstPowerWrite: () => armed = true), "the check did not key: " + string.Join(" / ", b.Commands));
 
             b.R.RunQueued();
             Assert.NotNull(restoring);
-            Assert.True(b.Wrote(restore));
+            Assert.False(b.Wrote(restore), "the take's raw restore went out under the check");
             Assert.Equal(0, b.R.Radio.RFPower);
-            Assert.False(b.KeyWritten, "the key went out after a take's power restore: " + string.Join(" / ", b.Commands));
+            Assert.True(b.KeyWritten);
         });
     }
 
     [Fact]
-    public void A_profile_load_sent_after_admission_keys_nothing()
+    public void A_profile_load_asked_after_admission_is_refused_and_said_and_the_key_goes_out_at_the_checks_power()
     {
         OnItsOwnThread(() =>
         {
             using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
             bool armed = false;
+            GuardedOutcome? outcome = null;
             b.AtAdmission = () =>
             {
                 // The operator loads a global profile as the key is admitted:
@@ -1056,26 +1073,34 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 if (armed)
                 {
                     armed = false;
-                    b.Rig.SelectProfileGuarded(new Profile_t("Contest", ProfileTypes.global, false));
+                    outcome = b.Rig.SelectProfileGuarded(new Profile_t("Contest", ProfileTypes.global, false));
                 }
                 return true;
             };
+            var said = Listen();
 
-            b.Start(atFirstPowerWrite: () => armed = true);
+            // Repair round eight (#1444): the check holds the transmitter from its
+            // claim's opening, so this write is REFUSED and nothing that raises the
+            // power goes out; the check then keys on the power it holds. Until round
+            // eight it went out and broke the claim, and the check refused.
+            Assert.True(b.Start(atFirstPowerWrite: () => armed = true), "the check did not key: " + string.Join(" / ", b.Commands));
 
             b.R.RunQueued();
-            Assert.True(b.Wrote("profile global load \"Contest\""), "the profile load never went out: " + string.Join(" / ", b.Commands));
-            Assert.False(b.KeyWritten, "the key went out after a profile load: " + string.Join(" / ", b.Commands));
+            Assert.Equal(GuardedOutcome.Refused, outcome);
+            Assert.False(b.Wrote("profile global load \"Contest\""), "the profile load went out under the check");
+            Assert.True(b.KeyWritten);
+            Assert.Contains(NotDuringCheck, said());
         });
     }
 
     [Fact]
-    public void A_raw_tune_power_put_back_sent_after_admission_keys_nothing()
+    public void A_raw_tune_power_put_back_asked_after_admission_is_not_sent_and_the_key_goes_out_at_the_checks_power()
     {
         OnItsOwnThread(() =>
         {
             using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
             bool armed = false;
+            string? refusal = null;
             b.AtAdmission = () =>
             {
                 // A raw tune power write with its reply (the check restore
@@ -1084,16 +1109,22 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 {
                     armed = false;
                     var send = typeof(FlexBase).GetMethod("SendRadioCommandWithReply", BindingFlags.Static | BindingFlags.NonPublic)!;
-                    Assert.Null(send.Invoke(null, new object?[] { b.R.Radio, "transmit set tunepower=10", null }));
+                    refusal = (string?)send.Invoke(null, new object?[] { b.R.Radio, "transmit set tunepower=10", null });
                 }
                 return true;
             };
 
-            b.Start(atFirstPowerWrite: () => armed = true);
+            // Repair round eight (#1444): the check holds the transmitter from its
+            // claim's opening, so this write is REFUSED and nothing that raises the
+            // power goes out; the check then keys on the power it holds. Until round
+            // eight it went out and broke the claim, and the check refused.
+            Assert.True(b.Start(atFirstPowerWrite: () => armed = true), "the check did not key: " + string.Join(" / ", b.Commands));
 
             b.R.RunQueued();
-            Assert.True(b.Wrote("transmit set tunepower=10"));
-            Assert.False(b.KeyWritten, "the key went out after a tune power write: " + string.Join(" / ", b.Commands));
+            Assert.NotNull(refusal);
+            Assert.StartsWith("an Audio Check holds the transmitter", refusal);
+            Assert.False(b.Wrote("transmit set tunepower=10"), "the raw tune power went out under the check");
+            Assert.True(b.KeyWritten);
         });
     }
 
@@ -1393,7 +1424,7 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
     }
 
     [Fact]
-    public void A_transverter_drive_the_operator_changes_after_admission_keys_nothing()
+    public void A_transverter_drive_the_operator_changes_after_admission_is_refused_and_the_key_goes_out_at_the_checks_power()
     {
         OnItsOwnThread(() =>
         {
@@ -1413,11 +1444,15 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
                 return true;
             };
 
-            b.Start(atFirstPowerWrite: () => armed = true);
+            // Repair round eight (#1444): the check holds the transmitter from its
+            // claim's opening, so this write is REFUSED and nothing that raises the
+            // power goes out; the check then keys on the power it holds. Until round
+            // eight it went out and broke the claim, and the check refused.
+            Assert.True(b.Start(atFirstPowerWrite: () => armed = true), "the check did not key: " + string.Join(" / ", b.Commands));
 
             b.R.RunQueued();
-            Assert.Contains(b.Commands, c => c.StartsWith("xvtr set 0 max_power=", StringComparison.Ordinal));
-            Assert.False(b.KeyWritten, "the key went out after the drive changed: " + string.Join(" / ", b.Commands));
+            Assert.DoesNotContain(b.Commands, c => c.StartsWith("xvtr set 0 max_power=", StringComparison.Ordinal));
+            Assert.True(b.KeyWritten);
         });
     }
 
@@ -2082,15 +2117,17 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    /// <remarks>
+    /// Repair round eight (#1444): only a change the RADIO reports can still
+    /// come between the tries. Every change this app would make there (the
+    /// operator's power or tune power, a Dummy Load release, a noticed raw
+    /// restore or route command) is refused by the hold from the first zero's
+    /// claim on, so nothing changed and the second zero is asked, accepted and
+    /// keyed: <see cref="A_change_this_app_would_make_around_the_first_refusal_is_refused_and_the_second_zero_keys"/>.
+    /// </remarks>
     [Theory]
-    [InlineData("operator power")]
-    [InlineData("operator tune power")]
     [InlineData("radio report")]
-    [InlineData("release and engage")]
-    [InlineData("release")]
     [InlineData("radio tune report")]       // repair round seven
-    [InlineData("noticed raw restore")]     // repair round seven
-    [InlineData("noticed route command")]   // repair round seven
     public void A_power_change_or_a_release_around_the_first_refusal_is_never_followed_by_a_second_zero(string change)
     {
         OnItsOwnThread(() =>
@@ -2141,6 +2178,58 @@ public sealed class CheckPowerAcceptedBeforeKeyTests
             int engageZero = change == "release and engage" ? 1 : 0;
             Assert.Equal(2 + engageZero, b.Count(ZeroRf));
             Assert.Contains(CouldNotStart, said());
+        });
+    }
+
+    [Theory]
+    [InlineData("operator power", "transmit set rfpower=30")]
+    [InlineData("operator tune power", "transmit set tunepower=5")]
+    [InlineData("release and engage", "transmit set rfpower=50")]
+    [InlineData("release", "transmit set rfpower=50")]
+    [InlineData("noticed raw restore", "transmit set tunepower=10")]
+    [InlineData("noticed route command", "slice set 0 txant=ANT2")]
+    public void A_change_this_app_would_make_around_the_first_refusal_is_refused_and_the_second_zero_keys(string change, string command)
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            AcceptFromTheChecksSecondZero(b);
+            bool made = false;
+
+            bool started = b.Start(atFirstPowerWrite: () =>
+            {
+                made = true;
+                switch (change)
+                {
+                    case "operator power":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.XmitPower = 30;
+                        break;
+                    case "operator tune power":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.TunePower = 5;
+                        break;
+                    case "release and engage":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = false;
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = true;
+                        break;
+                    case "release":
+                        using (b.Rig.OperatorChoseThisChange()) b.Rig.DummyLoadMode = false;
+                        break;
+                    case "noticed raw restore":
+                        NoticedRawSend(b, "transmit set tunepower=10");
+                        break;
+                    case "noticed route command":
+                        NoticedRawSend(b, "slice set 0 txant=ANT2");
+                        break;
+                }
+            });
+
+            Assert.True(made, "positive control: the change was asked");
+            Assert.DoesNotContain(command, b.Commands);
+            Assert.True(b.Rig.DummyLoadMode, "the operator's Dummy Load was released under the check");
+            Assert.True(started, "the check did not key on its second zero: " + string.Join(" / ", b.Commands));
+            Assert.Equal(3, b.Count(ZeroRf));   // the operator's, the check's first, and its second
+            Assert.True(b.KeyWritten);
         });
     }
 

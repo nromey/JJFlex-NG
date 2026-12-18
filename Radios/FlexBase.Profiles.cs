@@ -209,6 +209,12 @@ namespace Radios
             // Loading rewrites shared station state (#403). This refusal is
             // for the operator surfaces and it speaks; the caller must not.
             if (GuardRefuses("settings.guard.action.profile_load")) return GuardedOutcome.Refused;
+            // A global, transmit or microphone load changes the power whatever
+            // it holds: refused while an Audio Check holds the transmitter
+            // (#1444, repair round eight), said here, and asked again at the load.
+            if (prof.ProfileType is ProfileTypes.global or ProfileTypes.tx or ProfileTypes.mic
+                && RefusedWhileCheckHolds("profile", ProfileLoadChange(prof.ProfileType)))
+                return GuardedOutcome.Refused;
             bool rv = true;
             // Set by the transmit and microphone delegates when they run (#777 round four).
             bool dispatched = false;
@@ -239,8 +245,10 @@ namespace Radios
                     {
                         try
                         {
-                            if (!WriteUnlessHeld(() => { LoadProfileOnRadio(theRadio, ProfileTypes.global, prof.Name); return true; }))
+                            bool checkHeld = false;
+                            if (!WriteUnlessHeld(() => { checkHeld = !LoadProfileOnRadio(theRadio, ProfileTypes.global, prof.Name); return true; }))
                             { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); }
+                            else if (checkHeld) { refusedAtDispatch = true; SayCheckHoldRefusal(); }
                         }
                         finally { dispatched = true; }
                     }), "ProfileGlobalSelection", true);
@@ -263,13 +271,17 @@ namespace Radios
                                 // The create and the selection are two
                                 // synchronous sends with nothing between them;
                                 // the hold is asked once, around both (#976).
+                                bool checkHeld = false;
                                 if (!WriteUnlessHeld(() =>
                                 {
                                     if (create) theRadio.CreateTXProfile(prof.Name);
-                                    LoadProfileOnRadio(theRadio, ProfileTypes.tx, prof.Name);
+                                    checkHeld = !LoadProfileOnRadio(theRadio, ProfileTypes.tx, prof.Name);
                                     return true;
                                 }))
                                 { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); return; }
+                                // Refused at the load while an Audio Check holds the
+                                // transmitter (#1444, repair round eight).
+                                if (checkHeld) { refusedAtDispatch = true; SayCheckHoldRefusal(); return; }
                                 str += create ? "CreateTXProfile_ProfileTXSelection" : "ProfileTXSelection";
                             }
                             finally { dispatched = true; }
@@ -290,13 +302,17 @@ namespace Radios
                                     { refusedAtDispatch = true; return; }
                                 }
                                 // As for transmit, above (#976).
+                                bool checkHeld = false;
                                 if (!WriteUnlessHeld(() =>
                                 {
                                     if (create) theRadio.CreateMICProfile(prof.Name);
-                                    LoadProfileOnRadio(theRadio, ProfileTypes.mic, prof.Name);
+                                    checkHeld = !LoadProfileOnRadio(theRadio, ProfileTypes.mic, prof.Name);
                                     return true;
                                 }))
                                 { refusedAtDispatch = true; SayTheHoldRefused("settings.guard.action.profile_load"); return; }
+                                // Refused at the load while an Audio Check holds the
+                                // transmitter (#1444, repair round eight).
+                                if (checkHeld) { refusedAtDispatch = true; SayCheckHoldRefusal(); return; }
                                 str += create ? "CreateMICProfile_ProfileMICSelection" : "ProfileMICSelection";
                             }
                             finally { dispatched = true; }
@@ -419,11 +435,15 @@ namespace Radios
             // A load of an EXISTING profile is still a change to shared
             // station state, which is exactly what the hold holds.
             if (GuardRefuses("settings.guard.action.profile_load")) return GuardedOutcome.Refused;
+            // As SelectProfileGuarded's (#1444, repair round eight).
+            if (RefusedWhileCheckHolds("profile", ProfileLoadChange(ProfileTypes.mic))) return GuardedOutcome.Refused;
             q.Enqueue((FunctionDel)(() =>
             {
                 // Asked again at the write, one step with the hold (#976).
-                if (!WriteUnlessHeld(() => { LoadProfileOnRadio(theRadio, ProfileTypes.mic, name); return true; }))
+                bool checkHeld = false;
+                if (!WriteUnlessHeld(() => { checkHeld = !LoadProfileOnRadio(theRadio, ProfileTypes.mic, name); return true; }))
                     SayTheHoldRefused("settings.guard.action.profile_load");
+                else if (checkHeld) SayCheckHoldRefusal();
             }), "SelectMicProfileIfPresent", true);
             return GuardedOutcome.Done;
         }
@@ -2921,7 +2941,10 @@ namespace Radios
                         // a withheld selection counts as refused, never as run (round 3).
                         if (TeardownRefusesRestore("the global profile '" + name + "'"))
                         { StationConnect.QueuedWriteGate.WithholdRunning("the global profile was withheld at its write"); return; }
-                        LoadProfileOnRadio(radio, ProfileTypes.global, name);
+                        // Withheld, not run, while an Audio Check holds the transmitter
+                        // (#1444, repair round eight).
+                        if (!LoadProfileOnRadio(radio, ProfileTypes.global, name))
+                            StationConnect.QueuedWriteGate.WithholdRunning("the global profile was withheld at its write while an Audio Check holds the transmitter");
                     }), "stewardship global selection", true);
                     break;
                 case ProfileTypes.tx:
@@ -2934,7 +2957,10 @@ namespace Radios
                             if (!mayCreate) return;
                             radio.CreateTXProfile(name);
                         }
-                        LoadProfileOnRadio(radio, ProfileTypes.tx, name);
+                        // Withheld, not run, while an Audio Check holds the transmitter
+                        // (#1444, repair round eight).
+                        if (!LoadProfileOnRadio(radio, ProfileTypes.tx, name))
+                            StationConnect.QueuedWriteGate.WithholdRunning("the transmit profile was withheld at its write while an Audio Check holds the transmitter");
                     }), "stewardship transmit selection", true);
                     break;
                 case ProfileTypes.mic:
@@ -2947,7 +2973,10 @@ namespace Radios
                             if (!mayCreate) return;
                             radio.CreateMICProfile(name);
                         }
-                        LoadProfileOnRadio(radio, ProfileTypes.mic, name);
+                        // Withheld, not run, while an Audio Check holds the transmitter
+                        // (#1444, repair round eight).
+                        if (!LoadProfileOnRadio(radio, ProfileTypes.mic, name))
+                            StationConnect.QueuedWriteGate.WithholdRunning("the microphone profile was withheld at its write while an Audio Check holds the transmitter");
                     }), "stewardship microphone selection", true);
                     break;
             }

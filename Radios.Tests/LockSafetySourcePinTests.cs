@@ -240,7 +240,9 @@ namespace Radios.Tests
             // checked that the Audio Check FILE never named the scope, which
             // was true and beside the point.
             string menu = ReadSource("JJFlexWpf/NativeMenuBar.cs");
-            Assert.Matches(@"using \(Rig\.OperatorChoseThisChange\(\)\)\s*Rig\.DummyLoadMode = !Rig\.DummyLoadMode;", menu);
+            // Repair round eight (#1444): the write is asked through the check's
+            // hold, so the menu learns it was refused; the scope is still around it.
+            Assert.Matches(@"using \(Rig\.OperatorChoseThisChange\(\)\)\s*refusedByCheck = Rig\.OperatorWriteRefusedByCheck\(\(\) => Rig\.DummyLoadMode = !Rig\.DummyLoadMode\);", menu);
 
             // Every operator-facing route to dummy load: the menu item is the
             // only one. No key table row, no VB command, no Settings control
