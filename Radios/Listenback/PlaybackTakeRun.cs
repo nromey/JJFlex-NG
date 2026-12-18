@@ -107,8 +107,9 @@ public sealed class PlaybackTakeRun
     /// radio (round five repair, 7h-4; <see cref="CheckTakePower"/>). A take
     /// with no note keeps the admission's.
     /// </summary>
+    /// <remarks>In watts on the rig's model scale (#1444, repair round five), as the admission's <c>rf-power</c> is.</remarks>
     public void NoteCheckPower(AudioCheckPowerModes mode, AudioCheckPowerStep step, int currentPower, bool dummyLoadActive) =>
-        _power ??= CheckTakePower.From(mode, step, currentPower, dummyLoadActive);
+        _power ??= CheckTakePower.From(mode, step, currentPower, dummyLoadActive, _rig.CheckPowerScale);
 
     /// <summary>
     /// Just before the playback is requested. False, with <see cref="NotSavedReason"/>,

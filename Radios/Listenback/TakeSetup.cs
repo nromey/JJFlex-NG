@@ -157,7 +157,7 @@ public static class TakeSetup
     /// <summary>What a playback take's snapshot is taken from.</summary>
     /// <param name="Chain">The transmit chain, captured by <see cref="AudioChainPreset.CaptureFrom"/>, which never changes the radio.</param>
     /// <param name="MicProfile">The radio's selected mic profile, "" when none.</param>
-    /// <param name="RfPower">The RF power setting.</param>
+    /// <param name="RfPower">The RF power, in watts: the radio's setting converted on its model scale (#1444, repair round five).</param>
     /// <param name="PcMicrophoneDevice">The computer's microphone device feeding PC audio, or "unavailable".</param>
     public sealed record SetupSource(AudioChainPreset Chain, string MicProfile, int RfPower, string PcMicrophoneDevice);
 

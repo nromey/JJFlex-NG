@@ -141,6 +141,31 @@ namespace Radios
         {
             internal const int Asked = 0, OnWritten = 1, NeverWentState = 2, OffWritten = 3;
             private int _state;
+            // The radio's own answer to this key (#1444, repair round five): the
+            // interlock report sequence just before its xmit 1 went out, and the
+            // reply to that xmit 1 when it was sent with one (-1 until then).
+            private long _confirmMark = -1;
+            private long _reply = -1;
+            private int _expectsReply;
+
+            /// <summary>Marked just before the ON goes out: only reports after it can confirm this key.</summary>
+            internal void MarkConfirmation(long interlockSequence, bool withReply)
+            {
+                Volatile.Write(ref _expectsReply, withReply ? 1 : 0);
+                Interlocked.Exchange(ref _confirmMark, interlockSequence);
+            }
+
+            /// <summary>The radio's reply to this key's xmit 1.</summary>
+            internal void NoteReply(uint code) => Interlocked.Exchange(ref _reply, code);
+
+            /// <summary>The report sequence marked at the send; -1 when the ON was never sent.</summary>
+            internal long ConfirmMark => Interlocked.Read(ref _confirmMark);
+
+            /// <summary>Its xmit 1 was sent with a reply handler, so the reply is part of the radio's answer.</summary>
+            internal bool ExpectsReply => Volatile.Read(ref _expectsReply) == 1;
+
+            /// <summary>The radio's reply to its xmit 1; null until it arrives.</summary>
+            internal uint? Reply { get { long r = Interlocked.Read(ref _reply); return r < 0 ? null : (uint)r; } }
             private long _offMark;
             private CommandConnection? _connection;
 
