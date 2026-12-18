@@ -1683,7 +1683,11 @@ public partial class FlexBase
     // up on it to revoke it. Weak, so a key nobody holds takes its entry with it.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OwnKey, CheckPowerClaim> s_keyClaims = new();
 
-    private static void NoteKeyPowerClaim(OwnKey key, CheckPowerClaim claim) => s_keyClaims.AddOrUpdate(key, claim);
+    private static void NoteKeyPowerClaim(OwnKey key, CheckPowerClaim claim)
+    {
+        s_keyClaims.AddOrUpdate(key, claim);
+        s_keysThatMayHold[key] = claim;
+    }
 
     private static CheckPowerClaim? KeyPowerClaimOf(OwnKey key) => s_keyClaims.TryGetValue(key, out var claim) ? claim : null;
 
@@ -1745,9 +1749,15 @@ public partial class FlexBase
                         + ", a refusal; not confirmed", System.Diagnostics.TraceLevel.Warning);
                     return false;
                 }
+                // The mark is a check key's bytes (repair round eleven). With an
+                // earlier carrier not reported ended then, a TRANSMITTING after
+                // the mark may be that carrier's late report; only one after a
+                // receive after the mark is this key's.
                 long mark = key.ConfirmMark;
                 if (state != OwnKey.Asked && mark >= 0 && (!key.ExpectsReply || key.Reply == 0)
-                    && InterlockReports.TransmittingReportedSince(key.Connection, mark, OwnClientHandle))
+                    && (key.EarlierReportsMayFollow
+                        ? InterlockReports.TransmittingAfterReceiveSince(key.Connection, mark, OwnClientHandle)
+                        : InterlockReports.TransmittingReportedSince(key.Connection, mark, OwnClientHandle)))
                     return true;
                 long left = deadline - Environment.TickCount64;
                 if (left <= 0)

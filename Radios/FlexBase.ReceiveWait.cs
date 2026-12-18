@@ -155,6 +155,35 @@ namespace Radios
                 Interlocked.Exchange(ref _confirmMark, interlockSequence);
             }
 
+            // Whether, at this key's bytes, an earlier carrier's reports could
+            // still arrive after the mark (#1444, repair round eleven): 1 when so.
+            private int _earlierReportsMayFollow;
+
+            /// <summary>
+            /// A check's key, marked AT ITS BYTES (#1444, repair round eleven,
+            /// Codex's fourteenth recheck, blocking 3): under the transport's write
+            /// gate, as its <c>xmit 1</c> is admitted, so a report the radio sent
+            /// while the key waited at the gate is before the mark and never this
+            /// key's. <paramref name="earlierReportsMayFollow"/>: an earlier carrier
+            /// on the connection had not been reported ended at that moment, so a
+            /// report after the mark may still be that carrier's
+            /// (<see cref="EarlierReportsMayFollow"/>). Memory only: asked under the gate.
+            /// </summary>
+            internal void MarkAtTheBytes(long interlockSequence, bool earlierReportsMayFollow)
+            {
+                Volatile.Write(ref _earlierReportsMayFollow, earlierReportsMayFollow ? 1 : 0);
+                MarkConfirmation(interlockSequence, withReply: true);
+            }
+
+            /// <summary>
+            /// At this key's bytes, an earlier carrier on its connection had not
+            /// been reported ended (repair round eleven): the radio's reports carry
+            /// no carrier identity, so one after the mark may be that carrier's, and
+            /// only a TRANSMITTING after a receive after the mark is this key's.
+            /// Its end is then not read from the reports at all.
+            /// </summary>
+            internal bool EarlierReportsMayFollow => Volatile.Read(ref _earlierReportsMayFollow) == 1;
+
             /// <summary>The radio's reply to this key's xmit 1.</summary>
             internal void NoteReply(uint code) => Interlocked.Exchange(ref _reply, code);
 

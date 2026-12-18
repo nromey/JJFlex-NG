@@ -221,7 +221,10 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
         /// it (repair round three): what must be in place before the check
         /// reaches its admission is armed here, never in whileWaiting, which
         /// races the start's own continuation on the pool.</param>
-        public bool Start(Action? whileWaiting = null, Action? atFirstPowerWrite = null)
+        /// <param name="afterKey">Run on the test thread once, as soon as the
+        /// check's <c>xmit 1</c> has been written (repair round eleven), while
+        /// the start may still be waiting for the radio's report of it.</param>
+        public bool Start(Action? whileWaiting = null, Action? atFirstPowerWrite = null, Action? afterKey = null)
         {
             if (atFirstPowerWrite != null)
             {
@@ -240,7 +243,7 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             var lease = Gate.TryBegin()!;
             var start = (Task<bool>)SessionType.GetMethod("StartAsync", Any)!.Invoke(Session, new object[] { lease })!;
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
-            bool waited = false;
+            bool waited = false, keyedSeen = false;
             while (!start.IsCompleted && DateTime.UtcNow < deadline)
             {
                 R.RunQueued();
@@ -249,9 +252,15 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
                     waited = true;
                     whileWaiting?.Invoke();
                 }
+                if (!keyedSeen && afterKey != null && Commands.Contains("xmit 1"))
+                {
+                    keyedSeen = true;
+                    afterKey();
+                }
                 Thread.Sleep(10);
             }
             Assert.True(start.IsCompleted, "StartAsync did not finish");
+            if (!keyedSeen && afterKey != null && Commands.Contains("xmit 1")) afterKey();
             // A start that never waited finished before the queue ran at all:
             // what it queued goes out now, in the order it was queued.
             R.RunQueued();

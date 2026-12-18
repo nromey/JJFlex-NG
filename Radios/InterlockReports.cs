@@ -75,12 +75,17 @@ namespace Radios
         private sealed class Record
         {
             public Record(Report last, long lastNotReceive, long lastTransmitting = 0, uint? transmittingHandle = null,
-                string? transmittingSource = null)
+                string? transmittingSource = null, long lastReceive = 0, long receiveBeforeTransmitting = 0)
             {
                 Last = last; LastNotReceive = lastNotReceive;
                 LastTransmitting = lastTransmitting; TransmittingHandle = transmittingHandle;
                 TransmittingSource = transmittingSource;
+                LastReceive = lastReceive; ReceiveBeforeTransmitting = receiveBeforeTransmitting;
             }
+            /// <summary>The sequence of the connection's last recognised receive report (repair round eleven); 0 when none.</summary>
+            public long LastReceive { get; }
+            /// <summary>The <see cref="LastReceive"/> standing when the last TRANSMITTING arrived (repair round eleven): the receive it followed.</summary>
+            public long ReceiveBeforeTransmitting { get; }
             public Report Last { get; }
             /// <summary>The sequence of the connection's last TRANSMITTING report (repair round five); 0 when none.</summary>
             public long LastTransmitting { get; }
@@ -328,8 +333,15 @@ namespace Radios
                 string? transmittingSource = transmitting
                     ? PttSourceReading.SourceFromInterlockStatus(text)?.TrimEnd('\r', '\n')
                     : previous?.TransmittingSource;
+                // The last receive, and the receive the last TRANSMITTING
+                // followed (repair round eleven): a check key whose earlier
+                // carrier was still unreported at its bytes counts only a
+                // TRANSMITTING that follows a receive after its mark.
+                long lastReceive = report.IsReceive ? sequence : previous?.LastReceive ?? 0;
+                long receiveBeforeTransmitting = transmitting ? previous?.LastReceive ?? 0 : previous?.ReceiveBeforeTransmitting ?? 0;
                 Reports.AddOrUpdate(data!.Connection,
-                    new Record(report, lastNotReceive, lastTransmitting, transmittingHandle, transmittingSource));
+                    new Record(report, lastNotReceive, lastTransmitting, transmittingHandle, transmittingSource,
+                        lastReceive, receiveBeforeTransmitting));
                 // After the record is written, so a waiter woken here reads it.
                 try { Reported?.Invoke(data.Connection); } catch { }
             }
@@ -381,6 +393,22 @@ namespace Radios
         {
             if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
             return OursTransmittingSince(record, mark, ourHandle);
+        }
+
+        /// <summary>
+        /// <see cref="TransmittingReportedSince"/>, and that TRANSMITTING followed
+        /// a recognised receive report also after <paramref name="mark"/> (#1444,
+        /// repair round eleven): for a check key marked at its bytes while an
+        /// earlier carrier on the connection had not been reported ended. The
+        /// radio names no carrier in its interlock lines, so a TRANSMITTING after
+        /// the mark may be that earlier carrier's late report; once a receive has
+        /// been reported after the mark, every earlier carrier's reports are in
+        /// (one connection, in order), and a TRANSMITTING after it is this key's.
+        /// </summary>
+        internal static bool TransmittingAfterReceiveSince(CommandConnection? connection, long mark, uint ourHandle)
+        {
+            if (connection == null || !Reports.TryGetValue(connection, out var record)) return false;
+            return OursTransmittingSince(record, mark, ourHandle) && record.ReceiveBeforeTransmitting > mark;
         }
 
         /// <summary>

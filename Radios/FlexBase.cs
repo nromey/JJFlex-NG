@@ -8998,7 +8998,19 @@ namespace Radios
             // withholds it there. The same question COMMITS the key to its bytes
             // (repair round four), so a check that stops waiting for it can revoke
             // it first, and then it is never written (OwnKeyWrittenAsync).
-            Func<string> claimAtTheBytes = powerClaim == null ? null : () => powerClaim.CommitKeyAtTheBytes();
+            Func<string> claimAtTheBytes = powerClaim == null ? null : () =>
+            {
+                string refused = powerClaim.CommitKeyAtTheBytes();
+                // Admitted: marked here, at the bytes, under the write gate
+                // (repair round eleven, Codex's fourteenth recheck, blocking 3).
+                // Until this round the mark was taken before the key waited at
+                // the gate, so a TRANSMITTING and a READY the radio sent while it
+                // waited read as this key's carrier risen and ended, and the hold
+                // ended before the key's own carrier began. Memory only.
+                if (refused == null)
+                    key.MarkAtTheBytes(InterlockReports.Sequence, CheckKeyEarlierReportsMayFollow(key, keyedConnection as CommandConnection));
+                return refused;
+            };
             if (powerClaim != null) NoteKeyPowerClaim(key, powerClaim);
             // The automatic tuner's own queued key (#1444, repair round eight,
             // Codex's eleventh recheck): marked as the tuner's here, it asks at
@@ -9069,8 +9081,11 @@ namespace Radios
                         // Mox rises only on the radio's own interlock report, and
                         // with it ours. The OFF is forced, as ever, by _ownKeyRequested.
                         // Marked just before it goes out (repair round five): only
-                        // the radio's reports after this can confirm the key.
-                        key.MarkConfirmation(InterlockReports.Sequence, withReply: powerClaim != null);
+                        // the radio's reports after this can confirm the key. A
+                        // check's key is marked at its bytes instead (repair round
+                        // eleven, claimAtTheBytes above), so its mark is never taken
+                        // before it waits at the transport's gate.
+                        if (powerClaim == null) key.MarkConfirmation(InterlockReports.Sequence, withReply: false);
                         // FlexLib's count of Mox reports before its setter caches
                         // on (repair round ten): a put-back respects any newer one.
                         long moxReportsBefore = powerClaim == null ? MoxReportsOf(keyedOn) : -1;
