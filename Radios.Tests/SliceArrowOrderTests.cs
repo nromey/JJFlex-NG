@@ -107,27 +107,31 @@ namespace Radios.Tests
             Assert.DoesNotContain("CycleVFO(", ops, StringComparison.Ordinal);
         }
 
+        /// <summary>
+        /// The two arrow boxes retired (#517's Q2, ruled by Noel 2026-12-16
+        /// 17:22): the Slice field's arrows switch slices and the Slice
+        /// operations field's are the slice's volume, with no setting. A file
+        /// saved while the boxes existed still loads, keeps everything else
+        /// it holds, and its two elements are simply ignored.
+        /// </summary>
         [Fact]
-        public void TheTwoArrowBoxesSurviveASaveAndLoadAndAnOldFileKeepsTheDefaults()
+        public void AFileThatStillCarriesTheRetiredArrowBoxesLoadsAndIgnoresThem()
         {
+            Assert.Null(typeof(AccessibilityConfig).GetProperty("SliceFieldArrowsTune"));
+            Assert.Null(typeof(AccessibilityConfig).GetProperty("SliceOpsFieldArrowsTune"));
+
             string dir = Path.Combine(Path.GetTempPath(),
                 "jjflex-slice-arrows-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
             try
             {
-                new AccessibilityConfig { SliceFieldArrowsTune = true, SliceOpsFieldArrowsTune = false }
-                    .Save(dir, "tester");
-                var loaded = AccessibilityConfig.Load(dir, "tester");
-                Assert.True(loaded.SliceFieldArrowsTune);
-                Assert.False(loaded.SliceOpsFieldArrowsTune);
-
-                // A file written before the boxes existed: the initialisers win.
                 File.WriteAllText(Path.Combine(dir, "older_accessibilityConfig.xml"),
-                    "<?xml version=\"1.0\"?><AccessibilityConfig><SliceArrowOrder>BottomToTop</SliceArrowOrder></AccessibilityConfig>");
+                    "<?xml version=\"1.0\"?><AccessibilityConfig><SliceArrowOrder>BottomToTop</SliceArrowOrder>"
+                    + "<SliceFieldArrowsTune>true</SliceFieldArrowsTune><SliceOpsFieldArrowsTune>false</SliceOpsFieldArrowsTune>"
+                    + "<ReclaimStolenForeground>false</ReclaimStolenForeground></AccessibilityConfig>");
                 var older = AccessibilityConfig.Load(dir, "older");
                 Assert.Equal(SliceArrowOrder.BottomToTop, older.SliceArrowOrder);   // the file was read
-                Assert.False(older.SliceFieldArrowsTune);
-                Assert.True(older.SliceOpsFieldArrowsTune);
+                Assert.False(older.ReclaimStolenForeground);                       // past the retired elements too
             }
             finally
             {

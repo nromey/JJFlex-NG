@@ -124,42 +124,23 @@ namespace Radios
         /// negation.
         /// </summary>
         /// <remarks>
-        /// Read by the Slice field's Up and Down while they switch slices
-        /// (<see cref="SliceFieldArrowsTune"/> unchecked). The Slice operations
-        /// field never read it: its arrows were the slice's volume before the
-        /// 2026-11-09 batch and tune or change volume now, and never walked
-        /// the slice list. Derived, so it is never serialised and can never
+        /// Read by the Slice field's Up and Down, which switch slices. The
+        /// Slice operations field never read it: its arrows are the slice's
+        /// volume, and never walked the slice list. Derived, so it is never serialised and can never
         /// disagree with <see cref="SliceArrowOrder"/>.
         /// </remarks>
         [XmlIgnore]
         public int SliceStepForDownArrow =>
             SliceArrowOrder == SliceArrowOrder.TopToBottom ? 1 : -1;
 
-        /// <summary>
-        /// Whether plain Up and Down on Home's Slice field tune by the coarse
-        /// step. Default <c>false</c>: they switch slices, in the direction
-        /// <see cref="SliceArrowOrder"/> gives (#517, ruled by Noel 2026-11-09
-        /// 20:50 and 21:01).
-        /// </summary>
-        /// <remarks>
-        /// The default lives HERE and nowhere else (Noel, 2026-11-09 20:59:
-        /// flipping it later must stay a one-place change). A missing element
-        /// in an older config file leaves this at the initialiser. Ctrl and
-        /// Shift with the arrows tune from the field either way.
-        /// </remarks>
-        public bool SliceFieldArrowsTune { get; set; } = false;
-
-        /// <summary>
-        /// Whether plain Up and Down on Home's Slice operations field tune by
-        /// the coarse step. Default <c>true</c>: they tune; unchecked they
-        /// change the slice's volume, as before the 2026-11-09 batch (#517,
-        /// ruled by Noel 2026-11-09 20:50 and 21:01).
-        /// </summary>
-        /// <remarks>
-        /// The default lives HERE and nowhere else, as above. Page Up and Page
-        /// Down pan on the field whatever this says.
-        /// </remarks>
-        public bool SliceOpsFieldArrowsTune { get; set; } = true;
+        // SliceFieldArrowsTune and SliceOpsFieldArrowsTune stood here: two
+        // boxes deciding whether plain Up and Down tuned by the coarse step on
+        // Home's Slice and Slice operations fields (#517, 2026-11-09). Retired
+        // with the tuning modes (ruled by Noel 2026-12-16 17:22): the Slice
+        // field's arrows switch slices, the Slice operations field's change the
+        // slice's volume, and Ctrl and Shift with the arrows tune from both. A
+        // file that still carries the two elements loads; the serializer
+        // ignores them.
 
         /// <summary>
         /// The unit Home speaks a repeater offset's size in (#1288, decision

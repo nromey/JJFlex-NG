@@ -12,6 +12,12 @@ namespace Radios.Tests
     /// application loads it, so it survives the first connect and a restart.
     /// </summary>
     /// <remarks>
+    /// The two arrow boxes these tests once changed were retired with the
+    /// tuning modes (Q2, ruled 2026-12-16 17:22); the tests now change the
+    /// repeater offset's spoken unit and the foreground reclaim in their
+    /// place, which exercise the same save and load.
+    /// </remarks>
+    /// <remarks>
     /// <para>
     /// The defect: the dialog saved <see cref="AccessibilityConfig"/> into the
     /// per-radio folder it is handed (<c>Radios</c> under the settings root),
@@ -58,8 +64,7 @@ namespace Radios.Tests
         {
             c.DoubleTapTolerance = DoubleTapTolerance.Leisurely;
             c.SliceArrowOrder = SliceArrowOrder.BottomToTop;
-            c.SliceFieldArrowsTune = true;
-            c.SliceOpsFieldArrowsTune = false;
+            c.RepeaterOffsetSpokenIn = RepeaterOffsetUnit.Megahertz;
             c.ReclaimStolenForeground = false;
         }
 
@@ -67,8 +72,7 @@ namespace Radios.Tests
         {
             Assert.Equal(DoubleTapTolerance.Leisurely, c.DoubleTapTolerance);
             Assert.Equal(SliceArrowOrder.BottomToTop, c.SliceArrowOrder);
-            Assert.True(c.SliceFieldArrowsTune);
-            Assert.False(c.SliceOpsFieldArrowsTune);
+            Assert.Equal(RepeaterOffsetUnit.Megahertz, c.RepeaterOffsetSpokenIn);
             Assert.False(c.ReclaimStolenForeground);
         }
 
@@ -122,10 +126,10 @@ namespace Radios.Tests
 
             // A second session changes its mind about one box: that too
             // survives the next restart.
-            AccessibilityConfig.Current.SliceOpsFieldArrowsTune = true;
+            AccessibilityConfig.Current.ReclaimStolenForeground = true;
             AccessibilityConfig.SaveChoices();
             AccessibilityConfig.ForgetHomeForTests();
-            Assert.True(AccessibilityConfig.Load(_root, Op).SliceOpsFieldArrowsTune);
+            Assert.True(AccessibilityConfig.Load(_root, Op).ReclaimStolenForeground);
 
             Assert.False(File.Exists(FileIn(RadiosFolder)), "the dialog's save went to the Radios folder again");
         }
@@ -169,11 +173,11 @@ namespace Radios.Tests
             Assert.True(File.Exists(FileIn(RadiosFolder)), "the old copy must be left where it was, not deleted");
 
             // A later choice, then a restart: the root wins over the stale copy.
-            AccessibilityConfig.Current.SliceFieldArrowsTune = false;
+            AccessibilityConfig.Current.RepeaterOffsetSpokenIn = RepeaterOffsetUnit.Kilohertz;
             AccessibilityConfig.SaveChoices();
             AccessibilityConfig.ForgetHomeForTests();
             var next = AccessibilityConfig.Load(_root, Op);
-            Assert.False(next.SliceFieldArrowsTune);
+            Assert.Equal(RepeaterOffsetUnit.Kilohertz, next.RepeaterOffsetSpokenIn);
             Assert.Equal(SliceArrowOrder.BottomToTop, next.SliceArrowOrder);
         }
 
@@ -210,13 +214,13 @@ namespace Radios.Tests
         {
             AccessibilityConfig.Load(_root, Op);
             AccessibilityConfig.ChooseModeCycle(new[] { "AM", "FM" });
-            AccessibilityConfig.Current.SliceFieldArrowsTune = true;
+            AccessibilityConfig.Current.RepeaterOffsetSpokenIn = RepeaterOffsetUnit.Megahertz;
             AccessibilityConfig.SaveChoices();
 
             AccessibilityConfig.ForgetHomeForTests();
             var next = AccessibilityConfig.Load(_root, Op);
             Assert.Equal(new[] { "AM", "FM" }, next.ModeCycleModes);
-            Assert.True(next.SliceFieldArrowsTune);
+            Assert.Equal(RepeaterOffsetUnit.Megahertz, next.RepeaterOffsetSpokenIn);
         }
 
         // ---- #517 repair two (Codex, 2026-11-10): switching operators ----
@@ -227,8 +231,8 @@ namespace Radios.Tests
 
         /// <summary>
         /// Codex's trigger, followed exactly: start as operator A; Radio,
-        /// Operators, select B; Settings, Accessibility, uncheck the Slice
-        /// operations box; OK; no connect between. Settings must show B's
+        /// Operators, select B; Settings, Accessibility, uncheck a box (it was the Slice
+        /// operations box, retired 2026-12-16); OK; no connect between. Settings must show B's
         /// choices and write B's file, and A's file must be left as A saved it.
         /// Then a restart as each operator reads that operator's own choices.
         /// </summary>
@@ -253,7 +257,7 @@ namespace Radios.Tests
             // Launch as A; A makes and saves choices of their own.
             AccessibilityConfig.Load(_root, Op);
             AccessibilityConfig.Current.DoubleTapTolerance = DoubleTapTolerance.Quick;
-            AccessibilityConfig.Current.SliceOpsFieldArrowsTune = true;
+            AccessibilityConfig.Current.ReclaimStolenForeground = true;
             AccessibilityConfig.SaveChoices();
             string aFileBefore = File.ReadAllText(FileFor(Op));
 
@@ -263,10 +267,10 @@ namespace Radios.Tests
             // Settings opens on B's choices, not A's.
             Assert.Equal(DoubleTapTolerance.Relaxed, AccessibilityConfig.Current.DoubleTapTolerance);
             Assert.Equal(SliceArrowOrder.BottomToTop, AccessibilityConfig.Current.SliceArrowOrder);
-            Assert.True(AccessibilityConfig.Current.SliceOpsFieldArrowsTune);
+            Assert.True(AccessibilityConfig.Current.ReclaimStolenForeground);
 
-            // B unchecks the Slice operations box; OK.
-            AccessibilityConfig.Current.SliceOpsFieldArrowsTune = false;
+            // B unchecks a box (the foreground reclaim, since the Slice operations box retired); OK.
+            AccessibilityConfig.Current.ReclaimStolenForeground = false;
             AccessibilityConfig.SaveChoices();
 
             Assert.Equal(aFileBefore, File.ReadAllText(FileFor(Op)));   // A's file untouched
@@ -274,20 +278,20 @@ namespace Radios.Tests
             // Back to A in the same session: A's choices again.
             AccessibilityConfig.FollowOperator(_root, Op);
             Assert.Equal(DoubleTapTolerance.Quick, AccessibilityConfig.Current.DoubleTapTolerance);
-            Assert.True(AccessibilityConfig.Current.SliceOpsFieldArrowsTune);
+            Assert.True(AccessibilityConfig.Current.ReclaimStolenForeground);
 
             // Restart as A, then as B: each reads their own.
             AccessibilityConfig.ForgetHomeForTests();
             var a = AccessibilityConfig.Load(_root, Op);
             Assert.Equal(DoubleTapTolerance.Quick, a.DoubleTapTolerance);
             Assert.Equal(SliceArrowOrder.TopToBottom, a.SliceArrowOrder);
-            Assert.True(a.SliceOpsFieldArrowsTune);
+            Assert.True(a.ReclaimStolenForeground);
 
             AccessibilityConfig.ForgetHomeForTests();
             var b = AccessibilityConfig.Load(_root, OpB);
             Assert.Equal(DoubleTapTolerance.Relaxed, b.DoubleTapTolerance);
             Assert.Equal(SliceArrowOrder.BottomToTop, b.SliceArrowOrder);
-            Assert.False(b.SliceOpsFieldArrowsTune);
+            Assert.False(b.ReclaimStolenForeground);
         }
 
         /// <summary>
@@ -299,10 +303,10 @@ namespace Radios.Tests
         public void The_operator_change_event_for_the_operator_already_in_use_changes_nothing()
         {
             var loaded = AccessibilityConfig.Load(_root, Op);
-            loaded.SliceFieldArrowsTune = true;   // live, as Settings' Apply leaves it
+            loaded.RepeaterOffsetSpokenIn = RepeaterOffsetUnit.Megahertz;   // live, as Settings' Apply leaves it
             Assert.Same(loaded, AccessibilityConfig.FollowOperator(_root, Op));
             Assert.Same(loaded, AccessibilityConfig.Current);
-            Assert.True(AccessibilityConfig.Current.SliceFieldArrowsTune);
+            Assert.Equal(RepeaterOffsetUnit.Megahertz, AccessibilityConfig.Current.RepeaterOffsetSpokenIn);
         }
 
         /// <summary>
@@ -314,13 +318,13 @@ namespace Radios.Tests
         [Fact]
         public void Choices_held_before_any_operator_go_to_the_first_operator_followed_and_no_further()
         {
-            AccessibilityConfig.Current.SliceFieldArrowsTune = true;
+            AccessibilityConfig.Current.RepeaterOffsetSpokenIn = RepeaterOffsetUnit.Megahertz;
             AccessibilityConfig.SaveChoices();                    // held: no file read yet
 
-            Assert.True(AccessibilityConfig.FollowOperator(_root, Op).SliceFieldArrowsTune);
+            Assert.Equal(RepeaterOffsetUnit.Megahertz, AccessibilityConfig.FollowOperator(_root, Op).RepeaterOffsetSpokenIn);
             Assert.True(File.Exists(FileFor(Op)));
 
-            Assert.False(AccessibilityConfig.FollowOperator(_root, OpB).SliceFieldArrowsTune);
+            Assert.Equal(RepeaterOffsetUnit.Kilohertz, AccessibilityConfig.FollowOperator(_root, OpB).RepeaterOffsetSpokenIn);
             Assert.False(File.Exists(FileFor(OpB)), "B's file was written though B chose nothing");
         }
 

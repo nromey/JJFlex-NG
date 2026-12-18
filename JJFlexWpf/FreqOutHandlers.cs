@@ -1665,21 +1665,15 @@ public class FreqOutHandlers
             default:
                 switch (key)
                 {
-                    // The bare arrows are the operator's choice (#517, ruled by
-                    // Noel 2026-11-09 21:01): "Tune with Up and Down on the Slice field"
-                    // in Settings, Accessibility, Slice list. Unchecked (the
-                    // default, AccessibilityConfig's initialiser) they switch
-                    // slices in the slice arrow order, as before the
-                    // 2026-11-09 batch; checked, they tune by the coarse step
-                    // through the same TuneByStep the tuning commands run. The
-                    // box is read in this one branch, so flipping the default
-                    // later is one line there.
+                    // The bare arrows switch slices in the slice arrow order.
+                    // They could tune by the coarse step instead, by a Settings
+                    // box (#517, 2026-11-09); the box retired with the tuning
+                    // modes (ruled by Noel 2026-12-16 17:22), since plain
+                    // arrows change the focused field's own value and Ctrl and
+                    // Shift with them tune from here (TryHandleSliceRowKey).
                     case Key.Up:
                     case Key.Down:
-                        if (Radios.AccessibilityConfig.Current.SliceFieldArrowsTune)
-                            TuneByStep(coarse: true, key == Key.Up ? 1 : -1);
-                        else
-                            CycleVFO(key == Key.Up ? SliceStepForUpArrow : SliceStepForDownArrow);
+                        CycleVFO(key == Key.Up ? SliceStepForUpArrow : SliceStepForDownArrow);
                         e.Handled = true;
                         break;
                     // Pan is back on this field whatever the box says (Noel,
@@ -1872,17 +1866,14 @@ public class FreqOutHandlers
 
         switch (key)
         {
-            // The bare arrows are the operator's choice (#517, ruled by Noel
-            // 2026-11-09 21:01): "Tune with Up and Down in Slice operations"
-            // in Settings, Accessibility, Slice list. Checked (the default,
-            // AccessibilityConfig's initialiser) they tune by the coarse step;
-            // unchecked they change this slice's volume, as before the
-            // 2026-11-09 batch. Read in this one branch.
+            // The bare arrows change this slice's volume. They tuned by the
+            // coarse step by default from the 2026-11-09 batch, by a Settings
+            // box (#517); the box retired with the tuning modes (ruled by Noel
+            // 2026-12-16 17:22): plain arrows change the focused field's own
+            // value, and Ctrl and Shift with them tune from here.
             case Key.Up:
             case Key.Down:
-                if (Radios.AccessibilityConfig.Current.SliceOpsFieldArrowsTune)
-                    TuneByStep(coarse: true, key == Key.Up ? 1 : -1);
-                else if (Rig.ValidVFO(vfo))
+                if (Rig.ValidVFO(vfo))
                     AdjustGain(vfo, key == Key.Up ? FlexBase.GainIncrement : -FlexBase.GainIncrement);
                 e.Handled = true;
                 break;

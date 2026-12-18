@@ -203,13 +203,12 @@ public static class KeyInventory
         // ── Slice field ──
         new("Slice", "Slice field", "Space", "Next slice (wraps around)",
             new[] { "slice", "next", "cycle" }),
-        // The bare arrows are a choice in Settings (#517, Noel 2026-11-09
-        // 21:01): by default they switch slices in the slice arrow order;
-        // with "Tune with Up and Down on the Slice field" checked they tune by the
-        // coarse step. Static wording naming both, so the default lives only
-        // in AccessibilityConfig. DRAFT PROSE.
-        new("Slice", "Slice field", "Up / Down", "Tunes by your coarse step when ‘Tune with Up and Down on the Slice field’ is checked in Settings, under Accessibility timing and input preferences; switches slices when it is unchecked",
-            new[] { "slice", "next", "previous", "cycle", "tune", "tuning", "coarse", "step" }),
+        // The bare arrows switch slices in the slice arrow order. They were a
+        // choice in Settings (#517, 2026-11-09) until the box retired with the
+        // tuning modes (ruled by Noel 2026-12-16 17:22). DRAFT PROSE, awaiting
+        // Codex.
+        new("Slice", "Slice field", "Up / Down", "Switch slices, in the direction set in Settings, under Accessibility timing and input preferences",
+            new[] { "slice", "next", "previous", "cycle", "switch" }),
         // 0-9, not 0-7: the handler answers every digit, and a digit past
         // your last slice says "no such slice" instead of going quiet (#358).
         // No supported radio has more than 8 slices, so 8 and 9 only ever
@@ -228,12 +227,12 @@ public static class KeyInventory
             new[] { "pan", "left", "stereo" }),
 
         // ── Slice operations field ──
-        // The bare arrows are a choice in Settings (#517, Noel 2026-11-09
-        // 21:01): by default they tune by the coarse step; with "Tune with Up
-        // and Down in Slice operations" unchecked they change the slice's
-        // volume. Static wording naming both. DRAFT PROSE.
-        new("SliceOps", "Slice operations field", "Up / Down", "Tunes by your coarse step when ‘Tune with Up and Down in Slice operations’ is checked in Settings, under Accessibility timing and input preferences; adjusts the slice's volume when it is unchecked",
-            new[] { "tune", "tuning", "coarse", "step", "frequency", "volume", "gain" }),
+        // The bare arrows change the slice's volume, as before the 2026-11-09
+        // batch; the Settings box that let them tune (#517) retired with the
+        // tuning modes (ruled by Noel 2026-12-16 17:22). DRAFT PROSE, awaiting
+        // Codex.
+        new("SliceOps", "Slice operations field", "Up / Down", "Adjust the slice's volume",
+            new[] { "volume", "gain", "louder", "quieter" }),
         // Pan is back on this field (#517, Noel 2026-11-09 20:51).
         new("SliceOps", "Slice operations field", "Page Up / Page Down", "Pan right or left",
             new[] { "pan", "stereo", "balance" }),
