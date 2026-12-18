@@ -202,10 +202,41 @@ public partial class FrequencyDisplay : UserControl
         var field = PositionToField(caret);
         if (field == null || field.Key != "Freq") return;
         int offset = caret - (field.Position + field.LeftDelim.Length);
-        if (!Radios.FrequencyFieldPlaces.IsPlace(offset)) return;
+        if (!Radios.FrequencyFieldPlaces.IsPlace(offset))
+        {
+            // The caret never rests off a digit place (#1429, design 4.1;
+            // repair round 1): a pointer, an automation client or a
+            // programmatic set that puts it on the unused first character or a
+            // separator is moved to the place it reads as, and that place is
+            // named, before any key can act on it. Unsnapped, a caret at the
+            // first character stepped 100 MHz on the next Up, unannounced.
+            SnapFrequencyCaret(field, offset, speak: true);
+            return;
+        }
         _frequencyPlace = offset;
         FrequencyPlaceRested?.Invoke(offset);
     }
+
+    /// <summary>
+    /// Move a caret that sits in the Frequency field off a digit place onto
+    /// the place it reads as (<see cref="Radios.FrequencyFieldPlaces.Snap"/>),
+    /// unless the field is cleared for a whole frequency, where the caret
+    /// follows the typed text. Re-entering the selection watch records the
+    /// place as any rest does.
+    /// </summary>
+    private void SnapFrequencyCaret(DisplayField field, int offset, bool speak)
+    {
+        if (FrequencyTextIsFree?.Invoke() == true) return;
+        int place = Radios.FrequencyFieldPlaces.Snap(offset);
+        DisplayBox.SelectionStart = field.Position + field.LeftDelim.Length + place;
+        if (speak) SpeakDigitAndPlace(field, place);
+    }
+
+    /// <summary>
+    /// True while the Frequency field shows typed text (cleared for a whole
+    /// frequency): its caret follows the text and is not snapped to a place.
+    /// </summary>
+    public System.Func<bool>? FrequencyTextIsFree { get; set; }
 
     /// <summary>
     /// The caret came to rest on a Frequency place, by any means: the place,
@@ -410,6 +441,18 @@ public partial class FrequencyDisplay : UserControl
         finally
         {
             _composingRow = false;
+        }
+
+        // A rebuild never leaves the caret off a Frequency place. Only the end
+        // of a cleared field can leave it there (its caret followed the typed
+        // text); the entry puts its own caret back where that matters, so this
+        // is silent rather than a second announcement.
+        int caret = DisplayBox.SelectionStart;
+        if (PositionToField(caret) is { Key: "Freq" } freq)
+        {
+            int offset = caret - (freq.Position + freq.LeftDelim.Length);
+            if (!Radios.FrequencyFieldPlaces.IsPlace(offset))
+                SnapFrequencyCaret(freq, offset, speak: false);
         }
     }
 

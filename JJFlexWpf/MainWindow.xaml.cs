@@ -5103,6 +5103,9 @@ public partial class MainWindow : UserControl
             FreqOut.FieldLeft += (from, to) => _freqOutHandlers?.FieldLeft(from.Key, to?.Key);
             // A typed change follows the caret on the Frequency field (#1429).
             FreqOut.FrequencyPlaceRested += place => _freqOutHandlers?.FrequencyPlaceRested(place);
+            // A cleared Frequency field's caret follows its typed text; it is
+            // not snapped to a digit place (#1429, repair round 1).
+            FreqOut.FrequencyTextIsFree = () => _freqOutHandlers?.FrequencyFieldCleared == true;
             // Typing sound and keyboard sounds applied later in PowerOn
             // after CurrentAudioConfig is loaded from disk.
         }

@@ -1034,6 +1034,9 @@ public class FreqOutHandlers
     /// <summary>True while a typed change waits on the Frequency field.</summary>
     internal bool FrequencyEntryPending => _entry?.Pending == true;
 
+    /// <summary>True while the Frequency field is cleared for a whole frequency and shows typed text.</summary>
+    internal bool FrequencyFieldCleared => _entry?.Cleared == true;
+
     /// <summary>
     /// True while a number is being typed on a slice-row field and not yet
     /// set or dropped: the Offset field's size (#1288 repair 1, N5) or a
