@@ -187,7 +187,8 @@ namespace Radios.Tests
             string asked = Body(flex, "public bool TuneAskedOrUp");
             // Counted until it runs or is revoked; no timeout stands in for the
             // queue. The behaviour is TuneWriteLifetimeTests'.
-            Assert.Contains("return _tuneOnQueued || radio.TXTune;", asked);
+            // A stranded key counts too (#1452).
+            Assert.Contains("return _tuneOnQueued || radio.TXTune || TuneKeyStranded;", asked);
             Assert.DoesNotContain("Pending", asked);
         }
 
