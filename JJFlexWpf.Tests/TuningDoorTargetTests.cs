@@ -84,10 +84,16 @@ public sealed class TuningDoorTargetTests : IDisposable
             typeof(FlexBase).GetField("_RXVFO", Any)!.SetValue(Rig, 0);
             typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(Rig, split ? 1 : 0);
             Rig.ShowingXmitFrequency = split;
-            // The wait for the radio's answer, parked: nothing is answered here.
+            // The wait for the radio's answer, parked: it runs out only when a
+            // test says so (ElapseWaits).
             var delay = typeof(FlexBase).GetField("TuneAnswerDelay", Any);
             Assert.True(delay != null, "a tune that waits for its answer has no bound of its own to park");
-            delay!.SetValue(Rig, (Func<int, Task>)(_ => new TaskCompletionSource<bool>().Task));
+            delay!.SetValue(Rig, (Func<int, Task>)(_ =>
+            {
+                var gate = new TaskCompletionSource<bool>();
+                lock (_waits) _waits.Add(gate);
+                return gate.Task;
+            }));
             RunQueue();
             R.Transport.Written.Clear();
 
@@ -104,7 +110,53 @@ public sealed class TuningDoorTargetTests : IDisposable
             typeof(MainWindow).GetField("_freqOutHandlers", Any)!.SetValue(Main, Tuning);
         }
 
-        private void Add(int index, bool tx, bool active, double mhz)
+        private readonly List<TaskCompletionSource<bool>> _waits = new();
+        public readonly List<Slice> Slices = new();
+
+        /// <summary>Every parked wait for an answer runs out now.</summary>
+        public void ElapseWaits()
+        {
+            List<TaskCompletionSource<bool>> due;
+            lock (_waits) { due = _waits.ToList(); _waits.Clear(); }
+            foreach (var gate in due) gate.TrySetResult(true);
+        }
+
+        /// <summary>The radio answers the last <c>slice tune</c> written: success, or the error the radio gives a refused tune.</summary>
+        public void AnswerLastTune(bool ok)
+        {
+            RunQueue();
+            string[] lines;
+            lock (R.Transport.Written) lines = R.Transport.Written.ToArray();
+            string wire = lines.Last(l => l.Contains("|slice tune ", StringComparison.Ordinal));
+            int seq = int.Parse(wire.Substring(0, wire.IndexOf('|')).TrimStart('C', 'D'), CultureInfo.InvariantCulture);
+            typeof(Radio).GetMethod("ParseReply", Any)!.Invoke(R.Radio,
+                new object[] { "R" + seq + "|" + (ok ? "0" : "50000015") + "|" });
+        }
+
+        /// <summary>The radio reports a slice's frequency, as another client's tune would make it.</summary>
+        public void Reports(int index, double mhz)
+        {
+            try { Slices[index].StatusUpdate("rf_frequency=" + mhz.ToString("F6", CultureInfo.InvariantCulture)); }
+            catch (Exception) { /* the fixture has no filter adapter; the caches are written first */ }
+        }
+
+        /// <summary>Another client locks a slice.</summary>
+        public void Lock(int index) => Set(Slices[index], "_lock", true);
+
+        /// <summary>
+        /// A new slice object takes slice <paramref name="index"/>'s place in
+        /// our list, as roster churn would: same position, another slice.
+        /// </summary>
+        public void Replace(int index, double mhz)
+        {
+            var old = Slices[index];
+            var slice = NewSlice(index, (bool)old.GetType().GetField("_isTransmitSlice", Any)!.GetValue(old)!, true, mhz);
+            var mySlices = (List<Slice>)typeof(FlexBase).GetField("mySlices", Any)!.GetValue(Rig)!;
+            lock (mySlices) mySlices[mySlices.IndexOf(old)] = slice;
+            Slices[index] = slice;
+        }
+
+        private Slice NewSlice(int index, bool tx, bool active, double mhz)
         {
             var slice = (Slice)Activator.CreateInstance(typeof(Slice), BindingFlags.Instance | BindingFlags.NonPublic,
                 binder: null, args: new object[] { R.Radio }, culture: null)!;
@@ -116,6 +168,13 @@ public sealed class TuningDoorTargetTests : IDisposable
             Set(slice, "_letter", ((char)('A' + index)).ToString());
             Set(slice, "_isTransmitSlice", tx);
             Set(slice, "_active", active);
+            return slice;
+        }
+
+        private void Add(int index, bool tx, bool active, double mhz)
+        {
+            var slice = NewSlice(index, tx, active, mhz);
+            Slices.Add(slice);
             typeof(FlexBase).GetMethod("sliceAdded", Any)!.Invoke(Rig,
                 new object[] { slice, new ObservationBinding(new object(), new ConnectionAttempt("test-serial")) });
         }

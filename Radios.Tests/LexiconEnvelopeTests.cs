@@ -3499,6 +3499,14 @@ namespace Radios.Tests
                 "settings.band.field_label",
                 "settings.band.field_no_band",
                 "settings.band.field_help",
+                // #1429, the steps 6 to 8 repair round (repair 3): what a
+                // layer's Escape says when the frequency is not put back, and
+                // the tuning layer's steps put back without it. DRAFT.
+                "settings.layer_restore.target_changed",
+                "settings.layer_restore.moved_elsewhere",
+                "settings.layer_restore.refused",
+                "settings.layer_restore.no_answer",
+                "settings.tuning_layer.steps_restored",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

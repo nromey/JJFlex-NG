@@ -6543,43 +6543,44 @@ public class KeyCommands
                 return Radios.Lexicon.Get("settings.tune_debounce.no_audio_config");
             });
 
-        // What Escape puts back. The frequency belongs to one slice: a
+        // What Escape puts back (repair 3 of the steps 6 to 8 repair round):
+        // the layer's own tunes of the shown frequency, on the slice it opened
+        // on, answered by the radio; and both steps and the switch. A
         // Shift+letter jump keeps what was done on the old slice (the audio
-        // layer's rule) and takes the new slice's frequency as its own start.
-        int startSlice = rig.RXVFO;
-        ulong? startHz = tuning.TuningFrequencyNow;
+        // layer's rule) and starts again on the new one.
+        var frequency = new LayerFrequencyUndo(rig, tuning, FlexBase.TuneTarget.Shown);
         int startCoarse = tuning.CoarseTuneStep, startFine = tuning.FineTuneStep;
         bool? startDebounce = config?.TuneDebounceEnabled;
-        bool putBack = false;
+        bool othersPutBack = false;
+        var back = LayerFrequencyUndo.Back.Unchanged;
+
+        string Escaped(LayerFrequencyUndo.Back what) => LayerEscapeWords(what,
+            "settings.tuning_layer.closed", "settings.tuning_layer.restored", "settings.tuning_layer.restored_nothing",
+            othersPutBack ? "settings.tuning_layer.steps_restored" : null);
 
         Action Restore() => () =>
         {
-            bool any = false;
-            if (startHz is ulong hz && rig.RXVFO == startSlice && tuning.TuningFrequencyNow != hz)
-                any |= tuning.PutTuningFrequencyBack(hz);
+            othersPutBack = false;
             if (tuning.CoarseTuneStep != startCoarse || tuning.FineTuneStep != startFine)
             {
                 tuning.ApplyStepSizes(startCoarse, startFine, speak: false);
-                any = true;
+                othersPutBack = true;
             }
             if (config != null && startDebounce is bool d && config.TuneDebounceEnabled != d)
             {
                 SetTuneDebounce(config, d);
-                any = true;
+                othersPutBack = true;
             }
-            putBack = any;
+            back = frequency.PutBack(later => SayLayerEscapeLater("tuning", Escaped(later)));
         };
 
-        bool TuningKeys(Keys k)
+        bool TuningKeys(Keys k) => frequency.Key(() => TuningKey(k));
+
+        bool TuningKey(Keys k)
         {
-            int sliceBefore = rig.RXVFO;
             if (LayerSliceJump(k))
             {
-                if (rig.RXVFO != sliceBefore)
-                {
-                    startSlice = rig.RXVFO;
-                    startHz = tuning.TuningFrequencyNow;
-                }
+                frequency.AfterSliceJump();
                 return true;
             }
             switch (k)
@@ -6624,8 +6625,7 @@ public class KeyCommands
             DescribeLayerEntry = layer => Radios.Lexicon.Get("settings.tuning_layer.entered"),
             DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.TuningLayerContext),
             DescribeClosed = () => Radios.Lexicon.Get("settings.tuning_layer.closed"),
-            DescribeLayerRestored = (layer, restored) => Radios.Lexicon.Get(
-                putBack ? "settings.tuning_layer.restored" : "settings.tuning_layer.restored_nothing"),
+            DescribeLayerRestored = (layer, restored) => Escaped(back),
             PickTargetHint = () => Radios.Lexicon.Get("settings.tuning_layer.pick_step"),
             WrongAxisHint = () => Radios.Lexicon.Get("settings.tuning_layer.up_down_only"),
             Snapshot = Restore,
@@ -6722,27 +6722,28 @@ public class KeyCommands
         var bands = BandPicker("bands", Keys.B, "settings.band_layer.bands_picked");
         var channels = BandPicker("channels", Keys.C, "settings.band_layer.channels_picked");
 
-        // What Escape puts back: the frequency, for the slice it belongs to.
-        int startSlice = rig.RXVFO;
-        ulong? startHz = tuning.TuningFrequencyNow;
-        bool putBack = false;
+        // What Escape puts back (repair 3 of the steps 6 to 8 repair round):
+        // the layer's own moves, on the slice it opened on, answered by the
+        // radio. A Shift+letter jump keeps what was done on the old slice and
+        // starts again on the new one.
+        var frequency = new LayerFrequencyUndo(rig, tuning, FlexBase.TuneTarget.Shown);
+        var back = LayerFrequencyUndo.Back.Unchanged;
+
+        string Escaped(LayerFrequencyUndo.Back what) => LayerEscapeWords(what,
+            "settings.band_layer.closed", "settings.band_layer.restored", "settings.band_layer.restored_nothing", null);
 
         Action Restore() => () =>
         {
-            putBack = startHz is ulong hz && rig.RXVFO == startSlice
-                && tuning.TuningFrequencyNow != hz && tuning.PutTuningFrequencyBack(hz);
+            back = frequency.PutBack(later => SayLayerEscapeLater("band", Escaped(later)));
         };
 
-        bool BandKeys(Keys k)
+        bool BandKeys(Keys k) => frequency.Key(() => BandKey(k));
+
+        bool BandKey(Keys k)
         {
-            int sliceBefore = rig.RXVFO;
             if (LayerSliceJump(k))
             {
-                if (rig.RXVFO != sliceBefore)
-                {
-                    startSlice = rig.RXVFO;
-                    startHz = tuning.TuningFrequencyNow;
-                }
+                frequency.AfterSliceJump();
                 return true;
             }
             if (BandLayerFunctionKey(k) is HamBands.Bands.BandNames named)
@@ -6792,8 +6793,7 @@ public class KeyCommands
             DescribeLayerEntry = layer => Radios.Lexicon.Get("settings.band_layer.entered"),
             DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.BandLayerContext),
             DescribeClosed = () => Radios.Lexicon.Get("settings.band_layer.closed"),
-            DescribeLayerRestored = (layer, restored) => Radios.Lexicon.Get(
-                putBack ? "settings.band_layer.restored" : "settings.band_layer.restored_nothing"),
+            DescribeLayerRestored = (layer, restored) => Escaped(back),
             PickTargetHint = () => Radios.Lexicon.Get("settings.band_layer.pick_hint"),
             WrongAxisHint = () => Radios.Lexicon.Get("settings.band_layer.up_down_only"),
             Snapshot = Restore,
@@ -6817,6 +6817,58 @@ public class KeyCommands
         };
 
         _valueLayer = Radios.ValueSubLayer.Enter(def);
+    }
+
+    /// <summary>
+    /// What a tuning or band layer's Escape says, by what became of the
+    /// frequency (#1429, the steps 6 to 8 repair round, repair 3). Restored
+    /// only on the radio's acknowledgement; nothing at all while the answer is
+    /// awaited (the close tone has sounded, and the answer says the rest); a
+    /// step or switch restore never stands in for the frequency's. DRAFT words
+    /// for the new outcomes.
+    /// </summary>
+    /// <param name="back">What became of the frequency.</param>
+    /// <param name="closedKey">The layer's "closed" sentence.</param>
+    /// <param name="restoredKey">Everything the layer changed is back.</param>
+    /// <param name="nothingKey">The layer changed nothing.</param>
+    /// <param name="othersKey">Said first when the layer put back something
+    /// besides the frequency (the tuning layer's steps and switch), or null.</param>
+    internal static string LayerEscapeWords(LayerFrequencyUndo.Back back, string closedKey,
+        string restoredKey, string nothingKey, string? othersKey)
+    {
+        string closed = Radios.Lexicon.Get(closedKey);
+        string WithOthers(string sentence) =>
+            othersKey == null ? sentence : Radios.Lexicon.Get(othersKey) + " " + sentence;
+        switch (back)
+        {
+            case LayerFrequencyUndo.Back.Unchanged:
+                return Radios.Lexicon.Get(othersKey == null ? nothingKey : restoredKey);
+            case LayerFrequencyUndo.Back.Accepted:
+                return Radios.Lexicon.Get(restoredKey);
+            case LayerFrequencyUndo.Back.Waiting:
+            case LayerFrequencyUndo.Back.Stale:
+                return "";
+            case LayerFrequencyUndo.Back.TargetChanged:
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.target_changed", ("closed", closed)));
+            case LayerFrequencyUndo.Back.MovedElsewhere:
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.moved_elsewhere", ("closed", closed)));
+            case LayerFrequencyUndo.Back.NoAnswerYet:
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.no_answer", ("closed", closed)));
+            default:
+                EarconPlayer.LeaderInvalidTone();
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.refused", ("closed", closed)));
+        }
+    }
+
+    /// <summary>
+    /// A layer's Escape, answered by the radio after the layer closed: said
+    /// on the layer's status subject, as Escape itself is.
+    /// </summary>
+    private static void SayLayerEscapeLater(string layerId, string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        Radios.ScreenReaderOutput.Speak(text, Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Terse,
+            subject: Radios.Speech.SpeechSubject.ValueLayerStatus(layerId));
     }
 
     // ────────────────────────────────────────────────────────────────

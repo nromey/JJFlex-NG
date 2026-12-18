@@ -14,7 +14,7 @@ namespace JJFlexWpf.Tests;
 /// step bands through the window's band navigation, Home and End go to 160
 /// and 6 metres, F3 to F9 and Shift+F3 to Shift+F6 jump to a named band, C
 /// picks the 60 metre channels and B the bands again, S speaks the band and
-/// the frequency, and Escape goes back to the frequency the layer opened on.
+/// the frequency, and Escape goes back to the frequency the layer opened on (driven in <see cref="LayerEscapeTests"/>).
 /// Driven through the real <see cref="KeyCommands.DoCommand(Keys, bool)"/>,
 /// the real layer and the real <see cref="FreqOutHandlers"/>.
 /// </summary>
@@ -190,20 +190,18 @@ public sealed class BandLayerTests : IDisposable
         Assert.Equal(14_225_000UL, _hz);
     }
 
+    /// <remarks>
+    /// Escape's restore waits for a radio's answer since the steps 6 to 8
+    /// repair round, so it is driven on a vendored radio in
+    /// <see cref="LayerEscapeTests"/>.
+    /// </remarks>
     [Fact]
-    public void Escape_goes_back_to_where_the_layer_opened_and_enter_keeps()
+    public void Enter_keeps_the_band()
     {
         var commands = Open();
-        Press(commands, Keys.Up);
-        Press(commands, Keys.F3);
-        string? said = SpokenAfter(() => Press(commands, Keys.Escape));
-        Assert.Null(commands.LiveValueLayer);
-        Assert.Equal(14_225_000UL, _hz);
-        Assert.Equal(Lexicon.Get("settings.band_layer.restored"), said);
-
-        commands = Open();
         Press(commands, Keys.F9);
         Press(commands, Keys.Return);
+        Assert.Null(commands.LiveValueLayer);
         Assert.Equal(Bands.BandNames.m6, BandNow);
     }
 

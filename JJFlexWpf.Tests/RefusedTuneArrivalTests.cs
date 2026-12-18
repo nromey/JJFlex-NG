@@ -122,7 +122,10 @@ public sealed class RefusedTuneArrivalTests
         Assert.Contains("else SayStepRefusedWhileTransmitting();", tuneFreqTo, StringComparison.Ordinal);
         Assert.Contains("TuneFreqTo(current, newFreq, target: target);", Method(src, "private void TuneFreq("), StringComparison.Ordinal);
         string tuneTo = Method(src, "private bool TuneTo(");
-        Assert.Contains("return Rig?.TuneAdmittedHere != false;", tuneTo, StringComparison.Ordinal);
+        // The admission is the rig's own; since the steps 6 to 8 repair round
+        // it is also noted as the window's own tune before it is returned.
+        Assert.Contains("bool admitted = Rig?.TuneAdmittedHere != false;", tuneTo, StringComparison.Ordinal);
+        Assert.Contains("return admitted;", tuneTo, StringComparison.Ordinal);
         Assert.DoesNotContain("Speak", tuneTo, StringComparison.Ordinal);
         string say = Method(src, "private void SayStepRefusedWhileTransmitting(");
         Assert.Contains("if (Rig?.TuneRefusedBecause != FlexBase.TuneRefusal.Transmitting) return;", say, StringComparison.Ordinal);

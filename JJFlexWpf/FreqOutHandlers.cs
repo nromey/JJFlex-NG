@@ -955,7 +955,9 @@ public class FreqOutHandlers
     {
         if (target == FlexBase.TuneTarget.Receive) Rig!.Frequency = hz;
         else SetRXFrequency!(hz);
-        return Rig?.TuneAdmittedHere != false;
+        bool admitted = Rig?.TuneAdmittedHere != false;
+        if (admitted) NoteOwnTune(hz);
+        return admitted;
     }
 
     /// <summary>
@@ -968,6 +970,40 @@ public class FreqOutHandlers
         if (rig == null) return null;
         if (target == FlexBase.TuneTarget.Receive) return rig.RXFrequency;
         return GetRXFrequency?.Invoke();
+    }
+
+    /// <summary>
+    /// How many tunes this window's own keys have had admitted, and the last
+    /// one's frequency (#1429 repair round, the layers check): a JJ key
+    /// layer counts these around each of its keys, so its Escape knows which
+    /// moves were its own and puts back nothing it did not make.
+    /// </summary>
+    internal long OwnTunes { get; private set; }
+
+    /// <inheritdoc cref="OwnTunes"/>
+    internal ulong LastOwnTuneHz { get; private set; }
+
+    /// <summary>
+    /// An admitted tune of the window's own (<see cref="OwnTunes"/>): every
+    /// tune through <see cref="TuneTo"/>, and the 60 meter channel stop,
+    /// which writes the receive slice itself.
+    /// </summary>
+    internal void NoteOwnTune(ulong hz)
+    {
+        OwnTunes++;
+        LastOwnTuneHz = hz;
+    }
+
+    /// <summary>
+    /// Run <paramref name="action"/> on the window's thread: at once when the
+    /// window has no dispatcher (a test's uninitialized window), else queued.
+    /// For a radio's answer, which arrives on whatever thread it arrives on.
+    /// </summary>
+    internal void OnWindowThread(Action action)
+    {
+        var dispatcher = _window.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess()) action();
+        else dispatcher.BeginInvoke(action);
     }
 
     /// <summary>
@@ -3479,23 +3515,6 @@ public class FreqOutHandlers
 
     /// <summary>The frequency the tuning keys move now (receive, or transmit when shown), or null with no radio.</summary>
     public ulong? TuningFrequencyNow => Rig != null && GetRXFrequency != null ? GetRXFrequency() : null;
-
-    /// <summary>
-    /// Put the tuning frequency back to <paramref name="hz"/> without a word,
-    /// for a layer's Escape. Nothing is written when it is already there, and
-    /// a slice that refuses (locked, transmitting) stays where it is: Escape
-    /// is never a way round a refusal. True when the frequency moved.
-    /// </summary>
-    public bool PutTuningFrequencyBack(ulong hz)
-    {
-        if (Rig == null || GetRXFrequency == null || SetRXFrequency == null || hz == 0) return false;
-        if (GetRXFrequency() == hz) return false;
-        bool moved = TuneTo(hz);
-        // The band notices follow the restore, so the next step is judged
-        // from where the slice now is, not from where the layer took it.
-        if (moved) InitializeBandTracking(hz);
-        return moved;
-    }
 
     /// <summary>
     /// The tuning layer's S: the frequency and both steps, changing nothing

@@ -1,0 +1,303 @@
+using System.Windows.Forms;
+using JJFlexWpf.Tests.Infrastructure;
+using Radios;
+using Xunit;
+
+namespace JJFlexWpf.Tests;
+
+/// <summary>
+/// #1429, the steps 6 to 8 repair round, repair 3 (the layers check's
+/// blockers): a tuning or band layer's Escape puts back only what the layer
+/// itself moved, only on the slice it opened on, and says "put back" only
+/// when the radio acknowledges it. A refusal, here or at the radio, no
+/// answer, a slice that moved since to a frequency the layer never asked
+/// for, and a slice that is no longer the one the layer opened on are each
+/// said as what they are. Codex's nine adverse cases and its same-position
+/// replacement case live here as permanent tests, with its explicit
+/// Shift+letter jump control.
+/// </summary>
+/// <remarks>
+/// <para><b>Windowless, proved:</b> an MTA thread
+/// (<see cref="NoiseReductionPerChannelTests.AssertWindowless"/>), an
+/// uninitialized <see cref="MainWindow"/>, and
+/// <see cref="TuningDoorTargetTests.Station"/>'s vendored radio on a fake
+/// transport that writes nowhere: its replies are FlexLib's own reply parsing
+/// of a reply line, and another client's tune is FlexLib's own status parsing.
+/// The layers are the real ones, through
+/// <see cref="KeyCommands.DoCommand(Keys, bool)"/>. <see cref="QuietRun"/>
+/// diverts every earcon and utterance, and what would be said is read from
+/// <see cref="ScreenReaderOutput.RecentMessages"/>.</para>
+/// <para><b>What this cannot see:</b> a radio's real timing, and what a screen
+/// reader does with a sentence said after the layer closed.</para>
+/// </remarks>
+public sealed class LayerEscapeTests : IDisposable
+{
+    private readonly VerbosityLevel _verbosityBefore;
+    private readonly List<IDisposable> _owned = new();
+
+    public LayerEscapeTests()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Assert.True(TestSettingsRoot.Isolated, "Refusing: " + TestSettingsRoot.Failure);
+        Lexicon.Load(Lexicon.Partitions);
+        _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
+    }
+
+    public void Dispose()
+    {
+        ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
+        foreach (var d in _owned) { try { d.Dispose(); } catch { } }
+    }
+
+    /// <summary>A station whose shown frequency is slice A's 14.100 MHz, with B on 21.200 MHz when <paramref name="twoSlices"/>.</summary>
+    private TuningDoorTargetTests.Station NewStation(bool twoSlices = false)
+    {
+        var s = new TuningDoorTargetTests.Station(split: twoSlices);
+        _owned.Add(s);
+        s.Rig.ShowingXmitFrequency = false;
+        s.Main.CurrentAudioConfig = new AudioOutputConfig { TuneDebounceEnabled = false };
+        s.Tuning.ApplyStepSizes(1000, 10, speak: false);
+        Assert.Equal(14_100_000UL, s.Rig.VirtualRXFrequency);
+        return s;
+    }
+
+    private static KeyCommands Open(TuningDoorTargetTests.Station s, string layer)
+    {
+        var commands = new KeyCommands(new KeyCommandContext
+        {
+            GetRigControl = () => s.Rig,
+            GetPower = () => true,
+            GetMainWindow = () => s.Main,
+        }, setDefault: true);
+        commands.LayerWindowProbe = () => null;
+        Press(commands, Keys.J | Keys.Control);
+        Press(commands, layer == "T" ? Keys.T : Keys.B);
+        Assert.NotNull(commands.LiveValueLayer);
+        return commands;
+    }
+
+    /// <summary>The layer's own move: the coarse step up in T, a band up in B.</summary>
+    private static void Move(KeyCommands commands, string layer) =>
+        Press(commands, layer == "T" ? Keys.Up | Keys.Control : Keys.Up);
+
+    private static void Press(KeyCommands commands, Keys k) => Assert.True(commands.DoCommand(k, fromDialog: false));
+
+    private static string Pick(string layer, string tuning, string band) => layer == "T" ? tuning : band;
+
+    private static string Closed(string layer) =>
+        Lexicon.Get(Pick(layer, "settings.tuning_layer.closed", "settings.band_layer.closed"));
+
+    private static string Restored(string layer) =>
+        Lexicon.Get(Pick(layer, "settings.tuning_layer.restored", "settings.band_layer.restored"));
+
+    private static string Nothing(string layer) =>
+        Lexicon.Get(Pick(layer, "settings.tuning_layer.restored_nothing", "settings.band_layer.restored_nothing"));
+
+    private static string Outcome(string key, string layer) => Lexicon.Get(key, ("closed", Closed(layer)));
+
+    private static string? SpokenAfter(Action press)
+    {
+        string marker = "marker " + Guid.NewGuid().ToString("N");
+        ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+        Assert.Equal(marker, ScreenReaderOutput.RecentMessages.FirstOrDefault());
+        press();
+        string? first = ScreenReaderOutput.RecentMessages.FirstOrDefault();
+        return first == marker ? null : first;
+    }
+
+    /// <summary>
+    /// What is said after <paramref name="press"/>, waiting for it: the
+    /// no-answer bound's continuation runs on the test host's scheduler, not
+    /// inside the call that ran the bound out.
+    /// </summary>
+    private static string? SpokenAfterWaiting(Action press)
+    {
+        string marker = "marker " + Guid.NewGuid().ToString("N");
+        ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+        press();
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < until)
+        {
+            string? first = ScreenReaderOutput.RecentMessages.FirstOrDefault();
+            if (first != marker) return first;
+            Thread.Sleep(10);
+        }
+        return null;
+    }
+
+    /// <summary>Open, make the layer's own move, and have the radio acknowledge it.</summary>
+    private static KeyCommands OpenAndMove(TuningDoorTargetTests.Station s, string layer)
+    {
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        s.AnswerLastTune(ok: true);
+        var tunes = s.Tunes();
+        Assert.Single(tunes);
+        Assert.NotEqual(14_100_000UL, tunes[0].Hz);
+        return commands;
+    }
+
+    // ---------------- The positive case ----------------
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Escape_puts_back_the_layer_s_own_move_and_says_so_when_the_radio_acknowledges(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+
+        string? atEscape = SpokenAfter(() => Press(commands, Keys.Escape));
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Null(atEscape);                                  // nothing claimed before the radio answers
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+        Assert.Equal((0, 14_100_000UL), tunes[1]);
+
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    // ---------------- Codex's adverse cases ----------------
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_restore_the_radio_refuses_is_said_as_refused(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(Outcome("settings.layer_restore.refused", layer), SpokenAfter(() => s.AnswerLastTune(ok: false)));
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_restore_with_no_answer_says_so_and_a_later_answer_is_still_said(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(Outcome("settings.layer_restore.no_answer", layer), SpokenAfterWaiting(s.ElapseWaits));
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_restore_refused_here_writes_nothing_and_is_said_as_refused(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        s.Lock(0);                                              // another client locks the slice
+        Assert.Equal(Outcome("settings.layer_restore.refused", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_client_s_move_with_no_layer_move_is_left_alone(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        s.Reports(0, 7.150);
+        Assert.Equal(7_150_000UL, s.Rig.RXFrequency);
+        Assert.Equal(Nothing(layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Empty(s.Tunes());
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_client_s_move_after_the_layer_s_own_is_left_alone_and_said(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        s.Reports(0, 7.150);
+        Assert.Equal(7_150_000UL, s.Rig.RXFrequency);
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_changed_tuning_target_gets_nothing_written(string layer)
+    {
+        // Codex's wrong-target case: the frequency shown turns to the
+        // transmit slice after the layer opened, with the receive position
+        // unchanged.
+        var s = NewStation(twoSlices: true);
+        var commands = OpenAndMove(s, layer);
+        s.Rig.ShowingXmitFrequency = true;
+        Assert.Equal(Outcome("settings.layer_restore.target_changed", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_slice_replaced_at_the_same_position_gets_nothing_written(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        s.Replace(0, 7.150);
+        Assert.Equal(0, s.Rig.RXVFO);
+        Assert.Equal(Outcome("settings.layer_restore.target_changed", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());
+    }
+
+    [Fact]
+    public void Steps_put_back_are_never_said_as_the_frequency_put_back()
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, "T");
+        Press(commands, Keys.C);
+        Press(commands, Keys.Up);
+        Assert.NotEqual(1000, s.Tuning.CoarseTuneStep);
+        s.Lock(0);
+        string? said = SpokenAfter(() => Press(commands, Keys.Escape));
+        Assert.Equal(1000, s.Tuning.CoarseTuneStep);
+        Assert.Equal(Lexicon.Get("settings.tuning_layer.steps_restored") + " "
+            + Outcome("settings.layer_restore.refused", "T"), said);
+        Assert.Single(s.Tunes());
+    }
+
+    // ---------------- Controls ----------------
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_explicit_slice_jump_keeps_the_first_slice_s_move_and_puts_back_the_second(string layer)
+    {
+        var s = NewStation(twoSlices: true);
+        var commands = OpenAndMove(s, layer);
+        Press(commands, Keys.B | Keys.Shift);
+        Assert.Equal(1, s.Rig.RXVFO);
+        Assert.Equal(21_200_000UL, s.Rig.VirtualRXFrequency);
+        Move(commands, layer);
+        s.AnswerLastTune(ok: true);
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        var tunes = s.Tunes();
+        Assert.Equal(3, tunes.Count);
+        Assert.Equal(1, tunes[1].Slice);
+        Assert.Equal((1, 21_200_000UL), tunes[2]);
+        Assert.Equal(1, tunes.Count(t => t.Slice == 0));        // the first slice's move is kept
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Enter_keeps_the_move_and_writes_nothing_more(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        Press(commands, Keys.Return);
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Single(s.Tunes());
+    }
+}

@@ -189,15 +189,23 @@ public sealed class TuningLayerTests : IDisposable
         Assert.True(_config.TuneDebounceEnabled);   // Enter keeps it
     }
 
+    /// <remarks>
+    /// The frequency's own restore waits for a radio's answer since the steps
+    /// 6 to 8 repair round, so it is driven on a vendored radio in
+    /// <see cref="LayerEscapeTests"/>; here, with the frequency untouched,
+    /// both steps and the switch are put back and that is everything.
+    /// </remarks>
     [Fact]
-    public void Escape_puts_back_the_frequency_both_steps_and_the_switch_and_says_so()
+    public void Escape_puts_back_both_steps_and_the_switch_and_says_so()
     {
         var commands = Open();
-        Press(commands, Keys.Up | Keys.Control);
         Press(commands, Keys.C);
         Press(commands, Keys.Up);
+        Press(commands, Keys.F);
+        Press(commands, Keys.Down);
         Press(commands, Keys.D | Keys.Control);
-        Assert.NotEqual(14_225_000UL, _hz);
+        Assert.NotEqual(1000, _tuning.CoarseTuneStep);
+        Assert.NotEqual(10, _tuning.FineTuneStep);
 
         string? said = SpokenAfter(() => Press(commands, Keys.Escape));
         Assert.Null(commands.LiveValueLayer);
