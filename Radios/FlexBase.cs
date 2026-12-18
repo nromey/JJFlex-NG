@@ -8985,6 +8985,15 @@ namespace Radios
             // it first, and then it is never written (OwnKeyWrittenAsync).
             Func<string> claimAtTheBytes = powerClaim == null ? null : () => powerClaim.CommitKeyAtTheBytes();
             if (powerClaim != null) NoteKeyPowerClaim(key, powerClaim);
+            // The automatic tuner's own queued key (#1444, repair round eight,
+            // Codex's eleventh recheck): marked as the tuner's here, it asks at
+            // its write whether an Audio Check holds the transmitter, and again
+            // at the bytes, and is revoked when the tuner's start is held
+            // (WriteAtuStartIfCurrent). Until then a check that opened between
+            // the tuner's first queued write and this key's run was keyed over.
+            TunerKeyTicket tunerKey = t_tunerKeySkipsTransmitRules ? IssueTunerKeyTicket() : null;
+            if (tunerKey != null)
+                claimAtTheBytes = () => tunerKey.Revoked ?? CheckHoldingTransmitterWhy();
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
@@ -8997,6 +9006,13 @@ namespace Radios
                         {
                             Tracing.TraceLine("TransmitWork: " + what + " for " + powerClaim.Name + " was not written - " + notHeld,
                                 TraceLevel.Warning);
+                            return;
+                        }
+                        if (tunerKey != null && (tunerKey.Revoked ?? CheckHoldingTransmitterWhy()) is { } tunerHeld)
+                        {
+                            Tracing.TraceLine("TransmitWork: the automatic tuner's key was not written - " + tunerHeld,
+                                TraceLevel.Warning);
+                            _FlexTunerOn = false;
                             return;
                         }
                         // Our ON counts only when it was really written (round 9):
