@@ -99,8 +99,7 @@ namespace Radios.Tests
                 foreach (FieldInfo f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic
                                                     | BindingFlags.Static | BindingFlags.FlattenHierarchy))
                 {
-                    if (!f.IsLiteral || f.IsInitOnly) continue;
-                    object? raw = f.GetRawConstantValue();
+                    object? raw = ConstantValue(f);   // const decimal too (repair round eight)
                     if (raw == null || raw is string || raw is bool || raw is char) continue;
                     double v = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
                     string where = t.Name + "." + f.Name;
@@ -332,8 +331,11 @@ namespace Radios.Tests
             var plantedFindings = new List<Finding>();
             SortWattsConstants(new[] { typeof(PlantedWattsConstants) }, new(), new(), new(), plantedFindings);
             Assert.Contains(plantedFindings, x => x.Where == "PlantedWattsConstants.StrayWatts");
+            // And a C# const decimal in no family (repair round eight, Step 3).
+            Assert.Contains(plantedFindings, x => x.Where == "PlantedWattsConstants.StrayDecimalWatts");
             Assert.DoesNotContain(plantedFindings, x => x.Where.Contains("UnitWatts", StringComparison.Ordinal));
-            Assert.Single(plantedFindings);
+            Assert.DoesNotContain(plantedFindings, x => x.Where.Contains("ReadonlyDecimalWatts", StringComparison.Ordinal));
+            Assert.Equal(2, plantedFindings.Count);
 
             // POSITIVE CONTROLS. The sweep must find the one floor, both
             // rungs, and enough of the population to be describing the tree.
@@ -382,15 +384,15 @@ namespace Radios.Tests
                 foreach (FieldInfo f in t.GetFields(BindingFlags.Public | BindingFlags.NonPublic
                                                     | BindingFlags.Static | BindingFlags.FlattenHierarchy))
                 {
-                    if (!f.IsLiteral || f.IsInitOnly) continue;
+                    object? raw = ConstantValue(f);   // const decimal too (repair round eight, Step 3)
+                    if (raw == null) continue;
                     // Anywhere in the name, not only at the end. The first
                     // draft of this rule matched EndsWith, and the break
                     // proof that re-added FlexBase.MinForwardWattsAbsolute —
                     // the very constant that had hidden — sailed through it.
                     if (!f.Name.Contains("Watts", StringComparison.Ordinal)) continue;
 
-                    object? raw = f.GetRawConstantValue();
-                    if (raw == null || raw is string || raw is bool || raw is char) continue;
+                    if (raw is string || raw is bool || raw is char) continue;
                     double v = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
                     string where = t.Name + "." + f.Name;
 
@@ -412,11 +414,42 @@ namespace Radios.Tests
             }
         }
 
+        /// <summary>
+        /// A field's compile-time constant, or null when it is none (#1444,
+        /// repair round eight, Step 3). A literal field's raw value; and a C#
+        /// <c>const decimal</c>, which is no literal field at all: it compiles
+        /// to a static readonly field carrying its value in a
+        /// <see cref="System.Runtime.CompilerServices.DecimalConstantAttribute"/>,
+        /// so a filter on <c>IsLiteral</c> alone dropped it unseen. A static
+        /// readonly decimal WITHOUT that attribute is a field, not a constant.
+        /// Both constant sweeps in this class read through this one question.
+        /// </summary>
+        internal static object? ConstantValue(FieldInfo f)
+        {
+            if (f.IsLiteral && !f.IsInitOnly) return f.GetRawConstantValue();
+            if (f.IsInitOnly && f.IsStatic && f.FieldType == typeof(decimal)
+                && f.GetCustomAttribute<System.Runtime.CompilerServices.DecimalConstantAttribute>() is { } dec)
+                return dec.Value;
+            return null;
+        }
+
+        [Fact]
+        public void A_const_decimal_is_read_as_a_constant_and_a_readonly_decimal_is_not()
+        {
+            const BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+            Type t = typeof(PlantedWattsConstants);
+            Assert.Equal(2.5m, ConstantValue(t.GetField(nameof(PlantedWattsConstants.StrayDecimalWatts), any)!));
+            Assert.Equal(3.0, ConstantValue(t.GetField(nameof(PlantedWattsConstants.StrayWatts), any)!));
+            Assert.Null(ConstantValue(t.GetField(nameof(PlantedWattsConstants.ReadonlyDecimalWatts), any)!));
+        }
+
         /// <summary>The forward-floor rule's planted pair: one number in no family, one unit name.</summary>
         private static class PlantedWattsConstants
         {
             public const double StrayWatts = 3.0;
+            public const decimal StrayDecimalWatts = 2.5m;   // repair round eight: a const decimal is a constant too
             public const string UnitWatts = "watts";
+            public static readonly decimal ReadonlyDecimalWatts = 4.5m;   // and a readonly one is not
         }
 
         /// <summary>

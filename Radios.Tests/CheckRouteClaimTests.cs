@@ -233,6 +233,37 @@ public sealed class CheckRouteClaimTests : IDisposable
         Assert.True(keyed, "the take did not key on its held route: " + string.Join(" / ", r.Commands));
     }
 
+    // ── Step 3 of repair round eight: the route stays held only when its key was written ──
+
+    [Fact]
+    public async Task A_claim_taken_by_a_key_that_was_then_never_written_holds_no_route()
+    {
+        // Codex's eleventh recheck: Close cleared the held route only when no
+        // key had taken the claim, so a key that took it and was then withheld
+        // left RouteHeld true, and a take could be labelled by a route nothing
+        // went out on.
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+        Assert.True(claim!.RouteHeld);   // positive control
+
+        bool keyed = r.Keys(claim, afterAdmission: () => r.Rig.RevokeAdmittedTransmitWork("a test's revocation after admission"));
+
+        Assert.False(keyed);
+        Assert.False(claim.RouteHeld, "a key that never went out left the route held");
+    }
+
+    [Fact]
+    public async Task Control_a_claim_whose_key_was_written_keeps_its_route_held()
+    {
+        using var r = new RouteRadio("AU-520");
+        Assert.True(await r.OffAir());
+        var claim = r.Rig.LoopbackPowerClaim;
+
+        Assert.True(r.Keys(claim));
+        Assert.True(claim!.RouteHeld);
+    }
+
     [Fact]
     public async Task Control_an_off_air_take_left_alone_keys()
     {

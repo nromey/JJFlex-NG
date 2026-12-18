@@ -9037,7 +9037,9 @@ namespace Radios
                 }
                 finally
                 {
-                    powerClaim?.Close();
+                    // The route stays held only when this key was written (repair
+                    // round eight, Step 3).
+                    powerClaim?.Close(keyWritten: on);
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only

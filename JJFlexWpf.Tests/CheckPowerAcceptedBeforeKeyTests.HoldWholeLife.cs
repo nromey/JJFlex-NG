@@ -195,4 +195,65 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
             Assert.True(b.KeyWritten);
         });
     }
+    // ── Step 3: S4's excuse is bound to the zero's own write ──────────────
+
+    /// <summary>A raw command through the noticed raw helper with "whatever it writes" off, as a station step sends one.</summary>
+    private static void NoticedStationSend(Bench b, string command)
+    {
+        var send = typeof(FlexBase).GetMethod("SendReplyCommandNoticed", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Assert.True(send != null, "production member FlexBase.SendReplyCommandNoticed is missing");
+        send!.Invoke(null, new object?[] { b.R.Radio, (Flex.Smoothlake.FlexLib.ReplyHandler)((_, _, _) => { }), command, "a station step", false });
+    }
+
+    [Fact]
+    public void A_transmit_power_0_noticed_from_anything_but_the_zeros_own_write_between_the_tries_stops_the_second_zero()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            // A second zero of the check's, if one were asked, would be accepted
+            // and key. The station step's zero is written first, at the gate of
+            // the check's first, so the refusal stands for both of those.
+            int before = b.Count(ZeroRf);
+            var prior = b.R.Transport.AfterWrite;
+            b.R.Transport.AfterWrite = written =>
+            {
+                prior?.Invoke(written);
+                if (written.Contains("|" + ZeroRf, StringComparison.Ordinal) && b.Count(ZeroRf) == before + 2)
+                    b.Answers.Remove(ZeroRf);
+            };
+            bool made = false;
+            var trace = new CapturingTrace();
+
+            bool started;
+            using (trace.Listening())
+                started = b.Start(atFirstPowerWrite: () => { if (made) return; made = true; NoticedStationSend(b, ZeroRf); });
+
+            Assert.True(made);
+            Assert.False(started, "the second zero was asked after a zero that was not the check's own: "
+                + string.Join(" / ", trace.Lines.Where(l => l.Contains("Check power", StringComparison.Ordinal))));
+            NeverKeyed(b);
+            // The operator's zero, the station step's and the check's first; no second asking of the check's.
+            Assert.Equal(before + 2, b.Count(ZeroRf));
+            Assert.Contains(trace.Lines, l => l.Contains("not asked again: a power write was sent: " + ZeroRf, StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void Control_with_only_the_zeros_own_writes_the_second_zero_is_asked_and_keys()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefused(b);
+            AcceptFromTheChecksSecondZero(b);
+
+            bool started = b.Start();
+
+            Assert.True(started, "the second zero was not asked: " + string.Join(" / ", b.Commands));
+            Assert.Equal(3, b.Count(ZeroRf));   // the operator's, the check's first and its second
+            Assert.True(b.KeyWritten);
+        });
+    }
 }

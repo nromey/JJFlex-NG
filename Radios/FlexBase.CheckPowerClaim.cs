@@ -1117,15 +1117,19 @@ public sealed class CheckPowerClaim
     }
 
     /// <summary>
-    /// Close it whoever holds it. Idempotent. Closed by its own key's run, the
-    /// route it held stays held: that key went out on it, and a take of that
-    /// carrier is labelled by it. Closed with no key, it holds no route (repair
-    /// round seven).
+    /// Close it whoever holds it. Idempotent. Closed by its own key's run with
+    /// that key WRITTEN (<paramref name="keyWritten"/>), the route it held stays
+    /// held: that key went out on it, and a take of that carrier is labelled by
+    /// it. Closed any other way, it holds no route (repair rounds seven and eight).
     /// </summary>
-    internal void Close()
+    internal void Close(bool keyWritten = false)
     {
         int was = Interlocked.Exchange(ref _state, 2);
-        if (was == 0) _routeHeld = false;
+        // Whenever no key of its was written (repair round eight, Codex's
+        // eleventh recheck): a key that took the claim and was then withheld
+        // at its bytes, or never ran, went out on no route, so nothing labels
+        // a take by it. Only its own key's write keeps the route held.
+        if (!keyWritten) _routeHeld = false;
         if (was != 2) Unsubscribe();
     }
 
