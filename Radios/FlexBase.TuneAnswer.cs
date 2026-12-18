@@ -419,10 +419,16 @@ namespace Radios
                     // revoked before its writer returned above, and this block
                     // credited it with the earlier Tune's ON, moved the bytes
                     // mark past that Tune's owed off, and the off was lost.
+                    // Nor over a tune held as not ours (#1452/#1455 repair round
+                    // 4, both of Codex's round 3 rechecks): FlexLib's cache read
+                    // on for ANOTHER station's Tune, so nothing of ours was
+                    // continued, and crediting it moved the bytes mark past an
+                    // earlier tune's owed off, which was then dropped unsent.
                     if (tuneKey != null)
                     {
                         var tc = connection as Flex.Smoothlake.FlexLib.CommandConnection;
-                        bool continues = !tuneWritten && ownSetterTookIt && tuneKey.Previous?.OffUnwrittenOn(tc) == true;
+                        bool continues = !tuneWritten && ownSetterTookIt && !overATuneNotOurs
+                            && tuneKey.Previous?.OffUnwrittenOn(tc) == true;
                         if (tuneWritten || continues)
                         {
                             tuneKey.NoteOnWritten(tc);
@@ -437,9 +443,9 @@ namespace Radios
                         // unasked recheck): dropped, revoked, held, or a no-op
                         // because FlexLib's cache already read on. A no-op is
                         // not a successful ON: over a tune held as not ours it
-                        // continues nothing of ours, whatever the release debt
-                        // above makes of it.
-                        if (!tuneWritten && (!continues || overATuneNotOurs))
+                        // continues nothing of ours (and since repair round 4
+                        // the release debt above agrees).
+                        if (!tuneWritten && !continues)
                             EndTuneRequestThatNeverWent(onNumber, ownSetterTookIt
                                 ? (overATuneNotOurs ? "a no-op: the radio-wide tune flag already read on for a tune that is not ours"
                                     : "a no-op: FlexLib's tune flag already read on")

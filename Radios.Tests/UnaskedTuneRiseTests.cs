@@ -356,6 +356,47 @@ public sealed class UnaskedTuneRiseTests : IDisposable
         Drain();
     }
 
+    /// <summary>
+    /// #1442's owed release (repair round 4, both of Codex's round 3
+    /// rechecks, the unasked one's four-step replay): our tune ended by the
+    /// radio, our off and a fresh Tune both queued, another station's Tune
+    /// arriving before either runs. Our off is refused over their carrier and
+    /// owed; the fresh Tune is a no-op over their flag. That no-op continues
+    /// nothing of ours, so the earlier off stays owed and goes out once their
+    /// carrier has gone, and never while it is up. The control revokes the
+    /// fresh Tune before its writer, which never credited anything.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_no_op_tune_over_their_tune_leaves_an_earlier_owed_off_owed(bool revokeTheFreshTune)
+    {
+        OurTuneEndedByTheRadio(interlockFirst: true);
+        Rig.TxTune = false;                                   // our off, queued
+        Rig.TxTune = true;                                    // a fresh Tune, queued behind it
+        Assert.Equal(2, Rig.q.Count);
+        AnotherClientsTune();
+        Assert.True(Rig.TuneRiseHeldAsNotOurs, "control: held as theirs");
+
+        Rig.RunQueuedItem(Rig.q.Dequeue());                   // our off: refused over their carrier
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(1, Rig.OwedOwnReleases);                 // control: a real owed off
+        if (revokeTheFreshTune) Rig.RevokeTuneOnsThrough(Rig.TuneOnsAsked, "the tune's answer was NotKeyed");
+        Rig.RunQueuedItem(Rig.q.Dequeue());                   // the fresh Tune: their flag up, FlexLib writes nothing
+        Assert.Equal(1, Sent("transmit tune 1"));            // only our earlier one, ever
+        Assert.Equal(0, Sent("transmit tune 0"));            // nothing over their carrier
+        Assert.False(Asked());
+        Assert.Equal(1, Rig.OwedOwnReleases);
+
+        TheirTuneFlag(false);
+        Interlock("UNKEY_REQUESTED", Theirs);
+        Assert.Equal(0, Sent("transmit tune 0"));            // still theirs
+        Interlock("READY", 0, "");
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // the owed off, once their carrier has gone
+        Assert.Equal(1, Sent("transmit tune 1"));
+    }
+
     // ---- another client's Tune, in either order ----
 
     /// <summary>The order measured on the 8600: their `tune=1` first, the interlock naming them about 30 ms later.</summary>
