@@ -152,12 +152,23 @@ Friend Class scan
         Dim low As String = Nothing
         Dim high As String = Nothing
         Dim incstr As String = Nothing
+        ' The connection first (#1364, repair round 4): a dialog whose radio
+        ' has gone closes and says so once it has, before any field is judged.
+        If ScanStartRefused(scanOpenedOn, scanOpenedLink, "Linear scan") Then
+            DialogResult = DialogResult.Cancel
+            Return
+        End If
         If Not checkScan(low, high, incstr) Then
             DialogResult = DialogResult.None
             Return
         End If
-        ' The data is good.
-        StartLinearScan(low, high, incstr, Speed.Text)
+        ' The data is good. Refused when its connection has gone (#1364,
+        ' repair round 3): said, and the dialog closes, since there is no
+        ' radio left for it to set up.
+        If Not StartLinearScan(low, high, incstr, Speed.Text) Then
+            DialogResult = DialogResult.Cancel
+            Return
+        End If
         DialogResult = DialogResult.OK
     End Sub
 
@@ -266,10 +277,16 @@ Friend Class scan
 #Region "scan control"
     Dim startScanFreq, curScanFreq, endScanFreq, scanIncrement As UInt64
 
-    Friend Sub StartLinearScan(ByVal low As String, ByVal high As String, ByVal increment As String, ByVal speed As String)
+    Friend Function StartLinearScan(ByVal low As String, ByVal high As String, ByVal increment As String, ByVal speed As String) As Boolean
         Tracing.TraceLine("StartLinearScan:" & low & " " & high & " " & increment & " " & speed, TraceLevel.Info)
+        ' The connection the dialog was opened on must still be the live one
+        ' in hand (#1364, repair round 3): asked before anything is written.
+        If ScanStartRefused(scanOpenedOn, scanOpenedLink, "Linear scan") Then Return False
         ' LinearScan
         StopScan()
+        ' The scan belongs to this connection (#1364, repair round 1).
+        scanLink = ScanLinkNow()
+        scanRadio = RigControl
         scanTimer.Interval = TimeSpan.FromMilliseconds(CInt(speed) * 100)
         curScanFreq = low
         startScanFreq = curScanFreq
@@ -292,7 +309,8 @@ Friend Class scan
         ' StartScan
         RigControl.Frequency = curScanFreq
         scanTimer.Start()
-    End Sub
+        Return True
+    End Function
 
     Friend Sub ScanTimer_Tick(ByVal sender As System.Object, ByVal e As System.EventArgs)
         curScanFreq += scanIncrement
@@ -332,6 +350,14 @@ Friend Class scan
         Tracing.TraceLine("ResumeScan", TraceLevel.Info)
         ' If scanning, resume the scan.
         If (scanstate = scans.none) OrElse ScanInProcess Then
+            Return
+        End If
+        ' A paused scan whose connection has gone ends instead (#1364,
+        ' repair round 2): it must not resume onto no radio, or onto a
+        ' connection made since.
+        If Not ScanMayTouchNow() Then
+            Tracing.TraceLine("ResumeScan: the connection this scan was started on is gone; the scan stops", TraceLevel.Info)
+            StopScan()
             Return
         End If
         ' Resume
@@ -378,6 +404,25 @@ Friend Class scan
             End If
             scanstate = scans.none
         End If
+        scanRadio = Nothing
+        scanLink = Nothing
     End Sub
+
+    ''' <summary>
+    ''' Whether a scan tick may write to the radio in hand (#1364, repair round
+    ''' 1): only to the very connection the scan was started on. With no radio,
+    ''' or a radio connected since, the tick stops the scan instead. Pure, so it
+    ''' is tested from the built assembly.
+    ''' </summary>
+    ''' <remarks>
+    ''' Repair round 2 (#1364): also the same connection, and that connection
+    ''' still up. An unexpected drop keeps the same radio object, so the radio
+    ''' alone passed while the link was down, and again after a reconnect.
+    ''' </remarks>
+    Friend Shared Function ScanMayTouch(ByVal startedOn As Object, ByVal current As Object,
+                                        ByVal startedLink As Object, ByVal currentLink As Object,
+                                        ByVal connected As Boolean) As Boolean
+        Return current IsNot Nothing AndAlso startedOn Is current AndAlso startedLink Is currentLink AndAlso connected
+    End Function
 #End Region
 End Class

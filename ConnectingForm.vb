@@ -54,7 +54,13 @@ Public Class ConnectingForm
     ''' <summary>The sentence withheld at arrival - the picker's lead, or the
     ''' plain "Connecting to X..." - released by <see cref="OnOpeningLineThreshold"/>.</summary>
     Private ReadOnly _openingLine As String
-    Private ReadOnly _cancelCallback As Action
+    ''' <summary>
+    ''' The cancel: True when it won, False when the open had already been
+    ''' committed and the radio stays open (#1405, #1436, repair round 8). It
+    ''' is decided under the open's own gate, so nothing is said about the
+    ''' connection until it has its answer.
+    ''' </summary>
+    Private ReadOnly _cancelCallback As Func(Of Boolean)
     Private ReadOnly _profiler As Radios.ConnectionProfiler
     Private ReadOnly _radioName As String
     Private _profilerHandler As Action(Of String, Long, Dictionary(Of String, Object))
@@ -98,7 +104,7 @@ Public Class ConnectingForm
     ''' managed Owner property refuses a form from another thread; the Win32
     ''' relationship underneath has no such rule.
     ''' </param>
-    Public Sub New(radioName As String, cancelCallback As Action, profiler As Radios.ConnectionProfiler,
+    Public Sub New(radioName As String, cancelCallback As Func(Of Boolean), profiler As Radios.ConnectionProfiler,
                    Optional lead As String = Nothing, Optional ownerHandle As IntPtr = Nothing)
         ' Before anything can create the handle: CreateParams reads it.
         _ownerHandle = ownerHandle
@@ -736,6 +742,31 @@ Public Class ConnectingForm
     Private Sub RequestCancel(announcement As String)
         If _cancelHandled Then Return
         _cancelHandled = True
+
+        ' The cancel is decided before anything is said (#1405, #1436, repair
+        ' round 8, Codex's re-check of round 7): it said "cancelled" first and
+        ' asked afterwards, so an Escape that lost to the open's commit was
+        ' told it had cancelled a connection that then opened. Escape, the X,
+        ' Alt+F4, the slow prompt's No and the five-minute ceiling all come
+        ' here. A window with no connect behind it has nothing to lose to.
+        Dim won As Boolean = True
+        If _cancelCallback IsNot Nothing Then
+            Try
+                won = _cancelCallback.Invoke()
+            Catch ex As Exception
+                Tracing.TraceLine("ConnectingForm: cancel callback threw: " & ex.Message, TraceLevel.Error)
+                won = False
+            End Try
+        End If
+        If Not won Then
+            ' The open was already committed: the radio stays open and its own
+            ' connected sentence follows. Nothing about a cancel is said, and
+            ' the window closes when the open does, as it always has.
+            _cancelHandled = False
+            Tracing.TraceLine("ConnectingForm: the cancel lost to the open's commit; the radio stays open and nothing about a cancel is said",
+                              TraceLevel.Info)
+            Return
+        End If
         StopTimers()
 
         Try
@@ -744,12 +775,6 @@ Public Class ConnectingForm
         End Try
 
         UpdateStatus(Radios.Lexicon.Get("connect.connecting.cancel_status", ("announcement", announcement)))
-
-        Try
-            _cancelCallback?.Invoke()
-        Catch ex As Exception
-            Tracing.TraceLine("ConnectingForm: cancel callback threw: " & ex.Message, TraceLevel.Error)
-        End Try
 
         ' Give Start() a moment to observe the flag and exit, then close.
         ' Start polls every 25 ms, so 250 ms is comfortably enough; the

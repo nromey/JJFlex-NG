@@ -1476,15 +1476,33 @@ public class KeyCommands
 
     #region Status Handlers
 
+    /// <summary>
+    /// The Speak Status key's sentence as far as the radio and push to talk
+    /// (#1419, repair round 5; Codex's re-check of round 4): the slice status,
+    /// then push to talk's own status when a key of ours is down. Until the
+    /// radio has reported transmitting for that key, the lead says the
+    /// receive form rather than "Transmitting on" from the Mox cache, so it
+    /// cannot contradict "transmit requested, ... the radio has not reported
+    /// transmitting" after it. A key with no radio watch, and every press once
+    /// the radio has reported it, read as before. Static, so a windowless test
+    /// can assemble the whole sentence with the real builder and controller.
+    /// </summary>
+    internal static string SpeakStatusRadioAndKey(FlexBase? rig, PttSafetyController? ptt)
+    {
+        bool keyReported = ptt?.KeyingUnconfirmed != true;
+        var msg = RadioStatusBuilder.BuildFullSliceStatus(rig!, transmitReported: keyReported);
+
+        // Append PTT detail if transmitting
+        var pttStatus = ptt?.GetSpokenStatus();
+        if (pttStatus != null) msg = msg + ", " + pttStatus;
+        return msg;
+    }
+
     private void SpeakStatusHandler()
     {
         var rig = _context.GetRigControl();
         var mw = _context.GetMainWindow();
-        var msg = RadioStatusBuilder.BuildFullSliceStatus(rig);
-
-        // Append PTT detail if transmitting
-        var pttStatus = mw?.GetPttStatusText();
-        if (pttStatus != null) msg = msg + ", " + pttStatus;
+        var msg = SpeakStatusRadioAndKey(rig, mw?.PttControllerForStatus);
 
         // Append filter edge mode if active
         var filterEdge = mw?.GetFilterEdgeStatus();
@@ -1867,6 +1885,86 @@ public class KeyCommands
     private static readonly object _verbositySaveLock = new object();
 
     /// <summary>
+    /// A verbosity the operator chose before the saved config reached the
+    /// engine (#1014, repair round 1). The first power-on's
+    /// <see cref="AudioOutputConfig.Apply"/> sets the saved level, and the
+    /// debounced save used to read the live level after that, so a level
+    /// already announced was undone and the old one written back. The choice
+    /// is held here until <see cref="KeepVerbosityChosenBeforeLoad"/> puts it
+    /// back after that Apply, and the save writes the choice, not whatever the
+    /// engine holds when the timer fires.
+    /// </summary>
+    private static Radios.VerbosityLevel? _verbosityChosenBeforeLoad;
+
+    /// <summary>
+    /// Counts verbosity choices, from the key and from Settings (#1014, repair
+    /// round 2). A pending save carries the count it was armed with and writes
+    /// nothing when a later choice has been made since, so an older level is
+    /// never saved over a newer one.
+    /// </summary>
+    private static long _verbosityChoiceGen;
+
+    /// <summary>
+    /// Held across a verbosity save's sample and write, and by a Settings
+    /// choice before it is saved (#1014, repair round 2): a save already
+    /// writing finishes before Settings writes its level, never after.
+    /// Taken before <see cref="_verbositySaveLock"/>, never inside it.
+    /// </summary>
+    private static readonly object _verbosityWriteLock = new object();
+
+    /// <summary>
+    /// Called right after the first power-on applies the saved audio config
+    /// (MainWindow.PowerNowOn): a verbosity chosen before then is put back
+    /// in the engine, so the level the operator heard announced is the level
+    /// in force, and the pending save (if it has not run) writes it. Does
+    /// nothing when no choice is pending. UI thread.
+    /// </summary>
+    /// <returns>The level put back, or null when none was held; the caller
+    /// writes it into the config object it holds (repair round 2), so a later
+    /// whole-object save of that object carries it.</returns>
+    public static Radios.VerbosityLevel? KeepVerbosityChosenBeforeLoad()
+    {
+        Radios.VerbosityLevel? chosen;
+        lock (_verbositySaveLock)
+        {
+            chosen = _verbosityChosenBeforeLoad;
+            if (chosen is { } level) Radios.ScreenReaderOutput.CurrentVerbosity = level;
+            _verbosityChosenBeforeLoad = null;
+        }
+        if (chosen is { } kept)
+            JJTrace.Tracing.TraceLine(
+                $"Verbosity chosen before the saved config loaded is kept over the saved level: {kept}",
+                System.Diagnostics.TraceLevel.Info);
+        return chosen;
+    }
+
+    /// <summary>
+    /// A verbosity chosen in Settings (#1014, repair round 2, Codex's
+    /// blocker): the latest choice wins, whichever path made it. A level the
+    /// key held for the first power-on yields, and a save the key armed and
+    /// has not yet run writes nothing; one already writing finishes first, so
+    /// Settings' own save, which follows this, lands last. Called by the
+    /// Settings commit before its config is applied and saved. UI thread.
+    /// </summary>
+    public static void VerbosityChosenElsewhere(string where)
+    {
+        Radios.VerbosityLevel? yielded;
+        lock (_verbosityWriteLock)
+        lock (_verbositySaveLock)
+        {
+            _verbosityChoiceGen++;
+            yielded = _verbosityChosenBeforeLoad;
+            _verbosityChosenBeforeLoad = null;
+            _verbositySaveTimer?.Dispose();
+            _verbositySaveTimer = null;
+        }
+        if (yielded is { } held)
+            JJTrace.Tracing.TraceLine(
+                $"Verbosity: a choice made in {where} is the latest; the level the key held for the first power-on ({held}) yields to it",
+                System.Diagnostics.TraceLevel.Info);
+    }
+
+    /// <summary>
     /// Persist current verbosity to audio config, once the operator has
     /// settled on a level.
     ///
@@ -1893,12 +1991,43 @@ public class KeyCommands
 
         lock (_verbositySaveLock)
         {
+            // The choice is held for the next power-on's Apply to keep (#1014,
+            // repair round 1). Held whether or not the engine already holds a
+            // saved config (repair round 3, Codex's note): Settings' Apply sets
+            // that flag with no radio, and a power-on that applies the saved
+            // level before this save runs would otherwise undo the choice and
+            // the save would then write the old level. Only a Settings choice
+            // (VerbosityChosenElsewhere) or the put-back ends the hold.
+            _verbosityChosenBeforeLoad = Radios.ScreenReaderOutput.CurrentVerbosity;
+            long gen = ++_verbosityChoiceGen;
             _verbositySaveTimer?.Dispose();
             _verbositySaveTimer = new System.Threading.Timer(
-                _ => FlushVerbositySave(configDir),
+                _ => FlushVerbositySaveIfStillTheChoice(configDir, gen),
                 null,
                 VerbositySaveDebounceMs,
                 System.Threading.Timeout.Infinite);
+        }
+    }
+
+    /// <summary>
+    /// The key's armed save, run only when no later choice has been made
+    /// since it was armed (#1014, repair round 2), under the write lock a
+    /// Settings choice takes before its own save.
+    /// </summary>
+    private static void FlushVerbositySaveIfStillTheChoice(string configDir, long gen)
+    {
+        lock (_verbosityWriteLock)
+        {
+            long now;
+            lock (_verbositySaveLock) now = _verbosityChoiceGen;
+            if (now != gen)
+            {
+                JJTrace.Tracing.TraceLine(
+                    "Verbosity save skipped: a later choice was made after this one was armed",
+                    System.Diagnostics.TraceLevel.Info);
+                return;
+            }
+            FlushVerbositySave(configDir);
         }
     }
 
@@ -1906,11 +2035,32 @@ public class KeyCommands
     {
         try
         {
+            // Before the saved config reaches the engine, the verbosity is kept
+            // alone, under the one lock every other choice made before then
+            // takes (#1014): a load, capture and save of our own here could
+            // interleave with the meter tones switch's or the VOX send box's
+            // and write its older copy over theirs. KeepChoiceBeforeLoad loads
+            // this same root (BaseConfigDir, which its own CanonicalDir folds
+            // onto). It does nothing once the config is loaded, and returns
+            // false then, so the ordinary capture below carries the choice.
+            // The choice, when one is held: between the first Apply and its
+            // put-back the engine reads the SAVED level (repair round 1).
+            Radios.VerbosityLevel chosen;
+            lock (_verbositySaveLock) chosen = _verbosityChosenBeforeLoad ?? Radios.ScreenReaderOutput.CurrentVerbosity;
+            int level = (int)chosen;
+            if (AudioOutputConfig.KeepChoiceBeforeLoad(c => c.SpeechVerbosity = level, configDir))
+            {
+                JJTrace.Tracing.TraceLine(
+                    $"Verbosity saved before the audio config loaded: {(Radios.VerbosityLevel)level}",
+                    System.Diagnostics.TraceLevel.Verbose);
+                return;
+            }
             var config = AudioOutputConfig.Load(configDir);
             config.CaptureFromEngine();
+            config.SpeechVerbosity = level;
             config.Save(configDir);
             JJTrace.Tracing.TraceLine(
-                $"Verbosity saved: {Radios.ScreenReaderOutput.CurrentVerbosity}",
+                $"Verbosity saved: {chosen}",
                 System.Diagnostics.TraceLevel.Verbose);
         }
         catch (Exception ex)
@@ -3498,13 +3648,13 @@ public class KeyCommands
             }
             catch (Exception ex)
             {
-                var rig = _context.GetRigControl();
-                if (rig == null || !_context.GetPower())
-                    _context.Trace("DoCommand:no rig setup");
-                else
-                {
-                    _context.Trace("DoCommand:" + ex.Message);
-                }
+                // Every handler's exception is traced with its message (#1364).
+                // This used to trace "no rig setup" and drop the message
+                // whenever the radio-power flag read false, which it did from
+                // February on, so every exception in every key handler since
+                // then reached the trace as "no rig setup".
+                _context.Trace("DoCommand:" + CommandId + " threw " + ex.GetType().Name + ": " + ex.Message
+                    + (_context.GetRigControl() == null ? " (no radio)" : ""));
             }
         }
         else
@@ -4087,6 +4237,12 @@ public class KeyCommands
         UpdateCWText();
     }
 
+    /// <summary>For tests: stands in for <see cref="FlexBase.CwSendWouldBeDropped"/>, which a bare rig reads as true.</summary>
+    internal static Func<FlexBase, bool>? CwBreakInDropOverride { get; set; }
+
+    /// <summary>For tests: stands in for <see cref="FlexBase.TransmitSliceIsInCw"/>, which a bare rig reads as null.</summary>
+    internal static Func<FlexBase, bool?>? CwTransmitSliceIsCwOverride { get; set; }
+
     /// <summary>
     /// A message key. The slot holds the message; the radio's mode decides
     /// whether that is keyed text or a played recording (Sprint 48 Track A,
@@ -4139,6 +4295,15 @@ public class KeyCommands
         {
             case MessageKeyAction.SendCw:
             {
+                // A tune carrier or ATU cycle of ours is up (#860): the voice
+                // message keys ask this first, and a CW message is asked the
+                // same, so nothing is sent, shown or said as sending (#1364).
+                if (TuneDoors.Up(rig))
+                {
+                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was refused under tune; nothing sent, shown or said as sending");
+                    TuneDoors.RefuseCwMessage();
+                    break;
+                }
                 // The hold after a reflected-power cut (#571; Opus N2). The
                 // rig's SendCW refuses inside the window too, but it returns
                 // its answer through a delegate that discards it, and this
@@ -4154,6 +4319,16 @@ public class KeyCommands
                 }
                 // A rig reading 0 watts (#859), asked here for the same reason.
                 if (ZeroPowerDoors.RefuseTransmitPress(rig, "a CW message")) break;
+                // Another station holds this radio's transmitter (#911), asked
+                // as push to talk asks it (#1364). The rig's Transmit follows
+                // any client's interlock, and the keyer sends whenever it reads
+                // true, so without this a CW message would go to the keyer over
+                // someone else's carrier. The controller speaks the refusal.
+                if (ptt != null && ptt.RefuseWhileAnotherStationTransmits("a CW message"))
+                {
+                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was refused: another station is transmitting on this radio; nothing sent, shown or said as sending");
+                    break;
+                }
                 // The transmit rules (#1307, repair round 1 of junk box batch 31),
                 // for the same reason: the rig's SendCW refuses, its answer is
                 // discarded, and this would then show the message and say
@@ -4167,10 +4342,58 @@ public class KeyCommands
                     EarconPlayer.Warning2Beep();
                     break;
                 }
+                // The keyer sends only while the radio transmits or break-in is
+                // on (FlexBase.CwSendWouldBeDropped, which the send itself asks
+                // again on the radio's thread). With both off nothing would go
+                // out, so this says so instead of "Sending" (#1364).
+                if (CwBreakInDropOverride?.Invoke(rig) ?? rig.CwSendWouldBeDropped)
+                {
+                    EarconPlayer.Warning2Beep();
+                    // The break-in the keyer reads is the TRANSMIT slice's: in
+                    // any other mode FlexBase.Vox reads simple VOX, and with no
+                    // transmit slice of ours it reads off. So the cause is said
+                    // from the transmit slice's mode, not the receive slice's
+                    // (#1364, repair round 1). The condition is unchanged: the
+                    // door still refuses exactly what the keyer would drop.
+                    bool? txCw = CwTransmitSliceIsCwOverride != null
+                        ? CwTransmitSliceIsCwOverride(rig)
+                        : rig.TransmitSliceIsInCw;
+                    if (txCw == true)
+                    {
+                        _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: CW break-in is off and the radio is not transmitting");
+                        // DRAFT PROSE (#1364): awaiting Codex and Noel.
+                        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_break_in_off"),
+                            Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                            subject: Radios.Speech.SpeechSubject.MessageKey);
+                    }
+                    else if (txCw == false)
+                    {
+                        _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: the transmit slice is not in CW and the radio is not transmitting");
+                        // DRAFT PROSE (#1364, repair round 1): awaiting Codex and Noel.
+                        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_transmit_slice_not_cw"),
+                            Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                            subject: Radios.Speech.SpeechSubject.MessageKey);
+                    }
+                    else
+                    {
+                        _context.Trace("SendCWMessage: the message key \"" + label + "\" was not sent: this station has no transmit slice");
+                        // DRAFT PROSE (#1364, repair round 1): awaiting Codex and Noel.
+                        Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.not_sent_no_transmit_slice"),
+                            Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                            subject: Radios.Speech.SpeechSubject.MessageKey);
+                    }
+                    break;
+                }
                 string msg = item.Message;
                 if (msg.Length > 0 && msg[^1] != ' ')
                     msg += " ";
-                _context.SendCW(msg);
+                // Shown and said only when the rig queued it (#1364): its own
+                // refusals speak for themselves, and a refused message is not sent.
+                if (!_context.SendCW(msg))
+                {
+                    _context.Trace("SendCWMessage: the message key \"" + label + "\" was not queued by the radio; nothing shown or said as sending");
+                    break;
+                }
                 _context.WriteTextX(1, msg, 0, false); // WindowIDs.SendDataOut = 1
                 if (!string.IsNullOrEmpty(label))
                     Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.cw.sending", ("label", label)),

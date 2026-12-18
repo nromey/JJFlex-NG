@@ -172,6 +172,39 @@ namespace Radios.Speech
         public const string TuneNotKeyed = "tune-not-keyed";
 
         /// <summary>
+        /// The radio refused a key of ours or one of its own (#1419): push to
+        /// talk or the lock answered by its refusal watch, or the radio's own
+        /// interlock warning for a key nothing of ours answers (a foot switch,
+        /// a hand microphone, VOX). Critical, with the radio's reason, said once
+        /// while the refusal stands. A later refusal retires an unheard one.
+        /// </summary>
+        public const string TransmitRadioRefused = "transmit-radio-refused";
+
+        /// <summary>
+        /// The radio dropped a key of ours itself while push to talk or the
+        /// lock still asked for it (#1419, repair round 1): the sentence that
+        /// says so in place of a bare "Receiving". Critical, like the unkey it
+        /// replaces.
+        /// </summary>
+        public const string TransmitRadioEnded = "transmit-radio-ended";
+
+        /// <summary>
+        /// Our push to talk or lock is still down, and in the watch's window
+        /// the radio neither reported transmitting nor refused (#1419, repair
+        /// round 3; ruled by Noel 2026-12-16 15:59, "a short sentence is
+        /// fine"). Said once; the key is left as it is. A new key retires an
+        /// unheard one.
+        /// </summary>
+        public const string TransmitUnconfirmed = "transmit-unconfirmed";
+
+        /// <summary>
+        /// A scan's Start was pressed after the connection its dialog was
+        /// opened on had gone (#1364, repair round 3): nothing was tuned and
+        /// no scan started. Critical; said once per press.
+        /// </summary>
+        public const string ScanStartRefused = "scan-start-refused";
+
+        /// <summary>
         /// The tune reminder (#860): the carrier has been up the set length.
         /// Critical, because a carrier left on is RF nobody means to be sending.
         /// Tune going off, however it goes, retires one still unheard, and a

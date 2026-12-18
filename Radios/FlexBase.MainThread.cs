@@ -831,7 +831,7 @@ namespace Radios
             if (!Transmit & (Vox == OffOnValues.off)) return;
 
             _cwSentThisConnection = true;
-            cwx.Send(c.ToString());
+            SendCwTextCounted(c.ToString());
 #if CWMonitor
             if (useCWMon)
             {
@@ -839,16 +839,32 @@ namespace Radios
             }
 #endif
         }
+        /// <summary>
+        /// Whether CW text handed to the keyer now would be dropped: the keyer
+        /// sends only while the radio transmits or break-in (VOX, in a CW
+        /// mode) is on (#1364).
+        /// </summary>
+        public bool CwSendWouldBeDropped => !Transmit & (Vox == OffOnValues.off);
+
         private void sendCWString(string str)
         {
             if ((theRadio == null) | string.IsNullOrEmpty(str)) return;
             if (CwKeyingHeldSilently()) return;   // #571: a message already queued when the cut landed goes nowhere
             if (TeardownHeldSilently("a CW message")) return;   // #835: nor one queued before an Audio Check teardown
             // send only if in transmit mode or VOX is on
-            if (!Transmit & (Vox == OffOnValues.off)) return;
+            if (CwSendWouldBeDropped)
+            {
+                // Traced, so a message that went nowhere can be told from one
+                // that was never asked for (#1364). The message key asks the
+                // same thing before it says "Sending"; this catches a change
+                // between the press and the radio's thread.
+                Tracing.TraceLine("sendCWString: not sent, CW break-in is off and the radio is not transmitting ("
+                    + str.Length + " characters)", TraceLevel.Info);
+                return;
+            }
 
             _cwSentThisConnection = true;
-            cwx.Send(str);
+            SendCwTextCounted(str);
 #if CWMonitor
             //sentChars.Append(str);
             if (useCWMon)
@@ -858,9 +874,43 @@ namespace Radios
 #endif
         }
 
+        /// <summary>
+        /// CW text handed to the keyer, and counted only when its command went
+        /// out (#1442, repair round 9): an owed clear of our CW queue from
+        /// before it is then void, because that text is what the operator
+        /// wants sent now. Counted as it was handed on until round 9, so text
+        /// the transport refused voided a clear it never followed. The count is
+        /// read from the pinned step this runs in (every admitted CW send runs
+        /// in one), or from a pin of its own.
+        /// </summary>
+        private void SendCwTextCounted(string text)
+        {
+            bool written;
+            if (t_stepPin != null)
+            {
+                int before = PinnedWritesSoFar;
+                cwx.Send(text);
+                written = PinnedWritesSoFar > before;
+            }
+            else if (theRadio?.CurrentCommandConnection is CommandConnection current)
+            {
+                using var pin = CommandWritePin.Pin(current);
+                cwx.Send(text);
+                written = pin.Written > 0 && pin.Refusal == null;
+            }
+            else
+            {
+                cwx.Send(text);
+                written = false;
+            }
+            if (written) System.Threading.Interlocked.Increment(ref _cwSends);
+        }
+
         private void stopCW()
         {
-            cwx.ClearBuffer();
+            // Our own clear (#1442, repair round 8): refused, then owed, while
+            // another station's carrier is up (FlexBase.OwnRelease.cs).
+            ClearOwnCwQueue("a stop");
 #if CWMonitor
             if (useCWMon)
             {

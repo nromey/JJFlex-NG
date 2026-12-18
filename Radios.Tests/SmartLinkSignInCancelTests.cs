@@ -193,8 +193,17 @@ namespace Radios.Tests
             Assert.Equal((false, true), FlexBase.AutoConnectAfterSmartLinkLegFailed(false, false, lastLeg: false));
             // The last leg: nothing here; the chain's own verdict follows.
             Assert.Equal((false, false), FlexBase.AutoConnectAfterSmartLinkLegFailed(false, false, lastLeg: true));
-            // The connecting window's cancel: quiet, and the next leg's top check returns.
-            Assert.Equal((false, false), FlexBase.AutoConnectAfterSmartLinkLegFailed(false, true, lastLeg: false));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Auto_connect_stops_after_the_connecting_windows_cancel_on_any_leg_and_says_nothing(bool lastLeg)
+        {
+            // Repair round 2 (#1405): it used to stop only when another leg
+            // followed (the next leg's top check), and on the last leg went on
+            // to the chain's "could not connect".
+            Assert.Equal((true, false), FlexBase.AutoConnectAfterSmartLinkLegFailed(false, true, lastLeg));
         }
 
         [Fact]
@@ -276,18 +285,72 @@ namespace Radios.Tests
             Assert.Contains("If rig.CancelRequested OrElse rig.SignInCancelledByOperator Then", tier, StringComparison.Ordinal);
 
             // The failed-open ladder never retries, and the auto-connect retry says no verdict.
-            Assert.Contains("Not RigControl.CancelRequested AndAlso\n                   Not RigControl.SignInCancelledByOperator Then", globals, StringComparison.Ordinal);
-            Assert.Contains("If Not rv AndAlso RigControl IsNot Nothing AndAlso RigControl.SignInCancelledByOperator Then", globals, StringComparison.Ordinal);
+            Assert.Contains("Not RigControl.CancelRequested AndAlso\n                   Not RigControl.SignInCancelledByOperator AndAlso\n                   Not ConnectAttemptCancelled() Then", globals, StringComparison.Ordinal);
+            // WalkCancelled, which asks SignInCancelledByOperator among the three (above); repair round 3 of #1436 widened it from the sign-in alone.
+            Assert.Contains("If Not rv AndAlso WalkCancelled() Then", globals, StringComparison.Ordinal);
             Assert.Contains("giveUpRig.CancelRequested OrElse giveUpRig.SignInCancelledByOperator", globals, StringComparison.Ordinal);
 
             // Startup auto-connect: no Auto-Connect Failed box, on either pass.
             string startup = SourceMember.VisualBasic(globals, "Private Function TryAutoConnectOnStartup() As AutoConnectStartupResult");
-            int firstCancel = startup.IndexOf("If startupRig.SignInCancelledByOperator Then", StringComparison.Ordinal);
+            // Repair round 2 (#1436): Escape on the Connecting window lands there too.
+            int firstCancel = startup.IndexOf("If startupAttempt.Cancelled OrElse startupRig.SignInCancelledByOperator OrElse startupRig.CancelRequested OrElse startupRig.SmartLinkLegCancelled Then", StringComparison.Ordinal);
             int box = startup.IndexOf("Radios.AutoConnectFailedDialog.ShowDialog(", StringComparison.Ordinal);
             Assert.True(firstCancel > 0 && box > firstCancel, "the failure box must not follow a cancelled sign-in");
-            Assert.Contains("If tryAgainRig.SignInCancelledByOperator Then", startup, StringComparison.Ordinal);
+            Assert.Contains("If tryAgainAttempt.Cancelled OrElse tryAgainRig.SignInCancelledByOperator OrElse tryAgainRig.CancelRequested OrElse tryAgainRig.SmartLinkLegCancelled Then", startup, StringComparison.Ordinal);
             // The box's own Cancel, plus these two.
             Assert.Equal(3, startup.Split("Return AutoConnectStartupResult.UserCancelled").Length - 1);
+        }
+
+        [Fact]
+        public void Escape_cancels_the_attempt_and_no_retry_rig_dials_after_it()
+        {
+            // Repair round 4 (Codex's blocker on #1405 and #1436): Escape during
+            // the auto-connect retry's two-second pause set the OLD rig's flag;
+            // the retry then built a new rig with a clear flag and dialled, and
+            // could ask to sign in and say "Connection failed."
+            string globals = Source("globals.vb");
+
+            // The Connecting window's Escape cancels its attempt first, whatever rig is in hand.
+            string show = SourceMember.VisualBasic(globals, "Private Sub ShowConnectingFormOnOwnThread(");
+            int made = show.IndexOf("Dim attempt As New ConnectAttempt()\n        _connectAttempt = attempt", StringComparison.Ordinal);
+            int cancels = show.IndexOf("If Not attempt.TryCancel() Then", StringComparison.Ordinal);
+            int rigCancel = show.IndexOf("If rc IsNot Nothing AndAlso ReferenceEquals(Threading.Volatile.Read(_connectAttempt), attempt) Then", StringComparison.Ordinal);
+            Assert.True(show.IndexOf("If Not rc.TryCancelOpen() Then", rigCancel, StringComparison.Ordinal) > rigCancel, "the rig is no longer cancelled");
+            Assert.True(made > 0 && cancels > made && rigCancel > cancels, "the window's Escape no longer cancels its attempt");
+            string walk = SourceMember.VisualBasic(globals, "Private Function WalkCancelled() As Boolean");
+            Assert.Contains("If ConnectAttemptCancelled() Then Return True", walk, StringComparison.Ordinal);
+
+            // After the pause, asked before the new rig is built; and again once it is, before it dials.
+            string core = SourceMember.VisualBasic(globals, "Private Function openTheRadioCore(initialCall As Boolean) As Boolean");
+            int sleep = core.IndexOf("Threading.Thread.Sleep(2000)", StringComparison.Ordinal);
+            int asked = core.IndexOf("Dim cancelledInThePause = WalkCancelled()", sleep, StringComparison.Ordinal);
+            int exitBeforeRig = core.IndexOf("If cancelledInThePause OrElse ConnectAttemptCancelled() Then Exit Do", asked, StringComparison.Ordinal);
+            int newRig = core.IndexOf("NewRigControl(\"auto-connect retry\")", exitBeforeRig, StringComparison.Ordinal);
+            int carried = core.IndexOf("autoRetryRig.RequestCancel()", newRig, StringComparison.Ordinal);
+            int dials = core.IndexOf("autoRetryRig.TryAutoConnect(_autoConnectConfig)", newRig, StringComparison.Ordinal);
+            Assert.True(sleep > 0 && asked > sleep && exitBeforeRig > asked && newRig > exitBeforeRig,
+                "the retry builds a new rig without asking whether the pause was cancelled");
+            Assert.True(carried > newRig && dials > carried, "a new rig dials without the attempt's cancel");
+
+            // Start clears the rig's own flag, so the attempt is asked before it.
+            int startAsk = core.IndexOf("If ConnectAttemptCancelled() Then\n                    Tracing.TraceLine(\"OpenTheRadio: the operator cancelled before Start; not started\"", StringComparison.Ordinal);
+            int start = core.IndexOf("rv = RunConnectPhaseOffUiThread(\"Start\", Function() startingRig.Start())", StringComparison.Ordinal);
+            Assert.True(startAsk > 0 && start > startAsk, "Start runs after an Escape that landed before it");
+
+            // Startup: an Escape before the rig existed, or before it dials, dials nothing.
+            string startup = SourceMember.VisualBasic(globals, "Private Function TryAutoConnectOnStartup() As AutoConnectStartupResult");
+            int shown = startup.IndexOf("Dim startupAttempt = _connectAttempt", StringComparison.Ordinal);
+            int rig = startup.IndexOf("NewRigControl(\"startup auto-connect\")", StringComparison.Ordinal);
+            int notDialled = startup.IndexOf("If startupAttempt.Cancelled Then", StringComparison.Ordinal);
+            int dial = startup.IndexOf("startupRig.TryAutoConnect(_autoConnectConfig)", StringComparison.Ordinal);
+            Assert.True(shown > 0 && rig > shown && notDialled > rig && dial > notDialled, "startup dials after an Escape");
+            int againAsk = startup.IndexOf("If Not tryAgainAttempt.Cancelled Then", StringComparison.Ordinal);
+            Assert.True(againAsk > 0 && startup.IndexOf("tryAgainRig.TryAutoConnect(_autoConnectConfig)", StringComparison.Ordinal) > againAsk);
+
+            // The attempt ends with its window and with the open, so a cancel never outlives it.
+            Assert.Contains("_connectAttempt = Nothing   ' the attempt ends with its window", SourceMember.VisualBasic(globals, "Private Sub CloseConnectingWindowOntoTheShell(why As String)"), StringComparison.Ordinal);
+            string open = SourceMember.VisualBasic(globals, "Friend Function openTheRadio(initialCall As Boolean) As Boolean");
+            Assert.True(open.IndexOf("_connectAttempt = Nothing", StringComparison.Ordinal) > open.IndexOf("Finally", StringComparison.Ordinal));
         }
 
         [Fact]

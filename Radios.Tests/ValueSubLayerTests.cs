@@ -3217,7 +3217,7 @@ namespace Radios.Tests
             int txChangeEnd = main.IndexOf("private void FlexAntTuneStartStopHandler(", txChange, StringComparison.Ordinal);
             Assert.True(txChangeEnd > txChange);
             Assert.Contains("if (!transmit) RadioStoppedTransmitting();", main.Substring(txChange, txChangeEnd - txChange));
-            Assert.Contains("EndTransmitOutsideTheEdges(\"the radio stopped transmitting on its own\", () => _pttController.EscapeUnlock());",
+            Assert.Contains("EndTransmitOutsideTheEdges(\"the radio stopped transmitting on its own\", () => _pttController.RadioEndedTransmission());",
                 main.Substring(txChange, txChangeEnd - txChange));
             int lost = main.IndexOf("internal void HandleDialogHoldLost()", StringComparison.Ordinal);
             Assert.True(lost >= 0);

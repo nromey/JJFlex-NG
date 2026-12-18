@@ -381,7 +381,10 @@ namespace Radios
             }
 
             var end = leg.LastEnd;
-            if (end == SmartLinkAttemptEnd.NoQualifiedUdp)
+            if (leg.Cancelled && end == SmartLinkAttemptEnd.Proven)
+                // Proven after the operator's Escape, and not committed (repair round 7).
+                LastStartFailureReason = Lexicon.Get("connect.start.attempt_cancelled");
+            else if (end == SmartLinkAttemptEnd.NoQualifiedUdp)
                 LastStartFailureReason = Lexicon.Get("connect.start.no_audio_or_data");
             else if (end == SmartLinkAttemptEnd.CommandConnectionLost || end == SmartLinkAttemptEnd.ConnectFailed)
                 LastStartFailureReason = Lexicon.Get("connect.start.connection_unconfirmed");
@@ -687,9 +690,14 @@ namespace Radios
                 });
             }
 
+            public bool DecideOpen(SmartLinkAttempt attempt) =>
+                _rig.DecideOpenCommit($"SmartLink attempt {attempt.Sequence} ({attempt.Method}), proven");
+
             public void CommitOpen(SmartLinkAttempt attempt)
             {
                 Unwatch();
+                // Decided already (DecideOpen), so this commits: the decision
+                // is kept, and a later Escape cannot undo it.
                 _rig.startCommit();
             }
 

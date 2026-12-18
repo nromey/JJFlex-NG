@@ -1416,6 +1416,22 @@ namespace Radios.Tests
                 // Junk box 2026-11-08 (#911): push to talk or the lock refused
                 // while another station transmits on the radio. DRAFT PROSE.
                 "audio.ptt.another_station_transmitting",
+                // Junk box 2026-12-15, batch 34 repair round 1 (#1419): the radio
+                // dropped our key itself while push to talk or the lock still
+                // asked for it (the bench of 2026-12-16: the offset moved the
+                // transmit frequency into the band). DRAFT PROSE.
+                "audio.ptt.radio_ended_transmission",
+                // Junk box 2026-12-15, batch 34 repair round 3 (#1419): our key
+                // still down and the radio neither transmitted nor refused in
+                // the watch's window (Noel's ruling of 2026-12-16 15:59). DRAFT
+                // PROSE.
+                "audio.ptt.not_reported_transmitting",
+                // Junk box batch 34 lane A repair round 4: the status while a
+                // key is asked for and not reported, and the lock taken from a
+                // hold the radio never answered. DRAFT PROSE.
+                "audio.ptt.status_hold_unconfirmed",
+                "audio.ptt.status_locked_unconfirmed",
+                "audio.ptt.locked_not_reported_transmitting",
                 // Junk box 2026-11-11, batch 7 (#210): the test tone started on
                 // its own source in a session whose microphone could not be
                 // opened, said once per connection. A local start, not proof
@@ -1463,6 +1479,7 @@ namespace Radios.Tests
                 // to the operator's own press: TextOnly. Worded by Codex.
                 "settings.tuning.refused_slice_locked",
                 "settings.tuning.refused_transmitting",
+                "settings.tuning.refused_key_down",
                 // Junk box batch 5, #1043 F4: a choice under Profiles on This
                 // Radio that could not be saved, said in place of its receipt.
                 // Said only in answer to the operator's choice: TextOnly.
@@ -2428,6 +2445,10 @@ namespace Radios.Tests
                 // under SpeechSubject.UnbuiltKey.
                 "connect.cluster.not_available",
                 "connect.scan.resume_none_paused",
+                // Junk box 2026-12-15, batch 34 repair round 3 (#1364): Start
+                // pressed in a scan dialog after its connection has gone.
+                // DRAFT PROSE.
+                "connect.scan.start_connection_gone",
                 // DRAFT PROSE (#814): the no-log-file choice and the two
                 // standard file dialogs that follow it.
                 "logging.no_log_file.body",
@@ -2780,6 +2801,9 @@ namespace Radios.Tests
                 // its three-way setting. DRAFT prose, awaiting Noel.
                 "audio.ptt.transmit_elsewhere_terse",
                 "audio.ptt.transmit_elsewhere",
+                // Junk box batch 34 lane A repair round 4: the advance notice
+                // before a door keys elsewhere, a future action. DRAFT PROSE.
+                "audio.ptt.transmit_elsewhere_before",
                 "settings.ptt.transmit_elsewhere_label",
                 "settings.ptt.transmit_elsewhere_speak_and_tone",
                 "settings.ptt.transmit_elsewhere_tone_only",
@@ -3332,6 +3356,9 @@ namespace Radios.Tests
                 // 275 gigahertz's name (item 23 of the words approved 2026-12-11).
                 "settings.band.entering_band_first",
                 "settings.band.jump_band_first",
+                // ...and #1415: the band notice reads "Entering the 10 meter band".
+                // Ruled by Noel 2026-12-15 13:01 (junk box batch 34).
+                "settings.band.entering",
                 // ...and #1310: the lockout refusing a mode. Words approved by Noel 2026-12-11.
                 "audio.ptt.blocked_by_license_mode",
                 // ...and #1161: the 60 m rules' refusals, and its checkbox. Words approved by
@@ -3401,6 +3428,14 @@ namespace Radios.Tests
                 "settings.offset.size_digit_limit",
                 "settings.offset.size_entry_required",
                 "settings.offset.write_unavailable",
+                // Junk box batch 34 (2026-12-15), #1364: a CW message key that
+                // would send nothing says so instead of "Sending". DRAFT.
+                "settings.cw.not_sent_break_in_off",
+                "audio.tune.cw_message_wont_go_out",
+                // Repair round 1 (2026-12-16): the cause is the transmit slice,
+                // not break-in. DRAFT.
+                "settings.cw.not_sent_transmit_slice_not_cw",
+                "settings.cw.not_sent_no_transmit_slice",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -3474,7 +3509,9 @@ namespace Radios.Tests
             // Three fewer (3020 to 3017): junk box batch 32 (#1288) replaced
             // settings.offset.direction, minus and plus with classified
             // settings.offset entries that say the direction and the size.
-            Assert.Equal(3017, unclassified);
+            // One fewer (3017 to 3016): junk box batch 34 (#1415) reworded and
+            // classified settings.band.entering ("Entering the {band} band").
+            Assert.Equal(3016, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

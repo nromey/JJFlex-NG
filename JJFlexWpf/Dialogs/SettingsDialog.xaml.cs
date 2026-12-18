@@ -120,6 +120,46 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private int _licenseClassIndexCommitted = -1;
 
+        /// <summary>The operator chose a verbosity in this dialog (#1014, repair round 3).</summary>
+        private bool _verbosityChosenHere;
+        private bool _showingVerbosity;
+
+        private void SpeechVerbosityCombo_ChosenHere(object sender, SelectionChangedEventArgs e)
+        {
+            if (!_showingVerbosity) _verbosityChosenHere = true;
+        }
+
+        /// <summary>
+        /// The verbosity a Settings commit writes (#1014, repair round 3): the
+        /// combo's level when the operator chose one in this dialog, otherwise
+        /// the live level, so an untouched combo showing the level Settings
+        /// opened with never puts it back over a newer choice made with the
+        /// verbosity key. Pure.
+        /// </summary>
+        internal static int VerbosityToCommit(bool chosenHere, int comboIndex, VerbosityLevel live) =>
+            chosenHere ? comboIndex : (int)live;
+
+        /// <summary>The level this commit writes, from this dialog's own record of a choice (#1014).</summary>
+        internal int VerbosityForThisCommit(int comboIndex, VerbosityLevel live) =>
+            VerbosityToCommit(_verbosityChosenHere, comboIndex, live);
+
+        /// <summary>
+        /// A commit has been applied and saved (#1014, repair round 4, Codex's
+        /// blocker): the choice it carried is spent, so only a level chosen in
+        /// this dialog since then counts at the next Apply or OK. Until this,
+        /// Apply Terse, then the verbosity key to Off with Settings still open,
+        /// then Apply or OK for another field wrote Terse back over Off.
+        /// Called after <see cref="SettingsApplied"/>, the commit's application
+        /// and save; a commit that stops before it leaves the choice standing.
+        /// </summary>
+        internal void VerbosityCommitted()
+        {
+            if (!_verbosityChosenHere) return;
+            _verbosityChosenHere = false;
+            JJTrace.Tracing.TraceLine("Settings: the verbosity chosen here was applied and saved; only a later choice here counts at the next commit",
+                System.Diagnostics.TraceLevel.Info);
+        }
+
         private static readonly string[] MeterPresetOptions =
         {
             "RX Monitor", "TX Monitor", "Full Monitor"
@@ -453,7 +493,11 @@ namespace JJFlexWpf.Dialogs
             SpeechVerbosityCombo.Items.Add(Lexicon.Get("settings.speech.verbosity_off"));     // 0
             SpeechVerbosityCombo.Items.Add(Lexicon.Get("settings.speech.verbosity_terse"));   // 1
             SpeechVerbosityCombo.Items.Add(Lexicon.Get("settings.speech.verbosity_chatty"));  // 2
+            _showingVerbosity = true;
             SpeechVerbosityCombo.SelectedIndex = Math.Clamp(_audioConfig.SpeechVerbosity, 0, 2);
+            _showingVerbosity = false;
+            SpeechVerbosityCombo.SelectionChanged -= SpeechVerbosityCombo_ChosenHere;
+            SpeechVerbosityCombo.SelectionChanged += SpeechVerbosityCombo_ChosenHere;
 
             // Mic-audio verdict output (Audio Arc Keys Track). Item order
             // matches MicVerdictOutputMode values.
@@ -1797,8 +1841,18 @@ namespace JJFlexWpf.Dialogs
             int bcIdx = BrailleCellsCombo.SelectedIndex;
             _audioConfig.BrailleCellCount = bcIdx >= 0 && bcIdx < cellOpts.Length ? cellOpts[bcIdx] : 40;
 
-            // Verbosity & Notifications tab
-            _audioConfig.SpeechVerbosity = SpeechVerbosityCombo.SelectedIndex;
+            // Verbosity & Notifications tab. Only a level chosen in this
+            // dialog is a choice (#1014, repair round 3, Codex's blocker): an
+            // untouched combo still shows the level Settings opened with, and
+            // the verbosity key may have chosen another since, so the live
+            // level is kept and the key's own save stands.
+            _audioConfig.SpeechVerbosity = VerbosityToCommit(_verbosityChosenHere,
+                SpeechVerbosityCombo.SelectedIndex, ScreenReaderOutput.CurrentVerbosity);
+            // The latest choice wins (#1014, repair round 2): a level the
+            // verbosity key held for the first power-on, or its save still
+            // pending, yields to this one, which Apply below makes live and
+            // the commit saves.
+            if (_verbosityChosenHere) KeyCommands.VerbosityChosenElsewhere("Settings");
             _audioConfig.MicVerdictOutput = Math.Clamp(MicVerdictOutputCombo.SelectedIndex, 0, 2);
             _audioConfig.FrequencyKeyReads = Math.Clamp(FrequencyKeyCombo.SelectedIndex, 0, 2);
             _audioConfig.EarconsEnabled = EarconsEnabledCheck.IsChecked == true;
@@ -1980,6 +2034,7 @@ namespace JJFlexWpf.Dialogs
             if (licenseNote != null) failed.Add(licenseNote);
 
             SettingsApplied?.Invoke();
+            VerbosityCommitted();       // #1014 repair 4: the choice is spent; see VerbosityCommitted
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved

@@ -2207,6 +2207,33 @@ namespace Radios
                 return defaultDirectory;
             }
 
+            // Inside the normal folder is not isolated either (#1014, repair
+            // round 1): the audio settings are kept one folder up from a folder
+            // named Radios, so an override of the normal folder's own Radios
+            // child wrote the live audioConfig.xml, and any folder inside the
+            // normal one shares its tree.
+            string fullTrimmed = Path.TrimEndingDirectorySeparator(full);
+            if (!string.IsNullOrEmpty(defaultDirectory))
+            {
+                string normalTrimmed = Path.TrimEndingDirectorySeparator(Path.GetFullPath(defaultDirectory));
+                if (fullTrimmed.StartsWith(normalTrimmed + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    refusal = ConfigDirOverrideVariable + " points inside the normal settings folder (" + full +
+                              "), so it would not isolate anything. Continuing with the normal settings folder.";
+                    return defaultDirectory;
+                }
+            }
+
+            // And a folder named Radios anywhere: the audio settings would be
+            // written to the folder above it, outside the tree that was named.
+            if (string.Equals(Path.GetFileName(fullTrimmed), "Radios", StringComparison.OrdinalIgnoreCase))
+            {
+                refusal = ConfigDirOverrideVariable + " names a folder called Radios (" + full + "); the audio " +
+                          "settings would be kept in the folder above it, outside that tree. Name a different " +
+                          "folder. Continuing with the normal settings folder.";
+                return defaultDirectory;
+            }
+
             isTemporary = true;
             return full;
         }

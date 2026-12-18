@@ -139,15 +139,47 @@ internal sealed class ReportingRadio : IDisposable
 
         public override void Disconnect() { }
 
-        // The write-time gate (MIGRATION.md item 21), as the real adapters apply it.
+        // The write-time gate (MIGRATION.md item 21), and the write order's
+        // gate with its question at the bytes (item 25), as the real adapters
+        // apply them (TcpCommandCommunication.Write): admission, then the write
+        // gate, the pin's question at the bytes and the writer as one step, and
+        // the outcome reported after the gate is let go.
         public override void Write(string msg)
         {
             var pin = CurrentPin;
             if (!AdmitWrite(CurrentConnection)) return;
+            // Between the app's own check and the question at the bytes: where
+            // Codex held the ON while a release returned (#1419, repair round 3).
+            BeforeTheBytes?.Invoke(msg ?? "");
+            string? refused;
+            EnterWriteGate();
+            try
+            {
+                if (AdmitAtTheBytes(pin, out refused))
+                {
+                    // Admitted at the bytes: the real adapters call their
+                    // writer next, with nothing between that can wait, so the
+                    // line has begun (repair round 4). A hold here is a writer
+                    // stalled on its link.
+                    lock (Begun) Begun.Add(msg ?? "");
+                    AtTheBytes?.Invoke(msg ?? "");
+                    lock (Written) Written.Add(msg ?? "");
+                }
+            }
+            finally { ExitWriteGate(); }
+            if (refused != null) { ReportRefusal(pin, refused); return; }
             ReportWrite(pin, true);
-            lock (Written) Written.Add(msg ?? "");
             AfterWrite?.Invoke(msg ?? "");
         }
+
+        /// <summary>Called after the transport's admission and before the write gate and its question at the bytes.</summary>
+        public Action<string>? BeforeTheBytes;
+
+        /// <summary>Called under the write gate, after the question at the bytes admitted the write and before its writer.</summary>
+        public Action<string>? AtTheBytes;
+
+        /// <summary>Every command whose writer was entered, in order (repair round 4): begun, not necessarily out.</summary>
+        public readonly System.Collections.Generic.List<string> Begun = new();
 
         /// <summary>Every command written, as sent (integration fix 2).</summary>
         public readonly System.Collections.Generic.List<string> Written = new();

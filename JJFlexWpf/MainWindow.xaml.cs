@@ -953,6 +953,15 @@ public partial class MainWindow : UserControl
     private bool _radioPowerOn;
 
     /// <summary>
+    /// Whether the radio session is up and taking commands: FlexBase's power
+    /// status, kept by <c>PowerNowOn</c>, <c>PowerNowOffInternal</c> and
+    /// <c>UnwireRadioEvents</c>. Read-only, and the one source for the VB
+    /// side's <c>Power</c> (#1364), which nothing had set since February:
+    /// a second copy is exactly what broke, so the VB side reads this one.
+    /// </summary>
+    public bool RadioPowerOn => _radioPowerOn;
+
+    /// <summary>
     /// PTT safety controller — manages TX hold, lock, timeout warnings, hard kill.
     /// Created when radio connects, disposed on disconnect.
     /// </summary>
@@ -1132,6 +1141,8 @@ public partial class MainWindow : UserControl
     /// Returns PTT status text for the Speak Status hotkey, or null if PTT is idle.
     /// </summary>
     public string? GetPttStatusText() => _pttController?.GetSpokenStatus();
+    /// <summary>Push to talk, for the Speak Status key's whole sentence (#1419, repair round 5): its lead follows the radio's report of our key.</summary>
+    internal PttSafetyController? PttControllerForStatus => _pttController;
     public string? GetFilterEdgeStatus() => _freqOutHandlers?.FilterEdgeStatus;
 
     // Menu → handler bridge for the Slice > Tuning submenu. After tuning unity
@@ -3727,6 +3738,15 @@ public partial class MainWindow : UserControl
             // place when the line was dropped for it. A notice that could not
             // be said after all gets the key-down line back, so this key is
             // never silent.
+            // And "Transmitting on slice B" is a claim (#1419, repair round 3):
+            // it waits with the keying line for the radio's own report of THIS
+            // key, and a key the radio refuses or never answers says neither.
+            // Only with no radio to ask is it said now, as before.
+            FlexBase? keyed = RigControl;
+            if (keyed != null && _pttController.SayWhenTheRadioConfirms(() =>
+                    ReferenceEquals(RigControl, keyed)
+                    && Radios.TransmitSliceNotice.SayAfterKey(keyed, "push to talk in a dialog")))
+                return;
             bool said = RigControl != null
                 && Radios.TransmitSliceNotice.SayAfterKey(RigControl, "push to talk in a dialog");
             if (noticeTakesTheLine && !said) _pttController.SpeakKeyingLineLate();
@@ -4108,7 +4128,23 @@ public partial class MainWindow : UserControl
         if (!ReferenceEquals(rig, RigControl)) return;
         if (!rig.IsConnected) TuneAnswers.Ended("the connection fell");   // #1127, repair round 2
         if (!rig.IsConnected) EndTuneAnswer("the connection fell");
+        if (!rig.IsConnected) ConnectionFell();
         if (_sessionTitle.OwesNoRadioTitle(rig.IsConnected)) ShowNoRadioTitle();
+    }
+
+    /// <summary>
+    /// Set by the VB side: the live radio's connection fell, deliberately or
+    /// not (#1364, repair round 2). A scan, running or paused, ends here.
+    /// </summary>
+    public Action? ConnectionFellCallback { get; set; }
+
+    private void ConnectionFell()
+    {
+        try { ConnectionFellCallback?.Invoke(); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("ConnectionChanged: the connection-fell callback failed: " + ex.Message, TraceLevel.Error);
+        }
     }
 
     /// <summary>
@@ -5895,6 +5931,18 @@ public partial class MainWindow : UserControl
 
     private void TransmitChangeHandler(object sender, bool transmit)
     {
+        // A rise is judged HERE, on the thread that raised it, before the
+        // hand-off below (#1392): by the time the UI thread runs, the radio's
+        // interlock may already have left the UnkeyRequested that marks the
+        // momentary Mox inside an unkey (#957), and that blip must not beep.
+        var rise = transmit && sender is FlexBase risen
+            ? risen.JudgeCarrierRise()
+            : FlexBase.CarrierRise.NotJudged;
+        OnTransmitChange(transmit, rise);
+    }
+
+    private void OnTransmitChange(bool transmit, FlexBase.CarrierRise rise)
+    {
         if (!Dispatcher.CheckAccess())
         {
             // BeginInvoke, NEVER Invoke — raised from FlexLib's sequential
@@ -5903,7 +5951,7 @@ public partial class MainWindow : UserControl
             // thread is busy. Same wedge class as FeatureLicenseChanged
             // (#402). Queued is safe: button text is last-writer-wins and
             // EscapeUnlock is idempotent.
-            Dispatcher.BeginInvoke(() => TransmitChangeHandler(sender, transmit));
+            Dispatcher.BeginInvoke(() => OnTransmitChange(transmit, rise));
             return;
         }
 
@@ -5912,7 +5960,8 @@ public partial class MainWindow : UserControl
         // The radio's own word on RF, to the transmit episode (#571, Astra
         // B6): a transmission VOX or a hand mic keyed is a transmission, and an
         // unheard "you are no longer on the air" must not be replayed into it.
-        _pttController?.NoteRadioTransmit(transmit);
+        // A rise the radio keyed itself also gets the transmit beep (#1392).
+        _pttController?.NoteRadioTransmit(transmit, rise);
 
         // Update Transmit button visual
         TransmitButton.Content = transmit ? "TX On" : "Transmit";
@@ -5932,7 +5981,9 @@ public partial class MainWindow : UserControl
     internal void RadioStoppedTransmitting()
     {
         if (_pttController == null || !_pttController.IsTransmitting) return;
-        EndTransmitOutsideTheEdges("the radio stopped transmitting on its own", () => _pttController.EscapeUnlock());
+        // Says that the radio ended it, when our key still asked for it (#1419,
+        // repair round 1); our own ending already on its way stays the unlock.
+        EndTransmitOutsideTheEdges("the radio stopped transmitting on its own", () => _pttController.RadioEndedTransmission());
     }
 
     /// <summary>
@@ -6413,6 +6464,9 @@ public partial class MainWindow : UserControl
             WireDropHandler(RigControl);
             RigControl.TransmitChange += TransmitChangeHandler;
             RigControl.TransmitChange += TuneReminderTransmitEdge;
+            // The radio's own refusal warning, when spoken, gets the tune
+            // refusal's error tone (#1419). A property, so no unwiring is owed.
+            RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
             RigControl.TuneCarrierFell += TuneCarrierFellHandler;
             RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent += ConnectedEventHandler;
@@ -6513,6 +6567,12 @@ public partial class MainWindow : UserControl
             }
             MeterToneEngine.Initialize();
             CurrentAudioConfig.Apply();
+            // A verbosity chosen before this first load outranks the saved
+            // level Apply just set (#1014, repair round 1).
+            // And into the config object held here (repair round 2), so the
+            // Meters Panel's whole-object save cannot write the saved level back.
+            if (KeyCommands.KeepVerbosityChosenBeforeLoad() is { } keptVerbosity)
+                CurrentAudioConfig.SpeechVerbosity = (int)keptVerbosity;
             if (RigControl != null)
             {
                 MeterToneEngine.AttachToRadio(RigControl);
@@ -7767,6 +7827,10 @@ public partial class MainWindow : UserControl
         // is spoken as "SWR not measured" rather than borrowed from a meter we
         // have measured lying (1.008 off an open port, 2026-08-22).
         float capturedSwr = newState ? float.NaN : RigControl.TuneCycleSettledComputedSwr;
+        // The radio's refusal warning arrives milliseconds after this write, so
+        // the notice its answer watch closes is opened before it (#1419, repair
+        // round 1); the watch below only extends it.
+        if (newState) RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
         RigControl.TxTune = newState;
         // A new owner for what is said about this carrier (#1127, repair round 2).
         if (newState) TuneAnswers.Started("a new tune carrier was asked for");
@@ -7887,6 +7951,10 @@ public partial class MainWindow : UserControl
         Radios.TuneReading atPress = rig.ReadTuneStanding();
 
         Tracing.TraceLine("TuneAnswer: asked, the radio reads " + atPress, TraceLevel.Info);
+        // The tune ON this answer is for, numbered when it was asked just now
+        // (#1442): a NotKeyed answer revokes it, so a queued ON cannot go out
+        // after the operator has been told it did not.
+        long thisTuneOn = rig.TuneOnsAsked;
 
         // The tune key's carrier says its own sentence first (#1127), so its
         // "Tune on" waits behind it; from the toggle, "Tune on" is the lead.
@@ -7898,6 +7966,9 @@ public partial class MainWindow : UserControl
         var answer = new Radios.TuneAnswerWatch(rig.ReadTuneStanding,
             () => ReferenceEquals(RigControl, rig) && _radioPowerOn && rig.IsConnected,
             () => waited.ElapsedMilliseconds);
+        // This watch answers the tune, so the radio's own refusal warning is
+        // not said beside it (#1419).
+        rig.RefusalNotice.WatchOpened(Environment.TickCount64);
         var watch = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(25),
@@ -7909,6 +7980,7 @@ public partial class MainWindow : UserControl
 
             Tracing.TraceLine($"TuneAnswer: {step} after {waited.ElapsedMilliseconds} ms, the radio reads {answer.Last}", TraceLevel.Info);
             StopTuneAnswerWatch();
+            rig.RefusalNotice.WatchClosed(saidRefusal: step == Radios.TuneWatchStep.NotKeyed && answer.Last.RadioRefuses);
             if (step == Radios.TuneWatchStep.Keyed)
             {
                 EndTuneAnswer("the tune keyed");
@@ -7918,6 +7990,14 @@ public partial class MainWindow : UserControl
             }
             else if (step == Radios.TuneWatchStep.NotKeyed)
             {
+                // Before it is said (#1442): an ON for this tune still on its
+                // way is dropped, at the latest at its bytes, and never keys
+                // the radio after this sentence.
+                rig.RevokeTuneOnsThrough(thisTuneOn, "the tune's answer was NotKeyed");
+                // The Tune carrier button follows the revocation (#1442, repair
+                // round 7): a queued ON dropped here never raises the flag, so
+                // no falling edge would ever come to uncheck it.
+                TuneToggleFollowsTheFlag();
                 // The on tone stays at the press; a refusal answers it with an
                 // error tone (Noel, 2026-10-31). Only a refusal: "no report
                 // yet" and "transmitting, not provably this tune" are not one.
@@ -7988,6 +8068,124 @@ public partial class MainWindow : UserControl
         // Its "Tune on" too, by whatever road the carrier went (#1127, repair round 2).
         TuneAnswers.RadioDropped("the radio dropping tune");
         _tuneReminder.End("the radio dropping tune");
+        // The Tune carrier button follows the flag down (#1442, repair round 6):
+        // a tune off written behind a refused tune clears the flag with no
+        // press, and the button the press checked showed a carrier that was gone.
+        TuneToggleFollowsTheFlag();
+    }
+
+    /// <summary>
+    /// The tune flag fell, or a tune's NotKeyed answer revoked its ON: the Tune
+    /// carrier button is unchecked unless a tune of ours is still asked, queued
+    /// or up (#1442, repair rounds 6 and 7). Posted to the button's own thread,
+    /// never waited for, and it never waits for a tune write in progress.
+    /// </summary>
+    /// <remarks>
+    /// <b>Unknown is not false</b> (repair round 7, Codex's re-check of round
+    /// 6): while a tune write holds its lock the answer cannot be read, and a
+    /// fresh tune of ours being written then read as stopped, so the button
+    /// unchecked under a carrier that was going up. The button is left as it
+    /// is, and asked again on a short timer until the write lets go: then a
+    /// real fall that came while the lock was held unchecks it, and a fresh
+    /// tune keeps it checked.
+    /// </remarks>
+    internal void TuneToggleFollowsTheFlag()
+    {
+        var button = TuneToggleButton;
+        if (button == null) return;
+        if (!button.Dispatcher.CheckAccess())
+        {
+            button.Dispatcher.BeginInvoke(new Action(TuneToggleFollowsTheFlag));
+            return;
+        }
+        FlexBase? rig = RigControl;
+        bool? up = rig == null ? false : rig.TuneAskedOrUpWithoutWaiting;
+        if (up == null)
+        {
+            SettleTuneToggleLater(button, rig);
+            return;
+        }
+        StopTuneToggleSettle();
+        ForgetTuneToggleSettleLimit();
+        if (up == false && button.IsChecked == true)
+        {
+            button.IsChecked = false;
+            Tracing.TraceLine("TuneToggle: no tune of ours is asked or up; the Tune carrier button is unchecked", TraceLevel.Info);
+        }
+    }
+
+    /// <summary>The timer that asks the Tune carrier button's question again once a tune write lets go; null when none is pending.</summary>
+    private DispatcherTimer? _tuneToggleSettle;
+
+    /// <summary>A refresh of the Tune carrier button is waiting for a tune write to let go (#1442, repair round 7).</summary>
+    internal bool TuneToggleSettlePending => _tuneToggleSettle != null;
+
+    /// <summary>
+    /// The most times the Tune carrier button's question is asked again while
+    /// a tune write holds its lock: 100 at 50 ms, about five seconds (repair
+    /// round 8, Codex's re-check of round 7). A write that holds it longer is
+    /// stalled, not finishing; the button is left as it is, and the next fall
+    /// of the flag asks afresh.
+    /// </summary>
+    internal const int TuneToggleSettleLimit = 100;
+
+    /// <summary>Times asked again for the current unknown answer, and the rig it was asked of; reset once an answer comes, and dropped when the rig changes or disconnects.</summary>
+    private int _tuneToggleSettleAsks;
+    private FlexBase? _tuneToggleSettleRig;
+
+    /// <summary>For tests: the settle was given up, at its limit or because the rig went.</summary>
+    internal int TuneToggleSettlesGivenUp { get; private set; }
+
+    private void ForgetTuneToggleSettleLimit()
+    {
+        _tuneToggleSettleAsks = 0;
+        _tuneToggleSettleRig = null;
+    }
+
+    private void SettleTuneToggleLater(System.Windows.Controls.Primitives.ToggleButton button, FlexBase? rig)
+    {
+        if (_tuneToggleSettle != null) return;
+        if (!ReferenceEquals(_tuneToggleSettleRig, rig)) { _tuneToggleSettleRig = rig; _tuneToggleSettleAsks = 0; }
+        if (++_tuneToggleSettleAsks > TuneToggleSettleLimit)
+        {
+            ForgetTuneToggleSettleLimit();
+            TuneToggleSettlesGivenUp++;
+            Tracing.TraceLine("TuneToggle: a tune write has held its lock through " + TuneToggleSettleLimit
+                + " asks; the Tune carrier button is left as it is until the tune flag next changes", TraceLevel.Warning);
+            return;
+        }
+        var timer = new DispatcherTimer(DispatcherPriority.Background, button.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(50),
+        };
+        timer.Tick += (_, _) => TuneToggleSettleTick();
+        _tuneToggleSettle = timer;
+        timer.Start();
+        Tracing.TraceLine("TuneToggle: a tune write is in progress; the Tune carrier button is left as it is and asked again when it finishes",
+            TraceLevel.Info);
+    }
+
+    /// <summary>The settle timer's tick: ask again, unless the rig it was asked of is gone.</summary>
+    internal void TuneToggleSettleTick()
+    {
+        StopTuneToggleSettle();
+        // The rig it was asked of is gone (a disconnect, another radio): the
+        // question is no longer this button's to ask.
+        if (!ReferenceEquals(RigControl, _tuneToggleSettleRig))
+        {
+            ForgetTuneToggleSettleLimit();
+            TuneToggleSettlesGivenUp++;
+            Tracing.TraceLine("TuneToggle: the rig changed while the Tune carrier button waited on a tune write; it is not asked again",
+                TraceLevel.Info);
+            return;
+        }
+        TuneToggleFollowsTheFlag();
+    }
+
+    private void StopTuneToggleSettle()
+    {
+        _tuneToggleSettle?.Stop();
+        _tuneToggleSettle = null;
     }
 
     /// <summary>At receive no carrier of ours is up, whoever ended it. As above, on the event's own thread.</summary>
@@ -8144,11 +8342,106 @@ public partial class MainWindow : UserControl
         }
         // ATU tune uses FlexTunerOn which handles auto/manual tuner logic
         _oldSwr = "";
+        // The radio's refusal warning comes milliseconds after the write, so the
+        // notice the watch below closes is opened before it (#1419, repair round
+        // 1); the watch only extends it.
+        RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
         RigControl.FlexTunerOn = true;
         TuneAnswers.Started("an ATU tune was asked for");   // a carrier too (#1127, repair round 2)
         _pttController?.NoteAtuTuning(true);   // #571, Astra B6: an ATU cycle is RF; see ToggleTuneCarrier
         Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("audio.tune.atu_tuning"), VerbosityLevel.Terse, true,
             subject: Radios.Speech.SpeechSubject.TunePressSent);
+        WatchAtuStartForRefusal();
+    }
+
+    private DispatcherTimer? _atuRefusalWatch;
+
+    /// <summary>
+    /// An automatic tuner start whose latch cleared before its answer (#1419,
+    /// repair round 1, the second check's N4): the refusal to say, or null.
+    /// The radio's reading when it still refuses and is not transmitting;
+    /// otherwise its warning held back for this watch, unless the interlock
+    /// has since stopped refusing. Closes the notice's watch either way.
+    /// </summary>
+    internal static Radios.TuneReading? AtuRefusalAfterTheLatch(FlexBase rig)
+    {
+        Radios.TuneReading now = rig.ReadTuneStanding();
+        if (now.RadioRefuses && !now.Transmitting)
+        {
+            rig.RefusalNotice.WatchClosed(saidRefusal: true);
+            return now;
+        }
+        return rig.RefusalNotice.WatchClosedUnanswered();
+    }
+
+    private void StopAtuRefusalWatch()
+    {
+        _atuRefusalWatch?.Stop();
+        _atuRefusalWatch = null;
+    }
+
+    /// <summary>
+    /// The automatic tuner's start may be refused by the radio (#1419): its
+    /// 15 s timeout starts only when the tuner reports InProgress, so a start
+    /// the radio's interlock refuses said "ATU tuning" and then nothing. This
+    /// watches the interlock as the tune carrier's answer does, and on a
+    /// refusal says why (<see cref="Radios.TuneAnswer.NotKeyedSentence"/>)
+    /// with the error tone, and clears the tuner latch the way the tune key's
+    /// own stop does: the start keyed our transmitter for the tuner, and that
+    /// key must not stay asked for while the radio refuses it, or it would go
+    /// on the air the moment the refusal cleared. Silent when the radio keys,
+    /// when the tuner's cycle ends first, or when nothing refused.
+    /// </summary>
+    private void WatchAtuStartForRefusal()
+    {
+        StopAtuRefusalWatch();
+        FlexBase? rig = RigControl;
+        if (rig == null) return;
+        var waited = Stopwatch.StartNew();
+        rig.RefusalNotice.WatchOpened(Environment.TickCount64);
+        var answer = new Radios.TransmitRefusalWatch(rig.ReadTuneStanding,
+            () => ReferenceEquals(RigControl, rig) && _radioPowerOn && rig.IsConnected && rig.FlexTunerOn,
+            () => waited.ElapsedMilliseconds);
+        var watch = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(25),
+        };
+        watch.Tick += (_, _) =>
+        {
+            Radios.RefusalWatchStep step = answer.Step();
+            if (step == Radios.RefusalWatchStep.Wait) return;
+            StopAtuRefusalWatch();
+            bool refused = step == Radios.RefusalWatchStep.Refused;
+            // The latch cleared before the window ended (an ATU status came
+            // first, or a stop) on a radio still here (#1419, repair round 1,
+            // N4): a refusal the radio still reads, or its warning held back
+            // for this watch, is still said. A different radio, or a session
+            // gone, says nothing.
+            Radios.TuneReading? lateRefusal = null;
+            if (refused) rig.RefusalNotice.WatchClosed(saidRefusal: true);
+            else if (step == Radios.RefusalWatchStep.Abandon && ReferenceEquals(RigControl, rig) && _radioPowerOn && rig.IsConnected)
+                lateRefusal = AtuRefusalAfterTheLatch(rig);
+            else rig.RefusalNotice.WatchClosed(saidRefusal: false);
+            Tracing.TraceLine($"ATU start: the radio's answer: {step} after {waited.ElapsedMilliseconds} ms, it reads {answer.Last}"
+                + (lateRefusal != null ? "; the latch cleared first and the refusal is said" : ""), TraceLevel.Info);
+            if (lateRefusal is { } late)
+            {
+                EarconPlayer.ATUFailTone();
+                Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(late), Radios.TuneAnswer.NotKeyedIntent,
+                    VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TuneNotKeyed);
+                return;
+            }
+            if (!refused) return;
+            _oldSwr = "";
+            rig.FlexTunerOn = false;
+            _pttController?.NoteAtuTuning(false);
+            EndAtuCycle(AtuCycleEnd.CarrierStopped);
+            EarconPlayer.ATUFailTone();
+            Radios.ScreenReaderOutput.Speak(Radios.TuneAnswer.NotKeyedSentence(answer.Last), Radios.TuneAnswer.NotKeyedIntent,
+                VerbosityLevel.Critical, subject: Radios.Speech.SpeechSubject.TuneNotKeyed);
+        };
+        _atuRefusalWatch = watch;
+        watch.Start();
     }
 
     /// <summary>The tune key's press gate, for every type; see <see cref="TunePressFor"/>.</summary>

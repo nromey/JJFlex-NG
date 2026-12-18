@@ -48,6 +48,45 @@ public sealed class TransmitSliceNoticeTests
             TransmitSliceNotice.Wording(Apart, VerbosityLevel.Diagnostic, Mhz));
     }
 
+    // ── Before the key, a future action (#1419, repair round 4) ─────────
+    // Codex's re-check: the Check Your Audio tool's countdown and a voice
+    // message send said "Transmitting on slice B, 14.100" as their advance
+    // notice, before anything was keyed. The notice and its wait stay; a door
+    // that says it first names where it WILL transmit.
+
+    [Fact]
+    public void Said_before_the_key_it_names_where_it_will_transmit_and_after_the_radio_confirmed_it_says_transmitting()
+    {
+        Assert.Equal("Will transmit on slice B, 14.100",
+            TransmitSliceNotice.Wording(Apart, VerbosityLevel.Chatty, Mhz, beforeTheKey: true));
+        Assert.Equal(Lexicon.Get("audio.ptt.transmit_elsewhere_before", ("slice", "B"), ("freq", "14.100")),
+            TransmitSliceNotice.Wording(Apart, VerbosityLevel.Diagnostic, Mhz, beforeTheKey: true));
+        // Control: after the radio confirmed it (push to talk in a window), unchanged.
+        Assert.Equal("Transmitting on slice B, 14.100",
+            TransmitSliceNotice.Wording(Apart, VerbosityLevel.Chatty, Mhz, beforeTheKey: false));
+        // Terse names the place only, so it is the same either way.
+        Assert.Equal("B 14.100", TransmitSliceNotice.Wording(Apart, VerbosityLevel.Terse, Mhz, beforeTheKey: true));
+    }
+
+    [Fact]
+    public void Every_door_that_says_it_and_then_keys_uses_the_before_the_key_words_and_only_the_door_after_confirmation_says_transmitting()
+    {
+        string src = File.ReadAllText(Path.Combine(CaptureMeterSetTests.RepoRoot(), "Radios", "TransmitSliceNotice.cs"));
+        // The three-argument Prepare, which the Check Your Audio tool and both
+        // voice message doors call before they key, is the before-the-key form.
+        Assert.Contains("public static Notice Prepare(FlexBase rig, string door, bool mandatory) =>\n            Prepare(rig, door, mandatory, beforeTheKey: true);",
+            src.Replace("\r\n", "\n"), StringComparison.Ordinal);
+        Assert.Contains("Notice notice = Prepare(rig, door, mandatory: false, beforeTheKey: false);", src, StringComparison.Ordinal);
+        Assert.Contains("sentence = Wording(roles, level, FormatterFor(rig), beforeTheKey);", src, StringComparison.Ordinal);
+        foreach (var (file, call) in new[]
+        {
+            (Path.Combine("JJFlexWpf", "Dialogs", "CheckYourAudioDialog.Countdown.cs"), "TransmitSliceNotice.Prepare(_rig ?? RigSource?.Invoke(), \"Check your audio, \" + method, mandatory: true)"),
+            (Path.Combine("JJFlexWpf", "VoiceMessageSender.cs"), "TransmitSliceNotice.Prepare(rig, \"the send of \" + Name(info), mandatory: false)"),
+            (Path.Combine("JJFlexWpf", "VoiceMessageSender.cs"), "TransmitSliceNotice.Prepare(rig, \"the box send of \" + Name(info), mandatory: false)"),
+        })
+            Assert.Contains(call, File.ReadAllText(Path.Combine(CaptureMeterSetTests.RepoRoot(), file)), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void On_the_selected_slice_or_with_no_transmit_slice_it_says_nothing()
     {

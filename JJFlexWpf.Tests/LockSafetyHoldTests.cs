@@ -508,7 +508,7 @@ public sealed class LockSafetyHoldTests : IDisposable
             GetRigControl = () => _rig,
             GetPower = () => true,
             GetCWText = () => items,
-            SendCW = m => sent.Add(m),
+            SendCW = m => { sent.Add(m); return true; },
             WriteTextX = (_, text, _, _) => shown.Add(text),
         };
         var commands = new KeyCommands(context, setDefault: true);
@@ -526,9 +526,12 @@ public sealed class LockSafetyHoldTests : IDisposable
         Assert.StartsWith("Unable to key the transmitter. 58 percent of your power was coming back on ANT2", heard);
         Assert.DoesNotContain(ScreenReaderOutput.RecentMessages, m => m.StartsWith("Sending", StringComparison.Ordinal));
 
-        // The control: the hold lifted, the same key sends, shows and says.
+        // The control: the hold lifted, the same key sends, shows and says
+        // (with break-in read as on, which the bare rig cannot report, #1364).
         _controller.CutHold.OperatorChanged("TXAntennaName", Environment.TickCount64);
-        heard = Spoken(() => Assert.True(commands.DoCommand(key)));
+        KeyCommands.CwBreakInDropOverride = _ => false;
+        try { heard = Spoken(() => Assert.True(commands.DoCommand(key))); }
+        finally { KeyCommands.CwBreakInDropOverride = null; }
         Assert.Equal(new[] { "CQ CQ DE K5NER " }, sent);
         Assert.Single(shown);
         Assert.Equal("Sending CQ", heard);

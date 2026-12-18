@@ -615,7 +615,43 @@ namespace Radios
         /// Drop a carrier. Refuses nothing, needs no arm, and never throws — an
         /// unkey is the one step that must never be conditional on anything.
         /// </summary>
+        /// <remarks>
+        /// DELIBERATELY UNCONDITIONAL, and so for the safety stops ONLY (#1442,
+        /// repair round 8). It never asks whose carrier is up: the emergency
+        /// kill (<see cref="Request"/>), the push to talk controller's hard
+        /// kills (its kill, its carrier drop from the keyboard hook, its time
+        /// limits) and the reflected-power cuts must work over anything, a
+        /// radio report we cannot trust included. Every other release is our
+        /// own and goes through the <see cref="FlexBase.Transmit"/> and
+        /// <see cref="FlexBase.TxTune"/> setters, which refuse it, then owe
+        /// it, while another station's carrier is up. The callers are a named
+        /// list in <c>Radios.Tests/OwnReleaseInventoryTests</c>, which fails
+        /// on any other.
+        /// </remarks>
         public static void DropCarrier(FlexBase rig, Carrier carrier)
+        {
+            if (rig == null) return;
+            if (carrier == Carrier.Tune && ReferenceEquals(_tuneRaisedOn, rig)) _tuneRaisedOn = null;
+            try
+            {
+                rig.DropCarrierUnconditionally(tune: carrier == Carrier.Tune);
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("TransmitKillSwitch: COULD NOT UNKEY the " + carrier
+                                  + " carrier — " + ex.Message, TraceLevel.Error);
+            }
+        }
+
+        /// <summary>
+        /// Release a carrier this computer raised, at the ordinary end of its
+        /// use (a Fix tool step finishing, a probe's tune ending, the Fix tool's
+        /// own stop): our own release, which never goes out over another
+        /// station's carrier and is owed until that carrier is reported gone
+        /// (#1442, repair round 8; the setters ask). Needs no arm and never
+        /// throws. A stop for safety is <see cref="DropCarrier"/>.
+        /// </summary>
+        public static void ReleaseCarrier(FlexBase rig, Carrier carrier)
         {
             if (rig == null) return;
             if (carrier == Carrier.Tune && ReferenceEquals(_tuneRaisedOn, rig)) _tuneRaisedOn = null;
@@ -626,7 +662,7 @@ namespace Radios
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine("TransmitKillSwitch: COULD NOT UNKEY the " + carrier
+                Tracing.TraceLine("TransmitKillSwitch: COULD NOT RELEASE the " + carrier
                                   + " carrier — " + ex.Message, TraceLevel.Error);
             }
         }

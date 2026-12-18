@@ -74,6 +74,11 @@ public sealed class PttSliceWordsTests
         // unkey (Unified takes). All but the teardown wait for the radio's own receive (task 904).
         Assert.Equal(5, Regex.Matches(text, @"GoIdle\(ReceivingWords\(\)(, confirmReceive: true)?\)").Count);
         Assert.Equal(4, Regex.Matches(text, @"GoIdle\(ReceivingWords\(\), confirmReceive: true\)").Count);
-        Assert.Equal(2, Regex.Matches(text, @"LockedWords\(\)").Count - 1);   // two speak sites, plus the definition
+        // Four speak sites, plus the definition: the lock's two, the line a
+        // key owes until the radio reports it transmitting (#1419, repair round 2),
+        // and that line said late when a door's own sentence it was quieted for
+        // could not be said (repair round 3).
+        Assert.Equal(4, Regex.Matches(text, @"LockedWords\(\)").Count - 1);
+        Assert.Contains("SpeakKeyDownFirstLine(held ? TransmittingWords() : LockedWords(), owed.Quiet)", text);
     }
 }

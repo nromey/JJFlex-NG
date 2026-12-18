@@ -249,7 +249,15 @@ namespace Radios.SmartLink
         /// and not at all when the data arrived before the open finished.
         /// </summary>
         void ProofWaitBegan(SmartLinkAttempt attempt);
-        /// <summary>The attempt is proven: finish the open (what must not start before proof).</summary>
+        /// <summary>
+        /// The attempt is proven: the open's one decision point (#1405, #1436,
+        /// repair round 7). True commits it, and a later Escape leaves it
+        /// open. False: the operator's Escape came first, so nothing is
+        /// recorded as proven, nothing is committed, and the attempt is torn
+        /// down as a cancel. Asked before anything about the proof is kept.
+        /// </summary>
+        bool DecideOpen(SmartLinkAttempt attempt);
+        /// <summary>The attempt is proven and the open decided: finish the open (what must not start before proof).</summary>
         void CommitOpen(SmartLinkAttempt attempt);
         /// <summary>
         /// Close everything this attempt owns: its command connection and its
@@ -552,6 +560,31 @@ namespace Radios.SmartLink
                         EndIfUndecided(attempt, SmartLinkAttemptEnd.OpenFailed,
                             string.IsNullOrEmpty(open.Detail) ? "the radio did not finish opening" : open.Detail);
                         break;
+                }
+
+                // Proof is not yet the decision (repair round 7, Codex's
+                // re-check of round 6): the radio's first packet can prove the
+                // attempt on its own thread after an Escape this loop has not
+                // asked about yet. The open's commit decides, once.
+                if (attempt.IsProven && !_world.DecideOpen(attempt))
+                {
+                    const string why = "cancelled before the connection was committed";
+                    _world.Teardown(attempt, why);
+                    _record = _record
+                        .WithLastAttempt(a => a with
+                        {
+                            OpenSucceeded = open.Kind == SmartLinkOpenAnswerKind.Completed ? true : a.OpenSucceeded,
+                            QualifiedUdpAfter = attempt.QualifiedUdpAfter ?? a.QualifiedUdpAfter,
+                            End = SmartLinkAttemptEnd.Cancelled,
+                            EndDetail = Detail(why),
+                        })
+                        .WithMethodUsed(null);
+                    _world.Store(_record);
+                    _world.MethodInFlight(null);
+                    Cancelled = true;
+                    Ended = true;
+                    _world.Trace($"SmartLink leg: {attempt} was proven after the operator cancelled; it is torn down, not committed, and nothing more is tried");
+                    return false;
                 }
 
                 if (attempt.IsProven)

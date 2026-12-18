@@ -107,16 +107,41 @@ public sealed class RefusedTuneArrivalTests
     }
 
     [Fact]
-    public void A_single_refused_step_stays_silent()
+    public void A_single_refused_step_on_a_locked_slice_stays_silent()
     {
         AssertWindowless();
         // As a step refused on a locked slice always has: TuneTo answers false
-        // and the step returns without a word.
+        // and the step says nothing, unless the radio is transmitting (#1419,
+        // repair round 1: below).
         string src = Source("JJFlexWpf", "FreqOutHandlers.cs");
-        Assert.Contains("if (!TuneTo(newFreq)) return;", src, StringComparison.Ordinal);
+        Assert.Contains("if (!TuneTo(newFreq)) { SayStepRefusedWhileTransmitting(); return; }", src, StringComparison.Ordinal);
         string tuneTo = Method(src, "private bool TuneTo(");
         Assert.Contains("return Rig?.TuneAdmittedHere != false;", tuneTo, StringComparison.Ordinal);
         Assert.DoesNotContain("Speak", tuneTo, StringComparison.Ordinal);
+        string say = Method(src, "private void SayStepRefusedWhileTransmitting(");
+        Assert.Contains("if (Rig?.TuneRefusedBecause != FlexBase.TuneRefusal.Transmitting) return;", say, StringComparison.Ordinal);
+        Assert.Contains("SayTuneRefused(\"a tuning step\");", say, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// #1419, repair round 1: the bench of 2026-12-16 found the arrows refused
+    /// in silence while locked. A step refused while transmitting is said once
+    /// per press: a held arrow's key repeats (about every 30 to 50 ms after
+    /// the first half second) and a screen reader's synthesised pairs (about
+    /// 250 ms apart) stay one burst; a press after a pause is a new one.
+    /// </summary>
+    [Fact]
+    public void A_step_refused_while_transmitting_is_said_once_per_press_burst()
+    {
+        AssertWindowless();
+        long last = long.MinValue / 2;
+        Assert.True(FreqOutHandlers.StepRefusalStartsABurst(ref last, 10_000));    // the first press is said
+        Assert.False(FreqOutHandlers.StepRefusalStartsABurst(ref last, 10_500));   // the repeat delay
+        for (long t = 10_540; t < 14_000; t += 40)
+            Assert.False(FreqOutHandlers.StepRefusalStartsABurst(ref last, t));     // held: one burst however long
+        long next = last + FreqOutHandlers.StepRefusalBurstGapMs;
+        Assert.False(FreqOutHandlers.StepRefusalStartsABurst(ref last, next - 1));  // control: just inside the gap
+        Assert.True(FreqOutHandlers.StepRefusalStartsABurst(ref last, next - 1 + FreqOutHandlers.StepRefusalBurstGapMs));   // a new press
     }
 
     private static string Method(string src, string signature)

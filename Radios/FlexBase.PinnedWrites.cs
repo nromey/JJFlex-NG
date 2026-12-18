@@ -1,6 +1,8 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using Flex.Smoothlake.FlexLib;
 using JJTrace;
 
@@ -131,19 +133,59 @@ public partial class FlexBase
     /// write waits for this gate, so either the restore's bytes go first and the
     /// operator's follow them, or the restore sees the choice here and refuses.
     /// It must only read memory. Null for none.</param>
+    /// <param name="unkeyOfOurs">An unkey of our own carrier, or the clear of
+    /// our own CW queue: contention never refuses it, and "is another station
+    /// transmitting?" (<see cref="AnotherStationsCarrier"/>) is asked here,
+    /// for every such caller, before the step, at the transport's admission
+    /// and at the bytes (#1442, repair round 7), ahead of the caller's own
+    /// questions. Every own release goes through
+    /// <see cref="ReleaseOwnCarrier"/>, which also owes a release refused
+    /// this way.</param>
     internal string? StepOnPinnedTarget(Radio? radio, object? connection, Func<string?> step,
         Func<string?>? atTheWrite = null, Action<string>? onRefused = null, bool unkeyOfOurs = false,
-        Func<string?>? atTheBytes = null)
+        Func<string?>? atTheBytes = null) =>
+        StepOnPinnedTargetCore(radio, connection, step, atTheWrite, onRefused, unkeyOfOurs, atTheBytes, out _);
+
+    /// <summary>
+    /// <see cref="StepOnPinnedTarget"/>, telling the caller whether an unkey
+    /// of ours was refused because another station's carrier is up
+    /// (<paramref name="anotherStation"/>), so the release can be owed.
+    /// </summary>
+    private string? StepOnPinnedTargetCore(Radio? radio, object? connection, Func<string?> step,
+        Func<string?>? atTheWrite, Action<string>? onRefused, bool unkeyOfOurs, Func<string?>? atTheBytes,
+        out bool anotherStation)
     {
+        anotherStation = false;
         string? notTarget = PinnedTargetRefused(radio, connection);
         if (notTarget != null) return notTarget;
+        // Whose carrier it is, for every unkey of ours, at all three points
+        // (repair round 7). The flag is set by whichever point says so; the
+        // transport may ask on another thread (WriteAsync), hence the box.
+        var said = unkeyOfOurs ? new StrongBox<bool>() : null;
+        if (unkeyOfOurs)
+        {
+            string? theirs = AnotherStationsCarrier(radio!);
+            if (theirs != null) { anotherStation = true; return theirs; }
+            Func<string?> ask = () =>
+            {
+                string? why = AnotherStationsCarrier(radio!);
+                if (why != null) Volatile.Write(ref said!.Value, true);
+                return why;
+            };
+            var callerWrite = atTheWrite;
+            var callerBytes = atTheBytes;
+            atTheWrite = () => ask() ?? callerWrite?.Invoke();
+            atTheBytes = () => ask() ?? callerBytes?.Invoke();
+        }
         using var pin = CommandWritePin.Pin((CommandConnection)connection!, atTheWrite, onRefused, unkeyOfOurs, atTheBytes);
         var outer = t_stepPin;
         t_stepPin = pin;
         try
         {
             string? stepWhy = step();
-            return stepWhy ?? pin.Refusal;
+            string? result = stepWhy ?? pin.Refusal;
+            anotherStation = result != null && said != null && Volatile.Read(ref said.Value);
+            return result;
         }
         finally { t_stepPin = outer; }
     }
@@ -245,26 +287,37 @@ public partial class FlexBase
             return;
         }
         CancelSlicePlayback();
+        // A key-on not yet at its bytes is void, and one already there is
+        // written first; counted before this OFF is queued (#1419, repair
+        // rounds 2 and 3).
+        NoteKeyOffAsked();
         Radio? owner = a.Radio;
         object? connection = a.Connection;
         var offFor = LatestOwnKey;   // the key this release ends (round 12, F5)
-        q.Enqueue((FunctionDel)(() =>
+        long asked = TransmissionsAsked;   // an owed release ends only this key (#1442, repair round 8)
+        void Release()
         {
-            // Whose carrier it is, asked before AND at the transport write,
-            // under the reader's dispatch gate (repair round 6, Codex's B10).
-            // An unkey of ours: contention never refuses it (round 7, B11).
-            // The OFF is forced (repair round 8, MIGRATION.md item 22): it goes
-            // out whatever FlexLib's cache reads, so a receive report that landed
-            // while our ON was written cannot turn it into a no-op (Codex's #596
-            // B13). Our key counts as released only when the OFF really went.
+            // Whose carrier it is, asked before, at the transport's admission
+            // under the reader's dispatch gate (repair round 6, Codex's B10) and
+            // at the bytes (#1442, repair round 7), by ReleaseOwnCarrier for
+            // every release of ours. An unkey of ours: contention never refuses
+            // it (round 7, B11). The OFF is forced (repair round 8, MIGRATION.md
+            // item 22): it goes out whatever FlexLib's cache reads, so a receive
+            // report that landed while our ON was written cannot turn it into a
+            // no-op (Codex's #596 B13). Our key counts as released only when the
+            // OFF really went. Refused for another station's carrier, it is owed
+            // until the radio reports that carrier gone, unless a newer key of
+            // ours goes out first (round 9: one asked and never sent does not count).
             bool off = false;
             long offMark = 0;
-            string? why = WriteOnPinnedTarget(owner, connection, () => ForeignCarrier(owner!),
+            string? why = ReleaseOwnCarrier(owner, connection, "a send's own release (" + what + ")", null,
                 () => off = WriteOwnOff(owner!, r => r.SendMoxOff(), out offMark),
-                () => ForeignCarrier(owner!), unkeyOfOurs: true);
+                stillOwed: () => OwnKeyReleaseStillOwed(offFor),
+                again: Release, debtIdentity: offFor, transmissionsAtAsk: asked);
             if (why == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); return; }
             Tracing.TraceLine("TransmitAdmission: " + what + " NOT sent at its write - " + (why ?? "the transport did not take it"),
                 TraceLevel.Warning);
-        }), "Mox (a send's own release)");
+        }
+        q.Enqueue((FunctionDel)Release, "Mox (a send's own release)");
     }
 }

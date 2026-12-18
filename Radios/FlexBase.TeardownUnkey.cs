@@ -98,6 +98,173 @@ public partial class FlexBase
     private long _transmitWorkGeneration;
 
     /// <summary>
+    /// How many times a release of our key has been asked for (#1419, repair
+    /// round 2): an ordinary unkey, a send's own release, a teardown's. A
+    /// key-on reads it when it is asked and again at its write, and sends
+    /// nothing when it has moved: a key released, or refused and released by
+    /// the refusal watch, before its ON reached the radio must never key the
+    /// radio late. The fake transport showed exactly that, an <c>xmit 1</c>
+    /// written after the press had already ended, followed by its
+    /// <c>xmit 0</c>. The release itself is unchanged: it still goes out
+    /// whenever an ON of ours may be up.
+    /// </summary>
+    private long _keyOffAsks;
+
+    /// <summary>
+    /// The release of our key and a key-on's last admission are ONE decision
+    /// at the byte boundary (#1419, repair round 3; Codex's re-check found a
+    /// release that landed after the app's check and before the transport's
+    /// write gate still let <c>xmit 1</c> out ahead of its <c>xmit 0</c>).
+    /// A key-on asks <see cref="KeyOnAtTheBytes"/> under the transport's write
+    /// gate, immediately before its bytes, and a release counts itself under
+    /// this lock. So every release either comes before a key-on's question,
+    /// and that ON is never written, or after it, and that ON has begun: both
+    /// real adapters call their writer straight after the question, with
+    /// nothing between that can wait (TcpCommandCommunication.Write,
+    /// TlsCommandCommunication.Write). Once a release has returned, no ON for
+    /// an older request can BEGIN; an ON that had begun is followed by the
+    /// release's OFF, which the command queue runs after it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>What the release's wait is for, and what it cannot do</b> (#1419,
+    /// repair round 4; Codex's re-check held the writer past the bound). The
+    /// release waits up to <see cref="KeyReleaseWaitMs"/> for a begun ON's
+    /// writer to return, so in the ordinary case its bytes are out before the
+    /// release returns. A writer can stall for as long as the link does (the
+    /// socket's send buffer full), and nothing can take back a line handed to
+    /// it, so a release that waited until those bytes were out would wait
+    /// without bound on the thread that let go of the key. It does not: past
+    /// the bound it returns, the stalled ON's bytes reach the radio when the
+    /// link moves, and the release's OFF is the next key write behind them on
+    /// the same connection. That ON began before the release was counted;
+    /// nothing begins after it.
+    /// </para>
+    /// </remarks>
+    private readonly object _keyReleaseGate = new();
+
+    /// <summary>The managed thread whose key-on passed <see cref="KeyOnAtTheBytes"/> and has not finished writing; 0 for none.</summary>
+    private int _keyOnAtTheBytesThread;
+
+    /// <summary>
+    /// How long a release waits for a key-on already at its bytes. One command
+    /// line handed to the kernel takes microseconds; only a stalled link takes
+    /// longer, and then the release's OFF still follows that ON in the queue.
+    /// </summary>
+    internal static int KeyReleaseWaitMs = 250;
+
+    /// <summary>For tests: how many releases have waited for a key-on at its bytes.</summary>
+    internal int ReleasesThatWaitedForAKeyOn { get; private set; }
+
+    /// <summary>
+    /// For tests and the trace (repair round 4): how many releases returned
+    /// with a begun ON's writer still stalled past <see cref="KeyReleaseWaitMs"/>.
+    /// That ON began before the release was counted; its OFF follows it.
+    /// </summary>
+    internal int ReleasesPastAStalledKeyOn { get; private set; }
+
+    /// <summary>
+    /// For tests (repair round 4): key-ons that passed their question at the
+    /// bytes, that is, began. A release counted after one began is the only
+    /// kind that can find an ON still on its way.
+    /// </summary>
+    internal int KeyOnsBegun { get; private set; }
+
+    /// <summary>
+    /// A release of our key was asked for: every key-on asked before it and
+    /// not yet at its bytes is void, and one already at its bytes has begun
+    /// and is waited for up to <see cref="KeyReleaseWaitMs"/> (repair rounds 3
+    /// and 4; see <see cref="_keyReleaseGate"/>). Called BEFORE the release's OFF is
+    /// queued, so a receive the OFF provokes can never be read before the
+    /// release is counted (Codex's re-check: a prompt OFF raced the count).
+    /// </summary>
+    private void NoteKeyOffAsked()
+    {
+        lock (_keyReleaseGate)
+        {
+            Interlocked.Increment(ref _keyOffAsks);
+            int writer = _keyOnAtTheBytesThread;
+            // The key-on's own thread (a handler its setter raised) has nothing to wait for.
+            if (writer == 0 || writer == Environment.CurrentManagedThreadId) return;
+            ReleasesThatWaitedForAKeyOn++;
+            long until = Environment.TickCount64 + KeyReleaseWaitMs;
+            while (_keyOnAtTheBytesThread != 0)
+            {
+                long left = until - Environment.TickCount64;
+                if (left <= 0)
+                {
+                    // Bounded on purpose (repair round 4): the ON began before
+                    // this release was counted, and a stalled writer cannot be
+                    // waited out without bound on the releasing thread.
+                    ReleasesPastAStalledKeyOn++;
+                    Tracing.TraceLine("TransmitWork: a release waited " + KeyReleaseWaitMs + " ms for a key-on that had begun before it"
+                        + " and whose writer is stalled, and went on; that ON's OFF is the next key write behind it, and no older"
+                        + " key-on can begin after this release", TraceLevel.Warning);
+                    return;
+                }
+                System.Threading.Monitor.Wait(_keyReleaseGate, (int)left);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A key-on's question at its bytes (repair round 3), asked under the
+    /// transport's write gate immediately before the writer
+    /// (<c>CommandWritePin.AtTheBytes</c>): null to write, when no release has
+    /// been asked since <paramref name="offAsksAtKey"/>, and then the key-on is
+    /// marked as at its bytes until <see cref="KeyOnBytesDone"/>. Reads memory
+    /// and takes only <see cref="_keyReleaseGate"/>, which no holder keeps
+    /// across a wait for the write gate.
+    /// </summary>
+    private string KeyOnAtTheBytes(long offAsksAtKey)
+    {
+        lock (_keyReleaseGate)
+        {
+            if (Volatile.Read(ref _keyOffAsks) != offAsksAtKey)
+                return "a release of our key was asked before its bytes went out";
+            // From here the ON has begun: the adapter calls its writer next.
+            _keyOnAtTheBytesThread = Environment.CurrentManagedThreadId;
+            KeyOnsBegun++;
+            return null;
+        }
+    }
+
+    /// <summary>The key-on at its bytes has finished, written or not: a release waiting for it goes on.</summary>
+    private void KeyOnBytesDone()
+    {
+        lock (_keyReleaseGate)
+        {
+            if (_keyOnAtTheBytesThread == 0) return;
+            _keyOnAtTheBytesThread = 0;
+            System.Threading.Monitor.PulseAll(_keyReleaseGate);
+        }
+    }
+
+    /// <summary>The count a key-on carries from its ask to its write.</summary>
+    private long KeyOffAsksNow => Volatile.Read(ref _keyOffAsks);
+
+    /// <summary>
+    /// How many releases of our key have been asked for so far (#1419, repair
+    /// round 2). A caller that keeps the count from its own key can tell a
+    /// carrier that fell because we let go of it (a kill, a send's release, a
+    /// teardown) from one the radio ended on its own.
+    /// </summary>
+    public long KeyReleasesAsked => KeyOffAsksNow;
+
+    /// <summary>
+    /// True, with a trace, when a release was asked after this key-on and
+    /// before its write: the key is over before it began, so it is not sent.
+    /// </summary>
+    private bool KeyOnReleasedBeforeItsWrite(long offAsksAtKey, string what)
+    {
+        long now = KeyOffAsksNow;
+        if (now == offAsksAtKey) return false;
+        Tracing.TraceLine("TransmitWork: " + what + " was released before it reached the radio (release asks "
+            + offAsksAtKey + ", now " + now + "); its ON was not sent", TraceLevel.Info);
+        return true;
+    }
+
+    /// <summary>
     /// This client's own <c>xmit 1</c> has gone out and no <c>xmit 0</c> after
     /// it: our key request is in flight or up. Set where the write is made.
     /// </summary>
@@ -129,7 +296,8 @@ public partial class FlexBase
     /// <see cref="RevokeAdmittedTransmitWork"/> takes too, so once a revocation
     /// returns, no work admitted before it is part-way to the radio.
     /// </summary>
-    private bool SendIfStillAdmitted(long generation, Radio owner, object connection, string what, Action send)
+    private bool SendIfStillAdmitted(long generation, Radio owner, object connection, string what, Action send,
+        Func<string> atTheBytes = null, Action<string> onRefused = null)
     {
         lock (_transmitWorkGate)
         {
@@ -138,7 +306,10 @@ public partial class FlexBase
             // new connection waits for it, and work admitted with no radio is
             // never upgraded into authority over one attached later (Codex's
             // #596 re-check: the no-radio admission keyed a later radio).
-            string why = WriteOnPinnedTarget(owner, connection, null, send);
+            // A key-on also asks at its bytes whether it was released (#1419,
+            // repair round 3).
+            string why = StepOnPinnedTarget(owner, connection, () => { send(); return null; },
+                onRefused: onRefused, atTheBytes: atTheBytes);
             if (why == null) return true;
             Tracing.TraceLine("TransmitWork: " + what + " was dropped, not sent - " + why, TraceLevel.Warning);
             return false;
@@ -361,7 +532,12 @@ public partial class FlexBase
     /// No when the radio or its command connection is no longer the one the
     /// unkey was asked on, or when another client is the one transmitting
     /// (#686). Zero means no client is transmitting, and then an unkey can
-    /// touch no one else's carrier.
+    /// touch no one else's carrier. Every caller is an own release made
+    /// through <see cref="ReleaseOwnCarrier"/>, which asks
+    /// <see cref="AnotherStationsCarrier"/> before this, at the transport's
+    /// admission and at the bytes, and owes a release it refuses (#1442,
+    /// repair round 7); this asks the same question, so the two cannot
+    /// disagree, and traces the identity refusals.
     /// </summary>
     private bool OurCarrierToUnkey(Radio owner, object connection, string what)
     {
@@ -378,7 +554,7 @@ public partial class FlexBase
                 TraceLevel.Info);
             return false;
         }
-        string foreign = ForeignCarrier(radio);
+        string foreign = AnotherStationsCarrier(radio);
         if (foreign != null)
         {
             Tracing.TraceLine("Teardown unkey (" + what + "): not sent; " + foreign, TraceLevel.Warning);
@@ -402,25 +578,32 @@ public partial class FlexBase
     /// </summary>
     public void UnkeyOwnCarrier(string why)
     {
+        NoteKeyOffAsked();   // a key-on not yet written is void (#1419, repair round 2)
         CancelSlicePlayback();
         Radio owner = theRadio;
         object connection = owner?.CurrentCommandConnection;
         var offFor = LatestOwnKey;   // the key this unkey ends (round 12, F5)
-        q.Enqueue((FunctionDel)(() =>
+        long asked = TransmissionsAsked;   // an owed release ends only this key (#1442, repair round 8)
+        void Unkey()
         {
-            // Ownership checked with the write (repair round 5, rule 1).
-            // Forced, and retired only when it really went (round 8, #596 B13).
+            // Ownership checked with the write (repair round 5, rule 1), and at
+            // the bytes (#1442, repair round 7), by ReleaseOwnCarrier. Forced,
+            // and retired only when it really went (round 8, #596 B13). Refused
+            // for another station's carrier, it is owed until that carrier is
+            // reported gone, unless a newer key of ours goes out first (round 9).
             bool off = false;
             long offMark = 0;
-            string refused = WriteOnPinnedTarget(owner, connection,
+            string refused = ReleaseOwnCarrier(owner, connection, "the own-carrier unkey (" + why + ")",
                 () => OurCarrierToUnkey(owner, connection, why) ? null : NotOurs,
                 () => off = WriteOwnOff(owner, r => r.SendMoxOff(), out offMark),
-                () => ForeignCarrier(owner), unkeyOfOurs: true);
+                stillOwed: () => OwnKeyReleaseStillOwed(offFor),
+                again: Unkey, debtIdentity: offFor, transmissionsAtAsk: asked);
             if (refused == null && off) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); return; }
             refused ??= "the transport did not take it";
             if (refused != NotOurs)
                 Tracing.TraceLine("Teardown unkey (" + why + "): not sent; " + refused, TraceLevel.Info);
-        }), "Mox (own carrier only)");
+        }
+        q.Enqueue((FunctionDel)Unkey, "Mox (own carrier only)");
     }
 
     /// <summary>
@@ -565,14 +748,25 @@ public partial class FlexBase
     {
         Radio owner = radio;
         object connection = radio.CurrentCommandConnection;
-        q.Enqueue((FunctionDel)(() =>
+        long sends = Interlocked.Read(ref _cwSends);
+        long clears = Interlocked.Read(ref _cwClearsWritten);
+        void Clear()
         {
-            string refused = WriteOnPinnedTarget(owner, connection,
-                () => OurCarrierToUnkey(owner, connection, "the CW queue") ? null : NotOurs, () => cwx?.ClearBuffer(),
-                () => ForeignCarrier(owner), unkeyOfOurs: true);
+            // Through the one own-release helper (#1442, repair round 7): asked
+            // before, at the transport's admission and at the bytes, and owed
+            // while another station's carrier refuses it and this connection
+            // still has CW of ours to clear: once per connection (the newest
+            // clear's, round 9), and not once new CW text or another clear has
+            // gone out after it (repair rounds 8 and 9).
+            string refused = ReleaseOwnCarrier(owner, connection, "the clear of our CW queue",
+                () => OurCarrierToUnkey(owner, connection, "the CW queue") ? null : NotOurs,
+                () => { int before = PinnedWritesSoFar; cwx?.ClearBuffer(); if (PinnedWritesSoFar > before) Interlocked.Increment(ref _cwClearsWritten); },
+                stillOwed: () => OwnCwClearStillOwed(sends, clears),
+                again: Clear, debtIdentity: CwClearDebt, endsACarrier: false);
             if (refused != null && refused != NotOurs)
                 Tracing.TraceLine("Teardown unkey (the CW queue): not sent; " + refused, TraceLevel.Info);
-        }), "CWX clear (own carrier only)");
+        }
+        q.Enqueue((FunctionDel)Clear, "the CW queue's clear (own carrier only)");
     }
 
     /// <summary>

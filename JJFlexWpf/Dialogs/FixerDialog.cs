@@ -1701,8 +1701,11 @@ document.addEventListener('keydown', function (e) {
         FlexBase? rig = null;
         try { rig = _radio(); } catch { }
 
-        TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);
-        TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
+        // Our own release (#1442, repair round 8): it never goes out over
+        // another station's carrier. When a check is armed, Request below is
+        // the emergency kill, and that one asks nothing.
+        TransmitKillSwitch.ReleaseCarrier(rig, TransmitKillSwitch.Carrier.Tune);
+        TransmitKillSwitch.ReleaseCarrier(rig, TransmitKillSwitch.Carrier.Mox);
         TransmitKillSwitch.Request(TransmitKillSwitch.Source.HostRequest);
 
         _gate.NoteUnkeyed();

@@ -1282,13 +1282,7 @@ namespace Radios
                 || connectResult == SmartLinkConnectResult.AuthFailed)
             {
                 Tracing.TraceLine($"setupRemote: {connectResult}; cycling WAN session and retrying with current sign-in ({sw.ElapsedMilliseconds}ms)", TraceLevel.Warning);
-                CycleWanSession("connect failed — possible stale pre-existing session");
-                if (_currentAccount != null)
-                {
-                    string silentJwt = GetJwtFromSavedAccount(_currentAccount, allowInteractiveLogin: false);
-                    if (!string.IsNullOrEmpty(silentJwt)) jwt = silentJwt;
-                }
-                connectResult = ConnectToSmartLink(jwt);
+                connectResult = CycleAndRetrySmartLink(ref jwt);
                 rv = connectResult == SmartLinkConnectResult.Success;
                 Tracing.TraceLine($"setupRemote: cycled retry returned {connectResult} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                 if (connectResult == SmartLinkConnectResult.NoRadios)
@@ -1613,13 +1607,15 @@ namespace Radios
         /// What <see cref="TryAutoConnect"/> does once its SmartLink leg has
         /// failed (#1244). A sign-in the operator cancelled STOPS the walk,
         /// saying nothing more: no "could not reach" and no next leg, so no
-        /// final verdict either. Otherwise the walk goes on as it always has,
-        /// saying "could not reach" only when another leg follows and the
-        /// operator has not cancelled the connect. Pure.
+        /// final verdict either. So does Escape on the Connecting window, on
+        /// any leg (#1405, repair round 2): on the last leg it used to go on to
+        /// the chain's "could not connect". Otherwise the walk goes on as it
+        /// always has, saying "could not reach" only when another leg follows.
+        /// Pure.
         /// </summary>
         internal static (bool stop, bool sayUnreachable) AutoConnectAfterSmartLinkLegFailed(
             bool signInCancelled, bool cancelRequested, bool lastLeg)
-            => signInCancelled ? (true, false) : (false, !lastLeg && !cancelRequested);
+            => signInCancelled || cancelRequested ? (true, false) : (false, !lastLeg);
 
         /// <summary>
         /// A registration command that got no token (#1244): Skipped when the
@@ -2511,6 +2507,47 @@ namespace Radios
         /// </summary>
         internal static int ListWaitFor(bool reusedAndAlreadyRegistered, int reusedSessionListWaitMs)
             => reusedAndAlreadyRegistered ? reusedSessionListWaitMs : FreshSessionListWaitMs;
+
+        /// <summary>
+        /// The first medicine for a SmartLink connect that failed (moved here
+        /// out of setupRemote for #1405, unchanged, so the startup auto-connect
+        /// takes the same one): cycle the WAN session, refresh the sign-in
+        /// silently when an account is held, and connect again. The retry dials
+        /// a fresh session, so it gets the full list wait. Most non-auth
+        /// failures here are the pre-existing-session trap: the server sends
+        /// the radio list once per TLS session, so a connect over a live
+        /// session can time out without any credential being wrong (Noel,
+        /// 2026-08-06, trace 203418). The silent refresh is also the right
+        /// first answer to AuthFailed: an expired id_token refreshes with no
+        /// form. Speaks nothing; the caller owns its sentences.
+        /// </summary>
+        /// <param name="jwt">The sign-in to retry with; replaced by the silent
+        /// refresh's when that gives one.</param>
+        private SmartLinkConnectResult CycleAndRetrySmartLink(ref string jwt, Func<bool> cancelled = null)
+        {
+            // A caller that can be cancelled (the startup auto-connect, #1405
+            // repair round 1) is asked before the cycle and again after the
+            // silent sign-in work, so an Escape pressed during the first wait
+            // never dials a new session. Answered ConnectFailed; the caller
+            // reads its own cancel and says nothing more.
+            if (cancelled?.Invoke() == true)
+            {
+                Tracing.TraceLine("CycleAndRetrySmartLink: cancelled by the operator; no cycle and no second dial", TraceLevel.Info);
+                return SmartLinkConnectResult.ConnectFailed;
+            }
+            CycleWanSession("connect failed — possible stale pre-existing session");
+            if (_currentAccount != null)
+            {
+                string silentJwt = GetJwtFromSavedAccount(_currentAccount, allowInteractiveLogin: false);
+                if (!string.IsNullOrEmpty(silentJwt)) jwt = silentJwt;
+            }
+            if (cancelled?.Invoke() == true)
+            {
+                Tracing.TraceLine("CycleAndRetrySmartLink: cancelled by the operator after the cycle; no second dial", TraceLevel.Info);
+                return SmartLinkConnectResult.ConnectFailed;
+            }
+            return ConnectToSmartLink(jwt);
+        }
 
         /// <summary>
         /// Connects to SmartLink server with the given JWT.

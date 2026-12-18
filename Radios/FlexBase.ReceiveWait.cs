@@ -142,6 +142,24 @@ namespace Radios
             internal const int Asked = 0, OnWritten = 1, NeverWentState = 2, OffWritten = 3;
             private int _state;
             private long _offMark;
+            private long _onMark;
+
+            /// <summary>
+            /// The interlock report sequence when this key's ON was written
+            /// (the writer returned), or, for a key that continues an earlier
+            /// carrier of ours, that carrier's (#1419, repair round 3). A
+            /// Transmitting report numbered after it answers this key; one from
+            /// before it is a carrier still reported from before. Zero until the
+            /// ON is written.
+            /// </summary>
+            internal long OnMark => Interlocked.Read(ref _onMark);
+
+            /// <summary>The ON mark of the carrier this key would continue: its own when its ON went out, else its predecessor's.</summary>
+            internal long CarrierOnMark => State switch
+            {
+                OnWritten or OffWritten => OnMark,
+                _ => Previous?.CarrierOnMark ?? 0,
+            };
             private CommandConnection? _connection;
 
             internal OwnKey(long origin, OwnKey? previous = null, CommandConnection? askedOn = null)
@@ -184,8 +202,9 @@ namespace Radios
             /// <summary>The command connection its ON was written on; null until then.</summary>
             internal CommandConnection? Connection => Volatile.Read(ref _connection);
 
-            internal bool NoteOnWritten(CommandConnection? connection)
+            internal bool NoteOnWritten(CommandConnection? connection, long onMark = 0)
             {
+                Interlocked.Exchange(ref _onMark, onMark);
                 Volatile.Write(ref _connection, connection);
                 bool moved = Interlocked.CompareExchange(ref _state, OnWritten, Asked) == Asked;
                 Volatile.Write(ref _previous, null);

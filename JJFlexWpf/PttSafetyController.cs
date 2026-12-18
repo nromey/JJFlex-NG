@@ -163,6 +163,13 @@ namespace JJFlexWpf
         internal void SpeakKeyingLineLate()
         {
             if (State != PttState.PttHold || !_config.SpeechEnabled || CheckNarratesThisKeying) return;
+            // Still waiting for the radio's report (#1419): the line is said
+            // then, no longer quieted, rather than now ahead of the radio.
+            if (_keyingLineOwed is { } owed && owed.Keying == Keyings)
+            {
+                owed.Quiet = false;
+                return;
+            }
             ScreenReaderOutput.Speak(TransmittingWords(), VerbosityLevel.Critical, interrupt: false);
         }
 
@@ -667,7 +674,11 @@ namespace JJFlexWpf
         /// radio's own timeout or another client dropped must not leave a flag
         /// standing that would hide the next off-to-on edge.
         /// </summary>
-        public void NoteRadioTransmit(bool on)
+        /// <param name="on">The radio's transmit state, following FlexLib's Mox.</param>
+        /// <param name="rise">For a rise, what it was, judged on the thread that
+        /// raised it (<see cref="Radios.FlexBase.JudgeCarrierRise"/>); without
+        /// one, a rise plays no transmit beep of its own (#1392).</param>
+        public void NoteRadioTransmit(bool on, Radios.FlexBase.CarrierRise rise = default)
         {
             _radioReportsTransmit = on;
             // The radio says it keyed: a VOX send's rising tri-tone, owed to
@@ -676,10 +687,151 @@ namespace JJFlexWpf
             // the moment our own software key is withdrawn while a hand mic or
             // foot switch still holds the carrier (Codex's second re-check,
             // B1). The falling tone waits for real receive instead.
-            if (on) RadioKeyedForOwedStartTone();
+            bool owedPaid = on && RadioKeyedForOwedStartTone();
+            // Otherwise, a transmission this station's radio started on its own
+            // (VOX, a foot switch, a hand mic) gets the same beep as one we key
+            // (#1392, Noel 2026-12-12).
+            if (on && !owedPaid) RadioKeyedItselfTone(rise);
             if (!on) { _tuneCarrierOn = false; _atuTuning = false; }
             NoteRf();
         }
+
+        /// <summary>
+        /// The transmit beep for a transmission this station's radio keyed
+        /// itself (#1392): VOX, a foot switch or a hand microphone. The same
+        /// rising tone push to talk plays, in the family it would choose (the
+        /// three notes when the carrier goes out on a slice other than the
+        /// selected one), under the same chirp switch; its falling tone is owed
+        /// to the radio's real receive, as every falling cue is (ruled
+        /// 2026-11-04), never to FlexLib's Mox falling.
+        /// </summary>
+        /// <remarks>
+        /// Never on the momentary Mox inside an unkey (#957: every unkey of
+        /// ours on the 8600 reports one), never on our own key's echo, never on
+        /// another station's carrier (that has its own notice), and never on a
+        /// rise nobody judged. A carrier nothing explains (no hardware source,
+        /// VOX off) gets no beep either: the tone claims "the radio went to
+        /// transmit on its own", and that claim needs a cause.
+        /// </remarks>
+        private void RadioKeyedItselfTone(Radios.FlexBase.CarrierRise rise)
+        {
+            // A rise judged another station's is settled too (#1392, repair
+            // round 2, Codex's re-check): the handle it was judged on can be the
+            // PREVIOUS carrier's, still cached at Ready, while this line goes
+            // on to name our own. The settled decision asks the parsed line.
+            if (rise.Kind is not (Radios.FlexBase.CarrierRiseKind.NotAsked or Radios.FlexBase.CarrierRiseKind.AnotherStation)) return;
+            if (OurOwnTransmitActivity()) return;
+            // The rest is judged from the COMPLETED status line, a moment after
+            // the rise (#1392, repair round 1). FlexLib raises Mox inside the
+            // interlock line's state token, and when that token comes before
+            // tx_client_handle and source, the owner and the cause read at the
+            // rise are the previous line's: another station's carrier read as
+            // ours (with the handle still zero), and a hardware press read with
+            // no source yet. The unkey judgement stays at the rise, where it
+            // must be (#957); only owner and cause wait.
+            TimeSpan settle = SelfKeyedSettle;
+            if (settle <= TimeSpan.Zero) { DecideRadioKeyedItself(rise); return; }
+            System.Threading.Tasks.Task.Delay(settle).ContinueWith(_ => DecideRadioKeyedItself(rise),
+                System.Threading.Tasks.TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// How long after a carrier rise nobody of ours asked for its owner and
+        /// cause are read (#1392, repair round 1): long enough for the radio's
+        /// interlock line to have been parsed whole, which takes microseconds,
+        /// and short enough that the beep still marks the rise. Tests set zero
+        /// to decide on the spot.
+        /// </summary>
+        internal TimeSpan SelfKeyedSettle { get; set; } = DefaultSelfKeyedSettle;
+
+        /// <summary>The settle production uses.</summary>
+        internal static readonly TimeSpan DefaultSelfKeyedSettle = TimeSpan.FromMilliseconds(60);
+
+        private int _selfKeyedDecisions;
+
+        /// <summary>For tests: how many settled decisions about a radio-keyed carrier have finished, beep or not.</summary>
+        internal int SelfKeyedDecisions => Volatile.Read(ref _selfKeyedDecisions);
+
+        /// <summary>This controller's own RF, whatever the rig's record says: its own key, a send or check it watches, the tune carrier, the tuner.</summary>
+        private bool OurOwnTransmitActivity()
+        {
+            if (State != PttState.Idle || _rfCommandedOn || _externalWatchers > 0 || _tuneCarrierOn || _atuTuning)
+            {
+                Tracing.TraceLine("PTT: a carrier rise during our own transmit activity; no second transmit beep", TraceLevel.Info);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>The settled half of <see cref="RadioKeyedItselfTone"/>: owner and cause, from the parsed line. Any thread.</summary>
+        private void DecideRadioKeyedItself(Radios.FlexBase.CarrierRise rise)
+        {
+            try { lock (_selfKeyedGate) DecideRadioKeyedItselfCore(rise); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("PTT: a radio-keyed carrier could not be judged (" + ex.GetType().Name + "); no transmit beep", TraceLevel.Warning);
+            }
+            finally { Interlocked.Increment(ref _selfKeyedDecisions); }
+        }
+
+        private void DecideRadioKeyedItselfCore(Radios.FlexBase.CarrierRise rise)
+        {
+            if (OurOwnTransmitActivity()) return;
+            Radios.FlexBase? rig = null;
+            try { rig = _getRigControl(); } catch { }
+            // A rise judged another station's is overturned only when the
+            // parsed line now names a handle that is not another client's
+            // (repair round 2): the stale handle of the previous carrier.
+            if (rise.Kind == Radios.FlexBase.CarrierRiseKind.AnotherStation)
+            {
+                bool stillForeign;
+                try { stillForeign = rig == null || rig.ReadTuneStanding().AnotherClient; }
+                catch { stillForeign = true; }
+                if (stillForeign)
+                {
+                    Tracing.TraceLine("PTT: the carrier the radio reported is still another station's after its line; no transmit beep", TraceLevel.Info);
+                    return;
+                }
+                Tracing.TraceLine("PTT: a rise judged on another station's cached handle; its line names this station, so it is judged again", TraceLevel.Info);
+            }
+            // Still the carrier that rose: up, and no newer rise since.
+            if (rig == null || !rig.Transmit || rig.LastCarrierOrigin != rise.Origin)
+            {
+                Tracing.TraceLine("PTT: the radio's carrier ended, or another rose, before its owner was read; no transmit beep", TraceLevel.Info);
+                return;
+            }
+            // Another station's carrier, read from the line that reported the
+            // rise (#1392, repair round 1): its own notice, no transmit beep.
+            if (AnotherStationTransmitting(rig))
+            {
+                Tracing.TraceLine("PTT: the carrier the radio reported is another station's (its handle arrived after the rise); no transmit beep", TraceLevel.Info);
+                return;
+            }
+            string? cause = rig.WhatKeyedThisStation();
+            if (cause == null)
+            {
+                Tracing.TraceLine("PTT: the radio reported a carrier no key of ours asked for, with no hardware source"
+                    + " and VOX off; no transmit beep", TraceLevel.Info);
+                return;
+            }
+            if (!_config.ChirpEnabled)
+            {
+                Tracing.TraceLine("PTT: the radio keyed itself (" + cause + "); the transmit beep is off", TraceLevel.Info);
+                return;
+            }
+            bool elsewhere = Radios.TransmitSliceNotice.PlaysTones(rig, _config.ChirpEnabled);
+            Tracing.TraceLine("PTT: the radio keyed itself (" + cause + "); the transmit "
+                + (elsewhere ? "three-note tone" : "beep") + " plays and its falling tone is owed to real receive", TraceLevel.Info);
+            Interlocked.Increment(ref _radioKeyedStartTonesPlayed);
+            if (elsewhere) EarconPlayer.TxElsewhereStartTone();
+            else EarconPlayer.TxStartTone();
+            OweStopToneAtRealReceive(elsewhere ? FallingTone.Elsewhere : FallingTone.Chirp, origin: rise.Origin);
+        }
+
+        private int _radioKeyedStartTonesPlayed;
+
+        /// <summary>For tests: how many rising tones a transmission the radio keyed itself has played.</summary>
+        internal int RadioKeyedStartTonesPlayed => Volatile.Read(ref _radioKeyedStartTonesPlayed);
 
         /// <summary>The operator's tune carrier (Ctrl+Shift+T, the Transmit menu, the Tune button) went up or down.</summary>
         public void NoteTuneCarrier(bool on) { _tuneCarrierOn = on; NoteRf(); }
@@ -917,8 +1069,14 @@ namespace JJFlexWpf
             if (State == PttState.Idle)
                 return null;
 
+            // Requested, not yet reported (#1419, repair round 4; Codex's
+            // re-check): until the radio has reported transmitting for this
+            // press, the status says the key is asked for and not reported,
+            // never "transmitting". After the report, as before. A key with no
+            // radio watch to wait on keeps the old words.
+            bool unconfirmed = KeyingUnconfirmed;
             if (State == PttState.PttHold)
-                return Lexicon.Get("audio.ptt.status_hold");
+                return Lexicon.Get(unconfirmed ? "audio.ptt.status_hold_unconfirmed" : "audio.ptt.status_hold");
 
             // Locked or warning states — calculate time remaining
             var elapsed = _lockClock.ElapsedSeconds(Environment.TickCount64);
@@ -945,8 +1103,20 @@ namespace JJFlexWpf
                 timeLeft = Lexicon.Get("audio.ptt.remaining_seconds", ("seconds", (int)remaining));
             }
 
-            return Lexicon.Get("audio.ptt.status_locked", ("timeLeft", timeLeft));
+            return Lexicon.Get(unconfirmed ? "audio.ptt.status_locked_unconfirmed" : "audio.ptt.status_locked", ("timeLeft", timeLeft));
         }
+
+        /// <summary>
+        /// The keying now is one whose line waited for the radio's report, and
+        /// the radio has not yet reported transmitting for it (#1419, repair
+        /// round 4). False when the key had no radio watch to wait on (the old
+        /// words stand) and once it is confirmed.
+        /// </summary>
+        internal bool KeyingUnconfirmed =>
+            State != PttState.Idle && _keyingAskedTheRadio == Keyings && ConfirmedKeying != Keyings;
+
+        /// <summary>The keying whose line was made to wait for the radio's report, 0 for none.</summary>
+        private int _keyingAskedTheRadio;
 
         private bool CanTransmit()
         {
@@ -1044,18 +1214,43 @@ namespace JJFlexWpf
         /// transmission by construction, and a future state that calls this
         /// cannot start a new episode by accident.
         /// </summary>
-        private void SetTx(bool on)
+        private void SetTx(bool on) => SetTx(on, safetyStop: false);
+
+        /// <param name="safetyStop">A hard kill or a reflected-power cut
+        /// (#1442, repair round 8): the one unkey here that is DELIBERATELY
+        /// UNCONDITIONAL, through <see cref="TransmitKillSwitch.DropCarrier"/>,
+        /// because a stop for safety must work over a radio report we cannot
+        /// trust. Every other unkey is our own release, which the rig refuses,
+        /// then owes, while another station's carrier is up.</param>
+        private void SetTx(bool on, bool safetyStop)
         {
             _rfCommandedOn = on;
             NoteRf();
             var rig = _getRigControl();
             if (rig == null) return;
-            // A release at teardown or at a dropped connection unkeys only
-            // this client's own carrier, checked as the write goes out (#596
-            // N1, #861 B2; Codex's re-check). Every other unkey stays the
-            // unconditional one.
-            if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
+            // The releases asked so far, as our key goes out (#1419, repair
+            // round 2): a later one means the carrier fell because something
+            // let go of our key, not because the radio ended it.
+            if (on) { try { _releasesAtKey = rig.KeyReleasesAsked; } catch { _releasesAtKey = null; } }
+            // A safety stop asks nothing (the named list in
+            // OwnReleaseInventoryTests). A release at teardown or at a dropped
+            // connection unkeys only this client's own carrier on the
+            // connection it was asked on (#596 N1, #861 B2). Every other unkey
+            // is the setter's, our own release on the current connection
+            // (#1442, repair round 8).
+            if (!on && safetyStop) TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
+            else if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
             else rig.Transmit = on;
+        }
+
+        /// <summary>The rig's release count when our key last went out; null when it could not be read.</summary>
+        private long? _releasesAtKey;
+
+        /// <summary>A release of our key was asked for since it went out: a kill, a send's release, a teardown (#1419, repair round 2).</summary>
+        private bool ReleaseAskedSinceOurKey()
+        {
+            try { return _releasesAtKey is { } at && _getRigControl() is { } rig && rig.KeyReleasesAsked != at; }
+            catch { return false; }
         }
 
         /// <summary>While set, <see cref="SetTx"/>'s unkey is <see cref="FlexBase.UnkeyOwnCarrier"/>.</summary>
@@ -1135,6 +1330,12 @@ namespace JJFlexWpf
                 return;
             }
 
+            // The radio already says it will not transmit here (#1419, ruled by
+            // Noel 2026-12-16 13:59): refused at the press, with the radio's
+            // reason, and no key is sent at all. Only from Idle, like its
+            // neighbours; a held key is latched, as the watch's release is.
+            if (State == PttState.Idle && RefuseFromTheRadiosReading("push to talk", held: true)) return;
+
             if (State == PttState.Idle)
             {
                 _pttDownTicks = Stopwatch.GetTimestamp();   // #216, see NotePttRelease
@@ -1142,15 +1343,26 @@ namespace JJFlexWpf
                 State = PttState.PttHold;
                 // Every owed falling tone is void BEFORE the key is asked for
                 // (repair round 5, Codex's #863 N2): a payment already under
-                // way finishes first, and none starts after.
-                ForgetEdgeTones();
+                // way finishes first, and none starts after. One the radio's
+                // own over still holds is kept aside (#1392, repair round 1).
+                SetEdgeTonesAsideForOurKey();
+                // The radio may still refuse this key (#1419). Opened BEFORE the
+                // write, so a warning the radio sends at once is held for this
+                // watch and not said beside it (repair round 1).
+                OpenRadioRefusalWatch();
                 SetTx(true);   // RF off to on: a new transmission, and every sentence about the last one's end is now history
                 NoteKeyOrigin();
                 StartFreshAudioSample();
+                // The tone acknowledges the press at once; "Transmitting" and the
+                // status wait for the radio's own report (#1419, ruled 2026-12-16
+                // 13:59), except with no radio to ask.
                 KeyDownTone();
-                _updateStatusDisplay?.Invoke(Lexicon.Get("audio.ptt.display_transmitting"));
-                SpeakKeyDownFirstLine(TransmittingWords(), quietLine);
-                if (!CheckNarratesThisKeying) SpeakKeyDownExtra();
+                if (!KeyingLineWaitsForTheRadio(quietLine))
+                {
+                    _updateStatusDisplay?.Invoke(Lexicon.Get("audio.ptt.display_transmitting"));
+                    SpeakKeyDownFirstLine(TransmittingWords(), quietLine);
+                    if (!CheckNarratesThisKeying) SpeakKeyDownExtra();
+                }
                 _healthReflectedWarned = false;
                 _reflectedRun.Reset();
                 _healthTxSeconds = 0;
@@ -1232,6 +1444,11 @@ namespace JJFlexWpf
             // check's own key is left to the check's start path (#910).
             if (State == PttState.Idle && !_keyingForCheck
                 && RefuseWhileAnotherStationTransmits("the lock key")) return;
+
+            // The radio already says it will not transmit here (#1419, ruled by
+            // Noel 2026-12-16 13:59): refused at the press, no key sent. A
+            // check's own key too: it then sees nothing keyed and rolls back.
+            if (State == PttState.Idle && RefuseFromTheRadiosReading("the lock key", held: false)) return;
 
             if (State == PttState.Idle || State == PttState.PttHold)
             {
@@ -1380,14 +1597,52 @@ namespace JJFlexWpf
         private void KeyDownTone()
         {
             _keyedElsewhere = Radios.TransmitSliceNotice.PlaysTones(_getRigControl(), _config.ChirpEnabled);
+            // Whether the press joined an over the radio already sounded, read
+            // where the press first set the owed tones aside (repair round 2).
+            bool joined = _pressJoinedOver;
+            _pressJoinedOver = false;
             // This key owns its own key-up tone now, whatever a taken-over
-            // send or a VOX send owed (#863 R3).
-            ForgetEdgeTones();
+            // send or a VOX send owed (#863 R3); a radio over's is kept aside
+            // until this key is known to have gone out (#1392, repair round 1).
+            ForgetEdgeTones(carryRadioOver: true);
             // A key on the selected slice ends a remembered split, whichever
             // door it came through (#863, Codex's re-check F1).
             try { Radios.TransmitSliceNotice.KeyedWithoutNotice(_getRigControl()); } catch { }
+            // Our press joined a transmission the radio already holds and has
+            // already sounded (a hand microphone, a foot switch, VOX): one
+            // carrier, one rising tone (#1392, repair round 2, Codex's re-check).
+            if (joined)
+            {
+                Tracing.TraceLine("PTT: our key joins a transmission the radio already holds and has already sounded;"
+                    + " no second rising tone", TraceLevel.Info);
+                return;
+            }
+            if (_keyedElsewhere || _config.ChirpEnabled) KeyDownTonesPlayed++;
             if (_keyedElsewhere) EarconPlayer.TxElsewhereStartTone();
             else if (_config.ChirpEnabled) EarconPlayer.TxStartTone();
+        }
+
+        /// <summary>For tests: how many rising tones this controller's own keys played.</summary>
+        internal int KeyDownTonesPlayed { get; private set; }
+
+        /// <summary>Serialises the settled self-keyed decision with this controller's own key-down (#1392, repair round 2).</summary>
+        private readonly object _selfKeyedGate = new();
+
+        /// <summary>The press now keying found an over the radio holds and already sounded (#1392, repair round 2).</summary>
+        private bool _pressJoinedOver;
+
+        /// <summary>
+        /// A new key of ours sets every owed edge tone aside, BEFORE the key is
+        /// asked for (#863 N2), serialised with the settled decision about a
+        /// carrier the radio keyed itself (#1392, repair round 2, Codex's
+        /// re-check): that decision has either finished, so its rising tone has
+        /// played and its falling tone is owed and kept aside here, or it runs
+        /// after this, finds our key and stays silent. A debt is never
+        /// registered between the two, where the release would lose it.
+        /// </summary>
+        private void SetEdgeTonesAsideForOurKey()
+        {
+            lock (_selfKeyedGate) _pressJoinedOver = ForgetEdgeTones(carryRadioOver: true);
         }
 
         /// <summary>
@@ -1412,6 +1667,10 @@ namespace JJFlexWpf
             {
                 Tracing.TraceLine("PTT: no falling " + (elsewhere ? "three-note tone" : "chirp")
                     + " is owed: this transmission's key was never asked for, so nothing was transmitted", TraceLevel.Info);
+                // A radio over this press joined is still owed its own (#1392, repair round 1).
+                FallingTone? over;
+                lock (_edgeToneLock) { over = _carriedOverStop; _carriedOverStop = null; }
+                if (over is { } family) OweStopToneAtRealReceive(family);
                 return;
             }
             OweStopToneAtRealReceive(elsewhere ? FallingTone.Elsewhere : FallingTone.Chirp, ownKey: key);
@@ -1468,6 +1727,15 @@ namespace JJFlexWpf
         private long _edgeToneGeneration;
         private bool _edgeStopOwed;
         private FallingTone _edgeStopFamily;
+        /// <summary>The owed falling tone is for a carrier the radio holds, not for a key of ours.</summary>
+        private bool _edgeStopForRadioCarrier;
+        /// <summary>
+        /// A radio-started over's falling tone, kept across a key of ours that
+        /// joined that over (#1392, repair round 1): if our key never went out
+        /// (the radio was already transmitting, so its ON was never written),
+        /// no carrier of ours replaced the over's, and its tone is owed again.
+        /// </summary>
+        private FallingTone? _carriedOverStop;
         private bool _edgeStartOwed;
         private int _edgeStopTonesPlayed;
         private int _chirpStopTonesPlayed;
@@ -1500,25 +1768,47 @@ namespace JJFlexWpf
         internal int ElsewhereStartTonesPlayed { get { lock (_edgeToneLock) return _edgeStartTonesPlayed; } }
 
         /// <summary>Every owed edge tone is void: a key of ours, a drop or a teardown has them now.</summary>
-        private void ForgetEdgeTones()
+        /// <param name="carryRadioOver">A key of ours (push to talk, the lock):
+        /// an owed tone for a carrier the RADIO still holds (a hand microphone,
+        /// a foot switch, VOX) is kept aside rather than dropped, for
+        /// <see cref="PayStopToneCore"/> to owe again if our key never goes
+        /// out (#1392, repair round 1). A drop or a teardown passes false and
+        /// forgets that too.</param>
+        /// <returns>True when a radio over's falling tone was carried (#1392,
+        /// repair round 2): our key joins a transmission the radio already
+        /// holds and has already sounded.</returns>
+        private bool ForgetEdgeTones(bool carryRadioOver = false)
         {
             bool unpaid;
+            bool carried = false;
             FallingTone family;
             lock (_edgeToneLock)
             {
                 unpaid = _edgeStopOwed;
                 family = _edgeStopFamily;
+                if (!carryRadioOver) _carriedOverStop = null;
+                else if (unpaid && _edgeStopForRadioCarrier && _radioReportsTransmit)
+                {
+                    _carriedOverStop = family;
+                    carried = true;
+                }
                 _edgeToneGeneration++;
                 _edgeStopOwed = false;
+                _edgeStopForRadioCarrier = false;
                 _edgeStartOwed = false;
             }
+            if (carried)
+                Tracing.TraceLine("PTT: the falling " + (family == FallingTone.Elsewhere ? "three-note tone" : "chirp")
+                    + " of the radio's own transmission is kept: our key joined that transmission, and if our key never"
+                    + " goes out it is owed again to the radio's receive", TraceLevel.Info);
             // No report, no tone, and a line saying so (the design for Noel's
             // review): the radio never reported receive for that transmission
             // before a newer key, a drop or a teardown took the tones over.
-            if (unpaid)
+            else if (unpaid)
                 Tracing.TraceLine("PTT: the falling " + (family == FallingTone.Elsewhere ? "three-note tone" : "chirp")
                     + " was NOT played: the radio had not reported receive for that transmission before a newer key,"
                     + " a drop or a teardown", TraceLevel.Info);
+            return carried;
         }
 
         /// <summary>This controller's own key, read back from the rig right after it was asked (repair round 9); null when the ask was refused.</summary>
@@ -1527,7 +1817,18 @@ namespace JJFlexWpf
         private void NoteKeyOrigin()
         {
             try { _key = _getRigControl()?.KeyAskedOnThisThread; } catch { _key = null; }
+            _refusalWatchKey = _key;
         }
+
+        /// <summary>
+        /// The key the open refusal watch answers (#1419, repair round 3): its
+        /// "Transmitting" is credited only on a Transmitting report that came
+        /// after THIS key's own ON was written
+        /// (<see cref="FlexBase.RadioReportsTransmittingFor"/>). Kept apart from
+        /// <see cref="_key"/>, which the release hands to the falling tone, so a
+        /// short press is still answered after its release.
+        /// </summary>
+        private Radios.FlexBase.OwnKey? _refusalWatchKey;
 
         /// <summary>A further ask on a transmission already ours: it carries the release's cue, when the rig took it.</summary>
         private void NoteContinuedKey()
@@ -1535,7 +1836,7 @@ namespace JJFlexWpf
             try
             {
                 var asked = _getRigControl()?.KeyAskedOnThisThread;
-                if (asked != null) _key = asked;
+                if (asked != null) _key = _refusalWatchKey = asked;
             }
             catch { }
         }
@@ -1563,6 +1864,10 @@ namespace JJFlexWpf
                 if (gen != _edgeToneGeneration) return;
                 _edgeStopOwed = true;
                 _edgeStopFamily = family;
+                _edgeStopForRadioCarrier = ownKey == null;
+                // Another radio carrier's debt replaces any kept-aside one;
+                // our own key's debt keeps it, for the never-went case.
+                if (ownKey == null) _carriedOverStop = null;
             }
             FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
@@ -1611,7 +1916,19 @@ namespace JJFlexWpf
             // Our ON never went out (round 9): nothing was transmitted, no cue is owed.
             if (ownKey != null && ownKey.NeverWent)
             {
+                FallingTone? carried = TakeCarriedOverStop(generation);
                 NotPaid(generation, "our key for that transmission never went out, so nothing was transmitted");
+                // But the radio's own over that our key joined is still owed
+                // its falling tone (#1392, repair round 1): no carrier of ours
+                // replaced it. Owed afresh, from now, to the radio's receive.
+                if (carried is { } over)
+                {
+                    long from = 0;
+                    try { from = _getRigControl()?.TransmissionsAsked ?? 0; } catch { }
+                    Tracing.TraceLine("PTT: our key never went out, so the radio's own transmission it joined is owed its falling "
+                        + (over == FallingTone.Elsewhere ? "three-note tone" : "chirp") + " again", TraceLevel.Info);
+                    OweStopToneAtRealReceive(over, origin: from);
+                }
                 return;
             }
             if (!sameConnection || submitIfStillReceiving == null)
@@ -1635,6 +1952,18 @@ namespace JJFlexWpf
                     + " the radio reported a carrier again, or its connection went");
         }
 
+        /// <summary>The kept-aside radio over's tone, if this debt is still the current one; taken, so it is owed once.</summary>
+        private FallingTone? TakeCarriedOverStop(long generation)
+        {
+            lock (_edgeToneLock)
+            {
+                if (!_edgeStopOwed || generation != _edgeToneGeneration) return null;
+                var carried = _carriedOverStop;
+                _carriedOverStop = null;
+                return carried;
+            }
+        }
+
         /// <summary>Hand the owed tone to the player, if it is still this debt's, under the tone lock.</summary>
         private void HandOverUnderLock(long generation)
         {
@@ -1643,6 +1972,7 @@ namespace JJFlexWpf
                 if (!_edgeStopOwed || generation != _edgeToneGeneration) return;
                 var family = _edgeStopFamily;
                 _edgeStopOwed = false;
+                _carriedOverStop = null;   // one falling tone for the one continuous carrier
                 if (family == FallingTone.Elsewhere) _edgeStopTonesPlayed++;
                 else _chirpStopTonesPlayed++;
                 var submitted = FallingTonesSubmitted;
@@ -1665,6 +1995,7 @@ namespace JJFlexWpf
                 if (!_edgeStopOwed || generation != _edgeToneGeneration) return;
                 family = _edgeStopFamily;
                 _edgeStopOwed = false;
+                _carriedOverStop = null;
             }
             Tracing.TraceLine("PTT: the falling " + (family == FallingTone.Elsewhere ? "three-note tone" : "chirp")
                 + " was NOT played: " + why, TraceLevel.Info);
@@ -1678,19 +2009,20 @@ namespace JJFlexWpf
         /// </summary>
         public void EndEdgeTonesWithConnection() => ForgetEdgeTones();
 
-        /// <summary>The radio reported it keyed: a rising tri-tone owed to that edge plays, and its falling one is owed.</summary>
-        private void RadioKeyedForOwedStartTone()
+        /// <summary>The radio reported it keyed: a rising tri-tone owed to that edge plays, and its falling one is owed. True when it played.</summary>
+        private bool RadioKeyedForOwedStartTone()
         {
             long gen;
             lock (_edgeToneLock)
             {
-                if (!_edgeStartOwed) return;
+                if (!_edgeStartOwed) return false;
                 _edgeStartOwed = false;
                 gen = _edgeToneGeneration;
                 _edgeStartTonesPlayed++;
             }
             EarconPlayer.TxElsewhereStartTone();
             OweStopToneAtRealReceive(FallingTone.Elsewhere, gen);
+            return true;
         }
 
         /// <summary>
@@ -1954,7 +2286,11 @@ namespace JJFlexWpf
             }
             State = PttState.Locked;
             // As at PttDown: owed falling tones are void before the key (#863 N2).
-            if (fromIdle) ForgetEdgeTones();
+            if (fromIdle) SetEdgeTonesAsideForOurKey();
+            // The radio may still refuse this key (#1419), opened before the
+            // write (repair round 1). From a held key the hold's own watch goes
+            // on answering: it is the same key.
+            if (fromIdle) OpenRadioRefusalWatch();
             // From Idle this starts a transmission; from a held PTT it keeps
             // one on, and the episode must NOT change — a reflected-power
             // warning spoken during the hold is still about this RF. SetTx
@@ -1983,11 +2319,35 @@ namespace JJFlexWpf
             _healthLockSeconds = 0;
             StartFreshAudioSample(); // SC_MIC peak-hold and LUFS sample both start here
 
-            _updateStatusDisplay?.Invoke(Lexicon.Get("audio.ptt.display_locked"));
-            if (fromIdle) SpeakKeyDownFirstLine(LockedWords());
-            else if (_config.SpeechEnabled && !CheckNarratesThisKeying)
-                ScreenReaderOutput.Speak(LockedWords(), VerbosityLevel.Critical, interrupt: true);
-            if (!CheckNarratesThisKeying) SpeakKeyDownExtra();
+            // "Transmitting, locked" and the status wait for the radio's own
+            // report (#1419, ruled 2026-12-16 13:59). A held key becoming the
+            // lock before the radio has answered it keeps waiting, and the line
+            // then says locked; one the radio already confirmed says it now.
+            bool waits = fromIdle ? KeyingLineWaitsForTheRadio(quietKeyingLine: false) : KeyingLineStillOwed();
+            // A held key the watch already closed on unanswered (J5) and the
+            // radio has still not reported (repair round 4, Codex's re-check):
+            // the lock must not claim a carrier nobody reported. It says the
+            // unanswered form, and the radio's later report of this key says
+            // the keying line, once, in the lock's words.
+            if (!fromIdle && !waits && LateKeyingLineOwed())
+            {
+                waits = true;
+                string unanswered = Lexicon.Get("audio.ptt.locked_not_reported_transmitting");
+                _updateStatusDisplay?.Invoke(unanswered);
+                if (_config.SpeechEnabled && !CheckNarratesThisKeying)
+                    ScreenReaderOutput.Speak(unanswered, VerbosityLevel.Critical, interrupt: true,
+                        subject: Radios.Speech.SpeechSubject.TransmitUnconfirmed);
+                Tracing.TraceLine("PTT: the held key became the lock with the radio still not reporting it; the lock says so,"
+                    + " and the keying line waits for the radio's report", TraceLevel.Info);
+            }
+            if (!waits)
+            {
+                _updateStatusDisplay?.Invoke(Lexicon.Get("audio.ptt.display_locked"));
+                if (fromIdle) SpeakKeyDownFirstLine(LockedWords());
+                else if (_config.SpeechEnabled && !CheckNarratesThisKeying)
+                    ScreenReaderOutput.Speak(LockedWords(), VerbosityLevel.Critical, interrupt: true);
+                if (!CheckNarratesThisKeying) SpeakKeyDownExtra();
+            }
             Tracing.TraceLine("PTT: Locked", TraceLevel.Info);
 
             StartWarningTimer();
@@ -2014,7 +2374,14 @@ namespace JJFlexWpf
         /// False for the cuts and the kill, which say their own sentence at
         /// once, as before.
         /// </param>
-        private void GoIdle(string speechMessage, bool forceSpeech = false, string subject = null, bool confirmReceive = false)
+        /// <param name="noLevelAdvice">True when the microphone level advice is
+        /// not about this ending (the radio ended the transmission itself,
+        /// #1419 repair round 1).</param>
+        /// <param name="safetyStop">A hard kill or a reflected-power cut: the
+        /// unkey asks nothing (<see cref="SetTx(bool, bool)"/>; #1442, repair
+        /// round 8).</param>
+        private void GoIdle(string speechMessage, bool forceSpeech = false, string subject = null, bool confirmReceive = false,
+                            bool noLevelAdvice = false, bool safetyStop = false)
         {
             var wasState = State;
             // Asked before anything changes: the check's own keying, or the one
@@ -2026,7 +2393,7 @@ namespace JJFlexWpf
             EndReleaseWatch(null);
             _stuckRelease = null;
             State = PttState.Idle;
-            SetTx(false);
+            SetTx(false, safetyStop);
             // Our transmission is over: a restart of the audio sample it made
             // and no rising edge claimed is retired (#651 follow-up).
             try { _getRigControl()?.RetireOwnAudioSampleClaim(); } catch { }
@@ -2042,9 +2409,17 @@ namespace JJFlexWpf
             // three paths that are a safety outcome — timeout, hard kill, ALC
             // release — and an operator who has just been unkeyed by the
             // software does not also need to hear about their microphone gain.
-            string levelAdvice = forceSpeech || quiet ? "" : MicLevelAdviceOrEmpty(_getRigControl(), wasState);
+            // Nor after a key the radio is refusing (#1419, repair round 1):
+            // nothing went out, so the microphone level is not the matter. A
+            // released key whose answer is still owed, on a radio that reads
+            // refusing, is that case.
+            string levelAdvice = forceSpeech || quiet || noLevelAdvice || RefusalPendingAndRadioRefuses()
+                ? "" : MicLevelAdviceOrEmpty(_getRigControl(), wasState);
 
             StopAllTimers();
+            // A key released before the radio answered it is still answered
+            // (repair round 1): its watch goes on, on a timer of its own.
+            if (_radioRefusalWatch != null) StartRefusalWatchTimer();
             // The held key's limit goes with the transmission (#1020). Only a
             // release (PttUp) leaves its clock for a down inside the hold
             // filter's longest bridge to continue; every other way a hold
@@ -2389,6 +2764,540 @@ namespace JJFlexWpf
             try { return _getRigControl(); } catch { return null; }
         }
 
+        // -------------------------------------------------------------------
+        // The radio's answer to our key (#1419)
+        // -------------------------------------------------------------------
+
+        private TransmitRefusalWatch? _radioRefusalWatch;
+        private FlexBase? _radioRefusalRig;
+
+        /// <summary>For tests: the clock the radio's answer to our key is timed by.</summary>
+        internal Func<long> RadioRefusalClock { get; set; } = () => Environment.TickCount64;
+
+        /// <summary>For tests: told each refusal sentence this controller says.</summary>
+        internal Action<string>? RadioRefusalSaid { get; set; }
+
+        /// <summary>
+        /// The radio's reading before any key (#1419, ruled by Noel 2026-12-16
+        /// 13:59): the reading, for its reason, when the radio already says it
+        /// will not transmit; null otherwise, or with no radio. Replaced by tests.
+        /// </summary>
+        internal Func<FlexBase?, TuneReading?> RadioRefusesAtThePress { get; set; } = rig =>
+        {
+            try { return rig?.RadioRefusesBeforeTheKey(); }
+            catch { return null; }
+        };
+
+        /// <summary>For tests: how many presses the radio's reading refused before any key.</summary>
+        internal int RefusedAtThePress { get; private set; }
+
+        /// <summary>
+        /// The last press was refused at the press by the radio's reading, and
+        /// its reason said (#1419): a door that asked for the key and sees
+        /// nothing keyed adds nothing of its own. Cleared by the next key.
+        /// </summary>
+        internal bool LastPressRefusedByTheRadio { get; private set; }
+
+        /// <summary>One <see cref="FreshPressGate"/> per door, so a refused key repeated or held is answered once.</summary>
+        private readonly Dictionary<string, FreshPressGate> _radioReadingGates = new();
+
+        /// <summary>
+        /// Refuse a key from Idle when the radio already says it will not
+        /// transmit (ruled by Noel 2026-12-16 13:59, "agreed": refuse at the
+        /// press from the radio's own reading, sending no key). The error tone
+        /// and the radio's reason, from <see cref="TuneAnswer.NotKeyedSentence"/>,
+        /// on the status line too. True when refused. Writes nothing to the radio.
+        /// </summary>
+        /// <param name="held">A push to talk the operator may still be holding:
+        /// latched as the watch's release is (round 1), so a screen reader's
+        /// synthetic re-down does not key once the radio stops refusing.</param>
+        /// <remarks>One press, one answer, as the another-station refusal: every
+        /// repeat is still refused, and only the tone and the sentence pass the
+        /// fresh-press gate.</remarks>
+        private bool RefuseFromTheRadiosReading(string door, bool held)
+        {
+            TuneReading? refusing = RadioRefusesAtThePress(SafeRig());
+            if (refusing == null) return false;
+            RefusedAtThePress++;
+            LastPressRefusedByTheRadio = true;
+            Tracing.TraceLine("PTT: " + door + " refused at the press: the radio already reads " + refusing.Value
+                + ", so no key was sent", TraceLevel.Warning);
+            // A short press's answer still owed is the same refusal, said now.
+            if (_radioRefusalWatch != null)
+            {
+                try { _radioRefusalRig?.RefusalNotice.WatchClosed(saidRefusal: true); } catch { }
+                _radioRefusalWatch = null;
+                _radioRefusalRig = null;
+                StopRefusalWatchTimer();
+            }
+            if (held)
+            {
+                try { HoldEndedByApp?.Invoke("the radio refuses to transmit"); }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLine("PTT: latching the hold the radio refused failed: " + ex.Message, TraceLevel.Error);
+                }
+            }
+            if (!RadioReadingRefusalIsNew(door)) return true;   // refused again, nothing said
+            string sentence = TuneAnswer.NotKeyedSentence(refusing.Value);
+            RadioRefusalSaid?.Invoke(sentence);
+            EarconPlayer.ATUFailTone();
+            _updateStatusDisplay?.Invoke(sentence);
+            ScreenReaderOutput.Speak(sentence, Radios.Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.TransmitRadioRefused);
+            return true;
+        }
+
+        private bool RadioReadingRefusalIsNew(string door)
+        {
+            lock (_radioReadingGates)
+            {
+                if (!_radioReadingGates.TryGetValue(door, out FreshPressGate? gate))
+                    _radioReadingGates[door] = gate = new FreshPressGate();
+                return gate.NewRefusal(RefusalClock());
+            }
+        }
+
+        /// <summary>The keying line a key-down owes until the radio reports our key (#1419).</summary>
+        private sealed class OwedKeyingLine
+        {
+            public int Keying;
+            public bool Quiet;
+            /// <summary>A door's own sentence, said after the line when the radio confirms this key; true when it was said (repair round 3).</summary>
+            public Func<bool>? Then;
+        }
+
+        /// <summary>
+        /// A door's own sentence about this key (push to talk in a dialog's
+        /// "Transmitting on slice B, 14.100"), said only when the radio
+        /// confirms the key, after the keying line, never at the press (#1419,
+        /// repair round 3). <paramref name="say"/> returns true when it was
+        /// said; when it was not and the line was quieted for it, the line is
+        /// said after all. A key the radio refuses, or never answers, says
+        /// neither. False when nothing is waiting for the radio (no radio to
+        /// ask), and the door says it at once, as before.
+        /// </summary>
+        internal bool SayWhenTheRadioConfirms(Func<bool> say)
+        {
+            if (say == null || !KeyingLineStillOwed()) return false;
+            _keyingLineOwed!.Then = say;
+            return true;
+        }
+
+        private OwedKeyingLine? _keyingLineOwed;
+
+        /// <summary>
+        /// "Transmitting" (or "Transmitting, locked") and the transmitting status
+        /// wait for the radio's own report of our key (ruled by Noel 2026-12-16
+        /// 13:59): true when this key-down's line is now owed to that report,
+        /// false when there is no radio watch to wait on, and the caller says
+        /// it at once, as before. Measured on the 8600 on the LAN: press to the
+        /// radio's Transmitting in about 0.1 s.
+        /// </summary>
+        private bool KeyingLineWaitsForTheRadio(bool quietKeyingLine)
+        {
+            _keyingLineOwed = null;
+            if (_radioRefusalWatch == null) return false;
+            try { if (_radioRefusalRig?.HasRadioToAsk != true) return false; }
+            catch { return false; }
+            _keyingLineOwed = new OwedKeyingLine { Keying = Keyings, Quiet = quietKeyingLine };
+            _keyingAskedTheRadio = Keyings;
+            _lateKeyingLine = null;
+            _lateLineRig = null;
+            _lateLineConnection = null;
+            _lateLineLastBlock = null;
+            // Nothing stale on the status line while the radio answers.
+            _updateStatusDisplay?.Invoke("");
+            return true;
+        }
+
+        /// <summary>This keying's line is still waiting for the radio's report.</summary>
+        private bool KeyingLineStillOwed() => _keyingLineOwed is { } owed && owed.Keying == Keyings;
+
+        /// <summary>For tests: how many keying lines waited for, and were said on, the radio's report.</summary>
+        internal int KeyingLinesConfirmed { get; private set; }
+
+        /// <summary>The radio reported our key: the line it owed, in the words of the state we are in now.</summary>
+        private void SayOwedKeyingLine()
+        {
+            OwedKeyingLine? owed = _keyingLineOwed;
+            _keyingLineOwed = null;
+            if (owed == null || owed.Keying != Keyings || State == PttState.Idle) return;
+            KeyingLinesConfirmed++;
+            bool held = State == PttState.PttHold;
+            Tracing.TraceLine("PTT: the radio reports our key transmitting; the keying line is said now", TraceLevel.Info);
+            _updateStatusDisplay?.Invoke(Lexicon.Get(held ? "audio.ptt.display_transmitting" : "audio.ptt.display_locked"));
+            SpeakKeyDownFirstLine(held ? TransmittingWords() : LockedWords(), owed.Quiet);
+            if (!CheckNarratesThisKeying) SpeakKeyDownExtra();
+            if (owed.Then == null) return;
+            bool said;
+            try { said = owed.Then(); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("PTT: the door's sentence on the radio's confirmation failed: " + ex.Message, TraceLevel.Warning);
+                said = false;
+            }
+            // Quieted for a sentence that could not be said: the line after all.
+            if (owed.Quiet && !said && _config.SpeechEnabled && !CheckNarratesThisKeying)
+                ScreenReaderOutput.Speak(held ? TransmittingWords() : LockedWords(), VerbosityLevel.Critical, interrupt: false);
+        }
+
+        /// <summary>For tests: the keying whose transmission the radio confirmed, 0 for none yet.</summary>
+        internal int ConfirmedKeying { get; private set; }
+
+        /// <summary>
+        /// Our key-down from push to talk or the lock is about to go out; the
+        /// radio may still refuse it (ruled by Noel 2026-12-15: tell the
+        /// operator why). Until this watch, nothing read the interlock after
+        /// our key, so "Transmitting on slice A, locked" and the transmit tone
+        /// stood while the radio refused, VERIFIED at 29.740 on the 8600.
+        /// Stepped every 25 ms by a timer of its own from the press
+        /// (<see cref="StartRefusalWatchTimer"/>), so the keying line follows
+        /// the radio's report at once and a refusal comes as soon as its window
+        /// has passed; and by the transmit health tick (<see cref="AlcTimerTick"/>).
+        /// Pinned to this keying, this radio and this connection: a new key, a
+        /// different radio or a new connection abandons it silently. A release
+        /// does not (repair round 1): a short press is answered too.
+        /// </summary>
+        /// <remarks>Called BEFORE the keying write (repair round 1), so the
+        /// radio's warning, which the 8600 sends about 4 ms after the key, finds
+        /// the notice already open.</remarks>
+        private void OpenRadioRefusalWatch()
+        {
+            StopRefusalWatchTimer();
+            _keyingLineOwed = null;
+            LastPressRefusedByTheRadio = false;
+            _refusalWatchKey = null;   // this press's own key is read back after its write is asked
+            FlexBase? rig = SafeRig();
+            if (rig == null) return;
+            // A new key: an unheard refusal of the last one is history.
+            ScreenReaderOutput.Supersede(Radios.Speech.SpeechSubject.TransmitRadioRefused, "a new key");
+            int keying = Keyings;
+            long start = RadioRefusalClock();
+            // The connection the key goes out on (repair round 2, Codex's note):
+            // a watch must not borrow a reconnect on the same rig to decide an
+            // old key, nor read a departed link's cache.
+            ReleaseConnection on = ConnectionNow();
+            rig.RefusalNotice.WatchOpened(start);
+            _radioRefusalRig = rig;
+            _radioRefusalConnection = on;
+            _radioRefusalWatch = new TransmitRefusalWatch(rig.ReadTuneStanding,
+                () => Keyings == keying && ReferenceEquals(SafeRig(), rig) && on.SameConnection(ConnectionNow()),
+                () => RadioRefusalClock() - start,
+                // "Transmitting", and "the radio ended it", only on evidence tied
+                // to this press's own write (repair round 3, Codex's re-check): a
+                // quick re-press must not be credited with the last carrier.
+                () => rig.RadioReportsTransmittingFor(_refusalWatchKey));
+            StartRefusalWatchTimer();
+        }
+
+        /// <summary>For tests: how many refusals of our key released it (the ruled release, 2026-12-16).</summary>
+        internal int RefusalReleases { get; private set; }
+
+        /// <summary>
+        /// One look at the radio's answer to our key. The radio's report of our
+        /// key says the keying line it owed; a refusal is said once, with the
+        /// radio's reason (<see cref="TuneAnswer.NotKeyedSentence"/>) and the
+        /// error tone.
+        /// </summary>
+        /// <remarks>
+        /// <para><b>A refusal releases our key</b>, ruled by Noel 2026-12-16
+        /// 08:19: <i>"Why not unlock it if it's refused though, you're not
+        /// transmitting so leaving the key down if the person doesn't hear the
+        /// warning might be confusing."</i> The lock unlocks, and a held push
+        /// to talk drops our transmit request while the key is still held (the
+        /// window latches the hold, so the key keys nothing again until it is
+        /// really let go). The refusal is the sentence: no "Receiving", and no
+        /// microphone advice, because nothing went out.</para>
+        /// <para><b>A key already released is still answered</b> (repair round
+        /// 1): the refusal is said when its window ends, or, when the radio no
+        /// longer reads refusing by then, the radio's own warning that was held
+        /// back for this watch.</para>
+        /// </remarks>
+        internal void StepRadioRefusalWatch()
+        {
+            TransmitRefusalWatch? watch = _radioRefusalWatch;
+            FlexBase? rig = _radioRefusalRig;
+            if (watch == null || rig == null)
+            {
+                // A key the watch closed on unanswered may still be reported
+                // by the radio later (repair round 4).
+                if (!StepLateKeyingLine()) StopRefusalWatchTimer();
+                return;
+            }
+            RefusalWatchStep step = watch.Step();
+            if (step == RefusalWatchStep.Wait) return;
+            _radioRefusalWatch = null;
+            _radioRefusalRig = null;
+            StopRefusalWatchTimer();
+            bool refused = step == RefusalWatchStep.Refused;
+            TuneReading? heldBack = null;
+            if (refused) rig.RefusalNotice.WatchClosed(saidRefusal: true);
+            else if (step == RefusalWatchStep.Unanswered && State == PttState.Idle) heldBack = rig.RefusalNotice.WatchClosedUnanswered();
+            else rig.RefusalNotice.WatchClosed(saidRefusal: false);
+            Tracing.TraceLine("PTT: the radio's answer to our key: " + step + ", it reads " + watch.Last
+                + (heldBack != null ? "; its warning held back for this key is said now" : ""), TraceLevel.Info);
+            if (step == RefusalWatchStep.Keyed)
+            {
+                // Our key is on the air, by the radio's own word (#1419).
+                ConfirmedKeying = Keyings;
+                SayOwedKeyingLine();
+                return;
+            }
+            // Never confirmed: the line it owed is not said (an unanswered key
+            // stays as it is; a refusal says why below).
+            OwedKeyingLine? owedAtClose = _keyingLineOwed;
+            _keyingLineOwed = null;
+            if (step == RefusalWatchStep.Unanswered && State != PttState.Idle)
+            {
+                // The radio may still report this key after the window (repair
+                // round 4): its line stays owed to that report, said once then.
+                if (owedAtClose != null && owedAtClose.Keying == Keyings)
+                {
+                    _lateKeyingLine = owedAtClose;
+                    _lateLineRig = rig;
+                    _lateLineConnection = _radioRefusalConnection;
+                    StartRefusalWatchTimer();
+                }
+                SayNotReportedTransmitting(watch.Last);
+                return;
+            }
+            if (!refused && heldBack == null) return;
+            string sentence = TuneAnswer.NotKeyedSentence(refused ? watch.Last : heldBack!.Value);
+            RadioRefusalSaid?.Invoke(sentence);
+            EarconPlayer.ATUFailTone();
+            if (State != PttState.Idle)
+            {
+                bool held = State == PttState.PttHold;
+                RefusalReleases++;
+                Tracing.TraceLine("PTT: the radio refused our key; the key is released (" + (held ? "a held push to talk" : State.ToString()) + ")", TraceLevel.Info);
+                GoIdle(sentence, forceSpeech: true, subject: Radios.Speech.SpeechSubject.TransmitRadioRefused);
+                _updateStatusDisplay?.Invoke(sentence);   // the refusal, not a blank, on the status line
+                if (held)
+                {
+                    try { HoldEndedByApp?.Invoke("the radio refused the key"); }
+                    catch (Exception ex)
+                    {
+                        Tracing.TraceLine("PTT: latching the hold the refusal ended failed: " + ex.Message, TraceLevel.Error);
+                    }
+                }
+                return;
+            }
+            _updateStatusDisplay?.Invoke(sentence);
+            ScreenReaderOutput.Speak(sentence, TuneAnswer.NotKeyedIntent, VerbosityLevel.Critical,
+                subject: Radios.Speech.SpeechSubject.TransmitRadioRefused,
+                stillValid: _transmitEpisode.NoTransmissionSince());
+        }
+
+        /// <summary>For tests: how many keys still down were told the radio had not reported transmitting.</summary>
+        internal int UnconfirmedKeysSaid { get; private set; }
+
+        // ── A report after the watch closed unanswered (#1419, repair round 4) ──
+        // J5 leaves the key as it is. If the radio then reports transmitting for
+        // THIS key (the same write-tied evidence the watch uses), the keying
+        // line is said once, in the words of the state then (a hold converted
+        // to the lock says locked). A new keying, a release or another radio
+        // drops it silently.
+
+        private OwedKeyingLine? _lateKeyingLine;
+        private FlexBase? _lateLineRig;
+
+        // The connection the pressed key went out on (repair round 5, Codex's
+        // note on round 4): the late look compares it, as the watch does, so a
+        // reconnect on the same rig wrapper cannot answer an old key.
+        private ReleaseConnection? _radioRefusalConnection;
+        private ReleaseConnection? _lateLineConnection;
+
+        /// <summary>
+        /// The radio reports THIS key on the air NOW (repair round 5, Codex's
+        /// blocker on round 4): the watch's own test
+        /// (<see cref="TransmitRefusalWatch.Step"/>), so a late confirmation
+        /// cannot be laxer than a timely one. A current Transmitting reading,
+        /// no known foreign owner of the transmitter, and a Transmitting report
+        /// tied to this key's own write. The write-tied report alone is
+        /// history: it stays true after the reading has moved away, and it
+        /// does not say whose carrier the radio is reporting.
+        /// </summary>
+        internal static bool RadioReportsThisKeyNow(TuneReading now, Func<bool> reportTiedToThisKey) =>
+            now.Transmitting && !now.AnotherClient && reportTiedToThisKey();
+
+        /// <summary>For tests: keying lines said on a report that came after the watch had closed unanswered.</summary>
+        internal int LateKeyingLinesConfirmed { get; private set; }
+
+        private string? _lateLineLastBlock;
+
+        private bool LateKeyingLineOwed() => _lateKeyingLine is { } late && late.Keying == Keyings && State != PttState.Idle;
+
+        /// <summary>One look for a late report of an unanswered key: true while one is still owed.</summary>
+        private bool StepLateKeyingLine()
+        {
+            OwedKeyingLine? late = _lateKeyingLine;
+            FlexBase? rig = _lateLineRig;
+            if (late == null || rig == null) return false;
+            if (!LateKeyingLineOwed() || !ReferenceEquals(SafeRig(), rig)
+                || _lateLineConnection is not { } pressedOn || !pressedOn.SameConnection(ConnectionNow()))
+            {
+                _lateKeyingLine = null;
+                _lateLineRig = null;
+                _lateLineConnection = null;
+                return false;
+            }
+            bool ours;
+            TuneReading now = TuneReading.Unknown;
+            try
+            {
+                now = rig.ReadTuneStanding();
+                ours = RadioReportsThisKeyNow(now, () => rig.RadioReportsTransmittingFor(_refusalWatchKey));
+            }
+            catch { ours = false; }
+            if (!ours)
+            {
+                // Traced once per change of what stands in its way, not each poll.
+                string? why = !now.Transmitting ? null : now.AnotherClient ? "another station" : "a carrier not tied to this key";
+                if (why != null && why != _lateLineLastBlock)
+                    Tracing.TraceLine("PTT: an unanswered key's late line not said: the radio reports " + why + " transmitting",
+                        TraceLevel.Info);
+                _lateLineLastBlock = why;
+                return true;
+            }
+            _lateKeyingLine = null;
+            _lateLineRig = null;
+            _lateLineConnection = null;
+            _lateLineLastBlock = null;
+            ConfirmedKeying = Keyings;
+            LateKeyingLinesConfirmed++;
+            Tracing.TraceLine("PTT: the radio reports our key transmitting after its watch closed unanswered; the keying line is said now, once",
+                TraceLevel.Info);
+            _keyingLineOwed = late;
+            SayOwedKeyingLine();
+            return false;
+        }
+
+        /// <summary>
+        /// Our key is still down and the watch's window has closed with the
+        /// radio neither transmitting for it nor refusing (#1419, repair round
+        /// 3; ruled by Noel 2026-12-16 15:59, "Yes a short sentence is fine"):
+        /// one short sentence, and the key is left as it is. Not when another
+        /// station is transmitting on the radio (that has its own sentence and
+        /// door), and not while the radio reports a carrier the watch could not
+        /// tie to this key, where "has not reported transmitting" would not be
+        /// true. Push to talk's own speech switch does not govern it, as it
+        /// does not govern a refusal.
+        /// </summary>
+        private void SayNotReportedTransmitting(TuneReading last)
+        {
+            if (last.AnotherStationTransmitting || last.Transmitting)
+            {
+                Tracing.TraceLine("PTT: no answer to our key in the watch's window, but the radio reports "
+                    + (last.AnotherStationTransmitting ? "another station" : "a carrier not tied to this key")
+                    + " transmitting; nothing said", TraceLevel.Info);
+                return;
+            }
+            UnconfirmedKeysSaid++;
+            string sentence = Lexicon.Get("audio.ptt.not_reported_transmitting");
+            Tracing.TraceLine("PTT: our key is still down and the radio has neither transmitted nor refused; said once, the key left as it is",
+                TraceLevel.Info);
+            _updateStatusDisplay?.Invoke(sentence);
+            int keying = Keyings;
+            ScreenReaderOutput.Speak(sentence, VerbosityLevel.Critical, interrupt: false,
+                subject: Radios.Speech.SpeechSubject.TransmitUnconfirmed,
+                stillValid: () => Keyings == keying && State != PttState.Idle);
+        }
+
+        /// <summary>A released key's answer is still owed and the radio reads refusing (#1419, repair round 1).</summary>
+        private bool RefusalPendingAndRadioRefuses()
+        {
+            if (_radioRefusalWatch == null) return false;
+            try { return _radioRefusalRig?.ReadTuneStanding().RadioRefuses == true; }
+            catch { return false; }
+        }
+
+        /// <summary>How often the watch on our key looks at the radio (#1419, repair round 2): the tune answer's own pace.</summary>
+        internal const int RefusalWatchPollMs = 25;
+
+        private DispatcherTimer? _refusalWatchTimer;
+
+        /// <summary>
+        /// Steps the watch on our key from the press until its answer (repair
+        /// round 2; in round 1 only after a release, every 250 ms): the keying
+        /// line follows the radio's report within a poll, and a short press is
+        /// still answered once the health tick has stopped with the key. Left
+        /// running when it already is.
+        /// </summary>
+        private void StartRefusalWatchTimer()
+        {
+            if (_refusalWatchTimer != null) return;
+            try
+            {
+                var t = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher) { Interval = TimeSpan.FromMilliseconds(RefusalWatchPollMs) };
+                t.Tick += (_, _) => StepRadioRefusalWatch();
+                _refusalWatchTimer = t;
+                t.Start();
+            }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("PTT: the radio's answer to our key could not be waited for: " + ex.Message, TraceLevel.Error);
+            }
+        }
+
+        private void StopRefusalWatchTimer()
+        {
+            var t = _refusalWatchTimer;
+            _refusalWatchTimer = null;
+            if (t == null) return;
+            try
+            {
+                if (_dispatcher.CheckAccess()) t.Stop();
+                else _dispatcher.BeginInvoke(new Action(t.Stop));
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// The radio stopped transmitting while push to talk or the lock still
+        /// asked for it (#1419, repair round 1; MainWindow's
+        /// RadioStoppedTransmitting). Said as that, not as a bare "Receiving":
+        /// on the bench of 2026-12-16 the offset moved the transmit frequency
+        /// into the band while locked, the radio dropped our key itself, and
+        /// the only word was "Receiving on slice A" with microphone advice. An
+        /// ending of our own already on its way (our key withdrawn first, as a
+        /// kill does) is the ordinary unlock, as before.
+        /// </summary>
+        public void RadioEndedTransmission()
+        {
+            if (State == PttState.Idle) return;
+            // Our own ending on its way: our key withdrawn first, or a release
+            // asked through the rig since it went out (the kill's own unkey,
+            // which can reach here before the kill's bookkeeping; repair round 2).
+            if (!_rfCommandedOn || ReleaseAskedSinceOurKey())
+            {
+                EscapeUnlock();
+                return;
+            }
+            // Repair round 2 (Codex's re-check): "ended on its own" claims a
+            // transmission. Said only when the radio reported this key
+            // transmitting; otherwise the carrier never went out.
+            if (ConfirmedKeying != Keyings)
+            {
+                if (RefusalPendingAndRadioRefuses())
+                {
+                    // The radio refused this key: the watch says why, and the
+                    // reason is the only sentence.
+                    Tracing.TraceLine("PTT: our key's carrier fell before the radio ever reported it transmitting, and the radio"
+                        + " reads refusing; released quietly, the refusal watch says why", TraceLevel.Info);
+                    GoIdle("", confirmReceive: true, noLevelAdvice: true);
+                    return;
+                }
+                Tracing.TraceLine("PTT: our key's carrier fell before the radio ever reported it transmitting; released as an ordinary"
+                    + " receive, not as a transmission the radio ended", TraceLevel.Info);
+                GoIdle(ReceivingWords(), confirmReceive: true, noLevelAdvice: true);
+                return;
+            }
+            Tracing.TraceLine("PTT: the radio ended the transmission itself while " + State + " still asked for it", TraceLevel.Info);
+            GoIdle(Lexicon.Get("audio.ptt.radio_ended_transmission", ("receiving", ReceivingWords())),
+                   subject: Radios.Speech.SpeechSubject.TransmitRadioEnded, confirmReceive: true, noLevelAdvice: true);
+        }
+
         private void EndReleaseWatch(string? why)
         {
             var w = _releaseWatch;
@@ -2572,7 +3481,7 @@ namespace JJFlexWpf
             // incident's outcome, and it covers the warning's fact rather than
             // queueing behind it.
             GoIdle(Lexicon.Get("audio.ptt.timed_out"), forceSpeech: true,
-                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit);
+                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit, safetyStop: true);
         }
 
         /// <summary>
@@ -2623,7 +3532,7 @@ namespace JJFlexWpf
                 {
                     Tracing.TraceLine("PTT: HARD KILL (15 min absolute)", TraceLevel.Warning);
                     EarconPlayer.HardKillTone();
-                    GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true);
+                    GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true, safetyStop: true);
                 }
             };
             _hardKillTimer.Start();
@@ -2800,7 +3709,7 @@ namespace JJFlexWpf
                 + " s from its first press)", TraceLevel.Warning);
             EarconPlayer.HardKillTone();
             GoIdle(Lexicon.Get("audio.ptt.hold_limit_released"), forceSpeech: true,
-                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit);
+                   subject: Radios.Speech.SpeechSubject.TransmitTimeLimit, safetyStop: true);
             try { HoldEndedByApp?.Invoke("the held push to talk reached its " + (PttConfig.HardKillSeconds / 60) + "-minute limit"); }
             catch (Exception ex)
             {
@@ -2822,6 +3731,10 @@ namespace JJFlexWpf
 
         private void AlcTimerTick(object? sender, EventArgs e)
         {
+            // First, in every state: a key released before its answer is
+            // abandoned here, on the tick that stops this timer (#1419).
+            StepRadioRefusalWatch();
+
             if (State == PttState.Idle && !ExternalTransmitWatch)
             {
                 _alcTimer?.Stop();
@@ -3191,7 +4104,7 @@ namespace JJFlexWpf
                 GoIdle(TransmitSafety.ReflectedCutTextFor(cut, reading, cutAntenna,
                            rig.CurrentVoxSettingIfOn() == FlexBase.VoxSetting.SimpleVox),
                        forceSpeech: true,
-                       subject: Radios.Speech.SpeechSubject.ReflectedPowerCut);
+                       subject: Radios.Speech.SpeechSubject.ReflectedPowerCut, safetyStop: true);
                 // A cut that ends a HELD push to talk ends a hold the operator
                 // may still be pressing, as the limit (#1020) and the kill
                 // (#1089) do: MainWindow latches it, so a screen reader's next
@@ -3309,6 +4222,7 @@ namespace JJFlexWpf
         {
             _disposed = true;
             EndReleaseWatch("the controller is going away");
+            StopRefusalWatchTimer();
             if (State != PttState.Idle)
             {
                 // Scoped to this client's own carrier (integration fix 2, Codex's

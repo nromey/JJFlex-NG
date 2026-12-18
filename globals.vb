@@ -2215,7 +2215,22 @@ Module globals
         Return pruned
     End Function
 
-    Friend Power As Boolean = False
+    ''' <summary>
+    ''' Whether the radio session is up and taking commands (#1364). A
+    ''' read-only view of the WPF window's own flag, which PowerNowOn,
+    ''' PowerNowOffInternal and UnwireRadioEvents keep. Until 2026-12-15 this
+    ''' was a field of its own that nothing had set True since Phase 11.6
+    ''' (2026-02-15) moved the writer to C#, so CW message keys, Start scan,
+    ''' Use a saved scan, the knob's toggle and the full log form's frequency,
+    ''' band and mode fill all did nothing. Never give it a setter: a second
+    ''' copy is what broke.
+    ''' </summary>
+    Friend ReadOnly Property Power As Boolean
+        Get
+            Dim w = WpfMainWindow
+            Return w IsNot Nothing AndAlso w.RadioPowerOn
+        End Get
+    End Property
     ''' <summary>
     ''' The file a detailed capture opened, recorded when it starts.
     '''
@@ -2544,7 +2559,10 @@ Module globals
                     If scanstate = scans.linear Then
                         If scan IsNot Nothing Then scan.StopScan()
                     Else
+                        ' Start asks whether this is still the connection (#1364, repair round 3).
+                        NoteScanDialogOpening()
                         scan.ShowDialog()
+                        SayOwedScanStartRefusal()
                     End If
                 End If
             End Sub,
@@ -2567,11 +2585,15 @@ Module globals
             End Sub,
             .UseSavedScan = Sub(name)
                 If (RigControl IsNot Nothing) AndAlso Power Then
+                    ' The connection is the one in hand when the picker opens
+                    ' (#1364, repair round 4), not when it returns.
+                    NoteScanDialogOpening()
                     If SelectScan.ShowDialog() = DialogResult.OK Then
                         Dim sd = SavedScans.Item(SelectScan.ItemIndex)
                         Select Case sd.Type
                             Case SavedScanData.ScanTypes.linear
                                 scan.doPreset(sd, True)
+                                SayOwedScanStartRefusal()
                         End Select
                     End If
                 End If
@@ -2583,7 +2605,15 @@ Module globals
                             If scan IsNot Nothing Then scan.StopScan()
                         Else
                             If MemoryGroupControl Is Nothing Then MemoryGroupControl = New MemoryGroup
+                            ' The scan belongs to this connection (#1364, repair
+                            ' round 1). Set before the dialog, whose Start button
+                            ' starts the timer before the dialog returns.
+                            scanStartRefusalOwed = Nothing
+                            scanLink = ScanLinkNow()
+                            scanRadio = RigControl
                             MemoryScan.ShowDialog()
+                            If scanstate = scans.none Then scanRadio = Nothing
+                            SayOwedScanStartRefusal()
                         End If
                     End If
                 Catch ex As Exception
@@ -2657,9 +2687,13 @@ Module globals
                 Next
                 Return items
             End Function,
-            .SendCW = Sub(msg)
-                If (RigControl IsNot Nothing) AndAlso Power Then RigControl.SendCW(msg)
-            End Sub,
+            .SendCW = Function(msg)
+                ' The rig's answer is returned, so a refused or unsent message
+                ' is never shown as sent or said as "Sending" (#1364).
+                If (RigControl IsNot Nothing) AndAlso Power Then Return RigControl.SendCW(msg)
+                Tracing.TraceLine("SendCW: not sent, " & If(RigControl Is Nothing, "no radio", "the radio session is not powered"), TraceLevel.Info)
+                Return False
+            End Function,
             .WriteTextX = Sub(windowId, text, disposition, clear) WriteTextX(CType(windowId, WindowIDs), text, disposition, clear),
             .DisplayFreq = Sub() WpfMainWindow.FreqOut.FocusFrequencyField(),
             .WriteFreq = Sub()
@@ -3292,6 +3326,110 @@ Module globals
         memory
     End Enum
     Friend scanstate As scans = scans.none
+    ''' <summary>
+    ''' The connection a running scan was started on (#1364, repair round 1).
+    ''' A scan's timer is the main window's and outlives any one radio, so each
+    ''' tick asks scan.ScanMayTouch whether the radio in hand is still this one,
+    ''' and a stale tick stops the scan instead of writing to no radio, or to a
+    ''' radio connected since. Set when a scan starts; cleared by scan.StopScan.
+    ''' </summary>
+    Friend scanRadio As FlexBase = Nothing
+    ''' <summary>
+    ''' The connection a running or paused scan was started on (#1364, repair
+    ''' round 2): the radio object outlives an unexpected drop and can be
+    ''' reconnected, so the scan is bound to the connection, not only the radio.
+    ''' </summary>
+    Friend scanLink As Object = Nothing
+
+    ''' <summary>The connection the radio in hand is on now, or Nothing.</summary>
+    Friend Function ScanLinkNow() As Object
+        Return If(RigControl Is Nothing, Nothing, CType(RigControl.CurrentConnectionBinding, Object))
+    End Function
+
+    ''' <summary>
+    ''' The radio and connection a linear scan's dialog was opened on (#1364,
+    ''' repair round 3). Start asks whether they are still the ones in hand
+    ''' before it writes anything; the memory scan's dialog records its owner
+    ''' in <see cref="scanRadio"/> and <see cref="scanLink"/> before it opens.
+    ''' </summary>
+    Friend scanOpenedOn As FlexBase = Nothing
+    Friend scanOpenedLink As Object = Nothing
+
+    ''' <summary>
+    ''' A linear scan's dialog is about to open on the radio in hand. The saved
+    ''' scan door calls it before its picker opens (#1364, repair round 4), so a
+    ''' connection that drops and comes back while the picker is open is not
+    ''' taken for the one the scan was chosen on.
+    ''' </summary>
+    Friend Sub NoteScanDialogOpening()
+        scanOpenedLink = ScanLinkNow()
+        scanOpenedOn = RigControl
+        scanStartRefusalOwed = Nothing
+    End Sub
+
+    ''' <summary>
+    ''' The scan whose Start was refused inside its dialog, owed its sentence
+    ''' once that dialog has closed (#1364, repair round 4), or Nothing.
+    ''' </summary>
+    Friend scanStartRefusalOwed As String = Nothing
+
+    ''' <summary>How long after the dialog has closed and the dispatcher is idle the refusal is said.</summary>
+    Friend Const ScanRefusalSettleMs As Integer = 300
+
+    ''' <summary>
+    ''' Start, before anything is written (#1364, repair round 3): True when the
+    ''' connection <paramref name="startedOn"/> and <paramref name="startedLink"/>
+    ''' name is no longer the live one in hand, after saying so (DRAFT). Nothing
+    ''' has been written by then: no Running status, no tune, no timer.
+    ''' </summary>
+    ''' <remarks>Asked FIRST, before the dialog's own field checks (repair round
+    ''' 4): a dialog whose radio has gone says that, not that a field is wrong.
+    ''' The sentence is said by <see cref="SayOwedScanStartRefusal"/> once the
+    ''' dialog has closed and focus has landed, because speech said inside a
+    ''' dialog that is closing is flushed by the window change.</remarks>
+    Friend Function ScanStartRefused(startedOn As Object, startedLink As Object, which As String) As Boolean
+        If scan.ScanMayTouch(startedOn, RigControl, startedLink, ScanLinkNow(),
+                             RigControl IsNot Nothing AndAlso RigControl.IsConnected) Then Return False
+        Tracing.TraceLine(which & " Start: the radio connection its dialog was opened on is gone; nothing tuned, no scan started;" &
+                          " the dialog closes and says why once it has", TraceLevel.Info)
+        scanStartRefusalOwed = which
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' After a scan dialog has returned (#1364, repair round 4): when its Start
+    ''' was refused because the connection had gone, the refusal (DRAFT) is
+    ''' said now, after the window change, once the dispatcher is idle and the
+    ''' reader has announced where focus landed. Traced at both steps, so the
+    ''' order (closed, then said) can be read in the log.
+    ''' </summary>
+    Friend Sub SayOwedScanStartRefusal()
+        Dim which As String = scanStartRefusalOwed
+        scanStartRefusalOwed = Nothing
+        If which Is Nothing Then Return
+        Tracing.TraceLine(which & " Start refused: its dialog has closed; the refusal waits for focus to land", TraceLevel.Info)
+        Dim sayIt As Action = Sub()
+                                  Tracing.TraceLine(which & " Start refused: said now, after its dialog closed", TraceLevel.Info)
+                                  Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.scan.start_connection_gone"),
+                                      Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical,
+                                      subject:=Radios.Speech.SpeechSubject.ScanStartRefused)
+                              End Sub
+        If WpfMainWindow Is Nothing Then
+            sayIt()
+            Return
+        End If
+        WpfMainWindow.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+            New Action(Async Sub()
+                           Await System.Threading.Tasks.Task.Delay(ScanRefusalSettleMs)
+                           sayIt()
+                       End Sub))
+    End Sub
+
+    ''' <summary>Whether a scan may write to the radio in hand now: its own radio, on its own still-live connection.</summary>
+    Friend Function ScanMayTouchNow() As Boolean
+        Return scan.ScanMayTouch(scanRadio, RigControl, scanLink, ScanLinkNow(),
+                                 RigControl IsNot Nothing AndAlso RigControl.IsConnected)
+    End Function
     Friend ReadOnly Property ScanInProcess As Boolean
         Get
             Return If(WpfMainWindow IsNot Nothing, WpfMainWindow.ScanTimerEnabled, False)
@@ -4156,6 +4294,7 @@ Module globals
             ' The form also gives the attempt a cancel target while it runs.
             Radios.ConnectionProfiler.Current = New Radios.ConnectionProfiler()
             ShowConnectingFormOnOwnThread(_autoConnectConfig.RadioName, Radios.ConnectionProfiler.Current)
+            Dim startupAttempt = _connectAttempt
 
             NewRigControl("startup auto-connect")
 
@@ -4173,7 +4312,14 @@ Module globals
             ' TryAutoConnect block for its full leg budget, and startup was
             ' frozen solid for it.
             Dim startupRig = RigControl
-            Dim connected = RunConnectPhaseOffUiThread("StartupAutoConnect", Function() startupRig.TryAutoConnect(_autoConnectConfig))
+            ' Escape before the rig existed, or before it dials (repair round
+            ' 4): the attempt is cancelled, and nothing is dialled.
+            Dim connected = False
+            If startupAttempt.Cancelled Then
+                Tracing.TraceLine("TryAutoConnectOnStartup: the operator cancelled before the radio was dialled; not dialled", TraceLevel.Info)
+            Else
+                connected = RunConnectPhaseOffUiThread("StartupAutoConnect", Function() startupRig.TryAutoConnect(_autoConnectConfig))
+            End If
 
             If connected Then
                 Tracing.TraceLine("TryAutoConnectOnStartup: success", TraceLevel.Info)
@@ -4198,13 +4344,22 @@ Module globals
             ' task register, and its fix is to raise the dialog first.
             _connectingForm?.CloseForm()
             _connectingForm = Nothing
+            ' Its attempt ends with its window (repair round 8, Codex's re-check
+            ' of round 7): a Try Again installs its new rig before its own
+            ' window exists, and a callback of this window still in flight must
+            ' find its attempt retired, not current, by then.
+            _connectAttempt = Nothing
 
             ' A SmartLink sign-in the operator cancelled is not a failure
             ' (#1244): "Login cancelled" has been said, and a box titled
             ' Auto-Connect Failed, saying the radio is not available, would
             ' contradict it. The same landing as that box's own Cancel.
-            If startupRig.SignInCancelledByOperator Then
-                Tracing.TraceLine("TryAutoConnectOnStartup: the operator cancelled the SmartLink sign-in; no failure box", TraceLevel.Info)
+            ' Nor is Escape on the Connecting window (#1436, repair round 2):
+            ' the walk ended because the operator asked it to, and says so in
+            ' no box and no sentence.
+            If startupAttempt.Cancelled OrElse startupRig.SignInCancelledByOperator OrElse startupRig.CancelRequested OrElse startupRig.SmartLinkLegCancelled Then
+                Tracing.TraceLine($"TryAutoConnectOnStartup: the operator cancelled the {If(startupRig.SignInCancelledByOperator, "SmartLink sign-in", "connect")}; no failure box", TraceLevel.Info)
+                _connectAttempt = Nothing
                 RigControl.Dispose()
                 RigControl = Nothing
                 Return AutoConnectStartupResult.UserCancelled
@@ -4233,17 +4388,23 @@ Module globals
                         NewRigControl("startup auto-connect, try again")
                         Radios.ConnectionProfiler.Current = New Radios.ConnectionProfiler()
                         ShowConnectingFormOnOwnThread(_autoConnectConfig.RadioName, Radios.ConnectionProfiler.Current)
+                        Dim tryAgainAttempt = _connectAttempt
                         Dim tryAgainRig = RigControl
-                        connected = RunConnectPhaseOffUiThread("StartupAutoConnectRetry", Function() tryAgainRig.TryAutoConnect(_autoConnectConfig))
+                        connected = False
+                        If Not tryAgainAttempt.Cancelled Then
+                            connected = RunConnectPhaseOffUiThread("StartupAutoConnectRetry", Function() tryAgainRig.TryAutoConnect(_autoConnectConfig))
+                        End If
                         If connected Then
                             ' Stays up through the open, as above.
                             Return AutoConnectStartupResult.Connected
                         End If
                         _connectingForm?.CloseForm()
                         _connectingForm = Nothing
-                        ' As above (#1244): the operator cancelled the sign-in.
-                        If tryAgainRig.SignInCancelledByOperator Then
-                            Tracing.TraceLine("TryAutoConnectOnStartup: try again ended by the operator cancelling the SmartLink sign-in", TraceLevel.Info)
+                        _connectAttempt = Nothing   ' retired with its window, as above (repair round 8)
+                        ' As above (#1244, #1436): the operator cancelled the sign-in or the connect.
+                        If tryAgainAttempt.Cancelled OrElse tryAgainRig.SignInCancelledByOperator OrElse tryAgainRig.CancelRequested OrElse tryAgainRig.SmartLinkLegCancelled Then
+                            Tracing.TraceLine($"TryAutoConnectOnStartup: try again ended by the operator cancelling the {If(tryAgainRig.SignInCancelledByOperator, "SmartLink sign-in", "connect")}", TraceLevel.Info)
+                            _connectAttempt = Nothing
                             RigControl.Dispose()
                             RigControl = Nothing
                             Return AutoConnectStartupResult.UserCancelled
@@ -4277,6 +4438,7 @@ Module globals
             Tracing.TraceLine("TryAutoConnectOnStartup exception: " & ex.Message, TraceLevel.Error)
             _connectingForm?.CloseForm()
             _connectingForm = Nothing
+            _connectAttempt = Nothing   ' retired with its window (repair round 8)
             If RigControl IsNot Nothing Then
                 RigControl.Dispose()
                 RigControl = Nothing
@@ -4426,17 +4588,114 @@ Module globals
     ''' connect flow could otherwise start a second picker mid-connect.</summary>
     Private _connectPhaseActive As Boolean = False
 
+    ''' <summary>
+    ''' One connect attempt: what the Connecting window's Escape cancels (#1405,
+    ''' #1436, repair round 4, Codex's blocker). The rig's own cancel flag dies
+    ''' with the rig, and a retry builds a new one with the flag clear, so an
+    ''' Escape during the auto-connect retry's two-second pause was forgotten
+    ''' and the new rig dialled. The cancel now belongs to the attempt, which
+    ''' outlives every rig it builds; set from the window's own thread.
+    ''' </summary>
+    Friend NotInheritable Class ConnectAttempt
+        Private ReadOnly _gate As New Object()
+        Private _cancelled As Integer
+        Private _committed As Boolean
+        Public ReadOnly Property Cancelled As Boolean
+            Get
+                Return Threading.Volatile.Read(_cancelled) <> 0
+            End Get
+        End Property
+
+        ''' <summary>
+        ''' The window's cancel, decided (repair round 8): True when it won,
+        ''' False when an open of this attempt was already committed. One race
+        ''' with <see cref="TryCommit"/>, with one winner.
+        ''' </summary>
+        Public Function TryCancel() As Boolean
+            SyncLock _gate
+                If _committed Then Return False
+                Threading.Interlocked.Exchange(_cancelled, 1)
+                Return True
+            End SyncLock
+        End Function
+
+        ''' <summary>An open of this attempt commits, unless its cancel came first. Asked by the rig under its own open gate.</summary>
+        Public Function TryCommit() As Boolean
+            SyncLock _gate
+                If Threading.Volatile.Read(_cancelled) <> 0 Then Return False
+                _committed = True
+                Return True
+            End SyncLock
+        End Function
+    End Class
+
+    ''' <summary>The attempt whose Connecting window was shown last; ended when that window closes onto the shell.</summary>
+    Private _connectAttempt As ConnectAttempt
+
+    ''' <summary>The operator pressed Escape on this attempt's Connecting window, whichever rig was in hand then.</summary>
+    Private Function ConnectAttemptCancelled() As Boolean
+        Dim attempt = _connectAttempt
+        Return attempt IsNot Nothing AndAlso attempt.Cancelled
+    End Function
+
+    ''' <summary>
+    ''' The operator cancelled the connect <paramref name="rig"/> serves: the
+    ''' attempt's Escape, or the rig's own (#1405, #1436, repair round 6). Asked
+    ''' where a dial's or an open's answer is written to the connection
+    ''' history, AFTER that answer: a dial or open already under way when Escape
+    ''' was pressed ends as cancelled, not as a failure in the history.
+    ''' </summary>
+    ''' <summary>An open commits for the current attempt, unless that attempt's Escape won first (repair round 8). No attempt: nothing to refuse.</summary>
+    Private Function ConnectAttemptCommits() As Boolean
+        Dim attempt = Threading.Volatile.Read(_connectAttempt)
+        Return attempt Is Nothing OrElse attempt.TryCommit()
+    End Function
+
+    Private Function OperatorCancelledThisConnect(rig As FlexBase) As Boolean
+        If ConnectAttemptCancelled() Then Return True
+        Return rig IsNot Nothing AndAlso rig.CancelRequested
+    End Function
+
     Private Sub ShowConnectingFormOnOwnThread(radioName As String, profiler As Radios.ConnectionProfiler,
                                               Optional lead As String = Nothing)
         Dim ready As New Threading.ManualResetEventSlim(False)
-        Dim cancelCallback As Action = Sub()
+        ' A new window is a new attempt (repair round 4): its Escape cancels
+        ' the attempt first, so a rig not yet built, or built after it, is
+        ' still cancelled.
+        Dim attempt As New ConnectAttempt()
+        _connectAttempt = attempt
+        Dim cancelCallback As Func(Of Boolean) = Function() As Boolean
+                                           ' Decided first (repair round 8): a cancel that
+                                           ' loses to the open's commit cancels nothing and
+                                           ' says nothing; the radio stays open.
+                                           If Not attempt.TryCancel() Then
+                                               Tracing.TraceLine("ConnectingForm cancel callback: the open was already committed; the radio stays open", TraceLevel.Info)
+                                               Return False
+                                           End If
                                            Try
+                                               ' Only while this window's attempt is still the current one
+                                               ' (repair round 7, Codex's re-check of round 6): a callback
+                                               ' that resumes after its attempt ended and a new connect
+                                               ' installed its own rig must not cancel that rig. The rig is
+                                               ' read first, so a new attempt installed after this question
+                                               ' leaves only the old rig in hand.
                                                Dim rc = RigControl
-                                               If rc IsNot Nothing Then rc.RequestCancel()
+                                               If rc IsNot Nothing AndAlso ReferenceEquals(Threading.Volatile.Read(_connectAttempt), attempt) Then
+                                                   ' The attempt's cancel won, so this rig's commit,
+                                                   ' which asks the attempt under the rig's gate,
+                                                   ' cannot win after it; the rig's answer agrees.
+                                                   If Not rc.TryCancelOpen() Then
+                                                       Tracing.TraceLine("ConnectingForm cancel callback: the rig had committed an open its attempt never agreed to; the radio stays open", TraceLevel.Warning)
+                                                       Return False
+                                                   End If
+                                               ElseIf rc IsNot Nothing Then
+                                                   Tracing.TraceLine("ConnectingForm cancel callback: its attempt is no longer the current one; the current rig is not cancelled", TraceLevel.Info)
+                                               End If
                                            Catch ex As Exception
                                                Tracing.TraceLine("ConnectingForm cancel callback: " & ex.Message, TraceLevel.Error)
                                            End Try
-                                       End Sub
+                                           Return True
+                                       End Function
 
         ' Owned by the shell when the shell has a window to own it with. On the
         ' menu route it does. On the launch route it has no handle yet - the
@@ -4503,6 +4762,7 @@ Module globals
     ''' the task register as the remaining gap of this class.</para>
     ''' </remarks>
     Private Sub CloseConnectingWindowOntoTheShell(why As String)
+        _connectAttempt = Nothing   ' the attempt ends with its window (repair round 4)
         Dim form = _connectingForm
         _connectingForm = Nothing
         If form Is Nothing Then Return
@@ -5189,7 +5449,8 @@ Module globals
                     Radios.ConnectionHistory.ArmPendingOutcome(serial,
                         Radios.ConnectPathKind.SmartLink.ToString(), retrySw.ElapsedMilliseconds,
                         pathForced)
-                Else
+                ElseIf Not OperatorCancelledThisConnect(RigControl) Then
+                    ' A dial the operator cancelled is no failure (repair round 6).
                     Radios.ConnectionHistory.Record(serial, Radios.ConnectPathKind.SmartLink.ToString(),
                         If(RigControl.LastConnectFailureReport?.Class.ToString(), "failed"),
                         retrySw.ElapsedMilliseconds, pathForced)
@@ -5394,7 +5655,8 @@ Module globals
             Radios.ConnectionHistory.ArmPendingOutcome(serial,
                 Radios.ConnectPathKind.SmartLink.ToString(), offerSw.ElapsedMilliseconds,
                 pathForced)
-        Else
+        ElseIf Not OperatorCancelledThisConnect(RigControl) Then
+            ' A dial the operator cancelled is no failure (repair round 6).
             Radios.ConnectionHistory.Record(serial, Radios.ConnectPathKind.SmartLink.ToString(),
                 If(RigControl.LastConnectFailureReport?.Class.ToString(), "failed"),
                 offerSw.ElapsedMilliseconds, pathForced)
@@ -5410,6 +5672,8 @@ Module globals
     ''' cancelled" has been said, and the walk never goes on to another path.
     ''' </summary>
     Private Function WalkCancelled() As Boolean
+        ' The attempt's own cancel first (repair round 4): it survives the rig.
+        If ConnectAttemptCancelled() Then Return True
         Dim rig = RigControl
         Return rig IsNot Nothing AndAlso (rig.CancelRequested OrElse rig.SmartLinkLegCancelled OrElse rig.SignInCancelledByOperator)
     End Function
@@ -5505,6 +5769,10 @@ Module globals
         If connectOk Then
             Radios.ConnectionHistory.ArmPendingOutcome(serial, legPath.ToString(),
                 legSw.ElapsedMilliseconds, walk.Forced)
+        ElseIf OperatorCancelledThisConnect(RigControl) Then
+            ' Escape while this leg's dial was under way (#1405, #1436, repair
+            ' round 6): the dial's false is the operator's cancel, not a failure.
+            Tracing.TraceLine($"connect walk: leg {legIndex} ({legPath}) cancelled by the operator while the dial was under way; not recorded", TraceLevel.Info)
         Else
             Radios.ConnectionHistory.Record(serial, legPath.ToString(),
                 If(RigControl.LastConnectFailureReport?.Class.ToString(), "failed"),
@@ -5568,7 +5836,7 @@ Module globals
             If OfferTierAndReplanSmartLink(walk.Serial, walk.LowBW, walk.Forced, "connect walk (after failed open)") Then
                 Dim tierRig = RigControl
                 opened = RunConnectPhaseOffUiThread("TierOfferStart", Function() tierRig.Start())
-                Radios.ConnectionHistory.CommitPendingOutcome(opened)
+                Radios.ConnectionHistory.CommitPendingOutcome(opened, OperatorCancelledThisConnect(tierRig))
                 Tracing.TraceLine($"connect walk: SmartLink under the raised tier {If(opened, "opened", "did not open")}", If(opened, TraceLevel.Info, TraceLevel.Warning))
             End If
         End If
@@ -5611,7 +5879,7 @@ Module globals
             ' last leg may raise the interactive sign-in.
             Dim walkRig = RigControl
             opened = RunConnectPhaseOffUiThread("WalkStart", Function() walkRig.Start())
-            Radios.ConnectionHistory.CommitPendingOutcome(opened)
+            Radios.ConnectionHistory.CommitPendingOutcome(opened, OperatorCancelledThisConnect(walkRig))
             If opened Then
                 Tracing.TraceLine($"connect walk: leg {walk.LegIndex} ({walk.Current}) opened", TraceLevel.Info)
                 Exit Do
@@ -5642,6 +5910,9 @@ Module globals
             Return openTheRadioCore(initialCall)
         Finally
             _connectPhaseActive = False
+            ' Whatever way the open ended, its attempt has (repair round 4): a
+            ' cancel never outlives it into a later connect.
+            _connectAttempt = Nothing
         End Try
     End Function
 
@@ -5825,7 +6096,15 @@ RadioConnected:
                 ' Off the UI thread (#402): Start() can sit in its 45-second
                 ' station-name wait, and on the UI thread that was a total
                 ' lockout — no speech, no keys, no way to cancel.
-                rv = RunConnectPhaseOffUiThread("Start", Function() startingRig.Start())
+                ' Start clears the rig's own cancel flag, so an Escape that
+                ' landed before it (after an auto-connect came up) is the
+                ' attempt's, asked here (repair round 4).
+                If ConnectAttemptCancelled() Then
+                    Tracing.TraceLine("OpenTheRadio: the operator cancelled before Start; not started", TraceLevel.Info)
+                    rv = False
+                Else
+                    rv = RunConnectPhaseOffUiThread("Start", Function() startingRig.Start())
+                End If
                 Radios.ConnectionProfiler.Current?.RecordEvent("start_call_end", New Dictionary(Of String, Object) From {
                     {"success", rv},
                     {"failureReason", If(startingRig?.LastStartFailureReason, "")}
@@ -5841,7 +6120,11 @@ RadioConnected:
                 ' Committed BEFORE the walk resumes, because a resumed leg arms
                 ' and commits a record of its own and this one must be closed
                 ' first.
-                Radios.ConnectionHistory.CommitPendingOutcome(rv)
+                ' A cancelled open is no failure (#1405, #1436, repair round 6;
+                ' Codex's re-check of round 5): Escape while Start waited for
+                ' its station or its proof ended it as cancelled, and globals
+                ' wrote open_failed. The answer is asked here, after Start.
+                Radios.ConnectionHistory.CommitPendingOutcome(rv, OperatorCancelledThisConnect(startingRig))
 
                 ' ══ SOMEWHERE ELSE, THEN AGAIN HERE ═════════════════════════
                 '
@@ -5899,7 +6182,8 @@ RadioConnected:
                 If Not rv AndAlso RigControl IsNot Nothing AndAlso
                    Not RigControl.IsConnected AndAlso
                    Not RigControl.CancelRequested AndAlso
-                   Not RigControl.SignInCancelledByOperator Then
+                   Not RigControl.SignInCancelledByOperator AndAlso
+                   Not ConnectAttemptCancelled() Then
 
                     Dim retrySerial = RigControl.ConnectedSerial
                     ' The LIVE connection's own answer, not the picker row's.
@@ -5911,6 +6195,12 @@ RadioConnected:
                         ' No re-auth, no WebView2, no new FlexBase. Up to 3 attempts total.
                         Dim maxAttempts = 3
                         For attempt = 2 To maxAttempts
+                            ' Escape during an earlier attempt ends the ladder
+                            ' (#1436, repair round 3): the operator asked out.
+                            If WalkCancelled() Then
+                                Tracing.TraceLine($"OpenTheRadio:retry attempt {attempt} not made; the operator cancelled", TraceLevel.Info)
+                                Exit For
+                            End If
                             Tracing.TraceLine($"OpenTheRadio:retry attempt {attempt}/{maxAttempts} (serial={retrySerial})", TraceLevel.Info)
                             TraceSessionContext.AddKeyEvent($"as_retry_attempt_{attempt}_remote")
 
@@ -5971,7 +6261,12 @@ RadioConnected:
                             Tracing.TraceLine($"OpenTheRadio: retry under the raised tier {If(rv, "opened", "did not open")}", If(rv, TraceLevel.Info, TraceLevel.Error))
                         End If
 
-                        If Not rv Then
+                        If Not rv AndAlso WalkCancelled() Then
+                            ' Quiet, as the auto-connect retry below is: the
+                            ' Connecting window has said the attempt was
+                            ' cancelled (#1436, repair round 3).
+                            Tracing.TraceLine("OpenTheRadio:remote retry ended by the operator cancelling — no failure verdict", TraceLevel.Info)
+                        ElseIf Not rv Then
                             Tracing.TraceLine("OpenTheRadio:all retry attempts failed", TraceLevel.Error)
                             TraceSessionContext.MarkOutcome(TraceSessionOutcome.AsRetryFailed,
                                 $"All {maxAttempts} remote retry attempts exhausted")
@@ -5996,6 +6291,14 @@ RadioConnected:
                         TraceSessionContext.AddKeyEvent("as_retry_attempt_autoconnect")
 
                         Threading.Thread.Sleep(2000)
+                        ' Escape during the pause (repair round 4, Codex's
+                        ' blocker) cancelled the attempt on the old rig; it is
+                        ' asked here, before a new rig is built, and the retry
+                        ' is not made. Quiet below, as any cancel is.
+                        Dim cancelledInThePause = WalkCancelled()
+                        If cancelledInThePause Then
+                            Tracing.TraceLine("OpenTheRadio:auto-connect retry not made; the operator cancelled during the pause before it", TraceLevel.Info)
+                        End If
 
                         ' Nothing should be armed by now — the commit above
                         ' closed the first attempt's leg — but this FlexBase and
@@ -6004,7 +6307,7 @@ RadioConnected:
                         ' demonstrably did not open. Say so rather than let the
                         ' retry's own arm silently replace it (#286).
                         If Radios.ConnectionHistory.HasPendingOutcome Then
-                            Radios.ConnectionHistory.CommitPendingOutcome(False)
+                            Radios.ConnectionHistory.CommitPendingOutcome(False, OperatorCancelledThisConnect(RigControl))
                         End If
 
                         ' Repair round 1 (Codex's B2): the auto-connect retry
@@ -6013,6 +6316,8 @@ RadioConnected:
                         ' runs the retry once more under the raised tier.
                         Dim autoTierRaised As Boolean
                         Do
+                            ' Asked again at each pass, before the new rig is built.
+                            If cancelledInThePause OrElse ConnectAttemptCancelled() Then Exit Do
                             WpfMainWindow?.UnwireRadioEvents()
                             If autoTierRaised Then Tracing.TraceLine("OpenTheRadio: auto-connect retry again under the raised tier", TraceLevel.Info)
                             NewRigControl("auto-connect retry")
@@ -6022,6 +6327,11 @@ RadioConnected:
                             ' thread (#402); the WPF wiring between them stays on
                             ' the UI thread where it belongs.
                             Dim autoRetryRig = RigControl
+                            ' An Escape while the rig was built: the attempt's, carried to it.
+                            If ConnectAttemptCancelled() Then
+                                autoRetryRig.RequestCancel()
+                                Exit Do
+                            End If
                             If RunConnectPhaseOffUiThread("AutoConnectRetry", Function() autoRetryRig.TryAutoConnect(_autoConnectConfig)) Then
                                 WpfMainWindow.WireRadioEvents()
                                 Tracing.TraceLine("OpenTheRadio:retry - rig is starting", TraceLevel.Info)
@@ -6035,11 +6345,15 @@ RadioConnected:
                             autoTierRaised = Not rv AndAlso OfferHigherSmartLinkTier(autoRetryRig, "OpenTheRadio auto-connect retry")
                         Loop While autoTierRaised
 
-                        If Not rv AndAlso RigControl IsNot Nothing AndAlso RigControl.SignInCancelledByOperator Then
+                        If Not rv AndAlso WalkCancelled() Then
                             ' The retry's SmartLink sign-in was cancelled by the
                             ' operator (#1244): "Login cancelled" has been said,
-                            ' and "Connection failed" would contradict it.
-                            Tracing.TraceLine("OpenTheRadio:auto-connect retry ended by the operator cancelling the SmartLink sign-in — no failure verdict", TraceLevel.Info)
+                            ' and "Connection failed" would contradict it. And
+                            ' Escape on Connecting during the retry (#1436,
+                            ' repair round 3, Codex's note): the window has said
+                            ' the attempt was cancelled, so this is quiet too,
+                            ' as the startup pass and Try Again are.
+                            Tracing.TraceLine("OpenTheRadio:auto-connect retry ended by the operator cancelling (the connect or the SmartLink sign-in) — no failure verdict", TraceLevel.Info)
                         ElseIf Not rv Then
                             Tracing.TraceLine("OpenTheRadio:retry also failed", TraceLevel.Error)
                             TraceSessionContext.MarkOutcome(TraceSessionOutcome.AsRetryFailed,
@@ -6071,14 +6385,15 @@ RadioConnected:
                         Function(offer) OfferTierAndReplanSmartLink(offer.Serial, giveUpRig.ConnectedLowBW,
                             giveUpRig.SmartLinkPathForced, "OpenTheRadio (failed open, before giving up)"),
                         Function() RunConnectPhaseOffUiThread("TierOfferGiveUpStart", Function() giveUpRig.Start()),
-                        Sub(opened) Radios.ConnectionHistory.CommitPendingOutcome(opened),
+                        Sub(opened) Radios.ConnectionHistory.CommitPendingOutcome(opened, OperatorCancelledThisConnect(giveUpRig)),
                         Sub(why) giveUpRig.DismissTierOffer(why))
                 End If
 
                 ' Whatever the ladder armed — a RetryConnect that came up, or an
                 ' auto-connect retry's leg — resolves here. A no-op when nothing
-                ' is armed, which is the ordinary case.
-                Radios.ConnectionHistory.CommitPendingOutcome(rv)
+                ' is armed, which is the ordinary case. A cancelled retry's open
+                ' (AutoRetryStart, RetryStart) is no failure either (repair round 6).
+                Radios.ConnectionHistory.CommitPendingOutcome(rv, OperatorCancelledThisConnect(RigControl))
 
                 If Not rv Then
                     radioSelected = DialogResult.Abort
@@ -6155,6 +6470,15 @@ RadioConnected:
     Private Function NewRigControl(why As String) As FlexBase
         ReleaseRigControl(why)
         RigControl = New FlexBase(OpenParms)
+        ' The rig asks its connect attempt too (#1405, #1436, repair round 5):
+        ' Start clears the rig's own cancel flag, and the startup walk dials
+        ' from a discovery wait, so an Escape on the Connecting window must
+        ' reach both through the attempt, which outlives every rig it builds.
+        RigControl.AttemptCancelledByOperator = AddressOf ConnectAttemptCancelled
+        ' And its commit is the attempt's to agree to (repair round 8): the
+        ' window's Escape and the open's commit are one race, so the window
+        ' learns which won before it says anything.
+        RigControl.AttemptCommitsOpen = AddressOf ConnectAttemptCommits
         Return RigControl
     End Function
 
@@ -6187,6 +6511,8 @@ RadioConnected:
     ''' </summary>
     Friend Sub CloseTheRadio()
         Tracing.TraceLine("CloseTheRadio", TraceLevel.Info)
+        ' A running scan ends with its radio (#1364, repair round 1).
+        If scanstate <> scans.none Then scan.StopScan()
 
         WpfMainWindow?.UnwireRadioEvents()
         WpfMainWindow?.ShowNoRadioTitle()
@@ -6196,7 +6522,6 @@ RadioConnected:
             SMeter.Peak = False
         End If
         If RigControl IsNot Nothing Then
-            Power = False
             RigControl.Dispose()
             ' An open Check your audio stops reaching the disposed radio (#897):
             ' its radio controls go unavailable and its poll stops. Nothing it

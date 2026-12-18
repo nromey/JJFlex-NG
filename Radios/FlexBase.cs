@@ -901,9 +901,24 @@ namespace Radios
         /// </summary>
         private static bool _suppressApiRemovals;
 
+        /// <summary>
+        /// Test seam (#1405, repair round 1): when set, <see cref="apiInit"/>
+        /// calls this instead of starting FlexLib's API, and leaves the static
+        /// <see cref="_apiInit"/> alone. It is per rig, so a test that must not
+        /// start discovery no longer sets the process-wide flag, which any other
+        /// rig's constructor or Dispose could reset or act on in the meantime.
+        /// Never set outside tests.
+        /// </summary>
+        internal Action<bool> ApiInitOverride;
+
         internal void apiInit(bool force = false)
         {
             Tracing.TraceLine("apiInit:" + force.ToString(), TraceLevel.Info);
+            if (ApiInitOverride != null)
+            {
+                ApiInitOverride(force);
+                return;
+            }
             if (force)
             {
                 // Always initialize.
@@ -1435,6 +1450,7 @@ namespace Radios
         private void teardownDisconnect(string reason)
         {
             Tracing.TraceLine($"teardownDisconnect ({reason})", TraceLevel.Info);
+            ForgetOpenCommit();
             CancelStationAttempt("teardown: " + reason);
             System.Threading.Interlocked.Increment(ref _selfDisconnects);
             try { theRadio?.Disconnect(); }
@@ -2670,6 +2686,9 @@ namespace Radios
             // cancel an earlier pass saw (#1244).
             LastConnectFailureReport = null;
             SignInCancelledByOperator = false;
+            // Nor an open an earlier connection committed (repair round 7):
+            // an Escape during this one's dial must be heard.
+            ForgetOpenCommit();
 
             // Fresh connection, fresh client identity: the previous session's
             // local-PTT observation must not vouch for this one.
@@ -3078,13 +3097,17 @@ namespace Radios
                 // "connection failed".
                 try
                 {
-                    if (RemoteRig && _cancelRequested)
+                    if (ConnectEndedByOperatorCancel())
                     {
                         // The operator stopped it. Nothing failed, so no
                         // evidence is gathered: composing it runs a TCP check
                         // of the radio's port that can take four seconds, and
-                        // Escape is not to be followed by more waiting.
-                        Tracing.TraceLine("Connect: ended by operator cancel; no failure evidence is gathered", TraceLevel.Info);
+                        // Escape is not to be followed by more waiting. On a
+                        // LAN dial as on SmartLink, and by the attempt's
+                        // Escape as by this rig's (#1405, #1436, repair round
+                        // 6; Codex's re-check of round 5: a LAN transport that
+                        // failed after Escape filed LocalConnectFailed).
+                        Tracing.TraceLine("Connect: ended by operator cancel; no failure evidence is gathered and no failure is filed", TraceLevel.Info);
                     }
                     else if (RemoteRig)
                     {
@@ -3135,6 +3158,7 @@ namespace Radios
             Tracing.TraceLine($"TryAutoConnect: BEGIN {config.RadioName} ({config.RadioSerial}), remote={config.IsRemote}, timeout={timeoutMs}ms", TraceLevel.Info);
             // This attempt's own answer (#1244).
             SignInCancelledByOperator = false;
+            AutoConnectSaidItFailed = false;
             if (!SuppressSpeech) ScreenReaderOutput.Speak(Lexicon.Get("connect.auto.connecting", ("radioName", config.RadioName)), VerbosityLevel.Critical, true);
             // AS prosign (wait / standing by) at connect-start — CW-flavored signal that we're
             // mid-handshake. Pair with BT which fires at connect-ready (MainWindow.PowerOn).
@@ -3182,7 +3206,7 @@ namespace Radios
                     // A cancel is never walked on (the tiers work, Track B):
                     // the operator pressed Escape to get OUT. This walk used to
                     // go on to its next path and say so.
-                    if (_cancelRequested)
+                    if (AutoConnectCancelledByOperator())
                     {
                         Tracing.TraceLine($"TryAutoConnect: cancelled by the operator; leg {leg} ({path}) is not tried", TraceLevel.Info);
                         return false;
@@ -3200,7 +3224,7 @@ namespace Radios
                             var afterLeg = AutoConnectAfterSmartLinkLegFailed(SignInCancelledByOperator, _cancelRequested, lastLeg);
                             if (afterLeg.stop)
                             {
-                                Tracing.TraceLine($"TryAutoConnect: leg {leg} SmartLink sign-in cancelled by the operator; not walking on, no failure said ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                                Tracing.TraceLine($"TryAutoConnect: leg {leg} SmartLink {(SignInCancelledByOperator ? "sign-in" : "connect")} cancelled by the operator; not walking on, no failure said ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
                                 return false;
                             }
                             if (afterLeg.sayUnreachable && !SuppressSpeech)
@@ -3221,13 +3245,29 @@ namespace Radios
                     bool wantWan = path == ConnectPathKind.SmartLink;
                     while ((DateTime.Now - startTime).TotalMilliseconds < timeoutMs)
                     {
+                        // Escape ends the wait at once (#1405, #1436, repair
+                        // round 5; Codex's re-check of round 4): this loop had
+                        // no cancel check, so a radio arriving after Escape and
+                        // before the deadline went straight on to Connect.
+                        if (AutoConnectCancelledByOperator()) break;
                         // Hold out for the leg's OWN identity: on the
                         // SmartLink leg a lingering LAN object must not end
                         // the wait, and vice versa.
-                        foundRadio = myRadioList.FirstOrDefault(x => x.Serial == config.RadioSerial && x.IsWan == wantWan)
-                                     ?? (lastLeg ? findRadioInAPI(config.RadioSerial) : null);
+                        foundRadio = AutoConnectDiscoveryForTest != null
+                            ? AutoConnectDiscoveryForTest(config.RadioSerial, wantWan, lastLeg)
+                            : myRadioList.FirstOrDefault(x => x.Serial == config.RadioSerial && x.IsWan == wantWan)
+                              ?? (lastLeg ? findRadioInAPI(config.RadioSerial) : null);
                         if (foundRadio != null) break;
-                        System.Threading.Thread.Sleep(100);
+                        System.Threading.Thread.Sleep(AutoConnectDiscoveryPollMs);
+                    }
+
+                    // A cancel is no "not found": nothing is recorded in the
+                    // connection history, nothing is filed and nothing is said.
+                    if (AutoConnectCancelledByOperator())
+                    {
+                        Tracing.TraceLine($"TryAutoConnect: leg {leg} ({path}) cancelled by the operator while waiting for radio serial {config.RadioSerial}"
+                            + (foundRadio != null ? ", which had just arrived" : "") + $"; nothing dialled, nothing recorded ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                        return false;
                     }
 
                     if (foundRadio == null)
@@ -3255,15 +3295,41 @@ namespace Radios
                                     ("radioName", config.RadioName), ("here", here), ("next", next)), VerbosityLevel.Critical, true);
                             continue;
                         }
+                        if (AutoConnectEndsQuietly("its last leg found no radio")) return false;
+                        AutoConnectSaidItFailed = true;
                         if (!SuppressSpeech) ScreenReaderOutput.Speak(Lexicon.Get("connect.auto.not_found", ("radioName", config.RadioName)), VerbosityLevel.Critical, true);
                         return false;
                     }
 
                     // Connect on this leg.
                     Tracing.TraceLine($"TryAutoConnect: leg {leg} FOUND radio {foundRadio.Serial} ({foundRadio.Nickname}) isWan={foundRadio.IsWan}, connecting with lowBW={config.LowBandwidth} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                    // Asked again immediately before the dial (repair round
+                    // 5), on the LAN leg and the SmartLink leg alike.
+                    if (AutoConnectCancelledByOperator())
+                    {
+                        Tracing.TraceLine($"TryAutoConnect: leg {leg} ({path}) cancelled by the operator before the dial; nothing dialled ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                        return false;
+                    }
                     var legSw = System.Diagnostics.Stopwatch.StartNew();
-                    bool connected = Connect(config.RadioSerial, config.LowBandwidth, preferWanPath: wantWan && foundRadio.IsWan);
+                    bool connected = AutoConnectDialForTest != null
+                        ? AutoConnectDialForTest(config.RadioSerial, config.LowBandwidth, wantWan && foundRadio.IsWan)
+                        : Connect(config.RadioSerial, config.LowBandwidth, preferWanPath: wantWan && foundRadio.IsWan);
                     legSw.Stop();
+
+                    // Escape while the dial was under way (#1405, #1436, repair
+                    // round 6; Codex's re-check of round 5). The dial's answer
+                    // is not the operator's outcome: he asked out. A false is no
+                    // failure, so nothing goes in the connection history and
+                    // nothing more is said; a true is no connection either, so
+                    // no open is armed and "Connected" is not said. The walk
+                    // ends cancelled, and its caller's cancel path tears down a
+                    // transport that came up (startup and Try Again dispose the
+                    // rig; the retry's Start is never called).
+                    if (AutoConnectCancelledByOperator())
+                    {
+                        Tracing.TraceLine($"TryAutoConnect: leg {leg} ({path}) cancelled by the operator while the dial was under way; the dial returned {connected}; nothing recorded, nothing said ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                        return false;
+                    }
 
                     // A LEG THAT CONNECTS IS NOT A LEG THAT WORKED (tasks #284,
                     // #286). Connect() returning true means the SESSION came up;
@@ -3309,9 +3375,15 @@ namespace Radios
                         // data arrived), not here, where only the transport is
                         // up and the method walk may yet move on; said here it
                         // would also cut across the walk's own sentence.
+                        //
+                        // A local leg's transport is not its open either
+                        // (#1405, #1436, repair round 8): the open can still be
+                        // cancelled at its commit, so its sentence waits for
+                        // the open's successful commit, as SmartLink's waits
+                        // for proof.
                         string connectedSentence = Lexicon.Get("connect.auto.connected", ("radioName", config.RadioName));
                         if (SmartLinkLegOwingAnOpen() != null) _connectedSentenceOwedAtProof = connectedSentence;
-                        else if (!SuppressSpeech) ScreenReaderOutput.Speak(connectedSentence, VerbosityLevel.Critical, true);
+                        else _connectedSentenceOwedAtLocalOpen = connectedSentence;
                         // BT prosign moved to MainWindow.PowerOn so it fires AFTER the CW delegate is
                         // wired and CwNotificationsEnabled is loaded from config. Previous location
                         // (here) raced with MainWindow init -- PlayCwBT was null on first connect.
@@ -3337,6 +3409,8 @@ namespace Radios
                 // the verdict — the last failing site filed a report.
                 sw.Stop();
                 Tracing.TraceLine($"TryAutoConnect: END chain exhausted (total {sw.ElapsedMilliseconds}ms)", TraceLevel.Error);
+                if (AutoConnectEndsQuietly("the chain is exhausted")) return false;
+                AutoConnectSaidItFailed = true;
                 string? advice = LastConnectFailureAdvice;
                 string failSpeech = string.IsNullOrEmpty(advice)
                     ? Lexicon.Get("connect.auto.failed", ("radioName", config.RadioName))
@@ -3352,6 +3426,86 @@ namespace Radios
                 return false;
             }
         }
+
+        /// <summary>
+        /// True when the last <see cref="TryAutoConnect"/> ended on its failure
+        /// verdict ("could not connect" or "not found"), whether or not speech
+        /// was suppressed. For tests (#1405, repair round 2).
+        /// </summary>
+        internal bool AutoConnectSaidItFailed { get; private set; }
+
+        /// <summary>
+        /// A walk the operator cancelled ends with no failure verdict (#1405,
+        /// repair round 2): Escape on the Connecting window, a cancel the
+        /// SmartLink leg kept, or a sign-in window closed. The walk ended
+        /// because they asked it to, and the startup shows no failure box
+        /// either (#1436, globals.vb).
+        /// </summary>
+        private bool AutoConnectEndsQuietly(string where)
+        {
+            if (!(AutoConnectCancelledByOperator() || SmartLinkLegCancelled || SignInCancelledByOperator)) return false;
+            Tracing.TraceLine($"TryAutoConnect: {where}, but the operator cancelled; no failure said", TraceLevel.Info);
+            return true;
+        }
+
+        /// <summary>
+        /// The connect attempt this rig serves was cancelled by the operator,
+        /// whichever rig was in hand at the time (#1405, #1436, repair round 5;
+        /// Codex's re-check of round 4). Set by the app when it builds the rig:
+        /// the Connecting window's Escape cancels the ATTEMPT, which outlives
+        /// every rig it builds, and then this rig's own flag. Asked by
+        /// <see cref="Start"/> after it clears that flag, so an Escape that
+        /// landed between the app's last question and Start is not forgotten,
+        /// and by the startup walk before each dial. Null asks nothing. Must
+        /// only read memory.
+        /// </summary>
+        public Func<bool> AttemptCancelledByOperator { get; set; }
+
+        /// <summary>
+        /// The connect attempt's half of the open's one decision (#1405,
+        /// #1436, repair round 8): asked by <see cref="DecideOpenCommit"/>,
+        /// under its gate, after this rig's own cancel; false when the
+        /// attempt's Escape won first, and from then on the attempt refuses
+        /// its own cancel (the Connecting window then says nothing about a
+        /// cancel). Set by the app with <see cref="AttemptCancelledByOperator"/>;
+        /// null commits. Must only take the attempt's own lock.
+        /// </summary>
+        public Func<bool> AttemptCommitsOpen { get; set; }
+
+        private bool AttemptAgreesToCommit()
+        {
+            try { return AttemptCommitsOpen?.Invoke() ?? true; }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("AttemptCommitsOpen threw: " + ex.Message, TraceLevel.Error);
+                return !AttemptCancelledElsewhere();
+            }
+        }
+
+        private bool AttemptCancelledElsewhere()
+        {
+            try { return AttemptCancelledByOperator?.Invoke() == true; }
+            catch (Exception ex)
+            {
+                Tracing.TraceLine("AttemptCancelledByOperator threw: " + ex.Message, TraceLevel.Error);
+                return false;
+            }
+        }
+
+        /// <summary>The startup walk's own question: this rig's cancel, or its attempt's (repair round 5).</summary>
+        private bool AutoConnectCancelledByOperator() => _cancelRequested || AttemptCancelledElsewhere();
+
+        /// <summary>A failed <see cref="Connect"/> the operator cancelled, by this rig's flag or its attempt's: no failure is filed (repair round 6).</summary>
+        private bool ConnectEndedByOperatorCancel() => _cancelRequested || AttemptCancelledElsewhere();
+
+        /// <summary>How often the startup walk looks for its radio while it waits for discovery.</summary>
+        internal static int AutoConnectDiscoveryPollMs = 100;
+
+        /// <summary>Test seam (repair round 5): stands in for the startup walk's discovery lookup (serial, wantWan, lastLeg). Null in the app.</summary>
+        internal Func<string, bool, bool, Radio> AutoConnectDiscoveryForTest { get; set; }
+
+        /// <summary>Test seam (repair round 5): stands in for the startup walk's dial, Connect (serial, lowBW, preferWanPath), and counts it. Null in the app.</summary>
+        internal Func<string, bool, bool, bool> AutoConnectDialForTest { get; set; }
 
         /// <summary>
         /// Reconnects to a remote radio after a failed Start() due to SmartLink re-add timeout.
@@ -3650,6 +3804,15 @@ namespace Radios
                 Tracing.TraceLine("TryAutoConnectRemote: no refresh token, skipping refresh", TraceLevel.Warning);
             }
 
+            // Escape on Connecting while the refresh ran (#1405, repair round
+            // 3, Codex's blocker): the leg ends here, before any sign-in window
+            // and before the first dial. It used to go on to both.
+            if (_cancelRequested)
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator during sign-in preparation; no sign-in window, no dial ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
+            }
+
             string jwt = account.IdToken;
             _currentAccount = account;
 
@@ -3673,17 +3836,58 @@ namespace Radios
                 }
             }
 
+            // And asked again after a sign-in window (repair round 3): a
+            // cancel that landed while it was up dials nothing.
+            if (_cancelRequested)
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator before the first dial; nothing dialled ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
+            }
+
             // Connect to SmartLink server (this will trigger radio discovery)
             Tracing.TraceLine($"TryAutoConnectRemote: calling apiInit + ConnectToSmartLink ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
             apiInit();
+            // Escape while the API started (repair round 5, Codex's note): no
+            // broker call is made.
+            if (AutoConnectCancelledByOperator())
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator while the API started; no SmartLink call made ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
+            }
             ConnectionProfiler.Current?.RecordEvent("auto_smartlink_connect_begin");
-            SmartLinkConnectResult connectResult = ConnectToSmartLink(jwt);
+            // The picker's pass's treatment (#1405, reusing #1387's): a session
+            // already connected and registered before this call gets the short
+            // list wait, and a failure is answered by cycling to a fresh session
+            // with the current sign-in. Before, a reused session that sent no
+            // list cost the startup connect the full ten seconds and then failed
+            // with no cycle at all.
+            SmartLinkConnectResult connectResult = ConnectToSmartLink(jwt, null, out _, reusedSessionListWaitMs: ReusedSessionListWaitMs);
+            if ((connectResult == SmartLinkConnectResult.ConnectFailed
+                 || connectResult == SmartLinkConnectResult.AuthFailed)
+                && !_cancelRequested)
+            {
+                Tracing.TraceLine($"TryAutoConnectRemote: {connectResult}; cycling WAN session and retrying with current sign-in ({sw.ElapsedMilliseconds}ms)", TraceLevel.Warning);
+                // Escape during the first wait (repair round 1): the cancel is
+                // asked again before the cycle and before the second dial.
+                connectResult = CycleAndRetrySmartLink(ref jwt, () => _cancelRequested);
+                Tracing.TraceLine($"TryAutoConnectRemote: cycled retry returned {connectResult} ({sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+            }
             bool connected = connectResult == SmartLinkConnectResult.Success;
             ConnectionProfiler.Current?.RecordEvent("auto_smartlink_connect_end", new Dictionary<string, object>
             {
                 { "success", connected },
                 { "result", connectResult.ToString() }
             });
+
+            // A leg the operator cancelled ends as cancelled (#1405, repair
+            // round 1): no failure report, no "connection failed", and no
+            // retry. The walk sees the same flag and goes no further.
+            if (_cancelRequested)
+            {
+                sw.Stop();
+                Tracing.TraceLine($"TryAutoConnectRemote: cancelled by the operator; the SmartLink leg ends here after {connectResult}, with no retry and no failure said (total {sw.ElapsedMilliseconds}ms)", TraceLevel.Info);
+                return false;
+            }
 
             if (!connected)
             {
@@ -3764,17 +3968,42 @@ namespace Radios
         {
             // The operator's cancel belongs to one Start: cleared here, once,
             // and NOT at the top of each open the method walk may run inside
-            // it, so a cancel during a later method is never wiped.
-            _cancelRequested = false;
+            // it, so a cancel during a later method is never wiped. So does
+            // the open's commit (repair round 7): a new open is undecided.
+            lock (_openDecisionGate)
+            {
+                _cancelRequested = false;
+                _openCommitted = false;
+            }
+            // But not the ATTEMPT's (#1405, #1436, repair round 5; Codex's
+            // re-check of round 4): an Escape that landed after the app last
+            // asked and before the line above was wiped by it, and the radio
+            // opened. The Connecting window cancels its attempt before this
+            // rig, so either that is seen here, or this rig's flag is set
+            // after the clear; the open below then ends as any cancel does.
+            // The fence keeps the clear from landing after the question.
+            System.Threading.Interlocked.MemoryBarrier();
+            if (AttemptCancelledElsewhere())
+            {
+                _cancelRequested = true;
+                Tracing.TraceLine("Start: the operator cancelled this connect attempt before the open began; it ends as cancelled", TraceLevel.Info);
+            }
 
             var leg = SmartLinkLegOwingAnOpen();
             if (leg == null)
             {
-                // Nothing is owed a "Connected" on this route: a local leg says
-                // its own when its transport comes up.
+                // Nothing is owed a "Connected" at proof on this route: a local
+                // auto-connect's is said once its open has committed (repair
+                // round 8), queued, never interrupting, and only then.
                 _connectedSentenceOwedAtProof = null;
-                return startOpenPhase(null, out _) && startCommit();
+                string? owedLocal = _connectedSentenceOwedAtLocalOpen;
+                _connectedSentenceOwedAtLocalOpen = null;
+                bool opened = startOpenPhase(null, out _) && startCommit();
+                if (opened && !string.IsNullOrEmpty(owedLocal) && !SuppressSpeech)
+                    ScreenReaderOutput.Speak(owedLocal, VerbosityLevel.Critical, false);
+                return opened;
             }
+            _connectedSentenceOwedAtLocalOpen = null;
             return StartUnderSmartLinkLeg(leg);
         }
 
@@ -4060,6 +4289,23 @@ namespace Radios
         /// </summary>
         private bool startCommit()
         {
+            // The decision point (#1405, #1436, repair round 7): an Escape
+            // recorded before this ends the open as cancelled, torn down, with
+            // nothing kept; one after it leaves the radio open. Every route
+            // reaches here: a local open from Start, and a SmartLink one from
+            // the method walk, which asked the same question first.
+            if (!DecideOpenCommit("the open's commit"))
+            {
+                LastStartFailureReason = "Cancelled by user";
+                ConnectionProfiler.Current?.RecordAndSave("start_cancelled", new Dictionary<string, object>
+                {
+                    { "phase", "commit" },
+                    { "msSinceStartBegin", Environment.TickCount64 - _startBeginTickCount }
+                });
+                releaseGuiClientRegistration("cancel at the open's commit");
+                teardownDisconnect("cancel at the open's commit");
+                return false;
+            }
             mainThread = new Thread(mainThreadProc);
             mainThread.Name = "mainThread";
             mainThread.Start();
@@ -4083,6 +4329,7 @@ namespace Radios
             // A SmartLink method attempt still undecided ends here, so its
             // record never reads "still going" after the connect is gone.
             AbandonSmartLinkLeg("the rig was disconnected", connectIsOver: true);
+            _connectedSentenceOwedAtLocalOpen = null;   // nor is a local one (repair round 8)
             if (theRadio == null) return;
             AttachSliceRecorderStatus(null);
 
@@ -4211,7 +4458,13 @@ namespace Radios
 
             // Signal the cancel flag too — if Start() is in-flight on another thread
             // (UI thread blocked in the station-name wait), it sees this and exits fast.
-            _cancelRequested = true;
+            // Under the open's decision gate (repair round 7), so an open is
+            // either committed before this or ends as cancelled at its commit.
+            lock (_openDecisionGate)
+            {
+                _cancelRequested = true;
+                _openCommitted = false;
+            }
             Disconnecting = true;
 
             // Final where-you-left-it flush (#226): the debounce may still be
@@ -4614,6 +4867,9 @@ namespace Radios
             // #835: an Audio Check restore still waiting on this radio can no
             // longer happen; the owner says so in the trace and stops polling.
             DisposeCheckRestorations();
+            // An own release still owed to this rig's radio can no longer go
+            // (#1442, repair round 7); its watch on the radio's reports ends.
+            ForgetOwedOwnReleases();
 
             // FIRST, and outside the disposed guard. A rig being torn down must
             // stop consuming presence pushes even if the teardown below throws
@@ -5351,10 +5607,19 @@ namespace Radios
                     break;
                 case "InterlockState":
                     {
-                        Tracing.TraceLine("InterlockState:" + r.InterlockState.ToString(), TraceLevel.Info);
+                        // The reason and the transmit permission beside the state
+                        // (#1419): the trace showed only that they changed.
+                        Tracing.TraceLine("InterlockState:" + r.InterlockState.ToString()
+                            + " reason=" + r.InterlockReason.ToString() + " txAllowed=" + r.TXAllowed.ToString(), TraceLevel.Info);
                         // A restore withheld while the radio reported keyed can
                         // go the moment it reports receive (#835).
                         if (!RadioInterlockReportsTransmit) _checkRestorations?.Kick();
+                        NoteInterlockForRefusals();
+                    }
+                    break;
+                case "InterlockReason":
+                    {
+                        Tracing.TraceLine("InterlockReason:" + r.InterlockReason.ToString(), TraceLevel.Info);
                     }
                     break;
                 case "IsMuteLocalAudioWhenRemoteOn":
@@ -5543,6 +5808,8 @@ namespace Radios
                     // See _txAllowedReported: this notification is the proof
                     // the value is the radio's and not FlexLib's initial false.
                     _txAllowedReported = true;
+                    Tracing.TraceLine("TXAllowed:" + r.TXAllowed.ToString(), TraceLevel.Info);
+                    NoteInterlockForRefusals();
                     break;
                 case "TX1Enabled":
                     Tracing.TraceLine("TX1Enabled:" + r.TX1Enabled.ToString(), TraceLevel.Info);
@@ -5953,6 +6220,8 @@ namespace Radios
         private void messageReceivedHandler(MessageSeverity severity, string message)
         {
             Tracing.TraceLine("message severity:" + severity.ToString() + " " + message, TraceLevel.Error);
+            // A refusal warning is spoken once, unless a watch of ours answers the key (#1419).
+            NoteRadioMessage(severity, message);
         }
 
         private string clientID;
@@ -5985,20 +6254,98 @@ namespace Radios
         // retry path does not re-attempt.
         private volatile bool _cancelRequested = false;
         public bool CancelRequested => _cancelRequested;
+
+        /// <summary>
+        /// The open's decision gate (#1405, #1436, repair round 7). An open is
+        /// decided once, at its commit: cancelled, when the operator's Escape
+        /// (this rig's or its attempt's) came first, or committed, after which
+        /// an Escape leaves the radio open. Held only to read and write the
+        /// two flags below; nothing waits under it.
+        /// </summary>
+        private readonly object _openDecisionGate = new object();
+
+        /// <summary>This open has been committed (<see cref="DecideOpenCommit"/>); cleared by Start, Connect, Disconnect and a teardown.</summary>
+        private bool _openCommitted;
+
+        /// <summary>
+        /// A local auto-connect's "Connected", owed to its open's successful
+        /// commit (#1405, #1436, repair round 8): the transport coming up is
+        /// not the open, which an Escape can still cancel. Null when none.
+        /// </summary>
+        private string? _connectedSentenceOwedAtLocalOpen;
+
+        /// <summary>For tests and traces: whether the current open has been committed.</summary>
+        internal bool OpenCommitted { get { lock (_openDecisionGate) return _openCommitted; } }
+
+        /// <summary>
+        /// The open's one decision point (#1405, #1436, repair round 7). True:
+        /// committed, now or earlier; a later Escape leaves the radio open.
+        /// False: the operator cancelled first, by this rig's flag or its
+        /// attempt's; the open ends as cancelled, and this rig's flag is set so
+        /// every caller after it reads the cancel. The attempt's question only
+        /// reads memory (<see cref="AttemptCancelledByOperator"/>).
+        /// </summary>
+        internal bool DecideOpenCommit(string what)
+        {
+            lock (_openDecisionGate)
+            {
+                if (_openCommitted) return true;
+                // The attempt's own decision is taken here too (repair round
+                // 8): its Escape and this commit are one race with one winner,
+                // which the Connecting window learns before it says anything.
+                if (_cancelRequested || AttemptCancelledElsewhere() || !AttemptAgreesToCommit())
+                {
+                    _cancelRequested = true;
+                    Tracing.TraceLine($"OpenCommit ({what}): the operator cancelled before the open was committed; it ends as cancelled",
+                        TraceLevel.Info);
+                    return false;
+                }
+                _openCommitted = true;
+            }
+            Tracing.TraceLine($"OpenCommit ({what}): committed; an Escape from here on leaves the radio open", TraceLevel.Info);
+            return true;
+        }
+
+        /// <summary>No open stands committed: the connection it belonged to is being made afresh or is gone.</summary>
+        private void ForgetOpenCommit()
+        {
+            lock (_openDecisionGate) _openCommitted = false;
+        }
         /// <summary>
         /// Signal that the in-flight connect/start should abort at its next check
         /// point. Thread-safe, fast, non-blocking. Caller still owns the cleanup
         /// path (openTheRadio's Dispose-on-failure already runs when Start returns
         /// false).
         /// </summary>
-        public void RequestCancel()
+        public void RequestCancel() => TryCancelOpen();
+
+        /// <summary>
+        /// <see cref="RequestCancel"/>, with its outcome (#1405, #1436, repair
+        /// round 8): true when the cancel won, decided under the same gate as
+        /// <see cref="DecideOpenCommit"/>; false when the open was already
+        /// committed and the radio stays open.
+        /// </summary>
+        public bool TryCancelOpen()
         {
-            _cancelRequested = true;
+            lock (_openDecisionGate)
+            {
+                // After the open's commit the Escape is too late to cancel it
+                // (#1405, #1436, repair round 7): the radio stays open, and
+                // nothing later reads a cancel the open never heard.
+                if (_openCommitted)
+                {
+                    Tracing.TraceLine("RequestCancel: the open was already committed; the radio stays open", TraceLevel.Info);
+                    ConnectionProfiler.Current?.RecordEvent("cancel_after_commit");
+                    return false;
+                }
+                _cancelRequested = true;
+            }
             Tracing.TraceLine("RequestCancel: cancel flag set", TraceLevel.Info);
             ConnectionProfiler.Current?.RecordEvent("cancel_requested");
             // A SmartLink transport still waiting on its TCP connect or TLS
             // handshake is ended now, not when its timeout runs out.
             AbortTransportEstablishmentOnCancel();
+            return true;
         }
 
         /// <summary>
@@ -8839,30 +9186,12 @@ namespace Radios
                     EnqueueKeyOn(keyedOn, keyedOn?.CurrentCommandConnection, "a key-on");
                     return;
                 }
-                CancelSlicePlayback();
-                // The key this OFF ends (round 12, Codex's #596 F5): the one
-                // current when it was asked, not whichever is latest when it runs.
-                var offFor = LatestOwnKey;
-                // An ordinary unkey is unconditional, as the emergency kill's
-                // is (TransmitKillSwitch.DropCarrier comes here). Only a
-                // send's own release is pinned (TransmitAdmitted).
-                q.Enqueue((FunctionDel)(() =>
-                {
-                    var radio = theRadio;
-                    if (radio == null) return;
-                    // The OFF is forced whenever a carrier may be up, whatever
-                    // FlexLib's cache reads (repair round 8, MIGRATION.md item 22;
-                    // Codex's #596 B13). The emergency kill comes here
-                    // (TransmitKillSwitch.DropCarrier) and is never swallowed.
-                    if (radio.Mox || _ownKeyRequested || RadioInterlockReportsTransmit)
-                    {
-                        if (WriteOwnOff(radio, r => r.SendMoxOff(), out long offMark)) { _ownKeyRequested = false; NoteOwnOffWritten(offFor, offMark); }
-                        // A link that is down takes nothing: the setter then lets
-                        // the cache fall as it always did, so our side's transmit
-                        // state ends with the connection.
-                        else radio.Mox = false;
-                    }
-                }), "Mox");
+                // Our key's release: refused, then owed, while another
+                // station's carrier is up, asked at the bytes (#1442, repair
+                // round 8; FlexBase.OwnRelease.cs). The safety stops' own
+                // unconditional unkey is DropCarrierUnconditionally, reached
+                // only from TransmitKillSwitch.DropCarrier.
+                EnqueueOwnKeyRelease();
             }
         }
 
@@ -8902,31 +9231,105 @@ namespace Radios
             // that a revocation waits for (repair round 3), and the identity
             // check is made with the write (repair round 5).
             long work = Volatile.Read(ref _transmitWorkGeneration);
+            // And it belongs to the press that asked for it: a release asked
+            // after this, before the write, voids it (#1419, repair round 2).
+            long offAsks = KeyOffAsksNow;
             bool queued = q != null && q.Enqueue((FunctionDel)(() =>
             {
                 bool on = false;
+                // What lets a key that wrote nothing continue a carrier of ours
+                // (#1442, repair round 10): its own setter ran on a pinned
+                // connection and nothing refused its bytes, or a release of
+                // ours asked after it stopped it, before or at its bytes, so
+                // that release's OFF is the end of the carrier this key stood
+                // for and its own debt covers it while another station holds
+                // it (the takeover's falling tone, round 10's S6, rests on
+                // this). A key held by a teardown, or revoked or refused with
+                // no release of ours behind it, continues nothing.
+                bool ownSetterTookIt = false;
+                bool aReleaseOfOursFollows = false;
+                // Where the radio's reports stood when our ON's bytes began: its
+                // Transmitting after this is the answer to THIS key (#1419,
+                // repair round 3). Taken at the bytes (repair round 4), not when
+                // the writer returns: a quick radio's report parsed between the
+                // two is this key's answer, and was being rejected.
+                long onMark = 0;
+                bool markedAtTheBytes = false;
                 try
                 {
                     if (TeardownHeldSilently("transmit")) return;
+                    bool releasedAtTheBytes = false;
                     SendIfStillAdmitted(work, keyedOn, keyedConnection, what, () =>
                     {
+                        // Checked with the write, under the same gate as the
+                        // revocation check (#1419, repair round 2).
+                        if (KeyOnReleasedBeforeItsWrite(offAsks, what)) { aReleaseOfOursFollows = true; return; }
                         // Our ON counts only when it was really written (round 9):
                         // the setter skips a value its cache already holds.
                         int before = PinnedWritesSoFar;
-                        keyedOn.Mox = true;
+                        // A release waiting for these bytes goes on the moment
+                        // they are written (the writer returned), before FlexLib
+                        // raises its Mox notification on this thread.
+                        var pin = t_stepPin;
+                        var prior = pin?.OnWritten;
+                        if (pin != null) pin.OnWritten = () =>
+                        {
+                            // A transport that asked no question at the bytes: the writer's return, as before.
+                            if (!markedAtTheBytes) onMark = InterlockReports.Sequence;
+                            KeyOnBytesDone();
+                            prior?.Invoke();
+                        };
+                        try { keyedOn.Mox = true; }
+                        finally
+                        {
+                            if (pin != null) pin.OnWritten = prior;
+                            KeyOnBytesDone();
+                        }
                         on = PinnedWritesSoFar > before;
-                        _ownKeyRequested = true;
-                    });
+                        ownSetterTookIt = !releasedAtTheBytes && pin != null && pin.Refusal == null;
+                        if (releasedAtTheBytes) aReleaseOfOursFollows = true;
+                        if (!releasedAtTheBytes) _ownKeyRequested = true;
+                    },
+                    // And again at the bytes, under the transport's write gate, as
+                    // one decision with the release (#1419, repair round 3).
+                    atTheBytes: () =>
+                    {
+                        string why = KeyOnAtTheBytes(offAsks);
+                        if (why != null) releasedAtTheBytes = true;
+                        else
+                        {
+                            // Admitted: the writer is next, with nothing between
+                            // that can wait (item 1's decision point). Every report
+                            // numbered after this came after our bytes began, and
+                            // none before it can be credited to this key.
+                            onMark = InterlockReports.Sequence;
+                            markedAtTheBytes = true;
+                        }
+                        return why;
+                    },
+                    // Admitted at its bytes and then not written (no writer, or it
+                    // threw): a release waiting for it goes on at once.
+                    onRefused: _ => KeyOnBytesDone());
+                    if (releasedAtTheBytes)
+                        Tracing.TraceLine("TransmitWork: " + what + " was released at its bytes (release asks " + offAsks
+                            + ", now " + KeyOffAsksNow + "); its ON was not sent, and the release's OFF follows", TraceLevel.Info);
                 }
                 finally
                 {
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only
-                    // with no ON of ours outstanding did nothing go out.
+                    // with no ON of ours outstanding did nothing go out. And
+                    // only when its own setter ran unrefused, or a release of
+                    // ours stopped it (#1442, repair round 10): a key held by a
+                    // teardown continued nothing, and crediting it with the
+                    // earlier key's carrier voided that key's owed release.
                     var keyedOnConnection = keyedConnection as CommandConnection;
-                    bool continues = !on && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
-                    if (on || continues ? key.NoteOnWritten(keyedOnConnection) : key.NoteNeverWent())
+                    bool continues = !on && (ownSetterTookIt || aReleaseOfOursFollows)
+                        && key.Previous?.OffUnwrittenOn(keyedOnConnection) == true;
+                    // A continued carrier is answered by the reports after ITS ON.
+                    long mark = on ? onMark : continues ? key.Previous?.CarrierOnMark ?? 0 : 0;
+                    if (on || continues ? key.NoteOnWritten(keyedOnConnection, mark) : key.NoteNeverWent())
                         RaiseOwnKeyChanged();
                     if (continues)
                         Tracing.TraceLine("TransmitWork: " + what + " wrote no ON of its own; it continues the carrier"
@@ -14160,7 +14563,10 @@ namespace Radios
                 else
                 {
                     // Revoked by a drop or a teardown while queued (#596 N4).
-                    q.Enqueue(AdmittedCw(new cwText(str)), "SendCW");
+                    // The queue's own answer is returned (#1364, repair round
+                    // 1): a queue that has stopped accepting work refuses, and
+                    // the message key must not then say "Sending".
+                    return q.Enqueue(AdmittedCw(new cwText(str)), "SendCW");
                 }
             }
             return true;
@@ -14193,7 +14599,8 @@ namespace Radios
             {
                 // A character carries its connection's work generation too
                 // (#596 N4), so it rides the queue as a one-character item.
-                q.Enqueue(AdmittedCw(new cwText(c.ToString()) { IsChar = true }));
+                // The queue's answer is returned, as the string form's is.
+                return q.Enqueue(AdmittedCw(new cwText(c.ToString()) { IsChar = true }));
             }
             return true;
         }

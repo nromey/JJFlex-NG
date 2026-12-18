@@ -687,8 +687,13 @@ public partial class ScreenFieldsPanel : UserControl
 
         // Meter Tones
         _meterToneCheck = MakeToggle(Lexicon.Get("audio.fields.meter_tones"));
-        _meterToneCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = true; ToggleFeedback.Announce("Meter tones", true); } };
-        _meterToneCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = false; ToggleFeedback.Announce("Meter tones", false); } };
+        // A choice made before the saved config loads is kept in the root file,
+        // the same call MeterToneEngine.ToggleEnabled makes (#1014); it does
+        // nothing once the config is loaded. The panel is reachable then: a
+        // radio connected before its first power-on, or a tuning-mode switch
+        // after a disconnect, which shows the panel again with no radio.
+        _meterToneCheck.Checked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = true; AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterTonesEnabled = true); ToggleFeedback.Announce("Meter tones", true); } };
+        _meterToneCheck.Unchecked += (s, e) => { if (!_polling) { MeterToneEngine.Enabled = false; AudioOutputConfig.KeepChoiceBeforeLoad(c => c.MeterTonesEnabled = false); ToggleFeedback.Announce("Meter tones", false); } };
         DspContent.Children.Add(_meterToneCheck);
 
         _peakWatcherCheck = MakeToggle(Lexicon.Get("audio.fields.peak_watcher"));

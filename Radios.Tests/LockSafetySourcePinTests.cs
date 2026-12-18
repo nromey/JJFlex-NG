@@ -200,13 +200,15 @@ namespace Radios.Tests
             string handler = SourceMember.CSharp(main, "private void FlexAntTuneStartStopHandler(FlexBase.FlexAntTunerArg e)");
             Assert.Contains("bool atuStart = IsAtuCycleStart(e.Status, atuRunning);", handler);
             Assert.Contains("_pttController?.NoteAtuTuning(atuStart);", handler);
-            string tx = SourceMember.CSharp(main, "private void TransmitChangeHandler(object sender, bool transmit)");
-            Assert.Contains("_pttController?.NoteRadioTransmit(transmit);", tx);
+            // The handler judges a rise where it was raised, then hands on (#1392).
+            Assert.Contains("OnTransmitChange(transmit, rise);", SourceMember.CSharp(main, "private void TransmitChangeHandler(object sender, bool transmit)"));
+            string tx = SourceMember.CSharp(main, "private void OnTransmitChange(bool transmit, FlexBase.CarrierRise rise)");
+            Assert.Contains("_pttController?.NoteRadioTransmit(transmit, rise);", tx);
 
             string ctl = ReadSource("JJFlexWpf/PttSafetyController.cs");
             Assert.Contains("_transmitEpisode.RfIs(_rfCommandedOn || _externalWatchers > 0 || _radioReportsTransmit || _tuneCarrierOn || _atuTuning)",
                 SourceMember.CSharp(ctl, "private void NoteRf()"));
-            Assert.Contains("if (!on) { _tuneCarrierOn = false; _atuTuning = false; }", SourceMember.CSharp(ctl, "public void NoteRadioTransmit(bool on)"));
+            Assert.Contains("if (!on) { _tuneCarrierOn = false; _atuTuning = false; }", SourceMember.CSharp(ctl, "public void NoteRadioTransmit(bool on, Radios.FlexBase.CarrierRise rise = default)"));
         }
 
         [Fact]
@@ -280,15 +282,16 @@ namespace Radios.Tests
             // N2. KeyCommands.SendCWMessage, the one production caller of the
             // rig's SendCW (the log form's handler is this same method through a
             // delegate), asks the hold ahead of _context.SendCW, WriteTextX and
-            // the "Sending" sentence. KeyCommandContext.SendCW keeps its shape.
+            // the "Sending" sentence. KeyCommandContext.SendCW now answers
+            // whether the radio queued the message (#1364, step 2a).
             string kc = ReadSource("JJFlexWpf/KeyCommands.cs");
             string send = SourceMember.CSharp(kc, "protected void SendCWMessage()");
             int ask = send.IndexOf("ptt.RefuseIfHeldAfterCut(\"a CW message\")", StringComparison.Ordinal);
-            int cw = send.IndexOf("_context.SendCW(msg);", StringComparison.Ordinal);
+            int cw = send.IndexOf("_context.SendCW(msg)", StringComparison.Ordinal);
             int shown = send.IndexOf("_context.WriteTextX(1, msg, 0, false);", StringComparison.Ordinal);
             int said = send.IndexOf("settings.cw.sending", StringComparison.Ordinal);
             Assert.True(ask >= 0 && ask < cw && cw < shown && shown < said, "the hold must be asked before the send, the display and the sentence");
-            Assert.Contains("public Action<string> SendCW { get; init; }", ReadSource("JJFlexWpf/KeyCommandContext.cs"));
+            Assert.Contains("public Func<string, bool> SendCW { get; init; }", ReadSource("JJFlexWpf/KeyCommandContext.cs"));
         }
 
         [Fact]

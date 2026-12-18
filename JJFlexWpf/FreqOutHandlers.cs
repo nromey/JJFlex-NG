@@ -703,7 +703,7 @@ public class FreqOutHandlers
         {
             // Spoken only when the rig admitted the tune (integration fix): a
             // locked or gone slice did not move, so its number is not said.
-            if (!TuneTo(newFreq)) return;
+            if (!TuneTo(newFreq)) { SayStepRefusedWhileTransmitting(); return; }
             if (_freqReadout)
             {
                 SpeakTuningDebounced(FormatFreqForSpeech(newFreq));
@@ -874,19 +874,69 @@ public class FreqOutHandlers
     }
 
     /// <summary>
+    /// How long a run of refused tuning steps must pause before the next one
+    /// counts as a new press (#1419, repair round 1). Longer than a screen
+    /// reader's synthesised key pairs (about 250 ms) and the Windows repeat
+    /// delay (about 500 ms, up to a second), so a held arrow is one burst.
+    /// </summary>
+    internal const int StepRefusalBurstGapMs = 1000;
+
+    private long _lastTransmitStepRefusalMs = long.MinValue / 2;
+
+    /// <summary>
+    /// A tuning step refused because the radio is transmitting (the lock, or a
+    /// held push to talk): said once per press burst, not per key repeat
+    /// (#1419, repair round 1). The bench of 2026-12-16 found the arrows
+    /// refused in silence while locked, with this sentence written and never
+    /// reached. A step refused on a locked SLICE stays silent, as it always
+    /// has.
+    /// </summary>
+    private void SayStepRefusedWhileTransmitting()
+    {
+        if (Rig?.TuneRefusedBecause != FlexBase.TuneRefusal.Transmitting) return;
+        if (!StepRefusalStartsABurst(ref _lastTransmitStepRefusalMs, Environment.TickCount64)) return;   // more of the same press
+        SayTuneRefused("a tuning step");
+    }
+
+    /// <summary>
+    /// Whether a refused step at <paramref name="nowMs"/> begins a new press
+    /// burst: the last refused step was at least
+    /// <see cref="StepRefusalBurstGapMs"/> ago. Every refused step moves the
+    /// mark, so a held arrow's repeats stay one burst however long it is held.
+    /// </summary>
+    internal static bool StepRefusalStartsABurst(ref long lastMs, long nowMs)
+    {
+        bool fresh = nowMs - lastMs >= StepRefusalBurstGapMs;
+        lastMs = nowMs;
+        return fresh;
+    }
+
+    /// <summary>
     /// A band jump or a 60 m channel stop the radio was not given: the refusal
     /// sound and a sentence, and nothing about where it would have gone. On a
     /// locked slice, or while the radio is transmitting, the sentence names
     /// that cause (#1043 F3); otherwise it is the typed entry's "Unable to tune
-    /// this frequency". A single tuning STEP refused says nothing, as a step
-    /// refused on a locked slice always has.
+    /// this frequency". A single tuning STEP refused on a locked slice says
+    /// nothing, as it always has; one refused while the radio is transmitting
+    /// is said once per press (<see cref="SayStepRefusedWhileTransmitting"/>).
     /// </summary>
     internal void SayTuneRefused(string what)
     {
         var why = Rig?.TuneRefusedBecause ?? FlexBase.TuneRefusal.Other;
-        Tracing.TraceLine("FreqOut: " + what + " was not admitted (" + why + "); "
-            + "no arrival, band memory or mode change", TraceLevel.Info);
-        SayTypedTuneSpeech(RefusedTuneSpeech(why, Radios.ScreenReaderOutput.CurrentVerbosity));
+        // The gate refuses on our own key, which is down before the radio
+        // transmits and stays down while the radio refuses it (#1419, repair
+        // round 2): "the radio is transmitting" only when it reports so.
+        bool keyDownOnly = why == FlexBase.TuneRefusal.Transmitting && !RadioReportsTransmitting();
+        Tracing.TraceLine("FreqOut: " + what + " was not admitted (" + why + (keyDownOnly ? ", our key down, the radio not transmitting" : "")
+            + "); no arrival, band memory or mode change", TraceLevel.Info);
+        SayTypedTuneSpeech(RefusedTuneSpeech(why, Radios.ScreenReaderOutput.CurrentVerbosity, keyDownOnly));
+    }
+
+    /// <summary>The radio's own interlock reads Transmitting; false with no radio or when it cannot be read.</summary>
+    private bool RadioReportsTransmitting()
+    {
+        try { return Rig?.ReadTuneStanding().Transmitting == true; }
+        catch { return false; }
     }
 
     /// <summary>
@@ -894,10 +944,15 @@ public class FreqOutHandlers
     /// refusal sound always, and a sentence naming a locked slice or a
     /// transmitting radio, else the typed entry's own refusal.
     /// </summary>
-    internal static (bool Beep, string? Sentence, bool Arrived) RefusedTuneSpeech(FlexBase.TuneRefusal why, VerbosityLevel level)
+    /// <param name="keyDownOnly">Refused because our key is down while the
+    /// radio does not report transmitting (#1419, repair round 2): a refused or
+    /// not yet answered key. Said as the key being down, not as transmitting.</param>
+    internal static (bool Beep, string? Sentence, bool Arrived) RefusedTuneSpeech(FlexBase.TuneRefusal why, VerbosityLevel level,
+        bool keyDownOnly = false)
         => why switch
         {
             FlexBase.TuneRefusal.SliceLocked => (true, Lexicon.Get("settings.tuning.refused_slice_locked"), false),
+            FlexBase.TuneRefusal.Transmitting when keyDownOnly => (true, Lexicon.Get("settings.tuning.refused_key_down"), false),
             FlexBase.TuneRefusal.Transmitting => (true, Lexicon.Get("settings.tuning.refused_transmitting"), false),
             _ => TypedTuneSpeech(FlexBase.TuneAnswer.Refused, level),
         };

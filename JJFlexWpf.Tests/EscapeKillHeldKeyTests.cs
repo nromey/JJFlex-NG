@@ -479,7 +479,8 @@ public sealed class EscapeKillHeldKeyTests : IDisposable
         string dialogBody = src.Substring(dialog, src.IndexOf("\n    }", dialog, StringComparison.Ordinal) - dialog);
         Assert.DoesNotContain("ResetPttInput()", dialogBody);
 
-        int change = src.IndexOf("private void TransmitChangeHandler(", StringComparison.Ordinal);
+        // The handler judges a rise on the raising thread, then hands the rest to OnTransmitChange (#1392).
+        int change = src.IndexOf("private void OnTransmitChange(", StringComparison.Ordinal);
         string changeBody = src.Substring(change, src.IndexOf("\n    }", change, StringComparison.Ordinal) - change);
         Assert.Contains("if (!transmit) RadioStoppedTransmitting();", changeBody);
     }
