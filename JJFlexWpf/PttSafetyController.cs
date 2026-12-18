@@ -1104,6 +1104,12 @@ namespace JJFlexWpf
             if (!CanTransmit()) return;
             if (State == PttState.Idle && RefusedForTeardown()) return;
 
+            // An Audio Check holds the transmitter (#1444, repair round nine,
+            // Codex's twelfth recheck, blocking 1): a press that would key is
+            // refused and says why, before "Transmitting" could be said. Only
+            // from Idle; a release is never refused. The rig asks again.
+            if (State == PttState.Idle && ZeroPowerDoors.RefuseKeyWhileCheckHolds(_getRigControl(), "push to talk")) return;
+
             // The hold after a reflected-power cut (#571): a press that would
             // start a transmission does not, and says why. Only from Idle —
             // a down while already transmitting keys nothing anyway.
@@ -1202,6 +1208,14 @@ namespace JJFlexWpf
         {
             if (!CanTransmit() && State == PttState.Idle) return;
             if (State == PttState.Idle && RefusedForTeardown()) return;
+
+            // An Audio Check holds the transmitter (#1444, repair round nine):
+            // the lock would key (from Idle) or ask a new key over a held press,
+            // so an operator's lock is refused; the check's own key
+            // (_keyingForCheck) is the one key the hold lets through. An unlock
+            // is never refused.
+            if ((State == PttState.Idle || State == PttState.PttHold) && !_keyingForCheck
+                && ZeroPowerDoors.RefuseKeyWhileCheckHolds(_getRigControl(), "the lock key")) return;
 
             // The hold after a reflected-power cut (#571): from Idle this press
             // would key, so it is refused and repeats why the transmission was

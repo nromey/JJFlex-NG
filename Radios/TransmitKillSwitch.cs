@@ -427,8 +427,12 @@ namespace Radios
 
             // An Audio Check holding the transmitter refuses a tune carrier
             // (#1444, repair round seven), first, so the Fix tool's tune check
-            // says the true reason. A MOX carrier meets the check's own keying.
-            if (carrier == Carrier.Tune && rig.RefusedForCheckHoldingTransmitter("the " + carrier + " carrier"))
+            // says the true reason. A MOX carrier is refused the same way (repair
+            // round nine, Codex's twelfth recheck, blocking 1): the check keys
+            // through its own window's controller, never through this raise, so
+            // every MOX raised here (the Fix tool's, a box send's) is not the
+            // check's own key. EnqueueKeyOn asks again.
+            if (rig.RefusedForCheckHoldingTransmitter("the " + carrier + " carrier", key: carrier == Carrier.Mox))
             {
                 _lastRaiseRefusal = FlexBase.CheckHoldsTransmitterRefusal;
                 return false;

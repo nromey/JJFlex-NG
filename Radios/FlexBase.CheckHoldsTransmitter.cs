@@ -117,7 +117,14 @@ public partial class FlexBase
     /// carrier or the tuner while a check holds the transmitter. Asked only on
     /// the way ON, first of the setter's refusals.
     /// </summary>
-    internal bool RefusedForCheckHoldingTransmitter(string what)
+    internal bool RefusedForCheckHoldingTransmitter(string what) => RefusedForCheckHoldingTransmitter(what, key: false);
+
+    /// <summary>
+    /// <see cref="RefusedForCheckHoldingTransmitter(string)"/>, for a MOX key
+    /// when <paramref name="key"/> (#1444, repair round nine): the same sentence,
+    /// keyed with the key refusal's subject.
+    /// </summary>
+    internal bool RefusedForCheckHoldingTransmitter(string what, bool key)
     {
         string? why = CheckHoldingTransmitterWhy();
         if (why == null) return false;
@@ -127,7 +134,7 @@ public partial class FlexBase
         {
             Interlocked.Exchange(ref _lastCheckHoldsSpokenMs, now);
             ScreenReaderOutput.Speak(CheckHoldsTransmitterRefusal, Speech.SpeechIntent.Interrupt, VerbosityLevel.Critical,
-                subject: Speech.SpeechSubject.TuneRefused);
+                subject: key ? Speech.SpeechSubject.TransmitKeyRefused : Speech.SpeechSubject.TuneRefused);
         }
         return true;
     }

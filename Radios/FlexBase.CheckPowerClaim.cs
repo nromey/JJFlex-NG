@@ -1317,6 +1317,9 @@ public partial class FlexBase
         return outer;
     }
 
+    /// <summary>The claim a key asked now on this thread would take, without taking it (repair round nine): the check's own key is the one key the hold does not refuse.</summary>
+    private static CheckPowerClaim? PeekKeyPowerClaim() => t_keyPowerClaim;
+
     /// <summary>The claim the key being queued on this thread must hold, taken by that key; null when none.</summary>
     private static CheckPowerClaim? TakeKeyPowerClaim()
     {
