@@ -9,6 +9,34 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-18 (COVERS 2026-12-17 07:55 TO 2026-12-18 09:20, MEASURED FROM `9e7afd77c`) — JUNK BOX BATCH 34 BOTH LANES IN MAIN; #1462 FOUND IN MAIN AND FIXED; #1452 THROUGH FOUR REPAIR ROUNDS; THE TUNING BUILD'S STEPS 6 TO 8 BUILT; SPRINT 49'S #1444 THROUGH ROUND 13, WAITING ON S4; THE EIGHTEENTH NIGHT MODE
+
+*Night mode from 2026-12-17 21:28 on Noel's word, ended 09:07 2026-12-18 ("morning"). Two windows: junk box (this seal) and sound processing (wrapped up 09:12). Noel authorized pushing to origin and merging checked junk box lanes into main for night mode (21:19).*
+
+**Main (`f3df1de1d`):**
+- Batch 34 lane A merged 21:29 on Noel's word (`4fa0a7be4`; #1364, #1419, #1442, #1405, #1014, #1436); CLAUDE.md filter to 152 classes (`11e598709`).
+- Lane B merged 00:20 after eleven repair rounds (`608e7991a`; #1161, #1418, #1390, #1448); filter to 154 classes (`833432981`). Pushed during night mode.
+- #1462 merged 09:08: every transmit refusal had been announced as "Tune refused" because lane B's merge note's second clause (switch the transmit callers) was never done at the merge. `TuneAnswer.NotKeyedSentence`'s `tune` argument is now required. Codex MERGE AFTER CHECKS; orchestrator baseline 11,551 and 2,236. Post-merge full tests on main: 11,551 of 11,551 and windowless 2,236 of 2,236 (154 classes), 09:22. #1462 closed..
+- Batch 34's entries are left OPEN with merge notes: their DRAFT words wait on #1461's words pass (Codex draft awaiting Noel).
+
+**#1452 / #1455 stranded Tune key (`C:\dev\jjflex-1452`, `592c7f414`):** repair rounds 2 to 4 overnight (late own key after the bound, owed release over a foreign no-op, queue refusal and drop, named old end). Baseline 11,105 of 11,106 (one unrelated recorder flake, 63 of 63 alone) and 2,241. Codex recheck 4: unasked MERGE AFTER CHECKS, stranded FIX FIRST (a late own key through a returning tone; an unwritten retry discarding the late watch because `DecideLateOwnKey` counts asks not writes; Home's Tune button not re-checked). Round 5 running. Then the 8600 dummy-load harness bench, then main.
+
+**Tuning build (#1430, #1429, #518; `C:\dev\jjflex-1429`, `tuning/1429-one-model` `9bd0a70b0`):** steps 1 to 5 repaired twice; steps 6 to 8 built (one typed-frequency reader, Ctrl+F waits for the radio, Logging pane chords, JJ key T and B layers, JJ key Home, Home's Band field). Baseline 11,228 and 2,333. Both Codex checks FIX FIRST: under split the Ctrl+F box, Logging pane and Band field tune the transmit slice (`TuneAwaitingAnswer` wraps `VirtualRXFrequency`); layer Escape trusts admission, overwrites another client's move and lacks target identity; Ctrl+J Home misses the WinForms log window. Repair round 1 running. Not for main until clean and Noel has heard it.
+
+**#694 PC audio while disconnected (`e4bd64ab2`):** baseline 11,679 and 2,271; Codex words pass done; waits on Noel.
+
+**Sound window (Sprint 49):** #1444 rounds 6 to 13 merged into `sprint49/words` (now `7a5bf6c5c`, full tests 12,293 and 3,914), Codex rechecks 8 to 17. Only S4 is left (may we change FlexLib so one check sees every outgoing command); Codex advises against merging the words branch for release until it is answered. #736 cleared to merge. S1 to S3 answered.
+
+**Register:** #1452 to #1463 opened, all targeted and prioritized; #1462 closed; 365 junk box entries, 0 unprioritized. Questions waiting: J1 to J6, S4 (`for-noel/2026-12-17-night-questions.md`).
+
+**Missed:** five Codex reports landed 04:21 to 05:24 and were not processed until 09:07, so about three and a half hours of night mode went unused.
+
+**Seal checks:** no vulnerable packages; memory drift candidates as before, nothing new; Codex instruction tests 5 of 5 and the prompt-input control present; Codex sandbox healthy; backups to NAS: memory (10 projects), Claude state (1.6 GB), AppData (601 files), dev mirror, private docs; NVDA logs archived (10,379 Speaking lines). No for-claude files old enough to archive. No nightly promote: no new debug build, and that is Noel's word. Freight Fate holds 16 unpushed commits (unchanged; his call).
+
+**Rigmeter (main, since 2026-12-17):** 88 commits, 136 files; work done +24,223 / -1,985; repository size change +22,240; nearly all C# (+23,745 / -1,882, 123 files). Branch work since the last seal: tuning 34 commits, #1452 25, #694 10, sprint49/words 43, sprint49/tx-zero 42.
+
+**Next:** Noel answers S4, then J1 to J6, and reads the #694 and #1461 words. Process #1452 round 5 and the tuning repair as they land; #1452 to the bench and main when clean. After Sprint 49 merges, the 4.3 sequence.
+
 ## END-OF-DAY SEAL — 2026-12-17 (COVERS 2026-12-16 07:00 TO 2026-12-17 07:55, MEASURED FROM `a28ffaeb`) — JUNK BOX BATCH 34 THROUGH TEN REPAIR ROUNDS ON LANE A AND NINE ON LANE B; LANE A CHECKED MERGE-READY; LANE B HELD ON TWO AURORA WORDING FINDINGS; #1444 BUILT THROUGH FIVE ROUNDS ON SPRINT 49; THE SEVENTEENTH NIGHT MODE
 
 *Nap mode from 2026-12-16 14:00, night mode from 23:11 on Noel's word ("run all the checks and repairs on both windows"), ended 06:08 2026-12-17 ("morning, back"). Two windows: junk box (this seal) and sound processing (wrapped up 06:28). Main did not move except the last seal (`a28ffaeb`); all work is on branches.*
