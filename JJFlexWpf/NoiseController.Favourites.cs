@@ -83,7 +83,8 @@ namespace JJFlexWpf
             // the net write takes out every favourite its starting list holds that the last change wanted gone, and
             // one that list lacks was only added in this copy and taken back out before it reached the disk, so
             // another copy's same favourite stays (round three's protection, kept). A favourite last asked to be gone
-            // that another copy renamed is still taken out (removal wins; Noel's question on #736, not changed here).
+            // that another copy renamed is still taken out (removal wins; kept by Noel 2026-12-17, night question S2,
+            // "keep, this is exceedingly rare anyway").
             var lost = AskedPresent(queue).Where(k => NoiseFavouritesMerge.Find(write.After, k) == null).ToHashSet();
             if (lost.Count == 0) return;
             var putBack = new List<FavouriteRequest>();
@@ -168,8 +169,9 @@ namespace JJFlexWpf
         /// <summary>
         /// Note one write on the open layer's picture (<see cref="NoiseSnapshot.LayerFavourites"/>), from what the
         /// write found and left on disk. First, what the list held before it is a look at the disk: a favourite the
-        /// layer owns that no longer stands as the layer left it was changed by someone else since, so it is no
-        /// longer the layer's. Then every favourite the write added, took out or renamed: one the layer asked for
+        /// layer owns that no longer stands as the layer left it, or that another copy moved since this instance
+        /// last saw the list, was changed by someone else since, so it is no longer the layer's. Then every
+        /// favourite the write added, took out or renamed: one the layer asked for
         /// (<paramref name="layerAsked"/>) becomes the layer's, with how the write left it; any other ends the
         /// layer's claim on it. A favourite the layer asked for that the write only moved is the layer's too: a
         /// removal that failed and the re-add after it reach the disk as one write that only moves it.
@@ -178,11 +180,18 @@ namespace JJFlexWpf
         /// Ownership is per favourite and has no history (repair round four; Noel 2026-12-16 16:14): Escape puts
         /// an owned favourite back as the list at the layer's entry held it, so what the layer did to it along the
         /// way does not matter. A favourite the layer changed and then changed back simply stays owned; putting it
-        /// back is then a no-op for its presence and name, and still puts it in its entry place. A MOVE by anyone
-        /// else, of this instance or another, never ends the claim, deliberately: whether another writer's move of
-        /// the layer's favourite is the layer's to undo is Noel's call, on #736, so Escape puts it back in its
-        /// entry place. The layer itself only ever adds or removes (its one favourite key, the toggle), so its own
-        /// writes are judged by presence and name; a layer key that only moved a favourite would need its own rule.
+        /// back is then a no-op for its presence and name, and still puts it in its entry place.
+        /// <para>Another running copy's MOVE of an owned favourite ends the claim, as its add, removal or rename
+        /// does (repair round seven; Noel 2026-12-17, night question S1: "agreed", so Escape never undoes anything
+        /// another copy did, one rule for every kind of outside change, matching his 2026-12-15 19:43 ruling, "I'd
+        /// only undo what we did in the noise layer"). It is seen at the look at the disk before this write, against
+        /// the list this instance last saw there (<see cref="ForgetOverwrittenFavourites"/>,
+        /// <see cref="SurelyMoved"/>). A move this write itself makes is this instance's (Settings' Apply, Home, the
+        /// menu), and ends no claim, as before: <paramref name="write"/>'s own change is judged by presence and name
+        /// alone, and the list it left becomes the list last seen, so the next look does not read it as another
+        /// copy's.</para>
+        /// <para>The layer itself only ever adds or removes (its one favourite key, the toggle), so its own writes
+        /// are judged by presence and name; a layer key that only moved a favourite would need its own rule.</para>
         /// </remarks>
         private void NoteFavouritesWrite(NoiseFavouritesWrite write, IReadOnlySet<(string Engine, string Model)> layerAsked)
         {
@@ -196,6 +205,7 @@ namespace JJFlexWpf
             }
             foreach (var key in layerAsked.Except(changed).Where(k => Moved(write.Before, write.After, k)))
                 snap.LayerFavourites[key] = CopyFavourite(NoiseFavouritesMerge.Find(write.After, key));
+            snap.FavouritesSeen = AudioOutputConfig.CopyNoiseFavourites(write.After);
         }
 
         /// <summary>
@@ -212,17 +222,61 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// Drop every favourite the layer owns that the list on disk no longer holds as the layer left it (present
-        /// or absent, and its name): another writer changed it, and the layer does not take back what it did not
-        /// do. Its place is not compared, deliberately (see <see cref="NoteFavouritesWrite"/>). (A favourite
-        /// another instance took out and put back exactly as it was cannot be told apart from one nobody touched;
-        /// nothing on disk records who wrote an entry.)
+        /// A look at the disk (<paramref name="onDisk"/>, before a write this instance makes, or at Escape). Drop
+        /// every favourite the layer owns that the list on disk no longer holds as the layer left it (present or
+        /// absent, and its name), and every one another running copy moved since this instance last saw the list
+        /// (<see cref="NoiseSnapshot.FavouritesSeen"/>, judged by <see cref="SurelyMoved"/>; repair round seven,
+        /// Noel 2026-12-17, S1): another writer changed it, and the layer does not take back what it did not do.
+        /// The look then becomes the list last seen. (A favourite another copy took out and put back exactly as it
+        /// was, or moved and moved back, between two looks cannot be told apart from one nobody touched; nothing on
+        /// disk records who wrote an entry.)
         /// </summary>
         private static void ForgetOverwrittenFavourites(NoiseSnapshot snap, IReadOnlyList<NoiseFavourite> onDisk)
         {
+            var moved = SurelyMoved(snap.FavouritesSeen, onDisk);
             foreach (var key in snap.LayerFavourites.Keys.ToList())
-                if (!SameFavouriteState(snap.LayerFavourites[key], NoiseFavouritesMerge.Find(onDisk, key)))
+                if (!SameFavouriteState(snap.LayerFavourites[key], NoiseFavouritesMerge.Find(onDisk, key)) || moved.Contains(key))
                     snap.LayerFavourites.Remove(key);
+            snap.FavouritesSeen = AudioOutputConfig.CopyNoiseFavourites(onDisk);
+        }
+
+        /// <summary>
+        /// The favourites a change from <paramref name="before"/> to <paramref name="after"/> surely moved (repair
+        /// round seven, S1): of the favourites both lists hold, those that every fewest-moves explanation of the new
+        /// order moves. Two lists show only which pairs changed their order, not who moved, so this is the narrow
+        /// reading. One favourite moved past several others is surely the one that moved, and the others whose
+        /// place in the list shifted because of it are not. Two neighbours that swapped are ambiguous (either one
+        /// could have moved past the other), so neither surely moved. In fewest-moves terms: the favourites left
+        /// in place by an explanation form a longest common subsequence of the two orders, so a favourite surely
+        /// moved when it is in no longest common subsequence. Additions, removals and renames are not moves.
+        /// </summary>
+        internal static HashSet<(string Engine, string Model)> SurelyMoved(IReadOnlyList<NoiseFavourite> before, IReadOnlyList<NoiseFavourite> after)
+        {
+            var was = before.Where(f => f != null).Select(NoiseFavouritesMerge.Key).Distinct().ToList();
+            var now = after.Where(f => f != null).Select(NoiseFavouritesMerge.Key).Distinct().ToList();
+            var both = was.Intersect(now).ToHashSet();
+            var a = was.Where(both.Contains).ToList();
+            var b = now.Where(both.Contains).ToList();
+            int n = a.Count;
+            var moved = new HashSet<(string Engine, string Model)>();
+            if (n < 2 || a.SequenceEqual(b)) return moved;
+            // prefix[i, j]: the longest common subsequence of a's first i and b's first j; suffix[i, j]: of a from i and b from j.
+            var prefix = new int[n + 1, n + 1];
+            var suffix = new int[n + 2, n + 2];
+            for (int i = 1; i <= n; i++)
+                for (int j = 1; j <= n; j++)
+                    prefix[i, j] = a[i - 1] == b[j - 1] ? prefix[i - 1, j - 1] + 1 : Math.Max(prefix[i - 1, j], prefix[i, j - 1]);
+            for (int i = n - 1; i >= 0; i--)
+                for (int j = n - 1; j >= 0; j--)
+                    suffix[i, j] = a[i] == b[j] ? suffix[i + 1, j + 1] + 1 : Math.Max(suffix[i + 1, j], suffix[i, j + 1]);
+            int longest = prefix[n, n];
+            for (int i = 0; i < n; i++)
+            {
+                int j = b.IndexOf(a[i]);
+                // The longest common subsequence that keeps this favourite in place: the best before it, it, and the best after it.
+                if (prefix[i, j] + 1 + suffix[i + 1, j + 1] < longest) moved.Add(a[i]);
+            }
+            return moved;
         }
 
         /// <summary>Whether a favourite stands the same in two readings: absent from both, or present in both with the same name.</summary>

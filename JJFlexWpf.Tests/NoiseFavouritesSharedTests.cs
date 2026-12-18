@@ -23,8 +23,13 @@ namespace JJFlexWpf.Tests;
 public sealed class NoiseFavouritesSharedTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "jjf-favourites-" + Guid.NewGuid().ToString("N"));
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
 
-    public NoiseFavouritesSharedTests() => Directory.CreateDirectory(_root);
+    public NoiseFavouritesSharedTests(Xunit.Abstractions.ITestOutputHelper output)
+    {
+        _output = output;
+        Directory.CreateDirectory(_root);
+    }
 
     public void Dispose()
     {
@@ -638,9 +643,11 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         NoiseReductionPerChannelTests.AssertWindowless();
         // Rewritten in repair round four. Round three pinned "a remove and re-add that leaves the list as it was
         // owns nothing", so another instance's later move of it stood. Ownership is now per favourite with no
-        // history (Noel 2026-12-16 16:14): a favourite the layer changed and changed back stays owned, and another
-        // writer's move alone never ends the claim (deliberate; Noel's call on #736), so Escape puts it back in
-        // its entry place, the list is the entry list again, and nothing is said to stay changed.
+        // history (Noel 2026-12-16 16:14): a favourite the layer changed and changed back stays owned.
+        // Since repair round seven another copy's move ends the claim (Noel 2026-12-17, S1), but only of a
+        // favourite that surely moved: two neighbours that swapped could be either one moving, so neither did
+        // surely, and the claim stands (the narrow reading). So Escape puts NR4 back in its entry place, the list
+        // is the entry list again, and nothing is said to stay changed.
         OtherInstanceSets("nr2", "nr4");
         using var f = WiredFixture();
         var snap = f.Noise.TakeSnapshot();
@@ -1352,6 +1359,194 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
     }
 
+    // ── Repair round seven: another copy's move ends the layer's claim (Noel 2026-12-17, night question S1) ──
+    // "The favourite that moved" is the narrow reading: one every fewest-moves explanation of the new order moves
+    // (in no longest common subsequence of the two orders). SurelyMovedByHand below is the same reading by brute force.
+
+    /// <summary>The layer's favourite toggle, <paramref name="times"/> times, with no engine key (an engine key changes the engine too, which Escape also puts back).</summary>
+    private static void Toggle(NoiseFixture f, string id, int times)
+    {
+        for (int i = 0; i < times; i++) f.Noise.ToggleFavourite(id, Layer);
+    }
+
+    [Fact]
+    public void Escape_leaves_a_favourite_the_layer_changed_where_another_copy_moved_it_and_says_so()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The ruling's case. The layer takes NR2 out and puts it back (at the end); another copy moves NR2 to
+        // second place, past Spectral capture and NR4. Escape leaves it there and says some settings stay changed.
+        OtherInstanceSets("nr2", "rnnoise", "nr4", "spectral_capture");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        Toggle(f, "nr2", 2);           // NR2 out, and back in at the end
+        Assert.Equal(new[] { "rnnoise", "nr4", "spectral_capture", "nr2" }, OnDisk());
+        OtherInstanceSets("rnnoise", "nr2", "nr4", "spectral_capture");     // another copy moves NR2
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "rnnoise", "nr2", "nr4", "spectral_capture" }, OnDisk());
+        Assert.Equal(new[] { "rnnoise", "nr2", "nr4", "spectral_capture" }, Engines(f.Config.NoiseFavourites));
+        Assert.True(f.Noise.LastRestoreKeptOutsideChanges);
+        Assert.Equal("audio.noise_layer.restored_nothing_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Escape_leaves_the_layers_new_favourite_where_another_copy_moved_it_and_still_takes_back_the_rest()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The layer adds DeepFilterNet 3 and takes NR4 out; another copy moves DeepFilterNet 3 to the front.
+        // DeepFilterNet 3 stays where that copy put it; NR4, still the layer's, goes back in its entry place.
+        OtherInstanceSets("nr2", "rnnoise", "nr4");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        f.Noise.ToggleFavourite("deepfilternet3", Layer);
+        f.Noise.ToggleFavourite("nr4", Layer);
+        Assert.Equal(new[] { "nr2", "rnnoise", "deepfilternet3" }, OnDisk());
+        OtherInstanceSets("deepfilternet3", "nr2", "rnnoise");
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "deepfilternet3", "nr2", "rnnoise", "nr4" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void Another_copys_move_of_a_different_favourite_never_ends_the_layers_claim_though_its_place_shifts()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The narrowness case. The layer takes NR4 out and puts it back (at the end); another copy moves NR2 from
+        // the front to the end, past three favourites. NR4's place in the list shifts, but only NR2 surely moved,
+        // so NR4 is still the layer's: Escape puts it back after RNNoise, its entry neighbour, and NR2's move stands.
+        OtherInstanceSets("nr2", "rnnoise", "nr4", "spectral_capture");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        Toggle(f, "nr4", 2);
+        Assert.Equal(new[] { "nr2", "rnnoise", "spectral_capture", "nr4" }, OnDisk());
+        OtherInstanceSets("rnnoise", "spectral_capture", "nr4", "nr2");
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "rnnoise", "nr4", "spectral_capture", "nr2" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_move_and_a_move_back_by_another_copy_between_two_looks_leave_the_claim_standing()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The move back, decided: between two looks at the disk the two lists are the same, so nothing moved that
+        // anyone could tell (as with a favourite taken out and put back exactly as it was). The claim stands, and
+        // Escape puts NR2 back in its entry place with nothing said to stay changed.
+        OtherInstanceSets("nr2", "rnnoise", "nr4", "spectral_capture");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        Toggle(f, "nr2", 2);
+        OtherInstanceSets("nr2", "rnnoise", "nr4", "spectral_capture");     // another copy moves NR2 to the front
+        OtherInstanceSets("rnnoise", "nr4", "spectral_capture", "nr2");     // and back
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "rnnoise", "nr4", "spectral_capture" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void A_move_seen_before_another_copy_moved_it_back_has_already_ended_the_claim()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // The move back, the other half: when this instance looked at the disk between the two moves (the layer's
+        // next favourite key), the first move ended the claim there, and moving it back does not give it back.
+        // Escape leaves NR2 where the other copy last put it, takes the layer's DeepFilterNet 3 back out, and says
+        // some settings stay changed.
+        OtherInstanceSets("nr2", "rnnoise", "nr4", "spectral_capture");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        Toggle(f, "nr2", 2);           // rnnoise, nr4, spectral_capture, nr2
+        OtherInstanceSets("nr2", "rnnoise", "nr4", "spectral_capture");     // another copy moves NR2 to the front
+        f.Noise.ToggleFavourite("deepfilternet3", Layer);                    // a look: NR2's claim ends here
+        OtherInstanceSets("rnnoise", "nr4", "spectral_capture", "nr2", "deepfilternet3");   // and moves it back
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "rnnoise", "nr4", "spectral_capture", "nr2" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored_kept_elsewhere", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Fact]
+    public void This_instances_own_move_in_Settings_still_leaves_the_layers_claim_standing()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Only another copy's move ends a claim. Settings in this instance moves NR2, the layer's, past two
+        // favourites and applies, reported as NativeMenuBar does: the claim stands, as before, and Escape puts NR2
+        // back in its entry place. The next look must not read that move as another copy's.
+        OtherInstanceSets("nr2", "rnnoise", "nr4", "spectral_capture");
+        using var f = WiredFixture();
+        var snap = f.Noise.TakeSnapshot();
+        Toggle(f, "nr2", 2);           // rnnoise, nr4, spectral_capture, nr2
+        var chosen = AudioOutputConfig.Load(_root);
+        var atOpen = AudioOutputConfig.CopyNoiseFavourites(chosen.NoiseFavourites);
+        var nr2 = chosen.NoiseFavourites.Single(x => x.EngineId == "nr2");
+        chosen.NoiseFavourites.Remove(nr2);
+        chosen.NoiseFavourites.Insert(1, nr2);                               // rnnoise, nr2, nr4, spectral_capture
+        f.Noise.NoteFavouritesWrittenElsewhere(AudioOutputConfig.ApplySettingsFavourites(chosen, ref atOpen, f.Config, _root)!);
+        f.Noise.ToggleFavourite("deepfilternet3", Layer);                    // a look after this instance's move
+        bool restored = f.Noise.RestoreSnapshot(snap, Layer);
+        Assert.Equal(new[] { "nr2", "rnnoise", "nr4", "spectral_capture" }, OnDisk());
+        Assert.Equal("audio.noise_layer.restored", f.Noise.RestoreClosingKey(restored));
+    }
+
+    [Theory]
+    // before | after | surely moved (letters are favourites; a comma-free list is one letter each)
+    [InlineData("abcd", "bcda", "a")]      // one moved past three: it alone
+    [InlineData("abcd", "acbd", "")]       // two neighbours swapped: either could have moved, so neither surely did
+    [InlineData("ab", "ba", "")]           // the same with two favourites
+    [InlineData("abcd", "bacd", "")]       // a one-place move up or down is a swap of neighbours
+    [InlineData("abcde", "cdeab", "ab")]   // two moved together past three
+    [InlineData("abcd", "dcba", "")]       // reversed: many fewest-moves explanations, none moves the same favourite every time
+    [InlineData("abcd", "abcd", "")]       // nothing moved
+    [InlineData("abxcd", "bcad", "a")]     // a removal and an add beside it are not moves
+    public void A_favourite_surely_moved_only_when_every_fewest_moves_explanation_moves_it(string before, string after, string moved)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        static List<NoiseFavourite> L(string s) => s.Select(c => new NoiseFavourite { EngineId = c.ToString() }).ToList();
+        var got = NoiseController.SurelyMoved(L(before), L(after)).Select(k => k.Engine).OrderBy(x => x);
+        Assert.Equal(string.Concat(moved.OrderBy(c => c)), string.Concat(got));
+        Assert.Equal(string.Concat(moved.OrderBy(c => c)), string.Concat(SurelyMovedByHand(L(before), L(after)).OrderBy(x => x)));
+    }
+
+    [Fact]
+    public void The_surely_moved_rule_agrees_with_a_brute_force_reading_for_every_pair_of_orders_of_five()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        static IEnumerable<string> Orders(string s) => s.Length <= 1 ? new[] { s } : s.SelectMany((c, i) => Orders(s.Remove(i, 1)).Select(r => c + r));
+        static List<NoiseFavourite> L(string s) => s.Select(c => new NoiseFavourite { EngineId = c.ToString() }).ToList();
+        var orders = Orders("abcde").ToList();
+        int ran = 0, wrong = 0;
+        string? first = null;
+        foreach (var before in orders)
+            foreach (var after in orders)
+            {
+                ran++;
+                var got = string.Concat(NoiseController.SurelyMoved(L(before), L(after)).Select(k => k.Engine).OrderBy(x => x));
+                var want = string.Concat(SurelyMovedByHand(L(before), L(after)).OrderBy(x => x));
+                if (got != want) { wrong++; first ??= before + " -> " + after + ": " + got + " not " + want; }
+            }
+        Assert.Equal(14400, ran);
+        Assert.True(wrong == 0, wrong + " of " + ran + " pairs differ; first: " + first);
+    }
+
+    /// <summary>
+    /// The narrow reading of "the favourite another copy moved" (repair round seven), written out by brute force and
+    /// apart from <c>NoiseController.SurelyMoved</c>: of the favourites both lists hold, find every largest set that
+    /// stands in the same order in both (the favourites a fewest-moves explanation leaves in place); a favourite
+    /// surely moved when it is in none of them.
+    /// </summary>
+    private static HashSet<string> SurelyMovedByHand(IReadOnlyList<NoiseFavourite> before, IReadOnlyList<NoiseFavourite> after)
+    {
+        var a = before.Select(x => x.EngineId).Where(id => after.Any(y => y.EngineId == id)).ToList();
+        var b = after.Select(x => x.EngineId).Where(a.Contains).ToList();
+        int best = -1;
+        var stayers = new List<HashSet<string>>();
+        for (int mask = 0; mask < 1 << a.Count; mask++)
+        {
+            var kept = a.Where((_, i) => (mask & 1 << i) != 0).ToHashSet();
+            if (!a.Where(kept.Contains).SequenceEqual(b.Where(kept.Contains))) continue;
+            if (kept.Count > best) { best = kept.Count; stayers.Clear(); }
+            if (kept.Count == best) stayers.Add(kept);
+        }
+        return a.Where(id => stayers.All(s => !s.Contains(id))).ToHashSet();
+    }
+
     // ── Repair round four: a generated sweep over every sequence of up to four layer toggles ──
     // The entry list is NR2 (named "Weak"), RNNoise, NR4, Spectral capture. The layer toggles NR2, NR4, Spectral
     // capture and DeepFilterNet 3 (which the entry list does not hold); it never touches RNNoise, so RNNoise is
@@ -1399,10 +1594,18 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         }
     }
 
-    private enum OutsideWrite { Add, Remove, Rename, Move }
+    /// <summary>
+    /// The kinds of another instance's write. <see cref="Move"/> moves RNNoise, which the layer never touches;
+    /// <see cref="MoveLayers"/> (repair round seven, S1) moves one of the layer's own favourites, the first it toggled
+    /// that the list holds, by the same rule, or RNNoise when the list holds none of them yet.
+    /// </summary>
+    private enum OutsideWrite { Add, Remove, Rename, Move, MoveLayers }
 
-    /// <summary>Another instance's write onto the shared list: its whole view, with one change.</summary>
-    private static void ApplyOutside(SharedListInMemory shelf, OutsideWrite kind)
+    /// <summary>
+    /// Another instance's write onto the shared list: its whole view, with one change. <paramref name="layerToggled"/>
+    /// is what the layer has toggled so far, in order (for <see cref="OutsideWrite.MoveLayers"/>).
+    /// </summary>
+    private static void ApplyOutside(SharedListInMemory shelf, OutsideWrite kind, IEnumerable<string> layerToggled)
     {
         var view = AudioOutputConfig.CopyNoiseFavourites(shelf.List);
         var want = AudioOutputConfig.CopyNoiseFavourites(view);
@@ -1413,10 +1616,14 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
             case OutsideWrite.Remove: want.RemoveAt(u); break;
             case OutsideWrite.Rename: want[u].Name = "Other"; break;
             case OutsideWrite.Move:
-                // RNNoise to the front, or to the end when it is already first: order only.
-                var r = want[u];
-                want.RemoveAt(u);
-                if (u == 0) want.Add(r); else want.Insert(0, r);
+            case OutsideWrite.MoveLayers:
+                // RNNoise (or, for MoveLayers, the layer's first toggled favourite the list holds) to the front, or
+                // to the end when it is already first: order only. From second place that is a swap of neighbours.
+                int m = kind == OutsideWrite.Move ? u
+                    : layerToggled.Select(id => want.FindIndex(x => x.EngineId == id)).Where(i => i >= 0).DefaultIfEmpty(u).First();
+                var r = want[m];
+                want.RemoveAt(m);
+                if (m == 0) want.Add(r); else want.Insert(0, r);
                 break;
         }
         shelf.Write(view, want);
@@ -1463,10 +1670,14 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         // Every sequence of up to four layer toggles, with one write by another instance at every point among
         // them, of each kind. The layer's own favourites go back to the entry list; the other instance's change
         // stands; and the notice says settings stay changed exactly when the list on disk is not the entry list.
+        // Repair round seven (S1): a fifth kind, another instance moving one of the layer's own favourites. Which
+        // favourites are still the layer's at Escape comes from the brute-force reading (SurelyMovedByHand): every
+        // one it toggled, less any it toggled before the outside write that the write surely moved, unless it
+        // toggled that one again afterwards.
         var entry = SweepEntry();
         var shelf = new SharedListInMemory();
         var failures = new List<string>();
-        int ran = 0, placement = 0;
+        int ran = 0, placement = 0, claimsEnded = 0, swapsKept = 0;
         using var f = new NoiseFixture();
         f.Noise.PersistFavourites = shelf.Write;
         foreach (OutsideWrite kind in Enum.GetValues<OutsideWrite>())
@@ -1475,10 +1686,16 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
                 {
                     shelf.List = AudioOutputConfig.CopyNoiseFavourites(entry);
                     var snap = f.Noise.TakeSnapshot();
-                    List<NoiseFavourite>? outsideLeft = null;
+                    List<NoiseFavourite>? outsideLeft = null, outsideFound = null;
+                    var toggledBefore = seq.Take(at).Select(i => SweepToggles[i]).Distinct().ToList();
                     for (int i = 0; i <= seq.Length; i++)
                     {
-                        if (i == at) { ApplyOutside(shelf, kind); outsideLeft = AudioOutputConfig.CopyNoiseFavourites(shelf.List); }
+                        if (i == at)
+                        {
+                            outsideFound = AudioOutputConfig.CopyNoiseFavourites(shelf.List);
+                            ApplyOutside(shelf, kind, toggledBefore);
+                            outsideLeft = AudioOutputConfig.CopyNoiseFavourites(shelf.List);
+                        }
                         if (i < seq.Length) f.Noise.ToggleFavourite(SweepToggles[seq[i]], Layer);
                     }
                     var atEscape = AudioOutputConfig.CopyNoiseFavourites(shelf.List);
@@ -1487,12 +1704,22 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
                     ran++;
                     var disk = shelf.List;
                     string closing = f.Noise.RestoreClosingKey(restored);
-                    string? wrong = SweepVerdict(kind, seq, entry, outsideLeft!, disk, closing);
+                    var ended = SurelyMovedByHand(outsideFound!, outsideLeft!).Intersect(toggledBefore).ToHashSet();
+                    var owned = toggledBefore.Except(ended).Concat(seq.Skip(at).Select(i => SweepToggles[i])).ToHashSet();
+                    string? wrong = null;
+                    // Narrowness: a move of RNNoise, which the layer never owns, never ends a claim on another.
+                    if (kind == OutsideWrite.Move && ended.Count > 0) wrong = "a move of RNNoise surely moved " + string.Join(", ", ended);
+                    if (kind == OutsideWrite.MoveLayers)
+                    {
+                        if (ended.Count > 0) claimsEnded++;
+                        else if (toggledBefore.Any(id => outsideFound!.Any(x => x.EngineId == id))) swapsKept++;
+                    }
+                    wrong ??= SweepVerdict(kind, owned, entry, outsideLeft!, disk, closing);
                     if (wrong == null && !NoiseFavouritesMerge.Same(f.Config.NoiseFavourites, disk)) wrong = "this copy is not the list on disk";
                     // Repair round five, Step 3 (Codex's fourth recheck): the exact list, every favourite in its place,
-                    // from the ruled rule written out separately below. The other instance never touches a favourite
-                    // the layer toggles, so every toggled favourite is the layer's at Escape.
-                    var expected = RuledRestore(atEscape, entry, Toggled(seq));
+                    // from the ruled rule written out separately below. Every favourite the layer still owns at Escape
+                    // goes back; since repair round seven, one another instance moved is no longer the layer's.
+                    var expected = RuledRestore(atEscape, entry, owned);
                     if (wrong == null && !NoiseFavouritesMerge.Same(disk, expected))
                     {
                         wrong = "exact placement, expected " + string.Join(", ", Ids(expected));
@@ -1501,9 +1728,12 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
                     if (wrong != null)
                         failures.Add(kind + " after " + at + ": " + Show(seq) + " -> " + string.Join(", ", Ids(disk)) + " / " + closing + " (" + wrong + ")");
                 }
-        Assert.Equal(4 * 1593, ran);
+        Assert.Equal(5 * 1593, ran);
         Assert.True(failures.Count == 0, failures.Count + " of " + ran + " sequences failed (" + placement + " on exact placement alone); first: "
                                          + string.Join(" | ", failures.Take(5)));
+        // The fifth kind reaches both sides of the rule: claims a move ended, and swaps of neighbours that end none.
+        Assert.True(claimsEnded > 0 && swapsKept > 0, "claims ended " + claimsEnded + ", swaps kept " + swapsKept);
+        _output.WriteLine("Interleaved sweep: " + ran + " cases; the layer's own favourite moved: " + claimsEnded + " ended a claim, " + swapsKept + " were swaps of neighbours that ended none");
     }
 
     /// <summary>The favourites a sequence of layer toggles touched.</summary>
@@ -1537,8 +1767,8 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
         return result;
     }
 
-    /// <summary>What is wrong with one interleaved sequence's result, or null.</summary>
-    private static string? SweepVerdict(OutsideWrite kind, int[] seq, List<NoiseFavourite> entry, List<NoiseFavourite> outsideLeft,
+    /// <summary>What is wrong with one interleaved sequence's result, or null. <paramref name="owned"/> is what the layer still owns at Escape.</summary>
+    private static string? SweepVerdict(OutsideWrite kind, HashSet<string> owned, List<NoiseFavourite> entry, List<NoiseFavourite> outsideLeft,
                                         List<NoiseFavourite> disk, string closing)
     {
         // The notice follows the list on disk against the entry list, with order.
@@ -1558,18 +1788,17 @@ public sealed class NoiseFavouritesSharedTests : IDisposable
                 expected.Single(x => x.EngineId == "rnnoise").Name = "Other";
                 return NoiseFavouritesMerge.Same(disk, expected) ? null : "the rename";
             default:
-                // Order only. Every favourite the layer toggled is back as the entry list held it; DeepFilterNet 3,
-                // which it does not hold, is out; and the favourites the layer never touched stand in the order the
-                // other instance left them.
-                var toggled = seq.Select(i => SweepToggles[i]).ToHashSet();
-                foreach (var id in toggled)
+                // Order only. Every favourite the layer still owns is back as the entry list held it (DeepFilterNet 3,
+                // which it does not hold, is out); and every other favourite, including one of the layer's that the
+                // other instance moved (repair round seven, S1), stands as and in the order the other instance left it.
+                foreach (var id in owned)
                 {
                     var was = entry.FirstOrDefault(x => x.EngineId == id);
                     var now = disk.FirstOrDefault(x => x.EngineId == id);
                     if ((was == null) != (now == null) || (was != null && was.Name != now!.Name)) return "the layer's " + id;
                 }
-                var untouchedNow = disk.Where(x => !toggled.Contains(x.EngineId)).ToList();
-                var untouchedLeft = outsideLeft.Where(x => !toggled.Contains(x.EngineId)).ToList();
+                var untouchedNow = disk.Where(x => !owned.Contains(x.EngineId)).ToList();
+                var untouchedLeft = outsideLeft.Where(x => !owned.Contains(x.EngineId)).ToList();
                 return NoiseFavouritesMerge.Same(untouchedNow, untouchedLeft) ? null : "the move";
         }
     }

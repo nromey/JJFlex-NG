@@ -53,10 +53,20 @@ namespace JJFlexWpf
         /// it back keeps it owned. A later write by anyone else that adds, removes or renames an owned favourite
         /// ends the ownership: seen directly when the write is this instance's (Home, the menu, Settings), and at
         /// the next look at the disk otherwise (the layer's next write, or Escape), as a favourite that no longer
-        /// stands as the layer left it. Escape puts every favourite still owned back as <see cref="Favourites"/>
-        /// held it.
+        /// stands as the layer left it. Another running copy's MOVE of an owned favourite ends it too (repair round
+        /// seven; Noel 2026-12-17, night question S1, "agreed"), seen at the next look against
+        /// <see cref="FavouritesSeen"/>; this instance's own moves do not. Escape puts every favourite still owned
+        /// back as <see cref="Favourites"/> held it.
         /// </summary>
         internal Dictionary<(string Engine, string Model), NoiseFavourite?> LayerFavourites { get; } = new();
+        /// <summary>
+        /// The favourites as this instance last saw them on disk while the layer is open: the entry list, then what
+        /// every write this instance noted left there (the layer's, Home's, the menu's, Settings' Apply), then what
+        /// each later look found. A change between two looks that no write of this instance made is another
+        /// running copy's, so comparing the next look with this is how that copy's move is seen (repair round
+        /// seven, S1).
+        /// </summary>
+        internal List<NoiseFavourite> FavouritesSeen { get; set; } = new();
         internal string MemoryXml { get; set; } = "";
         /// <summary>
         /// The transmit chain's two slots as the layer found them (Sprint 49
@@ -225,6 +235,7 @@ namespace JJFlexWpf
                 if (TakeFavourites(c, onDisk, read))
                     PublishSharedDelays();   // the favourites are the shared delay's set (#873)
                 snap.Favourites = AudioOutputConfig.CopyNoiseFavourites(onDisk);
+                snap.FavouritesSeen = AudioOutputConfig.CopyNoiseFavourites(onDisk);
                 snap.MemoryXml = SerializeMemory(c.NoiseModeMemory);
             }
             if (_txChain() is { } chain)
@@ -811,7 +822,10 @@ namespace JJFlexWpf
                 // layer wrote, the list is the entry list again, whatever order its presses came
                 // in, and this is false. It is true only when another writer's change stands: a
                 // favourite added, removed or renamed, or favourites the layer does not own put in
-                // another order.
+                // another order. Since repair round seven (S1, Noel 2026-12-17) that includes a
+                // favourite the layer changed that another running copy then moved: its claim ended,
+                // so Escape leaves it where that copy put it and says some settings stay changed,
+                // where before Escape moved it back and the move went unsaid.
                 if (!NoiseFavouritesMerge.Same(standing, snap.Favourites)) LastRestoreKeptOutsideChanges = true;
                 if (snap.MemoryXml.Length > 0 && SerializeMemory(c.NoiseModeMemory) != snap.MemoryXml
                     && DeserializeMemory(snap.MemoryXml) is { } memory)
