@@ -253,7 +253,7 @@ public partial class FlexBase
         IqTakeWriter writer = null;
         SentAudioWriter sent = null;
         var pipeline = opusInputChannel?.PortAudioStream?.TransmitPipeline;
-        TransmitChangeDel edge = null;
+        RadioCarrierMarks edge = null;
         bool heardKeying = false;
         ListenbackRun run = null;
         var identities = new Dictionary<string, object>();
@@ -352,18 +352,23 @@ public partial class FlexBase
             string sentAbsent = SentAbsentReason(MicSource, pipeline != null, opusInputAvailable, _standaloneTx != null);
             if (sentAbsent == null) sent = new SentAudioWriter(pipeline, directory);
             else writer.Header.Write("sent-absent-reason", sentAbsent);
-            edge = (_, keyed) =>
+            // The radio keyed only by its own interlock report (#1444, repair
+            // round six): TRANSMITTING for this client, until its next report
+            // of any other state. FlexLib's transmit edge rose on PTT_REQUESTED
+            // and can fall under a carrier still up, so it no longer marks a
+            // span radio-keyed. The scheme is said in the header for readers.
+            writer.Header.Write(RadioCarrierMarks.EvidenceKey, RadioCarrierMarks.EvidenceInterlock);
+            edge = new RadioCarrierMarks(connection, () => OwnClientHandle, keyed =>
             {
                 if (keyed) { heardKeying = true; run?.NoteRadioKeying(); }
-                writer.Mark("radio-TransmitChange", keyed);
+                writer.Mark(RadioCarrierMarks.Source, keyed);
                 // What fed the transmitter at the keying edge: the tone, and
                 // since round 14 the reference recording (TxFilePlaying is true
                 // from the moment it is armed; it starts at this key-down). A
                 // comparison refuses to put a number on two takes with
                 // different sources, which it can only do if both wrote this.
                 if (keyed) { writer.MarkTone(TxToneEngaged, TxToneFrequency); writer.MarkReference(TxFilePlaying); }
-            };
-            TransmitChange += edge;
+            });
             var before = radio.SliceList.ToArray();
             var beforePans = radio.PanadapterList.ToArray();
             var diagnosticResources = new LoopbackSliceResources(before, beforePans);
@@ -686,7 +691,7 @@ public partial class FlexBase
                 finally { if (Interlocked.Exchange(ref leaseReleased, 1) == 0) _iqLease.Release(); }
             }, () =>
             {
-                TransmitChange -= edge;
+                edge.Dispose();
                 // The take's 1 W keys nothing more once it stops (#1444, repair
                 // round three), released before its capture stops and its restore
                 // runs: until then only an arrangement's own end let it go.
@@ -705,7 +710,7 @@ public partial class FlexBase
         catch
         {
             if (joined is { } member && writer != null) MarkJoinedTake(member, writer.DirectoryPath, made: false);
-            if (edge != null) TransmitChange -= edge;
+            edge?.Dispose();
             try
             {
                 if (capture != null) await capture.StopAsync("start-failed").ConfigureAwait(false);
