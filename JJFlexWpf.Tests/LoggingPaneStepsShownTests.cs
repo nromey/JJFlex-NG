@@ -160,6 +160,107 @@ public sealed class LoggingPaneStepsShownTests : IDisposable
         });
     }
 
+    // ---------------- Repair round 2, repair 1: the reader's place is kept ----------------
+    //
+    // The entry recheck of repair round 1 (Codex): the poll writes a changed
+    // text into a read-only box, and that put the caret and selection back at
+    // the start, so an operator reading the pane with the arrows lost their
+    // place at every change. Its two reproductions are the first two tests.
+
+    [Fact]
+    public void Another_client_s_frequency_report_keeps_the_reading_place_in_the_frequency_box()
+    {
+        Run(() =>
+        {
+            using var b = new Bench(MainWindow.UIMode.Logging);
+            var box = b.Pane.FreqBox;
+            string before = box.Text;
+            box.Select(3, 2);
+            b.S.Main.RefreshLoggingPane();                // unchanged: the control
+            Assert.Equal((3, 2), (box.SelectionStart, box.SelectionLength));
+
+            b.S.Reports(0, 14.250);
+            Assert.Equal(14_250_000UL, b.S.Rig.RXFrequency);
+            b.S.Main.RefreshLoggingPane();
+            Assert.NotEqual(before, box.Text);
+            Assert.Contains("14.250", box.Text, StringComparison.Ordinal);
+            Assert.Contains("14.250", AutomationProperties.GetName(box), StringComparison.Ordinal);
+            Assert.Equal((3, 2), (box.SelectionStart, box.SelectionLength));
+        });
+    }
+
+    [Fact]
+    public void A_coarse_step_changed_in_the_tuning_layer_keeps_the_reading_place_in_the_steps_box()
+    {
+        Run(() =>
+        {
+            using var b = new Bench(MainWindow.UIMode.Logging);
+            var box = b.Pane.TuneStepBox;
+            string before = box.Text;
+            box.Select(7, 1);
+            b.NextCoarseStepInTheLayer();
+            b.S.Main.RefreshLoggingPane();
+            Assert.NotEqual(before, box.Text);
+            Assert.Equal(b.S.Tuning.DescribeTuningSteps(), box.Text);
+            Assert.Equal((7, 1), (box.SelectionStart, box.SelectionLength));
+        });
+    }
+
+    /// <summary>
+    /// Every one of the four boxes keeps the place on a change, and a change
+    /// that leaves the text shorter than the place cuts the place to the new
+    /// end. Each changed box raises one text change, no more.
+    /// </summary>
+    [Theory]
+    [InlineData("FreqBox")]
+    [InlineData("ModeBox")]
+    [InlineData("BandBox")]
+    [InlineData("TuneStepBox")]
+    public void Every_box_keeps_the_reading_place_and_a_shorter_text_cuts_it_to_the_end(string which)
+    {
+        Run(() =>
+        {
+            using var b = new Bench(MainWindow.UIMode.Logging);
+            var pane = b.Pane;
+            string value = "a first value, long enough to read";
+            switch (which)
+            {
+                case "FreqBox": pane.FormatFrequency = _ => value; break;
+                case "ModeBox": pane.GetMode = () => value; break;
+                case "BandBox": pane.GetBandName = _ => value; break;
+                case "TuneStepBox": pane.DescribeTuningSteps = () => value; break;
+            }
+            pane.UpdateFromRadio();
+            var box = (TextBox)typeof(RadioPaneControl).GetField(which, Any)!.GetValue(pane)!;
+            int texts = 0;
+            box.TextChanged += (_, _) => texts++;
+
+            // A change of the same length or longer keeps the place exactly.
+            box.Select(5, 4);
+            value = "a second value, longer than the first one was";
+            pane.UpdateFromRadio();
+            Assert.Contains("a second value", box.Text, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal((5, 4), (box.SelectionStart, box.SelectionLength));
+            Assert.Equal(1, texts);
+
+            // A shorter text: the place is cut to the new end.
+            int length = box.Text.Length;
+            box.Select(length - 3, 3);
+            value = "c";
+            pane.UpdateFromRadio();
+            int now = box.Text.Length;
+            Assert.True(now < length - 3, "the new text must end before the old place");
+            Assert.Equal((now, 0), (box.SelectionStart, box.SelectionLength));
+            Assert.Equal(2, texts);
+
+            // Unchanged: nothing written, the place untouched.
+            box.Select(0, 1);
+            pane.UpdateFromRadio();
+            Assert.Equal((0, 1), (box.SelectionStart, box.SelectionLength));
+            Assert.Equal(2, texts);
+        });
+    }
+
     [Fact]
     public void The_window_s_poll_refreshes_the_pane()
     {

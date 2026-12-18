@@ -161,9 +161,24 @@ public partial class RadioPaneControl : UserControl
     /// refreshes the pane every tick in Logging mode, so an unchanged value
     /// must raise no change for a screen reader to hear.
     /// </summary>
+    /// <remarks>
+    /// A changed text keeps the reader's place (#1429, steps 6 to 8 repair
+    /// round 2, repair 1). These boxes are read-only and read with the arrows,
+    /// so the caret is where the operator is reading; writing <c>Text</c> puts
+    /// it and any selection back at the start. The caret and selection are
+    /// put back as they were, cut to the new length. Nothing here moves focus.
+    /// </remarks>
     private static void Show(TextBox box, string text, string name)
     {
-        if (!string.Equals(box.Text, text, StringComparison.Ordinal)) box.Text = text;
+        if (!string.Equals(box.Text, text, StringComparison.Ordinal))
+        {
+            int start = box.SelectionStart, length = box.SelectionLength;
+            box.Text = text;
+            int keptStart = Math.Min(start, text.Length);
+            int keptLength = Math.Min(length, text.Length - keptStart);
+            if (box.SelectionStart != keptStart || box.SelectionLength != keptLength)
+                box.Select(keptStart, keptLength);
+        }
         if (!string.Equals(AutomationProperties.GetName(box), name, StringComparison.Ordinal))
             AutomationProperties.SetName(box, name);
     }
