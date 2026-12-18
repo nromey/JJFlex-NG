@@ -63,6 +63,14 @@ namespace Radios
         /// none of its own: a frequency, mode or emission refusal outranks a power
         /// one under the same setting, because it is what must change first.
         /// </summary>
+        /// <remarks>
+        /// A power reason outranked is no longer dropped (repair round 10, ruled by Noel
+        /// 2026-12-17, night question J4): it rides on the verdict as
+        /// <see cref="TransmitVerdict.OutrankedPowerLockout"/> or
+        /// <see cref="TransmitVerdict.OutrankedPowerSixtyMeter"/>, with its cap and scale,
+        /// so the Fix tool's question can name it beside the reason that outranked it.
+        /// What refuses, and what every door says, is unchanged.
+        /// </remarks>
         public static TransmitVerdict Merge(TransmitVerdict rules, TransmitVerdict power)
         {
             if (power.IsAllowed) return rules;
@@ -70,9 +78,17 @@ namespace Radios
             var sixty = rules.SixtyMeter != SixtyMeterReason.None ? rules.SixtyMeter : power.SixtyMeter;
             bool powerUsed = (lockout == power.Lockout && power.Lockout != LockoutReason.None)
                           || (sixty == power.SixtyMeter && power.SixtyMeter != SixtyMeterReason.None);
-            return powerUsed
-                ? new TransmitVerdict(lockout, sixty) { PowerCap = power.PowerCap, PowerScale = power.PowerScale }
-                : rules;
+            var outrankedLockout = power.Lockout != LockoutReason.None && lockout != power.Lockout ? power.Lockout : LockoutReason.None;
+            var outrankedSixty = power.SixtyMeter != SixtyMeterReason.None && sixty != power.SixtyMeter ? power.SixtyMeter : SixtyMeterReason.None;
+            var merged = powerUsed ? new TransmitVerdict(lockout, sixty) : rules;
+            if (!powerUsed && outrankedLockout == LockoutReason.None && outrankedSixty == SixtyMeterReason.None) return rules;
+            return merged with
+            {
+                PowerCap = power.PowerCap,
+                PowerScale = power.PowerScale,
+                OutrankedPowerLockout = outrankedLockout,
+                OutrankedPowerSixtyMeter = outrankedSixty,
+            };
         }
     }
 }

@@ -17,6 +17,10 @@ namespace Radios.Tests;
 /// </summary>
 public sealed partial class FixerTransmitRulesQuestionTests
 {
+    // The one judge's merge (TransmitPowerBackstopTests holds it to one product caller,
+    // FreqOutHandlers, by searching for its call; a method group keeps this file out).
+    private static readonly Func<TransmitVerdict, TransmitVerdict, TransmitVerdict> MergedVerdict = TransmitPowerBackstop.Merge;
+
     private static TransmitVerdict SegmentPowerVerdict() =>
         new TransmitVerdict(LockoutReason.None, SixtyMeterReason.PowerAboveCap)
         {
@@ -96,5 +100,59 @@ public sealed partial class FixerTransmitRulesQuestionTests
         Assert.Contains("at the key the rules would have refused it (lockout None, 60 m PowerAboveCap)", audit, StringComparison.Ordinal);
         Assert.Contains("at the question they would have refused it (lockout None, 60 m Dial)", audit, StringComparison.Ordinal);
         Assert.Equal(1, Sent("xmit 1"));
+    }
+
+    /// <summary>
+    /// Repair round 10 (ruled by Noel 2026-12-17, night question J4, "agreed"): with the
+    /// filter too wide in the segment AND the power above the 60 meter limit, the question
+    /// names both reasons, the power one with its watts, so the Yes covers only what was
+    /// heard. Until this round the judge's merge dropped the power reason the filter
+    /// reason outranked, and the question said only the filter. What the Yes admits, and
+    /// what the stage says for a No, are unchanged.
+    /// </summary>
+    [Fact]
+    public void With_the_filter_too_wide_and_the_power_over_the_limit_the_question_names_both_and_the_power_in_watts()
+    {
+        _verdict = MergedVerdict(new TransmitVerdict(LockoutReason.None, SixtyMeterReason.TooWideMode),
+            SegmentPowerVerdict());
+        SetPower(80);
+        FixerTransmitAudioBoundary b = Audio(Gate());
+        FixerTransmitAudioBoundary.RulesQuestion q = b.PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+
+        Assert.True(q.Offer);
+        Assert.Equal(SixtyMeterReason.TooWideMode, q.Verdict.SixtyMeter);   // what refuses, unchanged
+        Assert.Equal(
+            Lexicon.Get("audio.ptt.blocked_sixty_meter_too_wide_mode") + " "
+            + "Transmit power is above 9 watts, the limit for the 60 meter segment. Lower your power. "
+            + "To turn off this check, clear Enforce 60 and 30 meter transmit rules on the License tab in Settings. "
+            + "This check would transmit into the dummy load you declared at the station (" + Load + "). "
+            + "Transmit power is set to 80 watts. Run this check once?",
+            q.Text);
+
+        b.AdmitNextRunPastRules(q);
+        RunSpokenPumping(b);
+        Assert.Equal(1, Sent("xmit 1"));   // the Yes admits as before
+        string audit = Assert.Single(AuditLines());
+        Assert.Contains("60 m TooWideMode; power above its limit too: lockout None, 60 m PowerAboveCap", audit, StringComparison.Ordinal);
+    }
+
+    /// <summary>Control: the lockout's frequency reason outranks the class power limit the
+    /// same way, and the question names both.</summary>
+    [Fact]
+    public void With_the_lockout_frequency_reason_and_the_class_power_limit_the_question_names_both()
+    {
+        _verdict = MergedVerdict(TransmitVerdict.LockoutFrequency,
+            new TransmitVerdict(LockoutReason.PowerAboveClassLimit)
+            {
+                PowerCap = new PowerCeiling(PowerCeilingReason.ClassSegment, 200, 100),
+                PowerScale = PowerScale.Standard,
+            });
+        SetPower(250);
+        FixerTransmitAudioBoundary.RulesQuestion q =
+            Audio(Gate()).PreflightRulesQuestion(TransmitStageSet.SpokenTransmit);
+        Assert.True(q.Offer);
+        Assert.StartsWith(Lexicon.Get("audio.ptt.blocked_by_license") + " ", q.Text, StringComparison.Ordinal);
+        Assert.Contains("the limit for your license class here", q.Text, StringComparison.Ordinal);
+        Assert.Contains("Transmit power is set to 250 watts.", q.Text, StringComparison.Ordinal);
     }
 }

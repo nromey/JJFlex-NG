@@ -1061,8 +1061,12 @@ namespace Radios.ChainChecks
             /// (<see cref="FixerTransmitBoundary.ReadPowerScale"/>; repair round 9).</summary>
             public PowerWordsScale PowerWords { get; }
 
-            /// <summary>The verdict's own sentence: the real reason.</summary>
-            public string Reason => Verdict.RefusalSentence() ?? "";
+            /// <summary>Every reason the stage would be refused for: the verdict's own
+            /// sentence, then a power reason it outranked, with its watts (ruled by Noel
+            /// 2026-12-17, night question J4). Until repair round 10 the question named only
+            /// the reason that outranked the rest, so with the filter too wide and the power
+            /// above the 60 m limit it never said the power was over.</summary>
+            public string Reason => Verdict.EveryReasonSentence() ?? "";
 
             /// <summary>The power setting as the question says it: the watts it gives
             /// on this radio (#1307's J3, "the question must state the real watts").</summary>
@@ -1353,9 +1357,15 @@ namespace Radios.ChainChecks
         private static string DescribePower(int setting, PowerWordsScale scale) =>
             setting >= 0 ? TxPowerPhrasing.ForTheRecord(setting, scale) : "unreadable";
 
+        // A power reason the verdict's own reason outranked is named too (repair round
+        // 10, J4), so a power that rose after the Yes shows in the line.
         private static string DescribeVerdict(TransmitVerdict v) =>
             v.IsAllowed ? "admitted it"
-                        : "would have refused it (lockout " + v.Lockout + ", 60 m " + v.SixtyMeter + ")";
+                        : "would have refused it (lockout " + v.Lockout + ", 60 m " + v.SixtyMeter
+                          + (v.OutrankedPowerLockout != LockoutReason.None || v.OutrankedPowerSixtyMeter != SixtyMeterReason.None
+                              ? "; power above its limit too: lockout " + v.OutrankedPowerLockout + ", 60 m " + v.OutrankedPowerSixtyMeter
+                              : "")
+                          + ")";
 
         /// <summary>Where <see cref="Walk"/> stopped, and what it read on the way.</summary>
         private sealed class Walked

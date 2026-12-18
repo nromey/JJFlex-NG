@@ -83,7 +83,14 @@ public sealed class TransmitPowerBackstopTests
     {
         var power = TransmitPowerBackstop.Judge(Segment, PowerScale.Standard, true, 100);
         var rules = new TransmitVerdict(LockoutReason.None, SixtyMeterReason.Emission);
-        Assert.Equal(rules, TransmitPowerBackstop.Merge(rules, power));
+        // What refuses is the rules' own reason. The power reason it outranked rides along
+        // (repair round 10, J4), for the Fix tool's question to name.
+        var outranked = TransmitPowerBackstop.Merge(rules, power);
+        Assert.Equal(rules.Lockout, outranked.Lockout);
+        Assert.Equal(rules.SixtyMeter, outranked.SixtyMeter);
+        Assert.Equal(rules.RefusalSentence(), outranked.RefusalSentence());
+        Assert.Equal(SixtyMeterReason.PowerAboveCap, outranked.OutrankedPowerSixtyMeter);
+        Assert.Equal(rules.RefusalSentence() + " " + power.RefusalSentence(), outranked.EveryReasonSentence());
         // With nothing else refused, power is the reason.
         Assert.Equal(SixtyMeterReason.PowerAboveCap, TransmitPowerBackstop.Merge(TransmitVerdict.Allowed, power).SixtyMeter);
         // The lockout's own reason and a 60 m power reason both stand.

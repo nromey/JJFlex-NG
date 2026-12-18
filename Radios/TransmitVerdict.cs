@@ -100,6 +100,36 @@ namespace Radios
         /// <summary>For a power reason: the radio's power scale, so the sentence says watts.</summary>
         public PowerScale PowerScale { get; init; }
 
+        /// <summary>A lockout power reason the rules' own lockout reason outranked when the
+        /// two were merged (<see cref="TransmitPowerBackstop.Merge"/>): not part of the
+        /// refusal (<see cref="IsAllowed"/> and <see cref="RefusalSentence"/> never read it),
+        /// kept so a question can name every reason (<see cref="EveryReasonSentence"/>).</summary>
+        public LockoutReason OutrankedPowerLockout { get; init; }
+
+        /// <summary>A 60 m box power reason the rules' own 60 m reason outranked when the two
+        /// were merged; as <see cref="OutrankedPowerLockout"/>.</summary>
+        public SixtyMeterReason OutrankedPowerSixtyMeter { get; init; }
+
+        /// <summary>
+        /// Every reason this transmission would be refused for, for the Fix tool's
+        /// "Run this check once?" question (ruled by Noel 2026-12-17, night question J4,
+        /// "agreed": when more than one transmit rule would refuse, the question names
+        /// every reason, the power reason with its watts). <see cref="RefusalSentence"/>
+        /// first, then the sentence of a power reason it outranked. Null when nothing was
+        /// refused. The doors still speak <see cref="RefusalSentence"/> alone: what must
+        /// change first.
+        /// </summary>
+        public string? EveryReasonSentence()
+        {
+            string? first = RefusalSentence();
+            if (OutrankedPowerLockout == LockoutReason.None && OutrankedPowerSixtyMeter == SixtyMeterReason.None)
+                return first;
+            string? power = new TransmitVerdict(OutrankedPowerLockout, OutrankedPowerSixtyMeter)
+                { PowerCap = PowerCap, PowerScale = PowerScale }.RefusalSentence();
+            if (string.IsNullOrEmpty(first)) return power;
+            return string.IsNullOrEmpty(power) ? first : first + " " + power;
+        }
+
         /// <summary>The limit in words, said as a limit (repair round 5, item 4): a zero
         /// limit is "zero", never "zero, so nothing goes out", because the refusal is
         /// said precisely when the power is above it.</summary>
