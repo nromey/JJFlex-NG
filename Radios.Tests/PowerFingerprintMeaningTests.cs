@@ -35,7 +35,7 @@ public sealed class PowerFingerprintMeaningTests
 
     /// <summary>A record as every build before round 8 wrote it: the setting with the
     /// unit word, the frequency beside it, and no words of its own.</summary>
-    private static FixerRunRecord PreRoundRecord(int setting, string frequency)
+    private static FixerRunRecord PreRoundRecord(int setting, string frequency, string mode = "USB")
     {
         var record = new FixerRunRecord
         {
@@ -50,7 +50,7 @@ public sealed class PowerFingerprintMeaningTests
             EvidenceRecords.Setting(TransmitSettingProbes.Frequency, "Frequency", frequency),
             // Every stage that stores a power stores the mode beside it; the words read it
             // (repair round 10: an Aurora in AM is said as a percent).
-            EvidenceRecords.Setting(TransmitSettingProbes.Mode, "Mode", "USB"),
+            EvidenceRecords.Setting(TransmitSettingProbes.Mode, "Mode", mode),
             EvidenceRecords.Setting(TransmitSettingProbes.RfPower, "RF power",
                                     setting == 1 ? "1 watt" : setting + " watts")));
         return record;
@@ -134,18 +134,60 @@ public sealed class PowerFingerprintMeaningTests
         Assert.Contains("RF power cannot be checked right now; it was 40 watts when this stage ran.", stage.CannotCompare);
     }
 
-    [Fact]
-    public void The_run_document_says_the_words_and_a_pre_round_record_as_it_was_written()
+    /// <summary>
+    /// Repair round 10, repair 3 (Codex's power re-check of round 9: Past Runs showed an
+    /// older Aurora record's raw setting as watts, and this test pinned it). A record
+    /// with no words of its own is said in the words of its own time: the model its own
+    /// station lines name, and the frequency and mode stored beside the power.
+    /// </summary>
+    [Theory]
+    [InlineData("AU-510", Six, "USB", "RF power: 40 watts.")]
+    [InlineData("AU-510", Hf, "USB", "RF power: 100 watts.")]
+    [InlineData("AU-510", Hf, "AM", "RF power: 20 percent.")]
+    [InlineData("FLEX-8600", Six, "USB", "RF power: 20 watts.")]
+    [InlineData("FLEX-8600", Hf, "AM", "RF power: 20 watts.")]
+    public void Past_Runs_says_a_pre_round_record_in_the_words_of_its_own_radio_band_and_mode(
+        string model, string frequency, string mode, string expected)
     {
-        FixerRunRecord record = PreRoundRecord(20, Six);
+        FixerRunRecord record = PreRoundRecord(20, frequency, mode);
+        record.Station.Add("Model: " + model);
+        List<string> bullets = Bullets(record);
+        Assert.Contains(bullets, b => b.Contains(expected, StringComparison.Ordinal));
+        Assert.Contains(expected, FixerRunExport.PlainText(record), StringComparison.Ordinal);
+        Assert.Contains(expected, FixerRunExport.StandaloneHtml(record), StringComparison.Ordinal);
+        if (model.StartsWith("AU-", StringComparison.Ordinal))
+            Assert.DoesNotContain(bullets, b => b.Contains("RF power: 20 watts.", StringComparison.Ordinal));
+    }
+
+    /// <summary>The record's own radio, not the one connected now: the document is built
+    /// from the record alone, and a record that names no model says the setting as a
+    /// percent rather than presenting it as watts it may not have been.</summary>
+    [Fact]
+    public void A_pre_round_record_that_names_no_model_says_its_power_as_a_percent()
+    {
+        foreach (string? line in new[] { null, "Model: not reported", "Model: could not be read (gone)" })
+        {
+            FixerRunRecord record = PreRoundRecord(20, Hf);
+            if (line != null) record.Station.Add(line);
+            Assert.Contains(Bullets(record), b => b.Contains("RF power: 20 percent.", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void The_run_document_says_a_fresh_records_stored_words_and_a_pre_round_record_in_its_own()
+    {
+        FixerRunRecord record = PreRoundRecord(30, Six);
+        record.Station.Add("Model: AU-510");
         record.Results.Add(EvidenceRecords.Ran(TransmitStageSet.SpokenTransmit, 2,
             Probes("AU-510", 20, 50_125_000UL).CaptureFor(TransmitStageSet.SpokenTransmit).ToArray()));
-        List<string> bullets = FixerRunDocument.Before(record).Concat(FixerRunDocument.After(record))
-            .SelectMany(s => s.Items).Select(i => i.Text).ToList();
-        Assert.Contains(bullets, b => b.Contains("RF power: 40 watts.", StringComparison.Ordinal));
-        // The pre-round record carries no words: said as written, as before round 8.
-        Assert.Contains(bullets, b => b.Contains("RF power: 20 watts.", StringComparison.Ordinal));
+        List<string> bullets = Bullets(record);
+        Assert.Contains(bullets, b => b.Contains("RF power: 40 watts.", StringComparison.Ordinal));   // stored words
+        Assert.Contains(bullets, b => b.Contains("RF power: 60 watts.", StringComparison.Ordinal));   // worked out
     }
+
+    private static List<string> Bullets(FixerRunRecord record) =>
+        FixerRunDocument.Before(record).Concat(FixerRunDocument.After(record))
+            .SelectMany(s => s.Items).Select(i => i.Text).ToList();
 
     [Theory]
     [InlineData("20 watts", 20)]

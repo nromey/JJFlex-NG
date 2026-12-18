@@ -147,6 +147,9 @@ namespace Radios.Tests
             // The document has to say which one is current, or the reader sees
             // two contradictory measurements and no way to order them.
             FixerRunRecord record = EvidenceRecords.TwoStages();
+            // A 100 W radio, so its settings are said as watts (repair round 10: a
+            // record naming no model says a power setting as a percent).
+            record.Station.Add("Model: FLEX-6300");
             record.Results.Add(EvidenceRecords.Ran("boil", 1,
                 EvidenceRecords.Setting("tune-power", "Tune power", "10 watts")));
             var again = EvidenceRecords.Ran("boil", 2,

@@ -185,6 +185,7 @@ namespace Radios.Fixer.Evidence
                  + "absence is stated rather than filled in.");
 
             var latest = record.LatestResultsPerStage();
+            FixerSettingProbeSet wordsOfItsTime = WordsOfItsOwnTime(record);
 
             foreach (RecordedStage r in record.Results.OrderBy(r => r.Sequence))
             {
@@ -215,7 +216,7 @@ namespace Radios.Fixer.Evidence
 
                 string settings = r.Settings.Count == 0
                     ? " No settings were recorded against this measurement."
-                    : " " + string.Join(" ", r.Settings.Select(DescribeSetting));
+                    : " " + string.Join(" ", r.Settings.Select(st => DescribeSetting(st, r, wordsOfItsTime)));
 
                 s.Bullet(where + what + "." + settings + note);
             }
@@ -225,16 +226,54 @@ namespace Radios.Fixer.Evidence
 
         /// <summary>One recorded setting as a sentence. An empty value means it
         /// could not be read, which is said rather than shown as blank.</summary>
-        private static string DescribeSetting(RecordedSetting setting)
+        private static string DescribeSetting(RecordedSetting setting, RecordedStage stage, FixerSettingProbeSet wordsOfItsTime)
         {
             string name = setting.Name.Length > 0 ? setting.Name : setting.Key;
             // The words where they differ from the compared value: an Aurora's power
             // as the watts it gave (repair round 9). A record from before then carries
-            // no words, and says its value as it was written.
-            string said = string.IsNullOrEmpty(setting.Said) ? setting.Value : setting.Said;
+            // no words, so they are worked out from what it recorded (repair round 10):
+            // its own radio's model and the frequency and mode stored beside the value.
+            // Until then an Aurora's raw setting of 20 was shown here as 20 watts.
+            string said = !string.IsNullOrEmpty(setting.Said) ? setting.Said
+                : wordsOfItsTime.SayStored(setting.Key, setting.Value, key =>
+                    stage.Settings.FirstOrDefault(x => string.Equals(x.Key, key, StringComparison.OrdinalIgnoreCase))?.Value ?? "");
             return setting.Value.Length == 0
                 ? name + ": could not be read."
                 : name + ": " + said + ".";
+        }
+
+        /// <summary>
+        /// The words a record's stored settings are said in, from the record alone
+        /// (repair round 10): the radio's model as the record's own station lines name
+        /// it, never the radio connected now, which may be another one. A record that
+        /// names no model says a power setting as a percent, since the watts it gave are
+        /// not known; a setting is never presented as watts it may not have been.
+        /// </summary>
+        internal static FixerSettingProbeSet WordsOfItsOwnTime(FixerRunRecord record)
+        {
+            string model = RecordedModel(record);
+            return TransmitSettingProbes.Build(new TransmitSettingReaders
+            {
+                PowerWordsAt = (hz, mode) => model == null
+                    ? PowerWordsScale.Unknown("the record names no radio model")
+                    : PowerWordsScale.For(model, hz, mode),
+            });
+        }
+
+        /// <summary>The model the record's station lines name ("Model: AU-510"), or null
+        /// where none was recorded or it was not reported.</summary>
+        internal static string RecordedModel(FixerRunRecord record)
+        {
+            const string Prefix = "Model: ";
+            foreach (string line in record?.Station ?? new List<string>())
+            {
+                if (line == null || !line.StartsWith(Prefix, StringComparison.Ordinal)) continue;
+                string model = line.Substring(Prefix.Length).Trim();
+                if (model.Length == 0 || model == "not reported" || model.StartsWith("could not be read", StringComparison.Ordinal))
+                    return null;
+                return model;
+            }
+            return null;
         }
 
         private static EvidenceSection Sittings(FixerRunRecord record)
