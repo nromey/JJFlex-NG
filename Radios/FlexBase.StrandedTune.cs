@@ -406,6 +406,34 @@ public partial class FlexBase
     internal static bool SourceIsNotATune(PTTSource source) => source != PTTSource.TUNE && source != PTTSource.None;
 
     /// <summary>
+    /// Whether the radio said TUNE on THIS report (#1452, repair round 7,
+    /// both of Codex's rechecks of round 6): true when the last interlock line
+    /// read whole on the current connection is TRANSMITTING, naming our
+    /// handle, carrying a single raw <c>TUNE</c> as its source, and FlexLib's
+    /// cache still reads exactly that line (state, handle and source), so no
+    /// later line has begun to change it. False for a line with no source, an
+    /// empty one, a composite or an unknown token, all of which FlexLib's
+    /// parser passes over, keeping the TUNE of an older line. Null when the
+    /// radio's own lines cannot be read (its transport unreachable): then the
+    /// caller's own reading is all there is, as before round 7.
+    /// </summary>
+    /// <remarks>
+    /// Read from our own record, never carried: a decision deferred while a
+    /// key writer of ours was in flight is judged again at that writer's
+    /// outcome on this, so the report keeps its freshness through the wait
+    /// only while it is still the connection's last, and a later line, or a
+    /// later line's first field, takes it away.
+    /// </remarks>
+    private bool? TuneSourceFresh(Radio r)
+    {
+        if (!InterlockReports.Watch(r)) return null;
+        uint ours = clientHandle;
+        if (ours == 0 || ours == noClient) return false;
+        return InterlockReports.LastLineNamesTransmittingTune(r.CurrentCommandConnection as CommandConnection, ours)
+            && r.InterlockState == InterlockState.Transmitting && r.TXClientHandle == ours && r.PTTSource == PTTSource.TUNE;
+    }
+
+    /// <summary>
     /// The radio dropped its tune flag while our transmitter stayed keyed by
     /// our tune (#1452): the tune tone has stopped and the radio is still
     /// transmitting, under our client handle, in the slice's mode. Counted by
@@ -663,7 +691,7 @@ public partial class FlexBase
         // watch decides nothing: a written one ends it, and one that did not
         // write has the watch judged again.
         if (Volatile.Read(ref _keyOnsUnsettled) > 0 || Interlocked.Read(ref _ourTuneOnGen) > watch.OnGen) return false;
-        bool strand = false;
+        bool strand = false, fresh = false;
         string why;
         lock (watch)
         {
@@ -698,6 +726,20 @@ public partial class FlexBase
                         {
                             strand = true;
                             why = "";
+                            // Fresh only when the radio said TUNE on this
+                            // report (repair round 7): read from our own
+                            // record, so a whole report that arrived while a
+                            // key writer of ours was in flight, and was
+                            // deferred, is still fresh when that writer's
+                            // failure has it judged again (Codex's unasked
+                            // recheck 6, blocker 1), and a tone's fall after a
+                            // whole TUNE line confirms on it (Codex's
+                            // Review6_FailedTuneOnThenRealLateOwnKey). Before
+                            // round 7 only the source's own report or the
+                            // line's end counted, so both stranded on a cached
+                            // source with no line still to come, and the
+                            // automatic unkey never ran.
+                            fresh = TuneSourceFresh(r) ?? sourceJustReported;
                         }
                         else if (sourceJustReported && source != PTTSource.None)
                             why = "the radio names our transmitter's source " + source + ", which is not a tune";
@@ -713,9 +755,9 @@ public partial class FlexBase
         if (strand)
             StrandTuneKey(r, watch.OnGen, watch.OnNumber,
                 "the interlock names our handle TRANSMITTING, source TUNE"
-                    + (sourceJustReported ? "" : " (a source not yet reported afresh for this key)")
+                    + (fresh ? "" : " (a source not yet reported afresh for this key)")
                     + ", with the tune flag down, after the early zero's question ended",
-                watch, onCachedSource: !sourceJustReported);
+                watch, onCachedSource: !fresh);
         else
             Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") is no longer watched - " + why, TraceLevel.Info);
         return strand;

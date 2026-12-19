@@ -983,6 +983,143 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.False(Rig.TuneKeyStranded);
     }
 
+    // ---- a whole report keeps its freshness through a writer's flight (repair round 7, both of Codex's rechecks of round 6) ----
+
+    private int KeyOnsUnsettled => (int)typeof(FlexBase).GetField("_keyOnsUnsettled", Any)!.GetValue(Rig)!;
+
+    /// <summary>
+    /// Codex's unasked recheck 6, blocker 1: after the bound, a key ON of ours
+    /// is admitted, and while its writer is in flight the radio's whole report
+    /// arrives, our handle TRANSMITTING, source TUNE, the tone down. The watch
+    /// rightly decides nothing then. The writer then fails, or throws. The
+    /// report was whole and TUNE was on it, so the key is stranded with its
+    /// source confirmed, and the automatic unkey runs once. Before round 7 the
+    /// settlement judged it again on a cached source, waiting for a line that
+    /// need never come. "after" is the control: the same report after the
+    /// writer's outcome.
+    /// </summary>
+    [Theory]
+    [InlineData("fails")]
+    [InlineData("throws")]
+    [InlineData("after")]
+    public void Review6_WholeTuneReportWhileAKeyWriterIsInFlightKeepsItsFreshness(string how)
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        var transport = _c.F.Vendor.Transport;
+        int calls = 0;
+        transport.AdmittedBeforeItsOutcome = command =>
+        {
+            if (command != "xmit 1" || how == "after") return;
+            calls++;
+            Assert.True(Rig.LateOwnKeyWatched);
+            Assert.False(Rig.TuneKeyStranded);
+            Interlock("TRANSMITTING", Ours);
+            Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+            Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+            Assert.False(Rig.TuneKeyStranded, "control: deferred while the writer is in flight");
+            Assert.Equal(1, KeyOnsUnsettled);
+            if (how == "throws") throw new InvalidOperationException("the writer threw (test)");
+        };
+        transport.FailNextWrite = true;
+        try
+        {
+            Rig.Transmit = true;
+            try { Drain(); } catch (InvalidOperationException) { }
+        }
+        finally { transport.AdmittedBeforeItsOutcome = null; transport.FailNextWrite = false; }
+        Assert.Equal(how == "after" ? 0 : 1, calls);
+        Assert.Equal(0, Sent("xmit 1"));                     // control: nothing went out
+        Assert.Equal(0, KeyOnsUnsettled);
+        if (how == "after")
+        {
+            Assert.True(Rig.LateOwnKeyWatched, "control: admitted and not written, the watch stands");
+            Interlock("TRANSMITTING", Ours);
+        }
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.True(Rig.TuneAskedOrUp);
+        Assert.Single(_stranded);
+        Assert.Single(_unkeying);                             // its source confirmed: unkeyed by itself
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // once, the automatic unkey
+        TheRadioLetsGo();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+    }
+
+    /// <summary>
+    /// The deferred report keeps its freshness only while it is still the
+    /// last: a later line on our handle that carries no source (so FlexLib
+    /// keeps TUNE in its cache) takes it away. The key is stranded with its
+    /// warning and its Stop, and is not unkeyed by itself.
+    /// </summary>
+    [Fact]
+    public void A_later_line_without_a_source_takes_the_deferred_reports_freshness_away()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        var transport = _c.F.Vendor.Transport;
+        int calls = 0;
+        transport.AdmittedBeforeItsOutcome = command =>
+        {
+            if (command != "xmit 1") return;
+            calls++;
+            Interlock("TRANSMITTING", Ours);
+            Status("interlock tx_client_handle=" + Hex(Ours) + " state=TRANSMITTING reason=");
+            Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);   // FlexLib's cache still reads TUNE
+        };
+        transport.FailNextWrite = true;
+        try { Rig.Transmit = true; Drain(); }
+        finally { transport.AdmittedBeforeItsOutcome = null; transport.FailNextWrite = false; }
+        Assert.Equal(1, calls);
+        Assert.True(Rig.TuneKeyStranded, "our key, its tone down: stranded, with its warning and its Stop");
+        Assert.True(Rig.TuneAskedOrUp);
+        Assert.Empty(_unkeying);                              // its source not confirmed on this report
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>
+    /// Codex's replay (stranded recheck 6): the original ON written, an early
+    /// zero and its bound, then a newer Tune ON whose write fails. The radio
+    /// then reports our handle TRANSMITTING, source TUNE, on a whole line, and
+    /// its tune flag falls. Our key is stranded on that whole report, so it is
+    /// unkeyed by itself, once.
+    /// </summary>
+    [Fact]
+    public void Review6_FailedTuneOnThenRealLateOwnKey()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        var transport = _c.F.Vendor.Transport;
+        try
+        {
+            transport.FailEveryWriteOf = "transmit tune 1";
+            Rig.TxTune = true;
+            Drain();
+        }
+        finally { transport.FailEveryWriteOf = null; }
+        Assert.Equal(1, Sent("transmit tune 1"));            // control: only the original ON reached the radio
+        Assert.True(Rig.LateOwnKeyWatched, "control: the original watch stands");
+
+        Interlock("TRANSMITTING", Ours);
+        AnotherClientsRefusedUnkey();
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        Assert.False(_c.F.Vendor.Radio.TXTune);
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Single(_stranded);
+        Assert.Single(_unkeying);
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        TheRadioLetsGo();
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+    }
+
     /// <summary>
     /// A newer tune ON at its bytes is a write in its writer: until it
     /// returns, the watch decides nothing. Our key reported inside that

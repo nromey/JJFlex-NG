@@ -50,7 +50,21 @@ namespace Radios
         /// <summary>The last interlock state the radio reported on one connection.</summary>
         internal sealed class Report
         {
-            public Report(string state, bool recognised, long sequence = 0) { State = state; Recognised = recognised; Sequence = sequence; }
+            public Report(string state, bool recognised, long sequence = 0, uint? handle = null, string? source = null)
+            {
+                State = state; Recognised = recognised; Sequence = sequence; Handle = handle; Source = source;
+            }
+            /// <summary>The <c>tx_client_handle=</c> this line carried, as the radio sent it; null when it carried none or one that is not a handle (#1452, repair round 7).</summary>
+            public uint? Handle { get; }
+            /// <summary>
+            /// The <c>source=</c> this line carried, its raw token as the radio
+            /// sent it (#1452, repair round 7); null when the line carried no
+            /// source. FlexLib's parser keeps its previous value for a token it
+            /// does not know, a composite one included, so its cache cannot
+            /// tell "this line said TUNE" from "this line said something else,
+            /// or nothing": this can.
+            /// </summary>
+            public string? Source { get; }
             /// <summary>
             /// Where this report falls among every interlock report this
             /// process has read (repair round 5, #863 N1): later reports have
@@ -86,6 +100,38 @@ namespace Radios
         }
 
         private static readonly ConditionalWeakTable<CommandConnection, Record> Reports = new();
+
+        /// <summary>The raw <c>source=</c> token of the last interlock line on one connection that carried one, with or without a state (#1452, repair round 7).</summary>
+        private sealed class NamedSource
+        {
+            public NamedSource(string source) { Source = source; }
+            public string Source { get; }
+        }
+
+        private static readonly ConditionalWeakTable<CommandConnection, NamedSource> NamedSources = new();
+
+        /// <summary>
+        /// The raw <c>source=</c> token of the last interlock line on
+        /// <paramref name="connection"/> that carried one, a state-free line
+        /// included (#1452, repair round 7); null when none has.
+        /// </summary>
+        internal static string? LastNamedSource(CommandConnection? connection) =>
+            connection != null && NamedSources.TryGetValue(connection, out var named) ? named.Source : null;
+
+        /// <summary>
+        /// True when the radio's last interlock report on
+        /// <paramref name="connection"/> is TRANSMITTING, naming
+        /// <paramref name="handle"/>, with a single raw <c>TUNE</c> as its
+        /// source, carried on that same line, and no later interlock line has
+        /// named another source (#1452, repair round 7). A missing source, an
+        /// empty one, a composite or an unknown token is not this.
+        /// </summary>
+        internal static bool LastLineNamesTransmittingTune(CommandConnection? connection, uint handle)
+        {
+            var last = LastOn(connection);
+            return last != null && last.State == "TRANSMITTING" && last.Handle == handle && last.Source == "TUNE"
+                && LastNamedSource(connection) == "TUNE";
+        }
 
         /// <summary>One connection's shack-speaker reports (round four, S1; round seven).</summary>
         private sealed class SpeakerReports
@@ -291,6 +337,9 @@ namespace Radios
                     return;
                 }
                 if (string.CompareOrdinal(text, bar + 1, "interlock ", 0, 10) != 0) return;
+                // Its raw source, whatever FlexLib made of it (#1452, repair round 7).
+                string? source = TokenIn(text, bar + 11, "source=");
+                if (source != null) NamedSources.AddOrUpdate(data!.Connection, new NamedSource(source));
                 string? state = StateIn(text, bar + 11);
                 if (state == null) return;   // a configuration line: says nothing about the state
                 bool recognised = state is "RECEIVE" or "READY" or "NOT_READY" or "PTT_REQUESTED" or "TRANSMITTING"
@@ -299,7 +348,11 @@ namespace Radios
                 // (repair round 5, #863 N1). One reader per connection, so the
                 // read and the update below are not raced by another line.
                 long sequence = Interlocked.Increment(ref _sequence);
-                var report = new Report(state, recognised, sequence);
+                string? handleText = TokenIn(text, bar + 11, "tx_client_handle=");
+                uint? handle = handleText != null && handleText.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                    && uint.TryParse(handleText.AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out uint h)
+                    ? h : null;
+                var report = new Report(state, recognised, sequence, handle, source);
                 Reports.TryGetValue(data!.Connection, out var previous);
                 long lastNotReceive = report.IsReceive ? (previous?.LastNotReceive ?? 0) : sequence;
                 long lastTransmitting = state == "TRANSMITTING" ? sequence : (previous?.LastTransmitting ?? 0);
@@ -323,6 +376,26 @@ namespace Radios
                 if (end < 0) end = text.Length;
                 if (end - at > 6 && string.CompareOrdinal(text, at, "state=", 0, 6) == 0)
                     return text.Substring(at + 6, end - at - 6).TrimEnd('\r', '\n');
+                at = end + 1;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The raw value of the <paramref name="name"/> token (for example
+        /// <c>source=</c>) in the body starting at <paramref name="from"/>,
+        /// with a line ending trimmed; an empty value as empty; null when the
+        /// body carries no such token (#1452, repair round 7).
+        /// </summary>
+        internal static string? TokenIn(string text, int from, string name)
+        {
+            int at = from;
+            while (at < text.Length)
+            {
+                int end = text.IndexOf(' ', at);
+                if (end < 0) end = text.Length;
+                if (end - at >= name.Length && string.CompareOrdinal(text, at, name, 0, name.Length) == 0)
+                    return text.Substring(at + name.Length, end - at - name.Length).TrimEnd('\r', '\n');
                 at = end + 1;
             }
             return null;
