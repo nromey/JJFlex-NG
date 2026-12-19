@@ -488,6 +488,40 @@ public sealed partial class CommandLineHoldTests
         finally { c.Tx.PropertyChanged -= inside; c.F.Rig.Transmit = false; Drain(c); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_routes_rules_follow_the_route_slices_object_not_its_index(bool writtenKey)
+    {
+        // The hold's rules judged a route command by the route slice's index,
+        // which outlives the object: once the route's slice is removed and
+        // another is created at the index, "slice set 1 tx=1" designated the
+        // new object transmit and was read as the check re-asserting its own.
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var radio = c.F.Vendor.Radio;
+        var connection = Connection(c);
+        try
+        {
+            if (writtenKey) IntoTheWrittenKeyPhase(c, held);
+            HoldRouteOn(held.Claim, c.Tx);
+            var gate = typeof(CheckPowerClaim).GetField("_gate", Any)!.GetValue(held.Claim)!;
+            lock (gate) typeof(CheckPowerClaim).GetMethod("PublishRulesLocked", Any)!.Invoke(held.Claim, null);
+            Assert.Same(c.Tx, held.Claim.Rules.RouteObject);
+            Assert.Null(Ask(Line(connection, "slice set 1 tx=1")));            // positive control: re-asserting its own route goes
+            Assert.Null(Ask(Line(connection, "slice set 1 txant=XVTA")));
+            Assert.NotNull(Ask(Line(connection, "slice remove 1")));           // and removing its slice is refused
+            c.F.Vendor.Status("slice 1 in_use=0");
+            Assert.True(c.Tx.LifeEnded);
+            c.F.Vendor.Status("slice 1 in_use=1 RF_frequency=14.200000 mode=USB");
+            Assert.NotSame(c.Tx, radio.FindSliceByIndex(1));
+            Assert.NotNull(Ask(Line(connection, "slice set 1 tx=1")));         // the new object is not the route
+            Assert.NotNull(Ask(Line(connection, "slice set 1 txant=XVTA")));
+            Assert.Null(Ask(Line(connection, "slice remove 1")));              // nor is removing it the route's removal
+        }
+        finally { c.F.Rig.Transmit = false; Drain(c); }
+    }
+
     // ── Controls ────────────────────────────────────────────────────────────
 
     [Theory]
