@@ -95,6 +95,15 @@ namespace Radios
         /// pair when forwarding is on and the UPnP pair when it is not. A radio
         /// nobody has described reads 0, which the readout already handles as
         /// "no port known".
+        /// <para><b>Only a pair the radio offers, whole</b> (repair 1): the
+        /// chosen pair is named only when the connect policy itself would use
+        /// it, <see cref="AdvertisedPortPair.IsUsable"/>: offered, and both its
+        /// TCP and UDP ports from 1 to 65535. A list keeps the radio's UPnP
+        /// numbers even when it says <c>upnp_supported=0</c>, so a number alone
+        /// is not a way in. A partial pair (a UDP port with no valid TCP port)
+        /// reads 0 too, because that is what the policy decides for it; this
+        /// readout invents no rule of its own. A genuine advertised 4991 is a
+        /// port like any other and is named.</para>
         /// </summary>
         internal static int ReachableUdpPortFor(Radio? radio, Radio? bankedWan)
         {
@@ -104,7 +113,7 @@ namespace Radios
             if (source == null) return 0;
             RadioPortReport report = RadioPortReport.FromRadio(source);
             AdvertisedPortPair pair = source.IsPortForwardOn ? report.Manual : report.Upnp;
-            return pair.UdpPort > 0 ? pair.UdpPort : 0;
+            return pair.IsUsable ? pair.UdpPort : 0;
         }
 
         /// <summary><see cref="ReachableUdpPortFor"/> for the connected radio,

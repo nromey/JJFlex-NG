@@ -4,6 +4,7 @@ using System.Net;
 using System.Reflection;
 using Flex.Smoothlake.FlexLib;
 using Radios;
+using Radios.SmartLink;
 using Xunit;
 
 namespace Radios.Tests
@@ -128,6 +129,86 @@ namespace Radios.Tests
             var radio = LocalRadioAListDescribed(Serial(), listed);
             radio.IsPortForwardOn = false;
             Assert.Equal(30001, FlexBase.ReachableUdpPortFor(radio, null));
+        }
+
+        // Repair 1: only a pair the radio offers, whole, as the connect policy
+        // reads it (AdvertisedPortPair.IsUsable).
+
+        /// <summary>A local radio a list described, folded as
+        /// <c>FlexBase.Wan.cs</c>'s merge folds it, from a list message parsed
+        /// by the real <c>WanServer.ParseRadioListMessage</c>, offline.</summary>
+        private static Radio LocalRadioFoldedFromAParsedList(string fields)
+        {
+            var server = new WanServer();
+            System.Collections.Generic.List<Radio>? got = null;
+            server.RadioListReceivedForThisConnection += list => got = list;
+            typeof(WanServer).GetMethod("ParseRadioListMessage", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(server, new object[] { "radio list serial=1234-5678-9012-3456 public_ip=192.0.2.1 model=FLEX-8600 version=4.2.20.41343 radio_name=Bench callsign=N0CALL status=Available gui_client_ips= gui_client_hosts= gui_client_programs= gui_client_stations= gui_client_handles= " + fields });
+            Assert.NotNull(got);
+            Radio listed = Assert.Single(got!);
+
+            var r = Radio.CreateFromIp("FLEX-8600", Serial(), "Bench", IPAddress.Parse("192.0.2.30"), "4.1.5.0");
+            r.PublicTlsPort = listed.PublicTlsPort;
+            r.PublicUdpPort = listed.PublicUdpPort;
+            r.IsPortForwardOn = listed.IsPortForwardOn;
+            r.RequiresHolePunch = listed.RequiresHolePunch;
+            r.AdvertisedPorts = listed.AdvertisedPorts;
+            return r;
+        }
+
+        [Fact]
+        public void The_readout_never_names_a_upnp_port_the_list_says_is_not_offered()
+        {
+            var radio = LocalRadioFoldedFromAParsedList(
+                "public_tls_port=-1 public_udp_port=-1 upnp_supported=0 public_upnp_tls_port=21000 public_upnp_udp_port=21001");
+            // Positive controls: the parser kept the numbers, said they are not
+            // offered, and the forwarding flag sends the readout to that pair.
+            Assert.Equal(21001, radio.AdvertisedPorts!.UpnpUdpPort);
+            Assert.False(RadioPortReport.FromRadio(radio).Upnp.Offered);
+            Assert.False(radio.IsPortForwardOn);
+            Assert.Equal(0, FlexBase.ReachableUdpPortFor(radio, null));
+        }
+
+        [Fact]
+        public void Control_the_same_upnp_pair_offered_is_named()
+        {
+            var radio = LocalRadioFoldedFromAParsedList(
+                "public_tls_port=-1 public_udp_port=-1 upnp_supported=1 public_upnp_tls_port=21000 public_upnp_udp_port=21001");
+            Assert.Equal(21001, FlexBase.ReachableUdpPortFor(radio, null));
+        }
+
+        [Fact]
+        public void The_readout_knows_no_udp_port_when_neither_pair_is_known()
+        {
+            var radio = LocalRadioFoldedFromAParsedList("public_tls_port=-1 public_udp_port=-1 upnp_supported=0");
+            Assert.Equal(0, FlexBase.ReachableUdpPortFor(radio, null));
+            radio.IsPortForwardOn = true;   // either pair: still nothing known
+            Assert.Equal(0, FlexBase.ReachableUdpPortFor(radio, null));
+        }
+
+        [Fact]
+        public void A_partial_pair_reads_as_the_connect_policy_reads_it_unknown()
+        {
+            // The builder's choice, named: a UDP port with no valid TCP port is
+            // not a usable pair to the connect policy (IsUsable), so the readout
+            // names no port either.
+            var radio = LocalRadioAListDescribed(Serial(), new AdvertisedPorts(-1, 25679, false, -1, -1, false));
+            Assert.False(RadioPortReport.FromRadio(radio).Manual.IsUsable);   // positive control
+            Assert.Equal(0, FlexBase.ReachableUdpPortFor(radio, null));
+        }
+
+        [Fact]
+        public void A_port_outside_1_to_65535_is_never_named()
+        {
+            var radio = LocalRadioAListDescribed(Serial(), new AdvertisedPorts(25678, 70000, false, -1, -1, false));
+            Assert.Equal(0, FlexBase.ReachableUdpPortFor(radio, null));
+        }
+
+        [Fact]
+        public void A_genuine_advertised_4991_is_still_named()
+        {
+            var radio = LocalRadioAListDescribed(Serial(), new AdvertisedPorts(4992, 4991, false, -1, -1, false));
+            Assert.Equal(4991, FlexBase.ReachableUdpPortFor(radio, null));
         }
 
         [Fact]
