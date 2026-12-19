@@ -1050,6 +1050,102 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>
+    /// Codex's replay (unasked recheck 7, B1): after the bound, a key ON of
+    /// ours is admitted, and while its writer is in flight the radio reports
+    /// our key TRANSMITTING, source TUNE, and then READY: a whole key that
+    /// came and went. The writer fails. Until round 8 the deferred decision
+    /// recorded nothing, so the settlement saw READY (the state the zero was
+    /// held on), kept the watch, and a later report of our key with the tone
+    /// down was taken for the ended ON's and unkeyed by itself. "after" is
+    /// Codex's control: READY read after the writer returns. Either way the
+    /// watch is over and nothing is sent for the later key.
+    /// </summary>
+    [Theory]
+    [InlineData("inside")]
+    [InlineData("after")]
+    public void Review7_CompletedOldKeyCannotAuthorizeOffOfLaterKey(string ready)
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        var transport = _c.F.Vendor.Transport;
+        int calls = 0;
+        transport.AdmittedBeforeItsOutcome = command =>
+        {
+            if (command != "xmit 1") return;
+            calls++;
+            Interlock("TRANSMITTING", Ours);
+            Assert.Equal(1, KeyOnsUnsettled);
+            Assert.False(Rig.TuneKeyStranded, "control: deferred while the writer is in flight");
+            if (ready == "inside") Interlock("READY", Ours, "");
+        };
+        transport.FailNextWrite = true;
+        try
+        {
+            Rig.Transmit = true;
+            RunOne();                                         // the key ON's own item: its writer fails
+        }
+        finally { transport.AdmittedBeforeItsOutcome = null; transport.FailNextWrite = false; }
+        Assert.Equal(1, calls);
+        Assert.Equal(0, Sent("xmit 1"));                     // control: nothing went out
+        Assert.Equal(0, KeyOnsUnsettled);
+        if (ready == "after") Interlock("READY", Ours, "");
+        Drain();
+        Assert.False(Rig.LateOwnKeyWatched, "the whole key that came and went ended the old ON's watch");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(0, Sent("transmit tune 0"));
+
+        Interlock("TRANSMITTING", Ours);                      // a later key of ours, the tone down, no ON of ours since
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));            // never unkeyed on the ended ON's evidence
+        Assert.False(Rig.TuneKeyStranded);
+    }
+
+    /// <summary>
+    /// Codex's synthetic two-writer probe (unasked recheck 7, B1): two key ONs
+    /// of ours admitted, our key reported TRANSMITTING, source TUNE, the first
+    /// writer settled as not written, then READY while the second is still
+    /// pending, and the second settled as not written. The key came and went:
+    /// the watch is over. The controls: with no READY, the key is stranded
+    /// and unkeyed once after the last failure; a second writer that writes
+    /// retires the watch.
+    /// </summary>
+    [Theory]
+    [InlineData("ready", false)]
+    [InlineData("none", false)]
+    [InlineData("none", true)]
+    public void Review7_ReadyWhileASecondKeyWriterWaitsEndsTheWatch(string between, bool secondWrites)
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        var admitted = typeof(FlexBase).GetMethod("NoteOurKeyOnAdmitted", Any)!;
+        var settle = typeof(FlexBase).GetMethod("SettleOurKeyOn", Any)!;
+        admitted.Invoke(Rig, new object[] { "xmit 1 (first)" });
+        admitted.Invoke(Rig, new object[] { "xmit 1 (second)" });
+        Assert.Equal(2, KeyOnsUnsettled);
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded, "control: deferred");
+        settle.Invoke(Rig, new object[] { "xmit 1 (first)", false });
+        Assert.Equal(1, KeyOnsUnsettled);
+        Assert.False(Rig.TuneKeyStranded, "control: the second writer still pending");
+        if (between == "ready") Interlock("READY", Ours, "");
+        settle.Invoke(Rig, new object[] { "xmit 1 (second)", secondWrites });
+        Assert.Equal(0, KeyOnsUnsettled);
+        Drain();
+        Assert.False(Rig.LateOwnKeyWatched);
+        if (between == "none" && !secondWrites)
+        {
+            Assert.True(Rig.TuneKeyStranded, "control: still keyed, no READY, so stranded");
+            Assert.Equal(1, Sent("transmit tune 0"));        // the automatic unkey, once
+            return;
+        }
+        Assert.False(Rig.TuneKeyStranded);
+        Interlock("TRANSMITTING", Ours);                      // a later report of our key
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>
     /// The deferred report keeps its freshness only while it is still the
     /// last: a later line on our handle that carries no source (so FlexLib
     /// keeps TUNE in its cache) takes it away. The key is stranded with its

@@ -244,6 +244,22 @@ public partial class FlexBase
 
         /// <summary>A report made after the zero has moved the interlock. Under the record's own lock.</summary>
         public bool Moved { get; set; }
+
+        /// <summary>
+        /// While a write that may replace the watched ON was in its writer,
+        /// the radio reported our key keyed (repair round 8, Codex's unasked
+        /// recheck 7, B1). Under the record's own lock.
+        /// </summary>
+        public bool OurKeySeenWhileAWriteWaited { get; set; }
+
+        /// <summary>
+        /// Why the key the radio reported while a write waited has ended: a
+        /// report after <see cref="OurKeySeenWhileAWriteWaited"/> with our key
+        /// no longer keyed, or another client's key (repair round 8). Set, the
+        /// watch is over at its next decision, whatever the radio reads then.
+        /// Under the record's own lock.
+        /// </summary>
+        public string? EndedWhileAWriteWaited { get; set; }
     }
 
     private LateOwnKeyWatch? _lateOwnKeyWatch;
@@ -711,7 +727,16 @@ public partial class FlexBase
         // ours at its bytes. A report now may be that write's answer, so the
         // watch decides nothing: a written one ends it, and one that did not
         // write has the watch judged again.
-        if (Volatile.Read(ref _keyOnsUnsettled) > 0 || Interlocked.Read(ref _ourTuneOnGen) > watch.OnGen) return false;
+        // But what the report says is kept (repair round 8, Codex's unasked
+        // recheck 7, B1): our key reported keyed and then down while the
+        // writer was in flight is a whole key that came and went, and the
+        // settlement, reading only the radio's last state, saw the state the
+        // zero was held on and kept the watch for a later key to be unkeyed on.
+        if (Volatile.Read(ref _keyOnsUnsettled) > 0 || Interlocked.Read(ref _ourTuneOnGen) > watch.OnGen)
+        {
+            NoteReportWhileAWriteWaits(r, watch);
+            return false;
+        }
         bool strand = false, fresh = false;
         string why;
         lock (watch)
@@ -724,7 +749,9 @@ public partial class FlexBase
             // And never on obsolete provenance (repair round 6, Codex's stranded
             // recheck 5): a tune write of ours written since, or another radio
             // or connection, as where the watch is published.
-            string? obsolete = LateOwnKeyWatchObsolete(r, watch.OnGen, watch.KeyOnsAt, watch.Connection);
+            // Nor once the key reported while a write waited has ended (repair round 8).
+            string? obsolete = LateOwnKeyWatchObsolete(r, watch.OnGen, watch.KeyOnsAt, watch.Connection)
+                ?? watch.EndedWhileAWriteWaited;
             if (obsolete != null) why = obsolete;
             else
             {
@@ -782,6 +809,39 @@ public partial class FlexBase
         else
             Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") is no longer watched - " + why, TraceLevel.Info);
         return strand;
+    }
+
+    /// <summary>
+    /// A report while a write that may replace the watched ON is in its
+    /// writer (repair round 8, Codex's unasked recheck 7, B1): the decision
+    /// waits for the writer, but the report's place in the order is kept. Our
+    /// key reported keyed is noted; a report after that with our key no
+    /// longer keyed (receive, ready, a fault, a timeout, not ready), or with
+    /// another client keyed, ends the key that came and went, and the watch is
+    /// over at its next decision. A restatement of an idle state before any
+    /// key decides nothing, nor does a keyed state naming no client.
+    /// </summary>
+    private void NoteReportWhileAWriteWaits(Radio r, LateOwnKeyWatch watch)
+    {
+        InterlockState state = r.InterlockState;
+        uint txClient = r.TXClientHandle;
+        bool keyed = state is InterlockState.PTTRequested or InterlockState.Transmitting or InterlockState.UnkeyRequested;
+        string? ended = null;
+        lock (watch)
+        {
+            if (watch.EndedWhileAWriteWaited != null || state == InterlockState.None) return;
+            if (keyed && txClient == 0) return;
+            if (keyed && txClient == clientHandle)
+            {
+                watch.OurKeySeenWhileAWriteWaited = true;
+                return;
+            }
+            if (!watch.OurKeySeenWhileAWriteWaited) return;
+            ended = watch.EndedWhileAWriteWaited = "our key, reported keyed while a write of ours waited in its writer, was then reported "
+                + (keyed ? "keyed by another client (0x" + txClient.ToString("X8") + ")" : state.ToString());
+        }
+        Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") - " + ended
+            + "; its watch ends at its next decision", TraceLevel.Info);
     }
 
     /// <summary>
