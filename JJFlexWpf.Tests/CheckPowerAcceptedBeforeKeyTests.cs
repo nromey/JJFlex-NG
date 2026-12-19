@@ -540,6 +540,46 @@ public sealed partial class CheckPowerAcceptedBeforeKeyTests
         });
     }
 
+    /// <summary>
+    /// The same refused engage with NOTHING planted (Sprint 49 main merge repair 1,
+    /// Codex's merge check): the state main's confirmed Dummy Load setter really
+    /// leaves, FlexLib's cache and the app's reading still at the power the radio
+    /// reported. The planted helper above defends the stronger stale-zero state;
+    /// this one holds the refusal for the precondition the merge changed.
+    /// </summary>
+    private static void OperatorDummyLoadWhoseZeroWasRefusedAsItLeavesIt(Bench b)
+    {
+        b.Answers[ZeroRf] = Answer.Refuse;
+        using (b.Rig.OperatorChoseThisChange())
+            b.Rig.DummyLoadMode = true;
+        b.R.RunQueued();
+        Assert.True(b.Rig.DummyLoadMode, "the operator's Dummy Load did not engage");
+        Assert.Equal(1, b.Count(ZeroRf));
+        Assert.NotEqual(0, b.R.Radio.RFPower);
+        Assert.NotEqual(0, b.Rig.XmitPower);
+    }
+
+    [Fact]
+    public void Control_the_operators_dummy_load_whose_zero_was_refused_with_nothing_planted_is_refused_too()
+    {
+        OnItsOwnThread(() =>
+        {
+            using var b = new Bench(AudioCheckListenMethods.MicTest, AudioCheckPowerModes.DummyLoad);
+            OperatorDummyLoadWhoseZeroWasRefusedAsItLeavesIt(b);
+            var said = Listen();
+
+            Assert.False(b.Start());
+
+            // Its own zero asked and refused, then asked once more and refused
+            // (S4): nothing keyed, and the operator's Dummy Load is still theirs.
+            Assert.Equal(3, b.Count(ZeroRf));
+            NeverKeyed(b);
+            Assert.Contains(CouldNotStart, said());
+            b.RunUntil(() => false);
+            Assert.True(b.Rig.DummyLoadMode, "the check released the operator's own Dummy Load");
+        });
+    }
+
     [Fact]
     public void Control_the_operators_dummy_load_keys_only_after_the_checks_own_zero_is_accepted()
     {

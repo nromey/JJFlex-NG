@@ -190,6 +190,41 @@ namespace Radios.Tests
             Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
         }
 
+        /// <summary>
+        /// The inventory's one raw carrier command in FlexBase.cs, narrowed by
+        /// command and site (Sprint 49 main merge repair 1, Codex's merge check):
+        /// its allowance is keyed by file, primitive, "other" and a count of one,
+        /// so a release written in its place (an <c>xmit 0</c>) would pass the
+        /// inventory alone. Null when <paramref name="source"/> holds exactly the
+        /// check's own key-ON, <c>"xmit 1"</c>, sent with the check's reply
+        /// directly under its power claim's authority; otherwise what differs.
+        /// </summary>
+        private static string? ChecksKeyOnSiteProblem(string source)
+        {
+            var lines = source.Replace("\r\n", "\n").Split('\n');
+            var hits = ScanText("Radios/FlexBase.cs", source, vb: false)
+                .Where(h => h.Primitive == "raw carrier command" && h.Where == "other").ToList();
+            if (hits.Count != 1) return hits.Count + " raw carrier commands outside a guard: "
+                + string.Join("; ", hits.Select(h => h.Line + ": " + h.Text));
+            var hit = hits[0];
+            if (hit.Text != "keyedOn.SendReplyCommand(CheckKeyReply(what, key), \"xmit 1\");")
+                return "not the check's own key-ON: " + hit.Line + ": " + hit.Text;
+            if (hit.Line < 2 || lines[hit.Line - 2].Trim() != "using (CommandWriteAuthority.Grant(powerClaim))")
+                return "not under the check's power claim's authority: " + hit.Line + ": " + hit.Text;
+            return null;
+        }
+
+        [Fact]
+        public void The_one_raw_carrier_command_allowed_in_FlexBase_is_the_checks_own_key_on()
+        {
+            string source = File.ReadAllText(Path.Combine(CaptureMeterSetTests.RepoRoot(), "Radios", "FlexBase.cs"));
+            Assert.Null(ChecksKeyOnSiteProblem(source));
+            // Positive controls: a release in its place, and the key-ON moved out
+            // from under the claim's authority, are both refused.
+            Assert.NotNull(ChecksKeyOnSiteProblem(source.Replace("CheckKeyReply(what, key), \"xmit 1\")", "CheckKeyReply(what, key), \"xmit 0\")")));
+            Assert.NotNull(ChecksKeyOnSiteProblem(source.Replace("using (CommandWriteAuthority.Grant(powerClaim))", "using (CommandWriteAuthority.Grant(null))")));
+        }
+
         [Fact]
         public void Positive_control_the_scan_sees_each_shape_it_claims_to_see()
         {
