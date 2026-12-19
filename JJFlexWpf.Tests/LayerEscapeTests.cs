@@ -425,27 +425,249 @@ public sealed class LayerEscapeTests : IDisposable
         Assert.Single(s.Tunes());
     }
 
+    // ---------------- Repair round 3, repair 1: a status is never our own receipt ----------------
+    //
+    // The layers recheck of repair round 2 (Codex's blocker 1): a frequency
+    // status equal to a request of ours still outstanding was taken as that
+    // request's echo. The radio sends the tuning client only its
+    // sequence-bearing reply and every OTHER client the status (MIGRATION.md
+    // item 26, the 8600 bench of 2026-11-06), so a status is always a report
+    // from elsewhere, whatever its number. Codex's six reproductions (three in
+    // each layer), its two same-app reproductions and its 65-step ones.
+
     /// <summary>
-    /// The radio's echo of the layer's own step, while that step is still
-    /// outstanding, is the answer to it and not a move from elsewhere: Escape
-    /// still puts back.
+    /// Replaces round 2's "The_echo_of_the_layer_s_own_pending_step_is_the_layer_s",
+    /// which pinned the unsafe premise: another client's status at the number
+    /// of the layer's own step, still unanswered, is that client's move, and
+    /// Escape leaves it.
     /// </summary>
     [Theory]
     [InlineData("T")]
     [InlineData("B")]
-    public void The_echo_of_the_layer_s_own_pending_step_is_the_layer_s(string layer)
+    public void Another_client_s_report_of_the_layer_s_own_pending_number_is_a_move_from_elsewhere(string layer)
     {
         var s = NewStation();
         var commands = Open(s, layer);
         Move(commands, layer);
         ulong asked = s.Tunes().Single().Hz;
-        s.Reports(0, asked / 1_000_000d);                       // the radio reports our own step, unanswered yet
+        s.Reports(0, asked / 1_000_000d);                       // another client takes the same step, ours unanswered yet
         Assert.Equal(asked, s.Rig.RXFrequency);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());                               // nothing written over the other client's move
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_client_s_report_of_an_older_pending_step_after_a_newer_acknowledgement_is_a_move_from_elsewhere(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        Move(commands, layer);
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+        Answer(s, 1, ok: true);                                 // the newer step answered, the older one not yet
+        Assert.Equal(tunes[1].Hz, s.Rig.RXFrequency);
+
+        s.Reports(0, tunes[0].Hz / 1_000_000d);                 // another client puts the slice on the older step's number
+        Assert.Equal(tunes[0].Hz, s.Rig.RXFrequency);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(2, s.Tunes().Count);
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_earlier_visit_s_pending_step_never_masks_a_report_in_a_newer_visit(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        Move(commands, layer);
+        Answer(s, 1, ok: true);                                 // the first step's answer never comes
+        Press(commands, Keys.Return);                           // the first visit keeps its moves
+        Assert.Null(commands.LiveValueLayer);
+        var first = s.Tunes();
+        Assert.Equal(2, first.Count);
+
+        Press(commands, Keys.J | Keys.Control);
+        Press(commands, layer == "T" ? Keys.T : Keys.B);
+        Assert.NotNull(commands.LiveValueLayer);
+        Press(commands, layer == "T" ? Keys.Down | Keys.Control : Keys.Down);
+        s.AnswerLastTune(ok: true);
+        Assert.Equal(first[0].Hz, s.Tunes()[2].Hz);             // the first step down lands on the old pending number
+        Press(commands, layer == "T" ? Keys.Down | Keys.Control : Keys.Down);
+        s.AnswerLastTune(ok: true);
+        Assert.Equal(4, s.Tunes().Count);
+
+        s.Reports(0, first[0].Hz / 1_000_000d);                 // another client puts it back on that number
+        Assert.Equal(first[0].Hz, s.Rig.RXFrequency);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(4, s.Tunes().Count);
+    }
+
+    /// <summary>
+    /// A later tune of ours from another door (the typed box) means the layer
+    /// no longer owns the frequency, even on the number of one of its own
+    /// accepted steps: Codex's same-app reproduction.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_door_s_later_tune_means_the_layer_no_longer_owns_the_frequency(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        Move(commands, layer);
+        s.AnswerLastTune(ok: true);
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+
+        s.Tuning.TuneTypedFrequency(tunes[0].Hz);               // not one of the layer's keys
+        s.AnswerLastTune(ok: true);
+        Assert.Equal(tunes[0].Hz, s.Rig.RXFrequency);
+        Assert.Equal(3, s.Tunes().Count);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(3, s.Tunes().Count);
+    }
+
+    /// <summary>
+    /// The positive control for the fate check: an accepted step, then a step
+    /// the radio refused, leaves the slice on the accepted step, which is
+    /// still the layer's own, so Escape puts back.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_refused_later_step_leaves_the_earlier_accepted_step_the_layer_s(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        ulong accepted = s.Tunes()[0].Hz;
+        Move(commands, layer);
+        s.AnswerLastTune(ok: false);
+        Assert.Equal(accepted, s.Rig.RXFrequency);
 
         Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
         var tunes = s.Tunes();
-        Assert.Equal(2, tunes.Count);
-        Assert.Equal((0, 14_100_000UL), tunes[1]);
+        Assert.Equal(3, tunes.Count);
+        Assert.Equal((0, 14_100_000UL), tunes[2]);
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    /// <summary>
+    /// Builder's choice (repair round 3): a status at the frequency already
+    /// standing did not move the slice, so it is not a move from elsewhere and
+    /// Escape still puts back. The radio repeats a slice's frequency in status
+    /// lines that change something else.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_report_of_the_frequency_already_standing_is_not_a_move(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        ulong step = s.Tunes()[0].Hz;
+        s.Reports(0, step / 1_000_000d);                        // the same number again
+        Assert.Equal(step, s.Rig.RXFrequency);
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal((0, 14_100_000UL), s.Tunes()[^1]);
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
+    /// <summary>
+    /// Codex's 65-step reproduction: the oldest of 65 unanswered requests is
+    /// dropped from the slice's bounded table. Its fate is then Unknown, and
+    /// its late answer never leaves the copy the layer keeps Pending.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_request_dropped_from_the_table_has_an_unknown_fate_and_its_late_answer_never_leaves_it_pending(string layer)
+    {
+        var s = NewStation();
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        var oldest = s.Rig.LastTuneRequestHere;
+        Assert.NotNull(oldest);
+        for (int i = 1; i < 65; i++)
+            Press(commands, layer == "T" ? Keys.Up | Keys.Control : (i % 2 == 1 ? Keys.Down : Keys.Up));
+        Assert.Equal(65, s.Tunes().Count);
+        Assert.Equal("Unknown", oldest!.Fate.ToString());
+
+        Answer(s, 0, ok: false);                                // its answer comes after all
+        Assert.Equal("Unknown", oldest.Fate.ToString());
+    }
+
+    /// <summary>
+    /// A request of Unknown fate never qualifies for a put-back: 65 tuning
+    /// steps, every one after the first refused with the first step's number
+    /// as the frequency the radio kept, so the slice stands on the first
+    /// step's number while its request has been dropped unanswered.
+    /// </summary>
+    [Fact]
+    public void A_request_of_unknown_fate_never_qualifies_for_a_put_back()
+    {
+        var s = NewStation();
+        var commands = Open(s, "T");
+        for (int i = 0; i < 65; i++) Move(commands, "T");
+        var tunes = s.Tunes();
+        Assert.Equal(65, tunes.Count);
+        string kept = (tunes[0].Hz / 1_000_000d).ToString("F6", System.Globalization.CultureInfo.InvariantCulture);
+        for (int i = 1; i < 65; i++) Answer(s, i, ok: false, body: kept);
+        Assert.Equal(tunes[0].Hz, s.Rig.RXFrequency);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", "T"), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(65, s.Tunes().Count);
+    }
+
+    /// <summary>
+    /// A connection fall settles every request still outstanding as Unknown,
+    /// even when the slice object itself survives, and the layer's Escape
+    /// then writes nothing.
+    /// </summary>
+    [Fact]
+    public void A_connection_fall_settles_every_outstanding_request_as_unknown()
+    {
+        var s = NewStation();
+        var commands = Open(s, "T");
+        Move(commands, "T");
+        var pending = s.Rig.LastTuneRequestHere;
+        Assert.NotNull(pending);
+        Assert.Equal("Pending", pending!.Fate.ToString());
+
+        // The rig's own fall handling, as the radio's Connected falling runs
+        // it; the fixture's slice objects survive it.
+        typeof(FlexBase).GetMethod("dropTransmitWithConnection",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(s.Rig, new object[] { (Action<string, System.Diagnostics.TraceLevel>)((_, _) => { }) });
+        Assert.Equal("Unknown", pending.Fate.ToString());
+        Assert.Equal(Outcome("settings.layer_restore.target_changed", "T"), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Single(s.Tunes());
+    }
+
+    /// <summary>
+    /// The radio answers the <paramref name="nth"/> <c>slice tune</c> written
+    /// (from 0): success, or the refusal code with <paramref name="body"/>,
+    /// which for a refusal is the frequency the radio kept.
+    /// </summary>
+    private static void Answer(TuningDoorTargetTests.Station s, int nth, bool ok, string body = "")
+    {
+        s.RunQueue();
+        string[] lines;
+        lock (s.R.Transport.Written) lines = s.R.Transport.Written.ToArray();
+        string wire = lines.Where(l => l.Contains("|slice tune ", StringComparison.Ordinal)).ElementAt(nth);
+        int seq = int.Parse(wire.Substring(0, wire.IndexOf('|')).TrimStart('C', 'D'), System.Globalization.CultureInfo.InvariantCulture);
+        typeof(Flex.Smoothlake.FlexLib.Radio).GetMethod("ParseReply",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)!
+            .Invoke(s.R.Radio, new object[] { "R" + seq + "|" + (ok ? "0" : "50000015") + "|" + body });
     }
 
     /// <summary>

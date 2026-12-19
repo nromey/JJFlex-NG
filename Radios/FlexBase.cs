@@ -5976,11 +5976,6 @@ namespace Radios
                             if (System.Threading.Volatile.Read(ref _returnStatusLive) != 0 && ReferenceEquals(s, SelectedSliceNow()))
                                 RetireReturnStatus("the selected slice's frequency changed");
                             ulong echoed = LibFreqtoLong(s.Freq);
-                            // The radio's report, unless we raised this
-                            // ourselves: counted as a move from elsewhere when
-                            // it answers no request of ours still outstanding
-                            // (#1429, the steps 6 to 8 repair round 2, repair 2).
-                            if (!t_ownFrequencyNotice) NoteFrequencyReport(s, echoed);
                             // This slice's own guard, asked ONCE for both
                             // caches (repair round 3): one slice, one answer.
                             // Our tunes no longer go through FlexLib's setter
@@ -7115,6 +7110,10 @@ namespace Radios
             {
                 mySliceAdded = true;
                 slc.PropertyChanged += new PropertyChangedEventHandler(slicePropertyChangedHandler);
+                // Every status report of this slice's frequency, the equal ones
+                // included and never our own publication of a reply: where its
+                // frequency came from (#1429, the steps 6 to 8 repair round 3).
+                slc.FrequencyReported += NoteFrequencyReport;
                 // #1288, decision 8: the transmit offset follows the repeater
                 // direction and size the radio reports, from the moment a slice
                 // of ours arrives (a reconnect brings the direction and size

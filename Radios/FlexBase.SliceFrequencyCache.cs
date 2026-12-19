@@ -533,17 +533,12 @@ namespace Radios
         /// </summary>
         private void PublishReply(Slice slice, double mhz)
         {
-            // Our own publication: its Freq notification is not the radio's
-            // report (repair round 2, repair 2).
-            bool was = t_ownFrequencyNotice;
-            t_ownFrequencyNotice = true;
             try { slice.AcceptTuneReply(mhz); }
             catch (System.Exception ex)
             {
                 Tracing.TraceLine("tune reply: slice " + slice.Letter + ": publishing " + mhz + " threw: " + ex.Message,
                     System.Diagnostics.TraceLevel.Warning);
             }
-            finally { t_ownFrequencyNotice = was; }
         }
 
         /// <summary>
@@ -588,9 +583,7 @@ namespace Radios
             System.Threading.Interlocked.Increment(ref ReconcileRuns);
             // The handler re-checks the roster under its lock before it writes
             // a cache (repair round 10); this check only saves the work.
-            // A rerun of the handler on FlexLib's own number, not a report
-            // (repair round 2, repair 2).
-            try { AsOwnFrequencyNotice(() => slicePropertyChangedHandler(slice, new System.ComponentModel.PropertyChangedEventArgs("Freq"))); }
+            try { slicePropertyChangedHandler(slice, new System.ComponentModel.PropertyChangedEventArgs("Freq")); }
             catch (System.Exception ex)
             {
                 Tracing.TraceLine("tune reconcile: slice " + slice.Letter + ": " + ex.Message, System.Diagnostics.TraceLevel.Warning);
@@ -787,6 +780,10 @@ namespace Radios
         /// </summary>
         private void RetireTuneWaiters(Slice slice, string why)
         {
+            // Its requests' replies will not come either: each still
+            // outstanding is settled Unknown (#1429, the steps 6 to 8 repair
+            // round 3), even when the slice object outlives the connection.
+            ForgetOutstandingRequests(slice);
             int n;
             lock (_tuneWaiters)
             {

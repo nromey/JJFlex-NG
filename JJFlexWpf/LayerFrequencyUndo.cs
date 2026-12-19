@@ -35,11 +35,17 @@ namespace JJFlexWpf;
 /// step's number passed, and so did another client tuning to the number of a
 /// step the radio had refused. So the layer now keeps its own REQUESTS, each
 /// with its fate (<see cref="FlexBase.TuneRequest"/>), and a mark on the exact
-/// slice it tunes (<see cref="FlexBase.FrequencyProvenanceMark"/>). Escape
-/// leaves the slice alone when the radio has reported it, since the mark, on
-/// a frequency that answers no request of ours still outstanding, and when the
-/// slice is not on the number of one of the layer's own requests, pending or
-/// accepted. A refused request never counts. No clock is consulted.</para>
+/// slice it tunes (<see cref="FlexBase.FrequencyProvenanceMark"/>). No
+/// clock is consulted.</para>
+/// <para><b>Repair round 3, repair 1 (the layers recheck's blocker 1).</b> A
+/// frequency status is never the answer to a request of ours: the radio sends
+/// the tuning client only its sequence-bearing reply, and every other client
+/// the status (MIGRATION.md item 26). So Escape leaves the slice alone when,
+/// since the mark: any status moved it, whatever its number; a tune of ours
+/// from another door (the typed box) was made on it; or it no longer stands
+/// on the layer's latest request still pending or accepted. A refused request
+/// never counts, and one whose fate is Unknown (dropped from the bounded
+/// table, or outstanding at a connection fall) never qualifies.</para>
 /// </remarks>
 internal sealed class LayerFrequencyUndo
 {
@@ -125,8 +131,9 @@ internal sealed class LayerFrequencyUndo
     /// <summary>
     /// Escape's frequency part. Writes only when the layer itself moved the
     /// slice, the slice is still the one it opened on, and it is still on a
-    /// frequency the layer asked for and the radio has not refused, with no
-    /// report from elsewhere since the layer opened (repair round 2, repair 2).
+    /// frequency of the layer's latest request the radio has not refused, with
+    /// no status report moving it and no tune of ours from another door since
+    /// the layer opened (repair round 3, repair 1).
     /// <paramref name="later"/> is called on the window's thread with the
     /// radio's answer when it is not known at once.
     /// </summary>
@@ -140,16 +147,26 @@ internal sealed class LayerFrequencyUndo
         }
         if (_rig.ReportedFromElsewhereSince(_mark))
         {
-            Tracing.TraceLine("LayerFrequencyUndo: the radio reported the slice on a frequency no request of ours"
-                + " answers since the layer opened; left where it is", TraceLevel.Info);
+            Tracing.TraceLine("LayerFrequencyUndo: the radio reported the slice moved since the layer opened"
+                + " (a status is never our own receipt); left where it is", TraceLevel.Info);
+            return Back.MovedElsewhere;
+        }
+        long others = _rig.OtherRequestsSince(_mark, _own);
+        if (_ownUnvouched || others != 0)
+        {
+            Tracing.TraceLine("LayerFrequencyUndo: " + (_ownUnvouched ? "a tune of the layer's the rig did not name"
+                : others + " tune(s) of ours from another door") + " since the layer opened; left where it is", TraceLevel.Info);
             return Back.MovedElsewhere;
         }
         ulong? now = _tuning.FrequencyOf(_target);
         if (now == hz) return Back.Unchanged;
-        if (now is not ulong n || !_own.Exists(r => r.Hz == n && r.Fate != FlexBase.RequestFate.Refused))
+        // The layer's most recent request the radio has not refused, and whose
+        // fate is known, must be what stands (repair round 3, repair 1).
+        var latest = _own.FindLast(r => r.Fate != FlexBase.RequestFate.Refused);
+        if (now is not ulong n || latest == null || latest.Fate == FlexBase.RequestFate.Unknown || latest.Hz != n)
         {
-            Tracing.TraceLine("LayerFrequencyUndo: the slice is on " + now + ", which no request of the layer's"
-                + " still pending or accepted asked for; left there", TraceLevel.Info);
+            Tracing.TraceLine("LayerFrequencyUndo: the slice is on " + now + ", not the layer's latest request still"
+                + " pending or accepted (" + (latest?.ToString() ?? "none") + "); left there", TraceLevel.Info);
             return Back.MovedElsewhere;
         }
 
