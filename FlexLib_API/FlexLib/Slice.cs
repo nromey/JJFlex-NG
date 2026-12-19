@@ -2078,8 +2078,64 @@ namespace Flex.Smoothlake.FlexLib
         #endregion
 
         bool _fullStatusReceived = false;
+
+        // JJFlex patch (MIGRATION.md item 35, repair round seventeen): what the
+        // app's admission at the bytes reads of this slice's life and status,
+        // lock-free. A status is applied key by key, raising notifications as it
+        // goes, so a reader in the middle of one (a subscriber, or a sender on
+        // another thread) can see the new designation with the old frequency, or
+        // a brand-new slice's defaults (receive, 0 MHz) before its first status:
+        // a partly applied status counts as unknown, never as a receive slice.
+        //  - _statusSequence is odd while any StatusUpdate runs (a seqlock: a
+        //    reader takes it before and after reading, and trusts only an even,
+        //    equal pair); _statusDepth counts the StatusUpdates running, so a
+        //    status applied from inside another (a subscriber's) or on another
+        //    thread keeps it odd until the last one finishes;
+        //  - _firstStatusPending is set by Radio.ParseStatus for a slice it is
+        //    creating, before the slice enters the list, and cleared once its
+        //    first status has been applied (a waveform_status line, which the
+        //    vendor applies to no field, does not count);
+        //  - _lifeEnded is set by Radio.RemoveSlice and RemoveAllSlices before the
+        //    slice leaves the list, so no observer of the list without it, and no
+        //    SliceRemoved subscriber, sees it alive.
+        private int _statusSequence;
+        private int _statusDepth;
+        private volatile bool _firstStatusPending;
+        private volatile bool _lifeEnded;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): odd while a status is being applied; changes with every status.</summary>
+        public int StatusSequence => System.Threading.Volatile.Read(ref _statusSequence);
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true while any status is being applied to this slice.</summary>
+        public bool StatusBeingApplied => System.Threading.Volatile.Read(ref _statusDepth) != 0;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true from FlexLib's creation of this slice until its first status has been applied.</summary>
+        public bool FirstStatusPending => _firstStatusPending;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true once FlexLib has begun removing this slice from its list. Never cleared.</summary>
+        public bool LifeEnded => _lifeEnded;
+        internal void AwaitFirstStatus() => _firstStatusPending = true;   // JJFlex patch (MIGRATION.md item 35)
+        internal void EndLife() => _lifeEnded = true;                     // JJFlex patch (MIGRATION.md item 35)
+
         public void StatusUpdate(string s)
-        {            
+        {
+            // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
+            // status is applied inside the sequence's odd span; the readiness
+            // check runs after it, as it always ran last.
+            if (System.Threading.Interlocked.Increment(ref _statusDepth) == 1)
+                System.Threading.Interlocked.Increment(ref _statusSequence);
+            bool checkReady = false;
+            try { checkReady = StatusUpdateCore(s); }
+            finally
+            {
+                if (checkReady) _firstStatusPending = false;
+                if (System.Threading.Interlocked.Decrement(ref _statusDepth) == 0)
+                    System.Threading.Interlocked.Increment(ref _statusSequence);
+            }
+            if (checkReady && _fullStatusReceived && !_ready)
+                CheckReady();
+        }
+
+        // JJFlex patch (MIGRATION.md item 35): the vendor's StatusUpdate body. False
+        // where the vendor returned before its readiness check (waveform_status).
+        private bool StatusUpdateCore(string s)
+        {
             string[] words = s.Split(' ');
 
             foreach (string kv in words)
@@ -2091,7 +2147,7 @@ namespace Flex.Smoothlake.FlexLib
                     OnWaveformStatusReceived(status);
 
                     // ensure that we don't process pieces of the command as other status key/value pairs
-                    return;
+                    return false;
                 }
                 else
                 {
@@ -3474,8 +3530,7 @@ namespace Flex.Smoothlake.FlexLib
                 }
             }
 
-            if (_fullStatusReceived && !_ready)
-                CheckReady();
+            return true;   // JJFlex patch (MIGRATION.md item 35): the readiness check now runs in StatusUpdate, after the status
         }
 
         private bool _ready = false;

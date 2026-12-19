@@ -147,16 +147,15 @@ public sealed class CheckPowerClaim
         _onSliceAdded = _ => RefreshSliceRoster();
         _onSliceRemoved = _ => RefreshSliceRoster();
         _onXvtrAdded = _ => RefreshXvtrRoster();
-        // The book's word ends before the roster drops the transverter (repair
-        // round sixteen): FlexLib raises this from inside its own parse of the
-        // removal, and the book's own reader of that line runs after it, so in
-        // between an index missing from the roster would still be judged by
-        // the removed transverter's word.
-        _onXvtrRemoved = x =>
-        {
-            if (x != null) TransverterDriveEvidence.Removed(Radio.CurrentCommandConnection, x.Index);
-            RefreshXvtrRoster();
-        };
+        // Round sixteen ended the drive book's word here, before the roster
+        // dropped the transverter. That closed the window only for subscribers
+        // after this one (Codex's twentieth recheck, blocking 2: the rig's own
+        // XvtrRemoved handler runs first). Since repair round seventeen the word
+        // ends at the lifetime boundary itself, in FlexLib's parse of the
+        // removal (Radio.XvtrLifeEnding, MIGRATION.md item 35), and the object is
+        // marked ended before it leaves the list (Xvtr.LifeEnded), so this
+        // handler only refreshes the roster: one place ends the word.
+        _onXvtrRemoved = _ => RefreshXvtrRoster();
         _onSliceList = (_, e) => { if (e.PropertyName == "SliceList") RefreshSliceRoster(); };
         radio.PropertyChanged += _onReport;
         // The open claim is the rosters' first holder (repair round fifteen):
@@ -506,8 +505,15 @@ public sealed class CheckPowerClaim
     /// <see cref="PublishRulesLocked"/> at every change of what it reads, and
     /// read without a lock at the bytes.
     /// </summary>
+    /// <remarks>
+    /// <c>RouteObject</c> (repair round seventeen): the slice object the route
+    /// is on. <c>RouteSlice</c> is its index, and an index outlives its
+    /// object: once FlexLib has ended that object's life
+    /// (<see cref="Slice.LifeEnded"/>), a command to the index is no longer
+    /// the check's route, whatever is created there next.
+    /// </remarks>
     internal sealed record HoldRules(int CollectingThread, int? Rf, bool RfUnseen, int? Tune,
-        AudioCheckPowerSettings? Promise, int? RouteSlice, string? RouteAnt)
+        AudioCheckPowerSettings? Promise, int? RouteSlice, string? RouteAnt, Slice? RouteObject = null)
     {
         internal static readonly HoldRules Empty = new(0, null, false, null, null, null, null);
     }
@@ -518,7 +524,8 @@ public sealed class CheckPowerClaim
     /// <summary>Publish what the hold reads of this claim. Call holding <see cref="_gate"/>, after every change to it.</summary>
     private void PublishRulesLocked() =>
         Volatile.Write(ref _rules, new HoldRules(_collectingThread, _rf, _rfUnseen, _tune, _promiseSettings,
-            _routeSlice != null && _routeAnt != null ? _routeSlice.Index : null, _routeSlice != null ? _routeAnt : null));
+            _routeSlice != null && _routeAnt != null ? _routeSlice.Index : null, _routeSlice != null ? _routeAnt : null,
+            _routeSlice != null && _routeAnt != null ? _routeSlice : null));
 
     /// <summary>
     /// The one body of the hold's rules (#1444, repair rounds eight to
@@ -545,7 +552,10 @@ public sealed class CheckPowerClaim
         if (change.Other != null) return change.Other;
         if (change.RouteSlice is int slice)
         {
-            bool sameSlice = r.RouteSlice is int routed && slice == routed;
+            // The route's object still alive (repair round seventeen): the index
+            // alone outlives the slice, and a route on a slice FlexLib has ended
+            // is no longer the check's to re-assert or keep.
+            bool sameSlice = r.RouteSlice is int routed && slice == routed && r.RouteObject is not { LifeEnded: true };
             string where = " on slice " + slice.ToString(CultureInfo.InvariantCulture);
             if (change.RouteRemoved)
                 return sameSlice ? "removing the slice the check's transmit route is on" + where : null;
@@ -622,12 +632,27 @@ public sealed class CheckPowerClaim
     private double? DriveFromRoster(int index, object? connection, long ownDrive = 0)
     {
         double? cache = null;
+        bool ended = false;
         var roster = Volatile.Read(ref _xvtrRoster);
         if (roster != null)
             foreach (var x in roster)
-                if (x != null && x.Index == index) { cache = x.MaxPower; break; }
+            {
+                // A transverter FlexLib has ended (repair round seventeen) is not
+                // in force, though this copy may still hold it: FlexLib marks it
+                // the moment it parses the removal, before it leaves the list and
+                // before any XvtrRemoved subscriber runs, and ends the drive
+                // book's word on its index next (Radio.XvtrLifeEnding). Until the
+                // copy drops it the index is unknown: neither the dead object's
+                // cache nor the book (whose word may not have ended yet) is read.
+                if (x == null || x.Index != index) continue;
+                if (x.LifeEnded) { ended = true; continue; }
+                double read = x.MaxPower;
+                if (x.LifeEnded) { ended = true; continue; }
+                cache = read;
+                break;
+            }
         var book = TransverterDriveEvidence.On(connection);
-        if (cache is not double inForce) return book.SettledBound(index, ownDrive);
+        if (cache is not double inForce) return ended ? null : book.SettledBound(index, ownDrive);
         if (book.Bound(index, ownDrive) is double low && low < inForce) inForce = low;
         return inForce;
     }
@@ -648,15 +673,80 @@ public sealed class CheckPowerClaim
         if (roster == null) return PowerRoute.TransmitSliceToAnotherBand;
         foreach (var slice in roster)
         {
-            if (slice == null || slice.Index != index) continue;
-            if (!slice.IsTransmitSlice) return null;
-            return FlexBase.TransmitSliceTuneStaysInBandOn(slice, mhz, connection) ? null : PowerRoute.TransmitSliceToAnotherBand;
+            // A slice FlexLib has ended (repair round seventeen): the copy may
+            // still hold it, and its index is then judged as one it does not.
+            if (slice == null || slice.Index != index || slice.LifeEnded) continue;
+            // Read only a settled status (repair round seventeen, Codex's
+            // twentieth recheck, blocking 1): FlexLib publishes a new slice
+            // ("SliceList") before its first status is applied, with its
+            // defaults (receive, 0 MHz), and applies any status key by key. A
+            // slice with no full status yet, or one in the middle of a status, is
+            // unknown, so its tune is refused while held, as for an index FlexLib
+            // does not hold. Lock-free: a sequence read before and after.
+            if (!SettledRead(slice, s => !s.IsTransmitSlice || FlexBase.TransmitSliceTuneStaysInBandOn(s, mhz, connection), out bool goes))
+                return PowerRoute.TransmitSliceToAnotherBand;
+            return goes ? null : PowerRoute.TransmitSliceToAnotherBand;
         }
         // A slice index absent from the roster (repair round fifteen, Codex's
         // eighteenth recheck): the roster may not have seen it added yet, and
         // its designation and band are then unknown, so its tune is refused
         // while held rather than passed. Until round fifteen it passed.
         return PowerRoute.TransmitSliceToAnotherBand;
+    }
+
+    /// <summary>
+    /// Read <paramref name="slice"/> as the radio's word (#1444, repair round
+    /// seventeen, MIGRATION.md item 35): only when no status is being applied
+    /// to it, its first full status has been applied and its life has not
+    /// ended, and only if none of that changed while <paramref name="read"/>
+    /// ran, so the reading is one coherent status. False when the slice is
+    /// unknown now, which the callers refuse while held. Lock-free: a sequence
+    /// read before and after, retried a few times without yielding or waiting
+    /// (a status the parser is applying on another thread is microseconds; one
+    /// being applied on this thread, by a subscriber inside it, never finishes
+    /// here, and is refused).
+    /// </summary>
+    internal static bool SettledRead<T>(Slice slice, Func<Slice, T> read, out T value)
+    {
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            if (attempt > 0) Thread.SpinWait(32);
+            if (StatusSettled(slice) is not int seq)
+            {
+                if (slice.LifeEnded || slice.FirstStatusPending && !slice.StatusBeingApplied) break;
+                continue;
+            }
+            value = read(slice);
+            if (StatusUnchanged(slice, seq)) return true;
+        }
+        value = default!;
+        return false;
+    }
+
+    /// <summary>
+    /// The status sequence of <paramref name="slice"/> when what FlexLib holds
+    /// of it may be read as the radio's word: no status being applied, its
+    /// first full status applied (<see cref="Slice.FirstStatusPending"/> false)
+    /// and its life not ended. Null when it is unknown now. Pair it with
+    /// <see cref="StatusUnchanged"/> after the reading; <see cref="SettledRead"/>
+    /// does both.
+    /// </summary>
+    internal static int? StatusSettled(Slice slice)
+    {
+        int seq = slice.StatusSequence;
+        if ((seq & 1) != 0 || slice.StatusBeingApplied || slice.FirstStatusPending || slice.LifeEnded) return null;
+        return seq;
+    }
+
+    /// <summary>
+    /// After reading <paramref name="slice"/> under <see cref="StatusSettled"/>'s
+    /// <paramref name="seq"/>: true when no status began or finished meanwhile
+    /// and its life has not ended, so the reading was one coherent status.
+    /// </summary>
+    internal static bool StatusUnchanged(Slice slice, int seq)
+    {
+        Interlocked.MemoryBarrier();
+        return slice.StatusSequence == seq && !slice.StatusBeingApplied && !slice.LifeEnded;
     }
 
     private static readonly System.Reflection.FieldInfo? s_xvtrsField =
@@ -1343,10 +1433,17 @@ public sealed class CheckPowerClaim
         var slice = Volatile.Read(ref _routeSlice);
         string? antenna = Volatile.Read(ref _routeAnt);
         if (slice == null || antenna == null) return "the check's transmit route is no longer recorded";
-        if (!string.Equals(slice.TXAnt, antenna, StringComparison.Ordinal))
-            return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture) + " now transmits on " + slice.TXAnt
+        // One settled status of the route's slice (repair round seventeen): its
+        // antenna and its designation read from the same status, never half of
+        // one, and never from a slice FlexLib has ended.
+        if (!SettledRead(slice, s => (s.TXAnt, s.IsTransmitSlice), out var routeNow))
+            return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture)
+                + ", which holds the check's route, " + (slice.LifeEnded ? "has been removed" : "has no settled status to read");
+        var (txAnt, transmits) = routeNow;
+        if (!string.Equals(txAnt, antenna, StringComparison.Ordinal))
+            return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture) + " now transmits on " + txAnt
                 + ", not the check's " + antenna;
-        if (!slice.IsTransmitSlice)
+        if (!transmits)
             return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture) + ", which holds the check's route, no longer transmits";
         return DesignationRefusalNow(slice);
     }
@@ -1381,7 +1478,18 @@ public sealed class CheckPowerClaim
         var connection = Connection as CommandConnection;
         foreach (var other in slices)
         {
-            if (other == null || ReferenceEquals(other, slice) || !other.IsTransmitSlice) continue;
+            if (other == null || ReferenceEquals(other, slice)) continue;
+            // Another slice's designation only from a settled status (repair
+            // round seventeen): FlexLib lists a new slice before its first status
+            // is applied, as a receive slice by default, so a slice of ours the
+            // radio is creating as the transmit slice read as receive until its
+            // status finished. Unknown is refused, as unproven is below.
+            if (other.LifeEnded) continue;   // ended by FlexLib: no longer a slice of the radio's
+            if (!SettledRead(other, s => (s.IsTransmitSlice, s.ClientHandle), out var otherNow))
+                return "slice " + other.Index.ToString(CultureInfo.InvariantCulture)
+                    + "'s designation is not yet known (its status has not settled), so the transmitter may no longer be on " + where;
+            var (otherTransmits, otherHandle) = otherNow;
+            if (!otherTransmits) continue;
             // Another client's own transmit slice is ordinary MultiFlex (each
             // GUI client designates one); only ours moves our transmitter.
             // Another client's only on positive evidence (repair round seven):
@@ -1393,11 +1501,11 @@ public sealed class CheckPowerClaim
             // agreement ties the report to this object's lifetime, since one
             // status line sets both.
             uint? reported = TransmitRouteReports.OwnerOf(connection, other.Index);
-            if (TransmitRouteReports.IsAnotherClients(reported, ours) && other.ClientHandle == reported) continue;
+            if (TransmitRouteReports.IsAnotherClients(reported, ours) && otherHandle == reported) continue;
             return "slice " + other.Index.ToString(CultureInfo.InvariantCulture) + " is designated transmit too and is not proven another client's"
                 + OwnershipUnproven(reported, ours)
-                + (reported is uint r && r != other.ClientHandle ? " (the slice's own cached owner is 0x"
-                    + other.ClientHandle.ToString("X8", CultureInfo.InvariantCulture) + ")" : "")
+                + (reported is uint r && r != otherHandle ? " (the slice's own cached owner is 0x"
+                    + otherHandle.ToString("X8", CultureInfo.InvariantCulture) + ")" : "")
                 + ", so the transmitter may no longer be on " + where;
         }
         return null;
