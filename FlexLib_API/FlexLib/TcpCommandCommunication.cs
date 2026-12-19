@@ -139,7 +139,7 @@ public class TcpCommandCommunication : CommandCommunicationBase
         // JJFlex patch: one admission for every command line (MIGRATION.md item 35):
         // the line, its attempt, and this thread's authority and urgency, read now.
         var line = LineFor(attempt?.Connection, msg);
-        if (!AdmitWrite(attempt?.Connection)) return;
+        if (!AdmitWrite(attempt?.Connection, in line)) return;
         var writer = attempt?.Writer;
         // JJFlex patch: write order (MIGRATION.md item 25). The question at the
         // bytes and the writer are one step against every other write on this
@@ -169,9 +169,9 @@ public class TcpCommandCommunication : CommandCommunicationBase
             }
         }
         finally { ExitWriteGate(); }
-        if (refused != null) { ReportRefusal(pin, refused); return; }
-        if (noWriter) { ReportNotWritten(pin, failed!); return; }   // JJFlex patch (MIGRATION.md item 35)
-        ReportWrite(pin, wrote, failed);
+        if (refused != null) { ReportRefusal(pin, in line, refused); return; }
+        if (noWriter) { ReportNotWritten(pin, in line, failed!); return; }   // JJFlex patch (MIGRATION.md item 35)
+        ReportWrite(pin, in line, wrote, failed);
         if (threw) _ = Task.Run(() => FinishAttempt(attempt!));
     }
 
@@ -183,7 +183,7 @@ public class TcpCommandCommunication : CommandCommunicationBase
         // JJFlex patch (MIGRATION.md item 35): the line, its attempt, and this thread's
         // authority and urgency, read on the calling thread, before the first await.
         var line = LineFor(attempt?.Connection, msg);
-        if (!AdmitWrite(attempt?.Connection)) return;
+        if (!AdmitWrite(attempt?.Connection, in line)) return;
         var writer = attempt?.Writer;
         // JJFlex patch: write order (MIGRATION.md item 25), as Write, on the pin captured above.
         string? refused = null, failed = null;
@@ -211,9 +211,9 @@ public class TcpCommandCommunication : CommandCommunicationBase
             }
         }
         finally { ExitWriteGate(); }
-        if (refused != null) { ReportRefusal(pin, refused); return; }
-        if (noWriter) { ReportNotWritten(pin, failed!); return; }   // JJFlex patch (MIGRATION.md item 35)
-        ReportWrite(pin, wrote, failed);
+        if (refused != null) { ReportRefusal(pin, in line, refused); return; }
+        if (noWriter) { ReportNotWritten(pin, in line, failed!); return; }   // JJFlex patch (MIGRATION.md item 35)
+        ReportWrite(pin, in line, wrote, failed);
         if (threw) _ = Task.Run(() => FinishAttempt(attempt!));
     }
 

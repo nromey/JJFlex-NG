@@ -33,7 +33,7 @@ namespace Radios.Tests;
 /// writer; no socket, no radio, nothing keys.
 /// </remarks>
 [Collection(RadioConfigStaticsCollection.Name)]
-public sealed class CommandLineHoldTests : IDisposable
+public sealed partial class CommandLineHoldTests : IDisposable
 {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
     private readonly RadioConfigStaticsScope _scope = new(nameof(CommandLineHoldTests));
@@ -372,6 +372,7 @@ public sealed class CommandLineHoldTests : IDisposable
             // its authority and urgency are the caller's; its outcome is noted on
             // whichever thread finishes it, and only the wire is asserted here.
             tcp.WriteAsync("C11|xmit 1\n").GetAwaiter().GetResult();
+            CommandCommunicationBase.BeginLineOutcome();   // a line's outcome is its own sender's (repair round fifteen)
             tcp.Write("C12|slice set 1 nr=1\n");
             Assert.Equal(CommandLineOutcome.Written, CommandCommunicationBase.TakeLineOutcome(out _));
             tcp.WriteAsync("C13|xmit 0\n").GetAwaiter().GetResult();
@@ -568,6 +569,7 @@ public sealed class CommandLineHoldTests : IDisposable
     [InlineData("profile global load \"Contest\"", false)]
     [InlineData("slice tune 1 14.250000", true)]
     [InlineData("slice tune 0 7.100000", true)]
+    [InlineData("slice tune 5 7.100000", false)]
     [InlineData("slice set 1 nr=1", true)]
     [InlineData("sub slice all", true)]
     [InlineData("display pan set 0x40000000 center=14.2", true)]
@@ -575,6 +577,7 @@ public sealed class CommandLineHoldTests : IDisposable
     public void A_hold_sensitive_line_that_cannot_be_read_is_refused_and_check_free_traffic_passes(string command, bool goes)
     {
         using var c = new RadioCase();
+        c.Add(0, 14.1);                  // a receive slice; slice 5 is in no roster (repair round fifteen: refused while held)
         using var held = new Held(c);
         string? why = Ask(Line(Connection(c), command));
         if (goes) Assert.Null(why);

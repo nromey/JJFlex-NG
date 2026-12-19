@@ -144,14 +144,14 @@ namespace Radios
                         // round fourteen, MIGRATION.md item 35): the hold at the
                         // bytes, asked under the transport's write gate, may refuse
                         // an ON a check's claim opened behind.
-                        Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();
+                        using var tuneWatch = Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();   // its own (repair round fifteen)
                         using (var pin = tuneConnection != null ? Flex.Smoothlake.FlexLib.CommandWritePin.Pin(tuneConnection) : null)
                         {
                             radio.TXTune = true;
                             tuneWritten = pin != null && pin.Written > 0;
                         }
                         if (!tuneWritten && !wasOn
-                            && Flex.Smoothlake.FlexLib.CommandCommunicationBase.FirstLineOutcome(out string notWritten)
+                            && tuneWatch.Outcome(out string notWritten)
                                 == Flex.Smoothlake.FlexLib.CommandLineOutcome.NotWritten)
                         {
                             // Never written: nothing of ours is up, so nothing is

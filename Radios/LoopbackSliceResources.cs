@@ -92,11 +92,11 @@ internal sealed class LoopbackSliceResources
         // and a tune refused before any byte went records nothing.
         var connection = Slice.Radio?.CurrentCommandConnection;
         CommandLineOutcome outcome;
-        CommandCommunicationBase.WatchFirstLine();
+        using (var watch = CommandCommunicationBase.WatchFirstLine())   // its own (repair round fifteen)
         using (connection != null ? CommandWritePin.Pin(connection) : null)
         {
             Slice.Freq = transmitMhz;
-            outcome = CommandCommunicationBase.FirstLineOutcome(out _);
+            outcome = watch.Outcome(out _);
         }
         if (Slice.Freq != before && outcome != CommandLineOutcome.NotWritten)
             SliceTuneEvidence.TypedWritten(connection, Slice.Index, Slice.Freq, "the Loopback ears' tune");

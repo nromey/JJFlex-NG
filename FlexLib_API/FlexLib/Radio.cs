@@ -4888,9 +4888,14 @@ namespace Flex.Smoothlake.FlexLib
             // JJFlex patch: one admission for every command line (MIGRATION.md item 35).
             // The adapter says, after letting its write gate go, whether the line was
             // written; one refused before any byte went returns 0 and is not counted.
-            CommandCommunicationBase.BeginLineOutcome();
-            _commandCommunication.Write(msg);
-            if (CommandCommunicationBase.TakeLineOutcome(out string why) == CommandLineOutcome.NotWritten)
+            // Repair round fifteen: this send's own scope, closed even if the write
+            // throws, so a send nested in this line's callbacks has its own.
+            var outcomeScope = CommandCommunicationBase.BeginLineOutcome();
+            CommandLineOutcome lineOutcome;
+            string why;
+            try { _commandCommunication.Write(msg); }
+            finally { lineOutcome = CommandCommunicationBase.TakeLineOutcome(outcomeScope, out why); }
+            if (lineOutcome == CommandLineOutcome.NotWritten)
             {
                 refused = why ?? "the command was not written";
                 if (traced)

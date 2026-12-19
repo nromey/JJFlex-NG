@@ -99,9 +99,11 @@ namespace Radios
         /// </summary>
         internal static string FirstLineNotWritten(System.Action write)
         {
-            Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();
+            // Its own watch (repair round fifteen): one opened by a handler the
+            // write raises cannot reset or take this one.
+            using var watch = Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();
             write();
-            return Flex.Smoothlake.FlexLib.CommandCommunicationBase.FirstLineOutcome(out string why)
+            return watch.Outcome(out string why)
                 == Flex.Smoothlake.FlexLib.CommandLineOutcome.NotWritten ? why ?? "it was not written" : null;
         }
 

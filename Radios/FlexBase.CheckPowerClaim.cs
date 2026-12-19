@@ -100,6 +100,15 @@ public sealed class CheckPowerClaim
     private readonly Radio.SliceRemovedEventHandler _onSliceRemoved;
     private readonly Radio.XvtrAddedEventHandler _onXvtrAdded;
     private readonly Radio.XvtrRemovedEventHandler _onXvtrRemoved;
+    private readonly PropertyChangedEventHandler _onSliceList;
+    // The rosters' lifetime (repair round fifteen, Codex's eighteenth recheck,
+    // blocking 2): their subscriptions last while ANY holder reads them, the
+    // open claim or a check key of its that may still hold (s_lineKeys), and are
+    // retired when the last one goes. Until round fifteen the claim's Close
+    // unsubscribed them while its written key still held, and the roster read at
+    // the bytes went stale for the rest of the key's life.
+    private readonly object _rosterLife = new();
+    private int _rosterHolders;
 
     internal Radio Radio { get; }
     internal object? Connection { get; }
@@ -139,13 +148,11 @@ public sealed class CheckPowerClaim
         _onSliceRemoved = _ => RefreshSliceRoster();
         _onXvtrAdded = _ => RefreshXvtrRoster();
         _onXvtrRemoved = _ => RefreshXvtrRoster();
-        radio.SliceAdded += _onSliceAdded;
-        radio.SliceRemoved += _onSliceRemoved;
-        radio.XvtrAdded += _onXvtrAdded;
-        radio.XvtrRemoved += _onXvtrRemoved;
-        radio.PropertyChanged += _onReport;   // also the slice list's changes, before its copy is taken
-        RefreshSliceRoster();
-        RefreshXvtrRoster();
+        _onSliceList = (_, e) => { if (e.PropertyName == "SliceList") RefreshSliceRoster(); };
+        radio.PropertyChanged += _onReport;
+        // The open claim is the rosters' first holder (repair round fifteen):
+        // subscribed before the first copy is taken, so no change is missed.
+        AcquireRoster();
         lock (_gate) PublishRulesLocked();
         _reportMark = TransmitPowerReports.Sequence;
         lock (s_live)
@@ -550,16 +557,36 @@ public sealed class CheckPowerClaim
     /// the evidence of <paramref name="connection"/>, the line's own. Null when
     /// the roster holds no such transverter or could not be read.
     /// </summary>
-    private double? DriveAtTheBytes(int index, CommandConnection connection)
+    private double? DriveAtTheBytes(int index, CommandConnection connection) => DriveFromRoster(index, connection);
+
+    /// <summary>
+    /// The drive in force on transverter <paramref name="index"/>, for BOTH
+    /// readers (repair round fifteen): the setter's and the run's
+    /// <see cref="DriveInForce"/> and the question at the bytes, so they can
+    /// never disagree about whether a transverter exists. The lower of
+    /// FlexLib's cache, read from the published roster's transverter, and the
+    /// evidence of <paramref name="connection"/>.
+    /// </summary>
+    /// <remarks>
+    /// <b>An index absent from the roster</b> (or a roster that could not be
+    /// read) is judged by the connection's evidence alone: the radio's own word
+    /// and every drive of ours written and unresolved, the lowest of them. So a
+    /// lowering at or under it goes though the roster has not seen the add yet,
+    /// and a raise above it, or a drive with no evidence at all, is refused.
+    /// Until round fifteen an absent index returned no drive, and every drive
+    /// value was refused, a genuine lowering included (Codex's eighteenth
+    /// recheck, blocking 2).
+    /// </remarks>
+    private double? DriveFromRoster(int index, object? connection)
     {
+        double? cache = null;
         var roster = Volatile.Read(ref _xvtrRoster);
-        if (roster == null) return null;
-        Xvtr? found = null;
-        foreach (var x in roster)
-            if (x != null && x.Index == index) { found = x; break; }
-        if (found == null) return null;
-        double inForce = found.MaxPower;
-        if (TransverterDriveEvidence.On(connection).Bound(index) is double evidence && evidence < inForce) inForce = evidence;
+        if (roster != null)
+            foreach (var x in roster)
+                if (x != null && x.Index == index) { cache = x.MaxPower; break; }
+        double? evidence = TransverterDriveEvidence.On(connection).Bound(index);
+        if (cache is not double inForce) return evidence;
+        if (evidence is double low && low < inForce) inForce = low;
         return inForce;
     }
 
@@ -583,7 +610,11 @@ public sealed class CheckPowerClaim
             if (!slice.IsTransmitSlice) return null;
             return FlexBase.TransmitSliceTuneStaysInBandOn(slice, mhz, connection) ? null : PowerRoute.TransmitSliceToAnotherBand;
         }
-        return null;
+        // A slice index absent from the roster (repair round fifteen, Codex's
+        // eighteenth recheck): the roster may not have seen it added yet, and
+        // its designation and band are then unknown, so its tune is refused
+        // while held rather than passed. Until round fifteen it passed.
+        return PowerRoute.TransmitSliceToAnotherBand;
     }
 
     private static readonly System.Reflection.FieldInfo? s_xvtrsField =
@@ -634,8 +665,10 @@ public sealed class CheckPowerClaim
     /// <summary>
     /// The drive the hold judges a transverter drive change against, in dBm, on
     /// transverter <paramref name="index"/> of this claim's radio, or null when
-    /// the radio holds no such transverter (repair rounds nine to eleven). Call
-    /// holding <see cref="_gate"/>.
+    /// nothing is known of its drive (repair rounds nine to eleven). Since
+    /// round fifteen it is <see cref="DriveFromRoster"/>, the reading the
+    /// question at the bytes makes, so the setter and the bytes agree about
+    /// whether a transverter exists; it no longer asks FlexLib's locked list.
     /// </summary>
     /// <remarks>
     /// The LOWEST of FlexLib's <c>Xvtr.MaxPower</c> and the connection's
@@ -660,17 +693,10 @@ public sealed class CheckPowerClaim
     /// conservative reading, and the book alone carries what is pending.
     /// </para>
     /// </remarks>
-    private double? DriveInForce(int index)
-    {
-        double? cache;
-        try { cache = Radio.FindXvtrByIndex(index)?.MaxPower; }
-        catch { cache = null; }
-        if (cache is not double inForce) return null;
-        // The connection's evidence (repair round eleven), one lock-free read:
-        // every drive of ours written and unresolved, and the radio's last word.
-        if (TransverterDriveEvidence.On(Connection).Bound(index) is double evidence && evidence < inForce) inForce = evidence;
-        return inForce;
-    }
+    private double? DriveInForce(int index) =>
+        // The one reading both ask (repair round fifteen): the published roster
+        // and the connection's evidence (repair round eleven), lock-free.
+        DriveFromRoster(index, Connection);
 
     /// <summary>A transmit power setting that lowers what the check holds, or keeps it at or under the promise.</summary>
     private static bool RfKeeps(HoldRules r, int rf) =>
@@ -1090,7 +1116,6 @@ public sealed class CheckPowerClaim
     /// </summary>
     private void OnReport(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == "SliceList") { RefreshSliceRoster(); return; }
         if (e.PropertyName != "RFPower") return;
         lock (_gate)
         {
@@ -1473,13 +1498,58 @@ public sealed class CheckPowerClaim
         _rig.AppInitiatedRadioSettingWritten -= _onAppWrite;
         _rig.OperatorChangedRadioSetting -= _onOperatorWrite;
         Radio.PropertyChanged -= _onReport;
-        Radio.SliceAdded -= _onSliceAdded;
-        Radio.SliceRemoved -= _onSliceRemoved;
-        Radio.XvtrAdded -= _onXvtrAdded;
-        Radio.XvtrRemoved -= _onXvtrRemoved;
         TransmitPowerReports.Reported -= _onRadioReport;
         TransmitRouteReports.Reported -= _onRouteReport;
+        // The open claim's hold on its rosters ends here; a check key of its
+        // that may still hold keeps them following the radio (repair round
+        // fifteen), and the last holder to go retires them.
+        ReleaseRoster();
     }
+
+    /// <summary>
+    /// A holder that reads this claim's rosters (repair round fifteen): the
+    /// open claim, from its opening, and each check key bound to it while that
+    /// key may hold (<see cref="FlexBase.NoteKeyPowerClaim"/>). The first holder
+    /// subscribes the rosters to FlexLib's slice and transverter changes and
+    /// takes fresh copies; <see cref="ReleaseRoster"/> by the last retires them.
+    /// No lock of FlexLib's is taken under <see cref="_rosterLife"/>.
+    /// </summary>
+    internal void AcquireRoster()
+    {
+        bool first;
+        lock (_rosterLife)
+        {
+            first = _rosterHolders++ == 0;
+            if (first)
+            {
+                Radio.SliceAdded += _onSliceAdded;
+                Radio.SliceRemoved += _onSliceRemoved;
+                Radio.XvtrAdded += _onXvtrAdded;
+                Radio.XvtrRemoved += _onXvtrRemoved;
+                Radio.PropertyChanged += _onSliceList;
+            }
+        }
+        if (!first) return;
+        RefreshSliceRoster();
+        RefreshXvtrRoster();
+    }
+
+    /// <summary>One holder of the rosters has settled (<see cref="AcquireRoster"/>); the last retires them.</summary>
+    internal void ReleaseRoster()
+    {
+        lock (_rosterLife)
+        {
+            if (_rosterHolders == 0 || --_rosterHolders != 0) return;
+            Radio.SliceAdded -= _onSliceAdded;
+            Radio.SliceRemoved -= _onSliceRemoved;
+            Radio.XvtrAdded -= _onXvtrAdded;
+            Radio.XvtrRemoved -= _onXvtrRemoved;
+            Radio.PropertyChanged -= _onSliceList;
+        }
+    }
+
+    /// <summary>For tests: how many holders read this claim's rosters now (0: retired).</summary>
+    internal int RosterHoldersForTests { get { lock (_rosterLife) return _rosterHolders; } }
 }
 
 public partial class FlexBase
@@ -2025,8 +2095,9 @@ public partial class FlexBase
     private static void NoteKeyPowerClaim(OwnKey key, CheckPowerClaim claim)
     {
         s_keyClaims.AddOrUpdate(key, claim);
-        s_keysThatMayHold[key] = claim;
-        PublishCommandLineKeys();   // the hold at the bytes (repair round fourteen)
+        // The hold at the bytes (repair round fourteen), and the claim's rosters
+        // held for the key's whole life (repair round fifteen).
+        AddCheckKeyThatMayHold(key, claim);
     }
 
     private static CheckPowerClaim? KeyPowerClaimOf(OwnKey key) => s_keyClaims.TryGetValue(key, out var claim) ? claim : null;
