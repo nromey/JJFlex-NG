@@ -122,7 +122,7 @@ Public Class ConnectingForm
                    Optional routeClosesIt As Boolean = False)
         ' Before anything can create the handle: CreateParams reads it.
         _ownerHandle = ownerHandle
-        _ownerExpected = ownerHandle = IntPtr.Zero AndAlso cancelCallback IsNot Nothing
+        _ownerExpected = Radios.ConnectingCancelClose.OwnerExpected(ownerHandle <> IntPtr.Zero, cancelCallback IsNot Nothing)
         _routeClosesIt = routeClosesIt
         _radioName = If(radioName, Radios.Lexicon.Get("connect.connecting.default_radio_name"))
         _cancelCallback = cancelCallback

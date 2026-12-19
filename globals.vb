@@ -4723,8 +4723,9 @@ Module globals
 
         _connectingFormThread = New Threading.Thread(
             Sub()
+                Dim form As ConnectingForm = Nothing
                 Try
-                    Dim form = New ConnectingForm(radioName, cancelCallback, profiler, lead, ownerHandle, routeClosesIt)
+                    form = New ConnectingForm(radioName, cancelCallback, profiler, lead, ownerHandle, routeClosesIt)
                     AddHandler form.Shown, Sub(sender, e) ready.Set()
                     _connectingForm = form
                     Application.Run(form)
@@ -4732,7 +4733,11 @@ Module globals
                     Tracing.TraceLine("ConnectingForm thread: " & ex.Message, TraceLevel.Error)
                 Finally
                     ready.Set()
-                    _connectingForm = Nothing
+                    ' Only THIS thread's window (#1453, repair 2): an old window's
+                    ' thread that ends late, after a Try Again has published its
+                    ' new window, must not erase the new one's reference, or that
+                    ' window, cancelled, would wait with nobody left to close it.
+                    If form IsNot Nothing Then Threading.Interlocked.CompareExchange(Of ConnectingForm)(_connectingForm, Nothing, form)
                 End Try
             End Sub)
         _connectingFormThread.SetApartmentState(Threading.ApartmentState.STA)
@@ -6504,6 +6509,22 @@ RadioConnected:
             Catch unwireEx As Exception
                 Tracing.TraceLine("openTheRadio exception: unwiring threw: " & unwireEx.Message, TraceLevel.Error)
             End Try
+            ' A Connecting window still up is closed here too (#1453, repair 2):
+            ' after a won cancel a startup window waits for its route's own
+            ' close with no ceiling, and an exception here is that close's last
+            ' chance. Onto the shell, as the open's normal tail closes it, and
+            ' plainly if that fails, so every exit of this open closes it.
+            If _connectingForm IsNot Nothing Then
+                Dim stranded = _connectingForm
+                Try
+                    CloseConnectingWindowOntoTheShell("open threw")
+                Catch closeEx As Exception
+                    Tracing.TraceLine("openTheRadio exception: closing the Connecting window onto the shell failed, closing plainly: " & closeEx.Message, TraceLevel.Error)
+                    stranded?.CloseForm()
+                    _connectingForm = Nothing
+                    _connectAttempt = Nothing
+                End Try
+            End If
             ReleaseRigControl("openTheRadio exception")
             Return False
         End Try

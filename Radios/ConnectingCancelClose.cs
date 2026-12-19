@@ -41,10 +41,30 @@ namespace Radios
         /// it itself onto its successor once the cancelled connect unwinds
         /// (startup auto-connect and its Try Again, repair 1): there the shell
         /// is not shown until the walk returns, so the ceiling would close the
-        /// window onto nobody first. Such a window waits for its owner with no
-        /// ceiling; the route's own close is the way out.</param>
+        /// window onto nobody first. Such a window closes on its own only onto
+        /// a VISIBLE owner, with no ceiling, whatever it was made with (repair
+        /// 2): a shell that already had a handle when the window was made, but
+        /// is still hidden, is no successor. The SmartLink tier offer is a
+        /// message box owned by the hidden shell, which creates the shell's
+        /// handle without showing it, and its Yes makes the Try Again's window
+        /// with that handle. The route's own close is the way out.</param>
         public static bool CloseNow(bool ownerExpected, bool owned, long msSinceCancel, bool routeClosesIt = false) =>
-            !ownerExpected || owned || (!routeClosesIt && msSinceCancel >= OwnerWaitCeilingMs);
+            routeClosesIt
+                ? owned
+                : !ownerExpected || owned || msSinceCancel >= OwnerWaitCeilingMs;
+
+        /// <summary>
+        /// Whether a Connecting window expects the shell to adopt it: a
+        /// connect's window (it has a cancel) made before the shell had a
+        /// handle. The ONE place the window's constructor works this out, so a
+        /// test feeds <see cref="CloseNow"/> exactly what production does.
+        /// </summary>
+        /// <param name="createdWithOwnerHandle">The shell's handle was nonzero
+        /// when the window was made. Says nothing about whether the shell is
+        /// visible.</param>
+        /// <param name="cancellable">The window has a cancel (a connect's).</param>
+        public static bool OwnerExpected(bool createdWithOwnerHandle, bool cancellable) =>
+            !createdWithOwnerHandle && cancellable;
 
         /// <summary>
         /// Whether a startup auto-connect (or its Try Again) ended because the

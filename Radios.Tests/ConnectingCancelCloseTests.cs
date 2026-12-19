@@ -54,8 +54,12 @@ namespace Radios.Tests
             Assert.True(ask > 0 && close > ask, "the cancel's close no longer asks whether the window's owner has arrived");
             Assert.Contains("owned = _ownerHandle <> IntPtr.Zero AndAlso IsWindowVisible(_ownerHandle)", cancel, StringComparison.Ordinal);
 
-            // Expected only for a connect's window created with no owner.
-            Assert.Contains("_ownerExpected = ownerHandle = IntPtr.Zero AndAlso cancelCallback IsNot Nothing", form, StringComparison.Ordinal);
+            // Expected only for a connect's window created with no owner, worked
+            // out by the rule's own OwnerExpected (repair 2), so the tests below
+            // feed CloseNow exactly what the constructor does.
+            Assert.Contains("_ownerExpected = Radios.ConnectingCancelClose.OwnerExpected(ownerHandle <> IntPtr.Zero, cancelCallback IsNot Nothing)",
+                            Code(form), StringComparison.Ordinal);
+            Assert.Equal(1, Regex.Matches(Code(form), @"_ownerExpected\s*=").Count);
 
             // An unowned close is said, not silent: its silence is what hid this on the bench.
             string hand = Member(form, "Private Sub HandForegroundToOwner()");
@@ -101,6 +105,77 @@ namespace Radios.Tests
             Assert.False(ConnectingCancelClose.CloseNow(true, false, 60_000, routeClosesIt: true));
             Assert.True(ConnectingCancelClose.CloseNow(true, true, 60_000, routeClosesIt: true));      // owned: closes onto it
             Assert.True(ConnectingCancelClose.CloseNow(true, false, ConnectingCancelClose.OwnerWaitCeilingMs)); // control: others keep the ceiling
+        }
+
+        // ── Repair 2: a shell with a handle that is still hidden ────────────
+        //
+        // The SmartLink tier offer is a message box owned by the hidden shell,
+        // which creates the shell's handle without showing it. Its Yes is a Try
+        // Again whose Connecting window is then made WITH that nonzero handle, so
+        // the window does not expect an owner, and repair 1's rule let it close
+        // on its first 250 ms look, onto nobody, while the shell was hidden.
+
+        [Fact]
+        public void A_route_closed_window_made_with_a_hidden_existing_shell_handle_waits_for_the_shell_to_be_visible()
+        {
+            // What the constructor feeds the rule for that window: a handle, a cancel.
+            bool expected = ConnectingCancelClose.OwnerExpected(createdWithOwnerHandle: true, cancellable: true);
+            Assert.False(expected);   // positive control: the window does not expect an adoption
+            // The timer's owned is "has a handle AND it is visible": hidden, so false.
+            Assert.False(ConnectingCancelClose.CloseNow(expected, owned: false, ConnectingCancelClose.FirstLookMs, routeClosesIt: true));
+            Assert.False(ConnectingCancelClose.CloseNow(expected, owned: false, 60_000, routeClosesIt: true));
+            Assert.True(ConnectingCancelClose.CloseNow(expected, owned: true, ConnectingCancelClose.FirstLookMs, routeClosesIt: true));
+        }
+
+        [Fact]
+        public void Control_the_ordinary_and_bounded_closes_are_unchanged()
+        {
+            // The SmartLink pass window: no cancel, no owner coming, closes at the first look.
+            bool pass = ConnectingCancelClose.OwnerExpected(createdWithOwnerHandle: false, cancellable: false);
+            Assert.False(pass);
+            Assert.True(ConnectingCancelClose.CloseNow(pass, owned: false, ConnectingCancelClose.FirstLookMs));
+            // The picker route's window, made owned by a visible shell: the first look.
+            bool picker = ConnectingCancelClose.OwnerExpected(createdWithOwnerHandle: true, cancellable: true);
+            Assert.True(ConnectingCancelClose.CloseNow(picker, owned: true, ConnectingCancelClose.FirstLookMs));
+            // A route that does not close it itself, made with a hidden handle: unchanged, closes at once.
+            Assert.True(ConnectingCancelClose.CloseNow(picker, owned: false, ConnectingCancelClose.FirstLookMs));
+            // A connect's window made before the shell had a handle: waits, bounded by the ceiling.
+            bool launch = ConnectingCancelClose.OwnerExpected(createdWithOwnerHandle: false, cancellable: true);
+            Assert.True(launch);
+            Assert.False(ConnectingCancelClose.CloseNow(launch, owned: false, ConnectingCancelClose.FirstLookMs));
+            Assert.True(ConnectingCancelClose.CloseNow(launch, owned: false, ConnectingCancelClose.OwnerWaitCeilingMs));
+        }
+
+        [Fact]
+        public void The_window_is_made_with_the_shells_handle_whether_or_not_the_shell_is_visible()
+        {
+            // The production input the hidden-handle test models: the handle is
+            // read with no visibility check, so a hidden shell with a handle
+            // reaches the constructor as "made with an owner".
+            string show = Member(Code(Read("globals.vb")), "Private Sub ShowConnectingFormOnOwnThread(", "\n    End Sub");
+            Assert.Contains("Dim ownerHandle = If(AppShellForm Is Nothing, IntPtr.Zero, AppShellForm.NativeHandle)", show, StringComparison.Ordinal);
+            Assert.DoesNotContain("Visible", show, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void A_windows_thread_retires_only_its_own_window_and_a_failed_open_closes_one_still_up()
+        {
+            string globals = Code(Read("globals.vb"));
+            string show = Member(globals, "Private Sub ShowConnectingFormOnOwnThread(", "\n    End Sub");
+            int fin = show.IndexOf("Finally", StringComparison.Ordinal);
+            Assert.True(fin > 0, "positive control: the window thread's Finally was found");
+            string tail = show.Substring(fin, show.IndexOf("End Try", fin, StringComparison.Ordinal) - fin);
+            Assert.Contains("Threading.Interlocked.CompareExchange(Of ConnectingForm)(_connectingForm, Nothing, form)", tail, StringComparison.Ordinal);
+            Assert.DoesNotContain("_connectingForm = Nothing", show, StringComparison.Ordinal);
+
+            string open = Member(globals, "Private Function openTheRadioCore(initialCall As Boolean) As Boolean", "\n    End Function");
+            int handler = open.LastIndexOf("Catch ex As Exception", StringComparison.Ordinal);
+            Assert.True(handler > 0, "positive control: the open's exception handler was found");
+            string onThrow = open.Substring(handler);
+            int close = onThrow.IndexOf("CloseConnectingWindowOntoTheShell(\"open threw\")", StringComparison.Ordinal);
+            int plain = onThrow.IndexOf("stranded?.CloseForm()", StringComparison.Ordinal);
+            int leave = onThrow.IndexOf("Return False", StringComparison.Ordinal);
+            Assert.True(close > 0 && plain > close && leave > plain, "the open's exception handler closes a Connecting window still up, plainly if the shell close throws, before it returns");
         }
 
         [Fact]
@@ -171,7 +246,7 @@ namespace Radios.Tests
         {
             string form = Code(Read("ConnectingForm.vb"));
             Assert.Contains("_routeClosesIt = routeClosesIt", form, StringComparison.Ordinal);
-            Assert.Contains("Dim form = New ConnectingForm(radioName, cancelCallback, profiler, lead, ownerHandle, routeClosesIt)",
+            Assert.Contains("form = New ConnectingForm(radioName, cancelCallback, profiler, lead, ownerHandle, routeClosesIt)",
                             Code(Read("globals.vb")), StringComparison.Ordinal);
 
             string closing = Member(form, "Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)", "\n    End Sub");
