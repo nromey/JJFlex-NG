@@ -1,7 +1,10 @@
 using System;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 
 namespace JJFlexWpf.Controls;
@@ -167,20 +170,64 @@ public partial class RadioPaneControl : UserControl
     /// so the caret is where the operator is reading; writing <c>Text</c> puts
     /// it and any selection back at the start. The caret and selection are
     /// put back as they were, cut to the new length. Nothing here moves focus.
+    /// <para>A selection is a range AND the end that moves (repair round 3,
+    /// repair 3). <c>Select(start, length)</c> rebuilds a forward selection,
+    /// so a backward one (made with Shift+Left) came back with its moving end
+    /// on the other side, and the next Shift+Left shrank it instead of growing
+    /// it. A backward selection is put back backward: its moving end stays at
+    /// the start and its anchor at the end, cut to the new length.</para>
     /// </remarks>
     private static void Show(TextBox box, string text, string name)
     {
         if (!string.Equals(box.Text, text, StringComparison.Ordinal))
         {
             int start = box.SelectionStart, length = box.SelectionLength;
+            bool backward = length > 0 && MovesAtStart(box);
             box.Text = text;
             int keptStart = Math.Min(start, text.Length);
             int keptLength = Math.Min(length, text.Length - keptStart);
             if (box.SelectionStart != keptStart || box.SelectionLength != keptLength)
                 box.Select(keptStart, keptLength);
+            if (backward && keptLength > 0) MoveAtStart(box);
         }
         if (!string.Equals(AutomationProperties.GetName(box), name, StringComparison.Ordinal))
             AutomationProperties.SetName(box, name);
+    }
+
+    // WPF gives a TextBox no public way to read or set which end of its
+    // selection moves. The framework's own selection object knows: the
+    // internal TextBoxBase.TextSelectionInternal is a public TextSelection,
+    // whose MovingPosition (internal ITextSelection) is that end, and whose
+    // public Select(anchor, moving) sets both. Should a framework change hide
+    // either, the box falls back to a forward selection (as before repair
+    // round 3) and never throws; LoggingPaneStepsShownTests then goes red.
+    private static readonly PropertyInfo? SelectionProperty =
+        typeof(TextBoxBase).GetProperty("TextSelectionInternal", BindingFlags.Instance | BindingFlags.NonPublic);
+
+    private static readonly PropertyInfo? MovingProperty =
+        typeof(TextBoxBase).Assembly.GetType("System.Windows.Documents.ITextSelection")?.GetProperty("MovingPosition");
+
+    /// <summary>Whether <paramref name="box"/>'s selection moves at its start: a backward selection.</summary>
+    private static bool MovesAtStart(TextBox box)
+    {
+        try
+        {
+            if (SelectionProperty?.GetValue(box) is not TextSelection selection || MovingProperty == null) return false;
+            return MovingProperty.GetValue(selection) is TextPointer moving
+                && moving.CompareTo(selection.Start) == 0 && moving.CompareTo(selection.End) != 0;
+        }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>Turn <paramref name="box"/>'s selection round, same range, so it moves at its start.</summary>
+    private static void MoveAtStart(TextBox box)
+    {
+        try
+        {
+            if (SelectionProperty?.GetValue(box) is TextSelection selection)
+                selection.Select(selection.End, selection.Start);
+        }
+        catch (Exception) { }
     }
 
     /// <inheritdoc cref="Show(TextBox, string, string)"/>

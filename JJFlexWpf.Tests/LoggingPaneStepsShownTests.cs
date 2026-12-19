@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using JJFlexWpf.Controls;
 using JJFlexWpf.Tests.Infrastructure;
@@ -258,6 +259,140 @@ public sealed class LoggingPaneStepsShownTests : IDisposable
             pane.UpdateFromRadio();
             Assert.Equal((0, 1), (box.SelectionStart, box.SelectionLength));
             Assert.Equal(2, texts);
+        });
+    }
+
+    // ---------------- Repair round 3, repair 3: the selection keeps its direction ----------------
+    //
+    // The entry recheck of repair round 2 (Codex): Select(start, length)
+    // rebuilds a FORWARD selection, so after a changed refresh a backward
+    // selection's moving end jumped to the other side, and the next
+    // Shift+Left shrank the selection instead of growing it. The real WPF
+    // selection commands (what Shift+Left and Shift+Right run) drive these.
+
+    private static void Left(TextBox box) => EditingCommands.SelectLeftByCharacter.Execute(null, box);
+
+    private static void Right(TextBox box) => EditingCommands.SelectRightByCharacter.Execute(null, box);
+
+    [Fact]
+    public void A_backward_selection_in_the_steps_box_still_grows_left_after_the_tuning_layer_changes_a_step()
+    {
+        Run(() =>
+        {
+            using var b = new Bench(MainWindow.UIMode.Logging);
+            var box = b.Pane.TuneStepBox;
+            box.Select(8, 0);
+            Left(box);
+            Left(box);
+            Assert.Equal((6, 2), (box.SelectionStart, box.SelectionLength));
+            b.S.Main.RefreshLoggingPane();                // unchanged: the control
+            Left(box);
+            Assert.Equal((5, 3), (box.SelectionStart, box.SelectionLength));
+
+            string before = box.Text;
+            b.NextCoarseStepInTheLayer();
+            b.S.Main.RefreshLoggingPane();
+            Assert.NotEqual(before, box.Text);
+            Assert.Equal((5, 3), (box.SelectionStart, box.SelectionLength));
+            Left(box);
+            Assert.Equal((4, 4), (box.SelectionStart, box.SelectionLength));
+        });
+    }
+
+    [Fact]
+    public void A_backward_selection_in_the_frequency_box_still_grows_left_after_another_client_s_report()
+    {
+        Run(() =>
+        {
+            using var b = new Bench(MainWindow.UIMode.Logging);
+            var box = b.Pane.FreqBox;
+            box.Select(8, 0);
+            Left(box);
+            Left(box);
+            b.S.Main.RefreshLoggingPane();                // unchanged: the control
+            Left(box);
+            Assert.Equal((5, 3), (box.SelectionStart, box.SelectionLength));
+
+            string before = box.Text;
+            b.S.Reports(0, 14.250);
+            b.S.Main.RefreshLoggingPane();
+            Assert.NotEqual(before, box.Text);
+            Assert.Equal((5, 3), (box.SelectionStart, box.SelectionLength));
+            Left(box);
+            Assert.Equal((4, 4), (box.SelectionStart, box.SelectionLength));
+        });
+    }
+
+    /// <summary>
+    /// The forward control: a forward selection stays forward across an
+    /// unchanged poll and a changed one, and Shift+Right still grows it.
+    /// </summary>
+    [Fact]
+    public void A_forward_selection_still_grows_right_after_a_change()
+    {
+        Run(() =>
+        {
+            using var b = new Bench(MainWindow.UIMode.Logging);
+            var box = b.Pane.FreqBox;
+            box.Select(5, 0);
+            Right(box);
+            Right(box);
+            b.S.Main.RefreshLoggingPane();                // unchanged
+            Right(box);
+            Assert.Equal((5, 3), (box.SelectionStart, box.SelectionLength));
+
+            b.S.Reports(0, 14.250);
+            b.S.Main.RefreshLoggingPane();
+            Assert.Equal((5, 3), (box.SelectionStart, box.SelectionLength));
+            Right(box);
+            Assert.Equal((5, 4), (box.SelectionStart, box.SelectionLength));
+        });
+    }
+
+    /// <summary>
+    /// Every box: a backward selection keeps its direction across a change,
+    /// and one cut by a shorter text keeps its moving end at the start.
+    /// </summary>
+    [Theory]
+    [InlineData("FreqBox")]
+    [InlineData("ModeBox")]
+    [InlineData("BandBox")]
+    [InlineData("TuneStepBox")]
+    public void Every_box_keeps_a_backward_selection_backward_and_a_cut_one_too(string which)
+    {
+        Run(() =>
+        {
+            using var b = new Bench(MainWindow.UIMode.Logging);
+            var pane = b.Pane;
+            string value = "a first value, long enough to read";
+            switch (which)
+            {
+                case "FreqBox": pane.FormatFrequency = _ => value; break;
+                case "ModeBox": pane.GetMode = () => value; break;
+                case "BandBox": pane.GetBandName = _ => value; break;
+                case "TuneStepBox": pane.DescribeTuningSteps = () => value; break;
+            }
+            pane.UpdateFromRadio();
+            var box = (TextBox)typeof(RadioPaneControl).GetField(which, Any)!.GetValue(pane)!;
+
+            box.Select(12, 0);
+            Left(box);
+            Left(box);
+            Left(box);
+            value = "a second value, longer than the first one was";
+            pane.UpdateFromRadio();
+            Assert.Equal((9, 3), (box.SelectionStart, box.SelectionLength));
+            Left(box);
+            Assert.Equal((8, 4), (box.SelectionStart, box.SelectionLength));
+
+            // Cut by a shorter text: the anchor comes back to the new end and
+            // the moving end stays where it was, so Shift+Left still grows it.
+            value = which == "FreqBox" ? "012345" : "0123456789";   // the frequency box adds " MHz"
+            pane.UpdateFromRadio();
+            Assert.Equal(10, box.Text.Length);                      // ends inside the old selection
+            Assert.Equal((8, 2), (box.SelectionStart, box.SelectionLength));
+            Left(box);
+            Assert.Equal((7, 3), (box.SelectionStart, box.SelectionLength));
         });
     }
 
