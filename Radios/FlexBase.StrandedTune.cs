@@ -216,6 +216,32 @@ public partial class FlexBase
         /// <summary>That attempt has run, or was dropped: another may be queued.</summary>
         public void UnkeyRetryRan() => Interlocked.Exchange(ref _unkeyRetryQueued, 0);
 
+        private int _awaitingWholeLine;
+        private long _awaitingGen, _awaitingAsked;
+        private OwnKey? _awaitingTuneOffFor;
+
+        /// <summary>Its automatic unkey refused only for a stale line, and waits for a new whole one (repair round 9): what its next attempt needs.</summary>
+        public void AwaitWholeLine(long gen, OwnKey? tuneOffFor, long asked)
+        {
+            lock (this)
+            {
+                _awaitingGen = gen; _awaitingTuneOffFor = tuneOffFor; _awaitingAsked = asked;
+                _awaitingWholeLine = 1;
+            }
+        }
+
+        /// <summary>Take the wait for a whole line, once; false when none is waiting.</summary>
+        public bool TakeAwaitingWholeLine(out long gen, out OwnKey? tuneOffFor, out long asked)
+        {
+            lock (this)
+            {
+                gen = _awaitingGen; tuneOffFor = _awaitingTuneOffFor; asked = _awaitingAsked;
+                if (_awaitingWholeLine == 0) return false;
+                _awaitingWholeLine = 0;
+                return true;
+            }
+        }
+
         /// <summary>One more attempt of its automatic unkey's write; the attempt's number.</summary>
         public int NoteUnkeyAttempt() => Interlocked.Increment(ref _unkeyAttempts);
 
@@ -1067,6 +1093,9 @@ public partial class FlexBase
                 TraceLevel.Info);
             OnStrandedSourceConfirmed(stranded);
         }
+        // A new whole line saying TUNE on our handle, while the automatic
+        // unkey waits for one after a stale line refused it (repair round 9).
+        else if (lineWhole && source == PTTSource.TUNE && TuneSourceFresh(r) == true) ResumeStrandedUnkeyOnAWholeLine(stranded);
     }
 
     // ---- J1: a stranded key of ours is unkeyed by itself (repair round 6) ----
@@ -1116,9 +1145,65 @@ public partial class FlexBase
         // The radio's own last line, not FlexLib's cache (repair round 7): it
         // said TUNE, alone, on our handle TRANSMITTING, and nothing since.
         if (TuneSourceFresh(r) == false)
-            return "the radio's last interlock line did not say TUNE on our handle (its last source named: "
+            return StaleLineRefusal + " (its last source named: "
                 + (InterlockReports.LastNamedSource(r.CurrentCommandConnection as CommandConnection) ?? "none") + ")";
         return null;
+    }
+
+    /// <summary>The refusal of <see cref="StrandedUnkeyRefused"/>'s last question, freshness: every other part of the key's question passed.</summary>
+    private const string StaleLineRefusal = "the radio's last interlock line did not say TUNE on our handle";
+
+    /// <summary>Refused only because the radio's last line did not say TUNE whole (repair round 9): J1 waits for a new whole line, or its deadline.</summary>
+    private static bool RefusedOnlyForAStaleLine(string? why) => why != null && why.StartsWith(StaleLineRefusal, StringComparison.Ordinal);
+
+    /// <summary>
+    /// J1 refused only because the radio's last line did not say TUNE whole
+    /// (repair round 9, Codex's stranded recheck 8): a state-free source line
+    /// cannot bring an old whole report back, so the unkey waits for a NEW
+    /// whole line saying TUNE on our handle, inside its deadline, and then asks
+    /// its whole question again. <paramref name="gen"/> 0: its first item
+    /// refused, before any write was asked.
+    /// </summary>
+    private void StrandedUnkeyWaitsForAWholeLine(StrandedTuneKey stranded, long gen, OwnKey? tuneOffFor, long asked)
+    {
+        stranded.AwaitWholeLine(gen, tuneOffFor, asked);
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey waits for a new whole interlock line saying TUNE"
+            + " on our handle, or its deadline", TraceLevel.Info);
+    }
+
+    /// <summary>A new whole line said TUNE on our handle while J1 waited for one (repair round 9): its unkey is asked again, once, inside its deadline.</summary>
+    private void ResumeStrandedUnkeyOnAWholeLine(StrandedTuneKey stranded)
+    {
+        if (!stranded.TakeAwaitingWholeLine(out long gen, out OwnKey? tuneOffFor, out long asked)) return;
+        string? why = stranded.UnkeyOutcomeTold ? "its outcome is already told"
+            : stranded.SinceUnkeyTaken.TotalMilliseconds >= StrandedUnkeyBoundMs ? "its " + StrandedUnkeyBoundMs + " ms deadline has passed"
+            : !ReferenceEquals(Volatile.Read(ref _strandedTune), stranded) ? "it is no longer the stranded key"
+            : gen != 0 && Interlocked.Read(ref _tuneWriteGen) != gen ? "a tune write of ours was asked since"
+            : !stranded.TakeUnkeyRetry() ? "an attempt is already on its way"
+            : null;
+        if (why != null)
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": a new whole line said TUNE; the automatic unkey is not asked again - "
+                + why, TraceLevel.Info);
+            return;
+        }
+        bool queued = false;
+        try
+        {
+            Action again = gen == 0
+                ? () => { stranded.UnkeyRetryRan(); UnkeyStrandedTuneKey(stranded); }
+                : () => RunStrandedUnkeyRetry(stranded, gen, tuneOffFor, asked);
+            queued = q != null && q.Enqueue((FunctionDel)(() => again()), "StrandedTuneUnkeyOnAWholeLine",
+                () =>
+                {
+                    stranded.UnkeyRetryRan();
+                    StrandedUnkeyDidNotTake(stranded, "the command queue dropped its retry when it closed");
+                });
+        }
+        catch (Exception ex) { Tracing.TraceLine("StrandedTune: the unkey's retry could not be queued - " + ex.Message, TraceLevel.Error); }
+        if (!queued) { stranded.UnkeyRetryRan(); return; }
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": a new whole line said TUNE on our handle; the automatic unkey is asked again",
+            TraceLevel.Info);
     }
 
     /// <summary>
@@ -1186,7 +1271,11 @@ public partial class FlexBase
             Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey asked our forced tune off (write "
                 + stranded.UnkeyGen + "); the key stays stranded until the interlock lets go", TraceLevel.Info);
         }
-        else Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey sent nothing - " + why, TraceLevel.Info);
+        else
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey sent nothing - " + why, TraceLevel.Info);
+            if (RefusedOnlyForAStaleLine(why)) StrandedUnkeyWaitsForAWholeLine(stranded, 0, null, 0);
+        }
         // Its bound has run since its recognition (repair round 7).
     }
 
@@ -1239,6 +1328,8 @@ public partial class FlexBase
         {
             Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen
                 + ") sent nothing - " + why + "; nothing is owed", TraceLevel.Info);
+            if (RefusedOnlyForAStaleLine(why) && Interlocked.Read(ref _tuneWriteGen) == gen)
+                StrandedUnkeyWaitsForAWholeLine(stranded, gen, tuneOffFor, asked);
             return;
         }
         // The decision and the bytes are one moment for the radio's reports

@@ -1395,6 +1395,54 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>
+    /// Codex's replay (stranded recheck 8, noted): after the automatic unkey is
+    /// taken on a whole TUNE line, and before its item runs, a state-free line
+    /// names MIC,SW and then a state-free line names TUNE. Round 8 matched the
+    /// old whole report again (its last named source read TUNE once more) and
+    /// sent one off. Only a whole line confirms: "state-free" sends nothing and
+    /// owes nothing, and its deadline says it did not take. "then a whole
+    /// line": J1 waits for a new whole line, and when one says TUNE on our
+    /// handle inside its deadline it asks again and sends one off. "whole" is
+    /// the positive control: MIC,SW then a whole TUNE line before the item runs.
+    /// </summary>
+    [Theory]
+    [InlineData("state-free")]
+    [InlineData("then a whole line")]
+    [InlineData("whole")]
+    public void Review8_StateFreeCompositeThenTuneMustNotResurrectWholeReport(string then)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.Single(_unkeying);                             // control: taken on a line that said TUNE
+        Status("interlock source=MIC,SW");
+        if (then == "whole") Interlock("TRANSMITTING", Ours, "TUNE");
+        else Status("interlock source=TUNE");
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);    // control: the cache reads TUNE
+        Drain();
+        if (then == "whole")
+        {
+            Assert.Equal(1, Sent("transmit tune 0"));
+            return;
+        }
+        Assert.Equal(0, Sent("transmit tune 0"));            // never on the old whole report
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Assert.True(Rig.TuneKeyStranded, "the strand, its warning and its Stop stay");
+        if (then == "state-free")
+        {
+            _unkeyBounds.Single()();
+            Assert.Equal(new[] { (episode, false) }, _unkeyed);
+            return;
+        }
+        Interlock("TRANSMITTING", Ours, "TUNE");              // a new whole line, inside its deadline
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // asked again, once
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        TheRadioLetsGo();
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+    }
+
+    /// <summary>
     /// A newer tune ON at its bytes is a write in its writer: until it
     /// returns, the watch decides nothing. Our key reported inside that
     /// writer, then the radio's zero, is the NEWER ON's fall: stranded on it,

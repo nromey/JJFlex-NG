@@ -104,8 +104,16 @@ namespace Radios
         /// <summary>The raw <c>source=</c> token of the last interlock line on one connection that carried one, with or without a state (#1452, repair round 7).</summary>
         private sealed class NamedSource
         {
-            public NamedSource(string source) { Source = source; }
+            public NamedSource(string source, bool sinceWholeLine = false) { Source = source; SinceWholeLine = sinceWholeLine; }
             public string Source { get; }
+
+            /// <summary>
+            /// A state-free line has named a source other than TUNE since the
+            /// connection's last line with a state (#1452 repair round 9,
+            /// Codex's stranded recheck 8): a later state-free TUNE does not
+            /// bring that whole line back. Only a new line with a state clears it.
+            /// </summary>
+            public bool SinceWholeLine { get; }
         }
 
         private static readonly ConditionalWeakTable<CommandConnection, NamedSource> NamedSources = new();
@@ -130,7 +138,8 @@ namespace Radios
         {
             var last = LastOn(connection);
             return last != null && last.State == "TRANSMITTING" && last.Handle == handle && last.Source == "TUNE"
-                && LastNamedSource(connection) == "TUNE";
+                && connection != null && NamedSources.TryGetValue(connection, out var named)
+                && named.Source == "TUNE" && !named.SinceWholeLine;
         }
 
         /// <summary>One connection's shack-speaker reports (round four, S1; round seven).</summary>
@@ -339,8 +348,16 @@ namespace Radios
                 if (string.CompareOrdinal(text, bar + 1, "interlock ", 0, 10) != 0) return;
                 // Its raw source, whatever FlexLib made of it (#1452, repair round 7).
                 string? source = TokenIn(text, bar + 11, "source=");
-                if (source != null) NamedSources.AddOrUpdate(data!.Connection, new NamedSource(source));
                 string? state = StateIn(text, bar + 11);
+                if (source != null)
+                {
+                    // A state-free line naming another source taints the last
+                    // whole line until a new line with a state (repair round 9):
+                    // MIC,SW then a state-free TUNE is not that whole TUNE again.
+                    bool sinceWholeLine = state == null
+                        && (source != "TUNE" || (NamedSources.TryGetValue(data!.Connection, out var before) && before.SinceWholeLine));
+                    NamedSources.AddOrUpdate(data!.Connection, new NamedSource(source, sinceWholeLine));
+                }
                 if (state == null) return;   // a configuration line: says nothing about the state
                 bool recognised = state is "RECEIVE" or "READY" or "NOT_READY" or "PTT_REQUESTED" or "TRANSMITTING"
                     or "TX_FAULT" or "TIMEOUT" or "STUCK_INPUT" or "UNKEY_REQUESTED";
