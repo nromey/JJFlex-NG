@@ -521,7 +521,6 @@
   "settings.systemwide_keys.reset_done": "System-wide keys are back to their defaults: Ctrl+Shift+J for the JJ key, Ctrl+Alt+Space for push to talk, Alt+Shift+Space for the transmit lock. Press OK to keep them.",
   "settings.systemwide_keys.reserved_in_app": "That key is the system-wide {role}; change it under Tools, System-wide keys",
   "settings.systemwide_keys.finder_description": "System-wide keys - the JJ key, push to talk and the transmit lock from any program, and where to change them",
-  "settings.license.class_advanced": "Advanced",
   "settings.license.class_extra": "Extra",
   "settings.license.class_general": "General",
   "settings.license.class_technician": "Technician",

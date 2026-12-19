@@ -3646,7 +3646,10 @@ namespace Radios.Tests
             // Two fewer (3016 to 3014): junk box batch 34 lane B repair rounds 8
             // and 9 (#1390, #1449) reworded and classified settings.dummy_load.on
             // and settings.dummy_load.off.
-            Assert.Equal(3014, unclassified);
+            // One fewer (3014 to 3013): junk box batch 36 removed
+            // settings.license.class_advanced, which nothing called since the
+            // held-class words.
+            Assert.Equal(3013, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,
