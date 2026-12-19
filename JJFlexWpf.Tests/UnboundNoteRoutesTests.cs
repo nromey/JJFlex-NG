@@ -247,8 +247,8 @@ public sealed class UnboundNoteRoutesTests
                 if (why != null) failures.Add(id + ": \"" + route + "\": " + why);
             }
         }
-        Assert.True(routes >= 6, "only " + routes + " routes found in the notes; the reader has stopped seeing them");
         Assert.True(failures.Count == 0, string.Join("\n", failures));
+        Assert.True(routes >= 6, "only " + routes + " routes found in the notes; the reader has stopped seeing them");
     }
 
     [Fact]
