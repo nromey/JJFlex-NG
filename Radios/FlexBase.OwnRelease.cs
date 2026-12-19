@@ -495,20 +495,21 @@ public partial class FlexBase
     /// (#1442, repair round 8). Call it holding the tune write lock.
     /// </summary>
     /// <param name="automatic">A stranded key's automatic unkey (#1452 J1, repair round 7): its own question, asked before the write, at the transport's admission and at the bytes, after whose carrier it is; and a refusal is never owed, because an automatic unkey for a key that is no longer the stranded one is not a debt. Null for every other off: the ordinary release, owed as before.</param>
+    /// <param name="stopOnAStrand">The operator's Stop asked while a key of ours was stranded (#1452 repair round 8, Codex's unasked recheck 7, B3): owed as the ordinary release it is, even after the automatic unkey's write receipt cleared the request. Never set with <paramref name="automatic"/>.</param>
     /// <returns>Whether the off was written.</returns>
     private bool OwnTuneOff(Radio radio, object? connection, string what, long gen, OwnKey? tuneOffFor, long asked,
-        Func<string?>? automatic = null)
+        Func<string?>? automatic = null, bool stopOnAStrand = false)
     {
         bool off = false;
         long offMark = 0;
         string? refused = ReleaseOwnCarrier(radio, connection, "the " + what + " off", automatic,
             () => { off = WriteOwnOff(radio, r => r.SendTuneOff(), out offMark); if (off) NoteTuneWriteAtTheBytes(gen); },
-            stillOwed: automatic != null ? null : () => _ownTuneRequested && OwnTuneOffOwed(gen),
+            stillOwed: automatic != null ? null : () => (_ownTuneRequested || stopOnAStrand) && OwnTuneOffOwed(gen),
             again: automatic != null ? null : () =>
             {
                 lock (_tuneWriteGate)
                 {
-                    if (OwnTuneOffOwed(gen)) OwnTuneOff(radio, connection, what, gen, tuneOffFor, asked);
+                    if (OwnTuneOffOwed(gen)) OwnTuneOff(radio, connection, what, gen, tuneOffFor, asked, stopOnAStrand: stopOnAStrand);
                 }
             },
             debtIdentity: tuneOffFor, transmissionsAtAsk: asked, askedAtTheWrite: automatic);

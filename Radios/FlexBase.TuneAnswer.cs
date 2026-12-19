@@ -223,6 +223,13 @@ namespace Radios
             // transport's admission and at the bytes. Read from the thread-static
             // only here, where it is set.
             StrandedTuneKey unkeyFor = value ? null : t_strandedUnkeyFor;
+            // A Stop asked while a key of ours is stranded (#1452 repair round
+            // 8, Codex's unasked recheck 7, B3) is the ordinary own release of
+            // that key, whatever its automatic unkey's write receipt did to the
+            // request: refused for another station's carrier, it is owed once,
+            // under the newer-write and connection rules every own off keeps.
+            // Never the automatic unkey's (which owes nothing) nor a safety stop's.
+            bool stopOnAStrand = !value && unkeyFor == null && !unconditional && TuneKeyStranded;
             lock (_tuneWriteGate)
             {
                 gen = ++_tuneWriteGen;
@@ -417,7 +424,9 @@ namespace Radios
                     // And while a key of ours is stranded (#1452 J1, repair
                     // round 6): after an automatic unkey that did not take,
                     // the operator's Stop still sends one.
-                    else if (radio.TXTune || _ownTuneRequested || TuneKeyStranded)
+                    // And for a Stop asked on a strand another station's
+                    // carrier ended before this ran (repair round 8): owed.
+                    else if (radio.TXTune || _ownTuneRequested || TuneKeyStranded || stopOnAStrand)
                     {
                         if (unconditional)
                         {
@@ -426,7 +435,7 @@ namespace Radios
                             // Unconditional: a safety stop never asks. A link that is down takes nothing; the cache falls.
                             else radio.TXTune = false;
                         }
-                        else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite);
+                        else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite, stopOnAStrand: stopOnAStrand);
                     }
                     if (latest) _tuneOnQueued = false;
                 }

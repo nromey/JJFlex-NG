@@ -2057,6 +2057,65 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>
+    /// Codex's replay (unasked recheck 7, B3): the automatic unkey's off was
+    /// written ("written") but the radio still reports our key; at its bound
+    /// the operator presses Stop. That Stop is the ordinary own release:
+    /// refused at its bytes for another station's carrier ("bytes"), or that
+    /// carrier reported before the Stop's queued write runs ("between"), it is
+    /// owed once and sent once when the radio reports READY. Before round 8 the
+    /// automatic off's write receipt had cleared the request, so the Stop owed
+    /// nothing. "failed" is Codex's control: the automatic write failed
+    /// locally, and the Stop owed once before and after.
+    /// </summary>
+    [Theory]
+    [InlineData("written", "bytes")]
+    [InlineData("written", "between")]
+    [InlineData("failed", "bytes")]
+    public void Review7_ManualStopOwedAfterAutomaticAttempt(string automatic, string when)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        var transport = _c.F.Vendor.Transport;
+        if (automatic == "failed")
+        {
+            try { transport.FailEveryWriteOf = "transmit tune 0"; Drain(); }
+            finally { transport.FailEveryWriteOf = null; }
+        }
+        else Drain();
+        int automaticSent = automatic == "written" ? 1 : 0;
+        Assert.Equal(automaticSent, Sent("transmit tune 0"));   // control: the automatic off, written or not
+        _unkeyBounds.Single()();
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);     // control: it did not take
+        Assert.True(Rig.TuneKeyStranded, "control: still stranded");
+        Assert.True(Rig.TuneAskedOrUp, "control: the next press is a Stop");
+        Assert.Equal(0, Rig.OwedOwnReleases);                   // control: the automatic off owes nothing
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                        // the operator's Stop
+        int hooked = 0;
+        if (when == "between") Interlock("TRANSMITTING", Theirs, "TUNE");
+        else transport.BeforeTheBytes = command =>
+        {
+            if (command != "transmit tune 0" || hooked++ > 0) return;
+            Interlock("TRANSMITTING", Theirs, "TUNE");
+        };
+        try
+        {
+            Drain();
+            if (when == "bytes") Assert.Equal(1, hooked);         // reached: the Stop's write was admitted
+            Assert.False(Rig.TuneKeyStranded, "control: another station's carrier ended our strand");
+            Assert.Equal(automaticSent, Sent("transmit tune 0"));   // nothing over their carrier
+            Assert.Equal(1, Rig.OwedOwnReleases);                // the Stop is owed
+            Interlock("READY", Theirs, "");
+            Drain();
+        }
+        finally { transport.BeforeTheBytes = null; }
+        Assert.Equal(automaticSent + 1, Sent("transmit tune 0"));   // sent once, at READY
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Assert.Equal(1, Sent("transmit tune 1"));               // never a tune ON
+    }
+
+    /// <summary>
     /// Codex's note: the automatic unkey's first item has run and its write is
     /// queued, then the operator presses Stop. Both drain before the radio
     /// says anything. One forced off goes, the operator's: the automatic write

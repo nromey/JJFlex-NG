@@ -413,7 +413,7 @@ namespace Radios.Tests
             Assert.Contains("EnqueueOwnKeyRelease();", flexBase.Substring(setter, end - setter));
 
             string tune = File.ReadAllText(Path.Combine(root, "Radios", "FlexBase.TuneAnswer.cs"));
-            Assert.Contains("else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite);", tune);
+            Assert.Contains("else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite, stopOnAStrand: stopOnAStrand);", tune);
 
             string main = File.ReadAllText(Path.Combine(root, "Radios", "FlexBase.MainThread.cs"));
             int stop = main.IndexOf("private void stopCW()", StringComparison.Ordinal);
