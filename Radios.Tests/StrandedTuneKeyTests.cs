@@ -2271,6 +2271,80 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(1, Sent("transmit tune 0"));
     }
 
+    /// <summary>
+    /// Codex's replay (stranded recheck 8, the blocker): the automatic unkey is
+    /// admitted while an earlier write holds the transport's write gate. Round 8
+    /// took the reader's dispatch gate before the write and held it while the
+    /// transport waited, unbounded, for that earlier writer, so a complete
+    /// newer report (our handle on the microphone, another client's tune, the
+    /// radio letting go) could not be dispatched, and when the writer let go the
+    /// off went out on the frozen TUNE. Now the dispatch gate is let go before
+    /// any wait for the write gate: the reader dispatches the report while the
+    /// unkey waits, and the unkey's question at its bytes, under both gates,
+    /// refuses it. "TUNE" is the positive control: the same report unchanged,
+    /// one forced off, and the unkey took at READY.
+    /// </summary>
+    [Theory]
+    [InlineData("MIC")]
+    [InlineData("foreign")]
+    [InlineData("READY")]
+    [InlineData("TUNE")]
+    public void Review8_ReaderCannotDispatchWhileAutomaticOffWaitsForBusyWriteGate(string report)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.Single(_unkeying);                             // control: its source confirmed
+        var transport = _c.F.Vendor.Transport;
+        var writeGate = (CommandWriteGate)typeof(CommandCommunicationBase).GetField("_writeGate", Any)!.GetValue(transport)!;
+        using var admitted = new System.Threading.ManualResetEventSlim();
+        transport.BeforeTheBytes = command => { if (command == "transmit tune 0") admitted.Set(); };
+        writeGate.Enter(false);                               // an earlier write holds the write gate
+        bool gateHeld = true;
+        System.Threading.Tasks.Task? drain = null;
+        try
+        {
+            drain = System.Threading.Tasks.Task.Run(Drain);
+            Assert.True(admitted.Wait(TimeSpan.FromSeconds(10)), "reached: the automatic unkey was admitted and is at the write gate");
+            using var started = new System.Threading.ManualResetEventSlim();
+            var reader = System.Threading.Tasks.Task.Run(() =>
+            {
+                started.Set();
+                switch (report)
+                {
+                    case "MIC": Interlock("TRANSMITTING", Ours, "MIC"); break;
+                    case "foreign": Interlock("TRANSMITTING", Theirs, "TUNE"); break;
+                    case "READY": TheRadioLetsGo(); break;
+                    default: Interlock("TRANSMITTING", Ours, "TUNE"); break;
+                }
+            });
+            Assert.True(started.Wait(TimeSpan.FromSeconds(10)), "control: the reader started");
+            Assert.True(reader.Wait(TimeSpan.FromSeconds(2)),
+                "the reader dispatches the radio's report while the automatic unkey only waits for the busy writer");
+            Assert.False(drain.IsCompleted, "control: the automatic unkey is still waiting for the write gate");
+            Assert.Equal(0, Sent("transmit tune 0"));
+            writeGate.Exit();
+            gateHeld = false;
+            Assert.True(drain.Wait(TimeSpan.FromSeconds(10)), "the automatic unkey finished once the write gate was free");
+        }
+        finally
+        {
+            transport.BeforeTheBytes = null;
+            if (gateHeld) writeGate.Exit();
+            drain?.Wait(TimeSpan.FromSeconds(10));
+        }
+        Assert.Equal(0, Rig.OwedOwnReleases);                 // the automatic off owes nothing
+        if (report != "TUNE")
+        {
+            Assert.Equal(0, Sent("transmit tune 0"));         // never on the frozen TUNE
+            Assert.False(Rig.TuneKeyStranded, "control: the report ended the strand");
+            return;
+        }
+        Assert.Equal(1, Sent("transmit tune 0"));             // the unchanged report: one forced off
+        TheRadioLetsGo();
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+    }
+
     /// <summary>The same window with another station's key: their carrier refuses the automatic unkey at its bytes, and it is not owed.</summary>
     [Fact]
     public void Another_stations_key_at_the_unkeys_bytes_refuses_it_and_owes_nothing()

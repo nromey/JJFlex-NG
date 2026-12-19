@@ -378,8 +378,9 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     - **What holds it, and for how long.** One write: its in-memory `AtTheBytes`
       question and the hand-off of one line to the stream (AutoFlush, so the
       socket send, which returns once the kernel has buffered it). Never the
-      dispatch gate's wait, and nothing else is taken under it. Callers' setters
-      only queue and never take it.
+      dispatch gate's wait, and nothing else is taken under it, except the one
+      no-wait try of reports held at the bytes (below). Callers' setters only
+      queue and never take it.
     - **Who goes next (corrected 2026-11-06, Codex's R2 on the rulings round).**
       This entry first said every write, the kill included, waits for at most one
       line. With a plain semaphore that was false: an OFF queued behind ordinary
@@ -416,6 +417,27 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       OFF's three-thread schedule (R2), the J10 retry against a new run (R1), and
       `The_write_gate_is_still_patched_into_the_vendor_transport`, which also pins
       this entry).
+    - **Reports held at the bytes (2026-12-18, #1452 repair round 9).** For ONE
+      app caller, a stranded tune key's automatic unkey, the decision and the
+      bytes must be one moment for the radio's reports. Inside
+      `CommandWritePin.HoldReportsAtTheBytes()` (a thread scope, the nested
+      `CommandWritePin.ReportsHold`, with `ReportsHoldNow` and the pin's internal
+      `HeldRefusal`), a pinned write: takes `ConnectionSync` in `AdmitWrite`,
+      bounded, and keeps it once admitted; in `EnterWriteGate`
+      (`HoldReportsForTheBytes`) takes the write gate at once when it is free, or
+      else lets `ConnectionSync` go FIRST, waits for the write gate with no
+      dispatch gate held, and then only TRIES `ConnectionSync` (no wait); asks
+      `AdmitAtTheBytes` and runs its writer under both; and `ExitWriteGate` lets
+      both go. A dispatch gate not had, at admission or at the bytes, refuses the
+      write (never the unkey's contention fallback) and is recorded as
+      `Contention`, so the app may ask again; an asynchronous write in the scope
+      is refused (`EnterWriteGateAsync`). **This is the one write that holds the
+      reader across its socket hand-off**, one line; nothing ever waits for
+      `ConnectionSync` while holding the write gate. Every other write, the
+      operator's releases and the emergency kill included, is unchanged. The
+      adapters are untouched: all of it is in `CommandConnection.cs`. Pinned by
+      `Radios.Tests/StrandedTuneKeyTests` (Codex's busy-writer rows, the split
+      reader at the bytes and the paused reader).
     - **Re-apply after an upgrade.** Merge, never blind-copy. Each adapter's write
       must take the gate after `AdmitWrite` and before its writer, ask
       `AdmitAtTheBytes` under it, and report to the pin only after releasing it.

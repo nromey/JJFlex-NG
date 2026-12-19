@@ -135,6 +135,108 @@ public sealed class CommandWritePin : IDisposable
         }
     }
 
+    // JJFlex patch: write order (MIGRATION.md item 25), reports held at the bytes
+    // (#1452 repair round 9). For ONE app caller, a stranded tune key's automatic
+    // unkey: its decision and its bytes must be one moment for the radio's
+    // reports, so a pinned write in this scope holds the transport's dispatch gate
+    // (ConnectionSync) from its admission question, through its question at the
+    // bytes, to its writer's return, and NEVER while it waits for an earlier
+    // writer. The order, in the adapter's Write:
+    //   1. AdmitWrite takes the dispatch gate, bounded by SerializeBound, asks the
+    //      pin's predicate and, admitted, keeps it.
+    //   2. EnterWriteGate: the write gate free, it is taken at once and both are
+    //      held. Busy, the dispatch gate is let go FIRST, the write gate waited
+    //      for with no dispatch gate held, and then the dispatch gate only TRIED,
+    //      with no wait.
+    //   3. AdmitAtTheBytes asks the pin's question at the bytes under both; the
+    //      writer runs under both; ExitWriteGate lets both go.
+    // Never a wait for the dispatch gate while the write gate is held, so no
+    // reader can be frozen behind an earlier writer. A dispatch gate not had,
+    // at the admission within the bound or at the bytes at once, refuses the
+    // write (fails closed, never the unkey's contention fallback) and is noted as
+    // contention, so the caller can ask again. Every other write is unchanged.
+    [ThreadStatic] private static ReportsHold? _reportsHold;
+
+    /// <summary>JJFlex patch: write order (MIGRATION.md item 25). The scope holding reports at the bytes on this thread, or null.</summary>
+    internal static ReportsHold? ReportsHoldNow => _reportsHold;
+
+    /// <summary>
+    /// JJFlex patch: write order (MIGRATION.md item 25), #1452 repair round 9.
+    /// Until Dispose, this thread's pinned writes hold the transport's dispatch
+    /// gate from their admission question to their writer's return, and never
+    /// while waiting for the write gate (see the order above). A write whose
+    /// reports cannot be held still is refused and noted as contention. Only for
+    /// a decision that must agree with the radio's last line at its bytes.
+    /// </summary>
+    public static ReportsHold HoldReportsAtTheBytes() => new ReportsHold();
+
+    /// <summary>JJFlex patch: write order (MIGRATION.md item 25). See <see cref="HoldReportsAtTheBytes"/>. One thread's scope; its outcome for the caller's trace.</summary>
+    public sealed class ReportsHold : IDisposable
+    {
+        private readonly ReportsHold? _outer;
+        private bool _disposed;
+        private object? _held;
+
+        internal ReportsHold()
+        {
+            _outer = _reportsHold;
+            _reportsHold = this;
+        }
+
+        /// <summary>Why a write in this scope was refused because a report was being dispatched, or null: the caller may ask again.</summary>
+        public string? Contention { get; private set; }
+
+        /// <summary>A write in this scope waited for the adapter's write gate, holding no dispatch gate, for <see cref="WriteGateWait"/>.</summary>
+        public bool WaitedForTheWriteGate { get; private set; }
+
+        /// <summary>How long a write in this scope waited for the adapter's write gate.</summary>
+        public TimeSpan WriteGateWait { get; private set; }
+
+        /// <summary>A write in this scope reached its bytes holding the dispatch gate.</summary>
+        public bool HeldAtTheBytes { get; private set; }
+
+        internal bool Holds(object sync) => ReferenceEquals(_held, sync);
+
+        internal bool Holding => _held != null;
+
+        /// <summary>Keep <paramref name="sync"/>, entered once more by this thread: held once, however often entered.</summary>
+        internal void Hold(object sync)
+        {
+            if (_held != null) System.Threading.Monitor.Exit(sync);
+            else _held = sync;
+        }
+
+        /// <summary>Let the dispatch gate this scope holds go.</summary>
+        internal void Release()
+        {
+            var held = _held;
+            _held = null;
+            if (held != null) System.Threading.Monitor.Exit(held);
+        }
+
+        internal void NoteContention(string why) => Contention ??= why;
+
+        internal void NoteWaited(TimeSpan waited)
+        {
+            WaitedForTheWriteGate = true;
+            WriteGateWait = waited;
+        }
+
+        internal void NoteHeldAtTheBytes() => HeldAtTheBytes = true;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            // A safety net: an adapter that left before its write gate never let it go.
+            Release();
+            _reportsHold = _outer;
+        }
+    }
+
+    /// <summary>JJFlex patch: write order (MIGRATION.md item 25). Why this write may not reach its bytes, set at the write gate for a write whose reports are held; null otherwise.</summary>
+    internal string? HeldRefusal { get; set; }
+
     /// <summary>The first refusal of a write under this pin, or null.</summary>
     public string? Refusal { get; private set; }
 
@@ -288,7 +390,10 @@ public abstract class CommandCommunicationBase : ICommandCommunication
     // kernel has buffered the line). Never the dispatch gate's wait: AdmitWrite's
     // question under ConnectionSync, bounded by SerializeBound, is asked BEFORE
     // this gate is taken, and nothing is taken while it is held. The refusal and
-    // delivery callbacks run after it is released.
+    // delivery callbacks run after it is released. One exception, with no wait:
+    // a write whose reports are held at the bytes (#1452 repair round 9,
+    // CommandWritePin.HoldReportsAtTheBytes) TRIES ConnectionSync under it, and
+    // refuses itself when that is not free at once.
     //
     // WHO GOES NEXT (rulings round two, Codex's R2): an URGENT write, a forced OFF
     // (Radio.SendMoxOff and SendTuneOff, marked with CommandWritePin.UrgentWrites),
@@ -302,16 +407,82 @@ public abstract class CommandCommunicationBase : ICommandCommunication
     private readonly CommandWriteGate _writeGate = new CommandWriteGate();
 
     /// <summary>JJFlex patch: write order (MIGRATION.md item 25). Take the write gate, an urgent write first.</summary>
-    protected void EnterWriteGate() => _writeGate.Enter(CommandWritePin.UrgentNow);
+    protected void EnterWriteGate()
+    {
+        var pin = CommandWritePin.Current;
+        var hold = CommandWritePin.ReportsHoldNow;
+        if (pin != null) pin.HeldRefusal = null;
+        if (pin == null || hold == null)
+        {
+            _writeGate.Enter(CommandWritePin.UrgentNow);
+            return;
+        }
+        HoldReportsForTheBytes(pin, hold, CommandWritePin.UrgentNow);
+    }
+
+    /// <summary>
+    /// JJFlex patch: write order (MIGRATION.md item 25), reports held at the
+    /// bytes (#1452 repair round 9). The write gate for a write in a
+    /// <see cref="CommandWritePin.HoldReportsAtTheBytes"/> scope: taken with the
+    /// dispatch gate admission kept when it is free; otherwise the dispatch gate
+    /// is let go before the write gate is waited for, and then only tried. Not
+    /// had, or the pinned connection no longer current, the write is refused at
+    /// its bytes (<see cref="AdmitAtTheBytes"/>).
+    /// </summary>
+    private void HoldReportsForTheBytes(CommandWritePin pin, CommandWritePin.ReportsHold hold, bool urgent)
+    {
+        if (!(hold.Holds(ConnectionSync) && _writeGate.TryEnter(urgent)))
+        {
+            // Never wait for an earlier writer holding the dispatch gate: the
+            // reader dispatches the radio's reports meanwhile.
+            hold.Release();
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            _writeGate.Enter(urgent);
+            hold.NoteWaited(System.Diagnostics.Stopwatch.GetElapsedTime(start));
+            // Under the write gate the dispatch gate is only tried, never waited for.
+            if (!System.Threading.Monitor.TryEnter(ConnectionSync))
+            {
+                pin.HeldRefusal = "the radio's reports could not be held still: a report was being dispatched when its bytes were reached";
+                hold.NoteContention(pin.HeldRefusal);
+                return;
+            }
+            hold.Hold(ConnectionSync);
+        }
+        hold.NoteHeldAtTheBytes();
+        if (!ReferenceEquals(CurrentConnection, pin.Connection) || pin.Connection.State != CommandConnectionState.Connected)
+            pin.HeldRefusal = "the command connection it was pinned to has changed or ended";
+    }
 
     /// <summary>JJFlex patch: write order (MIGRATION.md item 25). Take the write gate off the caller's thread.</summary>
-    protected System.Threading.Tasks.Task EnterWriteGateAsync() =>
+    protected System.Threading.Tasks.Task EnterWriteGateAsync()
+    {
+        // Reports held at the bytes (#1452 repair round 9) need the writing
+        // thread to keep the dispatch gate to its writer's return, which an
+        // asynchronous write cannot: let it go here, on the caller's thread, and
+        // refuse that write at its bytes.
+        var pin = CommandWritePin.Current;
+        if (pin != null)
+        {
+            var hold = CommandWritePin.ReportsHoldNow;
+            pin.HeldRefusal = null;
+            if (hold != null)
+            {
+                hold.Release();
+                pin.HeldRefusal = "an asynchronous write cannot hold the radio's reports still at its bytes";
+            }
+        }
         // Urgency read, and an urgent waiter registered, on the caller's thread,
         // before any wait is handed off (rulings round three, Codex's F2).
-        _writeGate.EnterAsync(CommandWritePin.UrgentNow);
+        return _writeGate.EnterAsync(CommandWritePin.UrgentNow);
+    }
 
-    /// <summary>JJFlex patch: write order (MIGRATION.md item 25). Let the write gate go.</summary>
-    protected void ExitWriteGate() => _writeGate.Exit();
+    /// <summary>JJFlex patch: write order (MIGRATION.md item 25). Let the write gate go, and the dispatch gate held for reports at the bytes first.</summary>
+    protected void ExitWriteGate()
+    {
+        var hold = CommandWritePin.ReportsHoldNow;
+        if (hold != null && hold.Holds(ConnectionSync)) hold.Release();
+        _writeGate.Exit();
+    }
 
     /// <summary>
     /// JJFlex patch: write order (MIGRATION.md item 25). Called UNDER the write
@@ -325,10 +496,21 @@ public abstract class CommandCommunicationBase : ICommandCommunication
     protected static bool AdmitAtTheBytes(CommandWritePin? pin, out string? why)
     {
         why = null;
+        // Reports held at the bytes (#1452 repair round 9): not held, nothing is asked.
+        if (pin?.HeldRefusal is string held)
+        {
+            why = held;
+            return false;
+        }
         var question = pin?.AtTheBytes;
         if (question == null) return true;
         try { why = question(); }
-        catch (Exception ex) { why = pin!.SendWhenUnconfirmed ? null : "the write's own check at the bytes failed (" + ex.Message + ")"; }
+        catch (Exception ex)
+        {
+            // A write whose reports are held at the bytes fails closed (#1452 repair round 9).
+            why = pin!.SendWhenUnconfirmed && CommandWritePin.ReportsHoldNow == null ? null
+                : "the write's own check at the bytes failed (" + ex.Message + ")";
+        }
         return why == null;
     }
 
@@ -374,32 +556,52 @@ public abstract class CommandCommunicationBase : ICommandCommunication
             return false;
         }
         var predicate = pin.Predicate;
-        if (predicate != null)
+        // JJFlex patch: write order (MIGRATION.md item 25), reports held at the
+        // bytes (#1452 repair round 9): such a write takes the dispatch gate here
+        // even with no predicate, refuses on contention, and, admitted, keeps it.
+        var hold = CommandWritePin.ReportsHoldNow;
+        if (predicate != null || hold != null)
         {
             string? why;
             if (!System.Threading.Monitor.TryEnter(ConnectionSync, CommandWritePin.SerializeBound))
             {
+                if (hold != null)
+                {
+                    why = "the radio's reports could not be held still: a report was being dispatched when it was admitted";
+                    hold.NoteContention(why);
+                }
                 // An unkey of our own carrier is never refused by contention: it asks
                 // its question without the gate, and only a positive answer refuses.
-                if (pin.SendWhenUnconfirmed)
+                else if (pin.SendWhenUnconfirmed)
                 {
-                    try { why = predicate(); }
+                    try { why = predicate!(); }
                     catch { why = null; }
                 }
                 else why = "the radio's reports could not be read in time to confirm the write";
             }
             else
             {
+                bool keep = false;
                 try
                 {
                     // Under the gate the reader dispatches under: a report it has
                     // dispatched is seen, and none is dispatched while this decides.
                     why = !ReferenceEquals(CurrentConnection, target) || target.State != CommandConnectionState.Connected
                         ? "the command connection it was pinned to has changed or ended"
-                        : predicate();
+                        : predicate?.Invoke();
+                    keep = why == null && hold != null;
                 }
-                catch (Exception ex) { why = pin.SendWhenUnconfirmed ? null : "the write's own check failed (" + ex.Message + ")"; }
-                finally { System.Threading.Monitor.Exit(ConnectionSync); }
+                catch (Exception ex)
+                {
+                    why = pin.SendWhenUnconfirmed && hold == null ? null : "the write's own check failed (" + ex.Message + ")";
+                }
+                finally
+                {
+                    // Kept to the writer's return for reports held at the bytes;
+                    // EnterWriteGate lets it go before any wait for the write gate.
+                    if (keep) hold!.Hold(ConnectionSync);
+                    else System.Threading.Monitor.Exit(ConnectionSync);
+                }
             }
             if (why != null)
             {
