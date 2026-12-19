@@ -63,8 +63,8 @@ namespace Radios
     /// lockout used to judge the receive frequency with the selected slice's
     /// filter: a transmit slice outside the licence keyed, and one inside it
     /// was refused when the receive slice was outside.</para>
-    /// <para><b>The edges.</b> <see cref="Judge"/> and <see cref="Allows"/> judge
-    /// the edges they are given. <see cref="JudgeReason"/>, the judge the app runs,
+    /// <para><b>The edges.</b> <see cref="Allows"/> judges
+    /// the edges it is given. <see cref="JudgeReason"/>, the judge the app runs,
     /// gives them the radio's transmit filter for USB, LSB, Digital USB and Digital
     /// LSB, placed on the mode's side because FlexLib clamps
     /// <c>Radio.TXFilterLow</c> at 0 or above and so carries no side (repair
@@ -80,34 +80,6 @@ namespace Radios
     /// </remarks>
     public static class TransmitBandLockout
     {
-        /// <summary>
-        /// Which slice the lockout judges: the transmit slice when there is one
-        /// of ours with a frequency, otherwise the selected slice.
-        /// </summary>
-        /// <param name="transmit">The transmit slice's reading, or null when none of ours is designated.</param>
-        /// <param name="selectedHz">The selected slice's frequency (today's <c>GetRXFrequency</c>).</param>
-        /// <param name="selectedLow">The selected slice's filter low edge.</param>
-        /// <param name="selectedHigh">The selected slice's filter high edge.</param>
-        /// <param name="license">The operator's licence class.</param>
-        /// <param name="judgedSelected">True when there was no transmit slice to judge, so the selected slice was.</param>
-        /// <returns>True when transmitting is allowed.</returns>
-        public static bool Judge(TransmitSliceReading? transmit, ulong selectedHz, int selectedLow, int selectedHigh,
-                                 Bands.Licenses license, out bool judgedSelected)
-        {
-            if (transmit is { } t && t.Hz != 0UL)
-            {
-                judgedSelected = false;
-                if (!Allows(t.Hz, t.Mode, t.FilterLow, t.FilterHigh, license)) return false;
-                // Not established which of two frequencies the radio uses: both must pass (#1207),
-                // and a third (#1288 repair 5).
-                return (t.AlsoJudgeHz is not { } also || Allows(also, t.Mode, t.FilterLow, t.FilterHigh, license))
-                    && (t.ThirdJudgeHz is not { } third || Allows(third, t.Mode, t.FilterLow, t.FilterHigh, license));
-            }
-            judgedSelected = true;
-            // Exactly as before #1173: no mode, so today's arithmetic.
-            return Allows(selectedHz, null, selectedLow, selectedHigh, license);
-        }
-
         /// <summary>
         /// Whether a signal at <paramref name="carrierHz"/> in
         /// <paramref name="mode"/> with these filter edges lies wholly inside
@@ -240,8 +212,12 @@ namespace Radios
         }
 
         /// <summary>
-        /// <see cref="Judge"/>, returning WHY a transmission is refused (#1310),
-        /// and judging the mode as well as the frequency.
+        /// Whether transmitting is allowed, and WHY not when it is refused
+        /// (#1310), judging the mode as well as the frequency. The slice judged
+        /// is the transmit slice when there is one of ours with a frequency,
+        /// otherwise the selected slice. (A yes-or-no Judge that judged the
+        /// slice's own filter and no mode had no caller outside the tests and
+        /// is retired.)
         /// </summary>
         /// <param name="modeUnrecognised">True when the judged slice had a mode
         /// <see cref="KindOf"/> does not know, which was then judged on frequency
