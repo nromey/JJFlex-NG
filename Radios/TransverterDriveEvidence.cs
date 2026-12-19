@@ -330,11 +330,16 @@ namespace Radios
         /// <b>Told in one place: FlexLib's parse of the removal</b> (repair round
         /// seventeen, Codex's twentieth recheck, blocking 2), through
         /// <c>Radio.XvtrLifeEnding</c> (<see cref="InstallLifetimeHook"/>): the
-        /// moment the parser reads <c>in_use=0</c> for the index, before it
-        /// marks the object ended (<c>Xvtr.LifeEnded</c>), before the object
+        /// moment the parser reads <c>in_use=0</c> for the index, right AFTER it
+        /// marks the object ended (<c>Xvtr.EndLife</c>, so
+        /// <c>Xvtr.LifeEnded</c> already reads true here), before the object
         /// leaves FlexLib's list, and before any <c>XvtrRemoved</c> subscriber
         /// runs, the rig's own included; and for an index FlexLib's list does not
-        /// hold. Round sixteen told it from a holding claim's <c>XvtrRemoved</c>
+        /// hold. End, then tell: the object is unknown to the check before its
+        /// word ends, so neither can authorise a drive in between. (This said
+        /// "before it marks the object ended" until repair round eighteen,
+        /// Codex's twenty-first recheck; the code and MIGRATION.md item 35 have
+        /// always ended first.) Round sixteen told it from a holding claim's <c>XvtrRemoved</c>
         /// handler and again from <see cref="Received"/>, which closed the window
         /// only for subscribers after the claim's. A second telling for one
         /// removal is still a no-op while nothing has been said or recorded since.

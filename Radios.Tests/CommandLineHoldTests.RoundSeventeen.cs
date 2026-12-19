@@ -238,7 +238,7 @@ public sealed partial class CommandLineHoldTests
         var connection = Connection(c);
         const string command = "slice tune 6 21.200000";
         var asked = new List<Asked>();
-        c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+        c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB tx=0");
         var six = radio.FindSliceByIndex(6);
         PropertyChangedEventHandler inside = (_, e) =>
             asked.Add(new Asked("inside its status, at " + e.PropertyName, Send(radio, command), Ask(Line(connection, command))));
@@ -292,7 +292,7 @@ public sealed partial class CommandLineHoldTests
             if (e.PropertyName != "SliceList" || radio.FindSliceByIndex(6) != null) return;
             asked.Add(new Asked("SliceList", Send(radio, command), Ask(Line(connection, command))));
         };
-        c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+        c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB tx=0");
         if (subscriberFirst) { radio.SliceRemoved += onRemoved; radio.PropertyChanged += onList; }
         try
         {
@@ -536,14 +536,16 @@ public sealed partial class CommandLineHoldTests
         {
             if (writtenKey) IntoTheWrittenKeyPhase(c, held);
             // Status before the creating command's reply: known at its status.
-            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+            // Its statuses say tx=0 outright (repair round eighteen): a receive
+            // slice is one the radio reported as receive, never FlexLib's default.
+            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB tx=0");
             Assert.False(radio.FindSliceByIndex(6).FirstStatusPending);
             Assert.NotEqual(0, Send(radio, "slice tune 6 21.200000"));
             // Reply before the status: an index FlexLib does not hold yet is unknown and refused while held (round fifteen's rule, unchanged)...
             Assert.Null(radio.FindSliceByIndex(7));
             Assert.Equal(0, Send(radio, "slice tune 7 21.200000"));
             // ...and goes once its status arrives.
-            c.F.Vendor.Status("slice 7 in_use=1 RF_frequency=7.100000 mode=LSB");
+            c.F.Vendor.Status("slice 7 in_use=1 RF_frequency=7.100000 mode=LSB tx=0");
             Assert.NotEqual(0, Send(radio, "slice tune 7 21.200000"));
         }
         finally { c.F.Rig.Transmit = false; Drain(c); }
@@ -612,8 +614,9 @@ public sealed partial class CommandLineHoldTests
         Assert.False(x.LifeEnded);
         c.F.Vendor.Status("xvtr 3 in_use=0");
         Assert.True(x.LifeEnded);
-        // A first status is the radio's word whatever keys it carries (another client's slice is often
-        // first heard of by a partial line); only a waveform_status line, applied to no field, leaves it unknown.
+        // Any first status ends the first-status mark (another client's slice is often first heard of by
+        // a partial line); only a waveform_status line, applied to no field, leaves it pending. Since repair
+        // round eighteen that mark no longer makes a field known: each field waits for its own key.
         c.F.Vendor.Status("slice 5 RF_frequency=14.100000");
         Assert.False(radio.FindSliceByIndex(5).FirstStatusPending);
         c.F.Vendor.Status("slice 4 waveform_status test");

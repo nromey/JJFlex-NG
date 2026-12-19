@@ -285,8 +285,23 @@ namespace Radios.Tests.StationConnect
             typeof(Slice).GetField("_demodMode", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(slice, mode);
             // A slice from a status is unlocked; the setter refuses a locked one.
             typeof(Slice).GetField("_lock", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(slice, false);
+            // A slice as the radio's full status leaves it (#1444, repair round
+            // eighteen): a real slice's full line carries tx, RF_frequency,
+            // txant and client_handle, so the radio has reported all four, and
+            // the values set here and poked later model that word. A test that
+            // needs a field unknown takes it away with MarkReported.
+            MarkReported(slice, SliceReported.Designation | SliceReported.Frequency | SliceReported.TransmitAntenna | SliceReported.Owner);
             return slice;
         }
+
+        /// <summary>
+        /// Set which safety fields the radio has positively reported for
+        /// <paramref name="slice"/> in its life (FlexLib's
+        /// <see cref="Slice.Reported"/>, MIGRATION.md item 35), for a slice this
+        /// fixture built without a status line.
+        /// </summary>
+        public static void MarkReported(Slice slice, SliceReported reported) =>
+            typeof(Slice).GetField("_reported", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(slice, (int)reported);
 
         /// <summary>Assign the vendor's frequency cache directly: what
         /// Slice.Freq's setter does before it sends — a value that is only

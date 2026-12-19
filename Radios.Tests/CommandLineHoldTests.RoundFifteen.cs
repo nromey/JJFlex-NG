@@ -412,8 +412,10 @@ public sealed partial class CommandLineHoldTests
             Assert.NotNull(Ask(Line(connection, "xvtr set 2 max_power=4.00")));
             Assert.Null(Ask(Line(connection, "xvtr set 2 max_power=3.00")));
 
-            // A slice the radio adds: a receive slice's tune goes anywhere.
-            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+            // A slice the radio adds: a receive slice's tune goes anywhere. Its
+            // statuses say tx=0 outright (repair round eighteen): a receive slice
+            // is one the radio reported as receive, never FlexLib's default.
+            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB tx=0");
             var six = radio.SliceList.Single(s => s.Index == 6);
             Assert.Same(six, SliceRoster(held.Claim).Single(s => s.Index == 6));
             Assert.Null(Ask(Line(connection, "slice tune 6 7.100000")));
@@ -426,7 +428,7 @@ public sealed partial class CommandLineHoldTests
             Assert.DoesNotContain(SliceRoster(held.Claim), s => s.Index == 6);
             Assert.NotNull(Ask(Line(connection, "slice tune 6 14.200000")));
             // Re-created as a receive slice: the roster holds the new one, not the old designation.
-            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB tx=0");
             var again = radio.SliceList.Single(s => s.Index == 6);
             Assert.NotSame(six, again);
             Assert.Same(again, SliceRoster(held.Claim).Single(s => s.Index == 6));

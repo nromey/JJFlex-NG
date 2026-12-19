@@ -683,7 +683,16 @@ public sealed class CheckPowerClaim
             // slice with no full status yet, or one in the middle of a status, is
             // unknown, so its tune is refused while held, as for an index FlexLib
             // does not hold. Lock-free: a sequence read before and after.
-            if (!SettledRead(slice, s => !s.IsTransmitSlice || FlexBase.TransmitSliceTuneStaysInBandOn(s, mhz, connection), out bool goes))
+            // Only what the radio has positively reported (repair round
+            // eighteen, Codex's twenty-first recheck): its designation, and for
+            // a transmit slice its frequency too. A field the radio has not
+            // reported holds FlexLib's default (receive, 0 MHz), which is not
+            // the radio's word, and the radio's first line for a slice is often
+            // partial.
+            if (!SettledRead(slice, SliceReported.Designation,
+                    s => !s.IsTransmitSlice
+                         || (s.Reported & SliceReported.Frequency) != 0 && FlexBase.TransmitSliceTuneStaysInBandOn(s, mhz, connection),
+                    out bool goes))
                 return PowerRoute.TransmitSliceToAnotherBand;
             return goes ? null : PowerRoute.TransmitSliceToAnotherBand;
         }
@@ -706,8 +715,25 @@ public sealed class CheckPowerClaim
     /// being applied on this thread, by a subscriber inside it, never finishes
     /// here, and is refused).
     /// </summary>
-    internal static bool SettledRead<T>(Slice slice, Func<Slice, T> read, out T value)
+    /// <remarks>
+    /// Repair round eighteen (Codex's twenty-first recheck): a settled status
+    /// is not enough. Every field the hold reads must also be one the radio
+    /// has positively reported in this object's life
+    /// (<see cref="Slice.Reported"/>); <paramref name="needed"/> names them,
+    /// and a field the reading reads only on some branch (a transmit slice's
+    /// frequency, another transmit slice's owner) is tested inside
+    /// <paramref name="read"/> against the same settled
+    /// <see cref="Slice.Reported"/>. The designation is always needed: every
+    /// question the hold asks of a slice starts from it, so the overload with
+    /// no <paramref name="needed"/> asks for it.
+    /// </remarks>
+    internal static bool SettledRead<T>(Slice slice, Func<Slice, T> read, out T value) =>
+        SettledRead(slice, SliceReported.Designation, read, out value);
+
+    /// <summary><see cref="SettledRead{T}(Slice, Func{Slice, T}, out T)"/>, needing every field in <paramref name="needed"/> to be the radio's reported word.</summary>
+    internal static bool SettledRead<T>(Slice slice, SliceReported needed, Func<Slice, T> read, out T value)
     {
+        needed |= SliceReported.Designation;
         for (int attempt = 0; attempt < 8; attempt++)
         {
             if (attempt > 0) Thread.SpinWait(32);
@@ -716,8 +742,14 @@ public sealed class CheckPowerClaim
                 if (slice.LifeEnded || slice.FirstStatusPending && !slice.StatusBeingApplied) break;
                 continue;
             }
-            value = read(slice);
-            if (StatusUnchanged(slice, seq)) return true;
+            // A field the radio has not reported is unknown however settled the
+            // object is: its value is FlexLib's default, or an optimistic cache.
+            // The evidence changes only inside a status, so this is the same
+            // settled status the reading below sees.
+            bool known = (slice.Reported & needed) == needed;
+            value = known ? read(slice) : default!;
+            if (!StatusUnchanged(slice, seq)) continue;
+            return known;
         }
         value = default!;
         return false;
@@ -1435,10 +1467,13 @@ public sealed class CheckPowerClaim
         if (slice == null || antenna == null) return "the check's transmit route is no longer recorded";
         // One settled status of the route's slice (repair round seventeen): its
         // antenna and its designation read from the same status, never half of
-        // one, and never from a slice FlexLib has ended.
-        if (!SettledRead(slice, s => (s.TXAnt, s.IsTransmitSlice), out var routeNow))
+        // one, and never from a slice FlexLib has ended. Both must be the
+        // radio's reported word in this object's life (repair round eighteen):
+        // a default or an optimistic cache never asserts the route.
+        if (!SettledRead(slice, SliceReported.Designation | SliceReported.TransmitAntenna, s => (s.TXAnt, s.IsTransmitSlice), out var routeNow))
             return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture)
-                + ", which holds the check's route, " + (slice.LifeEnded ? "has been removed" : "has no settled status to read");
+                + ", which holds the check's route, " + (slice.LifeEnded ? "has been removed"
+                    : "has no settled status to read, or the radio has not reported its designation and transmit antenna");
         var (txAnt, transmits) = routeNow;
         if (!string.Equals(txAnt, antenna, StringComparison.Ordinal))
             return "slice " + slice.Index.ToString(CultureInfo.InvariantCulture) + " now transmits on " + txAnt
@@ -1485,11 +1520,19 @@ public sealed class CheckPowerClaim
             // radio is creating as the transmit slice read as receive until its
             // status finished. Unknown is refused, as unproven is below.
             if (other.LifeEnded) continue;   // ended by FlexLib: no longer a slice of the radio's
-            if (!SettledRead(other, s => (s.IsTransmitSlice, s.ClientHandle), out var otherNow))
+            // Its designation the radio's reported word (repair round eighteen):
+            // FlexLib's default is receive, and the radio's first line for a
+            // slice often carries no tx key at all.
+            if (!SettledRead(other, SliceReported.Designation, s => (s.IsTransmitSlice, s.ClientHandle, s.Reported), out var otherNow))
                 return "slice " + other.Index.ToString(CultureInfo.InvariantCulture)
-                    + "'s designation is not yet known (its status has not settled), so the transmitter may no longer be on " + where;
-            var (otherTransmits, otherHandle) = otherNow;
+                    + "'s designation is not yet known (its status has not settled, or the radio has not reported it), so the transmitter may no longer be on " + where;
+            var (otherTransmits, otherHandle, otherReported) = otherNow;
             if (!otherTransmits) continue;
+            // Another client's only if this object's owner is the radio's
+            // reported word too (repair round eighteen): the cached handle
+            // defaults to zero, and a status applied outside the parser never
+            // makes it known.
+            if ((otherReported & SliceReported.Owner) == 0) otherHandle = 0;
             // Another client's own transmit slice is ordinary MultiFlex (each
             // GUI client designates one); only ours moves our transmitter.
             // Another client's only on positive evidence (repair round seven):
