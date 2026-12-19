@@ -1168,11 +1168,13 @@ namespace JJFlexWpf.Dialogs
             };
 
             // The forwarding and port sentences read ONE decision (#1065,
-            // repair 2): the flag and both ports from the same source object
-            // and the same pair, and how fresh that evidence is. Only a
-            // current list is said as what SmartLink sees now; evidence a
-            // current list no longer backs says only that, and a radio no
-            // list ever described gets no SmartLink sentence at all.
+            // repairs 2 and 3): the flag and both ports from one immutable
+            // record of a SmartLink list (never the connected radio object's
+            // fields), and what state that evidence is in. Only a current list
+            // is said as what SmartLink sees now. A current list that left the
+            // radio out, and no current list at all, are told apart and say
+            // only that; a radio no list ever described gets no SmartLink
+            // sentence at all.
             var reachable = _rig.RadioReachablePorts;
             switch (reachable.Evidence)
             {
@@ -1191,8 +1193,11 @@ namespace JJFlexWpf.Dialogs
                                 : Lexicon.Get("settings.network.reachability.port_none"))));
                     }
                     break;
-                case ReachabilityEvidence.LastReported:
+                case ReachabilityEvidence.OmittedFromCurrentList:
                     parts.Add(Lexicon.Get("settings.network.reachability.not_listed_now"));
+                    break;
+                case ReachabilityEvidence.NoCurrentList:
+                    parts.Add(Lexicon.Get("settings.network.reachability.no_current_list"));
                     break;
                 default:
                     break;

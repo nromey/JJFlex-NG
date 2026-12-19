@@ -116,107 +116,170 @@ namespace Radios
         }
 
         /// <summary>
-        /// The pair a source object says the radio is reachable on: the
-        /// manual pair when that SAME object's forwarding flag is on, the UPnP
-        /// pair when it is not, read through <see cref="RadioPortReport.FromRadio"/>.
-        /// The one pair rule behind both <see cref="ReachableUdpPortFor"/> and
+        /// The pair a source object says the radio is reachable on, by the
+        /// one pair rule (<see cref="ReachablePairOf(RadioPortReport, bool)"/>)
+        /// over <see cref="RadioPortReport.FromRadio"/>. Behind
+        /// <see cref="ReachableUdpPortFor"/>, the connection's own readout.
+        /// </summary>
+        private static AdvertisedPortPair ReachablePairOf(Radio source) =>
+            ReachablePairOf(RadioPortReport.FromRadio(source), source.IsPortForwardOn);
+
+        /// <summary>
+        /// THE pair rule, in one place: the manual pair when the forwarding
+        /// flag that came with the report is on, the UPnP pair when it is off.
+        /// Shared by <see cref="ReachableUdpPortFor"/> and
         /// <see cref="ReachablePortsFor"/>.
         /// </summary>
-        private static AdvertisedPortPair ReachablePairOf(Radio source)
-        {
-            RadioPortReport report = RadioPortReport.FromRadio(source);
-            return source.IsPortForwardOn ? report.Manual : report.Upnp;
-        }
+        private static AdvertisedPortPair ReachablePairOf(RadioPortReport report, bool forwardingOn) =>
+            forwardingOn ? report.Manual : report.Upnp;
+
+        /// <summary>
+        /// The list's own report of a bank record: its parsed pairs when the
+        /// record carries them (<see cref="SmartLinkAdvertised.Ports"/>),
+        /// otherwise its kept pair attributed by the record's own flag and
+        /// punch, as <see cref="RadioPortReport.FromRadio"/> attributes a
+        /// kept pair.
+        /// </summary>
+        private static RadioPortReport ReportOf(SmartLinkAdvertised record) =>
+            record.Ports != null
+                ? RadioPortReport.FromAdvertised(record.Ports)
+                : RadioPortReport.FromKeptPair(record.TlsPort, record.UdpPort, record.PortForwardOn, record.RequiresHolePunch);
 
         /// <summary>
         /// What the Settings Network tab may say about a way in from the
-        /// internet for the connected radio (#1065, repair 2): ONE decision.
-        /// The forwarding flag, the TCP port and the UDP port all come from
-        /// the SAME source object and the same usable pair, and the answer
-        /// says how fresh that evidence is. The tab reads only this.
+        /// internet for the connected radio (#1065): ONE decision, read from
+        /// ONE immutable record of a SmartLink list. The forwarding flag, the
+        /// TCP port and the UDP port all come from that record and the same
+        /// usable pair, and the answer says what state the evidence is in.
+        /// The tab reads only this.
         /// </summary>
-        /// <param name="radio">The connected radio object.</param>
-        /// <param name="bankedWan">The WAN bank's SmartLink object for the
-        /// same serial (<see cref="findWanEntry"/>), or null when the bank
-        /// holds none.</param>
+        /// <param name="radio">The connected radio object. Consulted ONLY for
+        /// whether a list ever described it (a SmartLink object, or a local
+        /// object a list was folded into); never for a flag or a port.</param>
+        /// <param name="banked">THE record: the WAN bank sighting's snapshot
+        /// for the same serial (<see cref="RigData.Advertised"/> of the entry
+        /// <see cref="findWanEntry"/> returns), or null when the bank holds
+        /// none. Taken once, when the list that wrote the entry was banked:
+        /// the flag, the kept pair and the parsed pairs, all from that list's
+        /// radio object at that moment, and never written again.</param>
         /// <param name="bankedCurrent">Whether the list that wrote that bank
         /// entry is still the session's current knowledge
         /// (<see cref="RigData.StillCurrent"/>), as
         /// <see cref="findCurrentWanRadio"/> asks it.</param>
+        /// <param name="smartLinkAnsweredWithoutIt">SmartLink's lists ANSWERED
+        /// on their live connections and none names the radio
+        /// (<see cref="NetworkIdentityInfo.SmartLinkAnsweredWithout"/>, the
+        /// picker card's meaning). False when no list has answered: a dropped
+        /// session, or a reconnected one whose list has not arrived.</param>
         /// <remarks>
-        /// <para><b>Why the round 1 readout was not enough.</b> The tab took
-        /// the forwarding flag and TCP from the connected object and UDP from
-        /// <see cref="ReachableUdpPortFor"/>, which may read the bank instead.
-        /// A local radio no list had yet described, with a current bank entry
-        /// holding a forwarded pair, therefore read "SmartLink does not see a
-        /// forwarded port" beside the bank's UDP port. And a local radio a
-        /// list HAD described keeps that list's <c>AdvertisedPorts</c> and
-        /// flag after a fresh list omits it (the ghost sweep removes only
-        /// SmartLink objects), so the tab still said "SmartLink sees a
-        /// forwarded port" while the current list said the radio was gone.
-        /// A local object's <c>AdvertisedPorts</c> is therefore never a
-        /// freshness check; only the bank's sighting is.</para>
+        /// <para><b>Why the record and not a radio object (repair 3).</b>
+        /// Repair 2 read the flag and ports from the CONNECTED SmartLink
+        /// object while the bank said whether a list was current, and in
+        /// ordinary use those are two objects describing two lists. When the
+        /// operator chooses SmartLink, the connect takes the bank's object for
+        /// the radio; every later list banks a NEW object and folds its fields
+        /// into the picker's row (the local object on a dual-homed radio, the
+        /// first list's object on a SmartLink-only one), so the connected
+        /// object keeps the old list's flag and pair while the bank vouches
+        /// that a list is current. A SmartLink attempt also rewrites the
+        /// connected object's kept ports in place when it dials a UPnP pair
+        /// beside a listed manual one. The bank's own record has neither
+        /// problem: it is built once per banked list and nothing writes it.
+        /// The connection's own method and ports stay with the SmartLink
+        /// connection diagnostic and its getters, unchanged.</para>
         /// <para><b>The rules.</b></para>
         /// <list type="bullet">
         /// <item>No radio: <see cref="ReachabilityEvidence.Unknown"/>.</item>
-        /// <item>A SmartLink connection: the connected object, with FlexLib's
-        /// own kept pair exactly as before (the connection diagnostic reads
-        /// the same fields; its range is not checked here, as before).
-        /// Current when the bank's entry for the radio is current, otherwise
-        /// last reported.</item>
-        /// <item>A local connection, when the bank holds a SmartLink object
-        /// for the radio: that object, current or last reported by its
-        /// sighting. The bank's object is preferred over the local object's
-        /// copied fields because only the bank knows whether its list is
-        /// still current.</item>
-        /// <item>A local connection a list once described, with nothing in
-        /// the bank: the local object's copied fields, last reported, never
-        /// current.</item>
-        /// <item>A local connection nothing ever described: unknown. Its UDP
-        /// field answers 4991 whatever it holds and is never read.</item>
+        /// <item>A bank record for the radio, on either kind of connection:
+        /// its flag and its usable pair; current when its list is current,
+        /// otherwise <see cref="ReachabilityEvidence.NoCurrentList"/> (the
+        /// picker's "last listed": a list carried it and is no longer the
+        /// session's current knowledge).</item>
+        /// <item>No bank record, and a list once described the connected
+        /// object: <see cref="ReachabilityEvidence.OmittedFromCurrentList"/>
+        /// when SmartLink has answered without it, otherwise
+        /// <see cref="ReachabilityEvidence.NoCurrentList"/>. No flag and no
+        /// port: the only thing left to read them from is a live object's
+        /// mutable fields, and the tab states neither in these states.</item>
+        /// <item>No bank record and nothing ever described the radio:
+        /// unknown. Its UDP field answers 4991 whatever it holds and is never
+        /// read.</item>
         /// </list>
-        /// <para>Outside the SmartLink connection, a pair is named only when
+        /// <para>A pair is named only when
         /// <see cref="AdvertisedPortPair.IsUsable"/> says the connect policy
-        /// would use it; otherwise both ports read 0, never one without the
-        /// other.</para>
+        /// would use it (repair 1); otherwise both ports read 0, never one
+        /// without the other. This now holds on a SmartLink connection too.</para>
         /// </remarks>
-        internal static ReachablePorts ReachablePortsFor(Radio? radio, Radio? bankedWan, bool bankedCurrent)
+        internal static ReachablePorts ReachablePortsFor(Radio? radio, SmartLinkAdvertised? banked,
+            bool bankedCurrent, bool smartLinkAnsweredWithoutIt)
         {
             if (radio == null) return ReachablePorts.None;
-            var freshness = bankedWan != null && bankedCurrent
-                ? ReachabilityEvidence.CurrentList
-                : ReachabilityEvidence.LastReported;
 
-            if (radio.IsWan)
-                return new ReachablePorts(freshness, radio.IsPortForwardOn, radio.PublicTlsPort, radio.PublicUdpPort);
+            if (banked != null)
+            {
+                var evidence = bankedCurrent ? ReachabilityEvidence.CurrentList : ReachabilityEvidence.NoCurrentList;
+                AdvertisedPortPair pair = ReachablePairOf(ReportOf(banked), banked.PortForwardOn);
+                return pair.IsUsable
+                    ? new ReachablePorts(evidence, banked.PortForwardOn, pair.TlsPort, pair.UdpPort)
+                    : new ReachablePorts(evidence, banked.PortForwardOn, 0, 0);
+            }
 
-            Radio? source = bankedWan != null && (bankedWan.AdvertisedPorts != null || bankedWan.IsWan)
-                ? bankedWan
-                : radio.AdvertisedPorts != null ? radio : null;
-            if (source == null) return ReachablePorts.None;
-            if (!ReferenceEquals(source, bankedWan)) freshness = ReachabilityEvidence.LastReported;
-
-            AdvertisedPortPair pair = ReachablePairOf(source);
-            return pair.IsUsable
-                ? new ReachablePorts(freshness, source.IsPortForwardOn, pair.TlsPort, pair.UdpPort)
-                : new ReachablePorts(freshness, source.IsPortForwardOn, 0, 0);
+            bool described = radio.IsWan || radio.AdvertisedPorts != null;
+            if (!described) return ReachablePorts.None;
+            return new ReachablePorts(
+                smartLinkAnsweredWithoutIt ? ReachabilityEvidence.OmittedFromCurrentList : ReachabilityEvidence.NoCurrentList,
+                false, 0, 0);
         }
 
         /// <summary>
-        /// <see cref="ReachablePortsFor"/> for the connected radio, with the
-        /// bank's entry for its serial and whether that entry's list is still
-        /// current, read together. What the Settings Network tab reads, and
-        /// the only thing it reads for its forwarding and port sentences.
+        /// <see cref="ReachablePortsFor"/> for the connected radio: the bank's
+        /// record for its serial and whether that record's list is still
+        /// current, read together, then whether SmartLink has answered
+        /// without the radio. What the Settings Network tab reads, and the
+        /// only thing it reads for its forwarding and port sentences.
         /// </summary>
+        /// <remarks>The bank is read before the session lists, so a list that
+        /// lands between the two reads can only make the answer say less (no
+        /// current list), never vouch for a record it did not write.</remarks>
         public ReachablePorts RadioReachablePorts
         {
             get
             {
                 var radio = theRadio;
                 if (radio == null) return ReachablePorts.None;
-                Radio? banked = findWanEntry(radio.Serial, out var sighting);
-                bool current = banked != null && sighting != null && sighting.StillCurrent();
-                return ReachablePortsFor(radio, banked, current);
+                findWanEntry(radio.Serial, out var sighting);
+                SmartLinkAdvertised? record = sighting?.Advertised;
+                bool current = record != null && sighting!.StillCurrent();
+                return ReachablePortsFor(radio, record, current, SmartLinkAnsweredWithoutIt(radio.Serial));
+            }
+        }
+
+        /// <summary>
+        /// Whether SmartLink has answered without this radio, by the picker
+        /// card's own predicate (<see cref="NetworkIdentityInfo.SmartLinkAnsweredWithout"/>)
+        /// over every held session's list snapshot, read once. No account is
+        /// bound: the connected radio's account may be the one whose entry
+        /// just left the bank, so every live session must have answered and
+        /// none may name the radio. A session table that cannot be read is
+        /// not an answer.
+        /// </summary>
+        private static bool SmartLinkAnsweredWithoutIt(string serial)
+        {
+            try
+            {
+                var lists = new System.Collections.Generic.List<(string Account, SessionRadioListSnapshot List)>();
+                foreach (var session in SmartLinkServices.Coordinator.AllSessions)
+                {
+                    if (session == null) continue;
+                    lists.Add((session.AccountId ?? "", session.RadioListSnapshot));
+                }
+                return NetworkIdentityInfo.SmartLinkAnsweredWithout(serial, null, lists);
+            }
+            catch (System.Exception ex)
+            {
+                JJTrace.Tracing.TraceLine($"RadioReachablePorts: the session lists could not be read: {ex.Message}",
+                    System.Diagnostics.TraceLevel.Warning);
+                return false;
             }
         }
 
@@ -234,7 +297,7 @@ namespace Radios
         }
     }
 
-    /// <summary>How fresh the evidence behind <see cref="ReachablePorts"/> is.</summary>
+    /// <summary>What state the evidence behind <see cref="ReachablePorts"/> is in.</summary>
     public enum ReachabilityEvidence
     {
         /// <summary>Nothing describes the radio's way in: no SmartLink list
@@ -243,17 +306,22 @@ namespace Radios
         Unknown = 0,
         /// <summary>The account's current SmartLink list describes the radio.</summary>
         CurrentList = 1,
-        /// <summary>A list described the radio once, but no current list
-        /// does: the session dropped, or a fresh list omitted it. The ports
-        /// are what was last reported, not what is true now.</summary>
-        LastReported = 2,
+        /// <summary>A list described the radio, but no list is current to
+        /// say whether that still holds: the session dropped, or reconnected
+        /// and its new list has not arrived, or nothing has answered since
+        /// the bank was cleared. The picker card's "last listed".</summary>
+        NoCurrentList = 2,
+        /// <summary>SmartLink's lists have answered on their live
+        /// connections and none names the radio: a current list left it out.
+        /// The picker card's "not listed".</summary>
+        OmittedFromCurrentList = 3,
     }
 
     /// <summary>
     /// The Network tab's one piece of evidence about a way in from the
-    /// internet (#1065, repair 2): the forwarding flag and the port pair, all
-    /// from one source object, and how fresh that object's list is. A port
-    /// that is not known reads 0. Built only by
+    /// internet (#1065): the forwarding flag and the port pair, all from one
+    /// immutable record of a SmartLink list, and what state that evidence is
+    /// in. A port that is not known reads 0. Built only by
     /// <see cref="FlexBase.ReachablePortsFor"/>.
     /// </summary>
     public readonly record struct ReachablePorts(
