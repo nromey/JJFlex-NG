@@ -41,6 +41,12 @@ public sealed class SettingsConnectionFollowRealizedTests
         return radio;
     }
 
+    private static ReportingRadio Named(ReportingRadio radio, string nickname)
+    {
+        typeof(Radio).GetField("_nickname", Any)!.SetValue(radio.Radio, nickname);
+        return radio;
+    }
+
     private static void SetConnected(ReportingRadio radio, bool connected) =>
         typeof(FlexBase).GetField("_IsConnected", Any)!.SetValue(radio.Rig, connected);
 
@@ -183,6 +189,71 @@ public sealed class SettingsConnectionFollowRealizedTests
             Assert.Equal("", outcome.Ip);
             Assert.NotEqual("Shack", outcome.Name);
             Assert.False(outcome.Edited);
+        }
+        finally
+        {
+            CheckYourAudioDialog.RigSource = before;
+        }
+    }
+
+    /// <summary>
+    /// Repair 4, Codex's recheck: focus sits in the name box, nothing typed,
+    /// when Settings follows a different radio. The box must show the new
+    /// radio's name, not keep the old one's in a clean box (where the Apply
+    /// name button would then send it to the new radio). With the same radio,
+    /// a focused box is left alone, as before (the control).
+    /// </summary>
+    [Fact]
+    public void A_different_radio_s_name_replaces_the_old_one_in_a_clean_box_even_with_focus_in_it()
+    {
+        using var first = Named(RadioWithSerial("1234-5678", connected: true), "Attic");
+        using var second = Named(RadioWithSerial("9999-0000", connected: true), "Basement");
+        // A reconnect of the first radio: a new radio object, the same serial,
+        // and a name that differs only so a refill would be visible.
+        using var reconnected = Named(RadioWithSerial("1234-5678", connected: true), "Attic again");
+        var before = CheckYourAudioDialog.RigSource;
+
+        try
+        {
+            var outcome = UiThread.RunWithTimeout(() =>
+            {
+                var dialog = Open(first.Rig);
+                using var realized = RealizedDialog.Realize(dialog, Sweep.Strategy);
+                UiThread.Drain();
+                Assert.True(dialog.SelectTabByHeader("Radio Setup"), "no Radio Setup tab");
+                UiThread.Drain();
+                var name = Named<TextBox>(dialog, "SetupRadioNameBox");
+                string atOpen = name.Text;
+                Keyboard.Focus(name);
+                UiThread.Drain();
+                bool focused = name.IsKeyboardFocusWithin;
+
+                // Control first: a reconnect of the same radio is followed, focus
+                // in the box, nothing typed; the focused box is left alone.
+                CheckYourAudioDialog.RigSource = () => reconnected.Rig;
+                Notify(first, connected: false);
+                bool followedReconnect = ReferenceEquals(
+                    typeof(SettingsDialog).GetField("_rig", Any)!.GetValue(dialog), reconnected.Rig);
+                string sameRadio = name.Text;
+
+                // Then the main window holds the other radio.
+                CheckYourAudioDialog.RigSource = () => second.Rig;
+                Notify(reconnected, connected: true);
+                return (realized.LoadedFired, atOpen, focused, followedReconnect, sameRadio,
+                    StillFocused: name.IsKeyboardFocusWithin, After: name.Text,
+                    Edited: (bool)typeof(SettingsDialog).GetField("_setupNameEdited", Any)!.GetValue(dialog)!,
+                    Held: typeof(SettingsDialog).GetField("_rig", Any)!.GetValue(dialog));
+            }, TimeSpan.FromSeconds(60));
+
+            Assert.True(outcome.LoadedFired, "Loaded never fired, so Settings never started following and this proves nothing.");
+            Assert.True(outcome.focused, "focus never reached the name box, so the focused refill is not exercised");
+            Assert.Equal("Attic", outcome.atOpen);
+            Assert.True(outcome.followedReconnect, "Settings never followed the reconnect, so the control proves nothing");
+            Assert.Equal("Attic", outcome.sameRadio);
+            Assert.Same(second.Rig, outcome.Held);
+            Assert.True(outcome.StillFocused, "focus left the box, so the refill was not made with focus in it");
+            Assert.Equal("Basement", outcome.After);
+            Assert.False(outcome.Edited, "the refill was taken for typing");
         }
         finally
         {
