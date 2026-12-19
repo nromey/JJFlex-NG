@@ -855,6 +855,241 @@ public sealed class LayerEscapeTests : IDisposable
         Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
     }
 
+    // ---------------- Repair round 4, repair 1: a pending return to the opening frequency ----------------
+    //
+    // The layers recheck of repair round 3 (Codex's blocker): an acknowledged
+    // step away, a step back to the opening frequency, and Escape before that
+    // step's reply. The optimistic frequency equals the opening one, so Escape
+    // said "No tuning changes made" (or "No band changes made") and sent
+    // nothing, and a refusal of the return then left the radio on the first
+    // step. Escape may say unchanged or restored only when the radio is known
+    // to be back: it now waits on the return's own answer, and never writes it
+    // a second time. The band layer needs band memory on, so its step down
+    // returns to the saved opening frequency rather than the band's centre.
+
+    /// <summary>
+    /// A station for the round trip: the band layer with band memory on, so
+    /// Down after Up recalls the opening 14.100 MHz.
+    /// </summary>
+    private TuningDoorTargetTests.Station RoundTripStation(string layer)
+    {
+        var s = NewStation();
+        if (layer == "B")
+        {
+            s.Tuning.BandMemoryEnabled = true;
+            s.Tuning.BandMem = new BandMemory();
+        }
+        return s;
+    }
+
+    /// <summary>The layer's own step back: the coarse step down in T, a band down in B.</summary>
+    private static void MoveBack(KeyCommands commands, string layer) =>
+        Press(commands, layer == "T" ? Keys.Down | Keys.Control : Keys.Down);
+
+    /// <summary>
+    /// Open, step away (acknowledged), and step back to the opening frequency,
+    /// with the return still unanswered: two <c>slice tune</c> lines, the
+    /// second to 14.100 MHz, and the first step's frequency returned.
+    /// </summary>
+    private static (KeyCommands Commands, ulong Away) StepAwayAndBackPending(TuningDoorTargetTests.Station s, string layer)
+    {
+        var commands = OpenAndMove(s, layer);
+        ulong away = s.Tunes()[0].Hz;
+        MoveBack(commands, layer);
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+        Assert.Equal((0, 14_100_000UL), tunes[1]);              // the precondition: the step back IS to the opening frequency
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);          // optimistic: what the old shortcut read
+        Assert.Equal(away, (ulong)Math.Round(s.Slices[0].Freq * 1_000_000d));   // the radio's last word: still away
+        return (commands, away);
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_pending_return_to_the_opening_frequency_waits_for_its_answer_and_an_acceptance_is_said(string layer)
+    {
+        var s = RoundTripStation(layer);
+        var (commands, _) = StepAwayAndBackPending(s, layer);
+
+        string? atEscape = SpokenAfter(() => Press(commands, Keys.Escape));
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Null(atEscape);                                  // nothing claimed before the return is answered
+        Assert.Equal(2, s.Tunes().Count);                       // and never written a second time
+
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+        Assert.Equal(2, s.Tunes().Count);
+    }
+
+    /// <summary>Codex's T and B reproductions: the return refused after Escape.</summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_pending_return_to_the_opening_frequency_refused_after_escape_is_said_as_refused(string layer)
+    {
+        var s = RoundTripStation(layer);
+        var (commands, away) = StepAwayAndBackPending(s, layer);
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(2, s.Tunes().Count);
+
+        Assert.Equal(Outcome("settings.layer_restore.refused", layer), SpokenAfter(() => s.AnswerLastTune(ok: false)));
+        Assert.Equal(away, s.Rig.RXFrequency);                  // the radio stayed on the first step, as said
+        Assert.Equal(2, s.Tunes().Count);
+    }
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_pending_return_to_the_opening_frequency_with_no_answer_says_so_and_a_later_answer_is_still_said(string layer)
+    {
+        var s = RoundTripStation(layer);
+        var (commands, _) = StepAwayAndBackPending(s, layer);
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(Outcome("settings.layer_restore.no_answer", layer), SpokenAfterWaiting(s.ElapseWaits));
+        Assert.Equal(2, s.Tunes().Count);                       // no answer is never a reason to write again
+
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+        Assert.Equal(2, s.Tunes().Count);
+    }
+
+    /// <summary>
+    /// Both steps still on their way when Escape is pressed: the return is
+    /// the layer's latest request, so Escape waits on it and writes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void A_round_trip_with_both_steps_pending_waits_for_the_return_s_answer(string layer)
+    {
+        var s = RoundTripStation(layer);
+        var commands = Open(s, layer);
+        Move(commands, layer);
+        MoveBack(commands, layer);
+        var tunes = s.Tunes();
+        Assert.Equal(2, tunes.Count);
+        Assert.Equal((0, 14_100_000UL), tunes[1]);
+
+        Assert.Null(SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(2, s.Tunes().Count);
+        Answer(s, 0, ok: true);                                 // the step away, then the return
+        Assert.Equal(Restored(layer), SpokenAfter(() => Answer(s, 1, ok: true)));
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+    }
+
+    /// <summary>
+    /// The control: the return acknowledged BEFORE Escape is a known round
+    /// trip. Nothing more is written, and the layer says it changed nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_acknowledged_round_trip_writes_nothing_more_and_says_nothing_changed(string layer)
+    {
+        var s = RoundTripStation(layer);
+        var (commands, _) = StepAwayAndBackPending(s, layer);
+        s.AnswerLastTune(ok: true);
+
+        Assert.Equal(Nothing(layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(2, s.Tunes().Count);
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+    }
+
+    /// <summary>
+    /// An Unknown fate at the opening frequency is not "unchanged" either: a
+    /// step away, a step back to the opening frequency, and 64 more steps
+    /// every one refused with the opening frequency as the number the radio
+    /// kept. The return has been dropped from the table unanswered, so its
+    /// fate is Unknown; the slice reads the opening frequency, but nothing the
+    /// layer did is known to have put it there.
+    /// </summary>
+    [Fact]
+    public void A_return_of_unknown_fate_at_the_opening_frequency_is_not_said_as_unchanged()
+    {
+        var s = RoundTripStation("T");
+        var commands = Open(s, "T");
+        Move(commands, "T");
+        MoveBack(commands, "T");
+        var back = s.Rig.LastTuneRequestHere;
+        Assert.NotNull(back);
+        Assert.Equal(14_100_000UL, back!.Hz);
+        for (int i = 0; i < 64; i++) Move(commands, "T");
+        Assert.Equal(66, s.Tunes().Count);
+        Assert.Equal("Unknown", back.Fate.ToString());
+        for (int i = 2; i < 66; i++) Answer(s, i, ok: false, body: "14.100000");
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", "T"), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(66, s.Tunes().Count);
+    }
+
+    // FlexBase.AwaitAnswerTo, the wait on a request already made, directly.
+
+    /// <summary>One tuning-layer step, its request, and the answers told for it so far.</summary>
+    private static (FlexBase.TuneRequest Request, List<string> Told) OneStep(TuningDoorTargetTests.Station s)
+    {
+        var commands = Open(s, "T");
+        Move(commands, "T");
+        var request = s.Rig.LastTuneRequestHere;
+        Assert.NotNull(request);
+        return (request!, new List<string>());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Awaiting_a_request_already_answered_tells_its_answer_at_once_and_only_once(bool ok)
+    {
+        var s = NewStation();
+        var (request, told) = OneStep(s);
+        s.AnswerLastTune(ok);
+        Assert.Equal(ok ? "Accepted" : "Refused", request.Fate.ToString());
+
+        Assert.True(s.Rig.AwaitAnswerTo(request, (answer, _) => told.Add(answer.ToString())));
+        Assert.Equal(new[] { ok ? "Accepted" : "Refused" }, told);
+        s.ElapseWaits();
+        Thread.Sleep(50);                                       // a bound's continuation, had one been started
+        Assert.Single(told);
+        Assert.Single(s.Tunes());                               // nothing sent
+    }
+
+    [Fact]
+    public void Awaiting_a_pending_request_tells_its_own_reply_and_sends_nothing()
+    {
+        var s = NewStation();
+        var (request, told) = OneStep(s);
+
+        Assert.True(s.Rig.AwaitAnswerTo(request, (answer, tune) => told.Add(answer + " " + tune.Hz)));
+        Assert.Empty(told);
+        Assert.Single(s.Tunes());
+        s.AnswerLastTune(ok: true);
+        Assert.Equal(new[] { "Accepted " + request.Hz }, told);
+        Assert.Single(s.Tunes());
+    }
+
+    [Fact]
+    public void A_request_that_is_not_the_slice_s_latest_or_already_awaited_cannot_be_awaited()
+    {
+        var s = NewStation();
+        var commands = Open(s, "T");
+        Move(commands, "T");
+        var first = s.Rig.LastTuneRequestHere!;
+        Move(commands, "T");
+        var second = s.Rig.LastTuneRequestHere!;
+        var told = new List<string>();
+
+        Assert.False(s.Rig.AwaitAnswerTo(first, (answer, _) => told.Add("first " + answer)));
+        Assert.True(s.Rig.AwaitAnswerTo(second, (answer, _) => told.Add("second " + answer)));
+        Assert.False(s.Rig.AwaitAnswerTo(second, (answer, _) => told.Add("again " + answer)));
+        Answer(s, 0, ok: true);
+        Answer(s, 1, ok: false);
+        Assert.Equal(new[] { "second Refused" }, told);
+        Assert.Equal(2, s.Tunes().Count);
+    }
+
     // ---------------- Controls ----------------
 
     [Theory]

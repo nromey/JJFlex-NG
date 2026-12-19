@@ -46,13 +46,22 @@ namespace JJFlexWpf;
 /// on the layer's latest request still pending or accepted. A refused request
 /// never counts, and one whose fate is Unknown (dropped from the bounded
 /// table, or outstanding at a connection fall) never qualifies.</para>
+/// <para><b>Repair round 4, repair 1 (the layers recheck's blocker).</b> The
+/// slice READING the opening frequency is not the radio being back: the
+/// reading is optimistic. After an acknowledged step away, a step back still
+/// on its way read as "no change", and a refusal of it left the slice on the
+/// first step. So "unchanged" now needs every request of the layer's refused,
+/// or its latest acknowledged. A latest step back to the opening frequency
+/// still unanswered is waited on by its own answer
+/// (<see cref="FlexBase.AwaitAnswerTo"/>), never written again; one of
+/// Unknown fate leaves the slice where it is, as anywhere else.</para>
 /// </remarks>
 internal sealed class LayerFrequencyUndo
 {
     /// <summary>What became of the frequency on Escape.</summary>
     internal enum Back
     {
-        /// <summary>The layer moved nothing, or the slice is already where it opened: nothing written.</summary>
+        /// <summary>The layer moved nothing, or the radio has acknowledged it back where it opened: nothing written.</summary>
         Unchanged,
         /// <summary>The slice the layer opened on is no longer the one tuned: nothing written.</summary>
         TargetChanged,
@@ -133,7 +142,10 @@ internal sealed class LayerFrequencyUndo
     /// slice, the slice is still the one it opened on, and it is still on a
     /// frequency of the layer's latest request the radio has not refused, with
     /// no status report moving it and no tune of ours from another door since
-    /// the layer opened (repair round 3, repair 1).
+    /// the layer opened (repair round 3, repair 1). When the layer's latest
+    /// request is its own step back to the opening frequency, still
+    /// unanswered, waits on that step's answer and writes nothing (repair
+    /// round 4, repair 1).
     /// <paramref name="later"/> is called on the window's thread with the
     /// radio's answer when it is not known at once.
     /// </summary>
@@ -159,17 +171,69 @@ internal sealed class LayerFrequencyUndo
             return Back.MovedElsewhere;
         }
         ulong? now = _tuning.FrequencyOf(_target);
-        if (now == hz) return Back.Unchanged;
         // The layer's most recent request the radio has not refused, and whose
         // fate is known, must be what stands (repair round 3, repair 1).
         var latest = _own.FindLast(r => r.Fate != FlexBase.RequestFate.Refused);
-        if (now is not ulong n || latest == null || latest.Fate == FlexBase.RequestFate.Unknown || latest.Hz != n)
+        if (now == hz)
+        {
+            // Reading the opening frequency is not the radio being back
+            // (repair round 4, repair 1, the layers recheck's blocker): the
+            // reading is optimistic, so a step back that is still on its way
+            // reads as back before the radio has taken it, and a refusal of it
+            // then leaves the slice on the step before. Unchanged only when
+            // nothing of the layer's stands (every request refused) or its
+            // latest is acknowledged, which is the radio's own word.
+            if (latest == null || latest.Fate == FlexBase.RequestFate.Accepted) return Back.Unchanged;
+            if (latest.Fate == FlexBase.RequestFate.Unknown)
+            {
+                Tracing.TraceLine("LayerFrequencyUndo: the slice reads the opening " + hz + ", but the layer's latest"
+                    + " request (" + latest + ") can no longer be answered; left there", TraceLevel.Info);
+                return Back.MovedElsewhere;
+            }
+            // Pending, and to the opening frequency: its own answer says
+            // whether the radio is back. Never written a second time.
+            if (latest.Hz == hz) return AwaitReturn(latest, hz, later);
+            // Pending elsewhere though the slice reads the opening frequency:
+            // the radio may still take it, so the put-back is queued behind
+            // it, as for any step still on its way.
+        }
+        else if (now is not ulong n || latest == null || latest.Fate == FlexBase.RequestFate.Unknown || latest.Hz != n)
         {
             Tracing.TraceLine("LayerFrequencyUndo: the slice is on " + now + ", not the layer's latest request still"
                 + " pending or accepted (" + (latest?.ToString() ?? "none") + "); left there", TraceLevel.Info);
             return Back.MovedElsewhere;
         }
 
+        return Answered(hz, later, answered => _rig.TuneAwaitingAnswer(hz, _target, answered));
+    }
+
+    /// <summary>
+    /// The layer's latest request is its own step back to the opening
+    /// frequency, still unanswered (repair round 4, repair 1): wait on THAT
+    /// request's answer, sending nothing. Its acceptance is the frequency put
+    /// back, its refusal or silence the put-back's refusal or silence.
+    /// </summary>
+    private Back AwaitReturn(FlexBase.TuneRequest latest, ulong hz, Action<Back> later)
+    {
+        Tracing.TraceLine("LayerFrequencyUndo: the layer's latest request (" + latest + ") is its step back to the"
+            + " opening frequency; its own answer is awaited, nothing more is sent", TraceLevel.Info);
+        bool attached = true;
+        Back back = Answered(hz, later, answered => attached = _rig.AwaitAnswerTo(latest, answered));
+        if (attached) return back;
+        // Its answer can no longer be matched (a newer request, or forgotten):
+        // nothing vouches that the radio is back, and nothing is written.
+        Tracing.TraceLine("LayerFrequencyUndo: the step back's answer cannot be awaited; left there", TraceLevel.Info);
+        return Back.MovedElsewhere;
+    }
+
+    /// <summary>
+    /// Run <paramref name="ask"/>, which asks the rig for the answer to a
+    /// put-back (a new tune, or the layer's own step back already made), and
+    /// say what became of it: at once when it is known inside the call, else
+    /// later on the window's thread.
+    /// </summary>
+    private Back Answered(ulong hz, Action<Back> later, Action<Action<FlexBase.TuneAnswer, FlexBase.TypedTune>> ask)
+    {
         // An answer given inside the call (refused before sending) is said
         // with Escape; any other comes later, on the window's thread. One gate,
         // so an answer racing the call's return is neither lost nor said twice.
@@ -178,7 +242,7 @@ internal sealed class LayerFrequencyUndo
         bool sending = true;
         lock (gate)
         {
-            _rig.TuneAwaitingAnswer(hz, _target, (answer, tune) =>
+            ask((answer, tune) =>
             {
                 Back back = answer switch
                 {

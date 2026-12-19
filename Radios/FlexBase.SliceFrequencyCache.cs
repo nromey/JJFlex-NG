@@ -869,6 +869,73 @@ namespace Radios
             }
         }
 
+        /// <summary>
+        /// Be told the radio's answer to a request of ours ALREADY MADE, as
+        /// <see cref="TuneAwaitingAnswer"/> tells the answer to a new one, and
+        /// send nothing (#1429, the steps 6 to 8 repair round 4, repair 1). A
+        /// JJ key layer whose latest step went back to the frequency it opened
+        /// on, and is still unanswered when Escape is pressed, waits on that
+        /// step's own answer instead of claiming "no change" or writing the
+        /// same tune a second time.
+        /// </summary>
+        /// <remarks>
+        /// <para>The request must be this rig's latest on its slice (a newer one
+        /// would supersede the waiter anyway), and nobody else may already be
+        /// waiting on it. A request already answered is told at once, inside
+        /// the call, exactly once even when its reply races the call: the
+        /// waiter is put up first, the fate read after, and whichever of this
+        /// call and the reply takes the waiter down tells it.</para>
+        /// <para>The no-answer bound is the typed tune's
+        /// (<see cref="TypedTuneNoAnswerMs"/>), from this call; NoAnswerYet is
+        /// told once and the wait goes on, as for any waiter. The answer comes
+        /// with a <see cref="TypedTune"/> made now, so
+        /// <see cref="TypedTune.WhyNoLongerCurrent"/> checks the radio,
+        /// connection, slice, request and selection as of this call.</para>
+        /// </remarks>
+        /// <returns>False, and nothing is ever told, when the request is not
+        /// the slice's latest, another waiter already waits on it, or its fate
+        /// is <see cref="RequestFate.Unknown"/>: its answer can no longer be
+        /// matched. True when an answer has been or will be told.</returns>
+        public bool AwaitAnswerTo(TuneRequest request, System.Action<TuneAnswer, TypedTune> answered)
+        {
+            if (request == null) throw new System.ArgumentNullException(nameof(request));
+            if (answered == null) throw new System.ArgumentNullException(nameof(answered));
+            var slice = request.Slice;
+            if (request.Fate == RequestFate.Unknown || LatestTuneRequest(slice) != request.Id) return false;
+            var typed = new TypedTune(this, answered) { Slice = slice, RequestId = request.Id, Hz = request.Hz };
+            lock (_tuneWaiters)
+            {
+                if (_tuneWaiters.TryGetValue(slice, out var w) && w.Id == request.Id) return false;
+                _tuneWaiters[slice] = new TuneWaiter(request.Id, typed);
+            }
+            // Settled before the waiter stood, or racing it: AnswerTune settles
+            // the fate BEFORE it looks for a waiter, so a fate still Pending
+            // here means its answer will find this waiter.
+            var fate = request.Fate;
+            if (fate != RequestFate.Pending)
+            {
+                bool mine;
+                lock (_tuneWaiters)
+                {
+                    mine = _tuneWaiters.TryGetValue(slice, out var w) && ReferenceEquals(w.Typed, typed);
+                    if (mine) _tuneWaiters.Remove(slice);
+                }
+                if (fate == RequestFate.Unknown) return false;   // forgotten: nothing will answer it
+                if (mine)
+                {
+                    var answer = fate == RequestFate.Accepted ? TuneAnswer.Accepted : TuneAnswer.Refused;
+                    Tracing.TraceLine("AwaitAnswerTo: slice " + slice.Letter + ", request " + request.Id
+                        + " was already answered: " + answer, System.Diagnostics.TraceLevel.Info);
+                    TellTuneAnswer(typed, answer);
+                }
+                return true;
+            }
+            Tracing.TraceLine("AwaitAnswerTo: waiting on slice " + slice.Letter + "'s " + request
+                + "; nothing more is sent", System.Diagnostics.TraceLevel.Info);
+            NoAnswerAfter(slice, request.Id, TypedTuneNoAnswerMs);
+            return true;
+        }
+
         /// <summary>RequestTune takes the typed tune this thread brought, if any: once.</summary>
         private static TypedTune TakeTuneAnswer()
         {
