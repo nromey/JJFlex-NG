@@ -4308,7 +4308,11 @@ Module globals
             ' earcons -- and a blind user has no evidence the app is doing anything.
             ' The form also gives the attempt a cancel target while it runs.
             Radios.ConnectionProfiler.Current = New Radios.ConnectionProfiler()
-            ShowConnectingFormOnOwnThread(_autoConnectConfig.RadioName, Radios.ConnectionProfiler.Current)
+            ' This route closes the window itself, onto the shell when the
+            ' operator cancels (CloseStartupConnectingWindow), so a cancelled
+            ' window waits for that rather than for a ceiling (repair 1).
+            ShowConnectingFormOnOwnThread(_autoConnectConfig.RadioName, Radios.ConnectionProfiler.Current,
+                                          routeClosesIt:=True)
             Dim startupAttempt = _connectAttempt
 
             NewRigControl("startup auto-connect")
@@ -4350,29 +4354,23 @@ Module globals
                 Return AutoConnectStartupResult.Connected
             End If
 
-            ' Deliberately NOT CloseConnectingWindowOntoTheShell (#545). The
-            ' successor here is the Auto-Connect Failed dialog, not the shell,
-            ' and showing the shell first would fire its OnShown - whose
-            ' FocusHome, 250 ms later, would pull activation out of that modal
-            ' on the same thread. This close still lets the foreground fall
-            ' for the moment before the dialog takes it; that gap is in the
-            ' task register, and its fix is to raise the dialog first.
-            _connectingForm?.CloseForm()
-            _connectingForm = Nothing
-            ' Its attempt ends with its window (repair round 8, Codex's re-check
-            ' of round 7): a Try Again installs its new rig before its own
-            ' window exists, and a callback of this window still in flight must
-            ' find its attempt retired, not current, by then.
-            _connectAttempt = Nothing
-
             ' A SmartLink sign-in the operator cancelled is not a failure
             ' (#1244): "Login cancelled" has been said, and a box titled
             ' Auto-Connect Failed, saying the radio is not available, would
             ' contradict it. The same landing as that box's own Cancel.
             ' Nor is Escape on the Connecting window (#1436, repair round 2):
             ' the walk ended because the operator asked it to, and says so in
-            ' no box and no sentence.
-            If startupAttempt.Cancelled OrElse startupRig.SignInCancelledByOperator OrElse startupRig.CancelRequested OrElse startupRig.SmartLinkLegCancelled Then
+            ' no box and no sentence. Decided BEFORE the window closes (repair
+            ' 1), because it decides where the window closes onto.
+            Dim endedByOperator = Radios.ConnectingCancelClose.StartupConnectEndedByOperator(
+                startupAttempt.Cancelled, startupRig.SignInCancelledByOperator, startupRig.CancelRequested, startupRig.SmartLinkLegCancelled)
+            ' Its attempt ends with its window (repair round 8, Codex's re-check
+            ' of round 7): a Try Again installs its new rig before its own
+            ' window exists, and a callback of this window still in flight must
+            ' find its attempt retired, not current, by then.
+            CloseStartupConnectingWindow(endedByOperator, "startup auto-connect")
+
+            If endedByOperator Then
                 Tracing.TraceLine($"TryAutoConnectOnStartup: the operator cancelled the {If(startupRig.SignInCancelledByOperator, "SmartLink sign-in", "connect")}; no failure box", TraceLevel.Info)
                 _connectAttempt = Nothing
                 RigControl.Dispose()
@@ -4402,7 +4400,8 @@ Module globals
                         If tierRaised Then Tracing.TraceLine("startup auto-connect: trying again under the raised tier", TraceLevel.Info)
                         NewRigControl("startup auto-connect, try again")
                         Radios.ConnectionProfiler.Current = New Radios.ConnectionProfiler()
-                        ShowConnectingFormOnOwnThread(_autoConnectConfig.RadioName, Radios.ConnectionProfiler.Current)
+                        ShowConnectingFormOnOwnThread(_autoConnectConfig.RadioName, Radios.ConnectionProfiler.Current,
+                                                      routeClosesIt:=True)   ' as above (repair 1)
                         Dim tryAgainAttempt = _connectAttempt
                         Dim tryAgainRig = RigControl
                         connected = False
@@ -4413,11 +4412,13 @@ Module globals
                             ' Stays up through the open, as above.
                             Return AutoConnectStartupResult.Connected
                         End If
-                        _connectingForm?.CloseForm()
-                        _connectingForm = Nothing
-                        _connectAttempt = Nothing   ' retired with its window, as above (repair round 8)
-                        ' As above (#1244, #1436): the operator cancelled the sign-in or the connect.
-                        If tryAgainAttempt.Cancelled OrElse tryAgainRig.SignInCancelledByOperator OrElse tryAgainRig.CancelRequested OrElse tryAgainRig.SmartLinkLegCancelled Then
+                        ' As above (#1244, #1436): the operator cancelled the sign-in or
+                        ' the connect, decided before the window closes (repair 1); the
+                        ' attempt is retired with its window, as above (repair round 8).
+                        Dim tryAgainEndedByOperator = Radios.ConnectingCancelClose.StartupConnectEndedByOperator(
+                            tryAgainAttempt.Cancelled, tryAgainRig.SignInCancelledByOperator, tryAgainRig.CancelRequested, tryAgainRig.SmartLinkLegCancelled)
+                        CloseStartupConnectingWindow(tryAgainEndedByOperator, "startup auto-connect, try again")
+                        If tryAgainEndedByOperator Then
                             Tracing.TraceLine($"TryAutoConnectOnStartup: try again ended by the operator cancelling the {If(tryAgainRig.SignInCancelledByOperator, "SmartLink sign-in", "connect")}", TraceLevel.Info)
                             _connectAttempt = Nothing
                             RigControl.Dispose()
@@ -4672,7 +4673,8 @@ Module globals
     End Function
 
     Private Sub ShowConnectingFormOnOwnThread(radioName As String, profiler As Radios.ConnectionProfiler,
-                                              Optional lead As String = Nothing)
+                                              Optional lead As String = Nothing,
+                                              Optional routeClosesIt As Boolean = False)
         Dim ready As New Threading.ManualResetEventSlim(False)
         ' A new window is a new attempt (repair round 4): its Escape cancels
         ' the attempt first, so a rig not yet built, or built after it, is
@@ -4722,7 +4724,7 @@ Module globals
         _connectingFormThread = New Threading.Thread(
             Sub()
                 Try
-                    Dim form = New ConnectingForm(radioName, cancelCallback, profiler, lead, ownerHandle)
+                    Dim form = New ConnectingForm(radioName, cancelCallback, profiler, lead, ownerHandle, routeClosesIt)
                     AddHandler form.Shown, Sub(sender, e) ready.Set()
                     _connectingForm = form
                     Application.Run(form)
@@ -4796,6 +4798,42 @@ Module globals
 
         Tracing.TraceLine($"CloseConnectingWindow ({why}): closing the Connecting window onto the shell", TraceLevel.Info)
         form.CloseForm()
+    End Sub
+
+    ''' <summary>
+    ''' Close a startup auto-connect's Connecting window (or its Try Again's)
+    ''' when the walk ended without a connection, onto the window that comes
+    ''' next (repair 1). The successor is <see cref="Radios.ConnectingCancelClose.StartupSuccessor"/>'s.
+    ''' </summary>
+    ''' <remarks>
+    ''' <para><b>Cancelled by the operator: onto the shell.</b> Nothing else of
+    ''' ours follows a cancel, and the shell is still hidden here, so the plain
+    ''' close this route used to make destroyed a window with no owner and the
+    ''' foreground fell to whatever was behind the app. The window was made
+    ''' with routeClosesIt, so a cancelled one waits for this close rather than
+    ''' closing itself on a ceiling first.</para>
+    ''' <para><b>A genuine failure: the plain close, exactly as before</b>, then
+    ''' the dialog that follows, BEFORE the shell is shown (see
+    ''' <see cref="CloseConnectingWindowOntoTheShell"/>'s remarks, #545).</para>
+    ''' <para>Every exit of this sub closes the window: a window made with
+    ''' routeClosesIt has no ceiling of its own after a cancel.</para>
+    ''' </remarks>
+    Private Sub CloseStartupConnectingWindow(endedByOperator As Boolean, why As String)
+        If Radios.ConnectingCancelClose.StartupSuccessor(endedByOperator) = Radios.StartupCloseSuccessor.TheShell Then
+            Dim form = _connectingForm
+            Try
+                CloseConnectingWindowOntoTheShell(why & ", cancelled by the operator")
+            Catch ex As Exception
+                Tracing.TraceLine($"CloseStartupConnectingWindow ({why}): closing onto the shell failed, closing plainly: {ex.Message}", TraceLevel.Error)
+                form?.CloseForm()
+                _connectingForm = Nothing
+                _connectAttempt = Nothing
+            End Try
+            Return
+        End If
+        _connectingForm?.CloseForm()
+        _connectingForm = Nothing
+        _connectAttempt = Nothing
     End Sub
 
     Private Sub wpfRadioFoundHandler(sender As Object, e As FlexBase.RigData)

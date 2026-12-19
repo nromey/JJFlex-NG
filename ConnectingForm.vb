@@ -81,6 +81,15 @@ Public Class ConnectingForm
     ''' window: the shell adopts it mid-connect, and a cancel waits for that
     ''' before it closes (<see cref="Radios.ConnectingCancelClose"/>).</summary>
     Private ReadOnly _ownerExpected As Boolean
+    ''' <summary>True when the route that raised this window closes it itself
+    ''' onto its successor once a cancelled connect unwinds (startup
+    ''' auto-connect and its Try Again): a cancel then waits for the owner with
+    ''' no ceiling (<see cref="Radios.ConnectingCancelClose.CloseNow"/>).</summary>
+    Private ReadOnly _routeClosesIt As Boolean
+    ''' <summary>True once a won cancel's own timer has decided to close. Any
+    ''' other close gesture before that (the X, Alt+F4) waits for it, so it
+    ''' cannot destroy the window before the shell owns it.</summary>
+    Private _cancelCloseDue As Boolean = False
 
     Private Const EscalationIntervalMs As Integer = 60_000      ' 60 s
     Private Const AutoCancelCeilingMs As Integer = 300_000       ' 5 min
@@ -109,10 +118,12 @@ Public Class ConnectingForm
     ''' relationship underneath has no such rule.
     ''' </param>
     Public Sub New(radioName As String, cancelCallback As Func(Of Boolean), profiler As Radios.ConnectionProfiler,
-                   Optional lead As String = Nothing, Optional ownerHandle As IntPtr = Nothing)
+                   Optional lead As String = Nothing, Optional ownerHandle As IntPtr = Nothing,
+                   Optional routeClosesIt As Boolean = False)
         ' Before anything can create the handle: CreateParams reads it.
         _ownerHandle = ownerHandle
         _ownerExpected = ownerHandle = IntPtr.Zero AndAlso cancelCallback IsNot Nothing
+        _routeClosesIt = routeClosesIt
         _radioName = If(radioName, Radios.Lexicon.Get("connect.connecting.default_radio_name"))
         _cancelCallback = cancelCallback
         _profiler = profiler
@@ -634,6 +645,16 @@ Public Class ConnectingForm
             RequestCancel(Radios.Lexicon.Get("connect.connecting.cancelled"))
             Return
         End If
+        ' A second close gesture after a won cancel, before the cancel's own
+        ' timer has decided to close (repair 1): it waits for that timer, which
+        ' closes onto the shell once the shell owns this window. Let through, it
+        ' destroyed the window at once, with no owner to hand the foreground to.
+        If _cancelHandled AndAlso Not _programmaticClose AndAlso Not _cancelCloseDue _
+           AndAlso e.CloseReason = CloseReason.UserClosing Then
+            e.Cancel = True
+            Tracing.TraceLine("ConnectingForm: a second close after the cancel; it closes with the cancel, once the shell owns this window", TraceLevel.Info)
+            Return
+        End If
         MyBase.OnFormClosing(e)
         If e.Cancel Then Return
 
@@ -679,17 +700,20 @@ Public Class ConnectingForm
 
     Private Sub HandForegroundToOwner()
         If Not IsHandleCreated Then Return
-        If _ownerHandle = IntPtr.Zero Then
-            ' Said, because silence here read on the bench as a hand-over that
-            ' had happened: this line in a trace is a foreground that fell to
-            ' another application.
-            Tracing.TraceLine("ConnectingForm: closing with no owner - the foreground will fall wherever Windows puts it", TraceLevel.Warning)
-            Return
-        End If
 
+        ' The foreground first (repair 1): with it elsewhere, this close moves
+        ' nothing, owner or not, and the line below says only what it knows.
         Dim foreground = GetForegroundWindow()
         If foreground <> Handle Then
             Tracing.TraceLine($"ConnectingForm: closing without the foreground (it is on 0x{foreground.ToInt64():X}); leaving it where it is", TraceLevel.Info)
+            Return
+        End If
+
+        If _ownerHandle = IntPtr.Zero Then
+            ' Said, because silence here read on the bench as a hand-over that
+            ' had happened. This window holds the foreground and has no owner
+            ' to hand it to, so Windows chooses the next window itself.
+            Tracing.TraceLine("ConnectingForm: closing with no owner while holding the foreground - Windows chooses where the foreground goes", TraceLevel.Warning)
             Return
         End If
 
@@ -808,8 +832,10 @@ Public Class ConnectingForm
                                             Return
                                         End If
                                         Dim waited = Environment.TickCount64 - cancelledAt
-                                        Dim owned = _ownerHandle <> IntPtr.Zero
-                                        If Not Radios.ConnectingCancelClose.CloseNow(_ownerExpected, owned, waited) Then
+                                        ' Owned AND shown: a handle alone says nothing
+                                        ' about whether the owner can take the foreground.
+                                        Dim owned = _ownerHandle <> IntPtr.Zero AndAlso IsWindowVisible(_ownerHandle)
+                                        If Not Radios.ConnectingCancelClose.CloseNow(_ownerExpected, owned, waited, _routeClosesIt) Then
                                             If Not waitingForOwner Then
                                                 waitingForOwner = True
                                                 closeTimer.Interval = Radios.ConnectingCancelClose.RecheckMs
@@ -825,6 +851,7 @@ Public Class ConnectingForm
                                         End If
                                         closeTimer.Stop()
                                         closeTimer.Dispose()
+                                        _cancelCloseDue = True
                                         Try : Close() : Catch : End Try
                                     End Sub
         closeTimer.Start()

@@ -37,7 +37,47 @@ namespace Radios
         /// the shell had a window, so the shell will adopt it.</param>
         /// <param name="owned">The window has an owner now.</param>
         /// <param name="msSinceCancel">Time since the cancel won.</param>
-        public static bool CloseNow(bool ownerExpected, bool owned, long msSinceCancel) =>
-            !ownerExpected || owned || msSinceCancel >= OwnerWaitCeilingMs;
+        /// <param name="routeClosesIt">The route that raised the window closes
+        /// it itself onto its successor once the cancelled connect unwinds
+        /// (startup auto-connect and its Try Again, repair 1): there the shell
+        /// is not shown until the walk returns, so the ceiling would close the
+        /// window onto nobody first. Such a window waits for its owner with no
+        /// ceiling; the route's own close is the way out.</param>
+        public static bool CloseNow(bool ownerExpected, bool owned, long msSinceCancel, bool routeClosesIt = false) =>
+            !ownerExpected || owned || (!routeClosesIt && msSinceCancel >= OwnerWaitCeilingMs);
+
+        /// <summary>
+        /// Whether a startup auto-connect (or its Try Again) ended because the
+        /// operator asked it to: Escape on the Connecting window, a SmartLink
+        /// sign-in they cancelled, or a cancel the rig or its SmartLink leg
+        /// heard (#1244, #1436). The ONE answer both the window's close and the
+        /// route's "cancelled, no failure box" decision read, so they cannot
+        /// disagree.
+        /// </summary>
+        public static bool StartupConnectEndedByOperator(bool attemptCancelled, bool signInCancelled,
+                                                         bool cancelRequested, bool smartLinkLegCancelled) =>
+            attemptCancelled || signInCancelled || cancelRequested || smartLinkLegCancelled;
+
+        /// <summary>
+        /// Where the foreground goes when a startup auto-connect's Connecting
+        /// window closes without a connection (repair 1). Cancelled by the
+        /// operator: the shell, shown and made the owner first, because nothing
+        /// else of ours follows. Failed: the dialog that follows a failure (the
+        /// Auto-Connect Failed dialog or the SmartLink tier offer; after a Try
+        /// Again, the tier offer or the radio picker), which must come up
+        /// BEFORE the shell is shown (#545: the shell's arrival would pull
+        /// activation out of that modal), so that close stays plain, unchanged.
+        /// </summary>
+        public static StartupCloseSuccessor StartupSuccessor(bool endedByOperator) =>
+            endedByOperator ? StartupCloseSuccessor.TheShell : StartupCloseSuccessor.TheFailureDialog;
+    }
+
+    /// <summary>What a startup auto-connect's Connecting window closes onto.</summary>
+    public enum StartupCloseSuccessor
+    {
+        /// <summary>The operator cancelled: close onto the shell.</summary>
+        TheShell,
+        /// <summary>A genuine failure: the dialog that follows it comes before the shell.</summary>
+        TheFailureDialog,
     }
 }

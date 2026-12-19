@@ -79,9 +79,12 @@ namespace Radios.Tests
             string globals = File.ReadAllText(Path.Combine(root, "globals.vb"));
             string startup = Member(globals, "Private Function TryAutoConnectOnStartup() As AutoConnectStartupResult", "End Function");
             // Each plain close of a failed window retires its attempt at once.
-            string[] closes = startup.Split("_connectingForm?.CloseForm()\n").Skip(1).Concat(
-                startup.Split("_connectingForm?.CloseForm()\r\n").Skip(1)).ToArray();
-            Assert.Equal(3, closes.Length);
+            // Since #1453's repair 1 the two walk-end closes go through
+            // CloseStartupConnectingWindow (onto the shell for a cancel), which
+            // retires the attempt on every branch before it returns; the
+            // exception handler keeps the one plain close here.
+            string[] closes = startup.Split("_connectingForm?.CloseForm()\n").Skip(1).ToArray();
+            Assert.Equal(1, closes.Length);
             foreach (string after in closes)
             {
                 int retired = after.IndexOf("_connectAttempt = Nothing", StringComparison.Ordinal);
@@ -89,6 +92,21 @@ namespace Radios.Tests
                 Assert.True(retired >= 0 && retired < 400, "a failed window's close does not retire its attempt");
                 Assert.True(next < 0 || next > retired);
             }
+            string[] routeCloses = startup.Split("CloseStartupConnectingWindow(").Skip(1).ToArray();
+            Assert.Equal(2, routeCloses.Length);
+            foreach (string after in routeCloses)
+            {
+                int next = after.IndexOf("NewRigControl(", StringComparison.Ordinal);
+                int leaves = after.IndexOf("Return AutoConnectStartupResult.", StringComparison.Ordinal);
+                Assert.True(next < 0 || (leaves >= 0 && leaves < next), "a new rig is installed after the window's close without leaving the route");
+            }
+
+            // The helper retires the attempt on both branches: onto the shell
+            // (CloseConnectingWindowOntoTheShell's first line), its fallback, and the plain close.
+            string helper = Member(globals, "Private Sub CloseStartupConnectingWindow(endedByOperator As Boolean, why As String)", "End Sub");
+            Assert.Equal(2, helper.Split("_connectAttempt = Nothing").Length - 1);
+            string onto = Member(globals, "Private Sub CloseConnectingWindowOntoTheShell(why As String)", "End Sub");
+            Assert.StartsWith("_connectAttempt = Nothing", onto.Split('\n')[1].Trim(), StringComparison.Ordinal);
         }
 
         private static string Member(string source, string header, string end)
