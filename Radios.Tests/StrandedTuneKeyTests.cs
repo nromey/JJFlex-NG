@@ -89,6 +89,13 @@ public sealed class StrandedTuneKeyTests : IDisposable
     private void Interlock(string state, uint client = Ours, string source = "TUNE") =>
         Status("interlock tx_client_handle=" + Hex(client) + " state=" + state + " reason= source=" + source);
 
+    /// <summary>The radio lets our key go, as the 8600 did about 80 ms after the forced tune off (M1): UNKEY_REQUESTED, then READY.</summary>
+    private void TheRadioLetsGo()
+    {
+        Interlock("UNKEY_REQUESTED");
+        Interlock("READY", Ours, "");
+    }
+
     /// <summary>Our tune carrier up and keyed, as the bench had it: the ON written, the radio TRANSMITTING on our handle, source TUNE.</summary>
     private void OurTuneUp()
     {
@@ -391,6 +398,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop still sends one
         Drain();
         Assert.Equal(2, Sent("transmit tune 0"));
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(1, _falls);
     }
@@ -472,6 +481,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
         Assert.Equal(1, Sent("transmit tune 0"));
         Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(1, _falls);
     }
@@ -547,7 +558,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneKeyStranded);
         Assert.Single(_stranded);                             // the warning's begin, once
         Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter is keyed without tone; Stop must remain available");
-        Assert.True(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.True(Rig.TuneAskedOrUpWithoutWaiting == true);
         Assert.True(Rig.TuneCarrierUp);
         Assert.False(Rig.LateOwnKeyWatched);
 
@@ -555,6 +566,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
         Assert.Equal(1, Sent("transmit tune 0"));            // our forced tune off, once
         Assert.Equal(1, Sent("transmit tune 1"));            // never a tune ON
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(2, _falls);                              // the key's own end is told
         Assert.False(Rig.TuneAskedOrUp);
@@ -711,6 +724,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
         Assert.Equal(unkeyedInTheDrain + 1, Sent("transmit tune 0"));   // our forced tune off, once more
         Assert.Equal(2, Sent("transmit tune 1"));            // no third ON
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
     }
 
@@ -963,6 +978,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
         Assert.Equal(1, Sent("transmit tune 0"));
         Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
     }
 
@@ -1370,8 +1387,116 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
         Assert.Equal(2, Sent("transmit tune 0"));
         Assert.Equal(1, Sent("transmit tune 1"));
+        // Repair round 7 (both of Codex's rechecks of round 6): this asserted
+        // the strand gone here, at the Stop's writer return, with the radio
+        // still reporting our handle TRANSMITTING. The key ends when the radio
+        // lets go, so the strand, its Stop and its warning stand until then.
+        Assert.True(Rig.TuneKeyStranded, "the radio still reports our key: the strand stands");
+        Assert.True(Rig.TuneAskedOrUp, "the next press is still a Stop");
+        Interlock("UNKEY_REQUESTED");
+        Assert.True(Rig.TuneKeyStranded, "on its way down, not down");
+        Interlock("READY", Ours, "");
         Assert.False(Rig.TuneKeyStranded);
+        Assert.False(Rig.TuneAskedOrUp);
         Assert.Single(_unkeyed);
+    }
+
+    /// <summary>
+    /// Codex's replays (stranded recheck 6, and the unasked checker's manual
+    /// retry): the automatic unkey did not take at its bound, the operator
+    /// presses Stop, and its off is written, with the radio still reporting
+    /// our handle TRANSMITTING, source TUNE. Until round 7 that write ended
+    /// the strand at once: the next press STARTED a tune and the warning was
+    /// gone. Now the strand stands, the next press is another Stop (one more
+    /// forced off, never a tune ON), and it ends at the radio's READY.
+    /// </summary>
+    [Fact]
+    public void Review6_ManualStopAfterUnkeyBoundMustNotLoseOwnKey()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: the automatic unkey went
+        _unkeyBounds.Single()();
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);   // control: it did not take
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the operator's Stop
+        Drain();
+        Assert.Equal(2, Sent("transmit tune 0"));
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.False(_c.F.Vendor.Radio.TXTune);
+        Assert.True(Rig.TuneKeyStranded, "our key is still reported up: the strand stands");
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+        Assert.True(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.True(Rig.TuneCarrierUp);
+        Assert.Equal(episode, Rig.TuneKeyStrandedEpisode);
+        Assert.Equal(0, _falls);                              // no fall told while it is still up
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // pressed again: a Stop again
+        Drain();
+        Assert.Equal(3, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));            // never a tune ON
+        Interlock("READY", Ours, "");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.False(Rig.TuneAskedOrUp);
+        Assert.Equal(1, _falls);
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);   // nothing more said of the automatic unkey
+    }
+
+    /// <summary>
+    /// Codex's note (stranded recheck 6): the radio's READY read before the
+    /// automatic unkey's writer returns. The unkey was written and the radio
+    /// let go, so it took, and is told once, whichever was seen first.
+    /// </summary>
+    [Fact]
+    public void Review6_RadioReadyBeforeAutomaticWriterReturns()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        bool once = false;
+        var prior = _c.F.Vendor.Transport.CommandWritten;
+        _c.F.Vendor.Transport.CommandWritten = command =>
+        {
+            prior?.Invoke(command);
+            if (once || command != "transmit tune 0") return;
+            once = true;
+            Interlock("UNKEY_REQUESTED");
+            Interlock("READY", Ours, "");
+            Assert.False(Rig.TuneKeyStranded, "control: the radio let go inside the writer");
+        };
+        Drain();
+        Assert.True(once, "control: READY was read before the unkey's writer returned");
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+        Assert.Equal(1, _falls);
+        _unkeyBounds.Single()();                             // its bound, late: nothing more
+        Assert.Single(_unkeyed);
+    }
+
+    /// <summary>
+    /// The key ends at a fault, a timeout or not-ready as well: it is down. But
+    /// the radio stopped for its own reason, so the automatic unkey is not
+    /// told as taking (a builder's choice, repair round 7); READY is the
+    /// control, in the measured test above.
+    /// </summary>
+    [Theory]
+    [InlineData("TX_FAULT")]
+    [InlineData("TIMEOUT")]
+    [InlineData("NOT_READY")]
+    public void A_strand_that_ends_at_a_radio_stop_of_its_own_is_not_told_as_unkeyed(string state)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: the automatic unkey was written
+        Interlock(state, Ours, "");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_unkeyed);
+        Assert.Equal(1, _falls);
+        _unkeyBounds.Single()();
+        Assert.Empty(_unkeyed);
     }
 
     /// <summary>The automatic unkey's own write, refused by the transport, is not taken for an unkey: at the bound the key is still stranded and the operator is told.</summary>
@@ -1482,6 +1607,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop, pressed at once
         Drain();
         Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
         Assert.Empty(_unkeyed);
     }
@@ -1775,6 +1902,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
         Assert.Equal(1, Sent("transmit tune 0"));            // our forced tune off, once
         Assert.Equal(1, Sent("transmit tune 1"));            // never a tune ON
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(2, _falls);                              // the key's own end is told
         Assert.False(CycleOpen);
@@ -2038,11 +2167,15 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(1, Sent("transmit tune 0"));
         Assert.Equal(1, Sent("transmit tune 1"));             // only the first ON, no second
         Assert.Equal(0, Sent("xmit 0"));                      // M1: no xmit 0
-        Assert.False(Rig.TuneKeyStranded);                    // ended at the bytes
+        // Not ended at the bytes (repair round 7): the radio letting go ends it.
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Equal(0, _falls);
+        Interlock("UNKEY_REQUESTED");
+        Assert.True(Rig.TuneKeyStranded);
+        Interlock("READY");
+        Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(1, _falls);
         Assert.False(CycleOpen);
-
-        Interlock("UNKEY_REQUESTED");
         Interlock("READY");
         Assert.Equal(1, _falls);                              // once
     }
@@ -2060,6 +2193,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Drain();
 
         Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.True(Rig.TuneKeyStranded, "an off of ours written: it stands until the radio lets go");
+        TheRadioLetsGo();
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(1, _falls);
     }

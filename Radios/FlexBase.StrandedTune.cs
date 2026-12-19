@@ -156,7 +156,19 @@ public partial class FlexBase
         /// <summary>Its automatic unkey reached the bytes and was written.</summary>
         public bool UnkeyWritten => Volatile.Read(ref _unkeyWritten) != 0;
 
-        public void NoteUnkeyWritten() => Volatile.Write(ref _unkeyWritten, 1);
+        public void NoteUnkeyWritten() => Interlocked.Exchange(ref _unkeyWritten, 1);
+
+        private int _letGo;
+
+        /// <summary>
+        /// The radio let it go: its interlock left the keyed states for READY
+        /// or RECEIVE (repair round 7). With <see cref="UnkeyWritten"/>, its
+        /// automatic unkey took, in whichever order the two are seen: the
+        /// radio's READY can be read before the unkey's writer returns.
+        /// </summary>
+        public bool LetGo => Volatile.Read(ref _letGo) != 0;
+
+        public void NoteLetGo() => Interlocked.Exchange(ref _letGo, 1);
 
         /// <summary>Its unkey's outcome told; true only for the one call that tells it.</summary>
         public bool TakeUnkeyOutcome() => Interlocked.Exchange(ref _unkeyOutcomeTold, 1) == 0;
@@ -1019,6 +1031,23 @@ public partial class FlexBase
             + stranded.Episode, gen, tuneOffFor, asked, automatic: () => StrandedUnkeyWriteRefused(stranded, gen));
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen + ") was "
             + (written ? "written" : "NOT sent; nothing is owed"), TraceLevel.Info);
+        if (!written) return;
+        // Whether the radio's READY came first or comes later (repair round 7).
+        stranded.NoteUnkeyWritten();
+        TellStrandedUnkeyTookIfBoth(stranded);
+    }
+
+    /// <summary>
+    /// The automatic unkey took (J1): its off was written AND the radio let
+    /// the key go to READY or RECEIVE, told once whichever is seen second
+    /// (repair round 7, Codex's stranded recheck 6). Each side records its own
+    /// fact before asking for the other's, so one of them sees both.
+    /// </summary>
+    private void TellStrandedUnkeyTookIfBoth(StrandedTuneKey stranded)
+    {
+        if (!stranded.UnkeyWritten || !stranded.LetGo || !stranded.TakeUnkeyOutcome()) return;
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey took", TraceLevel.Info);
+        RaiseTuneKeyStrandedUnkeyed(stranded.Episode, took: true);
     }
 
     private void StrandedUnkeyBoundReached(StrandedTuneKey stranded)
@@ -1318,15 +1347,25 @@ public partial class FlexBase
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - " + why + "; the deferred fall of the tune flag completes now",
             TraceLevel.Info);
         stranded.UnkeyBound?.Dispose();
-        // Its automatic unkey took (J1): written, and then the interlock let
-        // go. Told before its end, so its sentence is the one the operator
-        // hears. Any other end (the tone back, another client, a source that
-        // is not a tune, the connection) says nothing of an unkey.
-        if (outcome == "StrandedKeyEnded" && stranded.UnkeyWritten && stranded.TakeUnkeyOutcome())
+        // Its automatic unkey took (J1): written, and the interlock let go,
+        // to READY or RECEIVE. Told before its end when the write was seen
+        // first, so its sentence is the one the operator hears; when the
+        // radio's READY is read before the unkey's writer returns (repair
+        // round 7, Codex's stranded recheck 6), the writer tells it on its
+        // return. A builder's choice, for Noel: TX_FAULT, TIMEOUT,
+        // NOT_READY and STUCK_INPUT end the key too (it is down), but are not
+        // told as our unkey taking: the radio stopped for its own reason, and
+        // which did it cannot be told. Any other end (the tone back, another
+        // client, a source that is not a tune, the connection) says nothing
+        // of an unkey either.
+        if (outcome == "StrandedKeyEnded" && stranded.Radio.InterlockState is InterlockState.Ready or InterlockState.Receive)
         {
-            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey took", TraceLevel.Info);
-            RaiseTuneKeyStrandedUnkeyed(stranded.Episode, took: true);
+            stranded.NoteLetGo();
+            TellStrandedUnkeyTookIfBoth(stranded);
         }
+        else if (outcome == "StrandedKeyEnded")
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended with the interlock " + stranded.Radio.InterlockState
+                + "; not told as the automatic unkey taking", TraceLevel.Info);
         RaiseTuneKeyStrandedEnded(stranded.Episode);
         // Its own ON's provenance and request only (repair round 4), and its
         // own episode on the fall (repair round 5).
@@ -1335,13 +1374,16 @@ public partial class FlexBase
 
     /// <summary>
     /// A tune write of ours of generation <paramref name="gen"/> reached the
-    /// bytes: it ends a stranded key, or a held fall, only when it is LATER
-    /// than the tune ON that key belongs to (repair round 2). The ON's own
-    /// writer notes its bytes after it returns, and a fall the radio reported
-    /// in between is newer than that write, not ended by it.
+    /// bytes: it ends a held fall only when it is LATER than the tune ON that
+    /// fall belongs to (repair round 2). The ON's own writer notes its bytes
+    /// after it returns, and a fall the radio reported in between is newer
+    /// than that write, not ended by it. A stranded key it ends only when it is
+    /// a newer tune ON of ours (repair round 7): an off of ours never ends one;
+    /// the radio letting go does.
     /// </summary>
     /// <param name="wrote">False for a no-op ON credited as continuing a tune of ours (repair round 5): it wrote nothing, so it replaces no watched ON.</param>
-    private void EndStrandedTuneKeyAfterWrite(long gen, string why, bool wrote = true)
+    /// <param name="anOn">A tune ON of ours (repair round 7); false for an off, which never ends a stranded key: the radio letting go does.</param>
+    private void EndStrandedTuneKeyAfterWrite(long gen, string why, bool wrote = true, bool anOn = false)
     {
         // A genuine own off, or a newer ON, at the bytes: an older early zero's watch is over (repair round 4).
         // Recorded first (repair round 6), so a watch published after this, from a record taken before it, is refused.
@@ -1361,16 +1403,25 @@ public partial class FlexBase
                 + ") is not later than its own tune ON (" + stranded.OnGen + ")", TraceLevel.Verbose);
             return;
         }
-        // Its own automatic unkey (J1): the key ends when the interlock lets
-        // go, not at the bytes, so a radio that stays keyed keeps it stranded,
-        // with its Stop.
-        if (gen == stranded.UnkeyGen)
+        // An off of ours (repair round 7, both of Codex's rechecks of round 6):
+        // its automatic unkey's, the operator's Stop, a safety stop, any. The
+        // key ends when the radio lets go, not when an off is written: the
+        // bytes going out say nothing of the radio, and until round 7 the
+        // operator's Stop after an unkey that did not take ended the strand at
+        // its writer's return with the radio still reporting our handle
+        // TRANSMITTING, so the next press STARTED a tune and the warning and
+        // the reminder were gone. So the strand, its Stop and its warning stay
+        // until the interlock reports our key down; the next press is a Stop
+        // again, and sends another forced off.
+        if (!anOn)
         {
-            if (wrote) stranded.NoteUnkeyWritten();
-            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " stands - the tune write at the bytes (" + gen
-                + ") is its own automatic unkey" + (wrote ? "" : ", not written") + "; it ends when the interlock lets go", TraceLevel.Info);
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " stands - the tune off at the bytes (" + gen + ") is "
+                + (gen == stranded.UnkeyGen ? "its own automatic unkey" : "an off of ours") + (wrote ? "" : ", not written")
+                + "; it ends when the radio lets go", TraceLevel.Info);
             return;
         }
+        // A newer tune ON of ours: a tune of its own (its rising flag has
+        // already cleared the strand, or its fall is judged as its own).
         if (Interlocked.CompareExchange(ref _strandedTune, null, stranded) != stranded) return;
         EndedStrandedTuneKey(stranded, "StrandedKeyOurTuneWrite", why);
     }
