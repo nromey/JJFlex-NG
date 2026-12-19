@@ -537,6 +537,30 @@ public sealed class LayerEscapeTests : IDisposable
     }
 
     /// <summary>
+    /// The door check on its own: the typed box takes the slice away and then
+    /// back onto the layer's latest step, so the slice stands on the layer's
+    /// latest request again, but the frequency there is the typed box's.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void Another_door_s_tune_back_onto_the_layer_s_latest_step_is_still_not_the_layer_s(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        ulong step = s.Tunes()[0].Hz;
+        s.Tuning.TuneTypedFrequency(7_150_000UL);
+        s.AnswerLastTune(ok: true);
+        s.Tuning.TuneTypedFrequency(step);
+        s.AnswerLastTune(ok: true);
+        Assert.Equal(step, s.Rig.RXFrequency);
+        Assert.Equal(3, s.Tunes().Count);
+
+        Assert.Equal(Outcome("settings.layer_restore.moved_elsewhere", layer), SpokenAfter(() => Press(commands, Keys.Escape)));
+        Assert.Equal(3, s.Tunes().Count);
+    }
+
+    /// <summary>
     /// The positive control for the fate check: an accepted step, then a step
     /// the radio refused, leaves the slice on the accepted step, which is
     /// still the layer's own, so Escape puts back.
