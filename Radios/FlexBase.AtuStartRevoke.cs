@@ -77,6 +77,34 @@ namespace Radios
             }
         }
 
+        /// <summary>
+        /// The automatic start's "atu start" was refused before any byte went
+        /// (#1444, repair round fourteen): the hold at the bytes found an Audio
+        /// Check holding the transmitter. Settled as the hold at the run settles
+        /// it: the latch off, and this start's queued tuner key revoked.
+        /// </summary>
+        private void SettleAtuStartNotWritten(string why)
+        {
+            _FlexTunerOn = false;
+            System.Threading.Volatile.Read(ref _tunerKeyTicket)?.Revoke(
+                "the automatic tuner's start was not written, so its key may not go");
+            Tracing.TraceLine("FlexTunerOn: atu start not written - " + why, TraceLevel.Warning);
+        }
+
+        /// <summary>
+        /// Run <paramref name="write"/>, a FlexLib call that sends one line, and
+        /// say why when that line was refused before any byte went (repair round
+        /// fourteen, MIGRATION.md item 35); null when it was written, failed at
+        /// its writer, or nothing reported.
+        /// </summary>
+        internal static string FirstLineNotWritten(System.Action write)
+        {
+            Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();
+            write();
+            return Flex.Smoothlake.FlexLib.CommandCommunicationBase.FirstLineOutcome(out string why)
+                == Flex.Smoothlake.FlexLib.CommandLineOutcome.NotWritten ? why ?? "it was not written" : null;
+        }
+
         // ── The automatic tuner's own queued key (#1444, repair round eight) ──
 
         /// <summary>

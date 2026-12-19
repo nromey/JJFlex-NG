@@ -58,7 +58,10 @@ namespace Radios.Tests
             int before = body.IndexOf("BuildDetailedStatus(rig)", StringComparison.Ordinal);
             int asked = body.IndexOf("AskRadioForMode(() =>", StringComparison.Ordinal);
             // Main's #1288 recall (the memory's own offset after it) inside the funnel// since the trial merge of Sprint 49 into main (2026-12-12).
-            Assert.Contains("if (RigControl != null) RigControl.RecallMemory(mem);", body);
+            // Repair round fourteen (#1444, S4): only a recall really handed to
+            // the radio is promised a landing, so the recall's own answer binds it.
+            Assert.Contains("if (RigControl != null) sent = RigControl.RecallMemory(mem);", body);
+            Assert.Contains("if (before != null && sent)", body);
             int recorded = body.IndexOf("_pendingRecall = new Radios.PendingRecall(", StringComparison.Ordinal);
             Assert.True(before >= 0 && asked > before, "the recall reads where the radio is before it asks");
             Assert.True(recorded > asked, "and records itself after its own request");

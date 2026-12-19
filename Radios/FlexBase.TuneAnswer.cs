@@ -140,10 +140,32 @@ namespace Radios
                         // Whether it really went out (repair round 10, B16): a pin
                         // with no question of its own, only to read the outcome.
                         var tuneConnection = radio.CurrentCommandConnection;
+                        // And whether it was refused before any byte went (repair
+                        // round fourteen, MIGRATION.md item 35): the hold at the
+                        // bytes, asked under the transport's write gate, may refuse
+                        // an ON a check's claim opened behind.
+                        Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();
                         using (var pin = tuneConnection != null ? Flex.Smoothlake.FlexLib.CommandWritePin.Pin(tuneConnection) : null)
                         {
                             radio.TXTune = true;
                             tuneWritten = pin != null && pin.Written > 0;
+                        }
+                        if (!tuneWritten && !wasOn
+                            && Flex.Smoothlake.FlexLib.CommandCommunicationBase.FirstLineOutcome(out string notWritten)
+                                == Flex.Smoothlake.FlexLib.CommandLineOutcome.NotWritten)
+                        {
+                            // Never written: nothing of ours is up, so nothing is
+                            // requested, nothing waits for an answer, and the caller
+                            // is told as for a hold at the run. FlexLib's setter put
+                            // its own cache back. Silent, as the hold at the run is.
+                            JJTrace.Tracing.TraceLine("TuneWrite: the " + what + " ON was not written - " + notWritten, System.Diagnostics.TraceLevel.Warning);
+                            if (latest)
+                            {
+                                _tuneOnQueued = false;
+                                NoteTuneRequest(false);
+                            }
+                            held?.Invoke();
+                            return;
                         }
                         if (!wasOn) _ownTuneRequested = true;
                     }

@@ -228,10 +228,23 @@ namespace Radios
         /// </remarks>
         internal static bool TransmitSliceTuneStaysInBand(Slice slice, double toMhz)
         {
-            if (!CheckPowerClaim.PowerRoute.SameBand(slice.Freq, toMhz)) return false;
             object connection;
             try { connection = slice.Radio?.CurrentCommandConnection; }
             catch { return false; }   // unreadable: refused while held rather than guessed
+            return TransmitSliceTuneStaysInBandOn(slice, toMhz, connection);
+        }
+
+        /// <summary>
+        /// <see cref="TransmitSliceTuneStaysInBand"/> against the evidence of
+        /// <paramref name="connection"/> (#1444, repair round fourteen): the
+        /// connection a line is really written on, at the bytes, rather than the
+        /// radio's current one read before the send. The one decision both ask.
+        /// Reads no lock: FlexLib's cached frequency and one snapshot of the
+        /// evidence, which holds the last word and the unresolved tunes together.
+        /// </summary>
+        internal static bool TransmitSliceTuneStaysInBandOn(Slice slice, double toMhz, object connection)
+        {
+            if (!CheckPowerClaim.PowerRoute.SameBand(slice.Freq, toMhz)) return false;
             var evidence = SliceTuneEvidence.On(connection);
             // A memory recall of ours not yet settled for this slice (repair
             // round twelve, Step 4): the slice may be on any band.

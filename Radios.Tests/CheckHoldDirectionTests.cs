@@ -909,4 +909,58 @@ public sealed class CheckHoldDirectionTests : IDisposable
         Drain(c);
         Assert.False(c.F.Rig.DummyLoadMode);
     }
+
+    /// <summary>
+    /// Codex's seventeenth recheck, probe
+    /// <c>Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache</c>,
+    /// rebuilt in repair round fourteen. The book and the cache start at +5; the
+    /// real <c>Xvtr.StatusUpdate</c> parses a -5 and, inside its PropertyChanged
+    /// (under the reader's ConnectionSync, as in production), another thread
+    /// withdraws a pinned -6 refused at the bytes. That withdrawal read the older
+    /// +5 book and restored the +5 cache after the status had moved it to -5. The
+    /// cache's follow now runs only under ConnectionSync, so the withdrawal waits
+    /// out its bound and leaves the status's -5 alone; the minimum still refuses a
+    /// held +3. Red on 7a5bf6c5 (the getter read +500).
+    /// </summary>
+    [Fact]
+    public void Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache()
+    {
+        using var c = new RadioCase();
+        var x = Transverter(c, 5);
+        var radio = c.F.Vendor.Radio;
+        var connection = radio.CurrentCommandConnection;
+        c.F.Vendor.Status("xvtr 0 max_power=5.00");
+        Assert.Equal(5.0, Book(c).LastWord);
+        bool raced = false;
+        x.PropertyChanged += (senderObject, e) =>
+        {
+            if (e.PropertyName != "MaxPower" || x.MaxPower != -5 || raced) return;
+            raced = true;
+            var sender = System.Threading.Tasks.Task.Run(() =>
+            {
+                const string command = "xvtr set 0 max_power=-6.00";
+                var why = c.F.Rig.StepOnPinnedTarget(radio, connection, () =>
+                {
+                    FlexBase.SendReplyCommandRecorded(radio, (_, _, _) => { }, command, "withdrawal probe", out bool written, x);
+                    Assert.False(written);
+                    return null;
+                }, atTheBytes: () => "probe withdraw");
+                Assert.Equal("probe withdraw", why);
+                Assert.Equal(0, Sent(c, command));
+            });
+            Assert.True(sender.Wait(TimeSpan.FromSeconds(5)));
+        };
+        c.F.Vendor.Status("xvtr 0 max_power=-5.00");
+        Assert.True(raced);
+        Assert.Equal(-5.0, Book(c).LastWord);
+        Assert.Empty(Book(c).Pending);
+        using (new Held(c))
+        {
+            c.F.Rig.XvtrDrivePowerCentiDbm = 300;
+            Drain(c);
+            Assert.Equal(0, Sent(c, "xvtr set 0 max_power=3.00"));
+        }
+        Assert.Equal(-500, c.F.Rig.XvtrDrivePowerCentiDbm);
+        GC.KeepAlive(x);
+    }
 }

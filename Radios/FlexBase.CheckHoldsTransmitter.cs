@@ -125,7 +125,16 @@ public partial class FlexBase
     /// confirmed transmitting whose OFF failed is therefore held until one of the
     /// first or the third, which refuses more than it must and never less.</para>
     /// </remarks>
-    private static bool CheckKeyHolds(OwnKey key, CheckPowerClaim claim, object connection)
+    private static bool CheckKeyHolds(OwnKey key, CheckPowerClaim claim, object connection) =>
+        CheckKeyHolds(key, claim, connection, record: true);
+
+    /// <summary>
+    /// <see cref="CheckKeyHolds(OwnKey, CheckPowerClaim, object)"/>, the one
+    /// body; <paramref name="record"/> false asks it at the bytes (repair round
+    /// fourteen), where an end the reports show is read and not recorded: the
+    /// write gate may take no lock, and the next ordinary question records it.
+    /// </summary>
+    private static bool CheckKeyHolds(OwnKey key, CheckPowerClaim claim, object connection, bool record)
     {
         if (key.State is not (OwnKey.Asked or OwnKey.OnWritten)) return false;
         if (!ReferenceEquals(key.Connection ?? key.AskedOn, connection)) return false;
@@ -141,7 +150,7 @@ public partial class FlexBase
         if (key.State == OwnKey.OnWritten && key.ConfirmMark >= 0 && !key.EarlierReportsMayFollow
             && InterlockReports.CarrierEndedSince(key.Connection, key.ConfirmMark, claim.Rig.OwnClientHandle))
         {
-            NoteCheckCarrierEnded(key, claim);
+            if (record) NoteCheckCarrierEnded(key, claim);
             return false;
         }
         return true;
@@ -171,7 +180,7 @@ public partial class FlexBase
     /// <summary><paramref name="key"/> can hold no longer: out of the early-return set (repair round twelve).</summary>
     private static void RetireCheckKey(OwnKey? key)
     {
-        if (key != null && !s_keysThatMayHold.IsEmpty) s_keysThatMayHold.TryRemove(key, out _);
+        if (key != null && !s_keysThatMayHold.IsEmpty && s_keysThatMayHold.TryRemove(key, out _)) PublishCommandLineKeys();
     }
 
     /// <summary>For tests: whether <paramref name="key"/> is still in the early-return set.</summary>
@@ -196,6 +205,7 @@ public partial class FlexBase
                     || !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection))
                     s_keysThatMayHold.TryRemove(key, out _);
             }
+            PublishCommandLineKeys();
         }
         catch (Exception ex)
         {
@@ -284,7 +294,7 @@ public partial class FlexBase
                 if (key.State is not (OwnKey.Asked or OwnKey.OnWritten) || s_checkCarrierEnded.TryGetValue(key, out _)
                     || (keyConnection != null && !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection)))
                 {
-                    s_keysThatMayHold.TryRemove(key, out _);
+                    if (s_keysThatMayHold.TryRemove(key, out _)) PublishCommandLineKeys();
                     continue;
                 }
                 if (key.State == OwnKey.OnWritten && ReferenceEquals(key.Connection, connection))

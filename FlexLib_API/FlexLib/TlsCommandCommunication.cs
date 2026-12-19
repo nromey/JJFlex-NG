@@ -90,23 +90,31 @@ public class TlsCommandCommunication : CommandCommunicationBase
         var session = System.Threading.Volatile.Read(ref _session);
         // JJFlex patch: write-time gate (MIGRATION.md item 21), against the session written.
         var pin = CommandWritePin.Current;
+        // JJFlex patch: one admission for every command line (MIGRATION.md item 35):
+        // the line, its session, and this thread's authority and urgency, read now.
+        var line = LineFor(session?.Connection, msg);
         if (!AdmitWrite(session?.Connection)) return;
         // JJFlex patch: write order (MIGRATION.md item 25). The question at the
         // bytes and the writer as one step against every other write on this
         // adapter; the outcome is reported after the gate is let go.
         string? refused = null, failure = null;
-        bool ok = false;
+        bool ok = false, notConnected = false;
         EnterWriteGate();
         try
         {
-            if (!AdmitAtTheBytes(pin, out refused)) { /* refused at the bytes: told after the gate */ }
+            // JJFlex patch (MIGRATION.md item 35): the pin's question, then the line's admission.
+            if (!AdmitAtTheBytes(pin, in line, out refused)) { /* refused at the bytes: told after the gate */ }
             // JJFlex patch: the write's outcome, after the writer (MIGRATION.md item 22).
             else if (session?.Connection.State != CommandConnectionState.Connected)
+            {
                 failure = "the command connection is not connected";
+                notConnected = true;   // JJFlex patch (MIGRATION.md item 35): no byte went
+            }
             else ok = session.Client.TryWrite(msg, out failure);
         }
         finally { ExitWriteGate(); }
         if (refused != null) { ReportRefusal(pin, refused); return; }
+        if (notConnected) { ReportNotWritten(pin, failure!); return; }   // JJFlex patch (MIGRATION.md item 35)
         ReportWrite(pin, ok, failure);
     }
 }

@@ -7416,15 +7416,19 @@ public partial class MainWindow : UserControl
                 // A memory carries its mode: a mode request like any other (#1117).
                 // The radio write stays here, at the operator's action.
                 // #1288 (decision 5): recall, then the memory's own transmit offset.
+                // Only a recall really handed to the radio is promised a landing
+                // (#1444, repair round fourteen): one refused at its bytes never
+                // went, and nothing may be said of where it would have landed.
+                bool sent = true;
                 AskRadioForMode(() =>
                 {
-                    if (RigControl != null) RigControl.RecallMemory(mem);
+                    if (RigControl != null) sent = RigControl.RecallMemory(mem);
                     else mem.Select();
                 });
                 // Its marks are taken after its own request, so the mode choice
                 // that request counted is the recall's own, and anything later
                 // is somebody else's.
-                if (before != null)
+                if (before != null && sent)
                     _pendingRecall = new Radios.PendingRecall((ulong)Math.Round(mem.Freq * 1e6), mem.Mode ?? "", before, at, RecallMarksNow());
             }
         };

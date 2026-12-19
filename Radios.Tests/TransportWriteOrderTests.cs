@@ -310,8 +310,9 @@ namespace Radios.Tests
             Assert.Contains("public static IDisposable UrgentWrites()", connection);
             Assert.Contains("protected static bool AdmitAtTheBytes(CommandWritePin? pin, out string? why)", connection);
             Assert.Contains("Func<string?>? atTheBytes = null", connection);
-            Assert.Equal(2, Count(tcp, "if (!AdmitAtTheBytes(pin, out refused))"));    // Write and WriteAsync
-            Assert.Equal(1, Count(tls, "if (!AdmitAtTheBytes(pin, out refused))"));
+            // The pin's question and the line's (item 35), one call under the gate.
+            Assert.Equal(2, Count(tcp, "if (!AdmitAtTheBytes(pin, in line, out refused))"));    // Write and WriteAsync
+            Assert.Equal(1, Count(tls, "if (!AdmitAtTheBytes(pin, in line, out refused))"));
             Assert.Equal(1, Count(tcp, "EnterWriteGate();"));
             Assert.Equal(1, Count(tcp, "await EnterWriteGateAsync()"));
             Assert.Contains("_writeGate.EnterAsync(CommandWritePin.UrgentNow)", connection);   // round three, F2

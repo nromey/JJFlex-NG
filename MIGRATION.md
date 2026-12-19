@@ -289,6 +289,13 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       resumes. The app marks its own unkey there, so the radio's first receive
       report after the bytes left is never dated before them. Keep it with
       `Delivered`, marked "item 22".
+    - **The app reads FlexLib's privates by reflection here (recorded
+      2026-12-18, repair round fourteen).** `Radios/FlexBase.MoxPutBack.cs` reads
+      `_moxReports`, `_reportedCacheSync`, `_mox`, `_interlockState` and
+      `_txClientHandle` from `Radio`; `MoxPutBackTests` fails if any is renamed.
+      Since item 35 the `Mox` setter puts back its own refused value itself, so
+      the put-back mostly finds nothing to do, and raises nothing when it does
+      nothing.
     - **When it could be removed.** If FlexLib's setters stop skipping equal values
       for commands, or offer an always-send variant.
 
@@ -419,6 +426,13 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     - **Re-apply after an upgrade.** Merge, never blind-copy. Each adapter's write
       must take the gate after `AdmitWrite` and before its writer, ask
       `AdmitAtTheBytes` under it, and report to the pin only after releasing it.
+    - **The check key's mark lives inside its question at the bytes (recorded
+      2026-12-18, repair round fourteen; done in round eleven).** An Audio Check's
+      key is marked admitted inside its own `AtTheBytes` question
+      (`FlexBase`'s `claimAtTheBytes`, after `CheckPowerClaim.CommitKeyAtTheBytes`),
+      under this gate, so the reports the radio sent while the key waited are
+      never read as its carrier. Since item 35 the same key also carries its
+      claim as `CommandWriteAuthority`, so the line's admission passes it.
     - **When it could be removed.** If FlexLib serializes its own command writes
       and offers a conditional write asked at the moment of writing.
 
@@ -650,6 +664,140 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     but a wholesale copy of `Slice.cs` drops them silently and the three levels
     read 0 again. `Radios.Tests` `SliceNoiseLevelStatusTests` fails if they go.
     Remove if a later FlexLib release parses these keys itself.
+
+35. **One admission at the bytes for every command line (2026-12-18, Sprint 49
+    repair round fourteen, #1444, the S4 ruling, Route A)**. Ruled by Noel
+    2026-12-18: *"yes A, and it wouldn't be the only time we've fixed flexlib.
+    When we integrate flexlib new versions, we'll check all of our changes and
+    make sure that it all works/codex is also happy."* The approval covers
+    three things and nothing else: the admission at the bytes, its outcome
+    plumbing, and the optimistic setters' outcome. Every line is
+    comment-marked "JJFlex patch (MIGRATION.md item 35)". Numbered 35 because
+    34 was the last item on this branch.
+    - **What it is.** Every command line FlexLib writes through its TCP or TLS
+      adapter is asked ONE question under the adapter's write gate (item 25),
+      immediately after the pin's own question at the bytes and immediately
+      before the writer. The app answers it. Until this round an Audio Check's
+      hold was asked at each road's send and again at its queued run, so a write
+      already past those questions and waiting at the gate went out under a
+      claim that opened while it waited. Codex's thirteenth recheck showed three
+      such histories (Home's Tune ON, the automatic tuner's `atu start`, a
+      memory recall). Now nothing reaches the radio past the hold.
+    - **Files and symbols, in `FlexLib_API/FlexLib/`:**
+      - `CommandConnection.cs`: the `CommandLine` struct (the decoded line: `C`
+        or `CD`, the decimal sequence, `|`, the command; its connection, its
+        authority, whether it is urgent, whether it is an unkey of the caller's
+        own carrier, and the sending thread, all captured on the calling thread
+        before any await; `IsStop` and `StopCommand`), the `CommandLineAdmission`
+        delegate, `CommandLineOutcome`, `CommandWriteAuthority` (`Grant`,
+        `Current`). In `CommandCommunicationBase`: `LineAdmission` (the one
+        registration), `LineFor`, the overload
+        `AdmitAtTheBytes(CommandWritePin?, in CommandLine, out string?)`, the
+        thread's line outcome (`BeginLineOutcome`, `TakeLineOutcome`,
+        `WatchFirstLine`, `FirstLineOutcome`, `NoteLineOutcome`), and
+        `ReportNotWritten`. `ReportRefusal`, `ReportWrite` and `AdmitWrite`'s
+        three refusals each note the outcome as well.
+      - `TcpCommandCommunication.cs` (`Write`, `WriteAsync`) and
+        `TlsCommandCommunication.cs` (`Write`): `var line = LineFor(...)` before
+        `AdmitWrite`, the new `AdmitAtTheBytes` under the gate, and a connection
+        with no writer reported through `ReportNotWritten`, since no byte went.
+      - `Radio.cs`: the internal `SendCommand(int, string, out string)` and
+        `SendCommand(string, out string)`, which return 0, trace "(not sent:
+        ...)" and count no bytes when the line was refused before any byte went;
+        the public `SendReplyCommand(ReplyHandler, string, out string)`; the
+        `_replyTable` entry removed when the send returns 0; `SendCommandAsync`
+        finishing with `CommandNotSentException` (a local refusal, never a
+        firmware code); the static `CommandNotSent` event, raised after the gate.
+        The optimistic setters: `Mox`, `TXTune`, `ProfileGlobalSelection`,
+        `ProfileTXSelection` and `ProfileMICSelection` (with
+        `_profileSelectionSync`, the three report counts taken in
+        `UpdateProfileListSelection`, and `PutProfileSelectionBack`).
+      - `Xvtr.cs`: `MaxPower` with `_maxPowerSync` and `_maxPowerReports`,
+        counted in `StatusUpdate`.
+      - `Slice.cs`: `Freq` with `_freqSync` and `_freqReports`, counted in
+        `SetFreqReply`, `AcceptTuneReply` and `StatusUpdate`'s `RF_frequency`.
+    - **The app's half** is `Radios/FlexBase.CommandLineHold.cs`:
+      `InstallCommandLineHold` (the one registration, made by the first
+      `CheckPowerClaim`), `CommandLineHoldRefusal` (the fast path) and
+      `CommandLineHeldRefusal` (the held path), reading only snapshots that
+      `CheckPowerClaim` publishes outside the gate (`HoldRules`, its slice and
+      transverter rosters, the published claims and check keys).
+    - **The guarantees, each pinned by a test.**
+      1. An OFF is never stopped: an urgent write, an unkey of the caller's own
+         carrier, a stop (`xmit 0`, `transmit tune 0`, `atu bypass`, `cw key 0`,
+         `cw ptt 0`, `cwx clear`) and every lowering the hold's own rule reads
+         as one go: a power of 0, a transmit power at or under what the check
+         holds once the radio has reported it (or under its promise), a tune
+         power at or under the check's, a drive at or under the drive in force.
+         A transmit power below the check's but before the radio has reported
+         the check's is refused, as it always was at the setter. An admission that
+         throws still lets an urgent write, an unkey or a stop through, and
+         refuses everything else. Item 25's urgent priority is unchanged.
+      2. Nothing waits. With no claim and no check key that may hold, the
+         question reads two published references and returns (measured: no
+         allocation over 10,000 calls, about 4 ns a call). While something
+         holds, it reads published, immutable snapshots only: no lock (not
+         `ConnectionSync`, the claim's lock, `_xvtrs`, `_slices` or the dispatch
+         gate), no I/O, no speech, no callback.
+      3. The sender is told: `SendCommand` returns 0, the reply entry is
+         removed exactly once, the async caller finishes with
+         `CommandNotSentException`, and the outcome is published after the gate.
+      4. The optimistic setters learn the outcome. `Mox`, `TXTune` and the three
+         profile selections still cache before the send, and on a refusal put
+         back only their own value, only while no report of that property has
+         arrived since; they raise nothing on a refusal. `Xvtr.MaxPower` and
+         `Slice.Freq` (and its diversity child) now cache only AFTER the line
+         was written, and not at all if a report arrived meanwhile, because the
+         admission at the bytes judges a drive and a band change against the
+         values the radio holds; a speculative cache would let a raise judge
+         itself.
+      5. The app settles what was never written (Tune, the automatic tuner's
+         start, a memory recall's landing), through `FirstLineOutcome`.
+      6. A hold-sensitive line that cannot be read is refused while something
+         holds; check-free traffic passes.
+      7. The TLS keepalive (`SslClientTls12.PingEvent`) and the disconnect
+         control byte (`\x04`, both adapters' `Disconnect`) are not asked.
+    - **Re-check after an upgrade.** Merge, never blind-copy. (a) Every write
+      path of every adapter builds its line before `AdmitWrite` and asks the new
+      `AdmitAtTheBytes` under the gate, and a new adapter or a new write path
+      must do the same, or it bypasses the hold. (b) No new FlexLib write
+      bypasses `Write`/`WriteAsync`. (c) The five setters above keep their
+      outcome handling, and any NEW optimistic setter whose line the hold judges
+      by value (a drive or a frequency) caches after the write. (d) A new
+      carrier-starting command (anything that keys) is added to
+      `FlexBase.IsCarrierStart`, and a new stop to `CommandLine.StopCommand`.
+      (e) The reply-table removal and `SendCommandAsync`'s exception survive.
+    - **Facts an upgrade must not lose** (recorded this round, true before it):
+      - The FlexLib sequence number is not evidence of a write. `SendCommand`
+        returns it whenever the line was not refused before its bytes,
+        including after a writer that failed.
+      - `CommandCommunicationBase.ConnectionChanged` is raised under
+        `ConnectionSync`.
+      - `CommandWritePin.Admitted` is counted after every admission question of
+        `AdmitWrite` and BEFORE the question at the bytes, so an admitted write
+        can still be refused at the bytes.
+      - A refusal at the bytes and a writer failure look the same on the pin
+        (both end in `Refuse`). The line outcome tells them apart:
+        `NotWritten` against `Failed`.
+      - `Xvtr.StatusUpdate` is public and sends nothing. The app calls it to
+        move FlexLib's drive cache to the radio's acknowledged word
+        (`FlexBase.FollowDriveCache`), also after a refusal or a withdrawal, and
+        since this round only under `ConnectionSync`, bounded by
+        `CommandWritePin.SerializeBound`.
+      - `Xvtr.MaxPower`'s clamp and its line format are mirrored in the app
+        (`FlexBase.ClampedTransverterDrive`,
+        `CheckPowerClaim.PowerRoute.TransverterDriveCommand`). A change to
+        either in FlexLib must be made in both places.
+      - `TcpCommandCommunication.WriteAsync` has no caller in FlexLib today;
+        its line outcome is noted on whichever thread finishes it.
+    - **Pinned by** `Radios.Tests` `CommandLineHoldTests` (each guarantee, the
+      real TCP adapter, the fast path measured, the held path under every lock,
+      and this entry's structure), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
+      `TransportWriteOrderTests` (the adapters' call sites), and
+      `JJFlexWpf.Tests` `CheckPowerAcceptedBeforeKeyTests.LineHold.cs` (Codex's
+      three histories).
+    - **When it could be removed.** If FlexLib offers a conditional write asked
+      at the moment of writing, with its outcome told to the sender.
 
 ## Other vendored trees — NOT FlexLib, but they carry patches too
 

@@ -243,8 +243,26 @@ namespace Radios
         private static void FollowDriveCache(Radio radio, CommandConnection connection, Xvtr x, int index)
         {
             if (radio == null || connection == null || x == null) return;
+            // Under the transport's ConnectionSync (#1444, repair round fourteen,
+            // Codex's seventeenth recheck): FlexLib parses a status under it, and
+            // the app's evidence hears that same status under it, so here the
+            // cache and the book are read and moved between statuses, never
+            // between FlexLib's move of the cache and the book's. Bounded: a
+            // status still being parsed is let finish, and this move is skipped,
+            // since that status puts the cache and the book on its own word.
+            object sync = InterlockReports.ConnectionSyncOf(radio);
+            bool taken = false;
             try
             {
+                if (sync != null)
+                {
+                    System.Threading.Monitor.TryEnter(sync, Flex.Smoothlake.FlexLib.CommandWritePin.SerializeBound, ref taken);
+                    if (!taken)
+                    {
+                        Tracing.TraceLine("Transverter drive: the cache was not moved to the book's word (a status was being parsed)", TraceLevel.Info);
+                        return;
+                    }
+                }
                 if (!ReferenceEquals(radio.CurrentCommandConnection, connection)) return;
                 if (TransverterDriveEvidence.On(connection).Of(index).LastWord is not double word) return;
                 if (Math.Abs(x.MaxPower - word) < 0.005) return;
@@ -253,6 +271,10 @@ namespace Radios
             catch (Exception ex)
             {
                 Tracing.TraceLine("Transverter drive: moving FlexLib's cache to the radio's word threw: " + ex.Message, TraceLevel.Error);
+            }
+            finally
+            {
+                if (taken) System.Threading.Monitor.Exit(sync);
             }
         }
 
