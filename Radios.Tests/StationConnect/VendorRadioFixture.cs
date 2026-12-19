@@ -126,6 +126,9 @@ namespace Radios.Tests.StationConnect
             string? failAfter = FailAfterBytesOf;
             bool failedAfter = false;
             var pin = CurrentPin;
+            // And the line's own admission (item 35), as the real adapters ask it:
+            // the line and its attempt, read before admission.
+            var line = LineFor(CurrentConnection, msg ?? "");
             if (!AdmitWrite(CurrentConnection)) return;
             // And the write order (item 25), as the real adapters apply it: the
             // pin's question at the bytes and the "writer" under the write gate,
@@ -136,7 +139,7 @@ namespace Radios.Tests.StationConnect
             EnterWriteGate();
             try
             {
-                if (!AdmitAtTheBytes(pin, out refused)) { }
+                if (!AdmitAtTheBytes(pin, in line, out refused)) { }
                 else if (FailNextWrite || (failAll != null && CommandText(msg ?? "").StartsWith(failAll, StringComparison.Ordinal)))
                 {
                     FailNextWrite = false;

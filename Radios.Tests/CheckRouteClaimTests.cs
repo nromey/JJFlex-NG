@@ -446,7 +446,10 @@ public sealed class CheckRouteClaimTests : IDisposable
         var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
         using var _ = r;
         bool keyed = r.Keys(claim, afterAdmission: () => r.C.Ears.IsTransmitSlice = true);
-        Assert.Contains("slice set 0 tx=1", r.Commands);
+        // Repair round fourteen (#1444, S4 Route A): FlexLib's own setter's line is
+        // refused at the bytes while the check holds, so the radio never hears it;
+        // FlexLib's cache still moved, and the check still does not key on it.
+        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);
         Assert.False(keyed, "the key went out after FlexLib's setter moved the designation: " + string.Join(" / ", r.Commands));
     }
 
@@ -456,7 +459,10 @@ public sealed class CheckRouteClaimTests : IDisposable
         var (r, claim) = await OffAirHeldBack("slice set 0 tx=1");
         using var _ = r;
         r.C.Ears.IsTransmitSlice = true;
-        Assert.Contains("slice set 0 tx=1", r.Commands);
+        // Repair round fourteen (#1444, S4 Route A): FlexLib's own setter's line is
+        // refused at the bytes while the check holds, so the radio never hears it;
+        // FlexLib's cache still moved, and the check still does not key on it.
+        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);
         Assert.NotNull(r.Rig.CheckPowerClaimRefusal(claim));
         Assert.False(r.Keys(claim));
     }
@@ -489,7 +495,10 @@ public sealed class CheckRouteClaimTests : IDisposable
         var (r, claim) = await OffAirHeldBack("slice remove 1");
         using var _ = r;
         bool keyed = r.Keys(claim, afterAdmission: () => r.C.Tx.Close());
-        Assert.Contains("slice remove 1", r.Commands);
+        // Repair round fourteen (#1444, S4 Route A): Slice.Close's line is refused
+        // at the bytes while the check holds, so the radio keeps the slice; FlexLib
+        // has already dropped it from its list, and the check still does not key.
+        Assert.DoesNotContain("slice remove 1", r.Commands);
         Assert.True(r.C.Tx.IsTransmitSlice);   // the stale object still says it transmits
         Assert.False(keyed, "the key went out after Slice.Close: " + string.Join(" / ", r.Commands));
     }
@@ -613,7 +622,10 @@ public sealed class CheckRouteClaimTests : IDisposable
             r.C.Ears.IsTransmitSlice = true;            // FlexLib's ordinary setter
         });
         Assert.Equal(0u, r.C.Ears.ClientHandle);        // positive control: the probe's state
-        Assert.Contains("slice set 0 tx=1", r.Commands);
+        // Repair round fourteen (#1444, S4 Route A): FlexLib's own setter's line is
+        // refused at the bytes while the check holds, so the radio never hears it;
+        // FlexLib's cache still moved, and the check still does not key on it.
+        Assert.DoesNotContain("slice set 0 tx=1", r.Commands);
         Assert.False(keyed, "the key went out with the ears slice's owner unknown: " + string.Join(" / ", r.Commands));
     }
 
