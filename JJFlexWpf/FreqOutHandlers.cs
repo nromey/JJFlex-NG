@@ -2010,8 +2010,7 @@ public class FreqOutHandlers
     /// </summary>
     /// <remarks>
     /// <para>When the rig refused and said why itself (an Audio Check holds
-    /// the transmitter, or the radio is keyed, #1474), nothing more is
-    /// said.</para>
+    /// the transmitter), nothing more is said.</para>
     /// <para>Otherwise the state is read back. When it is what was asked, it
     /// is said ("Split on", "Split off"). When it is not, the reason is said
     /// with the tone of the state it is in: transmit is not available on this

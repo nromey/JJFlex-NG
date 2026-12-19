@@ -261,14 +261,6 @@ namespace Radios.Speech
         public const string CheckHoldRefused = "check-hold-refused";
 
         /// <summary>
-        /// A transmit designation change (split, the Transmit Slice field, the
-        /// Slice field's T or =, the menu) was refused because the radio is
-        /// keyed, ours or another station's (#1474). The answer to the press
-        /// just made; a later refusal replaces an unheard earlier one.
-        /// </summary>
-        public const string TransmitDesignationRefused = "transmit-designation-refused";
-
-        /// <summary>
         /// What a split key answered (#1468 repair 1): the split state read
         /// back after the request, or why the request changed nothing (only
         /// one slice, no transmit slice, transmit unavailable here). The newest

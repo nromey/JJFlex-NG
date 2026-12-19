@@ -79,6 +79,35 @@ namespace Radios.Tests
             Assert.Null(misses.Note(3, false, 2));
         }
 
+        /// <summary>
+        /// The record is bounded (#1468 repair 1): 10,000 distinct positions,
+        /// each missed three times, keep 32 runs open and write 33 lines, one
+        /// per tracked run and one where the overflow begins. The tracked run
+        /// that ends next says how many lookups the overflow counted
+        /// ((10,000 - 32) x 3 = 29,904), its slot is free, and the next new
+        /// miss takes it.
+        /// </summary>
+        [Fact]
+        public void Distinct_positions_past_the_cap_are_counted_not_tracked_and_the_count_is_said_when_a_run_ends()
+        {
+            var misses = new SliceLookupMisses();
+            int lines = 0;
+            for (int vfo = 0; vfo < 10_000; vfo++)
+                for (int i = 0; i < 3; i++)
+                    if (misses.Note(vfo, found: false, slices: 1) != null) lines++;
+            Assert.Equal(SliceLookupMisses.MaxOpenRuns, misses.OpenRuns);
+            Assert.Equal(32, misses.OpenRuns);
+            Assert.Equal(33, lines);
+
+            string ended = misses.Note(0, found: true, slices: 2);
+            Assert.Contains("after 3 lookups", ended, StringComparison.Ordinal);
+            Assert.Contains("29904 lookups at other positions", ended, StringComparison.Ordinal);
+            Assert.Equal(31, misses.OpenRuns);
+
+            Assert.NotNull(misses.Note(20_000, found: false, slices: 1));
+            Assert.Equal(32, misses.OpenRuns);
+        }
+
         // ── Through VFOToSlice itself ────────────────────────────────────────
 
         private static List<Slice> Roster(FlexBase rig) =>

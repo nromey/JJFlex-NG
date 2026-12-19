@@ -47,9 +47,9 @@ namespace Radios
         /// with no transmit on this connection; otherwise the transmit
         /// position <see cref="SplitTransmitVFO(bool)"/> answers, through
         /// <see cref="TXVFO"/>'s setter, which refuses a designation while an
-        /// Audio Check holds the transmitter or while the radio is keyed
-        /// (#1474). Says nothing itself except those refusals; the caller
-        /// reads the state back.
+        /// Audio Check holds the transmitter and says the check's sentence.
+        /// Says nothing itself except that refusal; the caller reads the state
+        /// back.
         /// </summary>
         public void ApplySplit(bool on)
         {

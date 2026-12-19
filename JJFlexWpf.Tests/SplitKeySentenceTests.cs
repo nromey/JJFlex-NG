@@ -26,7 +26,8 @@ namespace JJFlexWpf.Tests;
 /// by reflection. The split setting's two delegates stand in for globals.vb's
 /// SplitVFOs, which is <see cref="FlexBase.IsSplit"/> and
 /// <see cref="FlexBase.ApplySplit"/> and nothing else (pinned in Radios.Tests'
-/// SplitWithOneSliceTests; driven on the wire in its SplitDesignationTests).
+/// SplitWithOneSliceTests). The held-Check test drives the same road to the
+/// fake command transport (<see cref="ReportingRadio"/>).
 /// </remarks>
 public sealed class SplitKeySentenceTests : IDisposable
 {
@@ -109,7 +110,7 @@ public sealed class SplitKeySentenceTests : IDisposable
     /// The bench's stuck state: transmit at 1, one slice. P asks for split OFF
     /// there, which brings transmit back to slice A, and says "Split off".
     /// Unconnected, the designation is queued nowhere; the position is what is
-    /// asserted (the bytes are SplitDesignationTests').
+    /// asserted.
     /// </summary>
     [Fact]
     public void P_on_a_transmit_position_that_names_no_slice_asks_for_off_and_repairs_it()
@@ -131,6 +132,72 @@ public sealed class SplitKeySentenceTests : IDisposable
         Assert.True(_rig.IsSplit);
         Assert.Equal(new[] { Lexicon.Get("settings.split.off") }, Said(_handlers.ToggleSplitAndAnnounce));
         Assert.Equal(new[] { true, false }, _asked);
+    }
+
+    /// <summary>
+    /// A held Audio Check refuses split at <see cref="FlexBase.TXVFO"/>'s
+    /// setter and says its own sentence; the S key then says nothing more (the
+    /// read-back alone would add "Split off" to the check's refusal). Driven
+    /// on <see cref="ReportingRadio"/>'s fake command transport with two
+    /// vendor slices (A, index 1, the transmit slice; B, index 2) and a real
+    /// open <see cref="CheckPowerClaim"/>: no designation bytes go out while it
+    /// holds, and once it is released the same S says "Split on" and sends
+    /// B's designation.
+    /// </summary>
+    [Fact]
+    public void While_a_Check_holds_the_transmitter_S_says_only_the_checks_sentence_and_once_it_ends_S_designates_the_other_slice()
+    {
+        using var r = new ReportingRadio();
+        r.QueueByHand();
+        var rig = r.Rig;
+        var roster = (List<Slice>)typeof(FlexBase).GetField("mySlices", Any)!.GetValue(rig)!;
+        lock (roster)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var slice = (Slice)Activator.CreateInstance(typeof(Slice), Any, null, new object[] { r.Radio }, null)!;
+                typeof(Slice).GetField("_index", Any)!.SetValue(slice, i + 1);
+                typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(slice, i == 0);
+                roster.Add(slice);
+            }
+        }
+        typeof(FlexBase).GetField("_RXVFO", Any)!.SetValue(rig, 0);
+        typeof(FlexBase).GetField("_TXVFO", Any)!.SetValue(rig, 0);
+        typeof(FlexBase).GetProperty(nameof(FlexBase.CanTransmit))!.GetSetMethod(true)!.Invoke(rig, new object[] { true });
+        var main = (MainWindow)RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+        main.RigControl = rig;
+        var asked = new List<bool>();
+        var handlers = new FreqOutHandlers(main)
+        {
+            GetSplitVFOs = () => rig.IsSplit,
+            SetSplitVFOs = on => { asked.Add(on); rig.ApplySplit(on); },
+        };
+        static bool Designation(string line) => line.Contains(" tx=", StringComparison.Ordinal);
+
+        Assert.False(rig.CheckHoldsTransmitter);
+        var claim = (CheckPowerClaim)Activator.CreateInstance(typeof(CheckPowerClaim), Any, null,
+            new object?[] { rig, r.Radio, r.Radio.CurrentCommandConnection, "split while a check holds" }, null)!;
+        try
+        {
+            Assert.True(rig.CheckHoldsTransmitter);                        // positive control: the check really holds
+            var said = Said(() => handlers.SetSplitAndAnnounce(true));
+            Assert.Equal(new[] { true }, asked);                           // the request reached the setter
+            Assert.Equal(new[] { Lexicon.Get("audio.tune.not_during_check") }, said);
+            Assert.Equal(0, rig.TXVFO);
+            Assert.False(rig.IsSplit);
+            r.RunQueued();
+            lock (r.Transport.Written) Assert.DoesNotContain(r.Transport.Written, Designation);
+            lock (r.Transport.Refused) Assert.DoesNotContain(r.Transport.Refused, Designation);
+        }
+        finally { rig.ReleaseCheckPowerClaim(claim); }
+
+        Assert.False(rig.CheckHoldsTransmitter);
+        Assert.Equal(new[] { Lexicon.Get("settings.split.on") }, Said(() => handlers.SetSplitAndAnnounce(true)));
+        Assert.Equal(1, rig.TXVFO);
+        Assert.True(rig.IsSplit);
+        r.RunQueued();
+        lock (r.Transport.Written)
+            Assert.Contains(r.Transport.Written, line => line.Contains("slice set 2 tx=1", StringComparison.Ordinal));
     }
 
     /// <summary>The S key and every toggle reach the one road that reads back; none speaks a requested state.</summary>

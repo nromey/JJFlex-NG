@@ -98,8 +98,10 @@ namespace Radios.Tests
         /// globals.vb's SplitVFOs is FlexBase's split and nothing else (#1468
         /// repair 1): the getter reads <see cref="FlexBase.IsSplit"/> and the
         /// setter calls <see cref="FlexBase.ApplySplit"/>, which writes only
-        /// what SplitTransmitVFO answers and is driven on the wire by
-        /// <c>SplitDesignationTests</c>. The app's VB module cannot be driven
+        /// what SplitTransmitVFO answers and is driven to the fake command
+        /// transport by JJFlexWpf.Tests' <c>SplitKeySentenceTests</c>
+        /// (the held Check's refusal, then the designation once it ends).
+        /// The app's VB module cannot be driven
         /// from here (it needs the running app's RigControl), so its text is
         /// pinned: the unconditional "TXVFO = 1" and the early return on "not
         /// split" are what made the state reachable and then unrepairable, and
