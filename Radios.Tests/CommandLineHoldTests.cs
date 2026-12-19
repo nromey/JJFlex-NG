@@ -568,6 +568,7 @@ public sealed partial class CommandLineHoldTests : IDisposable
     [InlineData("profile global load \"Contest\"", false)]
     [InlineData("slice tune 1 14.250000", true)]
     [InlineData("slice tune 0 7.100000", true)]
+    [InlineData("slice tune 5 7.100000", false)]
     [InlineData("slice set 1 nr=1", true)]
     [InlineData("sub slice all", true)]
     [InlineData("display pan set 0x40000000 center=14.2", true)]
@@ -575,6 +576,7 @@ public sealed partial class CommandLineHoldTests : IDisposable
     public void A_hold_sensitive_line_that_cannot_be_read_is_refused_and_check_free_traffic_passes(string command, bool goes)
     {
         using var c = new RadioCase();
+        c.Add(0, 14.1);                  // a receive slice; slice 5 is in no roster (repair round fifteen: refused while held)
         using var held = new Held(c);
         string? why = Ask(Line(Connection(c), command));
         if (goes) Assert.Null(why);

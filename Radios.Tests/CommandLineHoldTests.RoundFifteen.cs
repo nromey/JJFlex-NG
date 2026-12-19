@@ -354,6 +354,153 @@ public sealed partial class CommandLineHoldTests
         Assert.Single(writer.Commands);
     }
 
+    // ── Step 2: the rosters live as long as any holder that reads them ──────
+
+    private static Xvtr[] XvtrRoster(CheckPowerClaim claim) =>
+        (Xvtr[]?)typeof(CheckPowerClaim).GetField("_xvtrRoster", Any)!.GetValue(claim) ?? Array.Empty<Xvtr>();
+
+    private static Slice[] SliceRoster(CheckPowerClaim claim) =>
+        (Slice[]?)typeof(CheckPowerClaim).GetField("_sliceRoster", Any)!.GetValue(claim) ?? Array.Empty<Slice>();
+
+    /// <summary>The check's own key bound, written and reported on the air: the claim is closed and the key holds.</summary>
+    private static void IntoTheWrittenKeyPhase(RadioCase c, Held held)
+    {
+        using (c.F.Rig.KeyBoundToPowerClaim(held.Claim)) c.F.Rig.Transmit = true;
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xmit 1"));
+        c.F.Vendor.Status("interlock state=TRANSMITTING source=SW tx_client_handle=0x" + RigOnVendorRadio.OurHandle.ToString("X8"));
+        Assert.True(c.F.Rig.CheckHoldsTransmitter);
+        Assert.False(held.Claim.IsOpen);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_rosters_follow_a_transverter_and_a_slice_added_removed_and_recreated_in_either_phase(bool writtenKey)
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var radio = c.F.Vendor.Radio;
+        var connection = Connection(c);
+        try
+        {
+            if (writtenKey) IntoTheWrittenKeyPhase(c, held);
+            else Assert.True(held.Claim.IsOpen);
+
+            // A transverter the radio adds: the roster holds it, a lowering goes, a raise is held.
+            c.F.Vendor.Status("xvtr 2 max_power=5.00");
+            var first = radio.FindXvtrByIndex(2);
+            Assert.NotNull(first);
+            Assert.Same(first, XvtrRoster(held.Claim).Single(x => x.Index == 2));
+            Assert.Null(Ask(Line(connection, "xvtr set 2 max_power=2.00")));
+            Assert.NotNull(Ask(Line(connection, "xvtr set 2 max_power=9.00")));
+            // Removed: out of the roster; its index is judged by the connection's evidence alone.
+            c.F.Vendor.Status("xvtr 2 in_use=0");
+            Assert.Null(radio.FindXvtrByIndex(2));
+            Assert.DoesNotContain(XvtrRoster(held.Claim), x => x.Index == 2);
+            Assert.Null(Ask(Line(connection, "xvtr set 2 max_power=2.00")));
+            Assert.NotNull(Ask(Line(connection, "xvtr set 2 max_power=9.00")));
+            // Re-created lower: the roster holds the NEW transverter, and its drive is the new one.
+            c.F.Vendor.Status("xvtr 2 max_power=3.00");
+            var second = radio.FindXvtrByIndex(2);
+            Assert.NotNull(second);
+            Assert.NotSame(first, second);
+            Assert.Same(second, XvtrRoster(held.Claim).Single(x => x.Index == 2));
+            Assert.NotNull(Ask(Line(connection, "xvtr set 2 max_power=4.00")));
+            Assert.Null(Ask(Line(connection, "xvtr set 2 max_power=3.00")));
+
+            // A slice the radio adds: a receive slice's tune goes anywhere.
+            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+            var six = radio.SliceList.Single(s => s.Index == 6);
+            Assert.Same(six, SliceRoster(held.Claim).Single(s => s.Index == 6));
+            Assert.Null(Ask(Line(connection, "slice tune 6 7.100000")));
+            // Newly the transmit slice in FlexLib's view: its tune is judged by its band.
+            typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(six, true);
+            Assert.NotNull(Ask(Line(connection, "slice tune 6 7.100000")));
+            Assert.Null(Ask(Line(connection, "slice tune 6 14.200000")));
+            // Removed: an index in no roster is refused while held, never passed.
+            c.F.Vendor.Status("slice 6 in_use=0");
+            Assert.DoesNotContain(SliceRoster(held.Claim), s => s.Index == 6);
+            Assert.NotNull(Ask(Line(connection, "slice tune 6 14.200000")));
+            // Re-created as a receive slice: the roster holds the new one, not the old designation.
+            c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+            var again = radio.SliceList.Single(s => s.Index == 6);
+            Assert.NotSame(six, again);
+            Assert.Same(again, SliceRoster(held.Claim).Single(s => s.Index == 6));
+            Assert.Null(Ask(Line(connection, "slice tune 6 7.100000")));
+            Assert.True(c.F.Rig.CheckHoldsTransmitter || !writtenKey);   // the hold stood throughout
+        }
+        finally { c.F.Rig.Transmit = false; Drain(c); }
+    }
+
+    [Fact]
+    public void The_setter_and_the_bytes_read_one_drive_so_a_transverter_the_roster_has_not_seen_is_judged_by_its_evidence()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        // Added behind the roster's back (no event): FlexLib's list has it, the roster does not.
+        var x = new Xvtr(c.F.Vendor.Radio);
+        typeof(Xvtr).GetField("_index", Any)!.SetValue(x, 3);
+        typeof(Xvtr).GetField("_maxPower", Any)!.SetValue(x, 5.0);
+        var list = (List<Xvtr>)typeof(Radio).GetField("_xvtrs", Any)!.GetValue(c.F.Vendor.Radio)!;
+        lock (list) list.Add(x);
+        Assert.Same(x, c.F.Vendor.Radio.FindXvtrByIndex(3));                   // positive control: FlexLib has it
+        Assert.DoesNotContain(XvtrRoster(held.Claim), v => v.Index == 3);
+        var connection = Connection(c);
+        // No evidence at all: both readers refuse every drive.
+        var lower = CheckPowerClaim.PowerRoute.TransverterDriveTo(3, 2);
+        Assert.NotNull(held.Claim.HoldRefusal(lower, false));
+        Assert.NotNull(Ask(Line(connection, "xvtr set 3 max_power=2.00")));
+        // The radio's word on the connection: both readers let the lowering go and hold the raise.
+        c.F.Vendor.Status("xvtr 3 max_power=5.00");
+        Assert.Null(held.Claim.HoldRefusal(lower, false));
+        Assert.Null(Ask(Line(connection, "xvtr set 3 max_power=2.00")));
+        Assert.NotNull(held.Claim.HoldRefusal(CheckPowerClaim.PowerRoute.TransverterDriveTo(3, 9), false));
+        Assert.NotNull(Ask(Line(connection, "xvtr set 3 max_power=9.00")));
+    }
+
+    [Fact]
+    public void The_rosters_are_retired_when_the_last_holder_settles()
+    {
+        using var c = new RadioCase();
+        // A claim closed with no key: retired at its close.
+        var alone = new CheckPowerClaim(c.F.Rig, c.F.Vendor.Radio, Connection(c), "a claim with no key");
+        Assert.Equal(1, alone.RosterHoldersForTests);
+        alone.Close();
+        Assert.Equal(0, alone.RosterHoldersForTests);
+        var frozen = XvtrRoster(alone);
+        c.F.Vendor.Status("xvtr 4 max_power=1.00");
+        Assert.Same(frozen, XvtrRoster(alone));                              // no longer following the radio
+
+        // A claim whose key was written: held by the key past the close, retired at the key's OFF.
+        using var held = new Held(c);
+        Assert.Equal(1, held.Claim.RosterHoldersForTests);
+        IntoTheWrittenKeyPhase(c, held);
+        Assert.Equal(1, held.Claim.RosterHoldersForTests);                   // the key's hold, the claim's gone
+        c.F.Rig.Transmit = false;
+        Drain(c);
+        Assert.False(c.F.Rig.CheckHoldsTransmitter);
+        Assert.Equal(0, held.Claim.RosterHoldersForTests);
+        frozen = XvtrRoster(held.Claim);
+        c.F.Vendor.Status("xvtr 5 max_power=1.00");
+        Assert.Same(frozen, XvtrRoster(held.Claim));
+    }
+
+    [Fact]
+    public void A_written_keys_hold_on_the_rosters_ends_at_a_connection_change()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        try
+        {
+            IntoTheWrittenKeyPhase(c, held);
+            Assert.Equal(1, held.Claim.RosterHoldersForTests);
+            c.F.Vendor.Transport.Reconnect();
+            Assert.Equal(0, held.Claim.RosterHoldersForTests);
+        }
+        finally { c.F.Rig.Transmit = false; Drain(c); }
+    }
+
     // ── The real adapters, with an in-memory writer ─────────────────────────
 
     private static (CommandCommunicationBase Adapter, CommandConnection Connection, MemoryWriter Writer) RealAdapter(bool tls)

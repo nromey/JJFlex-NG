@@ -180,7 +180,34 @@ public partial class FlexBase
     /// <summary><paramref name="key"/> can hold no longer: out of the early-return set (repair round twelve).</summary>
     private static void RetireCheckKey(OwnKey? key)
     {
-        if (key != null && !s_keysThatMayHold.IsEmpty && s_keysThatMayHold.TryRemove(key, out _)) PublishCommandLineKeys();
+        if (key == null || s_keysThatMayHold.IsEmpty || !s_keysThatMayHold.TryRemove(key, out var claim)) return;
+        PublishCommandLineKeys();
+        // Its hold on the claim's rosters ends with it (repair round fifteen),
+        // after the key set without it is published.
+        claim.ReleaseRoster();
+    }
+
+    /// <summary>
+    /// <paramref name="key"/> may hold for <paramref name="claim"/> (repair
+    /// round fifteen): into the early-return set, holding the claim's rosters
+    /// for as long as it stays there, so the question at the bytes reads a
+    /// roster that follows the radio for the key's whole life. A key bound again
+    /// to a claim releases its earlier hold.
+    /// </summary>
+    private static void AddCheckKeyThatMayHold(OwnKey key, CheckPowerClaim claim)
+    {
+        claim.AcquireRoster();
+        while (true)
+        {
+            if (s_keysThatMayHold.TryAdd(key, claim)) break;
+            if (s_keysThatMayHold.TryGetValue(key, out var earlier) && s_keysThatMayHold.TryUpdate(key, claim, earlier))
+            {
+                PublishCommandLineKeys();
+                earlier.ReleaseRoster();
+                return;
+            }
+        }
+        PublishCommandLineKeys();
     }
 
     /// <summary>For tests: whether <paramref name="key"/> is still in the early-return set.</summary>
@@ -196,16 +223,21 @@ public partial class FlexBase
         if (s_keysThatMayHold.IsEmpty) return;
         try
         {
+            System.Collections.Generic.List<CheckPowerClaim>? retired = null;
             foreach (var pair in s_keysThatMayHold)
             {
                 var key = pair.Key;
                 var keyConnection = key.Connection ?? key.AskedOn;
                 if (keyConnection == null) continue;
-                if (keyConnection.State == CommandConnectionState.Disconnected
-                    || !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection))
-                    s_keysThatMayHold.TryRemove(key, out _);
+                if ((keyConnection.State == CommandConnectionState.Disconnected
+                     || !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection))
+                    && s_keysThatMayHold.TryRemove(key, out var claim))
+                    (retired ??= new System.Collections.Generic.List<CheckPowerClaim>()).Add(claim);
             }
             PublishCommandLineKeys();
+            // The retired keys' holds on their claims' rosters end at the
+            // connection change (repair round fifteen), after the set is published.
+            if (retired != null) foreach (var claim in retired) claim.ReleaseRoster();
         }
         catch (Exception ex)
         {
@@ -294,7 +326,11 @@ public partial class FlexBase
                 if (key.State is not (OwnKey.Asked or OwnKey.OnWritten) || s_checkCarrierEnded.TryGetValue(key, out _)
                     || (keyConnection != null && !ReferenceEquals(pair.Value.Radio?.CurrentCommandConnection, keyConnection)))
                 {
-                    if (s_keysThatMayHold.TryRemove(key, out _)) PublishCommandLineKeys();
+                    if (s_keysThatMayHold.TryRemove(key, out var retired))
+                    {
+                        PublishCommandLineKeys();
+                        retired.ReleaseRoster();   // repair round fifteen
+                    }
                     continue;
                 }
                 if (key.State == OwnKey.OnWritten && ReferenceEquals(key.Connection, connection))
