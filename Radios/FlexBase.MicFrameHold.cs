@@ -47,7 +47,7 @@ namespace Radios
     /// says it may have changed: <see cref="NoteTransmitRefusalMayHaveChanged"/>,
     /// called wherever the current operator or its callsign changes (the
     /// operator list), and <see cref="CallsignCheckOn"/>'s setter. Between
-    /// notices each frame reads one integer and one flag.
+    /// notices each frame reads one integer and one 64-bit word.
     /// </para>
     /// <para>
     /// <b>The callsign is never read on the audio thread</b> (#1407). The
@@ -65,12 +65,25 @@ namespace Radios
     /// stalls on its warning, or throws never lets the previous operator's
     /// permit carry on meanwhile.
     /// </para>
+    /// <para>
+    /// <b>One published word (#1407, repair 2).</b> The reading's number, its
+    /// pending mark and its answer live together in one 64-bit word
+    /// (<see cref="_callsignReading"/>), changed only by a single
+    /// compare-and-swap, and each rig's cached decision is keyed on that word
+    /// itself. So the moment a reading is marked pending is the same moment
+    /// every rig's cached permit stops matching: there is no second step to be
+    /// preempted before. Repair 1 published pending and invalidated the cache
+    /// as two increments, and a notice stopped between them left the old
+    /// permit admitting every new frame.
+    /// </para>
     /// </remarks>
     public partial class FlexBase
     {
-        // Bumped by every notice. A static counter rather than an event a rig
-        // subscribes to, so a rig that is let go is never held alive by the
-        // subscription and needs no unsubscribing in its close path.
+        // Bumped when the callsign check's switch is written. A static counter
+        // rather than an event a rig subscribes to, so a rig that is let go is
+        // never held alive by the subscription and needs no unsubscribing in
+        // its close path. The callsign reading does NOT use it: its own word
+        // (_callsignReading) is what a rig's cache is keyed on.
         private static int _transmitRefusalNotices;
 
         /// <summary>
@@ -90,13 +103,13 @@ namespace Radios
         {
             // Pending FIRST, before the source is called and before anything is
             // traced (#1407): the operator has already changed when this runs,
-            // so the last reading's permit no longer describes them. A reading
-            // outstanding is held, so a reading that is slow, stalls, or throws
-            // can never leave the previous operator's permit in force while it
-            // runs. Then the counter, so every rig's next frame works the hold
-            // out again and sees the pending reading.
-            int reading = Interlocked.Increment(ref _callsignReadingsStarted);
-            Interlocked.Increment(ref _transmitRefusalNotices);
+            // so the last reading's permit no longer describes them. ONE
+            // publication (repair 2): marking the reading pending changes the
+            // word every rig's cached decision is keyed on, in the same
+            // compare-and-swap, so no frame that starts after it can use the old
+            // permit. A reading outstanding is held, so a reading that is slow,
+            // stalls, or throws can never leave the previous permit in force.
+            long reading = BeginCallsignReading();
             bool missing = true;   // anything that escapes the reading reads as missing
             try
             {
@@ -104,10 +117,10 @@ namespace Radios
             }
             finally
             {
-                // Kept only if it is the newest reading to complete; a permit
-                // only counts while no newer reading is outstanding (MicHoldReason).
+                // Kept only if it is still the newest reading to have started;
+                // keeping it is the second and last publication, and changes the
+                // word again, so every rig works the hold out from the answer.
                 KeepCallsignReading(reading, missing);
-                Interlocked.Increment(ref _transmitRefusalNotices);
             }
         }
 
@@ -142,35 +155,41 @@ namespace Radios
             }
         }
 
-        // What the last kept reading found. Starts missing: before any reading
-        // the hold holds, the safe side.
-        private static volatile bool _operatorCallsignMissingAtLastNotice = true;
+        // The whole callsign reading in ONE word (#1407, repair 2), so marking a
+        // reading pending, keeping its answer, and invalidating every rig's
+        // cached decision are each a single publication:
+        //   bits 63 to 2  the number of the newest reading to START
+        //   bit 1         pending: that reading has not been kept yet
+        //   bit 0         missing: what the newest kept reading found
+        // Changed only by compare-and-swap; read on the audio thread with one
+        // Interlocked.Read, which is atomic on x86 as well as x64 and takes no
+        // lock. Sixty-two bits of reading number never wrap in practice, so two
+        // readings can never be mistaken for each other. Starts as reading 0,
+        // kept, missing: before any reading the hold holds, the safe side.
+        private const long ReadingMissing = 1L;
+        private const long ReadingPending = 2L;
+        private const int ReadingNumberShift = 2;
+        private static long _callsignReading = ReadingMissing;
 
-        // Readings are numbered as they START, and only a reading newer than the
-        // one in place is kept, so a slow reading that finishes after a later
-        // one can never put back the older answer. Ints, so the audio thread's
-        // read is one plain atomic load on either architecture; compared by
-        // difference, so a wrap after two billion notices changes nothing.
-        private static readonly object _callsignReadingGate = new object();
-        private static int _callsignReadingsStarted;
-        private static int _callsignReadingKept;
+        internal static long ReadingNumber(long word) => (long)((ulong)word >> ReadingNumberShift);
 
         /// <summary>
-        /// True while a reading has started and the newest one to start has not
-        /// been kept: the operator has changed and what they are allowed is not
-        /// yet known, so the hold holds (#1407). Two volatile reads; no lock and
-        /// no list, because the audio thread asks it.
+        /// Start a reading: one compare-and-swap that gives it the next number
+        /// and marks it pending. From that instant no rig's cached decision
+        /// matches the word, so the next frame on every rig works the hold out
+        /// again and finds the reading pending. Returns the reading's number,
+        /// for <see cref="KeepCallsignReading"/>.
         /// </summary>
-        /// <remarks>Started is read first: a reading that starts after it is
-        /// read is the next frame's business, because its notice moves the
-        /// counter <see cref="MicFrameHeld"/> read before asking.</remarks>
-        private static bool CallsignReadingPending
+        internal static long BeginCallsignReading()
         {
-            get
+            long was, next;
+            do
             {
-                int started = Volatile.Read(ref _callsignReadingsStarted);
-                return started != Volatile.Read(ref _callsignReadingKept);
+                was = Interlocked.Read(ref _callsignReading);
+                next = ((ReadingNumber(was) + 1) << ReadingNumberShift) | ReadingPending | ReadingMissing;
             }
+            while (Interlocked.CompareExchange(ref _callsignReading, next, was) != was);
+            return ReadingNumber(next);
         }
 
         /// <summary>The reading itself, on the notice's thread. No source reads
@@ -185,21 +204,31 @@ namespace Radios
             return source == null || CallsignMissing(source, deferTheWarning: true);
         }
 
-        private static void KeepCallsignReading(int reading, bool missing)
+        /// <summary>
+        /// Keep a reading's answer, in one compare-and-swap that clears the
+        /// pending mark and sets the answer together, but only while it is
+        /// still the newest reading to have started. An older reading finishing
+        /// late changes nothing (a newer one is pending, or already kept), so
+        /// its answer can never stand and only the newest kept reading can
+        /// give permission.
+        /// </summary>
+        internal static void KeepCallsignReading(long reading, bool missing)
         {
-            lock (_callsignReadingGate)
+            long was, next;
+            do
             {
-                if (unchecked(reading - _callsignReadingKept) <= 0) return;   // an older reading finishing late
-                // The answer before the ticket: a frame that sees this ticket
-                // kept finds this answer, or a newer one, beside it.
-                _operatorCallsignMissingAtLastNotice = missing;
-                Volatile.Write(ref _callsignReadingKept, reading);
+                was = Interlocked.Read(ref _callsignReading);
+                if (ReadingNumber(was) != reading || (was & ReadingPending) == 0) return;   // not the newest, or kept
+                next = (reading << ReadingNumberShift) | (missing ? ReadingMissing : 0L);
             }
+            while (Interlocked.CompareExchange(ref _callsignReading, next, was) != was);
         }
 
-        // The notice this rig last worked the hold out for. Starts at a value
-        // the counter cannot hold at first use, so the first frame works it out.
+        // What this rig last worked the hold out for: the switch's counter and
+        // the reading word. Start at values neither can hold at first use, so
+        // the first frame works it out.
         private int _micHoldWorkedOutAt = int.MinValue;
+        private long _micHoldWorkedOutForReading = long.MinValue;
         private volatile bool _micHeld;
 
         /// <summary>
@@ -213,6 +242,13 @@ namespace Radios
         /// question for Noel, not this hold.</remarks>
         internal string MicHoldReason()
         {
+            return MicHoldReason(Interlocked.Read(ref _callsignReading));
+        }
+
+        /// <summary>The decision from one reading word, so a frame decides from
+        /// exactly the word its cache is keyed on (repair 2).</summary>
+        private string MicHoldReason(long reading)
+        {
             // The same question as OperatorCallsignMissing, answered from the
             // last notice's reading instead of the operator list (#1407): the
             // switch, then whether this rig's gate is installed at all (a
@@ -220,9 +256,9 @@ namespace Radios
             // reading still outstanding holds: only the newest reading, once
             // kept, can give permission.
             if (!CallsignCheckOn || Callouts?.GetOperatorCallsign == null) return null;
-            if (CallsignReadingPending)
+            if ((reading & ReadingPending) != 0)
                 return "the operator has changed and their callsign is still being read, and the callsign check is on";
-            if (_operatorCallsignMissingAtLastNotice)
+            if ((reading & ReadingMissing) != 0)
                 return "no operator callsign is entered and the callsign check is on";
             return null;
         }
@@ -234,13 +270,17 @@ namespace Radios
         /// </summary>
         internal bool MicFrameHeld()
         {
-            // Read the notice BEFORE working anything out: a notice that lands
-            // while this runs leaves the counter ahead of what is stored, so the
-            // next frame works it out again rather than keeping a stale answer.
+            // Read both keys BEFORE working anything out: a change that lands
+            // while this runs leaves a key ahead of what is stored, so the next
+            // frame works it out again rather than keeping a stale answer. The
+            // reading word is the key AND the input (repair 2): a reading marked
+            // pending by its one publication never matches the cached word, so
+            // the old permit cannot carry on past it.
             int notice = Volatile.Read(ref _transmitRefusalNotices);
-            if (notice != _micHoldWorkedOutAt)
+            long reading = Interlocked.Read(ref _callsignReading);
+            if (notice != _micHoldWorkedOutAt || reading != _micHoldWorkedOutForReading)
             {
-                string reason = MicHoldReason();
+                string reason = MicHoldReason(reading);
                 bool held = reason != null;
                 if (held != _micHeld)
                 {
@@ -254,6 +294,7 @@ namespace Radios
                 }
                 _micHeld = held;
                 _micHoldWorkedOutAt = notice;
+                _micHoldWorkedOutForReading = reading;
             }
             return _micHeld && !TxInputSources.Engaged;
         }

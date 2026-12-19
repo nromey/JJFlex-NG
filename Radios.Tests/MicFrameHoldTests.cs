@@ -391,6 +391,93 @@ public sealed class MicFrameHoldTests : IDisposable
         reading.Finish();
     }
 
+    // ── One publication (#1407, repair 2) ───────────────────────────────
+    //
+    // Repair 1 marked a reading pending and invalidated the rigs' cached
+    // permits as two increments; both checkers stopped a notice between them
+    // and the warm cache admitted every new frame. Now starting a reading is
+    // ONE compare-and-swap on the word the cache is keyed on. These tests stop
+    // the producer at exactly that boundary: BeginCallsignReading and nothing
+    // else, which is the first and only thing the notice publishes before it
+    // reads.
+
+    [Fact]
+    public void A_reading_marked_pending_withdraws_a_warm_permit_with_nothing_else_published()
+    {
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // positive control: a valid permit, cache warm
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // and still warm on a second run
+
+        int switchBefore = MicHoldStation.SwitchNotices;
+        long reading = FlexBase.BeginCallsignReading();           // the producer, stopped right after its start
+        Assert.Equal(switchBefore, MicHoldStation.SwitchNotices); // positive control: no other counter moved
+        Assert.NotNull(s.Rig.MicHoldReason());                    // positive control: the decision says pending
+
+        Assert.Equal(0, SendOnAnotherThread(s));                  // every new frame is held, from another thread
+        Assert.Equal(0, SendOnAnotherThread(s));
+
+        FlexBase.KeepCallsignReading(reading, missing: false);    // the producer resumes and keeps a valid reading
+        Assert.Equal(switchBefore, MicHoldStation.SwitchNotices);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // the keep alone re-opens it
+    }
+
+    [Fact]
+    public void Only_the_newest_reading_to_start_can_reopen_the_microphone_at_the_boundary()
+    {
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // positive control: a valid permit, cache warm
+
+        long older = FlexBase.BeginCallsignReading();
+        long newer = FlexBase.BeginCallsignReading();
+        Assert.True(newer > older, "positive control: readings are numbered as they start");
+        Assert.Equal(0, SendOnAnotherThread(s));
+
+        FlexBase.KeepCallsignReading(older, missing: false);      // the older valid answer, finishing first
+        Assert.Equal(0, SendOnAnotherThread(s));                  // a newer reading is pending: held
+        FlexBase.KeepCallsignReading(newer, missing: true);       // the newest finds no callsign
+        Assert.Equal(0, SendOnAnotherThread(s));
+        FlexBase.KeepCallsignReading(older, missing: false);      // a late repeat of the older answer
+        Assert.Equal(0, SendOnAnotherThread(s));                  // never kept
+
+        long valid = FlexBase.BeginCallsignReading();
+        FlexBase.KeepCallsignReading(valid, missing: false);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // a newer valid reading, kept, admits
+    }
+
+    [Fact]
+    public void Frames_flowing_on_another_thread_stop_at_the_start_of_a_reading_and_none_pass_while_it_is_pending()
+    {
+        // The producer stopped at the boundary while the audio thread sends
+        // continuously: every frame that begins after the start reads pending.
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // positive control: admitted, cache warm
+
+        using var stop = new ManualResetEventSlim(false);
+        int sentWhileOpen = 0;
+        using var started = new ManualResetEventSlim(false);
+        var audio = new Thread(() =>
+        {
+            started.Set();
+            while (!stop.IsSet) { sentWhileOpen += s.SendAndCount(1); Thread.Yield(); }
+        }) { IsBackground = true };
+        audio.Start();
+        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+        SpinWait.SpinUntil(() => Volatile.Read(ref sentWhileOpen) > 0, TimeSpan.FromSeconds(10));
+        Assert.True(Volatile.Read(ref sentWhileOpen) > 0, "positive control: frames flowed on the audio thread");
+
+        long reading = FlexBase.BeginCallsignReading();
+        Thread.Sleep(20);                                         // any frame in flight at the start finishes
+        int atStart = s.BytesToRadio;
+        Thread.Sleep(200);                                        // the producer stays stopped; frames keep coming
+        int during = s.BytesToRadio - atStart;
+        stop.Set();
+        Assert.True(audio.Join(TimeSpan.FromSeconds(10)), "the send did not return");
+        Assert.Equal(0, during);
+
+        FlexBase.KeepCallsignReading(reading, missing: false);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));
+    }
+
     /// <summary>The audio callback's thread: the production send, from a
     /// thread that is neither the test's nor the notice's.</summary>
     private static int SendOnAnotherThread(MicHoldStation s, int frames = 5)
@@ -561,33 +648,73 @@ public sealed class MicFrameHoldTests : IDisposable
         // assignment, and the assignment must be the very next statement after
         // the list is built, at the same indent, so no If, Return or Exit can
         // sit between them and make it unreachable or conditional.
+        //
+        // Repair 2: and both lines sit at their method's TOP level, with no
+        // Return, Exit, Throw or GoTo at that level before them, so a block
+        // wrapping BOTH lines (Codex's If False mutation) or an early exit
+        // above them is refused too. One predicate, StartupHandsTheSourceIn,
+        // serves this pin and its control below.
         string[] code = VbCodeLines(Source("globals.vb"));
-        int built = Array.FindIndex(code, l => l.Trim() == "Operators = New PersonalData(BaseConfigDir)");
-        Assert.True(built >= 0, "positive control: the operator list is built in globals.vb");
-        Assert.True(built + 1 < code.Length);
-        string next = code[built + 1];
-        Assert.Equal("Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign", next.Trim());
-        Assert.Equal(Indent(code[built]), Indent(next));
+        Assert.True(Array.FindIndex(code, l => l.Trim() == "Operators = New PersonalData(BaseConfigDir)") >= 0,
+            "positive control: the operator list is built in globals.vb");
+        Assert.True(StartupHandsTheSourceIn(code, out string why), why);
         Assert.Equal(1, code.Count(l => Regex.IsMatch(l, @"MicHoldCallsignSource\s*=")));
     }
 
     [Fact]
-    public void Control_the_startup_pin_rejects_a_commented_out_or_conditional_assignment()
+    public void Control_the_startup_pin_rejects_a_commented_out_conditional_or_unreachable_assignment()
     {
-        // The reader above, on three shapes of the same lines: only the first is wired.
+        // The SAME predicate as the pin above, on shapes of the same lines:
+        // only the first is wired.
+        const string method = "    Friend Sub GetConfigInfo()\n        Foo()\n";
         const string built = "        Operators = New PersonalData(BaseConfigDir)\n";
         const string handed = "Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign";
-        Assert.True(Wired(built + "        ' a comment\n\n        " + handed + " ' trailing\n"));
-        Assert.False(Wired(built + "        ' " + handed + "\n        Foo()\n"));
-        Assert.False(Wired(built + "        If False Then\n            " + handed + "\n        End If\n"));
+        Assert.True(Wired(method + built + "        ' a comment\n\n        " + handed + " ' trailing\n    End Sub\n"));
+        Assert.False(Wired(method + built + "        ' " + handed + "\n        Foo()\n    End Sub\n"));
+        Assert.False(Wired(method + built + "        If False Then\n            " + handed + "\n        End If\n    End Sub\n"));
+        // Repair 2, the shapes Codex's recheck found passing: one block around
+        // both lines, and an exit before both.
+        Assert.False(Wired(method + "        If False Then\n    " + built + "            " + handed + "\n        End If\n    End Sub\n"));
+        Assert.False(Wired(method + "        Return\n" + built + "        " + handed + "\n    End Sub\n"));
+        Assert.False(Wired(method + "        Exit Sub\n" + built + "        " + handed + "\n    End Sub\n"));
+        // A lambda's own Return, deeper than the method's top level, is not an exit.
+        Assert.True(Wired(method + "        X = Sub()\n                Return\n            End Sub\n" + built + "        " + handed + "\n    End Sub\n"));
 
-        static bool Wired(string vb)
+        static bool Wired(string vb) => StartupHandsTheSourceIn(VbCodeLines(vb), out _);
+    }
+
+    /// <summary>
+    /// The startup wiring, read as code: the assignment is the very next
+    /// statement after the list is built, at the same indent; both sit at their
+    /// method's top level (the nearest less-indented code line above them is
+    /// the method's own declaration); and nothing at that level above them
+    /// leaves the method first.
+    /// </summary>
+    private static bool StartupHandsTheSourceIn(string[] code, out string why)
+    {
+        const string handed = "Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign";
+        int built = Array.FindIndex(code, l => l.Trim() == "Operators = New PersonalData(BaseConfigDir)");
+        if (built < 0) { why = "the operator list is not built"; return false; }
+        if (built + 1 >= code.Length || code[built + 1].Trim() != handed)
+        { why = "the assignment is not the next statement after the list is built"; return false; }
+        int level = Indent(code[built]);
+        if (Indent(code[built + 1]) != level) { why = "the assignment is not at the list's indent"; return false; }
+        for (int i = built - 1; i >= 0; i--)
         {
-            string[] code = VbCodeLines(vb);
-            int at = Array.FindIndex(code, l => l.Trim() == "Operators = New PersonalData(BaseConfigDir)");
-            return at >= 0 && at + 1 < code.Length
-                && code[at + 1].Trim() == handed && Indent(code[at]) == Indent(code[at + 1]);
+            int indent = Indent(code[i]);
+            string line = code[i].Trim();
+            if (indent < level)
+            {
+                if (Regex.IsMatch(line, @"^((Public|Private|Friend|Protected|Shared|Overrides|Overridable|Async)\s+)*(Sub|Function)\s+\w+\s*\("))
+                { why = ""; return true; }
+                why = "the list is built inside a block, not at its method's top level: " + line;
+                return false;
+            }
+            if (indent == level && Regex.IsMatch(line, @"^(Return\b|Exit\s+(Sub|Function)\b|Throw\b|GoTo\b)"))
+            { why = "the method can leave before the list is built: " + line; return false; }
         }
+        why = "no method declaration above the list";
+        return false;
     }
 
     /// <summary>VB source as its statements' lines: comment lines and blank
@@ -745,8 +872,16 @@ internal class MicHoldStation : IDisposable
         (TxToneGenerator)typeof(FlexBase).GetField("txToneGen", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(Rig)!;
 
-    /// <summary>The process-wide notice counter, read for positive controls.</summary>
-    internal static int Notices =>
+    /// <summary>The process-wide count of callsign readings started, read for
+    /// positive controls: every notice starts one (#1407, repair 2: the
+    /// reading's own word, no longer a separate counter, is what moves).</summary>
+    internal static long ReadingsStarted =>
+        FlexBase.ReadingNumber((long)typeof(FlexBase).GetField("_callsignReading", BindingFlags.Static | BindingFlags.NonPublic)!
+            .GetValue(null)!);
+
+    /// <summary>The callsign check switch's counter, read for positive
+    /// controls that nothing else was published.</summary>
+    internal static int SwitchNotices =>
         (int)typeof(FlexBase).GetField("_transmitRefusalNotices", BindingFlags.Static | BindingFlags.NonPublic)!
             .GetValue(null)!;
 
