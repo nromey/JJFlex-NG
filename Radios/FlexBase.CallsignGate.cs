@@ -107,20 +107,34 @@ namespace Radios
                 _callsignCheckOn = value;
                 // Every rig's microphone hold follows the switch (#1385). Told on
                 // every write, not only a change: a write is rare and cheap, and
-                // a missed notice would leave a hold standing.
-                NoteTransmitRefusalMayHaveChanged();
+                // a missed notice would leave a hold standing. Not a callsign
+                // reading (#1407): the switch cannot change the callsign, and
+                // this setter is written from more than one place.
+                NoteCallsignCheckChanged();
             }
         }
 
         /// <summary>The decision, pure, so a test can hold it without a radio.</summary>
-        internal static bool CallsignMissing(Func<string>? provider)
+        internal static bool CallsignMissing(Func<string>? provider) => CallsignMissing(provider, deferTheWarning: false);
+
+        /// <summary>The same decision, with the failure's warning written now
+        /// or queued.</summary>
+        /// <param name="deferTheWarning">True only for the microphone hold's
+        /// reading (#1407): its warning is queued
+        /// (<see cref="Tracing.TraceLineDeferred(string, TraceLevel)"/>), so a
+        /// stalled or throwing trace listener can neither hold the reading up
+        /// nor unwind it before its answer is kept. The doors keep the direct
+        /// line, unchanged: they ask on the window's thread, once per press,
+        /// and the microphone hold never waits on their answer.</param>
+        internal static bool CallsignMissing(Func<string>? provider, bool deferTheWarning)
         {
             if (provider == null) return false;   // not installed: see the remarks
             try { return string.IsNullOrWhiteSpace(provider()); }
             catch (Exception ex)
             {
-                Tracing.TraceLine("CallsignGate: the operator's callsign could not be read, so keying is refused: "
-                    + ex.Message, TraceLevel.Warning);
+                const string line = "CallsignGate: the operator's callsign could not be read, so keying is refused: ";
+                if (deferTheWarning) Tracing.TraceLineDeferred(line + ex.Message, TraceLevel.Warning);
+                else Tracing.TraceLine(line + ex.Message, TraceLevel.Warning);
                 return true;
             }
         }

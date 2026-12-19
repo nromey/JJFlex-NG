@@ -712,10 +712,9 @@ namespace HamBands
         /// <item>none and CW: every division (CW is allowed throughout a class's
         /// privileges, 97.305(a)); see <see cref="DivisionAllows"/>.</item>
         /// <item>MCW: MCW divisions only.</item>
-        /// <item>Phone and CW, USB, and SSB: the phone divisions only (PhoneCW, USB,
-        /// SSB). Not CW everywhere: Band Plans preselects Phone and CW for every
-        /// slice that is not CW, and a phone operator must not see the CW-only
-        /// segments as matches.</item>
+        /// <item>The Phone, including SSB filter matches PhoneCW, USB and SSB
+        /// divisions. Band Plans preselects it for a non-CW slice. CW-only
+        /// divisions are shown by the CW filter.</item>
         /// <item>Image: Image.</item>
         /// <item>RTTY and Data: RTTYData and M60Data.</item>
         /// <item>Data: RTTYData, M60Data and Data.</item>

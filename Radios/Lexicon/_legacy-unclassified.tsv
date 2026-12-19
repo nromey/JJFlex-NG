@@ -2442,15 +2442,8 @@ settings.network.punched_test_warning	d4cdd62b94b00d64
 settings.network.punched_test_yes	1b62328f49e5d08c
 settings.network.radio_lan_ip_unknown	3c897917302ecfa6
 settings.network.reachability.direct	8237f8078844a4e6
-settings.network.reachability.forward_not_seen	1c67858f191ce353
-settings.network.reachability.forward_seen	1136746a4a1df636
-settings.network.reachability.last_hole_punch_port	d3b475121ff74ef2
-settings.network.reachability.needs_hole_punch	4bd35ca0231e5b20
-settings.network.reachability.no_hole_punch_needed	c86b3a6969d17c04
-settings.network.reachability.no_last_hole_punch	3e3f2bbe8cf67a94
 settings.network.reachability.no_radio	ba00d2127ffec4f4
 settings.network.reachability.port_none	2abd9c35cff819ee
-settings.network.reachability.public_ports	7e99456646b9db05
 settings.network.reachability.via_smartlink	a13cebf4a029b474
 settings.network.report_copied	f4c948e356ace78a
 settings.network.report_copied_spoken	4479d8fb5211dc18

@@ -856,9 +856,13 @@ namespace Radios
         }
 
         /// <summary>The public UDP port SmartLink says the radio is reachable on, or 0.</summary>
+        /// <remarks>Never FlexLib's local 4991 (#1065): on a connection that is
+        /// not SmartLink, FlexLib's getter answers 4991 whatever the radio
+        /// reported, so the port is read through the same guard as the manual
+        /// pair (<see cref="ReachableUdpPortFor"/>), or 0 when not known.</remarks>
         public int RadioPublicUdpPort
         {
-            get { try { return theRadio?.PublicUdpPort ?? 0; } catch { return 0; } }
+            get { try { return ReachableUdpPort(); } catch { return 0; } }
         }
 
         /// <summary>True when the current connection is going through SmartLink.</summary>

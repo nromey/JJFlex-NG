@@ -1552,7 +1552,13 @@ namespace Radios.ChainChecks
         private static bool CallsignMissingSilently(FlexBase rig)
         {
             if (rig == null) return false;
-            try { return rig.OperatorCallsignMissing; } catch { return false; }
+            // A question that cannot be answered refuses (#1407): this stops
+            // a keying stage, so the safe failure is "missing", as the
+            // doors' own catch (ZeroPowerDoors) and CallsignMissing's do. The
+            // property CAN throw: CallsignMissing's catch writes its warning
+            // directly on this route, and a trace listener that throws carries
+            // that out of the property to here (MicFrameHoldTests reaches it).
+            try { return rig.OperatorCallsignMissing; } catch { return true; }
         }
 
         private static bool HeldSilently()

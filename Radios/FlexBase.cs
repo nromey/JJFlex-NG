@@ -429,7 +429,7 @@ namespace Radios
         private static SmartLinkAdvertised AdvertisedBy(Radio listed) =>
             listed != null && listed.IsWan
                 ? new SmartLinkAdvertised(listed.PublicTlsPort, listed.PublicUdpPort,
-                    listed.IsPortForwardOn, listed.RequiresHolePunch)
+                    listed.IsPortForwardOn, listed.RequiresHolePunch, listed.AdvertisedPorts)
                 : null;
 
         /// <summary>

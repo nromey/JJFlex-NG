@@ -371,7 +371,10 @@ namespace Radios.Tests
                 bool allowed =
                     relative.Replace('\\', '/').Equals("Radios/AudioMenuLayout.cs", StringComparison.OrdinalIgnoreCase) ||
                     relative.Replace('\\', '/').Equals("JJFlexWpf/NativeMenuBar.cs", StringComparison.OrdinalIgnoreCase) ||
-                    relative.Replace('\\', '/').StartsWith("Radios.Tests/", StringComparison.OrdinalIgnoreCase);
+                    relative.Replace('\\', '/').StartsWith("Radios.Tests/", StringComparison.OrdinalIgnoreCase) ||
+                    // A test that reads the layout to check a menu route, and
+                    // strips the '&' itself, is not a surface anybody hears.
+                    relative.Replace('\\', '/').StartsWith("JJFlexWpf.Tests/", StringComparison.OrdinalIgnoreCase);
 
                 if (!allowed) offenders.Add(relative);
             }

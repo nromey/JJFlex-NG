@@ -965,6 +965,22 @@ namespace Radios.Tests
                 "settings.network.port_name_udp_suggested",
                 "settings.network.port_help_suggested",
                 "settings.network.port_help_udp_copied",
+                // Junk box batch 35 repair rounds 2 and 3, #1065: the Network
+                // tab's sentence when a current SmartLink list left the radio
+                // out, and (round 3) when no list is current at all. Codex's
+                // words, approved by Noel 2026-12-19 (J4).
+                "settings.network.reachability.not_listed_now",
+                "settings.network.reachability.no_current_list",
+                // ...and the seven Network tab sentences Codex reworded for
+                // batch 35, approved by Noel 2026-12-19 (J4), classified and
+                // out of the legacy manifest.
+                "settings.network.reachability.forward_not_seen",
+                "settings.network.reachability.forward_seen",
+                "settings.network.reachability.last_hole_punch_port",
+                "settings.network.reachability.needs_hole_punch",
+                "settings.network.reachability.no_hole_punch_needed",
+                "settings.network.reachability.no_last_hole_punch",
+                "settings.network.reachability.public_ports",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",
@@ -3926,6 +3942,8 @@ namespace Radios.Tests
                 // Junk box batch 31 (2026-11-26), #1282: the band table's
                 // SSB-only division (28.3 to 28.5 MHz, Novice and Technician). DRAFT.
                 "settings.band.mode_ssb",
+                // ...and #1393: the Band Plans picker's one phone choice. Codex's words, approved by Noel 2026-12-13.
+                "settings.band.filter_phone",
                 // ...and #1309: Novice and Advanced offered, held but no longer issued. Words approved by Noel 2026-12-11.
                 "settings.license.class_advanced_held",
                 "settings.license.class_novice_held",
@@ -4838,7 +4856,11 @@ namespace Radios.Tests
             // restored_nothing reworded to Codex's set A and classified (3,079 to 3,077).
             // Sprint 49 merged into main (2026-12-19): main's change and Sprint 49's,
             // summed from the common base (3017, main -3, Sprint 49 -18).
-            Assert.Equal(2996, unclassified);
+            // Seven fewer (3014 to 3007): junk box batch 35 (#1065) reworded and
+            // classified seven settings.network.reachability sentences, in the
+            // words Noel approved 2026-12-19 (J4).
+            // Merged onto main with Sprint 49 (2026-12-19): 2996 less batch 35's seven.
+            Assert.Equal(2989, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

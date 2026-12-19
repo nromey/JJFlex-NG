@@ -67,11 +67,23 @@ namespace Radios.SmartLink
         public static RadioPortReport FromRadio(Radio r)
         {
             if (r.AdvertisedPorts != null) return FromAdvertised(r.AdvertisedPorts);
-            bool forwarded = r.IsPortForwardOn;
-            bool punch = r.RequiresHolePunch;
+            return FromKeptPair(r.PublicTlsPort, r.PublicUdpPort, r.IsPortForwardOn, r.RequiresHolePunch);
+        }
+
+        /// <summary>
+        /// FlexLib's single kept pair, attributed as <see cref="FromRadio"/>
+        /// attributes it when no list's <see cref="AdvertisedPorts"/> is at
+        /// hand: the manual pair when forwarding is on, the UPnP pair when it
+        /// is off and no hole punch is needed (the parse keeps the UPnP pair
+        /// only when UPnP is supported), and neither otherwise. The one copy
+        /// of that rule, for a record that kept the four values rather than a
+        /// radio object (#1065).
+        /// </summary>
+        public static RadioPortReport FromKeptPair(int tlsPort, int udpPort, bool forwarded, bool punch)
+        {
             return new RadioPortReport(
-                new AdvertisedPortPair(PortPairSource.Manual, forwarded ? r.PublicTlsPort : -1, forwarded ? r.PublicUdpPort : -1, Offered: true),
-                new AdvertisedPortPair(PortPairSource.Upnp, !forwarded && !punch ? r.PublicTlsPort : -1, !forwarded && !punch ? r.PublicUdpPort : -1,
+                new AdvertisedPortPair(PortPairSource.Manual, forwarded ? tlsPort : -1, forwarded ? udpPort : -1, Offered: true),
+                new AdvertisedPortPair(PortPairSource.Upnp, !forwarded && !punch ? tlsPort : -1, !forwarded && !punch ? udpPort : -1,
                     Offered: !forwarded && !punch),
                 punch,
                 FromRadioList: false);
