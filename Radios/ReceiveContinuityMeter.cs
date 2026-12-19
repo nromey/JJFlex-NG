@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using JJTrace;
+using Radios.Listenback;
 
 namespace Radios
 {
@@ -60,17 +61,31 @@ namespace Radios
     /// <para>
     /// <b>What this measures instead.</b> Only the integer half is trusted, and
     /// it is used as a clock rather than as a ruler: count the packets consumed
-    /// within each UTC second. Every complete second should hold as many as the
-    /// busiest one did, and a second holding fewer lost that many packets of
-    /// audio. No calibration, no assumed packet rate, and no unit conversion
-    /// that can be wrong.
+    /// within each UTC second, and judge each pair of neighbouring complete
+    /// seconds against the stream's nominal packet rate by
+    /// <see cref="SecondPairRule"/>, the rule the take's own witness uses.
+    /// </para>
+    /// <para>
+    /// <b>Why pairs against the nominal rate, not each second against the
+    /// busiest (#885).</b> Until 2026-12-18 a second holding fewer packets than
+    /// the busiest one was counted as lost audio. Over LAN an 8600's receive
+    /// stream puts 99, 100 or 101 packets in a UTC second while losing nothing
+    /// (measured on the 2026-11-04 takes bench), so every LAN session whose
+    /// busiest second held 101 reported about three seconds of missing audio,
+    /// at error level. A packet that lands in the neighbouring second leaves a
+    /// pair's total alone, so a pair jitters by a packet or two while a real
+    /// loss of eight or more shows wherever it falls. <b>The cost, accepted:</b>
+    /// this meter has no packet counter, so a loss of fewer than
+    /// <see cref="SecondPairRule.Shortfall"/> packets in a pair is no longer
+    /// reported here.
     /// </para>
     /// </remarks>
     public sealed class ReceiveContinuityMeter
     {
+        private readonly int _nominalPerSecond; // the stream's packet rate: ten millisecond packets
         private long _second;            // UTC second being counted, 0 = not started
         private long _inSecond;          // packets consumed in it
-        private long _peakPerSecond;     // busiest complete second = the packet rate
+        private long _peakPerSecond;     // busiest complete second, for the log only (#885)
         private long _secondsJudged;     // complete seconds counted
         private long _packetsJudged;     // packets in those seconds
         private long _shortSeconds;      // complete seconds that came up short
@@ -78,46 +93,63 @@ namespace Radios
         private bool _firstSecondClosed; // the leading partial second is done
         private bool _shortLogged;
         private long _packetCount;
+        private long _missingPackets;    // shortfall of the seconds counted short
+        private long _prevSecond;        // the last complete second judged, 0 = none to pair with
+        private long _prevCount;         // its packets
+        private bool _prevCountedShort;  // already counted, so a second pair cannot count it twice
+
+        /// <param name="packetsPerSecond">The stream's nominal packet rate. The
+        /// radio sends 10 ms Opus packets on receive, so 100.</param>
+        public ReceiveContinuityMeter(int packetsPerSecond = 100)
+        {
+            if (packetsPerSecond <= 0) throw new ArgumentOutOfRangeException(nameof(packetsPerSecond));
+            _nominalPerSecond = packetsPerSecond;
+        }
+
+        /// <summary>The nominal packet rate this meter judges seconds against.</summary>
+        public int NominalPerSecond { get { return _nominalPerSecond; } }
 
         /// <summary>Every packet this meter was shown.</summary>
         public long PacketCount { get { return _packetCount; } }
 
         /// <summary>
-        /// Packets in the busiest whole second — the stream's packet rate,
-        /// observed rather than assumed. Zero until a whole second has closed.
+        /// Packets in the busiest whole second, for the diagnostic log. No
+        /// longer the yardstick (#885): see <see cref="NominalPerSecond"/>.
+        /// Zero until a whole second has closed.
         /// </summary>
         public long PeakPerSecond { get { return _peakPerSecond; } }
 
         /// <summary>Whole seconds judged. The leading partial second is not one.</summary>
         public long SecondsJudged { get { return _secondsJudged; } }
 
-        /// <summary>Whole seconds that held fewer packets than the busiest one.</summary>
+        /// <summary>
+        /// Whole seconds counted short: in a neighbouring pair that fell at least
+        /// <see cref="SecondPairRule.Shortfall"/> packets below two seconds at
+        /// the nominal rate, and themselves below that rate.
+        /// </summary>
         public long ShortSeconds { get { return _shortSeconds; } }
 
         /// <summary>Whole seconds the timestamps stepped straight over.</summary>
         public long SkippedSeconds { get { return _skippedSeconds; } }
 
-        /// <summary>Packets that should have been in the judged seconds and were not.</summary>
-        public long MissingPackets
-        {
-            get
-            {
-                if (_secondsJudged == 0 || _peakPerSecond == 0) return 0;
-                long missing = (_secondsJudged * _peakPerSecond) - _packetsJudged;
-                return missing > 0 ? missing : 0;
-            }
-        }
+        /// <summary>
+        /// Packets that should have been in the seconds counted short and were
+        /// not: for each of <see cref="ShortSeconds"/>, the nominal rate less
+        /// what it held. A second's jitter outside such a pair adds nothing
+        /// (#885), and neither does a whole second the key stepped over, which
+        /// <see cref="SkippedSeconds"/> counts.
+        /// </summary>
+        public long MissingPackets { get { return _missingPackets; } }
 
         /// <summary>
-        /// Receive audio that never arrived, in milliseconds. Derived from the
-        /// stream's own observed packet rate, so it needs no assumption about
-        /// frame duration.
+        /// <see cref="MissingPackets"/> as audio, in milliseconds at the nominal
+        /// packet rate.
         /// </summary>
         public double MissingMilliseconds
         {
             get
             {
-                return _peakPerSecond == 0 ? 0 : MissingPackets * 1000.0 / _peakPerSecond;
+                return _missingPackets * 1000.0 / _nominalPerSecond;
             }
         }
 
@@ -134,6 +166,10 @@ namespace Radios
             _firstSecondClosed = false;
             _shortLogged = false;
             _packetCount = 0;
+            _missingPackets = 0;
+            _prevSecond = 0;
+            _prevCount = 0;
+            _prevCountedShort = false;
         }
 
         /// <summary>
@@ -146,6 +182,7 @@ namespace Radios
             _second = 0;
             _inSecond = 0;
             _firstSecondClosed = false;
+            _prevSecond = 0;   // the next judged second has no neighbour to pair with
         }
 
         /// <summary>
@@ -181,21 +218,18 @@ namespace Radios
                 _secondsJudged++;
                 _packetsJudged += _inSecond;
                 if (_inSecond > _peakPerSecond) _peakPerSecond = _inSecond;
-                if (_peakPerSecond > 0 && _inSecond < _peakPerSecond)
+                bool countedShort = false;
+                // Judged in neighbouring pairs (#885), never across a skipped
+                // second or a re-arm.
+                if (_prevSecond != 0 && _prevSecond == _second - 1)
                 {
-                    _shortSeconds++;
-                    if (!_shortLogged)
-                    {
-                        _shortLogged = true;
-                        Tracing.TraceLine("remoteAudioProc: first short second on the receive"
-                            + " stream — " + _inSecond + " packets consumed where "
-                            + _peakPerSecond + " is this stream's full second, so about "
-                            + ((_peakPerSecond - _inSecond) * 1000.0 / _peakPerSecond).ToString("F0")
-                            + " ms of audio never arrived. Splicing across it is audible as a"
-                            + " click. Further short seconds are counted silently; totals are"
-                            + " logged when the stream stops.", TraceLevel.Error);
-                    }
+                    var (prevShort, thisShort) = SecondPairRule.Judge(_prevCount, _inSecond, _nominalPerSecond);
+                    if (prevShort && !_prevCountedShort) CountShort(_prevCount);
+                    if (thisShort) { CountShort(_inSecond); countedShort = true; }
                 }
+                _prevSecond = _second;
+                _prevCount = _inSecond;
+                _prevCountedShort = countedShort;
             }
 
             long skipped = nextSecond - _second - 1;
@@ -212,6 +246,21 @@ namespace Radios
 
             _second = nextSecond;
             _inSecond = 0;
+        }
+
+        private void CountShort(long held)
+        {
+            _shortSeconds++;
+            _missingPackets += _nominalPerSecond - held;
+            if (_shortLogged) return;
+            _shortLogged = true;
+            Tracing.TraceLine("remoteAudioProc: first short second on the receive"
+                + " stream — " + held + " packets consumed where "
+                + _nominalPerSecond + " is this stream's full second, so about "
+                + ((_nominalPerSecond - held) * 1000.0 / _nominalPerSecond).ToString("F0")
+                + " ms of audio never arrived. Splicing across it is audible as a"
+                + " click. Further short seconds are counted silently; totals are"
+                + " logged when the stream stops.", TraceLevel.Error);
         }
 
         /// <summary>
@@ -239,8 +288,9 @@ namespace Radios
 
             long missing = MissingPackets;
             Tracing.TraceLine("remoteAudioProc continuity summary: "
-                + _packetCount + " packets consumed, " + _peakPerSecond
-                + " packets in a full second, " + _secondsJudged + " whole second(s) judged; "
+                + _packetCount + " packets consumed, " + _nominalPerSecond
+                + " packets in a full second (the busiest held " + _peakPerSecond + "), "
+                + _secondsJudged + " whole second(s) judged; "
                 + _shortSeconds + " came up short and " + _skippedSeconds
                 + " whole second(s) were skipped entirely — "
                 + MissingMilliseconds.ToString("F0") + " ms of receive audio never arrived"
