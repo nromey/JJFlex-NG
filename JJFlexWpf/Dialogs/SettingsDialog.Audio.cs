@@ -604,9 +604,9 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private (int alert, int meter) ShownDeviceChoices() => (
             DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex,
-                firstIsSameAsAlerts: false, _alertMissingStandsFor) ?? _audioConfig.EarconDeviceNumber,
+                firstIsSameAsAlerts: false, _alertMissingStandsFor, _alertPendingStandsFor) ?? _audioConfig.EarconDeviceNumber,
             DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex,
-                firstIsSameAsAlerts: true, _meterMissingStandsFor) ?? _audioConfig.MeterDeviceNumber);
+                firstIsSameAsAlerts: true, _meterMissingStandsFor, _meterPendingStandsFor) ?? _audioConfig.MeterDeviceNumber);
 
         /// <summary>
         /// The alert device, the meter device and the transmit rate as
@@ -626,6 +626,15 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private int? _alertMissingStandsFor;
         private int? _meterMissingStandsFor;
+
+        /// <summary>
+        /// The device number each combo's chosen-device row stands for (a
+        /// choice made and not yet saved, whose device is not in the list it
+        /// was filled from: chosen, then unplugged before Audio Devices
+        /// opened), or null when the combo has no such row.
+        /// </summary>
+        private int? _alertPendingStandsFor;
+        private int? _meterPendingStandsFor;
 
         /// <summary>Where the device list comes from; a test puts a fixed list here.</summary>
         private Func<List<(int deviceNumber, string name)>>? _outputDevicesSource;
@@ -649,13 +658,16 @@ namespace JJFlexWpf.Dialogs
         {
             _shownOutputDevices = (_outputDevicesSource ?? EarconPlayer.GetOutputDevices)();
             string savedMissing = Lexicon.Get("settings.audio.saved_device_missing");
+            string chosenMissing = Lexicon.Get("settings.audio.chosen_device_missing");
             FillDeviceCombo(EarconDeviceCombo,
-                AlertDeviceItems(_shownOutputDevices, _devicesSaved.alert, savedMissing, selectAlert));
+                AlertDeviceItems(_shownOutputDevices, _devicesSaved.alert, savedMissing, selectAlert, chosenMissing));
             FillDeviceCombo(MeterDeviceCombo,
                 MeterDeviceItems(_shownOutputDevices, _devicesSaved.meter,
-                    Lexicon.Get("settings.audio.meter_device_same_as_alerts"), savedMissing, selectMeter));
+                    Lexicon.Get("settings.audio.meter_device_same_as_alerts"), savedMissing, selectMeter, chosenMissing));
             _alertMissingStandsFor = MissingRowFor(_shownOutputDevices, _devicesSaved.alert, meter: false);
             _meterMissingStandsFor = MissingRowFor(_shownOutputDevices, _devicesSaved.meter, meter: true);
+            _alertPendingStandsFor = PendingRowFor(_shownOutputDevices, _devicesSaved.alert, selectAlert, meter: false);
+            _meterPendingStandsFor = PendingRowFor(_shownOutputDevices, _devicesSaved.meter, selectMeter, meter: true);
         }
 
         /// <summary>
@@ -667,10 +679,10 @@ namespace JJFlexWpf.Dialogs
         private void CommitDeviceChoices()
         {
             if (DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex,
-                    firstIsSameAsAlerts: false, _alertMissingStandsFor) is int alertDev)
+                    firstIsSameAsAlerts: false, _alertMissingStandsFor, _alertPendingStandsFor) is int alertDev)
                 _audioConfig.EarconDeviceNumber = alertDev;
             if (DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex,
-                    firstIsSameAsAlerts: true, _meterMissingStandsFor) is int meterDev)
+                    firstIsSameAsAlerts: true, _meterMissingStandsFor, _meterPendingStandsFor) is int meterDev)
                 _audioConfig.MeterDeviceNumber = meterDev;
         }
 
@@ -686,7 +698,8 @@ namespace JJFlexWpf.Dialogs
         {
             _devicesSaved = (_audioConfig.EarconDeviceNumber, _audioConfig.MeterDeviceNumber, _audioConfig.OpusTxSampleRate);
             if (closing) return;
-            if (_alertMissingStandsFor == null && _meterMissingStandsFor == null) return;
+            if (_alertMissingStandsFor == null && _meterMissingStandsFor == null
+                && _alertPendingStandsFor == null && _meterPendingStandsFor == null) return;
             FillDeviceCombos(_audioConfig.EarconDeviceNumber, _audioConfig.MeterDeviceNumber);
         }
 
@@ -712,6 +725,22 @@ namespace JJFlexWpf.Dialogs
         }
 
         /// <summary>
+        /// The number a combo's chosen-device row stands for: a choice that
+        /// is not the saved device (made in Settings or in Audio Devices and
+        /// not yet saved) and that no listed device has, because the device
+        /// was unplugged after it was chosen. Else null. Without this row the
+        /// choice was listed nowhere, the combo selected nothing, and OK
+        /// quietly kept the old saved device (Codex's recheck of repair 2).
+        /// For the meter combo -1 is "Same as Alerts", never missing.
+        /// </summary>
+        internal static int? PendingRowFor(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, int? chosen, bool meter)
+        {
+            if (chosen is not int want || want == saved) return null;
+            return MissingRowFor(devices, want, meter);
+        }
+
+        /// <summary>
         /// The alert combo's items and selection: every output device, then,
         /// when the saved device is not among them, the missing-device item.
         /// Selected: <paramref name="select"/> (the saved device when not
@@ -719,7 +748,8 @@ namespace JJFlexWpf.Dialogs
         /// nothing when the number is neither listed nor saved.
         /// </summary>
         internal static (List<string> items, int selected) AlertDeviceItems(
-            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, string savedMissing, int? select = null)
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, string savedMissing, int? select = null,
+            string? chosenMissing = null)
         {
             int want = select ?? saved;
             var items = new List<string>();
@@ -729,12 +759,31 @@ namespace JJFlexWpf.Dialogs
                 if (number == want && selected < 0) selected = items.Count;
                 items.Add(name);
             }
-            if (MissingRowFor(devices, saved, meter: false) != null)
+            AddMissingRows(items, ref selected, devices, saved, want, savedMissing, chosenMissing, meter: false);
+            return (items, selected);
+        }
+
+        /// <summary>
+        /// After the listed devices: the saved-device row when the saved
+        /// device is not listed, then, when <paramref name="chosenMissing"/>
+        /// is given, the chosen-device row when the choice is neither the
+        /// saved device nor listed (<see cref="PendingRowFor"/>). Selects the
+        /// row standing for <paramref name="want"/> when nothing listed is it.
+        /// </summary>
+        private static void AddMissingRows(List<string> items, ref int selected,
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, int want,
+            string savedMissing, string? chosenMissing, bool meter)
+        {
+            if (MissingRowFor(devices, saved, meter) != null)
             {
                 items.Add(savedMissing);
                 if (selected < 0 && want == saved) selected = items.Count - 1;
             }
-            return (items, selected);
+            if (chosenMissing != null && PendingRowFor(devices, saved, want, meter) != null)
+            {
+                items.Add(chosenMissing);
+                if (selected < 0) selected = items.Count - 1;
+            }
         }
 
         /// <summary>
@@ -745,7 +794,7 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         internal static (List<string> items, int selected) MeterDeviceItems(
             IReadOnlyList<(int deviceNumber, string name)> devices, int saved, string sameAsAlerts, string savedMissing,
-            int? select = null)
+            int? select = null, string? chosenMissing = null)
         {
             int want = select ?? saved;
             var items = new List<string> { sameAsAlerts };
@@ -755,26 +804,24 @@ namespace JJFlexWpf.Dialogs
                 if (selected < 0 && number == want) selected = items.Count;
                 items.Add(name);
             }
-            if (MissingRowFor(devices, saved, meter: true) != null)
-            {
-                items.Add(savedMissing);
-                if (selected < 0 && want == saved) selected = items.Count - 1;
-            }
+            AddMissingRows(items, ref selected, devices, saved, want, savedMissing, chosenMissing, meter: true);
             return (items, selected);
         }
 
         /// <summary>
         /// The device number an alert or meter combo commits, or null for no
-        /// selection. The missing-device item (past the last device) commits
-        /// the number it stands for, <paramref name="missingStandsFor"/>: what
-        /// the row says is what is saved, even after a later commit moved the
-        /// config (an Apply refused after the devices were written). For the
-        /// meter combo the first item is "Same as Alerts" (-1). Shared by
-        /// Settings and Audio Devices (#1384).
+        /// selection. The rows past the last device commit the numbers they
+        /// stand for: first the saved-device row,
+        /// <paramref name="missingStandsFor"/>, when there is one, then the
+        /// chosen-device row, <paramref name="pendingStandsFor"/>. What a row
+        /// says is what is saved, even after a later commit moved the config
+        /// (an Apply refused after the devices were written). For the meter
+        /// combo the first item is "Same as Alerts" (-1). Shared by Settings
+        /// and Audio Devices (#1384).
         /// </summary>
         internal static int? DeviceNumberToCommit(
             IReadOnlyList<(int deviceNumber, string name)> devices, int selectedIndex, bool firstIsSameAsAlerts,
-            int? missingStandsFor = null)
+            int? missingStandsFor = null, int? pendingStandsFor = null)
         {
             if (selectedIndex < 0) return null;
             if (firstIsSameAsAlerts)
@@ -783,7 +830,13 @@ namespace JJFlexWpf.Dialogs
                 selectedIndex--;
             }
             if (selectedIndex < devices.Count) return devices[selectedIndex].deviceNumber;
-            return selectedIndex == devices.Count ? missingStandsFor : null;
+            int past = selectedIndex - devices.Count;
+            if (missingStandsFor is int savedRow)
+            {
+                if (past == 0) return savedRow;
+                past--;
+            }
+            return past == 0 ? pendingStandsFor : null;
         }
     }
 }

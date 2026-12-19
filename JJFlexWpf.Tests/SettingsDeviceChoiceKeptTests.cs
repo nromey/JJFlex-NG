@@ -121,8 +121,8 @@ public sealed class SettingsDeviceChoiceKeptTests
 
         // The commit, against the list the combos were filled from, with each
         // missing row's number; the only writers of the two numbers here.
-        Assert.Contains("DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex,\n                    firstIsSameAsAlerts: false, _alertMissingStandsFor) is int alertDev", audio);
-        Assert.Contains("DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex,\n                    firstIsSameAsAlerts: true, _meterMissingStandsFor) is int meterDev", audio);
+        Assert.Contains("DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex,\n                    firstIsSameAsAlerts: false, _alertMissingStandsFor, _alertPendingStandsFor) is int alertDev", audio);
+        Assert.Contains("DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex,\n                    firstIsSameAsAlerts: true, _meterMissingStandsFor, _meterPendingStandsFor) is int meterDev", audio);
         Assert.Single(Occurrences(audio, "_audioConfig.EarconDeviceNumber ="));
         Assert.Single(Occurrences(audio, "_audioConfig.MeterDeviceNumber ="));
         Assert.Contains(GetCall + "\"settings.audio.saved_device_missing\")", audio);
@@ -228,8 +228,8 @@ public sealed class SettingsDeviceChoiceKeptTests
         Assert.True(receiptAt > 0);
         Assert.All(Occurrences(src, GetCall + "\"audio.device.saved\")"), at => Assert.True(at > receiptAt));
         // The picker fills its two combos with Settings' helpers, not a fallback of its own.
-        Assert.Contains("SettingsDialog.AlertDeviceItems(devices, savedAlert, savedMissing, selectAlert)", src);
-        Assert.Contains("SettingsDialog.MeterDeviceItems(devices, savedMeter, \"Same as alerts\", savedMissing, selectMeter)", src);
+        Assert.Contains("SettingsDialog.AlertDeviceItems(devices, savedAlert, savedMissing, selectAlert, chosenMissing)", src);
+        Assert.Contains("SettingsDialog.MeterDeviceItems(devices, savedMeter, \"Same as alerts\", savedMissing, selectMeter, chosenMissing)", src);
         Assert.DoesNotContain("AlertDeviceCombo.SelectedIndex = 0;", src);
     }
 
@@ -265,7 +265,8 @@ public sealed class SettingsDeviceChoiceKeptTests
     /// and the rate combo (nothing selected, so the rate is not touched), the
     /// device fill its constructor runs, and no persist callback when hosted.
     /// </summary>
-    private static AudioDevicesDialog OpenPicker(AudioOutputConfig config, bool hosted)
+    private static AudioDevicesDialog OpenPicker(AudioOutputConfig config, bool hosted,
+        List<(int deviceNumber, string name)>? devices = null)
     {
         var dlg = (AudioDevicesDialog)RuntimeHelpers.GetUninitializedObject(typeof(AudioDevicesDialog));
         Set(dlg, "_audioConfig", config);
@@ -274,7 +275,7 @@ public sealed class SettingsDeviceChoiceKeptTests
         Set(dlg, "MeterDeviceCombo", new ComboBox());
         Set(dlg, "TxRateCombo", new ComboBox());
         Set(dlg, "_heldBaseline", (config.EarconDeviceNumber, config.MeterDeviceNumber, config.OpusTxSampleRate));
-        dlg.FillAlertAndMeterCombos(new List<(int deviceNumber, string name)>(Devices),
+        dlg.FillAlertAndMeterCombos(devices ?? new List<(int deviceNumber, string name)>(Devices),
             config.EarconDeviceNumber, config.MeterDeviceNumber, config.EarconDeviceNumber, config.MeterDeviceNumber);
         return dlg;
     }
@@ -492,6 +493,134 @@ public sealed class SettingsDeviceChoiceKeptTests
             var picker = OpenPicker(config, hosted: true);
             FollowSettings(settings, picker);
             Assert.False(picker.CommitAlertMeterAndRate(new List<string>(), new List<string>()));
+        });
+    }
+
+    // ── Repair 4: a choice made in Settings whose device is unplugged before the list is filled again ──
+
+    private static string ChosenText => Lexicon.Get("settings.audio.chosen_device_missing");
+
+    private static readonly List<(int deviceNumber, string name)> WithoutHeadset = new()
+    {
+        (-1, "Windows Default"), (0, "Speakers"),
+    };
+
+    [Fact]
+    public void A_chosen_device_that_is_not_listed_has_its_own_row_beside_the_saved_one_and_each_commits_itself()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        const string Chosen = "CHOSEN";
+
+        // Saved 4 is missing and the unsaved choice 1 is missing too: both rows, the choice selected.
+        var alert = SettingsDialog.AlertDeviceItems(WithoutHeadset, saved: 4, Missing, select: 1, Chosen);
+        Assert.Equal(new[] { "Windows Default", "Speakers", Missing, Chosen }, alert.items);
+        Assert.Equal(3, alert.selected);
+        Assert.Equal(4, SettingsDialog.DeviceNumberToCommit(WithoutHeadset, 2, false, 4, 1));
+        Assert.Equal(1, SettingsDialog.DeviceNumberToCommit(WithoutHeadset, 3, false, 4, 1));
+        Assert.Null(SettingsDialog.DeviceNumberToCommit(WithoutHeadset, 4, false, 4, 1));
+
+        // Saved Speakers is listed; only the choice's row, selected, after "Same as Alerts" and the devices.
+        var meter = SettingsDialog.MeterDeviceItems(WithoutHeadset, saved: 0, Same, Missing, select: 1, Chosen);
+        Assert.Equal(new[] { Same, "Windows Default", "Speakers", Chosen }, meter.items);
+        Assert.Equal(3, meter.selected);
+        Assert.Equal(1, SettingsDialog.DeviceNumberToCommit(WithoutHeadset, 3, true, null, 1));
+
+        // Controls: the choice is the saved device, or it is listed, or "Same as Alerts": no choice row.
+        Assert.Null(SettingsDialog.PendingRowFor(WithoutHeadset, 4, 4, meter: false));
+        Assert.Null(SettingsDialog.PendingRowFor(Devices, 0, 1, meter: false));
+        Assert.Null(SettingsDialog.PendingRowFor(WithoutHeadset, 0, -1, meter: true));
+        Assert.Null(SettingsDialog.PendingRowFor(WithoutHeadset, 0, null, meter: false));
+        Assert.DoesNotContain(Chosen, SettingsDialog.AlertDeviceItems(Devices, 0, Missing, 1, Chosen).items);
+    }
+
+    [Fact]
+    public void The_chosen_device_item_has_words_of_its_own()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.False(string.IsNullOrWhiteSpace(ChosenText));
+        Assert.NotEqual("settings.audio.chosen_device_missing", ChosenText);
+        Assert.NotEqual(MissingText, ChosenText);
+    }
+
+    /// <summary>
+    /// Codex's recheck of repair 2, as its probe ran it: saved Speakers (0)
+    /// for alerts and meters; Headset (1) chosen in Settings for both, not
+    /// saved; Audio Devices opened and OK'd untouched; Settings OK. With
+    /// <paramref name="removed"/> false the list is the same throughout (the
+    /// positive control); with it true the headset is unplugged after
+    /// Settings' fill, so it is absent from the picker's fill and again from
+    /// Settings' refill after it. Either way the headset is the choice the
+    /// picker hands back, the picker says it waits for Settings, and
+    /// Settings' OK saves it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_device_chosen_in_Settings_survives_being_unplugged_before_Audio_Devices_opens(bool removed)
+    {
+        OnSta(() =>
+        {
+            var config = new AudioOutputConfig { EarconDeviceNumber = 0, MeterDeviceNumber = 0 };
+            var list = new List<(int deviceNumber, string name)>(Devices);
+            var settings = Settings(config);
+            Set(settings, "_outputDevicesSource", (Func<List<(int deviceNumber, string name)>>)(() => new(list)));
+            Combo(settings, "EarconDeviceCombo").SelectedItem = "Headset";
+            Combo(settings, "MeterDeviceCombo").SelectedItem = "Headset";
+
+            if (removed) list = new List<(int deviceNumber, string name)>(WithoutHeadset);
+            string shown = removed ? ChosenText : "Headset";
+
+            var picker = OpenPicker(config, hosted: true, list);
+            FollowSettings(settings, picker);
+            Assert.Equal(shown, Combo(picker, "AlertDeviceCombo").SelectedItem);
+            Assert.Equal(shown, Combo(picker, "MeterDeviceCombo").SelectedItem);
+
+            var saved = new List<string>();
+            var held = new List<string>();
+            bool heldChanged = picker.CommitAlertMeterAndRate(saved, held);
+            Assert.True(heldChanged, "the headset waits for Settings, so the receipt must say so");
+            Assert.Equal(1, picker.AlertChosen);
+            Assert.Equal(1, picker.MeterChosen);
+            Assert.Equal(0, config.EarconDeviceNumber);   // the picker saves none of it
+            Assert.Equal(0, config.MeterDeviceNumber);
+            Assert.Contains(Lexicon.Get("audio.device.held_for_settings"),
+                AudioDevicesDialog.OkReceipt(saved, wroteHere: false, hosted: true, heldChanged, held));
+
+            Call(settings, "ShowPickerDeviceChoices", picker);   // Settings fills again; still no headset
+            Assert.Equal(shown, Combo(settings, "EarconDeviceCombo").SelectedItem);
+            Assert.Equal(shown, Combo(settings, "MeterDeviceCombo").SelectedItem);
+
+            Call(settings, "CommitDeviceChoices");               // Settings' OK
+            Assert.Equal(1, config.EarconDeviceNumber);
+            Assert.Equal(1, config.MeterDeviceNumber);
+        });
+    }
+
+    [Fact]
+    public void After_Apply_saves_an_unplugged_choice_its_row_becomes_the_saved_device_row()
+    {
+        OnSta(() =>
+        {
+            var config = new AudioOutputConfig { EarconDeviceNumber = 0, MeterDeviceNumber = 0 };
+            var list = new List<(int deviceNumber, string name)>(Devices);
+            var settings = Settings(config);
+            Set(settings, "_outputDevicesSource", (Func<List<(int deviceNumber, string name)>>)(() => new(list)));
+            Combo(settings, "EarconDeviceCombo").SelectedItem = "Headset";
+            list = new List<(int deviceNumber, string name)>(WithoutHeadset);
+
+            var picker = OpenPicker(config, hosted: true, list);
+            FollowSettings(settings, picker);
+            picker.CommitAlertMeterAndRate(new List<string>(), new List<string>());
+            Call(settings, "ShowPickerDeviceChoices", picker);
+            Assert.Equal(ChosenText, Combo(settings, "EarconDeviceCombo").SelectedItem);
+
+            Call(settings, "CommitDeviceChoices");
+            Call(settings, "DeviceChoicesCommitted", false);   // Apply succeeded: the headset is saved now
+            var alert = Combo(settings, "EarconDeviceCombo");
+            Assert.DoesNotContain(ChosenText, Items(alert));
+            Assert.Equal(MissingText, alert.SelectedItem);
+            Call(settings, "CommitDeviceChoices");
+            Assert.Equal(1, config.EarconDeviceNumber);
         });
     }
 

@@ -399,22 +399,30 @@ namespace JJFlexWpf.Dialogs
         {
             _naudioDevices = devices;
             string savedMissing = Lexicon.Get("settings.audio.saved_device_missing");
+            // A choice Settings holds whose device is not in this list (chosen
+            // there, then unplugged before this opened) gets its own row too,
+            // selected, so an untouched combo hands it back unchanged.
+            string chosenMissing = Lexicon.Get("settings.audio.chosen_device_missing");
 
-            var alert = SettingsDialog.AlertDeviceItems(devices, savedAlert, savedMissing, selectAlert);
+            var alert = SettingsDialog.AlertDeviceItems(devices, savedAlert, savedMissing, selectAlert, chosenMissing);
             AlertDeviceCombo.Items.Clear();
             foreach (string item in alert.items) AlertDeviceCombo.Items.Add(item);
             AlertDeviceCombo.SelectedIndex = alert.selected;
 
             // "Same as Alerts" first, so the common answer is the reachable one.
-            var meter = SettingsDialog.MeterDeviceItems(devices, savedMeter, "Same as alerts", savedMissing, selectMeter);
+            var meter = SettingsDialog.MeterDeviceItems(devices, savedMeter, "Same as alerts", savedMissing, selectMeter, chosenMissing);
             MeterDeviceCombo.Items.Clear();
             foreach (string item in meter.items) MeterDeviceCombo.Items.Add(item);
             MeterDeviceCombo.SelectedIndex = meter.selected;
 
             _alertMissingStandsFor = SettingsDialog.MissingRowFor(devices, savedAlert, meter: false);
             _meterMissingStandsFor = SettingsDialog.MissingRowFor(devices, savedMeter, meter: true);
-            _alertAtFill = SettingsDialog.DeviceNumberToCommit(devices, alert.selected, false, _alertMissingStandsFor);
-            _meterAtFill = SettingsDialog.DeviceNumberToCommit(devices, meter.selected, true, _meterMissingStandsFor);
+            _alertPendingStandsFor = SettingsDialog.PendingRowFor(devices, savedAlert, selectAlert, meter: false);
+            _meterPendingStandsFor = SettingsDialog.PendingRowFor(devices, savedMeter, selectMeter, meter: true);
+            _alertAtFill = SettingsDialog.DeviceNumberToCommit(devices, alert.selected, false,
+                _alertMissingStandsFor, _alertPendingStandsFor);
+            _meterAtFill = SettingsDialog.DeviceNumberToCommit(devices, meter.selected, true,
+                _meterMissingStandsFor, _meterPendingStandsFor);
         }
 
         /// <summary>
@@ -433,6 +441,10 @@ namespace JJFlexWpf.Dialogs
         /// <summary>The number each combo's missing-device row stands for, or null when it has none.</summary>
         private int? _alertMissingStandsFor;
         private int? _meterMissingStandsFor;
+
+        /// <summary>The number each combo's chosen-device row stands for (Settings' unsaved choice, not connected), or null.</summary>
+        private int? _alertPendingStandsFor;
+        private int? _meterPendingStandsFor;
 
         /// <summary>The numbers the alert and meter combos were filled to show; OK writes only a change from these.</summary>
         private int? _alertAtFill;
@@ -2543,9 +2555,9 @@ namespace JJFlexWpf.Dialogs
             if (_audioConfig == null) return false;
 
             AlertChosen = SettingsDialog.DeviceNumberToCommit(_naudioDevices, AlertDeviceCombo.SelectedIndex,
-                firstIsSameAsAlerts: false, _alertMissingStandsFor);
+                firstIsSameAsAlerts: false, _alertMissingStandsFor, _alertPendingStandsFor);
             MeterChosen = SettingsDialog.DeviceNumberToCommit(_naudioDevices, MeterDeviceCombo.SelectedIndex,
-                firstIsSameAsAlerts: true, _meterMissingStandsFor);
+                firstIsSameAsAlerts: true, _meterMissingStandsFor, _meterPendingStandsFor);
             if (AlertChosen is int alert && alert != _alertAtFill) _audioConfig.EarconDeviceNumber = alert;
             if (MeterChosen is int meter && meter != _meterAtFill) _audioConfig.MeterDeviceNumber = meter;
 
