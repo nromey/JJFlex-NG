@@ -113,10 +113,10 @@ namespace JJFlexWpf
             get => _speechIntervalSeconds;
             set
             {
+                KeepOperatorChoiceBeforeLoad(c => c.MeterSpeechIntervalSeconds = value);   // even unchanged; see PeakWatcherEnabled
                 if (_speechIntervalSeconds == value) return;
                 _speechIntervalSeconds = value;
                 RaisePanelSettingsChanged();
-                KeepOperatorChoiceBeforeLoad(c => c.MeterSpeechIntervalSeconds = value);
             }
         }
         private static int _speechIntervalSeconds = 3;
@@ -179,6 +179,7 @@ namespace JJFlexWpf
             get => _speechTimerActive;
             set
             {
+                KeepOperatorChoiceBeforeLoad(c => c.MeterSpeechTimerActive = value);   // even unchanged; see PeakWatcherEnabled
                 if (_speechTimerActive == value) return;
                 _speechTimerActive = value;
                 if (value) StartSpeechTimer();
@@ -186,7 +187,6 @@ namespace JJFlexWpf
                 // #128: every operator road answers back; see QuietStateRestore.
                 if (!QuietStateRestore) EarconPlayer.ToggleTone(value);
                 RaisePanelSettingsChanged();
-                KeepOperatorChoiceBeforeLoad(c => c.MeterSpeechTimerActive = value);
             }
         }
         private static bool _speechTimerActive;
@@ -198,12 +198,12 @@ namespace JJFlexWpf
             get => _autoEnableOnTune;
             set
             {
+                KeepOperatorChoiceBeforeLoad(c => c.AutoEnableOnTune = value);   // even unchanged; see PeakWatcherEnabled
                 if (_autoEnableOnTune == value) return;
                 _autoEnableOnTune = value;
                 // #128: every operator road answers back; see QuietStateRestore.
                 if (!QuietStateRestore) EarconPlayer.ToggleTone(value);
                 RaisePanelSettingsChanged();
-                KeepOperatorChoiceBeforeLoad(c => c.AutoEnableOnTune = value);
             }
         }
         private static bool _autoEnableOnTune;
@@ -267,11 +267,14 @@ namespace JJFlexWpf
             get => _peakWatcherEnabled;
             set
             {
+                // Kept even when unchanged: before the saved config loads, the
+                // engine's start-up value is a default, not the saved choice,
+                // so a choice that matches it still differs from disk.
+                KeepOperatorChoiceBeforeLoad(c => c.PeakWatcherEnabled = value);
                 if (_peakWatcherEnabled == value) return;
                 _peakWatcherEnabled = value;
                 if (!QuietStateRestore) EarconPlayer.ToggleTone(value);
                 RaisePanelSettingsChanged();
-                KeepOperatorChoiceBeforeLoad(c => c.PeakWatcherEnabled = value);
             }
         }
         private static bool _peakWatcherEnabled = true;

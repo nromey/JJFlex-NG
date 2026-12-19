@@ -512,14 +512,12 @@ namespace JJFlexWpf.Dialogs
                         : Lexicon.Get("settings.audio.device_none_chosen"),
                     VerbosityLevel.Critical, true);
 
-                var picker = new AudioDevicesDialog(AudioDevicesFile, _audioConfig);
-                picker.Owner = this;
-                bool configured = picker.ShowDialog() == true && picker.RadioAudioConfigured;
-                if (configured)
-                {
-                    SyncDeviceCombosFromConfig();
-                    return true;
-                }
+                var picker = PickerFollowingSettings();
+                bool ok = picker.ShowDialog() == true;
+                // Keep the tab's own alert/meter combos honest whenever the
+                // picker's OK ran, configured or not.
+                if (ok) ShowPickerDeviceChoices(picker);
+                if (ok && picker.RadioAudioConfigured) return true;
 
                 ScreenReaderOutput.Speak(
                     Lexicon.Get("settings.audio.pc_audio_still_off_choose_devices"),
@@ -563,48 +561,282 @@ namespace JJFlexWpf.Dialogs
             // this dialog is editing, so a change made in there is still live
             // when Settings' own OK runs. Persisting is Settings' job, so no
             // persist callback is passed.
-            var dlg = new AudioDevicesDialog(AudioDevicesFile, _audioConfig);
-            dlg.Owner = this;
+            var dlg = PickerFollowingSettings();
             if (dlg.ShowDialog() == true)
             {
-                // Keep the tab's own alert/meter combos honest — the picker may
+                // Keep the tab's own alert/meter combos honest: the picker may
                 // have moved them out from under this dialog.
-                SyncDeviceCombosFromConfig();
+                ShowPickerDeviceChoices(dlg);
             }
         }
 
         /// <summary>
-        /// Re-point the Audio tab's alert and meter combos at whatever the
-        /// config now says, after the picker has changed it.
+        /// Audio Devices for either of Settings' doors, started on the alert
+        /// and meter devices this tab shows now (a choice made here and not
+        /// yet saved included, #1487) and told what Settings last saved, so
+        /// its receipt can say what still waits for Settings (#1382) and its
+        /// missing-device row stands for the device Settings has saved (#1384).
         /// </summary>
-        private void SyncDeviceCombosFromConfig()
+        private AudioDevicesDialog PickerFollowingSettings()
         {
-            var devices = EarconPlayer.GetOutputDevices();
+            var picker = new AudioDevicesDialog(AudioDevicesFile, _audioConfig);
+            picker.Owner = this;
+            var (alert, meter) = ShownDeviceChoices();
+            picker.FollowSettings(alert, meter, _devicesSaved);
+            return picker;
+        }
 
-            for (int i = 0; i < devices.Count && i < EarconDeviceCombo.Items.Count; i++)
-            {
-                if (devices[i].deviceNumber == _audioConfig.EarconDeviceNumber)
-                {
-                    EarconDeviceCombo.SelectedIndex = i;
-                    break;
-                }
-            }
+        /// <summary>
+        /// After the picker's OK: the combos show what the picker ended on,
+        /// which is this tab's own choice when the operator left the picker's
+        /// combos alone, and what was chosen there when not.
+        /// </summary>
+        private void ShowPickerDeviceChoices(AudioDevicesDialog picker)
+        {
+            var (alert, meter) = ShownDeviceChoices();
+            FillDeviceCombos(picker.AlertChosen ?? alert, picker.MeterChosen ?? meter);
+        }
 
-            if (_audioConfig.MeterDeviceNumber == -1)
+        /// <summary>
+        /// The alert and meter device numbers the combos hold now: the
+        /// operator's choice, saved or not, or the config's when a combo has
+        /// no selection.
+        /// </summary>
+        private (int alert, int meter) ShownDeviceChoices() => (
+            DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex,
+                firstIsSameAsAlerts: false, _alertMissingStandsFor, _alertPendingStandsFor) ?? _audioConfig.EarconDeviceNumber,
+            DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex,
+                firstIsSameAsAlerts: true, _meterMissingStandsFor, _meterPendingStandsFor) ?? _audioConfig.MeterDeviceNumber);
+
+        /// <summary>
+        /// The alert device, the meter device and the transmit rate as
+        /// Settings last saved them: at opening, then at each successful
+        /// OK or Apply. The missing-device row stands for these, and the
+        /// picker's receipt compares with them.
+        /// </summary>
+        private (int alert, int meter, int rate) _devicesSaved;
+
+        /// <summary>The output devices the alert and meter combos were last filled from.</summary>
+        private List<(int deviceNumber, string name)> _shownOutputDevices = new();
+
+        /// <summary>
+        /// The device number each combo's missing-device row stands for (the
+        /// saved device that is not connected), or null when the combo has no
+        /// such row.
+        /// </summary>
+        private int? _alertMissingStandsFor;
+        private int? _meterMissingStandsFor;
+
+        /// <summary>
+        /// The device number each combo's chosen-device row stands for (a
+        /// choice made and not yet saved, whose device is not in the list it
+        /// was filled from: chosen, then unplugged before Audio Devices
+        /// opened), or null when the combo has no such row.
+        /// </summary>
+        private int? _alertPendingStandsFor;
+        private int? _meterPendingStandsFor;
+
+        /// <summary>Where the device list comes from; a test puts a fixed list here.</summary>
+        private Func<List<(int deviceNumber, string name)>>? _outputDevicesSource;
+
+        /// <summary>The first fill, at opening: what the config holds is what Settings has saved.</summary>
+        private void FillDeviceCombosAtOpen()
+        {
+            _devicesSaved = (_audioConfig.EarconDeviceNumber, _audioConfig.MeterDeviceNumber, _audioConfig.OpusTxSampleRate);
+            FillDeviceCombos(_audioConfig.EarconDeviceNumber, _audioConfig.MeterDeviceNumber);
+        }
+
+        /// <summary>
+        /// Fill the alert and meter combos from a fresh device list, selecting
+        /// the numbers given. A saved device that is not connected (a USB
+        /// headset unplugged) is its own last item instead of the first
+        /// device, and that item commits the saved number
+        /// (<see cref="DeviceNumberToCommit"/>), so OK keeps the saved choice
+        /// for when the device comes back.
+        /// </summary>
+        private void FillDeviceCombos(int selectAlert, int selectMeter)
+        {
+            _shownOutputDevices = (_outputDevicesSource ?? EarconPlayer.GetOutputDevices)();
+            string savedMissing = Lexicon.Get("settings.audio.saved_device_missing");
+            string chosenMissing = Lexicon.Get("settings.audio.chosen_device_missing");
+            FillDeviceCombo(EarconDeviceCombo,
+                AlertDeviceItems(_shownOutputDevices, _devicesSaved.alert, savedMissing, selectAlert, chosenMissing));
+            FillDeviceCombo(MeterDeviceCombo,
+                MeterDeviceItems(_shownOutputDevices, _devicesSaved.meter,
+                    Lexicon.Get("settings.audio.meter_device_same_as_alerts"), savedMissing, selectMeter, chosenMissing));
+            _alertMissingStandsFor = MissingRowFor(_shownOutputDevices, _devicesSaved.alert, meter: false);
+            _meterMissingStandsFor = MissingRowFor(_shownOutputDevices, _devicesSaved.meter, meter: true);
+            _alertPendingStandsFor = PendingRowFor(_shownOutputDevices, _devicesSaved.alert, selectAlert, meter: false);
+            _meterPendingStandsFor = PendingRowFor(_shownOutputDevices, _devicesSaved.meter, selectMeter, meter: true);
+        }
+
+        /// <summary>
+        /// SaveSettings' part for the two devices: each combo's number into
+        /// the config, against the list the combos were filled from, not a
+        /// fresh one (a device plugged in while Settings was open would shift
+        /// a fresh list's positions under the operator's selection).
+        /// </summary>
+        private void CommitDeviceChoices()
+        {
+            if (DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex,
+                    firstIsSameAsAlerts: false, _alertMissingStandsFor, _alertPendingStandsFor) is int alertDev)
+                _audioConfig.EarconDeviceNumber = alertDev;
+            if (DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex,
+                    firstIsSameAsAlerts: true, _meterMissingStandsFor, _meterPendingStandsFor) is int meterDev)
+                _audioConfig.MeterDeviceNumber = meterDev;
+        }
+
+        /// <summary>
+        /// After a successful OK or Apply (never a refused one): what was
+        /// committed is now what Settings has saved. On Apply, a combo that
+        /// showed the missing-device row is rebuilt, so the row is gone when
+        /// the saved choice is now a connected device and stays when the
+        /// missing device is still the saved one. Left alone it would go on
+        /// saying "saved" about a device that no longer is (Codex's check B1).
+        /// </summary>
+        private void DeviceChoicesCommitted(bool closing)
+        {
+            _devicesSaved = (_audioConfig.EarconDeviceNumber, _audioConfig.MeterDeviceNumber, _audioConfig.OpusTxSampleRate);
+            if (closing) return;
+            if (_alertMissingStandsFor == null && _meterMissingStandsFor == null
+                && _alertPendingStandsFor == null && _meterPendingStandsFor == null) return;
+            FillDeviceCombos(_audioConfig.EarconDeviceNumber, _audioConfig.MeterDeviceNumber);
+        }
+
+        private static void FillDeviceCombo(ComboBox combo, (List<string> items, int selected) fill)
+        {
+            combo.Items.Clear();
+            foreach (string item in fill.items) combo.Items.Add(item);
+            combo.SelectedIndex = fill.selected;
+        }
+
+        /// <summary>
+        /// The number a combo's missing-device row stands for: the saved
+        /// device when no listed device has its number, else null. For the
+        /// meter combo -1 is "Same as Alerts", never missing.
+        /// </summary>
+        internal static int? MissingRowFor(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, bool meter)
+        {
+            if (meter && saved == -1) return null;
+            foreach (var (number, _) in devices)
+                if (number == saved) return null;
+            return saved;
+        }
+
+        /// <summary>
+        /// The number a combo's chosen-device row stands for: a choice that
+        /// is not the saved device (made in Settings or in Audio Devices and
+        /// not yet saved) and that no listed device has, because the device
+        /// was unplugged after it was chosen. Else null. Without this row the
+        /// choice was listed nowhere, the combo selected nothing, and OK
+        /// quietly kept the old saved device (Codex's recheck of repair 2).
+        /// For the meter combo -1 is "Same as Alerts", never missing.
+        /// </summary>
+        internal static int? PendingRowFor(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, int? chosen, bool meter)
+        {
+            if (chosen is not int want || want == saved) return null;
+            return MissingRowFor(devices, want, meter);
+        }
+
+        /// <summary>
+        /// The alert combo's items and selection: every output device, then,
+        /// when the saved device is not among them, the missing-device item.
+        /// Selected: <paramref name="select"/> (the saved device when not
+        /// given); the missing item when that is the saved, missing device;
+        /// nothing when the number is neither listed nor saved.
+        /// </summary>
+        internal static (List<string> items, int selected) AlertDeviceItems(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, string savedMissing, int? select = null,
+            string? chosenMissing = null)
+        {
+            int want = select ?? saved;
+            var items = new List<string>();
+            int selected = -1;
+            foreach (var (number, name) in devices)
             {
-                MeterDeviceCombo.SelectedIndex = 0;
+                if (number == want && selected < 0) selected = items.Count;
+                items.Add(name);
             }
-            else
+            AddMissingRows(items, ref selected, devices, saved, want, savedMissing, chosenMissing, meter: false);
+            return (items, selected);
+        }
+
+        /// <summary>
+        /// After the listed devices: the saved-device row when the saved
+        /// device is not listed, then, when <paramref name="chosenMissing"/>
+        /// is given, the chosen-device row when the choice is neither the
+        /// saved device nor listed (<see cref="PendingRowFor"/>). Selects the
+        /// row standing for <paramref name="want"/> when nothing listed is it.
+        /// </summary>
+        private static void AddMissingRows(List<string> items, ref int selected,
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, int want,
+            string savedMissing, string? chosenMissing, bool meter)
+        {
+            if (MissingRowFor(devices, saved, meter) != null)
             {
-                for (int i = 0; i < devices.Count; i++)
-                {
-                    if (devices[i].deviceNumber == _audioConfig.MeterDeviceNumber)
-                    {
-                        MeterDeviceCombo.SelectedIndex = i + 1;
-                        break;
-                    }
-                }
+                items.Add(savedMissing);
+                if (selected < 0 && want == saved) selected = items.Count - 1;
             }
+            if (chosenMissing != null && PendingRowFor(devices, saved, want, meter) != null)
+            {
+                items.Add(chosenMissing);
+                if (selected < 0) selected = items.Count - 1;
+            }
+        }
+
+        /// <summary>
+        /// The meter combo's items and selection: "Same as Alerts" first (-1),
+        /// then every output device, then the missing-device item when the
+        /// saved device is not among them. Selected as for
+        /// <see cref="AlertDeviceItems"/>.
+        /// </summary>
+        internal static (List<string> items, int selected) MeterDeviceItems(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, string sameAsAlerts, string savedMissing,
+            int? select = null, string? chosenMissing = null)
+        {
+            int want = select ?? saved;
+            var items = new List<string> { sameAsAlerts };
+            int selected = want == -1 ? 0 : -1;
+            foreach (var (number, name) in devices)
+            {
+                if (selected < 0 && number == want) selected = items.Count;
+                items.Add(name);
+            }
+            AddMissingRows(items, ref selected, devices, saved, want, savedMissing, chosenMissing, meter: true);
+            return (items, selected);
+        }
+
+        /// <summary>
+        /// The device number an alert or meter combo commits, or null for no
+        /// selection. The rows past the last device commit the numbers they
+        /// stand for: first the saved-device row,
+        /// <paramref name="missingStandsFor"/>, when there is one, then the
+        /// chosen-device row, <paramref name="pendingStandsFor"/>. What a row
+        /// says is what is saved, even after a later commit moved the config
+        /// (an Apply refused after the devices were written). For the meter
+        /// combo the first item is "Same as Alerts" (-1). Shared by Settings
+        /// and Audio Devices (#1384).
+        /// </summary>
+        internal static int? DeviceNumberToCommit(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int selectedIndex, bool firstIsSameAsAlerts,
+            int? missingStandsFor = null, int? pendingStandsFor = null)
+        {
+            if (selectedIndex < 0) return null;
+            if (firstIsSameAsAlerts)
+            {
+                if (selectedIndex == 0) return -1;
+                selectedIndex--;
+            }
+            if (selectedIndex < devices.Count) return devices[selectedIndex].deviceNumber;
+            int past = selectedIndex - devices.Count;
+            if (missingStandsFor is int savedRow)
+            {
+                if (past == 0) return savedRow;
+                past--;
+            }
+            return past == 0 ? pendingStandsFor : null;
         }
     }
 }

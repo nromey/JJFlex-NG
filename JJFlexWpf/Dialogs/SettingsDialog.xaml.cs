@@ -26,7 +26,7 @@ namespace JJFlexWpf.Dialogs
         public FlexBase? Rig
         {
             get => _rig;
-            set { _rig = value; RefreshNetworkTabFromRig(); RefreshRadioSetupTab(); RefreshAudioTabFromRig(); RefreshKeyerSpeedFromRig(); }
+            set { _rig = value; NoteFilledFrom(value); RefreshNetworkTabFromRig(); RefreshRadioSetupTab(); RefreshAudioTabFromRig(); RefreshKeyerSpeedFromRig(); }
         }
 
         /// <summary>
@@ -238,7 +238,7 @@ namespace JJFlexWpf.Dialogs
             // discarding it.
             SetupRadioNameBox.TextChanged += (s, e) =>
             {
-                if (SetupRadioNameBox.IsKeyboardFocusWithin) _setupNameEdited = true;
+                if (SetupRadioNameBox.IsKeyboardFocusWithin) NoteSetupNameTyped();
             };
 
             // Configure volume controls
@@ -280,6 +280,10 @@ namespace JJFlexWpf.Dialogs
 
             // The keyer speed (#879): Tuning tab. See SettingsDialog.KeyerSpeed.cs.
             InitializeKeyerSpeed();
+
+            // Following the radio connecting and disconnecting while open. See
+            // SettingsDialog.ConnectionFollow.cs.
+            InitializeConnectionFollow();
 
             // The reflected cut's full explanation is Ctrl+F1, on demand —
             // NOT AutomationProperties.HelpText, which NVDA recites as the
@@ -431,37 +435,14 @@ namespace JJFlexWpf.Dialogs
             // Alert section
             EarconVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.AlertVolume);
 
-            var devices = EarconPlayer.GetOutputDevices();
-            foreach (var (devNum, name) in devices)
-            {
-                EarconDeviceCombo.Items.Add(name);
-                if (devNum == _audioConfig.EarconDeviceNumber)
-                    EarconDeviceCombo.SelectedIndex = EarconDeviceCombo.Items.Count - 1;
-            }
-            if (EarconDeviceCombo.SelectedIndex < 0) EarconDeviceCombo.SelectedIndex = 0;
+            // A saved device that is not connected (a USB headset unplugged)
+            // is shown as its own last item, selected, instead of falling back
+            // to the first device: an untouched combo then commits the saved
+            // number again and the choice survives OK (see DeviceNumberToCommit).
+            FillDeviceCombosAtOpen();
 
             // Meter section
             MeterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MeterMasterVolume);
-
-            // Meter device dropdown: first item is "Same as Alerts", then all devices
-            MeterDeviceCombo.Items.Add(Lexicon.Get("settings.audio.meter_device_same_as_alerts"));
-            foreach (var (devNum, name) in devices)
-                MeterDeviceCombo.Items.Add(name);
-            if (_audioConfig.MeterDeviceNumber == -1)
-            {
-                MeterDeviceCombo.SelectedIndex = 0; // "Same as Alerts"
-            }
-            else
-            {
-                // Find matching device: offset by 1 for the "Same as Alerts" entry
-                int meterDevIdx = -1;
-                for (int i = 0; i < devices.Count; i++)
-                {
-                    if (devices[i].deviceNumber == _audioConfig.MeterDeviceNumber)
-                    { meterDevIdx = i + 1; break; }
-                }
-                MeterDeviceCombo.SelectedIndex = meterDevIdx >= 0 ? meterDevIdx : 0;
-            }
 
             foreach (var preset in MeterPresetOptions)
             {
@@ -972,12 +953,23 @@ namespace JJFlexWpf.Dialogs
 
         private PortForwardShown? _portForwardShown;
 
+        /// <summary>
+        /// Beside the snapshot, for the connection follow only (#1355 repair 2):
+        /// the separate-ports tick as filled, and the radio the fields were
+        /// filled for. Neither changes what OK or Apply sends.
+        /// </summary>
+        private bool _portSeparateShown;
+        private string _portForwardShownFor = "";
+
         private void RecordPortForwardShown()
         {
             _portForwardShown = new PortForwardShown(
                 PortForwardEnabledCheck.IsChecked == true,
                 int.TryParse(PortForwardTcpBox.Text, out int t) ? t : -1,
                 int.TryParse(PortForwardUdpBox.Text, out int u) ? u : -1);
+            _portSeparateShown = PortForwardSeparatePortsCheck?.IsChecked == true;
+            _portForwardShownFor = RadioIdentity(_rig);
+            _portDraftFor = null;   // freshly filled: no draft, so no owner (repair 4)
         }
 
         /// <summary>
@@ -1047,6 +1039,15 @@ namespace JJFlexWpf.Dialogs
         }
 
         private bool CommitPortForwardIfDirty(List<string> queued, List<string> applied, List<string> refused, List<string> failed)
+        {
+            // A connection change waits for the commit and its confirmation
+            // (SettingsDialog.ConnectionFollow.cs).
+            _portForwardCommitting = true;
+            try { return CommitPortForwardIfDirtyNow(queued, applied, refused, failed); }
+            finally { _portForwardCommitting = false; }
+        }
+
+        private bool CommitPortForwardIfDirtyNow(List<string> queued, List<string> applied, List<string> refused, List<string> failed)
         {
             if (PortForwardEnabledCheck == null) return true;
             bool wantEnabled = PortForwardEnabledCheck.IsChecked == true;
@@ -1318,8 +1319,137 @@ namespace JJFlexWpf.Dialogs
 
         private async void TestNetworkButton_Click(object sender, RoutedEventArgs e)
         {
-            await RunNetworkTestFlow(text => NetworkDiagnosticResultText.Text = text, NetworkTabTestWords);
+            await RunNetworkTestFlow(NetworkTabTestLine, NetworkTabTestWords);
         }
+
+        /// <summary>
+        /// One test running on one radio: the radio the test was started on and
+        /// the serial it ran for. Its identity is what owns a line's running
+        /// words (#1355 repair 6).
+        /// </summary>
+        private sealed class NetworkTestOperation
+        {
+            internal NetworkTestOperation(FlexBase rig, string serial)
+            {
+                Rig = rig;
+                Serial = serial;
+            }
+
+            internal FlexBase Rig { get; }
+            internal string Serial { get; }
+        }
+
+        /// <summary>
+        /// The status line a network test writes to (the Network tab's result
+        /// line, or Radio Setup step 6's), and which test, if any, its running
+        /// words belong to.
+        /// </summary>
+        /// <remarks>
+        /// #1355 repair 6, Codex's recheck of round 4: a test whose radio
+        /// dropped, or that Settings no longer shows, has its result withheld,
+        /// and its running words ("Probing SmartLink. Waiting for results")
+        /// then stayed on the line for good, through the drop and a reconnect.
+        /// Now the line goes back to its ordinary idle state when that test's
+        /// result is withheld, or when Settings follows the connection away
+        /// from it while it runs. Only the test that wrote the running words
+        /// can retire them: a newer test's running words, or anything written
+        /// since, are left alone.
+        /// </remarks>
+        private sealed class NetworkTestLine
+        {
+            private readonly Action<string> _write;
+            private readonly Func<string> _idle;
+
+            internal NetworkTestLine(Action<string> write, Func<string> idle)
+            {
+                _write = write;
+                _idle = idle;
+            }
+
+            /// <summary>The test whose running words the line shows; null when it shows none.</summary>
+            internal NetworkTestOperation? Running { get; private set; }
+
+            /// <summary>A test's running words, which it then owns.</summary>
+            internal void ShowRunning(NetworkTestOperation op, string text)
+            {
+                _write(text);
+                Running = op;
+            }
+
+            /// <summary>Any other words: whatever running words the line showed are replaced.</summary>
+            internal void Show(string text)
+            {
+                _write(text);
+                Running = null;
+            }
+
+            /// <summary>
+            /// The line back to its idle state, if it still shows
+            /// <paramref name="op"/>'s running words; otherwise untouched.
+            /// </summary>
+            internal bool Retire(NetworkTestOperation op)
+            {
+                if (!ReferenceEquals(Running, op)) return false;
+                Running = null;
+                _write(_idle());
+                return true;
+            }
+
+            /// <summary>
+            /// Retire the running test's words if Settings, now showing
+            /// <paramref name="now"/>, would no longer show its result.
+            /// </summary>
+            internal bool RetireUnlessShown(FlexBase? now) =>
+                Running is { } op && !NetworkTestResultShown(op.Rig, op.Serial, now) && Retire(op);
+
+            /// <summary>
+            /// The line as its host's refresh writes it (#1355 repair 7): a
+            /// test still running whose result Settings, now showing
+            /// <paramref name="now"/>, would show keeps its running words, as
+            /// on a reconnect of the same radio; otherwise the line shows its
+            /// idle words for the radio now shown, and no test owns it.
+            /// Returns whether the line was written.
+            /// </summary>
+            internal bool Refresh(FlexBase? now)
+            {
+                if (Running is { } op && NetworkTestResultShown(op.Rig, op.Serial, now)) return false;
+                Show(_idle());
+                return true;
+            }
+        }
+
+        private NetworkTestLine? _networkTabTestLine;
+        private NetworkTestLine? _setupTestLine;
+
+        /// <summary>The Network tab's result line; idle, it is empty, as the tab opens with it.</summary>
+        private NetworkTestLine NetworkTabTestLine => _networkTabTestLine ??= new NetworkTestLine(
+            text => NetworkDiagnosticResultText.Text = text, () => "");
+
+        /// <summary>Radio Setup step 6's line; idle, it says what the step says for the radio now shown.</summary>
+        private NetworkTestLine SetupTestLine => _setupTestLine ??= new NetworkTestLine(
+            text => SetupCheckStatus.Text = text, SetupCheckLine);
+
+        /// <summary>
+        /// Settings follows the connection (#1355): a test still running for a
+        /// radio Settings no longer shows connected cannot show its result, so
+        /// neither line goes on saying it runs. The idle words are read for
+        /// the radio now shown.
+        /// </summary>
+        private void RetireNetworkTestsNoLongerShown()
+        {
+            bool network = _networkTabTestLine?.RetireUnlessShown(_rig) == true;
+            bool setup = _setupTestLine?.RetireUnlessShown(_rig) == true;
+            if (network || setup)
+                JJTrace.Tracing.TraceLine("Settings: a running network test's status line was retired;"
+                    + " Settings no longer shows its radio connected", System.Diagnostics.TraceLevel.Info);
+        }
+
+        /// <summary>
+        /// Test seam: when set, the test flow awaits this in place of the
+        /// radio's own <see cref="FlexBase.RunNetworkTestAsync"/>, so a test can
+        /// hold the completion and deliver it later. Null in the app.
+        /// </summary>
+        internal Func<FlexBase, System.Threading.Tasks.Task<FlexBase.NetworkTestRun>>? NetworkTestForTests;
 
         /// <summary>
         /// What a test button says at each step. The Network tab and Radio
@@ -1345,11 +1475,17 @@ namespace JJFlexWpf.Dialogs
         /// or null when none completed; the status line says why.
         /// </summary>
         private async System.Threading.Tasks.Task<Radios.SmartLink.NetworkDiagnosticReport?> RunNetworkTestFlow(
-            Action<string> show, NetworkTestWords words)
+            NetworkTestLine line, NetworkTestWords words)
         {
-            string serial = _rig?.DiagnosticRadioSerial ?? "";
-            var gate = Radios.SmartLink.NetworkTestGate.Decide(_rig != null && _rig.IsConnected, serial);
-            if (_rig == null || gate == Radios.SmartLink.NetworkTestGateAnswer.NoRadio)
+            // The radio this test is for, held for the whole operation (#1355
+            // repair 2): Settings now follows the connection, so _rig can be
+            // replaced or cleared during the await below, and the report must
+            // be read from the radio that ran it, under the serial it ran for.
+            FlexBase? rig = _rig;
+            string serial = rig?.DiagnosticRadioSerial ?? "";
+            void show(string text) => line.Show(text);
+            var gate = Radios.SmartLink.NetworkTestGate.Decide(rig != null && rig.IsConnected, serial);
+            if (rig == null || gate == Radios.SmartLink.NetworkTestGateAnswer.NoRadio)
             {
                 show(Lexicon.Get("settings.network.diag.test_no_radio"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.no_radio_connected"),
@@ -1370,20 +1506,28 @@ namespace JJFlexWpf.Dialogs
                 return null;
             }
 
-            show(Lexicon.Get(words.Probing));
+            // This test owns its running words until it shows a result, or its
+            // result is withheld and the words are retired (repair 6).
+            var op = new NetworkTestOperation(rig, serial);
+            line.ShowRunning(op, Lexicon.Get(words.Probing));
             ScreenReaderOutput.Speak(Lexicon.Get(words.ProbingSpoken),
                 VerbosityLevel.Terse, interrupt: true);
 
             FlexBase.NetworkTestRun run;
             try
             {
-                run = await _rig.RunNetworkTestAsync(forceRefresh: true);
+                var held = NetworkTestForTests?.Invoke(rig);
+                run = held != null ? await held : await rig.RunNetworkTestAsync(forceRefresh: true);
             }
             catch (Exception ex)
             {
-                show(Lexicon.Get(words.FailedKey, ("message", ex.Message)));
-                ScreenReaderOutput.Speak(Lexicon.Get(words.FailedSpoken),
-                    VerbosityLevel.Terse, interrupt: true);
+                if (NetworkTestResultShown(rig, serial, _rig))
+                {
+                    show(Lexicon.Get(words.FailedKey, ("message", ex.Message)));
+                    ScreenReaderOutput.Speak(Lexicon.Get(words.FailedSpoken),
+                        VerbosityLevel.Terse, interrupt: true);
+                }
+                else line.Retire(op);
                 return null;
             }
             finally
@@ -1391,12 +1535,27 @@ namespace JJFlexWpf.Dialogs
                 RefreshNetworkDiagnosticSections();
             }
 
+            // The result is the tested radio's. Settings follows the connection,
+            // so by now it may show that radio dropped, or another radio: then
+            // the result is not put on its tab or spoken (repair 4, Codex's
+            // recheck), and only the trace has it. Nothing below waits, so the
+            // check holds to the last line.
+            if (!NetworkTestResultShown(rig, serial, _rig))
+            {
+                JJTrace.Tracing.TraceLine("Settings: a network test finished for a radio Settings no longer shows"
+                    + " connected; its result was not shown", System.Diagnostics.TraceLevel.Info);
+                // Nor do its running words stay: the line goes back to what it
+                // says with no test running, unless a newer test owns it.
+                line.Retire(op);
+                return null;
+            }
+
             var report = run.Report;
             if (report == null)
             {
                 // Not sent: the radio's brokering account is unknown or not
                 // signed in. Said as such; no other account is tried.
-                string radioName = _rig.NetworkDiagnosticInputsFor(run.Serial).RadioName;
+                string radioName = rig.NetworkDiagnosticInputsFor(run.Serial).RadioName;
                 string why = run.Pairing.Kind == Radios.SmartLink.DiagnosticPairingKind.AccountNotSignedIn
                     ? Lexicon.Get("settings.network.diag.pairing_not_signed_in",
                         ("email", run.Pairing.Account), ("radioName", radioName))
@@ -1415,7 +1574,7 @@ namespace JJFlexWpf.Dialogs
             }
 
             // The summary by the one rule, then the five results, as before.
-            var sections = _rig.NetworkDiagnosticFor(run.Serial);
+            var sections = rig.NetworkDiagnosticFor(run.Serial);
             string summary = string.IsNullOrEmpty(sections.SummaryLine)
                 ? BuildNetworkDiagnosticSummary(report)
                 : sections.SummaryLine + " " + BuildNetworkDiagnosticSummary(report);
@@ -1423,6 +1582,18 @@ namespace JJFlexWpf.Dialogs
             ScreenReaderOutput.Speak(summary, VerbosityLevel.Terse, interrupt: true);
             return report;
         }
+
+        /// <summary>
+        /// Whether a network test's result may be shown: only while Settings
+        /// still holds the radio the test ran on, connected (the same radio
+        /// object, or a reconnect of it under the serial the test ran for).
+        /// Pure but for reading the radios' connection bits.
+        /// </summary>
+        internal static bool NetworkTestResultShown(FlexBase tested, string testedSerial, FlexBase? now) =>
+            now != null && now.IsConnected
+            && (ReferenceEquals(now, tested)
+                || (testedSerial.Length > 0
+                    && string.Equals(RadioIdentity(now), testedSerial, StringComparison.OrdinalIgnoreCase)));
 
         /// <summary>
         /// The tiers work, Track C: the diagnostic's three parts for the radio
@@ -1523,12 +1694,17 @@ namespace JJFlexWpf.Dialogs
         /// least once (Test network button or an auto-probe). Announces
         /// success / "no report available yet" via live region + speech.
         /// </summary>
+        /// <remarks>
+        /// Every receipt goes through <see cref="NetworkTabTestLine"/> (#1355
+        /// repair 7): a receipt written past it left a running test owning the
+        /// line, and that test's retirement then erased the receipt.
+        /// </remarks>
         private void CopyNetworkReportButton_Click(object sender, RoutedEventArgs e)
         {
             string? markdown = DiagnosticExport(out _);
             if (markdown == null)
             {
-                NetworkDiagnosticResultText.Text = Lexicon.Get("settings.network.diag.test_no_radio");
+                NetworkTabTestLine.Show(Lexicon.Get("settings.network.diag.test_no_radio"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.no_report_to_copy_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
                 return;
@@ -1536,14 +1712,14 @@ namespace JJFlexWpf.Dialogs
             try
             {
                 System.Windows.Clipboard.SetText(markdown);
-                NetworkDiagnosticResultText.Text = Lexicon.Get("settings.network.report_copied");
+                NetworkTabTestLine.Show(Lexicon.Get("settings.network.report_copied"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.report_copied_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
             catch (Exception ex)
             {
-                NetworkDiagnosticResultText.Text =
-                    Lexicon.Get("settings.network.copy_failed", ("message", ex.Message));
+                NetworkTabTestLine.Show(
+                    Lexicon.Get("settings.network.copy_failed", ("message", ex.Message)));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.copy_failed_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
@@ -1554,12 +1730,13 @@ namespace JJFlexWpf.Dialogs
         /// to a file via SaveFileDialog. Default filename encodes the
         /// timestamp so successive saves don't overwrite each other silently.
         /// </summary>
+        /// <remarks>Every receipt through <see cref="NetworkTabTestLine"/>, as Copy's (#1355 repair 7).</remarks>
         private void SaveNetworkReportButton_Click(object sender, RoutedEventArgs e)
         {
             string? markdown = DiagnosticExport(out DateTime writtenUtc);
             if (markdown == null)
             {
-                NetworkDiagnosticResultText.Text = Lexicon.Get("settings.network.diag.test_no_radio");
+                NetworkTabTestLine.Show(Lexicon.Get("settings.network.diag.test_no_radio"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.no_report_to_save_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
                 return;
@@ -1578,15 +1755,15 @@ namespace JJFlexWpf.Dialogs
             try
             {
                 System.IO.File.WriteAllText(dlg.FileName, markdown);
-                NetworkDiagnosticResultText.Text =
-                    Lexicon.Get("settings.network.report_saved", ("fileName", dlg.FileName));
+                NetworkTabTestLine.Show(
+                    Lexicon.Get("settings.network.report_saved", ("fileName", dlg.FileName)));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.report_saved_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
             catch (Exception ex)
             {
-                NetworkDiagnosticResultText.Text =
-                    Lexicon.Get("settings.network.save_failed", ("message", ex.Message));
+                NetworkTabTestLine.Show(
+                    Lexicon.Get("settings.network.save_failed", ("message", ex.Message)));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.save_failed_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
@@ -1802,25 +1979,12 @@ namespace JJFlexWpf.Dialogs
             // Alert section
             _audioConfig.AlertVolume = EarconVolumeControl.Value / 100f;
             _audioConfig.MasterEarconVolume = EarconVolumeControl.Value; // backward compat
-            var devices = EarconPlayer.GetOutputDevices();
-            int devIdx = EarconDeviceCombo.SelectedIndex;
-            if (devIdx >= 0 && devIdx < devices.Count)
-                _audioConfig.EarconDeviceNumber = devices[devIdx].deviceNumber;
 
             // Meter section
             _audioConfig.MeterMasterVolume = MeterVolumeControl.Value / 100f;
-            int meterDevSel = MeterDeviceCombo.SelectedIndex;
-            if (meterDevSel <= 0)
-            {
-                _audioConfig.MeterDeviceNumber = -1; // Same as Alerts
-            }
-            else
-            {
-                // Offset by 1 for the "Same as Alerts" entry
-                int devListIdx = meterDevSel - 1;
-                if (devListIdx >= 0 && devListIdx < devices.Count)
-                    _audioConfig.MeterDeviceNumber = devices[devListIdx].deviceNumber;
-            }
+            // The alert and meter devices, against the list the combos were
+            // filled from (see SettingsDialog.Audio.cs).
+            CommitDeviceChoices();
             int presetIdx = MeterPresetCombo.SelectedIndex;
             if (presetIdx >= 0 && presetIdx < MeterPresetOptions.Length)
                 _audioConfig.MeterPreset = MeterPresetOptions[presetIdx];
@@ -2055,6 +2219,7 @@ namespace JJFlexWpf.Dialogs
             SettingsApplied?.Invoke();
             VerbosityCommitted();       // #1014 repair 4: the choice is spent; see VerbosityCommitted
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
+            DeviceChoicesCommitted(closing);   // the saved-device row follows what was saved; see SettingsDialog.Audio.cs
             ReevaluateTransmitHoldsIfChanged();   // #1161: after the licence is live
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved

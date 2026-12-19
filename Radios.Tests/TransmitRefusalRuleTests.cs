@@ -338,16 +338,28 @@ namespace Radios.Tests
         }
 
         [Fact]
-        public void The_health_tick_steps_the_push_to_talk_answer_first()
+        public void The_health_tick_steps_the_push_to_talk_answer_on_every_road_and_after_the_cut()
         {
-            // The one line that makes the push to talk answer run in the app
-            // (the second check's M1: nothing pinned it).
+            // The line that makes the push to talk answer run in the app (the
+            // second check's M1: nothing pinned it). Until #1470's repair round 5
+            // it was the tick's first line; now the reflected-power cut is judged
+            // and asked first, so the watch is stepped on each of the tick's
+            // roads: the idle return that stops the timer (a key released before
+            // its answer is still abandoned there), the no-rig return, and after
+            // the cut. The cut-first order's behaviour is JJFlexWpf.Tests'
+            // ControllerDropBlockedTraceTests.
             string src = Read("JJFlexWpf/PttSafetyController.cs");
             string tick = SourceMember.CSharp(src, "private void AlcTimerTick(object? sender, EventArgs e)");
-            int step = tick.IndexOf("StepRadioRefusalWatch();", StringComparison.Ordinal);
             int idle = tick.IndexOf("if (State == PttState.Idle && !ExternalTransmitWatch)", StringComparison.Ordinal);
             Assert.True(idle > 0, "the tick's idle return is not where this test reads it");
-            Assert.True(step > 0 && step < idle, "the health tick no longer steps the radio's answer before its idle return");
+            int idleStep = tick.IndexOf("StepRadioRefusalWatch();", idle, StringComparison.Ordinal);
+            int idleStop = tick.IndexOf("_alcTimer?.Stop();", idle, StringComparison.Ordinal);
+            Assert.True(idleStep > idle && idleStep < idleStop, "the idle return no longer steps the radio's answer before it stops the timer");
+            Assert.Contains("if (rig == null) { StepRadioRefusalWatch(); return; }", tick, StringComparison.Ordinal);
+            int cut = tick.IndexOf("CutOnReflectedPower(rig, out", StringComparison.Ordinal);
+            int step = tick.IndexOf("StepRadioRefusalWatch();", cut, StringComparison.Ordinal);
+            int warn = tick.IndexOf("WarnOnReflectedPower(rig,", StringComparison.Ordinal);
+            Assert.True(cut > idle && step > cut && warn > step, "the tick no longer judges the cut, then steps the answer, then warns");
         }
 
         [Fact]

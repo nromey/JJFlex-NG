@@ -382,41 +382,84 @@ namespace JJFlexWpf.Dialogs
 
         private void LoadNAudioDevices()
         {
-            _naudioDevices = EarconPlayer.GetOutputDevices();
-
             int alertNumber = _audioConfig?.EarconDeviceNumber ?? EarconPlayer.GetAlertDeviceNumber();
             int meterNumber = _audioConfig?.MeterDeviceNumber ?? EarconPlayer.GetMeterDeviceNumber();
+            _heldBaseline = (alertNumber, meterNumber, _audioConfig?.OpusTxSampleRate ?? 0);
+            FillAlertAndMeterCombos(EarconPlayer.GetOutputDevices(), alertNumber, meterNumber, alertNumber, meterNumber);
+        }
 
+        /// <summary>
+        /// Fill the alert and meter combos, selecting the numbers given, with
+        /// Settings' own items and rules (#1384): a saved device that is not
+        /// connected is its own last item instead of the first device, and an
+        /// untouched combo writes nothing at OK.
+        /// </summary>
+        internal void FillAlertAndMeterCombos(List<(int deviceNumber, string name)> devices,
+            int selectAlert, int selectMeter, int savedAlert, int savedMeter)
+        {
+            _naudioDevices = devices;
+            string savedMissing = Lexicon.Get("settings.audio.saved_device_missing");
+            // A choice Settings holds whose device is not in this list (chosen
+            // there, then unplugged before this opened) gets its own row too,
+            // selected, so an untouched combo hands it back unchanged.
+            string chosenMissing = Lexicon.Get("settings.audio.chosen_device_missing");
+
+            var alert = SettingsDialog.AlertDeviceItems(devices, savedAlert, savedMissing, selectAlert, chosenMissing);
             AlertDeviceCombo.Items.Clear();
-            foreach (var (devNum, name) in _naudioDevices)
-            {
-                AlertDeviceCombo.Items.Add(name);
-                if (devNum == alertNumber)
-                    AlertDeviceCombo.SelectedIndex = AlertDeviceCombo.Items.Count - 1;
-            }
-            if (AlertDeviceCombo.SelectedIndex < 0 && AlertDeviceCombo.Items.Count > 0)
-                AlertDeviceCombo.SelectedIndex = 0;
+            foreach (string item in alert.items) AlertDeviceCombo.Items.Add(item);
+            AlertDeviceCombo.SelectedIndex = alert.selected;
 
             // "Same as Alerts" first, so the common answer is the reachable one.
+            var meter = SettingsDialog.MeterDeviceItems(devices, savedMeter, "Same as alerts", savedMissing, selectMeter, chosenMissing);
             MeterDeviceCombo.Items.Clear();
-            MeterDeviceCombo.Items.Add("Same as alerts");
-            foreach (var (_, name) in _naudioDevices)
-                MeterDeviceCombo.Items.Add(name);
+            foreach (string item in meter.items) MeterDeviceCombo.Items.Add(item);
+            MeterDeviceCombo.SelectedIndex = meter.selected;
 
-            if (meterNumber == -1)
-            {
-                MeterDeviceCombo.SelectedIndex = 0;
-            }
-            else
-            {
-                int idx = 0;
-                for (int i = 0; i < _naudioDevices.Count; i++)
-                {
-                    if (_naudioDevices[i].deviceNumber == meterNumber) { idx = i + 1; break; }
-                }
-                MeterDeviceCombo.SelectedIndex = idx;
-            }
+            _alertMissingStandsFor = SettingsDialog.MissingRowFor(devices, savedAlert, meter: false);
+            _meterMissingStandsFor = SettingsDialog.MissingRowFor(devices, savedMeter, meter: true);
+            _alertPendingStandsFor = SettingsDialog.PendingRowFor(devices, savedAlert, selectAlert, meter: false);
+            _meterPendingStandsFor = SettingsDialog.PendingRowFor(devices, savedMeter, selectMeter, meter: true);
+            _alertAtFill = SettingsDialog.DeviceNumberToCommit(devices, alert.selected, false,
+                _alertMissingStandsFor, _alertPendingStandsFor);
+            _meterAtFill = SettingsDialog.DeviceNumberToCommit(devices, meter.selected, true,
+                _meterMissingStandsFor, _meterPendingStandsFor);
         }
+
+        /// <summary>
+        /// Opened from Settings: start on the alert and meter devices Settings'
+        /// Audio tab shows now, a choice made there and not yet saved included
+        /// (#1487), with the missing-device row standing for what Settings has
+        /// saved; and remember what Settings has saved, so OK can say what
+        /// still waits for Settings' OK or Apply on every visit (#1382).
+        /// </summary>
+        internal void FollowSettings(int shownAlert, int shownMeter, (int alert, int meter, int rate) settingsSaved)
+        {
+            _heldBaseline = settingsSaved;
+            FillAlertAndMeterCombos(_naudioDevices, shownAlert, shownMeter, settingsSaved.alert, settingsSaved.meter);
+        }
+
+        /// <summary>The number each combo's missing-device row stands for, or null when it has none.</summary>
+        private int? _alertMissingStandsFor;
+        private int? _meterMissingStandsFor;
+
+        /// <summary>The number each combo's chosen-device row stands for (Settings' unsaved choice, not connected), or null.</summary>
+        private int? _alertPendingStandsFor;
+        private int? _meterPendingStandsFor;
+
+        /// <summary>The numbers the alert and meter combos were filled to show; OK writes only a change from these.</summary>
+        private int? _alertAtFill;
+        private int? _meterAtFill;
+
+        /// <summary>
+        /// The alert device, the meter device and the transmit rate the held
+        /// receipt compares with: Settings' saved ones when Settings opened
+        /// this, else the config's at opening.
+        /// </summary>
+        private (int alert, int meter, int rate) _heldBaseline;
+
+        /// <summary>The alert and meter numbers OK ended on (null for no selection), for Settings to show.</summary>
+        internal int? AlertChosen { get; private set; }
+        internal int? MeterChosen { get; private set; }
 
         /// <summary>
         /// Fill the audio-system combo and select the one in force.
@@ -2417,6 +2460,7 @@ namespace JJFlexWpf.Dialogs
                 Devices.ApplyHostApiSelection(_pendingApi);
                 bool apiChanged = _devices.SavedHostApiTypeId != Devices.SelectedHostApiTypeId;
                 _devices.SaveHostApiSelection();
+                if (apiChanged) _radioDevicesWritten = true;
                 if (apiChanged && _transportTouched)
                     saved.Add(Lexicon.Get("audio.device.commit_audio_system",
                         ("system", Devices.NameOfHostApi(Devices.SelectedHostApiTypeId))));
@@ -2451,35 +2495,14 @@ namespace JJFlexWpf.Dialogs
                 Radios.MicPathVerification.Invalidate("the audio devices were changed");
             }
 
+            // Opened from Settings, the alert and meter devices and the rate go
+            // into Settings' copy of the config, which Settings saves at its
+            // OK or Apply. Those are not saved here, so they are not said to be.
+            var held = new List<string>();
+            bool heldChanged = false;
             if (_audioConfig != null)
             {
-                int alertIdx = AlertDeviceCombo.SelectedIndex;
-                if (alertIdx >= 0 && alertIdx < _naudioDevices.Count)
-                    _audioConfig.EarconDeviceNumber = _naudioDevices[alertIdx].deviceNumber;
-
-                int meterIdx = MeterDeviceCombo.SelectedIndex;
-                if (meterIdx <= 0)
-                {
-                    _audioConfig.MeterDeviceNumber = -1;
-                }
-                else if (meterIdx - 1 < _naudioDevices.Count)
-                {
-                    _audioConfig.MeterDeviceNumber = _naudioDevices[meterIdx - 1].deviceNumber;
-                }
-
-                // Transmit rate. Already applied to the static by the combo's
-                // handler so the note could describe it; this is the write that
-                // makes it survive a restart. It takes effect on the next
-                // connect, because the encoder is built during connect — say so
-                // rather than letting an operator wonder why nothing changed.
-                int txIdx = TxRateCombo.SelectedIndex;
-                if (txIdx >= 0 && txIdx < TxRates.Length
-                    && _audioConfig.OpusTxSampleRate != (int)TxRates[txIdx])
-                {
-                    _audioConfig.OpusTxSampleRate = (int)TxRates[txIdx];
-                    saved.Add($"Transmit audio quality: {TxRateLabel(TxRates[txIdx])}"
-                        + ", from your next connection");
-                }
+                heldChanged = CommitAlertMeterAndRate(saved, held);
 
                 // Alerts move to the new device immediately — waiting for a
                 // restart to find out whether you picked right is not a thing we
@@ -2491,10 +2514,7 @@ namespace JJFlexWpf.Dialogs
 
             // Every change speaks. Naming the devices back is the confirmation
             // the old form never gave — it saved silently and closed.
-            ScreenReaderOutput.Speak(
-                saved.Count > 0
-                    ? Lexicon.Get("audio.device.saved") + " " + string.Join(". ", saved) + "."
-                    : Lexicon.Get("audio.device.saved"),
+            ScreenReaderOutput.Speak(OkReceipt(saved, wroteHere: _radioDevicesWritten, HeldForSettings, heldChanged, held),
                 VerbosityLevel.Terse, true);
 
             // Whichever door opened this picker, every open window's Windows
@@ -2502,6 +2522,9 @@ namespace JJFlexWpf.Dialogs
             // 2026-10-28). Only the Workshop's own button used to say so; the
             // Audio menu's door left each window to notice the file on its poll.
             _savedOnOk.AddRange(saved);
+            if (heldChanged)
+                _savedOnOk.Add("held for Settings' OK: alert and meter devices"
+                    + (held.Count > 0 ? ", " + string.Join(", ", held) : ""));
             TransmitGainControls.MicrophoneChoiceMayHaveChanged(null);
 
             DialogResult = true;
@@ -2510,6 +2533,88 @@ namespace JJFlexWpf.Dialogs
 
         /// <summary>What OK saved, for the closing trace line.</summary>
         private readonly List<string> _savedOnOk = new();
+
+        /// <summary>
+        /// Opened from Settings: a config to write into and no way to save it
+        /// here. Settings saves it at its own OK or Apply.
+        /// </summary>
+        internal bool HeldForSettings => _audioConfig != null && _persistAudioConfig == null;
+
+        /// <summary>
+        /// The alert and meter devices and the transmit rate at OK: a combo
+        /// the operator changed is written into the config; an untouched one
+        /// writes nothing, so a saved device that is not connected is kept
+        /// (#1384). Returns whether, opened from Settings, any of the three
+        /// differs from what Settings has saved, so still waits for Settings'
+        /// OK or Apply; <paramref name="held"/> then names the rate. The
+        /// Audio menu's door says the rate in <paramref name="saved"/>, as
+        /// before. Writes the config only; the live switch is the caller's.
+        /// </summary>
+        internal bool CommitAlertMeterAndRate(List<string> saved, List<string> held)
+        {
+            if (_audioConfig == null) return false;
+
+            AlertChosen = SettingsDialog.DeviceNumberToCommit(_naudioDevices, AlertDeviceCombo.SelectedIndex,
+                firstIsSameAsAlerts: false, _alertMissingStandsFor, _alertPendingStandsFor);
+            MeterChosen = SettingsDialog.DeviceNumberToCommit(_naudioDevices, MeterDeviceCombo.SelectedIndex,
+                firstIsSameAsAlerts: true, _meterMissingStandsFor, _meterPendingStandsFor);
+            if (AlertChosen is int alert && alert != _alertAtFill) _audioConfig.EarconDeviceNumber = alert;
+            if (MeterChosen is int meter && meter != _meterAtFill) _audioConfig.MeterDeviceNumber = meter;
+
+            // Transmit rate. Already applied to the static by the combo's
+            // handler so the note could describe it; this is the write that
+            // makes it survive a restart. It takes effect on the next
+            // connect, because the encoder is built during connect — say so
+            // rather than letting an operator wonder why nothing changed.
+            int txIdx = TxRateCombo.SelectedIndex;
+            if (txIdx >= 0 && txIdx < TxRates.Length
+                && _audioConfig.OpusTxSampleRate != (int)TxRates[txIdx])
+            {
+                _audioConfig.OpusTxSampleRate = (int)TxRates[txIdx];
+                if (!HeldForSettings) saved.Add(TxRateReceipt(TxRates[txIdx]));
+            }
+            if (!HeldForSettings) return false;
+
+            // Against what Settings has saved, not against this visit's
+            // opening: a choice an earlier visit (or Settings' own combo)
+            // made still waits for Settings on a second, unchanged visit.
+            if (_audioConfig.OpusTxSampleRate != _heldBaseline.rate)
+                held.Add(TxRateReceipt((uint)_audioConfig.OpusTxSampleRate));
+            int alertNow = AlertChosen ?? _alertAtFill ?? _audioConfig.EarconDeviceNumber;
+            int meterNow = MeterChosen ?? _meterAtFill ?? _audioConfig.MeterDeviceNumber;
+            return held.Count > 0 || alertNow != _heldBaseline.alert || meterNow != _heldBaseline.meter;
+        }
+
+        private static string TxRateReceipt(uint rate) =>
+            $"Transmit audio quality: {TxRateLabel(rate)}, from your next connection";
+
+        /// <summary>True once this OK wrote a radio device, the follow-the-default choice or the audio system.</summary>
+        private bool _radioDevicesWritten;
+
+        /// <summary>
+        /// What OK says. Opened from Settings, "Audio devices saved." opens it
+        /// only when this OK wrote something here (a radio device, following
+        /// the Windows default, the audio system); the lines for the radio's
+        /// devices follow; then, when Settings holds an alert device, meter
+        /// device or rate it has not saved, that those wait for Settings' OK
+        /// or Apply (#1382, Codex's check B3). From any other door the opener
+        /// is said as before.
+        /// </summary>
+        internal static string OkReceipt(IReadOnlyList<string> saved, bool wroteHere, bool hosted,
+            bool heldChanged, IReadOnlyList<string> held)
+        {
+            var parts = new List<string>();
+            if (!hosted || wroteHere) parts.Add(Lexicon.Get("audio.device.saved"));
+            if (saved.Count > 0) parts.Add(string.Join(". ", saved) + ".");
+            if (heldChanged)
+            {
+                parts.Add(Lexicon.Get("audio.device.held_for_settings"));
+                if (held.Count > 0) parts.Add(string.Join(". ", held) + ".");
+            }
+            return parts.Count > 0
+                ? string.Join(" ", parts)
+                : Lexicon.Get("settings.audio.picker_nothing_changed");
+        }
 
         /// <summary>
         /// True when this list's selection is something the engine can open.
@@ -2602,6 +2707,7 @@ namespace JJFlexWpf.Dialogs
                         yield break;
                     }
                     _devices!.SetFollowWindowsDefault(type);
+                    _radioDevicesWritten = true;
                     var resolved = Devices.PickSystemDefault(type, Devices.SelectedHostApiTypeId);
                     yield return resolved != null
                         ? Lexicon.Get("audio.device.commit_follow",
@@ -2633,6 +2739,7 @@ namespace JJFlexWpf.Dialogs
                     }
 
                     _devices!.SetConfiguredDevice(type, exact);
+                    _radioDevicesWritten = true;
                     if (exact.HostApiTypeId != Devices.SelectedHostApiTypeId)
                     {
                         yield return Lexicon.Get("audio.device.commit_kept_api",
@@ -2710,6 +2817,7 @@ namespace JJFlexWpf.Dialogs
             }
 
             _devices!.SetConfiguredDevice(type, chosen);
+            _radioDevicesWritten = true;
             yield return Lexicon.Get("audio.device.commit_chosen",
                 ("role", role), ("device", chosen.Name));
         }

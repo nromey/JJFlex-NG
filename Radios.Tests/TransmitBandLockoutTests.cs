@@ -13,8 +13,9 @@ namespace Radios.Tests;
 /// slice outside the licence key, and refuse one inside it.
 /// </summary>
 /// <remarks>
-/// Tests <see cref="TransmitBandLockout"/>, the pure judgement
-/// <c>FreqOutHandlers.CanTransmitHere</c> calls, and the FlexBase reading of
+/// Tests <see cref="TransmitBandLockout"/>, through
+/// <see cref="TransmitBandLockout.JudgeReason"/>, the judgement
+/// <see cref="TransmitRules"/> makes for every transmit door, and the FlexBase reading of
 /// the transmit slice on the vendor radio fixture. Not refusals only: a split
 /// whose transmit slice is in privileges now keys where it used to refuse, so
 /// both directions are pinned.
@@ -29,7 +30,11 @@ public sealed class TransmitBandLockoutTests : IDisposable
     private const ulong InPhone = 7_200_000;    // an LSB signal here is in a General's phone segment
     private const ulong OutOfPhone = 7_150_000; // and here it is in the gap a General may not use
 
-    private static TransmitSliceReading Lsb(ulong hz) => new(hz, "LSB", -2800, -100);
+    // The transmit filter as well as the slice's: the lockout judges a sideband
+    // signal by the radio's transmit filter (TransmitBandLockout.JudgedEdges),
+    // here the same 2.7 kHz the slice's filter describes.
+    private static TransmitSliceReading Lsb(ulong hz) =>
+        new(hz, "LSB", -2800, -100) { TxFilterLow = 100, TxFilterHigh = 2800 };
 
     // ---- the mode table ----
 
@@ -76,8 +81,8 @@ public sealed class TransmitBandLockoutTests : IDisposable
     public void A_split_whose_transmit_slice_is_outside_the_licence_is_refused()
     {
         // Receive in the phone segment, transmit in the gap: this used to key.
-        bool allowed = TransmitBandLockout.Judge(Lsb(OutOfPhone), InPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected);
-        Assert.False(allowed);
+        var reason = TransmitBandLockout.JudgeReason(Lsb(OutOfPhone), InPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected, out _);
+        Assert.Equal(LockoutReason.Frequency, reason);
         Assert.False(judgedSelected);
         Assert.True(TransmitBandLockout.Allows(InPhone, null, -2800, -100, Bands.Licenses.general),
             "positive control: the receive slice alone is allowed, which is what used to be judged");
@@ -87,8 +92,8 @@ public sealed class TransmitBandLockoutTests : IDisposable
     public void A_split_whose_transmit_slice_is_inside_the_licence_keys()
     {
         // Receive in the gap, transmit in the phone segment: this used to refuse.
-        bool allowed = TransmitBandLockout.Judge(Lsb(InPhone), OutOfPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected);
-        Assert.True(allowed);
+        var reason = TransmitBandLockout.JudgeReason(Lsb(InPhone), OutOfPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected, out _);
+        Assert.Equal(LockoutReason.None, reason);
         Assert.False(judgedSelected);
         Assert.False(TransmitBandLockout.Allows(OutOfPhone, null, -2800, -100, Bands.Licenses.general),
             "positive control: the receive slice alone is refused, which is what used to be judged");
@@ -99,23 +104,27 @@ public sealed class TransmitBandLockoutTests : IDisposable
     {
         // Transmit 7.176 LSB with its own 2.7 kHz filter reaches under the
         // edge; the selected slice's narrow filter would not.
-        var transmit = new TransmitSliceReading(7_176_000, "LSB", -2800, -100);
-        Assert.False(TransmitBandLockout.Judge(transmit, 7_176_000, -900, -100, Bands.Licenses.general, out _));
+        var transmit = new TransmitSliceReading(7_176_000, "LSB", -2800, -100) { TxFilterLow = 100, TxFilterHigh = 2800 };
+        Assert.Equal(LockoutReason.Frequency,
+            TransmitBandLockout.JudgeReason(transmit, 7_176_000, -900, -100, Bands.Licenses.general, out _, out _));
     }
 
     [Fact]
     public void With_no_transmit_slice_of_ours_the_selected_slice_is_judged_as_before()
     {
-        Assert.True(TransmitBandLockout.Judge(null, InPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected));
+        Assert.Equal(LockoutReason.None,
+            TransmitBandLockout.JudgeReason(null, InPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected, out _));
         Assert.True(judgedSelected);
-        Assert.False(TransmitBandLockout.Judge(null, OutOfPhone, -2800, -100, Bands.Licenses.general, out _));
+        Assert.Equal(LockoutReason.Frequency,
+            TransmitBandLockout.JudgeReason(null, OutOfPhone, -2800, -100, Bands.Licenses.general, out _, out _));
     }
 
     [Fact]
     public void A_transmit_frequency_of_zero_is_never_a_refusal_it_judges_the_selected_slice()
     {
         var zero = new TransmitSliceReading(0, "LSB", -2800, -100);
-        Assert.True(TransmitBandLockout.Judge(zero, InPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected));
+        Assert.Equal(LockoutReason.None,
+            TransmitBandLockout.JudgeReason(zero, InPhone, -2800, -100, Bands.Licenses.general, out bool judgedSelected, out _));
         Assert.True(judgedSelected);
     }
 
@@ -164,7 +173,8 @@ public sealed class TransmitBandLockoutTests : IDisposable
             + " tx=1 xit_on=" + (xitOn ? "1" : "0") + " xit_freq=" + xitHz);
         var reading = c.F.Rig.TransmitSliceSignal();
         Assert.NotNull(reading);
-        bool allowed = TransmitBandLockout.Judge(reading, 0, 0, 0, Bands.Licenses.general, out bool judgedSelected);
+        bool allowed = TransmitBandLockout.JudgeReason(reading, 0, 0, 0, Bands.Licenses.general, out bool judgedSelected, out _)
+            == LockoutReason.None;
         Assert.False(judgedSelected);
         return (allowed, reading!.Value.Hz);
     }
@@ -223,15 +233,22 @@ public sealed class TransmitBandLockoutTests : IDisposable
     /// </summary>
     private static (bool Allowed, ulong Hz, ulong? AlsoHz) JudgeWithStatus(double mhz, string mode, int low, int high, string status)
     {
+        var (reason, hz, alsoHz) = ReasonWithStatus(mhz, mode, low, high, status);
+        return (reason == LockoutReason.None, hz, alsoHz);
+    }
+
+    /// <summary><see cref="JudgeWithStatus"/>, with the reason the lockout gives.</summary>
+    private static (LockoutReason Reason, ulong Hz, ulong? AlsoHz) ReasonWithStatus(double mhz, string mode, int low, int high, string status)
+    {
         using var c = new RadioCase();
         c.Add(0, mhz);
         c.F.Vendor.Status("slice 1 tx=0");
         c.F.Vendor.Status("slice 0 mode=" + mode + " filter_lo=" + low + " filter_hi=" + high + " tx=1 " + status);
         var reading = c.F.Rig.TransmitSliceSignal();
         Assert.NotNull(reading);
-        bool allowed = TransmitBandLockout.Judge(reading, 0, 0, 0, Bands.Licenses.general, out bool judgedSelected);
+        var reason = TransmitBandLockout.JudgeReason(reading, 0, 0, 0, Bands.Licenses.general, out bool judgedSelected, out _);
         Assert.False(judgedSelected);
-        return (allowed, reading!.Value.Hz, reading.Value.AlsoJudgeHz);
+        return (reason, reading!.Value.Hz, reading.Value.AlsoJudgeHz);
     }
 
     private static (bool Allowed, ulong Hz, ulong? AlsoHz) JudgeFmWithOffset(double mhz, string txOffsetMhz) =>
@@ -275,12 +292,15 @@ public sealed class TransmitBandLockoutTests : IDisposable
     [Fact]
     public void A_minus_offset_that_carries_the_transmitter_under_the_band_edge_is_refused()
     {
-        // 28.050 FM is inside 10 m (the lockout judges frequency, not mode);
-        // -100 kHz transmits at 27.950, under the band's 28.000 edge.
-        Assert.True(JudgeFmWithOffset(28.05, "0.000000").Allowed, "positive control: simplex there is allowed");
-        var under = JudgeFmWithOffset(28.05, "-0.100000");
+        // 28.050 FM is inside 10 m, in the segment where a General may not use
+        // FM, so simplex there is refused for its MODE; -100 kHz transmits at
+        // 27.950, under the band's 28.000 edge, and is refused for its
+        // FREQUENCY. (Until the yes-or-no judge was retired this test judged
+        // frequency alone and read simplex as allowed.)
+        Assert.Equal(LockoutReason.Mode, ReasonWithStatus(28.05, "FM", -8000, 8000, "tx_offset_freq=0.000000").Reason);
+        var under = ReasonWithStatus(28.05, "FM", -8000, 8000, "tx_offset_freq=-0.100000");
         Assert.Equal(27_950_000UL, under.Hz);
-        Assert.False(under.Allowed);
+        Assert.Equal(LockoutReason.Frequency, under.Reason);
     }
 
     [Fact]
@@ -440,9 +460,12 @@ public sealed class TransmitBandLockoutTests : IDisposable
     public void The_judgement_refuses_when_the_second_frequency_is_outside_and_keys_when_both_are_inside()
     {
         var inside = new TransmitSliceReading(29_650_000, "NFM", -8000, 8000);
-        Assert.True(TransmitBandLockout.Judge(inside, 0, 0, 0, Bands.Licenses.general, out _), "positive control: one frequency, inside");
-        Assert.False(TransmitBandLockout.Judge(inside with { AlsoJudgeHz = 29_750_000 }, 0, 0, 0, Bands.Licenses.general, out _));
-        Assert.True(TransmitBandLockout.Judge(inside with { AlsoJudgeHz = 29_550_000 }, 0, 0, 0, Bands.Licenses.general, out _));
+        Assert.True(TransmitBandLockout.JudgeReason(inside, 0, 0, 0, Bands.Licenses.general, out _, out _) == LockoutReason.None,
+            "positive control: one frequency, inside");
+        Assert.Equal(LockoutReason.Frequency,
+            TransmitBandLockout.JudgeReason(inside with { AlsoJudgeHz = 29_750_000 }, 0, 0, 0, Bands.Licenses.general, out _, out _));
+        Assert.Equal(LockoutReason.None,
+            TransmitBandLockout.JudgeReason(inside with { AlsoJudgeHz = 29_550_000 }, 0, 0, 0, Bands.Licenses.general, out _, out _));
     }
 
     [Theory]

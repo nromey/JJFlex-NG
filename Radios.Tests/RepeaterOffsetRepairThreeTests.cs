@@ -636,8 +636,10 @@ public sealed class RepeaterOffsetRepairThreeTests : IDisposable
         var outside = inside with { ThirdJudgeHz = 148_500_000UL };
         Assert.True(TransmitRules.Judge(techLockout, inside, 0, 0, 0, true, out _, out _, out _).IsAllowed);     // control
         Assert.False(TransmitRules.Judge(techLockout, outside, 0, 0, 0, true, out _, out _, out _).IsAllowed);
-        Assert.True(TransmitBandLockout.Judge(inside, 0, 0, 0, HamBands.Bands.Licenses.technition, out _));
-        Assert.False(TransmitBandLockout.Judge(outside, 0, 0, 0, HamBands.Bands.Licenses.technition, out _));
+        Assert.Equal(LockoutReason.None,
+            TransmitBandLockout.JudgeReason(inside, 0, 0, 0, HamBands.Bands.Licenses.technition, out _, out _));
+        Assert.Equal(LockoutReason.Frequency,
+            TransmitBandLockout.JudgeReason(outside, 0, 0, 0, HamBands.Bands.Licenses.technition, out _, out _));
         var sixtyOk = new TransmitSliceReading(5_330_500UL, "USB", 0, 0) { TxFilterLow = 100, TxFilterHigh = 2_900, AlsoJudgeHz = 5_330_500UL, ThirdJudgeHz = 5_330_500UL };
         var sixtyOff = sixtyOk with { ThirdJudgeHz = 5_340_000UL };
         Assert.True(JudgedLockoutOff(sixtyOk, HamBands.Bands.Licenses.general).IsAllowed);                       // control

@@ -50,6 +50,9 @@ namespace Radios.Tests
     {
         private readonly RadioConfigStaticsScope _scope = new(nameof(MicHoldAtTheCommitTests));
         private readonly CallsignCheckScope _check = new(on: true);
+        // An error box the store would show (a write failure that is not
+        // read-only goes to Tracing.ErrMessageTrace) is recorded, never shown.
+        private readonly IDisposable _errorBoxes = JJTrace.Tracing.HoldErrorBoxesForTests();
         private readonly string _base = Path.Combine(Path.GetTempPath(), "jjf-michold-" + Guid.NewGuid().ToString("N"));
         private string OpsDir => Path.Combine(_base, "Operators");
 
@@ -69,6 +72,7 @@ namespace Radios.Tests
             catch { }
             _check.Dispose();
             _scope.Dispose();
+            _errorBoxes.Dispose();
         }
 
         // ── An edit of the current operator, then the old default's read-only warning ──

@@ -90,9 +90,17 @@ namespace Radios.Tests
             string ks = ReadSource("Radios/TransmitKillSwitch.cs");
             string watch = SourceMember.CSharp(ks, "private static void WatchReflectedPower()");
             Assert.Contains("_pendingCut = new ReflectedCutNotice(cut, reading, antenna);", watch);
+            // Since #1470's repair round 3 the notice is set inside the cut's
+            // sentence callback, which Request runs after both offs and the
+            // disarm (the antenna it carries takes FlexLib's slice lock), and
+            // before Request reads it for the hold.
             Assert.True(watch.IndexOf("_pendingCut = new ReflectedCutNotice", StringComparison.Ordinal)
-                        < watch.IndexOf("Request(Source.ReflectedPower,", StringComparison.Ordinal));
+                        > watch.IndexOf("Request(Source.ReflectedPower,", StringComparison.Ordinal));
             string request = SourceMember.CSharp(ks, "public static void Request(Source source, string spokenOverride = null)");
+            Assert.True(request.IndexOf("spokenOverride = build(voxOn);", StringComparison.Ordinal) > 0
+                        && request.IndexOf("spokenOverride = build(voxOn);", StringComparison.Ordinal)
+                           < request.IndexOf("notice = _pendingCut ??", StringComparison.Ordinal),
+                "the cut's callback, which sets the notice, must run before the hold reads it");
             Assert.Contains("if (source == Source.ReflectedPower)", request);
             Assert.Contains("NotifyReflectedCut(notice);", request);
             Assert.True(request.IndexOf("NotifyReflectedCut(notice);", StringComparison.Ordinal)
@@ -346,7 +354,7 @@ namespace Radios.Tests
             // hard kill, nor a temperature over-run.
             string ctl = ReadSource("JJFlexWpf/PttSafetyController.cs");
             Assert.Equal(1, Regex.Matches(ctl, @"\bBeginCutHold\(rig, cut, reading, cutAntenna\);").Count);
-            string reflected = SourceMember.CSharp(ctl, "private void CheckReflectedPower(FlexBase rig)");
+            string reflected = SourceMember.CSharp(ctl, "private bool CutOnReflectedPower(FlexBase rig, out TransmitPowerReading reading, out bool tuning)");   // the cut's half (#1470, repair round 5)
             Assert.Contains("BeginCutHold(rig, cut, reading, cutAntenna);", reflected);
             // The other producer of a hold is the kill switch's reflected cut,
             // through the hook, and nothing else in the controller.
@@ -365,7 +373,7 @@ namespace Radios.Tests
         public void The_hold_begins_after_the_cut_sentence_so_the_VOX_note_queues_behind_it()
         {
             string ctl = ReadSource("JJFlexWpf/PttSafetyController.cs");
-            string reflected = SourceMember.CSharp(ctl, "private void CheckReflectedPower(FlexBase rig)");
+            string reflected = SourceMember.CSharp(ctl, "private bool CutOnReflectedPower(FlexBase rig, out TransmitPowerReading reading, out bool tuning)");   // the cut's half (#1470, repair round 5)
             int goIdle = reflected.IndexOf("GoIdle(TransmitSafety.ReflectedCutTextFor(cut, reading, cutAntenna,", StringComparison.Ordinal);
             int begin = reflected.IndexOf("BeginCutHold(rig, cut, reading, cutAntenna);", StringComparison.Ordinal);
             Assert.True(goIdle >= 0 && begin > goIdle);

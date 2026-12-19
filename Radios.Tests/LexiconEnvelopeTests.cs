@@ -981,6 +981,22 @@ namespace Radios.Tests
                 "settings.network.reachability.no_hole_punch_needed",
                 "settings.network.reachability.no_last_hole_punch",
                 "settings.network.reachability.public_ports",
+                // Junk box batch 36: the Audio tab's item for a saved alert or
+                // meter device that is not connected, and what Audio Devices
+                // opened from Settings says Settings still has to save. DRAFT,
+                // for Codex to word.
+                "settings.audio.saved_device_missing",
+                "audio.device.held_for_settings",
+                // Repair 2: Audio Devices from Settings with nothing saved and nothing held.
+                "settings.audio.picker_nothing_changed",
+                // Repair 4: a device chosen in Settings, not saved, and unplugged before the list is filled again.
+                "settings.audio.chosen_device_missing",
+                // Repair 4, Settings following the connection: a rename that had
+                // no radio to go to, and an address confirmation answered after
+                // its radio changed.
+                "settings.radio.name.not_sent_no_radio",
+                "connect.network.radio_changed_report",
+                "connect.network.radio_changed_speak",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",
@@ -4860,7 +4876,11 @@ namespace Radios.Tests
             // classified seven settings.network.reachability sentences, in the
             // words Noel approved 2026-12-19 (J4).
             // Merged onto main with Sprint 49 (2026-12-19): 2996 less batch 35's seven.
-            Assert.Equal(2989, unclassified);
+            // One fewer (3014 to 3013): junk box batch 36 removed
+            // settings.license.class_advanced, which nothing called since the
+            // held-class words.
+            // Merged onto the side branch with batch 35 (2026-12-19): 2989 less batch 36's one.
+            Assert.Equal(2988, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

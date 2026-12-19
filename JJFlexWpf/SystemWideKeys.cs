@@ -366,6 +366,8 @@ namespace JJFlexWpf
             if (_hookHandle != IntPtr.Zero)
                 return;
 
+            // Deferred lines only: this is the hook thread, which must get back
+            // to its message loop rather than wait on the trace listener.
             try
             {
                 _hookProc = HookCallback;
@@ -376,7 +378,7 @@ namespace JJFlexWpf
 
                 if (_hookHandle == IntPtr.Zero)
                 {
-                    Tracing.TraceLine(
+                    Tracing.TraceLineDeferred(
                         $"SystemWideKeys: SetWindowsHookEx failed, error {Marshal.GetLastWin32Error()} — " +
                         "the JJ key, push to talk and transmit lock will work only inside the window.",
                         TraceLevel.Error);
@@ -385,12 +387,12 @@ namespace JJFlexWpf
                 else
                 {
                     _everInstalled = true;
-                    Tracing.TraceLine("SystemWideKeys: hook installed on the dedicated hook thread", TraceLevel.Info);
+                    Tracing.TraceLineDeferred("SystemWideKeys: hook installed on the dedicated hook thread", TraceLevel.Info);
                 }
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine($"SystemWideKeys.Install: {ex.Message}", TraceLevel.Error);
+                Tracing.TraceLineDeferred($"SystemWideKeys.Install: {ex.Message}", TraceLevel.Error);
                 _hookProc = null;
             }
         }
@@ -674,6 +676,9 @@ namespace JJFlexWpf
 
         private static void WatchTick(object? _)
         {
+            // Every line here is deferred, stamped when queued: two of this
+            // poll's verdicts drop the carrier, and a stalled trace listener
+            // or disk must never stand between the verdict and the carrier-off.
             try
             {
                 PttSafetyController? controller = null;
@@ -708,7 +713,7 @@ namespace JJFlexWpf
                     // Silent on purpose; see the class remarks. The in-window
                     // help-armed mirror is cleared the same way a let-go
                     // clears it, so it cannot linger and claim a key later.
-                    Tracing.TraceLine("SystemWideKeys: the JJ key layer waited "
+                    Tracing.TraceLineDeferred("SystemWideKeys: the JJ key layer waited "
                         + SystemWideLayerTimeout.TimeoutMs / 1000 + " s for a second key with nothing on screen; "
                         + "closing it quietly so the next key goes to the program that has the keyboard.",
                         TraceLevel.Info);
@@ -723,7 +728,7 @@ namespace JJFlexWpf
                     // the same road as any other. Nothing happened that they
                     // need to hear about; the trace line is the record.
                     case SystemWidePttWatch.Verdict.UnkeyMissedRelease:
-                        Tracing.TraceLine("SystemWideKeys: the push to talk key has read physically UP for "
+                        Tracing.TraceLineDeferred("SystemWideKeys: the push to talk key has read physically UP for "
                             + SystemWidePttWatch.MissedReleaseMs + " ms with no release seen by the hook — "
                             + "posting the release ourselves (a missed key-up fails to unkeyed).",
                             TraceLevel.Warning);
@@ -731,14 +736,15 @@ namespace JJFlexWpf
                         break;
 
                     case SystemWidePttWatch.Verdict.KillReleaseNotHonoured:
-                        Tracing.TraceLine("SystemWideKeys: a push to talk release was posted "
+                        Tracing.TraceLineDeferred("SystemWideKeys: a push to talk release was posted "
                             + SystemWidePttWatch.ReleaseGraceMs + " ms ago and the controller still reports a held transmit — "
                             + "the UI thread is not processing it. Dropping the carrier from the watch thread.",
                             TraceLevel.Error);
                         // Noel's sentence, verbatim (ruled 2026-10-07): the
                         // release WAS seen; the transmitter kept sending.
+                        // Looked up by the kill once both offs are asked.
                         controller?.KillTransmitNow("system-wide push to talk watchdog (release not honoured)",
-                            Lexicon.Get("audio.ptt.systemwide_release_not_honoured"),
+                            () => Lexicon.Get("audio.ptt.systemwide_release_not_honoured"),
                             Radios.Speech.SpeechSubject.SystemWidePttWatchdog);
                         break;
 
@@ -761,18 +767,19 @@ namespace JJFlexWpf
                     // said the release was not seen, which is false here: the
                     // key is still down.
                     case SystemWidePttWatch.Verdict.KillHoldTooLong:
-                        Tracing.TraceLine("SystemWideKeys: push to talk has been held for "
+                        Tracing.TraceLineDeferred("SystemWideKeys: push to talk has been held for "
                             + SystemWidePttWatch.MaxHoldMs / 1000 + " s. Dropping the carrier.", TraceLevel.Error);
                         Post(() => PttEdge?.Invoke(false));
+                        // Looked up by the kill once both offs are asked.
                         controller?.KillTransmitNow("system-wide push to talk watchdog (hold too long)",
-                            Lexicon.Get("audio.ptt.systemwide_held_too_long"),
+                            () => Lexicon.Get("audio.ptt.systemwide_held_too_long"),
                             Radios.Speech.SpeechSubject.SystemWidePttWatchdog);
                         break;
                 }
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine("SystemWideKeys: watch tick failed: " + ex.Message, TraceLevel.Error);
+                Tracing.TraceLineDeferred("SystemWideKeys: watch tick failed: " + ex.Message, TraceLevel.Error);
             }
         }
 

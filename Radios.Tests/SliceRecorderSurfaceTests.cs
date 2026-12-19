@@ -322,6 +322,269 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
         Assert.Single(c.F.Vendor.Transport.Commands.Where(x => x == "slice set 1 play=1"));
     }
 
+    /// <summary>
+    /// The emergency drop over a recording playing on the air: stopping the
+    /// playback is the key drop's first step, and with the recorder's gate free
+    /// it runs on the dropping thread up to its first real wait. Its trace line
+    /// sat in that stretch, so a blocked trace listener held the drop with no
+    /// unkey asked. Now the key's off and the tune's off are both asked while
+    /// the listener is blocked for the dropping thread, and the playback's own
+    /// stop still goes out.
+    /// </summary>
+    [Fact]
+    public async Task An_emergency_drop_during_an_on_air_play_asks_both_offs_while_the_trace_listener_is_blocked()
+    {
+        using var c = new RadioCase();
+        OwnTransmission(c);
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        Assert.True(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.ActiveSlice));   // positive control: it plays on the air
+
+        bool onWas = JJTrace.Tracing.On;
+        var levelWas = JJTrace.Tracing.TheSwitch.Level;
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+        var listener = new BlockingTraceListener();
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        try
+        {
+            // Positive control: the listener really holds a direct line from the thread it watches.
+            var control = new Thread(() => JJTrace.Tracing.TraceLine("SliceRecorderSurfaceTests: control", System.Diagnostics.TraceLevel.Info)) { IsBackground = true };
+            listener.Watch(control);
+            control.Start();
+            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the listener saw the direct line");
+            Assert.False(control.Join(200), "positive control: the direct line is held by the listener");
+            listener.Release();
+            Assert.True(control.Join(TimeSpan.FromSeconds(10)));
+            listener.Reset();
+
+            long releasesBefore = c.F.Rig.KeyReleasesAsked;
+            int queuedBefore = c.F.Rig.q.Count;
+            var dropper = new Thread(() =>
+            {
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Tune);
+            }) { IsBackground = true };
+            listener.Watch(dropper);
+            dropper.Start();
+            bool returned = dropper.Join(TimeSpan.FromSeconds(2));
+            long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
+            int queued = c.F.Rig.q.Count - queuedBefore;
+            bool entered = listener.Entered;
+            listener.Release();
+            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the listener let go");
+
+            Assert.True(returned, "the drop waited on the trace listener");
+            Assert.False(entered, "the dropping thread reached the trace listener");
+            Assert.Equal(1, released);   // the key's off
+            Assert.Equal(3, queued);     // the playback's stop, the key's off and the tune's off
+        }
+        finally
+        {
+            listener.Release();
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+            listener.Dispose();
+            JJTrace.Tracing.On = onWas;
+            JJTrace.Tracing.TheSwitch.Level = levelWas;
+        }
+        // And the playback's own stop still reaches the radio.
+        Assert.True(await c.Pump(WaitUntil(() => c.F.Vendor.Transport.Commands.Contains("slice set 1 play=0"))));
+    }
+
+    /// <summary>
+    /// #1470, repair round 3: the wait a DIFFERENT thread holds. The radio's
+    /// status thread takes the recorder dictionary's lock for a record_time
+    /// report and writes a trace line inside it; with that thread's trace
+    /// listener stalled, an emergency drop on a third thread used to wait at
+    /// the same lock in <c>CancelSlicePlayback</c> with neither unkey asked
+    /// (measured by both rechecks at <c>f0c5d7b7</c>). The drop now finds its
+    /// playback from a list no other thread can hold.
+    /// </summary>
+    [Fact]
+    public async Task An_emergency_drop_asks_both_offs_while_a_record_time_report_holds_the_recorder_lock_on_the_status_thread()
+    {
+        using var c = new RadioCase();
+        c.F.Rig.AttachSliceRecorderStatus(c.F.Vendor.Radio);
+        OwnTransmission(c);
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        Assert.True(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.ActiveSlice));   // positive control: it plays on the air
+        object recorders = typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+
+        bool onWas = JJTrace.Tracing.On;
+        var levelWas = JJTrace.Tracing.TheSwitch.Level;
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+        var listener = new BlockingTraceListener();
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        Thread? status = null, dropper = null;
+        try
+        {
+            // The radio's report on a status thread of its own, blocked in the
+            // trace line it writes under the recorder lock.
+            status = new Thread(() => c.F.Vendor.Status("slice 1 record_time=12.5")) { IsBackground = true };
+            listener.Watch(status);
+            status.Start();
+            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the record_time report reached the trace listener");
+            Assert.False(status.Join(200), "positive control: the status thread is held by the listener");
+            bool lockFree = Monitor.TryEnter(recorders);
+            if (lockFree) Monitor.Exit(recorders);
+            Assert.False(lockFree, "positive control: the held status thread holds the recorder lock the old drop took");
+
+            long releasesBefore = c.F.Rig.KeyReleasesAsked;
+            int queuedBefore = c.F.Rig.q.Count;
+            dropper = new Thread(() =>
+            {
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Tune);
+            }) { IsBackground = true };
+            dropper.Start();
+            bool returned = dropper.Join(TimeSpan.FromSeconds(2));
+            long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
+            int queued = c.F.Rig.q.Count - queuedBefore;
+            bool statusStillHeld = status.IsAlive;
+            listener.Release();
+            Assert.True(status.Join(TimeSpan.FromSeconds(10)), "the status thread never finished after the listener let go");
+            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the listener let go");
+
+            Assert.True(statusStillHeld, "the status thread was let go before the drop was measured, so this proves nothing");
+            Assert.True(returned, "the drop waited on the status thread's recorder lock");
+            Assert.Equal(1, released);   // the key's off
+            Assert.Equal(3, queued);     // the playback's stop, the key's off and the tune's off
+        }
+        finally
+        {
+            listener.Release();
+            status?.Join(TimeSpan.FromSeconds(10));
+            dropper?.Join(TimeSpan.FromSeconds(10));
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+            listener.Dispose();
+            JJTrace.Tracing.On = onWas;
+            JJTrace.Tracing.TheSwitch.Level = levelWas;
+        }
+        Assert.True(await c.Pump(WaitUntil(() => c.F.Vendor.Transport.Commands.Contains("slice set 1 play=0"))));
+    }
+
+    /// <summary>
+    /// #1470, repair round 3: a playback asked for but neither playing nor
+    /// reported (its intent set, the radio's play off) is let go on the
+    /// drop's own thread, before its unkey, and used to give back its
+    /// on-air monitor there; that put-back can write a trace line. With the
+    /// monitor's give-back stalled, both offs are still asked.
+    /// </summary>
+    [Fact]
+    public async Task An_emergency_drop_asks_both_offs_while_a_stopped_playbacks_monitor_give_back_is_stalled()
+    {
+        using var c = new RadioCase();
+        OwnTransmission(c);
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        var dictionary = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+        object state = dictionary.Values.Cast<object>().Single();
+        var stateType = state.GetType();
+        Assert.NotNull(stateType.GetField("Intent", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(state));   // positive control: a playback is intended
+        // Neither playing by our account nor by the radio's: the early road.
+        stateType.GetField("Playing", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(state, false);
+        Field(c.Tx, "_playOn", false);
+        var monitor = new StalledGiveBack();
+        stateType.GetField("PlaybackMonitor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(state, monitor);
+
+        long releasesBefore = c.F.Rig.KeyReleasesAsked;
+        int queuedBefore = c.F.Rig.q.Count;
+        var dropper = new Thread(() =>
+        {
+            TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+            TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Tune);
+        }) { IsBackground = true };
+        try
+        {
+            dropper.Start();
+            bool returned = dropper.Join(TimeSpan.FromSeconds(2));
+            long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
+            int queued = c.F.Rig.q.Count - queuedBefore;
+            bool entered = monitor.Entered.Wait(TimeSpan.FromSeconds(5));
+            bool onTheDropper = monitor.Thread == dropper.ManagedThreadId;
+            monitor.Release();
+            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the give-back let go");
+
+            Assert.True(entered, "positive control: the stopped playback's monitor was given back");
+            Assert.False(onTheDropper, "the monitor was given back on the dropping thread, before its unkey");
+            Assert.True(returned, "the drop waited on the monitor's give-back");
+            Assert.Equal(1, released);   // the key's off
+            Assert.Equal(2, queued);     // the key's off and the tune's off; nothing was playing to stop
+        }
+        finally
+        {
+            monitor.Release();
+            dropper.Join(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    /// <summary>
+    /// #1470, repair round 5: a stopped playback's monitor and VOX lease are
+    /// given back on a thread of their own, the monitor first. A monitor whose
+    /// put-back throws (a throwing trace listener is enough) left the lease
+    /// held, so VOX stayed paused. Now the lease is given back whatever the
+    /// monitor does; on the drop's own road and on the ordinary one.
+    /// </summary>
+    [Theory]
+    [InlineData("ReleasePlaybackVoxOffThisThread")]
+    [InlineData("ReleasePlaybackVox")]
+    public async Task A_monitor_whose_give_back_throws_still_gives_back_the_playbacks_VOX_lease(string road)
+    {
+        using var c = new RadioCase();
+        c.F.Vendor.Status("slice 1 play=0");
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        var dictionary = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+        object state = dictionary.Values.Cast<object>().Single();
+        var stateType = state.GetType();
+        FieldInfo leaseField = stateType.GetField("PlaybackVoxLease", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var lease = (VoxPauseOwner.Lease?)leaseField.GetValue(state) ?? c.F.Rig.VoxPauses.Acquire(FlexBase.VoxSetting.SimpleVox);
+        Assert.NotNull(lease);
+        leaseField.SetValue(state, lease);
+        var monitor = new ThrowingGiveBack();
+        stateType.GetField("PlaybackMonitor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(state, monitor);
+        Assert.False(Released(lease!));   // positive control: the lease is still held
+
+        MethodInfo giveBack = typeof(FlexBase).GetMethod(road, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Exception? thrown = null;
+        try { giveBack.Invoke(c.F.Rig, new[] { state }); }
+        catch (TargetInvocationException ex) { thrown = ex.InnerException; }
+
+        Assert.True(monitor.Entered.Wait(TimeSpan.FromSeconds(5)), "positive control: the monitor's give-back ran, and threw");
+        // The ordinary road still throws to its caller, as before; the drop's road gives back off its thread.
+        if (road == "ReleasePlaybackVox") Assert.IsType<InvalidOperationException>(thrown);
+        else Assert.Null(thrown);
+        Assert.True(await c.Pump(WaitUntil(() => Released(lease!))), "the VOX lease was never given back after the monitor's give-back threw");
+        Assert.Null(leaseField.GetValue(state));
+    }
+
+    private static bool Released(VoxPauseOwner.Lease lease) =>
+        (bool)typeof(VoxPauseOwner.Lease).GetField("_released", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(lease)!;
+
+    /// <summary>A monitor hold whose give-back throws, as a throwing trace listener makes it.</summary>
+    private sealed class ThrowingGiveBack : IDisposable
+    {
+        internal readonly ManualResetEventSlim Entered = new(false);
+        public void Dispose()
+        {
+            Entered.Set();
+            throw new InvalidOperationException("a test monitor's give-back throws");
+        }
+    }
+
+    /// <summary>A monitor hold whose give-back blocks until released, recording the thread it ran on.</summary>
+    private sealed class StalledGiveBack : IDisposable
+    {
+        private readonly ManualResetEventSlim _release = new(false);
+        internal readonly ManualResetEventSlim Entered = new(false);
+        internal volatile int Thread = -1;
+        internal void Release() => _release.Set();
+        public void Dispose()
+        {
+            Thread = Environment.CurrentManagedThreadId;
+            Entered.Set();
+            _release.Wait(TimeSpan.FromSeconds(15));
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
