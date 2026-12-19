@@ -383,6 +383,41 @@ public sealed partial class CommandLineHoldTests
         finally { c.F.Rig.Transmit = false; Drain(c); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_interrupted_line_that_carried_the_owner_leaves_another_clients_transmit_slice_unproven_until_the_owner_is_reported_again(bool writtenKey)
+    {
+        // The owner book and the object's cached handle still agree after the
+        // interruption (the handle was applied, the book read the earlier line),
+        // so only the object's own evidence can say the handle is not the
+        // radio's whole word any more.
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        try
+        {
+            if (writtenKey) IntoTheWrittenKeyPhase(c, held);
+            HoldRouteOn(held.Claim, c.Tx);
+            c.F.Vendor.Status(EightSixHundredFull(1, 7.1));
+            var six = c.F.Vendor.Radio.FindSliceByIndex(6);
+            Assert.Null(RouteRefusalNow(held.Claim));                                  // positive control: another client's, ordinary
+            PropertyChangedEventHandler interrupt = (_, e) =>
+            {
+                if (e.PropertyName == "Freq") throw new InvalidOperationException("a subscriber interrupts the status");
+            };
+            six.PropertyChanged += interrupt;
+            try { Assert.ThrowsAny<Exception>(() => c.F.Vendor.Status("slice 6 client_handle=0x" + AnotherClient.ToString("X8") + " RF_frequency=7.150000")); }
+            finally { six.PropertyChanged -= interrupt; }
+            Assert.Equal(AnotherClient, six.ClientHandle);                             // the handle the book also holds
+            Assert.Equal(SliceReported.Designation | SliceReported.TransmitAntenna, six.Reported);
+            var why = RouteRefusalNow(held.Claim);
+            Assert.True(why != null && why.Contains("not proven another client's"), "an owner the radio's word no longer vouches for was trusted: " + why);
+            c.F.Vendor.Status("slice 6 client_handle=0x" + AnotherClient.ToString("X8"));
+            Assert.Null(RouteRefusalNow(held.Claim));
+        }
+        finally { c.F.Rig.Transmit = false; Drain(c); }
+    }
+
     // ── A status a subscriber interrupts ────────────────────────────────────
 
     [Theory]
