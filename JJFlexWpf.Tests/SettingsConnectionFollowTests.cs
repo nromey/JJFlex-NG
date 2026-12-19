@@ -366,6 +366,23 @@ public sealed class SettingsConnectionFollowTests
     }
 
     [Fact]
+    public void An_address_draft_begun_with_no_radio_is_claimed_by_the_first_radio_it_is_shown_against_without_an_edit()
+    {
+        OnSta(() =>
+        {
+            var control = new StaticIpControl();
+            control.Rig = null;
+            control.StaticRadio.IsChecked = true;                        // chosen with no radio known
+            control.Rig = Radio("1234-5678", connected: true);           // shown against A, nothing typed
+            Assert.True(control.HasDraft);
+            Assert.True(control.StaticRadio.IsChecked);
+            control.Rig = Radio("9999-0000", connected: true);           // B: the draft stays A's
+            Assert.False(control.HasDraft);
+            Assert.True(control.DhcpRadio.IsChecked);
+        });
+    }
+
+    [Fact]
     public void Control_an_address_draft_begun_with_no_radio_is_kept_for_a_reconnect_of_the_radio_that_claimed_it()
     {
         OnSta(() =>
