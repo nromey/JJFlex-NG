@@ -1147,6 +1147,19 @@ public partial class FlexBase
         ?? (Interlocked.Read(ref _tuneWriteGen) != gen ? "a tune write of ours was asked since (write " + Interlocked.Read(ref _tuneWriteGen) + ")" : null);
 
     /// <summary>
+    /// <see cref="StrandedUnkeyWriteRefused"/>, failing closed (repair round
+    /// 8): a question that throws refuses the automatic unkey. The transport
+    /// lets an unkey of ours go when its question throws, which is right for
+    /// the operator's release and too permissive for an automatic decision
+    /// about one episode.
+    /// </summary>
+    private string? StrandedUnkeyWriteRefusedOrUnknown(StrandedTuneKey stranded, long gen)
+    {
+        try { return StrandedUnkeyWriteRefused(stranded, gen); }
+        catch (Exception ex) { return "its own question could not be answered (" + ex.Message + ")"; }
+    }
+
+    /// <summary>
     /// The automatic unkey's own write, on the command queue, holding the tune
     /// write lock (repair round 7, both of Codex's rechecks of round 6). The
     /// Stop's forced tune off and nothing else (<see cref="OwnTuneOff"/>, so
@@ -1164,17 +1177,47 @@ public partial class FlexBase
     /// </summary>
     private void StrandedUnkeyOff(StrandedTuneKey stranded, Radio radio, long gen, OwnKey? tuneOffFor, long asked)
     {
-        string? why = StrandedUnkeyWriteRefused(stranded, gen);
+        string? why = StrandedUnkeyWriteRefusedOrUnknown(stranded, gen);
         if (why != null)
         {
             Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen
                 + ") sent nothing - " + why + "; nothing is owed", TraceLevel.Info);
             return;
         }
-        bool written = OwnTuneOff(radio, stranded.Connection ?? radio.CurrentCommandConnection, "automatic unkey of stranded episode "
-            + stranded.Episode, gen, tuneOffFor, asked, automatic: () => StrandedUnkeyWriteRefused(stranded, gen));
+        // The decision and the bytes are one moment for the radio's reports
+        // (repair round 8, Codex's stranded recheck 7): FlexLib parses a line
+        // before our own reader records it, both under the connection's
+        // dispatch gate, and the transport asks its last question at the
+        // bytes without that gate. So a line already parsed (FlexLib's cache
+        // still reading TUNE for a source it cannot read) and not yet recorded
+        // passed as the old TUNE, and the off went out over a key the radio no
+        // longer named a tune. The gate is taken here, on the command queue,
+        // BEFORE the transport's write gate and never inside it, bounded as
+        // every app-side take of it is, and held through the bytes: no report
+        // can be dispatched between the decision and the write, which the
+        // transport's own admission then takes again re-entrantly. Not had in
+        // time (a report part-way through its dispatch), or a question that
+        // cannot be answered: it cannot know, so it fails closed, sending
+        // nothing and owing nothing, and the strand, its warning, its Stop and
+        // its deadline stand. Held for one forced line handed to the socket.
+        // Lock order: the tune write lock (held by the caller), the dispatch
+        // gate, the transport's write gate. Only this automatic off: the
+        // operator's ordinary release keeps its own fail-open rule.
+        object? dispatch = InterlockReports.ConnectionSyncOf(radio);
+        bool held = false, written = false;
+        try
+        {
+            if (dispatch != null) held = System.Threading.Monitor.TryEnter(dispatch, CommandWritePin.SerializeBound);
+            why = !held ? "the radio's reports could not be held still for its decision and its bytes ("
+                    + (dispatch == null ? "no dispatch gate" : "a report was part-way through its dispatch") + ")"
+                : StrandedUnkeyWriteRefusedOrUnknown(stranded, gen);
+            if (why == null)
+                written = OwnTuneOff(radio, stranded.Connection ?? radio.CurrentCommandConnection, "automatic unkey of stranded episode "
+                    + stranded.Episode, gen, tuneOffFor, asked, automatic: () => StrandedUnkeyWriteRefusedOrUnknown(stranded, gen));
+        }
+        finally { if (held) System.Threading.Monitor.Exit(dispatch!); }
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen + ") was "
-            + (written ? "written" : "NOT sent; nothing is owed"), TraceLevel.Info);
+            + (written ? "written" : "NOT sent" + (why != null ? " - " + why : "") + "; nothing is owed"), TraceLevel.Info);
         if (!written) return;
         // Whether the radio's READY came first or comes later (repair round 7).
         stranded.NoteUnkeyWritten();

@@ -2098,6 +2098,121 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(0, Rig.OwedOwnReleases);
     }
 
+    // ---- J1's decision and its bytes are one moment for the radio's reports (repair round 8, Codex's stranded recheck 7) ----
+
+    private static readonly System.Reflection.MethodInfo ParseStatus =
+        typeof(Radio).GetMethod("ParseStatus", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    /// <summary>Our handle TRANSMITTING with the composite source FlexLib's parser does not read: its cache keeps TUNE.</summary>
+    private static string CompositeLine => "S0|interlock tx_client_handle=" + Hex(Ours) + " state=TRANSMITTING reason= source=MIC,SW";
+
+    /// <summary>
+    /// A reader thread dispatching one line as production does, under the
+    /// connection's dispatch gate: FlexLib's parser first, then (once
+    /// <paramref name="release"/> is set) the app's own reader of the line.
+    /// <paramref name="parsed"/> is set, and the automatic unkey's writes so
+    /// far recorded in <paramref name="offsAtParse"/>, between the two.
+    /// </summary>
+    private System.Threading.Tasks.Task ReaderDispatching(string line, System.Threading.ManualResetEventSlim parsed,
+        System.Threading.ManualResetEventSlim release, StrongBoxInt offsAtParse) =>
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            var transport = _c.F.Vendor.Transport;
+            lock (transport.ConnectionSync)
+            {
+                ParseStatus.Invoke(_c.F.Vendor.Radio, new object[] { line });
+                offsAtParse.Value = Sent("transmit tune 0");
+                parsed.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)), "the reader was never released");
+                transport.Deliver(line);
+            }
+        });
+
+    private sealed class StrongBoxInt { public volatile int Value = -1; }
+
+    /// <summary>
+    /// Codex's replay (stranded recheck 7, the blocker): the automatic unkey
+    /// admitted, and at its bytes a reader begins dispatching a line naming our
+    /// handle TRANSMITTING with a composite source. Until round 8 FlexLib had
+    /// parsed it (its cache still reading TUNE) and the app's reader had not
+    /// yet recorded it, so the question at the bytes passed on the old TUNE
+    /// and the forced off went out over a key the radio no longer named a
+    /// tune. Now the unkey holds the dispatch gate from its decision through
+    /// its bytes: no line can be parsed in between, so the reader's line is
+    /// parsed after the off, which went once on the TUNE the radio had said.
+    /// </summary>
+    [Fact]
+    public void Review7_CompositeLineAlreadyParsedButBeforeRawSubscriberAtBytes()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.Single(_unkeying);                             // control: its source confirmed
+        var transport = _c.F.Vendor.Transport;
+        using var parsed = new System.Threading.ManualResetEventSlim();
+        using var release = new System.Threading.ManualResetEventSlim();
+        var offsAtParse = new StrongBoxInt();
+        System.Threading.Tasks.Task? reader = null;
+        bool parsedBeforeTheBytes = false;
+        transport.BeforeTheBytes = command =>
+        {
+            if (command != "transmit tune 0" || reader != null) return;
+            reader = ReaderDispatching(CompositeLine, parsed, release, offsAtParse);
+            parsedBeforeTheBytes = parsed.Wait(TimeSpan.FromMilliseconds(400));
+        };
+        try { Drain(); }
+        finally
+        {
+            transport.BeforeTheBytes = null;
+            release.Set();
+            if (reader != null) Assert.True(reader.Wait(TimeSpan.FromSeconds(10)), "the reader did not finish");
+        }
+        Assert.NotNull(reader);                               // reached: the unkey's write was admitted
+        Assert.False(parsedBeforeTheBytes, "no line is parsed between the unkey's decision and its bytes");
+        Assert.Equal(1, offsAtParse.Value);                   // the reader's line came after the off
+        Assert.Equal(1, Sent("transmit tune 0"));            // once, on the TUNE the radio had said
+        Assert.Equal(0, Rig.OwedOwnReleases);
+    }
+
+    /// <summary>
+    /// A reader already part-way through dispatching a line (parsed by
+    /// FlexLib, not yet read by the app) when the automatic unkey runs: the
+    /// unkey cannot know what the line says, so it fails closed. It waits for
+    /// the dispatch gate only for the transport's own bound, then sends
+    /// nothing and owes nothing; the strand, its warning and its Stop stay,
+    /// and its deadline says it did not take.
+    /// </summary>
+    [Fact]
+    public void An_automatic_unkey_that_cannot_hold_the_reports_still_sends_nothing_and_owes_nothing()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.Single(_unkeying);                             // control: its source confirmed
+        using var parsed = new System.Threading.ManualResetEventSlim();
+        using var release = new System.Threading.ManualResetEventSlim();
+        var reader = ReaderDispatching(CompositeLine, parsed, release, new StrongBoxInt());
+        try
+        {
+            Assert.True(parsed.Wait(TimeSpan.FromSeconds(10)), "control: the reader is part-way through its line");
+            Drain();
+        }
+        finally
+        {
+            release.Set();
+            Assert.True(reader.Wait(TimeSpan.FromSeconds(10)), "the reader did not finish");
+        }
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Assert.True(Rig.TuneKeyStranded, "the strand, its warning and its Stop stay");
+        Assert.True(Rig.TuneAskedOrUp);
+        _unkeyBounds.Single()();
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the operator's Stop is the ordinary release, unchanged
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+    }
+
     /// <summary>The same window with another station's key: their carrier refuses the automatic unkey at its bytes, and it is not owed.</summary>
     [Fact]
     public void Another_stations_key_at_the_unkeys_bytes_refuses_it_and_owes_nothing()
