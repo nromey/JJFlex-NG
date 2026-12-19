@@ -1621,6 +1621,36 @@ public sealed class TuneKeyCarrierTests : IDisposable
         Assert.Equal(false, r.CheckedAfterEnd);
     }
 
+    /// <summary>
+    /// Codex's note (stranded recheck 7): the automatic unkey's outcome is
+    /// checked again when it is submitted for speech, on the window's thread.
+    /// A failure says our transmitter is still keyed, so once the radio has let
+    /// that key go it is not said; a success is said after the key's end too,
+    /// when it is true. While the key is still stranded, both are said (the
+    /// control).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Review7_TheUnkeysOutcomeIsSaidAtItsSubmissionOnlyWhileItIsTrue(bool took)
+    {
+        RadioFor();
+        var main = OwnedWindow(new List<string>());
+        var say = typeof(MainWindow).GetMethod("SayStrandedUnkeyOutcome", Any);
+        Assert.NotNull(say);
+        string sentence = Lexicon.Get(took ? "audio.tune.key_stranded_unkeyed" : "audio.tune.key_stranded_unkey_failed");
+
+        Strand();
+        long episode = _rig.TuneKeyStrandedEpisode;
+        Assert.Contains(sentence, Said(() => say!.Invoke(main, new object[] { episode, took })));   // control: said while stranded
+
+        EndStrand("StrandedKeyEnded");
+        Assert.False(_rig.TuneKeyStranded, "control: the radio let go");
+        var afterTheEnd = Said(() => say!.Invoke(main, new object[] { episode, took }));
+        if (took) Assert.Contains(sentence, afterTheEnd);
+        else Assert.DoesNotContain(sentence, afterTheEnd);
+    }
+
     /// <summary>The control: an ordinary Stop with no strand is unchanged, unchecked and "Tune off" at once.</summary>
     [Fact]
     public void An_ordinary_stop_with_no_strand_still_says_tune_off_at_once()

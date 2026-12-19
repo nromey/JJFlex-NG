@@ -1825,6 +1825,64 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Empty(_unkeyed);
     }
 
+    /// <summary>
+    /// Codex's note (stranded recheck 7): the automatic unkey is queued, the
+    /// radio lets the key go before the queue runs, and then the queue closes
+    /// (the real <see cref="FlexBase.CloseCommandQueue"/>, at the main loop's
+    /// end), dropping it. Until round 8 the drop told the operator the unkey
+    /// did not take, "still transmitting", for a key the radio had let go.
+    /// Now a failure is told only while that strand is still up ("live" is
+    /// the control: dropped with the key still stranded, it is told).
+    /// </summary>
+    [Theory]
+    [InlineData("let go")]
+    [InlineData("live")]
+    public void Review7_QueueDropsAfterRadioLetGoMustNotSayStillKeyed(string strand)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.Single(_unkeying);                             // control: the automatic unkey was taken
+        Assert.True(Rig.q.Count > 0, "control: it waits on the queue");
+        Assert.Equal(0, Sent("transmit tune 0"));
+        if (strand == "let go")
+        {
+            TheRadioLetsGo();
+            Assert.False(Rig.TuneKeyStranded, "control: the radio let go");
+        }
+        Assert.Empty(_unkeyed);
+        Rig.CloseCommandQueue();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        if (strand == "let go") Assert.Empty(_unkeyed);       // nothing said of a key that is down
+        else Assert.Equal(new[] { (episode, false) }, _unkeyed);
+    }
+
+    /// <summary>
+    /// Codex's note (stranded recheck 7): the tone coming back ends a strand
+    /// with no fall, and its unkey's deadline was not disposed, as every other
+    /// end disposes it. Now it is.
+    /// </summary>
+    [Fact]
+    public void A_strand_whose_tone_comes_back_disposes_its_unkeys_deadline()
+    {
+        int disposed = 0;
+        Rig.StartStrandedUnkeyBound = (ms, action) => { _unkeyBounds.Add(action); return new Disposal(() => disposed++); };
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.Single(_unkeyBounds);                          // control: its deadline started
+        Assert.Equal(0, disposed);
+        Status("transmit tune=1");                            // the tone back
+        Assert.False(Rig.TuneKeyStranded, "control: the rise ended the strand");
+        Assert.Equal(1, disposed);
+    }
+
+    private sealed class Disposal : IDisposable
+    {
+        private readonly Action _then;
+        public Disposal(Action then) => _then = then;
+        public void Dispose() => _then();
+    }
+
     /// <summary>The automatic unkey's own write, refused by the transport, is not taken for an unkey: at the bound the key is still stranded and the operator is told.</summary>
     [Fact]
     public void An_unkey_whose_write_fails_is_told_as_not_taken()
@@ -2756,7 +2814,10 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [InlineData("RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;", 1)]
     [InlineData("RigControl.TuneKeyStrandedUnkeyed -= TuneKeyStrandedUnkeyedHandler;", 2)]
     [InlineData("_strandedTuneNotice?.UnkeyStarted(episode);", 1)]
-    [InlineData("StrandedTuneNotice.SayUnkeyOutcome(said);", 1)]
+    [InlineData("StrandedTuneNotice.SayUnkeyOutcome(took);", 1)]   // at its submission, in SayStrandedUnkeyOutcome (repair round 8)
+    [InlineData("StrandedTuneNotice.SayUnkeyOutcome(said);", 0)]
+    [InlineData("Dispatcher.BeginInvoke(new Action(() => SayStrandedUnkeyOutcome(episode, said)))", 1)]
+    [InlineData("if (!took && !(RigControl is FlexBase rig && rig.TuneKeyStranded && rig.TuneKeyStrandedEpisode == episode))", 1)]   // a failure only while that key is still stranded (repair round 8)
     [InlineData("if (e.Status == \"InProgress\") TuneToggleFollowsTheFlag();", 1)]   // an adopted late rise checks the button (repair round 6)
     [InlineData("(rig.TuneKeyStranded || rig.OurTuneToneUp)", 1)]
     [InlineData("Tracing.TraceLine(rig.TuneKeyStranded", 1)]   // the trace says which (repair round 7)

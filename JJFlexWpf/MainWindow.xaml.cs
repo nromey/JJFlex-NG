@@ -8304,11 +8304,28 @@ public partial class MainWindow : UserControl
     private void TuneKeyStrandedUnkeyedHandler(long episode, bool took)
     {
         if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode)) return;
-        _strandedTuneNotice?.Unkeyed(episode, took, said => Dispatcher.BeginInvoke(new Action(() =>
+        _strandedTuneNotice?.Unkeyed(episode, took, said => Dispatcher.BeginInvoke(new Action(() => SayStrandedUnkeyOutcome(episode, said))));
+    }
+
+    /// <summary>
+    /// The automatic unkey's outcome, on this window's thread, at the moment
+    /// it is submitted for speech (#1452 repair round 8, Codex's stranded
+    /// recheck 7). A failure says our transmitter is still keyed, so it is
+    /// said only while that same key is still stranded on the rig this window
+    /// holds: one posted before the radio let go and run after it said "still
+    /// transmitting" for a key that was down. A success is said even after
+    /// the key's end, which is when it is true.
+    /// </summary>
+    private void SayStrandedUnkeyOutcome(long episode, bool took)
+    {
+        if (!took && !(RigControl is FlexBase rig && rig.TuneKeyStranded && rig.TuneKeyStrandedEpisode == episode))
         {
-            StrandedTuneNotice.SayUnkeyOutcome(said);
-            if (!said) _tuneReminder.Restart(Environment.TickCount64);
-        })));
+            Tracing.TraceLine("StrandedTune: episode " + episode + ": the automatic unkey's failure is not said - that key is no longer stranded",
+                TraceLevel.Info);
+            return;
+        }
+        StrandedTuneNotice.SayUnkeyOutcome(took);
+        if (!took) _tuneReminder.Restart(Environment.TickCount64);
     }
 
     /// <summary>A teardown or our own stop: the stranded key's sentence waiting on its timer is not said, and one unheard is withdrawn (repair round 2).</summary>

@@ -1246,6 +1246,17 @@ public partial class FlexBase
     /// <summary>The unkey did not take: the key stays stranded with its warning, reminder and Stop, and the operator is told (J1).</summary>
     private void StrandedUnkeyDidNotTake(StrandedTuneKey stranded, string why)
     {
+        // Only while that strand is still up (repair round 8, Codex's
+        // stranded recheck 7), as at its deadline: a queue that dropped the
+        // unkey on closing, a queue that refused it, or a deadline that could
+        // not start, after the radio let the key go, told the operator the
+        // key was still transmitting. Its outcome is left untaken.
+        if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded))
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey did not run - " + why
+                + "; the strand has already ended, so nothing is told", TraceLevel.Info);
+            return;
+        }
         if (!stranded.TakeUnkeyOutcome()) return;
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey did not take - " + why
             + "; the warning, the reminder and the Stop remain", TraceLevel.Warning);
@@ -1636,6 +1647,8 @@ public partial class FlexBase
         if (stranded == null) return;
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - the tune flag rose again; the tune carries on",
             TraceLevel.Info);
+        // Its unkey's deadline, as every other end disposes it (repair round 8, Codex's stranded recheck 7).
+        stranded.UnkeyBound?.Dispose();
         // A late key's tone back (repair round 5, Codex's stranded recheck 4):
         // its watch is all that is left of its ON's provenance, so it is kept,
         // already moved, and a later fall of this tone is judged against it.
