@@ -122,7 +122,8 @@ namespace Radios.Tests
         [Fact]
         public void The_controllers_reflected_power_cut_asks_its_unkey_before_its_line_and_its_earcon()
         {
-            string body = Code(MethodBody(Controller(), "private void CheckReflectedPower(FlexBase rig)"));
+            // The cut's half of CheckReflectedPower (#1470, repair round 5).
+            string body = Code(MethodBody(Controller(), "private bool CutOnReflectedPower(FlexBase rig, out TransmitPowerReading reading, out bool tuning)"));
             int cut = body.IndexOf("if (cut != TransmitSafety.ReflectedCut.None)", StringComparison.Ordinal);
             Assert.True(cut > 0, "re-anchor this rule");
             // Nothing before the cut is judged writes directly.
@@ -155,8 +156,9 @@ namespace Radios.Tests
                 Assert.DoesNotContain("Tracing.TraceLine(", body, StringComparison.Ordinal);
                 Assert.Contains("Tracing.TraceLineDeferred(", body, StringComparison.Ordinal);   // positive control: it still traces
             }
-            // The cut's warning and still-changing lines, on the same tick.
-            string check = Code(MethodBody(ctl, "private void CheckReflectedPower(FlexBase rig)"));
+            // The cut's warning and still-changing lines, on the same tick (the
+            // warning's half, after the watch since repair round 5).
+            string check = Code(MethodBody(ctl, "private void WarnOnReflectedPower(FlexBase rig, TransmitPowerReading reading, bool tuning)"));
             Assert.Contains("Tracing.TraceLineDeferred(\n                        $\"PTT: reflected power is high but still CHANGING".Replace("\n", NewlineOf(ctl)), check, StringComparison.Ordinal);
             Assert.Contains("Tracing.TraceLineDeferred(\n                $\"PTT: Health warning".Replace("\n", NewlineOf(ctl)), check, StringComparison.Ordinal);
         }

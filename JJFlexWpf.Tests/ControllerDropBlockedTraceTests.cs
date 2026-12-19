@@ -318,6 +318,305 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         Assert.True(atLookup > before, "the sentence was looked up before the sources were disarmed");
     }
 
+    // ── Repair round 5 (#1470): the cut before the keying line's words ──
+    //
+    // Both rechecks of round 3 measured the real tick with a REAL owed keying
+    // line (a vendored radio on a fake transport, its interlock report reaching
+    // the app): the watch's Keyed answer built the keying words from the app's
+    // slice roster, under its lock, even with speech off, and spoke them
+    // through the speech arbiter, which writes its 'ScreenReaderOutput: Spoke'
+    // line on the speaking thread. With either held on another thread, the
+    // tick asked no off for a cut-worthy reading. The cut is now judged and
+    // asked before the watch.
+
+    /// <summary>
+    /// The app's slice roster lock held by another thread, as a slice report
+    /// holds it, with speech off and on: the real tick asks the key's off
+    /// while it is held. Positive controls: the lock is held, the keying line
+    /// is owed to the radio's report, and building the keying words on a third
+    /// thread waits on that lock.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_health_tick_asks_the_cuts_unkey_while_another_thread_holds_the_slice_roster_and_a_keying_line_is_owed(bool speech)
+    {
+        AssertTheDeskIsSafe();
+        using var k = new OwedKeyingLineCase(speech);
+        k.CutWorthyReading();
+        object roster = typeof(FlexBase).GetField("mySlices", Any)!.GetValue(k.R.Rig)!;
+        using var holding = new ManualResetEventSlim(false);
+        using var letGo = new ManualResetEventSlim(false);
+        var holder = new Thread(() => { lock (roster) { holding.Set(); letGo.Wait(TimeSpan.FromSeconds(15)); } }) { IsBackground = true };
+        Thread? words = null;
+        Thread? tick = null;
+        Exception? tickFailed = null;
+        try
+        {
+            holder.Start();
+            Assert.True(holding.Wait(TimeSpan.FromSeconds(10)));
+            Assert.False(Monitor.TryEnter(roster), "positive control: the slice roster is held by another thread");
+            // Positive control: the keying line's words wait on this very lock.
+            MethodInfo locked = Private("LockedWords");
+            words = new Thread(() => { try { locked.Invoke(k.Controller, null); } catch (Exception) { } }) { IsBackground = true };
+            words.Start();
+            Assert.False(words.Join(200), "positive control: building the keying words waits on the slice roster");
+
+            long releasesBefore = k.Released;
+            int queuedBefore = k.Queued;
+            tick = new Thread(() => { try { k.Tick(); } catch (Exception ex) { tickFailed = ex; } }) { IsBackground = true };
+            tick.Start();
+            var until = DateTime.UtcNow.AddSeconds(2);
+            while (DateTime.UtcNow < until && !(k.Released - releasesBefore >= 1 && k.Queued - queuedBefore >= 1))
+                Thread.Sleep(2);
+            long released = k.Released - releasesBefore;
+            int queued = k.Queued - queuedBefore;
+            bool stillHeld = holder.IsAlive && words.IsAlive;
+            letGo.Set();
+            Assert.True(tick.Join(TimeSpan.FromSeconds(10)), "the tick never finished after the slice roster was let go");
+
+            Assert.True(stillHeld, "the slice roster was let go before the off was measured, so this proves nothing");
+            Assert.Equal(1, released);   // the key's off, asked while the roster was held
+            Assert.Equal(1, queued);
+            Assert.Null(tickFailed);
+            Assert.Equal(PttSafetyController.PttState.Idle, k.Controller.State);
+            // The cut ended the transmission: its keying line is not said.
+            Assert.Equal(0, k.Controller.KeyingLinesConfirmed);
+        }
+        finally
+        {
+            letGo.Set();
+            holder.Join(TimeSpan.FromSeconds(10));
+            words?.Join(TimeSpan.FromSeconds(10));
+            tick?.Join(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    /// <summary>
+    /// Speech on, and the 'ScreenReaderOutput: Spoke' line held on the tick's
+    /// own thread, where the keying line's speech would write it: the real
+    /// tick asks the key's off while it is held. Positive controls: the
+    /// listener holds a Spoke line from a thread it watches, and the tick's
+    /// own thread reaches a held Spoke line (the cut's words, now after its
+    /// off).
+    /// </summary>
+    [Fact]
+    public void The_health_tick_asks_the_cuts_unkey_while_the_speech_line_is_held_and_a_keying_line_is_owed()
+    {
+        AssertTheDeskIsSafe();
+        using var k = new OwedKeyingLineCase(speech: true);
+        k.CutWorthyReading();
+        using var listener = new SpokeBlockingListener();
+        Trace.Listeners.Add(listener);
+        Thread? tick = null;
+        Exception? tickFailed = null;
+        try
+        {
+            var control = new Thread(() => ScreenReaderOutput.Speak("ControllerDropBlockedTraceTests: control", VerbosityLevel.Critical, interrupt: false))
+                { IsBackground = true };
+            listener.Watch(control);
+            control.Start();
+            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the listener saw the speech line");
+            Assert.False(control.Join(200), "positive control: the speech line is held by the listener");
+            listener.Release();
+            Assert.True(control.Join(TimeSpan.FromSeconds(10)));
+            listener.Reset();
+
+            long releasesBefore = k.Released;
+            int queuedBefore = k.Queued;
+            tick = new Thread(() => { try { k.Tick(); } catch (Exception ex) { tickFailed = ex; } }) { IsBackground = true };
+            listener.Watch(tick);
+            tick.Start();
+            var until = DateTime.UtcNow.AddSeconds(2);
+            while (DateTime.UtcNow < until && !(k.Released - releasesBefore >= 1 && k.Queued - queuedBefore >= 1))
+                Thread.Sleep(2);
+            long released = k.Released - releasesBefore;
+            int queued = k.Queued - queuedBefore;
+            bool heldOnTheTick = listener.WaitEntered(TimeSpan.FromSeconds(5)) && tick.IsAlive;
+            listener.Release();
+            Assert.True(tick.Join(TimeSpan.FromSeconds(10)), "the tick never finished after the speech line was let go");
+
+            Assert.True(heldOnTheTick, "positive control: the tick's own thread reached a held speech line");
+            Assert.Equal(1, released);
+            Assert.Equal(1, queued);
+            Assert.Null(tickFailed);
+            Assert.Equal(PttSafetyController.PttState.Idle, k.Controller.State);
+            Assert.Equal(0, k.Controller.KeyingLinesConfirmed);
+        }
+        finally
+        {
+            listener.Release();
+            tick?.Join(TimeSpan.FromSeconds(10));
+            Trace.Listeners.Remove(listener);
+        }
+    }
+
+    /// <summary>
+    /// A cut on the tick the radio reports our key: the cut's words are said,
+    /// and no "Transmitting, locked" follows them for the transmission it just
+    /// ended, nor later from the watch's own timer.
+    /// </summary>
+    [Fact]
+    public void No_keying_line_is_said_for_the_transmission_the_cut_ended()
+    {
+        AssertTheDeskIsSafe();
+        using var k = new OwedKeyingLineCase(speech: true);
+        string keyingLine = (string)Private("LockedWords").Invoke(k.Controller, null)!;
+        Assert.False(string.IsNullOrEmpty(keyingLine));
+        k.CutWorthyReading();
+        string marker = k.Mark();
+        k.Tick();
+        Assert.Equal(PttSafetyController.PttState.Idle, k.Controller.State);   // positive control: the cut ended it
+        Assert.NotEqual(0, k.Controller.ConfirmedKeying);                         // positive control: the watch was stepped and answered Keyed
+        Assert.Equal(0, k.Controller.KeyingLinesConfirmed);
+        // The watch, stepped again as its own timer would, says nothing either.
+        k.Controller.StepRadioRefusalWatch();
+        Assert.Equal(0, k.Controller.KeyingLinesConfirmed);
+        string[] since = k.SaidSince(marker);
+        Assert.NotEmpty(since);                                                  // the cut's own words
+        Assert.DoesNotContain(since, s => s.Contains(keyingLine, StringComparison.Ordinal));
+    }
+
+    /// <summary>Control: with no cut, the same tick says the owed keying line.</summary>
+    [Fact]
+    public void Control_without_a_cut_the_tick_says_the_owed_keying_line()
+    {
+        AssertTheDeskIsSafe();
+        using var k = new OwedKeyingLineCase(speech: true);
+        string keyingLine = (string)Private("LockedWords").Invoke(k.Controller, null)!;
+        k.QuietReading();
+        string marker = k.Mark();
+        long releasesBefore = k.Released;
+        k.Tick();
+        Assert.Equal(PttSafetyController.PttState.Locked, k.Controller.State);
+        Assert.Equal(0, k.Released - releasesBefore);
+        Assert.Equal(1, k.Controller.KeyingLinesConfirmed);
+        Assert.Contains(k.SaidSince(marker), s => s.Contains(keyingLine, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A locked key on a vendored radio whose interlock reports reach the app
+    /// (<see cref="ReportingRadio"/>, the fixture of
+    /// <see cref="RadioRefusalWatchTests"/>): the ON written, the radio
+    /// reporting this key transmitting, and the keying line owed to that
+    /// report, not yet said. The command queue is kept by hand, so offs are
+    /// counted where they would go out and none runs.
+    /// </summary>
+    private sealed class OwedKeyingLineCase : IDisposable
+    {
+        internal readonly ReportingRadio R = new();
+        internal readonly PttSafetyController Controller;
+        private readonly object _queue;
+        private readonly VerbosityLevel _verbosityWas = ScreenReaderOutput.CurrentVerbosity;
+
+        internal OwedKeyingLineCase(bool speech)
+        {
+            ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
+            Controller = new PttSafetyController(() => R.Rig, () => true,
+                new PttConfig { ChirpEnabled = false, SpeechEnabled = speech });
+            R.Rig.SuppressSpeech = true;
+            R.QueueByHand();
+            _queue = typeof(FlexBase).GetField("q", Any)!.GetValue(R.Rig)!;
+            R.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Ready);
+            Controller.ToggleLock();
+            Assert.Equal(PttSafetyController.PttState.Locked, Controller.State);
+            R.RunQueued();                                                     // the ON goes out, tied to this press
+            lock (R.Transport.Written)
+                Assert.Contains(R.Transport.Written, w => w.Contains("|xmit 1", StringComparison.Ordinal));
+            R.Interlock(Flex.Smoothlake.FlexLib.InterlockState.Transmitting);  // the radio reports this key
+            // Positive control: the keying line is owed to that report and not yet said.
+            Assert.NotNull(typeof(PttSafetyController).GetField("_keyingLineOwed", Any)!.GetValue(Controller));
+            Assert.Equal(0, Controller.KeyingLinesConfirmed);
+        }
+
+        internal long Released => R.Rig.KeyReleasesAsked;
+        internal int Queued => (int)_queue.GetType().GetProperty("Count")!.GetValue(_queue)!;
+
+        internal void Tick() => Private("AlcTimerTick").Invoke(Controller, new object?[] { null, EventArgs.Empty });
+
+        /// <summary>100 W forward and 40 W back on one coherent pair, after the warning: the share rung cuts.</summary>
+        internal void CutWorthyReading() => Reading(50f, 46.02f);
+
+        /// <summary>100 W forward and about a watt back: nothing to judge.</summary>
+        internal void QuietReading() => Reading(50f, 30f);
+
+        private void Reading(float forwardDbm, float reflectedDbm)
+        {
+            object gate = typeof(FlexBase).GetField("_powerPairLock", Any)!.GetValue(R.Rig)!;
+            lock (gate)
+            {
+                long now = Stopwatch.GetTimestamp();
+                foreach (var (field, value) in new (string, object)[]
+                         { ("_PowerDBM", forwardDbm), ("_ReflectedPower", reflectedDbm), ("_forwardStamp", now), ("_reflectedStamp", now) })
+                    typeof(FlexBase).GetField(field, Any)!.SetValue(R.Rig, value);
+            }
+            typeof(PttSafetyController).GetField("_healthReflectedWarned", Any)!.SetValue(Controller, true);
+        }
+
+        internal string Mark()
+        {
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+            Assert.Equal(marker, ScreenReaderOutput.RecentMessages[0]);
+            return marker;
+        }
+
+        /// <summary>What was handed to the reader after <paramref name="marker"/>, newest first.</summary>
+        internal string[] SaidSince(string marker)
+        {
+            var said = new System.Collections.Generic.List<string>();
+            foreach (string s in ScreenReaderOutput.RecentMessages)
+            {
+                if (s == marker) return said.ToArray();
+                said.Add(s);
+            }
+            Assert.Fail("the marker is no longer in the reader's recent messages");
+            return said.ToArray();
+        }
+
+        public void Dispose()
+        {
+            if (Controller.IsTransmitting) Controller.EscapeUnlock();
+            Controller.Dispose();
+            R.Dispose();
+            ScreenReaderOutput.CurrentVerbosity = _verbosityWas;
+        }
+    }
+
+    /// <summary>A trace listener that blocks the one thread it watches, and only on a 'ScreenReaderOutput: Spoke' line.</summary>
+    private sealed class SpokeBlockingListener : TraceListener
+    {
+        private readonly ManualResetEventSlim _release = new(false);
+        private readonly ManualResetEventSlim _entered = new(false);
+        private volatile int _watched = -1;
+
+        internal void Watch(Thread t) => _watched = t.ManagedThreadId;
+        internal bool WaitEntered(TimeSpan within) => _entered.Wait(within);
+        internal void Release() => _release.Set();
+        internal void Reset()
+        {
+            _entered.Reset();
+            _release.Reset();
+        }
+
+        public override void Write(string? message) => Block(message);
+        public override void WriteLine(string? message) => Block(message);
+
+        private void Block(string? message)
+        {
+            if (Environment.CurrentManagedThreadId != _watched) return;
+            if (message == null || !message.Contains("ScreenReaderOutput: Spoke", StringComparison.Ordinal)) return;
+            _entered.Set();
+            _release.Wait(TimeSpan.FromSeconds(15));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            _release.Set();
+            base.Dispose(disposing);
+        }
+    }
+
     // ── machinery ───────────────────────────────────────────────────
 
     /// <summary>100 W forward and 40 W back on one coherent pair, after the

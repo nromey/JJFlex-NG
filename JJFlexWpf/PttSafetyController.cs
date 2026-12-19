@@ -3823,20 +3823,42 @@ namespace JJFlexWpf
 
         private void AlcTimerTick(object? sender, EventArgs e)
         {
-            // First, in every state: a key released before its answer is
-            // abandoned here, on the tick that stops this timer (#1419).
-            StepRadioRefusalWatch();
-
             if (State == PttState.Idle && !ExternalTransmitWatch)
             {
+                // In every state the watch on our key is stepped on this tick:
+                // a key released before its answer is abandoned here, on the
+                // tick that stops this timer (#1419).
+                StepRadioRefusalWatch();
                 _alcTimer?.Stop();
                 return;
             }
 
             var rig = _getRigControl();
-            if (rig == null) return;
+            if (rig == null) { StepRadioRefusalWatch(); return; }
 
             _healthTxSeconds++;
+
+            // The reflected-power cut is judged, and when due its unkey asked,
+            // BEFORE the watch on our key (#1470, repair round 5). The watch's
+            // Keyed answer says the keying line, whose words read the app's
+            // slice roster under its lock and whose speech goes through the
+            // speech arbiter, which holds its own lock across trace lines; a
+            // stall in either, measured by both rechecks, held this cut with
+            // speech on and off. A cut ends the transmission: the watch then
+            // finds the controller Idle and the keying line it owed is not
+            // said, so no "Transmitting" follows the cut's own words. The
+            // warning's half stays after the watch, so the warning and the
+            // keying line keep their old order.
+            bool cutNow = CutOnReflectedPower(rig, out TransmitPowerReading reflectedReading, out bool reflectedTuning);
+            StepRadioRefusalWatch();
+            if (cutNow) return;   // Idle: nothing below applies
+            // The radio refused our key on this tick: released, as before, and
+            // nothing more is judged of a transmission that never went out.
+            if (State == PttState.Idle && !ExternalTransmitWatch)
+            {
+                _alcTimer?.Stop();
+                return;
+            }
 
             // Runs in EVERY transmit state, held PTT included. Everything below
             // this line is about an unattended LOCK — the auto-release exists
@@ -3855,7 +3877,10 @@ namespace JJFlexWpf
             // precisely a dummy load connected to the port that was not
             // selected — so the original gate would have silenced this warning
             // in the exact scenario it was written for.
-            CheckReflectedPower(rig);
+            //
+            // The cut's half ran above, before the watch on our key; this is
+            // the warning's half, on the same sample.
+            WarnOnReflectedPower(rig, reflectedReading, reflectedTuning);
 
             // An EXTERNAL transmit stops here: the watch exists for the live
             // reflected check alone. Everything below is the lock and hold
@@ -4099,8 +4124,36 @@ namespace JJFlexWpf
         /// Once per transmission, not once per second. A warning that repeats
         /// while the operator is trying to act on it is noise.
         /// </para>
+        /// <para>
+        /// Two halves, so the health tick can judge and ask the cut before
+        /// the watch on our key, and say the warning after it (#1470, repair
+        /// round 5): <see cref="CutOnReflectedPower"/>, then
+        /// <see cref="WarnOnReflectedPower"/>. Called whole, as here, they run
+        /// one after the other on the same sample, exactly as they always did.
+        /// </para>
         /// </remarks>
         private void CheckReflectedPower(FlexBase rig)
+        {
+            if (CutOnReflectedPower(rig, out TransmitPowerReading reading, out bool tuning)) return;
+            WarnOnReflectedPower(rig, reading, tuning);
+        }
+
+        /// <summary>
+        /// The reflected-power cut's half of <see cref="CheckReflectedPower"/>:
+        /// one sample read and observed, the cut judged, and when it is due,
+        /// its unkey asked before anything else, then its line, earcon, words
+        /// and hold. True when it cut. <paramref name="reading"/> and
+        /// <paramref name="tuning"/> are the sample the warning's half judges
+        /// when it did not.
+        /// </summary>
+        /// <remarks>
+        /// The health tick runs this BEFORE the watch on our key (#1470,
+        /// repair round 5): the watch's keying line builds its words from the
+        /// app's slice roster and speaks them through the speech arbiter, and a
+        /// stall in either held the cut behind it, with no held-key watchdog
+        /// behind a locked carrier.
+        /// </remarks>
+        private bool CutOnReflectedPower(FlexBase rig, out TransmitPowerReading reading, out bool tuning)
         {
             // ONE reading, not two property gets (#453). Forward and reflected
             // arrive as two separate meter callbacks into two separate fields,
@@ -4112,7 +4165,7 @@ namespace JJFlexWpf
             // on a correctly matched antenna, and only ever on voice, never on
             // a tune: a tune is a steady carrier, so there is no envelope and
             // no skew.
-            TransmitPowerReading reading = rig.ReadTransmitPower();
+            reading = rig.ReadTransmitPower();
 
             // Tuning, read FRESH from the radio every tick and remembered by
             // nobody (#453, the manual-tune half). Two things count:
@@ -4138,7 +4191,7 @@ namespace JJFlexWpf
             // safety alarm.
             bool tuneCarrierUp;
             try { tuneCarrierUp = rig.TxTune; } catch { tuneCarrierUp = false; }
-            bool tuning = rig.ATUTuneInProgress || (State != PttState.Idle && tuneCarrierUp);
+            tuning = rig.ATUTuneInProgress || (State != PttState.Idle && tuneCarrierUp);
 
             int inconsistentBefore = _reflectedRun.IncoherentSamples;
             _reflectedRun.Observe(reading, _healthTxSeconds);
@@ -4221,9 +4274,21 @@ namespace JJFlexWpf
                 // Only this cut starts a hold — the timeout, the ALC release
                 // and the hard kill do not (Noel, 2026-10-22 05:14).
                 BeginCutHold(rig, cut, reading, cutAntenna);
-                return;
+                return true;
             }
+            return false;
+        }
 
+        /// <summary>
+        /// The warning's half of <see cref="CheckReflectedPower"/>, on the
+        /// sample <see cref="CutOnReflectedPower"/> read and did not cut on:
+        /// the settling rule, then the once-per-transmission warning. The
+        /// health tick runs it after the watch on our key, where the whole
+        /// check used to run, so the warning and the keying line are said in
+        /// the order they always were (#1470, repair round 5).
+        /// </summary>
+        private void WarnOnReflectedPower(FlexBase rig, TransmitPowerReading reading, bool tuning)
+        {
             TransmitSafety.ReflectedVerdict verdict = TransmitSafety.JudgeReflected(
                 reading, _reflectedRun, _healthTxSeconds, tuning, _healthReflectedWarned);
 
