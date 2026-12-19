@@ -424,6 +424,50 @@ namespace Radios.Tests
             }
         }
 
+        /// <summary>
+        /// With the bank emptied under a SmartLink connection (an account
+        /// cycle or a forced restart of the radio list does this), the split
+        /// is decided by the sessions' own lists, read by the getter: a live
+        /// list that still names the radio is not an answer without it (no
+        /// current record to read, so no current list is claimed); a dropped
+        /// and reconnected session has not answered; a fresh list on the live
+        /// connection that leaves the radio out has.
+        /// </summary>
+        [Fact]
+        public void With_the_bank_emptied_the_split_follows_what_the_sessions_have_answered()
+        {
+            var (owner, wan) = NewSession();
+            try
+            {
+                var rig = NewRig();
+                rig.EngageSmartLinkPresence();
+                var listed = ListedWithPorts();
+                ConnectAndList(owner, wan, listed);
+                WaitUntil(() => ReferenceEquals(FlexBase.findCurrentWanRadio(Listed), listed), "Control: the list was never banked.");
+                rig.theRadio = SelectForSmartLink(rig);
+                Assert.Equal(ReachabilityEvidence.CurrentList, rig.RadioReachablePorts.Evidence);
+
+                Assert.True(ForgetWanRadiosForAccount != null, "FlexBase.ForgetWanRadiosForAccount is not where this test looks for it.");
+                ForgetWanRadiosForAccount!.Invoke(null, new object[] { Account, "test: the bank emptied" });
+                Assert.Null(BankRecord(Listed));
+                Assert.True(owner.RadioListSnapshot.ArrivedOnTheLiveConnection,
+                    "Control: the session's list is not live, so this is not the list-still-names-it state.");
+                Assert.Equal(new ReachablePorts(ReachabilityEvidence.NoCurrentList, false, 0, 0), rig.RadioReachablePorts);
+
+                owner.Disconnect();
+                Reconnect(owner, wan);
+                Assert.Equal(ReachabilityEvidence.NoCurrentList, rig.RadioReachablePorts.Evidence);
+
+                wan.RaiseWanRadioRadioListReceived(Array.Empty<Radio>());
+                WaitUntil(() => owner.RadioListSnapshot.ArrivedOnTheLiveConnection, "the fresh list never arrived");
+                Assert.Equal(ReachabilityEvidence.OmittedFromCurrentList, rig.RadioReachablePorts.Evidence);
+            }
+            finally
+            {
+                owner.Dispose();
+            }
+        }
+
         // ------------------------------------------------------------------
         // The pure rule
         // ------------------------------------------------------------------
