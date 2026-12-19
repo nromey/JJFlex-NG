@@ -82,6 +82,25 @@ public sealed class CheckPowerClaim
     // never lost (Codex's reply-to-claim sequence).
     private long? _rfSentMark;
 
+    // ── The hold at the bytes (#1444, repair round fourteen, Route A) ──────
+    //
+    // MIGRATION.md item 35: every command line FlexLib writes is asked, under
+    // the adapter's write gate, whether an Audio Check's hold refuses it
+    // (FlexBase.CommandLineHoldRefusal). That question may read no lock, so
+    // what it reads of a claim is published here as immutable snapshots: the
+    // rules (_rules, rewritten under _gate at every change of what they read),
+    // and the radio's slice and transverter rosters, copied out of FlexLib's
+    // lists when they change.
+    private HoldRules _rules = HoldRules.Empty;
+    private Slice[]? _sliceRoster;
+    private Xvtr[]? _xvtrRoster;
+    private readonly object _rosterSync = new();
+    private long _sliceRosterTaken, _sliceRosterShown, _xvtrRosterTaken, _xvtrRosterShown;
+    private readonly Radio.SliceAddedEventHandler _onSliceAdded;
+    private readonly Radio.SliceRemovedEventHandler _onSliceRemoved;
+    private readonly Radio.XvtrAddedEventHandler _onXvtrAdded;
+    private readonly Radio.XvtrRemovedEventHandler _onXvtrRemoved;
+
     internal Radio Radio { get; }
     internal object? Connection { get; }
     internal string Name { get; }
@@ -112,22 +131,41 @@ public sealed class CheckPowerClaim
         InterlockReports.Watch(radio);
         // The hold's backstop reads the same reports (repair round eight).
         FlexBase.EnsureCheckHoldBackstop();
+        // The hold at the bytes (repair round fourteen): the one question every
+        // command line is asked, installed before any claim can hold; and what it
+        // reads of this claim, published before the claim is seen as a holder.
+        FlexBase.InstallCommandLineHold();
+        _onSliceAdded = _ => RefreshSliceRoster();
+        _onSliceRemoved = _ => RefreshSliceRoster();
+        _onXvtrAdded = _ => RefreshXvtrRoster();
+        _onXvtrRemoved = _ => RefreshXvtrRoster();
+        radio.SliceAdded += _onSliceAdded;
+        radio.SliceRemoved += _onSliceRemoved;
+        radio.XvtrAdded += _onXvtrAdded;
+        radio.XvtrRemoved += _onXvtrRemoved;
+        radio.PropertyChanged += _onReport;   // also the slice list's changes, before its copy is taken
+        RefreshSliceRoster();
+        RefreshXvtrRoster();
+        lock (_gate) PublishRulesLocked();
         _reportMark = TransmitPowerReports.Sequence;
-        lock (s_live) s_live.Add(this);
+        lock (s_live)
+        {
+            s_live.Add(this);
+            FlexBase.PublishCommandLineClaims(s_live.ToArray());
+        }
         rig.AppInitiatedRadioSettingWritten += _onAppWrite;
         rig.OperatorChangedRadioSetting += _onOperatorWrite;
-        radio.PropertyChanged += _onReport;
         TransmitPowerReports.Reported += _onRadioReport;
         TransmitRouteReports.Reported += _onRouteReport;
     }
 
     /// <summary>The writes the check makes on this thread from now until <see cref="EndOwnWrites"/> are its own: they set what the claim holds.</summary>
-    internal void BeginOwnWrites() { lock (_gate) _collectingThread = Environment.CurrentManagedThreadId; }
+    internal void BeginOwnWrites() { lock (_gate) { _collectingThread = Environment.CurrentManagedThreadId; PublishRulesLocked(); } }
 
-    internal void EndOwnWrites() { lock (_gate) _collectingThread = 0; }
+    internal void EndOwnWrites() { lock (_gate) { _collectingThread = 0; PublishRulesLocked(); } }
 
     /// <summary>For a power the check confirmed by a raw command, which no setter saw.</summary>
-    internal void Hold(int watts) { lock (_gate) { _rf = watts; _rfUnseen = false; } }
+    internal void Hold(int watts) { lock (_gate) { _rf = watts; _rfUnseen = false; PublishRulesLocked(); } }
 
     /// <summary>
     /// The radio has accepted the check's power: from now its reports count.
@@ -163,6 +201,7 @@ public sealed class CheckPowerClaim
             {
                 if (parsed) _rf = Math.Clamp(watts, 0, 100);
                 else _rfUnseen = true;
+                PublishRulesLocked();
                 return;
             }
             if (parsed && _rf == Math.Clamp(watts, 0, 100) && !_rfUnseen) return;
@@ -182,6 +221,7 @@ public sealed class CheckPowerClaim
             {
                 _tune = parsed ? Math.Clamp(watts, 0, 100) : null;
                 _tuneOwn = true;
+                PublishRulesLocked();
                 return;
             }
             if (parsed && _tune == Math.Clamp(watts, 0, 100)) return;
@@ -351,13 +391,21 @@ public sealed class CheckPowerClaim
     }
 
     /// <summary>True while some live claim on <paramref name="radio"/> is making its check's own writes on this thread.</summary>
-    internal static bool OwnWritesOnThisThreadOn(Radio radio)
+    internal static bool OwnWritesOnThisThreadOn(Radio radio) => OwnWriterOnThisThreadOn(radio) != null;
+
+    /// <summary>
+    /// The claim whose check is making its own writes on this thread, or null
+    /// (repair round fourteen): a queued own write carries it to the bytes as
+    /// its authority (<see cref="CommandWriteAuthority"/>), where the line's
+    /// admission passes that holder's own write.
+    /// </summary>
+    internal static CheckPowerClaim? OwnWriterOnThisThreadOn(Radio radio)
     {
         CheckPowerClaim[] live;
         lock (s_live) live = s_live.FindAll(c => ReferenceEquals(c.Radio, radio)).ToArray();
         foreach (var claim in live)
-            if (claim.OwnWritesOnThisThread) return true;
-        return false;
+            if (claim.OwnWritesOnThisThread) return claim;
+        return null;
     }
 
     /// <summary>True while this thread is making this claim's check's own writes (<see cref="BeginOwnWrites"/>).</summary>
@@ -402,46 +450,184 @@ public sealed class CheckPowerClaim
     {
         lock (_gate)
         {
-            if (_collectingThread != 0 && _collectingThread == Environment.CurrentManagedThreadId) return null;
-            if (whateverItWrites) return "a route that changes the power whatever it writes";
-            // A transverter's drive with its direction (repair round nine,
-            // Codex's twelfth recheck, blocking 3): at or under the drive in force
-            // on that transverter it goes; above it, or with no drive known, it is
-            // refused as before.
-            if (change.Drive is double drive && change.DriveIndex is int xvtr)
-            {
-                double? now = DriveInForce(xvtr);
-                if (now is double inForce && drive <= inForce + 0.005) return null;
-                return "a transverter's drive raised to " + drive.ToString("0.00", CultureInfo.InvariantCulture) + " dBm"
-                    + (now is double n ? ", above its drive now (" + n.ToString("0.00", CultureInfo.InvariantCulture) + " dBm)"
-                                       : ", and its drive now is not known");
-            }
-            if (change.Other != null) return change.Other;
-            if (change.RouteSlice is int slice)
-            {
-                bool routed = _routeSlice != null && _routeAnt != null;
-                bool sameSlice = routed && slice == _routeSlice!.Index;
-                string where = " on slice " + slice.ToString(CultureInfo.InvariantCulture);
-                if (change.RouteRemoved)
-                    return sameSlice ? "removing the slice the check's transmit route is on" + where : null;
-                if (change.RouteAnt != null && !(sameSlice && string.Equals(change.RouteAnt, _routeAnt, StringComparison.Ordinal)))
-                    return "a transmit antenna change to " + change.RouteAnt + where;
-                if (change.RouteTransmit != null && !(sameSlice && change.RouteTransmit == true))
-                    return "a transmit slice designation" + where;
-                return null;
-            }
-            if (change.Rf is int rf && !RfKeepsLocked(rf))
-                return "transmit power " + rf.ToString(CultureInfo.InvariantCulture) + ", above the check's "
-                    + (_rfUnseen || _rf == null ? "unknown power" : "setting " + _rf.Value.ToString(CultureInfo.InvariantCulture))
-                    + (_promiseSettings is { } p ? " and its promise (" + p + ")" : "");
-            // Tune power with its direction (repair round nine, blocking 3): 0, or
-            // at or under the tune power the claim holds, goes; above it, or
-            // with none held, it is refused. Round eight refused every tune power
-            // the check did not write, lower ones included.
-            if (change.Tune is int tune && !(tune == 0 || (_tune is int heldTune && tune <= heldTune)))
-                return "tune power " + tune.ToString(CultureInfo.InvariantCulture) + ", above the tune power the check holds ("
-                    + (_tune is int t ? t.ToString(CultureInfo.InvariantCulture) : "none known") + ")";
+            // The one rule body, on the rules as published (repair round
+            // fourteen): the same snapshot the question at the bytes reads.
+            double? drive = change.Drive is double && change.DriveIndex is int xvtr ? DriveInForce(xvtr) : null;
+            return RefusalBy(_rules, change, whateverItWrites, Environment.CurrentManagedThreadId, drive);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="HoldRefusal"/>'s question asked AT THE BYTES (#1444, repair
+    /// round fourteen, MIGRATION.md item 35): under the transport's write gate,
+    /// of a line about to be written on <paramref name="connection"/> by
+    /// <paramref name="senderThread"/>. Reads only published snapshots: the
+    /// rules, the transverter roster and the connection's drive evidence. No
+    /// lock, no I/O, no callback. A route that changes the power whatever it
+    /// writes is judged here by its value; it was refused at its notice.
+    /// </summary>
+    internal string? RefusalAtTheBytes(PowerRoute.Change change, int senderThread, CommandConnection connection)
+    {
+        double? drive = change.Drive is double && change.DriveIndex is int xvtr ? DriveAtTheBytes(xvtr, connection) : null;
+        return RefusalBy(Volatile.Read(ref _rules), change, false, senderThread, drive);
+    }
+
+    /// <summary>True from the claim's opening until it is released or closed by its key's run.</summary>
+    internal bool IsOpen => Volatile.Read(ref _state) != 2;
+
+    /// <summary>
+    /// What <see cref="HoldRefusal"/> reads of a claim, as one immutable value
+    /// (#1444, repair round fourteen): rewritten under <see cref="_gate"/> by
+    /// <see cref="PublishRulesLocked"/> at every change of what it reads, and
+    /// read without a lock at the bytes.
+    /// </summary>
+    internal sealed record HoldRules(int CollectingThread, int? Rf, bool RfUnseen, int? Tune,
+        AudioCheckPowerSettings? Promise, int? RouteSlice, string? RouteAnt)
+    {
+        internal static readonly HoldRules Empty = new(0, null, false, null, null, null, null);
+    }
+
+    /// <summary>The rules as now published (for tests).</summary>
+    internal HoldRules Rules => Volatile.Read(ref _rules);
+
+    /// <summary>Publish what the hold reads of this claim. Call holding <see cref="_gate"/>, after every change to it.</summary>
+    private void PublishRulesLocked() =>
+        Volatile.Write(ref _rules, new HoldRules(_collectingThread, _rf, _rfUnseen, _tune, _promiseSettings,
+            _routeSlice != null && _routeAnt != null ? _routeSlice.Index : null, _routeSlice != null ? _routeAnt : null));
+
+    /// <summary>
+    /// The one body of the hold's rules (#1444, repair rounds eight to
+    /// fourteen), asked by <see cref="HoldRefusal"/> at a notice or a queued run
+    /// and by <see cref="RefusalAtTheBytes"/> under the write gate.
+    /// <paramref name="drive"/> is the drive in force on the change's
+    /// transverter, read by whichever asks.
+    /// </summary>
+    private static string? RefusalBy(HoldRules r, PowerRoute.Change change, bool whateverItWrites, int senderThread, double? drive)
+    {
+        if (r.CollectingThread != 0 && r.CollectingThread == senderThread) return null;
+        if (whateverItWrites) return "a route that changes the power whatever it writes";
+        // A transverter's drive with its direction (repair round nine,
+        // Codex's twelfth recheck, blocking 3): at or under the drive in force
+        // on that transverter it goes; above it, or with no drive known, it is
+        // refused as before.
+        if (change.Drive is double asked && change.DriveIndex is int)
+        {
+            if (drive is double inForce && asked <= inForce + 0.005) return null;
+            return "a transverter's drive raised to " + asked.ToString("0.00", CultureInfo.InvariantCulture) + " dBm"
+                + (drive is double n ? ", above its drive now (" + n.ToString("0.00", CultureInfo.InvariantCulture) + " dBm)"
+                                     : ", and its drive now is not known");
+        }
+        if (change.Other != null) return change.Other;
+        if (change.RouteSlice is int slice)
+        {
+            bool sameSlice = r.RouteSlice is int routed && slice == routed;
+            string where = " on slice " + slice.ToString(CultureInfo.InvariantCulture);
+            if (change.RouteRemoved)
+                return sameSlice ? "removing the slice the check's transmit route is on" + where : null;
+            if (change.RouteAnt != null && !(sameSlice && string.Equals(change.RouteAnt, r.RouteAnt, StringComparison.Ordinal)))
+                return "a transmit antenna change to " + change.RouteAnt + where;
+            if (change.RouteTransmit != null && !(sameSlice && change.RouteTransmit == true))
+                return "a transmit slice designation" + where;
             return null;
+        }
+        if (change.Rf is int rf && !RfKeeps(r, rf))
+            return "transmit power " + rf.ToString(CultureInfo.InvariantCulture) + ", above the check's "
+                + (r.RfUnseen || r.Rf == null ? "unknown power" : "setting " + r.Rf.Value.ToString(CultureInfo.InvariantCulture))
+                + (r.Promise is { } p ? " and its promise (" + p + ")" : "");
+        // Tune power with its direction (repair round nine, blocking 3): 0, or
+        // at or under the tune power the claim holds, goes; above it, or
+        // with none held, it is refused. Round eight refused every tune power
+        // the check did not write, lower ones included.
+        if (change.Tune is int tune && !(tune == 0 || (r.Tune is int heldTune && tune <= heldTune)))
+            return "tune power " + tune.ToString(CultureInfo.InvariantCulture) + ", above the tune power the check holds ("
+                + (r.Tune is int t ? t.ToString(CultureInfo.InvariantCulture) : "none known") + ")";
+        return null;
+    }
+
+    /// <summary>
+    /// <see cref="DriveInForce"/> at the bytes (repair round fourteen): the
+    /// transverter from the published roster, never FlexLib's locked list, and
+    /// the evidence of <paramref name="connection"/>, the line's own. Null when
+    /// the roster holds no such transverter or could not be read.
+    /// </summary>
+    private double? DriveAtTheBytes(int index, CommandConnection connection)
+    {
+        var roster = Volatile.Read(ref _xvtrRoster);
+        if (roster == null) return null;
+        Xvtr? found = null;
+        foreach (var x in roster)
+            if (x != null && x.Index == index) { found = x; break; }
+        if (found == null) return null;
+        double inForce = found.MaxPower;
+        if (TransverterDriveEvidence.On(connection).Bound(index) is double evidence && evidence < inForce) inForce = evidence;
+        return inForce;
+    }
+
+    /// <summary>
+    /// A <c>slice tune N F</c> line read at the bytes (repair round fourteen):
+    /// <see cref="PowerRoute.TransmitSliceTuneOn"/>'s reading, with the slice
+    /// from the published roster and the evidence of the line's own
+    /// <paramref name="connection"/>. A line that reads as a slice tune and does
+    /// not parse, or a roster that could not be read, is refused while held.
+    /// </summary>
+    internal PowerRoute.Change? TransmitSliceTuneAtTheBytes(string command, CommandConnection connection)
+    {
+        if (!SliceTuneEvidence.ParseTune(command, out int index, out double mhz))
+            return command.StartsWith("slice tune ", StringComparison.OrdinalIgnoreCase)
+                ? PowerRoute.TransmitSliceToAnotherBand : null;
+        var roster = Volatile.Read(ref _sliceRoster);
+        if (roster == null) return PowerRoute.TransmitSliceToAnotherBand;
+        foreach (var slice in roster)
+        {
+            if (slice == null || slice.Index != index) continue;
+            if (!slice.IsTransmitSlice) return null;
+            return FlexBase.TransmitSliceTuneStaysInBandOn(slice, mhz, connection) ? null : PowerRoute.TransmitSliceToAnotherBand;
+        }
+        return null;
+    }
+
+    private static readonly System.Reflection.FieldInfo? s_xvtrsField =
+        typeof(Radio).GetField("_xvtrs", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+    /// <summary>For tests: whether FlexLib's transverter list can be read (a FlexLib upgrade that renamed it fails a test).</summary>
+    internal static bool XvtrRosterReadable => s_xvtrsField != null;
+
+    /// <summary>
+    /// Copy FlexLib's slice list into the published roster (repair round
+    /// fourteen). The copy and its turn are taken under the list's own lock, and
+    /// only a later copy replaces an earlier one, so the roster never goes back
+    /// to an older list; no lock of ours is held while the list's is taken.
+    /// </summary>
+    private void RefreshSliceRoster()
+    {
+        Slice[]? copy = null;
+        long turn;
+        var list = FlexBase.SliceRosterOf(Radio);
+        if (list == null) turn = Interlocked.Increment(ref _sliceRosterTaken);
+        else lock (list) { turn = ++_sliceRosterTaken; copy = list.ToArray(); }
+        lock (_rosterSync)
+        {
+            if (turn <= _sliceRosterShown) return;
+            _sliceRosterShown = turn;
+            Volatile.Write(ref _sliceRoster, copy);
+        }
+    }
+
+    /// <summary>The transverter roster's copy, as <see cref="RefreshSliceRoster"/>'s.</summary>
+    private void RefreshXvtrRoster()
+    {
+        Xvtr[]? copy = null;
+        long turn;
+        System.Collections.Generic.List<Xvtr>? list;
+        try { list = s_xvtrsField?.GetValue(Radio) as System.Collections.Generic.List<Xvtr>; }
+        catch { list = null; }
+        if (list == null) turn = Interlocked.Increment(ref _xvtrRosterTaken);
+        else lock (list) { turn = ++_xvtrRosterTaken; copy = list.ToArray(); }
+        lock (_rosterSync)
+        {
+            if (turn <= _xvtrRosterShown) return;
+            _xvtrRosterShown = turn;
+            Volatile.Write(ref _xvtrRoster, copy);
         }
     }
 
@@ -487,10 +673,10 @@ public sealed class CheckPowerClaim
     }
 
     /// <summary>A transmit power setting that lowers what the check holds, or keeps it at or under the promise.</summary>
-    private bool RfKeepsLocked(int rf) =>
+    private static bool RfKeeps(HoldRules r, int rf) =>
         rf == 0
-        || (!_rfUnseen && _rf is int held && rf <= held)
-        || (_promiseSettings is { IsEmpty: false } p && rf <= p.Max);
+        || (!r.RfUnseen && r.Rf is int held && rf <= held)
+        || (r.Promise is { IsEmpty: false } p && rf <= p.Max);
 
     /// <summary>
     /// The backstop's question of a transmit report, while this claim's check
@@ -580,6 +766,7 @@ public sealed class CheckPowerClaim
             _rf = Math.Clamp(setting, 0, 100);
             _rfUnseen = false;
             _rfSentMark = TransmitPowerReports.Sequence;
+            PublishRulesLocked();
         }
     }
 
@@ -879,7 +1066,7 @@ public sealed class CheckPowerClaim
                 _tuneReported = tune;
                 // The radio's own word is the tune baseline (repair round
                 // five), unless the check has written its own tune power.
-                if (!_tuneOwn) _tune = tune;
+                if (!_tuneOwn) { _tune = tune; PublishRulesLocked(); }
             }
             if (report.Rf is not int rf) return;
             _rfReported = rf;
@@ -903,6 +1090,7 @@ public sealed class CheckPowerClaim
     /// </summary>
     private void OnReport(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == "SliceList") { RefreshSliceRoster(); return; }
         if (e.PropertyName != "RFPower") return;
         lock (_gate)
         {
@@ -946,6 +1134,7 @@ public sealed class CheckPowerClaim
             _routeAnt = antenna;
             _routeAskedMark = TransmitRouteReports.Sequence;
             _routeAcceptedMark = null;
+            PublishRulesLocked();
         }
     }
 
@@ -973,6 +1162,7 @@ public sealed class CheckPowerClaim
             if (_routeHeld) return;
             _routeSlice = null;
             _routeAnt = null;
+            PublishRulesLocked();
             Tracing.TraceLine("Check power " + Name + ": no transmit route is held (" + why
                 + "), so its promise is on the amplifier's scale", System.Diagnostics.TraceLevel.Warning);
         }
@@ -1232,6 +1422,7 @@ public sealed class CheckPowerClaim
             // transmitter, and what the backstop reads a report against
             // (repair round eight).
             _promiseSettings = settings;
+            PublishRulesLocked();
             if (_rfUnseen || _rf == null)
             {
                 BreakLocked("no transmit power of the check's own was seen to hold against its promise of " + promise);
@@ -1274,10 +1465,18 @@ public sealed class CheckPowerClaim
 
     private void Unsubscribe()
     {
-        lock (s_live) s_live.Remove(this);
+        lock (s_live)
+        {
+            s_live.Remove(this);
+            FlexBase.PublishCommandLineClaims(s_live.ToArray());
+        }
         _rig.AppInitiatedRadioSettingWritten -= _onAppWrite;
         _rig.OperatorChangedRadioSetting -= _onOperatorWrite;
         Radio.PropertyChanged -= _onReport;
+        Radio.SliceAdded -= _onSliceAdded;
+        Radio.SliceRemoved -= _onSliceRemoved;
+        Radio.XvtrAdded -= _onXvtrAdded;
+        Radio.XvtrRemoved -= _onXvtrRemoved;
         TransmitPowerReports.Reported -= _onRadioReport;
         TransmitRouteReports.Reported -= _onRouteReport;
     }
@@ -1600,7 +1799,11 @@ public partial class FlexBase
     internal static int SendReplyCommandRecorded(Radio radio, ReplyHandler handler, string command, string road, out bool written,
         Xvtr? driveCacheFollows)
     {
-        var connection = radio.CurrentCommandConnection;
+        // Inside a pinned step, the step's pin's connection: the one the bytes
+        // can go to (repair round fourteen, a narrow item of rounds twelve and
+        // thirteen). Read before the send otherwise, and the own pin below holds
+        // the write to it.
+        var connection = t_stepPin?.Connection ?? radio.CurrentCommandConnection;
         int driveIndex = -1;
         long drive = 0;
         if (CheckPowerClaim.PowerRoute.Classify(command) is { Drive: double dbm, DriveIndex: int xvtr })
@@ -1657,14 +1860,18 @@ public partial class FlexBase
                 chained?.Invoke();
             };
         int sequence = 0;
-        try { sequence = radio.SendReplyCommand(send, command); }
+        string? refused = null;
+        try { sequence = radio.SendReplyCommand(send, command, out refused); }
         finally
         {
             if (pin != null) pin.OnWritten = chained;
             written = pin != null && pin.Written > writtenBefore;
             // Admitted, not written, and no question at the bytes said no: the
             // writer was called and failed or threw. Its bytes may have gone.
-            bool uncertain = !written && pin != null && pin.Admitted > admittedBefore
+            // FlexLib now says so itself (repair round fourteen, MIGRATION.md
+            // item 35): a line refused before any byte went, by a pin or by the
+            // hold at the bytes, returns its reason, and is never uncertain.
+            bool uncertain = !written && refused == null && pin != null && pin.Admitted > admittedBefore
                 && (bytesRefusals?.Value ?? 0) == bytesRefusalsBefore;
             if (uncertain)
                 Tracing.TraceLine("Check power evidence: '" + command + "' (" + road + ") failed at its writer (" + (pin!.Refusal ?? "no reason")
@@ -1819,6 +2026,7 @@ public partial class FlexBase
     {
         s_keyClaims.AddOrUpdate(key, claim);
         s_keysThatMayHold[key] = claim;
+        PublishCommandLineKeys();   // the hold at the bytes (repair round fourteen)
     }
 
     private static CheckPowerClaim? KeyPowerClaimOf(OwnKey key) => s_keyClaims.TryGetValue(key, out var claim) ? claim : null;

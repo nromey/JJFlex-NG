@@ -136,20 +136,27 @@ public class TcpCommandCommunication : CommandCommunicationBase
         var attempt = Volatile.Read(ref _attempt);
         // JJFlex patch: write-time gate (MIGRATION.md item 21), against the attempt written.
         var pin = CommandWritePin.Current;
+        // JJFlex patch: one admission for every command line (MIGRATION.md item 35):
+        // the line, its attempt, and this thread's authority and urgency, read now.
+        var line = LineFor(attempt?.Connection, msg);
         if (!AdmitWrite(attempt?.Connection)) return;
         var writer = attempt?.Writer;
         // JJFlex patch: write order (MIGRATION.md item 25). The question at the
         // bytes and the writer are one step against every other write on this
         // adapter; the outcome is reported after the gate is let go.
         string? refused = null, failed = null;
-        bool wrote = false, threw = false;
+        bool wrote = false, threw = false, noWriter = false;
         EnterWriteGate();
         try
         {
-            if (!AdmitAtTheBytes(pin, out refused)) { /* refused at the bytes: told after the gate */ }
+            // JJFlex patch (MIGRATION.md item 35): the pin's question, then the line's admission.
+            if (!AdmitAtTheBytes(pin, in line, out refused)) { /* refused at the bytes: told after the gate */ }
             // JJFlex patch: the write's outcome, after the writer (MIGRATION.md item 22).
             else if (attempt?.Connection.State != CommandConnectionState.Connected || writer == null)
+            {
                 failed = "the command connection had no writer";
+                noWriter = true;   // JJFlex patch (MIGRATION.md item 35): no byte went
+            }
             else
             {
                 try { writer.Write(msg); wrote = true; }
@@ -163,6 +170,7 @@ public class TcpCommandCommunication : CommandCommunicationBase
         }
         finally { ExitWriteGate(); }
         if (refused != null) { ReportRefusal(pin, refused); return; }
+        if (noWriter) { ReportNotWritten(pin, failed!); return; }   // JJFlex patch (MIGRATION.md item 35)
         ReportWrite(pin, wrote, failed);
         if (threw) _ = Task.Run(() => FinishAttempt(attempt!));
     }
@@ -172,18 +180,25 @@ public class TcpCommandCommunication : CommandCommunicationBase
         var attempt = Volatile.Read(ref _attempt);
         // JJFlex patch: write-time gate (MIGRATION.md item 21), decided before the first await.
         var pin = CommandWritePin.Current;
+        // JJFlex patch (MIGRATION.md item 35): the line, its attempt, and this thread's
+        // authority and urgency, read on the calling thread, before the first await.
+        var line = LineFor(attempt?.Connection, msg);
         if (!AdmitWrite(attempt?.Connection)) return;
         var writer = attempt?.Writer;
         // JJFlex patch: write order (MIGRATION.md item 25), as Write, on the pin captured above.
         string? refused = null, failed = null;
-        bool wrote = false, threw = false;
+        bool wrote = false, threw = false, noWriter = false;
         await EnterWriteGateAsync().ConfigureAwait(false);
         try
         {
-            if (!AdmitAtTheBytes(pin, out refused)) { /* refused at the bytes: told after the gate */ }
+            // JJFlex patch (MIGRATION.md item 35): the pin's question, then the line's admission.
+            if (!AdmitAtTheBytes(pin, in line, out refused)) { /* refused at the bytes: told after the gate */ }
             // JJFlex patch: the write's outcome, after the writer, on the pin captured above (item 22).
             else if (attempt?.Connection.State != CommandConnectionState.Connected || writer == null)
+            {
                 failed = "the command connection had no writer";
+                noWriter = true;   // JJFlex patch (MIGRATION.md item 35): no byte went
+            }
             else
             {
                 try { await writer.WriteAsync(msg).ConfigureAwait(false); wrote = true; }
@@ -197,6 +212,7 @@ public class TcpCommandCommunication : CommandCommunicationBase
         }
         finally { ExitWriteGate(); }
         if (refused != null) { ReportRefusal(pin, refused); return; }
+        if (noWriter) { ReportNotWritten(pin, failed!); return; }   // JJFlex patch (MIGRATION.md item 35)
         ReportWrite(pin, wrote, failed);
         if (threw) _ = Task.Run(() => FinishAttempt(attempt!));
     }

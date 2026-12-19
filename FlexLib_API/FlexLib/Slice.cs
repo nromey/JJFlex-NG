@@ -385,11 +385,23 @@ namespace Flex.Smoothlake.FlexLib
         // the value changes. Returns whether it changed.
         public bool AcceptTuneReply(double mhz)
         {
-            if (_freq == mhz) return false;
-            _freq = mhz;
+            // JJFlex patch (MIGRATION.md item 35): the radio's word and its count, together.
+            lock (_freqSync)
+            {
+                _freqReports++;
+                if (_freq == mhz) return false;
+                _freq = mhz;
+            }
             RaisePropertyChanged("Freq");
             return true;
         }
+
+        // JJFlex patch: optimistic setters learn their write's outcome (MIGRATION.md
+        // item 35). The radio's word on the frequency (a status, a tune's reply),
+        // counted with the cache under one lock, so a refused tune's put-back
+        // never overwrites a newer report.
+        private readonly object _freqSync = new object();
+        private long _freqReports;
 
         private double _freq; // the frequency in MHz
         /// <summary>
@@ -416,21 +428,44 @@ namespace Flex.Smoothlake.FlexLib
 
                 if (_freq != value)
                 {
-                    _freq = value;
+                    // JJFlex patch: optimistic setters learn their write's outcome
+                    // (MIGRATION.md item 35). Cached only AFTER the line was written
+                    // (this slice's and its diversity child's), so the admission at
+                    // the bytes reads the frequency the radio holds, not this setter's
+                    // own unsent value; and not at all when a report of the frequency
+                    // arrived meanwhile (the radio's word is newer). A line refused
+                    // before any byte went changes nothing and raises nothing.
+                    long reports;
+                    lock (_freqSync) reports = _freqReports;
 
                     // Change the diversity child frequency so that does not appear to lag behind
+                    Slice partner = null;
+                    long partnerReports = 0;
                     if (_diversity_on && !_diversity_child && _diversitySlicePartner != null)
                     {
-                        if (_diversitySlicePartner._freq != _freq)
+                        if (_diversitySlicePartner._freq != value)
                         {
-                            _diversitySlicePartner._freq = _freq;
-                            _diversitySlicePartner.RaisePropertyChanged("Freq");
+                            partner = _diversitySlicePartner;
+                            lock (partner._freqSync) partnerReports = partner._freqReports;
                         }
                     }
 
-                    string cmd = "slice tune " + _index + " " + StringHelper.DoubleToString(_freq, "f6");
+                    string cmd = "slice tune " + _index + " " + StringHelper.DoubleToString(value, "f6");
                     if(!_autoPan) cmd += " autopan=0";
-                    _radio.SendReplyCommand(new ReplyHandler(SetFreqReply), cmd);
+                    _radio.SendReplyCommand(new ReplyHandler(SetFreqReply), cmd, out string refused);
+                    if (refused != null) return;   // JJFlex patch (MIGRATION.md item 35)
+                    if (partner != null)
+                    {
+                        bool moved;
+                        lock (partner._freqSync)
+                        {
+                            moved = partner._freqReports == partnerReports;
+                            if (moved) partner._freq = value;
+                        }
+                        if (moved) partner.RaisePropertyChanged("Freq");
+                    }
+                    lock (_freqSync)
+                        if (_freqReports == reports) _freq = value;   // JJFlex patch (MIGRATION.md item 35)
                     RaisePropertyChanged("Freq");
                 }
             }
@@ -448,7 +483,12 @@ namespace Flex.Smoothlake.FlexLib
                 return;
             }
 
-            _freq = temp;
+            // JJFlex patch (MIGRATION.md item 35): the radio's word and its count, together.
+            lock (_freqSync)
+            {
+                _freq = temp;
+                _freqReports++;
+            }
             RaisePropertyChanged("Freq");
         }
 
@@ -3073,14 +3113,21 @@ namespace Flex.Smoothlake.FlexLib
                                     continue;
                                 }
 
-                                if (_freq == temp)
+                                // JJFlex patch (MIGRATION.md item 35): the report and its count as one step.
+                                bool equal;
+                                lock (_freqSync)
+                                {
+                                    _freqReports++;
+                                    equal = _freq == temp;
+                                    if (!equal) _freq = temp;
+                                }
+                                if (equal)
                                 {
                                     // JJFlex patch (MIGRATION.md item 23): an equal report still arrived.
                                     OnFrequencyReported(temp, false);
                                     continue;
                                 }
 
-                                _freq = temp;
                                 // JJFlex patch (MIGRATION.md item 23): report every arrival, before the Freq notification, so a throwing Freq subscriber cannot hide it.
                                 OnFrequencyReported(temp, true);
                                 RaisePropertyChanged("Freq");

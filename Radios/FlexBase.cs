@@ -9097,7 +9097,12 @@ namespace Radios
                         // on (repair round ten): a put-back respects any newer one.
                         long moxReportsBefore = powerClaim == null ? MoxReportsOf(keyedOn) : -1;
                         bool cachedBefore = keyedOn.Mox;
-                        if (powerClaim != null) keyedOn.SendReplyCommand(CheckKeyReply(what, key), "xmit 1");
+                        // The check's own key carries its claim's authority to the
+                        // hold at the bytes (repair round fourteen): the one carrier
+                        // start that claim lets through.
+                        if (powerClaim != null)
+                            using (CommandWriteAuthority.Grant(powerClaim))
+                                keyedOn.SendReplyCommand(CheckKeyReply(what, key), "xmit 1");
                         else keyedOn.Mox = true;
                         on = PinnedWritesSoFar > before;
                         if (!on && powerClaim == null && heldAtTheBytes is { } atTheBytes)
@@ -10903,7 +10908,13 @@ namespace Radios
                                         _FlexTunerOn = false;
                                         return;
                                     }
-                                    WriteAtuStartIfCurrent(atuGen, "atu start", () => theRadio.ATUTuneStart());
+                                    WriteAtuStartIfCurrent(atuGen, "atu start", () =>
+                                    {
+                                        // Refused before any byte went (repair round
+                                        // fourteen): settled as the hold at the run is.
+                                        if (FirstLineNotWritten(() => theRadio.ATUTuneStart()) is { } notWritten)
+                                            SettleAtuStartNotWritten(notWritten);
+                                    });
                                 }), "ATUTuneStart");
                             }
                             else q.Enqueue((FunctionDel)(() => { Transmit = false; }), "Transmit");
@@ -13804,13 +13815,17 @@ namespace Radios
                 // at the queued run (#1444, repair round eight).
                 var change = new CheckPowerClaim.PowerRoute.Change(Math.Clamp(value, 0, 100), null, null);
                 if (RefusedWhileCheckHolds("rf-power", change)) return;
-                bool own = theRadio != null && CheckPowerClaim.OwnWritesOnThisThreadOn(theRadio);
+                // The check's own write carries its claim to the bytes (repair round
+                // fourteen): the line's admission there passes the holder's own write.
+                var ownBy = theRadio != null ? CheckPowerClaim.OwnWriterOnThisThreadOn(theRadio) : null;
+                bool own = ownBy != null;
                 NoteRadioSettingWritten("XmitPower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Inside a check's restore the write carries its own reply (round 1030 repairs).
                 string rf = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 EnqueueSettingWrite((FunctionDel)(() =>
                     {
                         if (!own && HeldAtRunWhileCheckHolds("rf-power", change)) return;
+                        using (ownBy != null ? CommandWriteAuthority.Grant(ownBy) : null)
                         using (OurPowerWrite()) theRadio.RFPower = value;
                     }),
                     RadioWrite("rf-power", "transmit set rfpower=" + rf, "transmit", "rfpower", rf));
@@ -13880,13 +13895,15 @@ namespace Radios
                 // own tune power goes while it holds the transmitter.
                 var change = new CheckPowerClaim.PowerRoute.Change(null, Math.Clamp(value, 0, 100), null);
                 if (RefusedWhileCheckHolds("tune-power", change)) return;
-                bool own = theRadio != null && CheckPowerClaim.OwnWritesOnThisThreadOn(theRadio);
+                var ownBy = theRadio != null ? CheckPowerClaim.OwnWriterOnThisThreadOn(theRadio) : null;   // as XmitPower's
+                bool own = ownBy != null;
                 NoteRadioSettingWritten("TunePower", value.ToString());   // the hold after a cut needs to know whose write this is (#571)
                 // Inside a check's restore the write carries its own reply (round 1030 repairs).
                 string tune = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 EnqueueSettingWrite((FunctionDel)(() =>
                     {
                         if (!own && HeldAtRunWhileCheckHolds("tune-power", change)) return;
+                        using (ownBy != null ? CommandWriteAuthority.Grant(ownBy) : null)
                         using (OurPowerWrite()) theRadio.TunePower = value;
                     }),
                     RadioWrite("tune-power", "transmit set tunepower=" + tune, "transmit", "tunepower", tune));

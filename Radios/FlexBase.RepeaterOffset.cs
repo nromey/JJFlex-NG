@@ -777,19 +777,24 @@ namespace Radios
         /// slice is sent its offset outright, and every other slice of ours is
         /// reconciled too, which sends nothing where its report agrees.</para>
         /// </remarks>
-        public void RecallMemory(Memory memory)
+        /// <returns>True when the recall was handed to the radio (or, with no
+        /// radio of ours, to FlexLib's own select); false when it was refused or
+        /// never written (#1444, repair round fourteen: the hold at the bytes can
+        /// refuse it after every question before), so the caller promises no
+        /// landing for it.</returns>
+        public bool RecallMemory(Memory memory)
         {
-            if (memory == null) return;
+            if (memory == null) return false;
             var radio = theRadio;
-            if (radio == null) { memory.Select(); return; }
+            if (radio == null) { memory.Select(); return true; }
             // While an Audio Check holds the transmitter (#1444, repair round
             // nine, Codex's twelfth recheck, blocking 4) a recall is refused: it
             // can move the transmit slice to another band, and a band change
             // recalls that band's power. Asked here, said with the check's
             // sentence when the recall is the operator's; and again as it is
             // sent, through the noticed send, so no route can bypass it.
-            if (RefusedWhileCheckHolds("memory-recall", CheckPowerClaim.PowerRoute.MemoryRecall)) return;
-            SendReplyCommandNoticed(radio, (seq, resp, s) =>
+            if (RefusedWhileCheckHolds("memory-recall", CheckPowerClaim.PowerRoute.MemoryRecall)) return false;
+            return SendReplyCommandNoticed(radio, (seq, resp, s) =>
             {
                 // Counted on the slices it will reach, so a key admitted
                 // before it runs is judged on what it sends (repair 3, C1).
@@ -798,7 +803,7 @@ namespace Radios
                 lock (mySlices) reach = mySlices.ToArray();
                 if (active != null && Array.IndexOf(reach, active) < 0 && myClient(active.ClientHandle)) reach = reach.Append(active).ToArray();
                 QueueOffsetCorrection(reach, () => ReconcileAfterRecall(memory.Index, resp == 0), "memory recall offset");
-            }, "memory apply " + memory.Index, "memory recall");
+            }, "memory apply " + memory.Index, "memory recall") != 0;
         }
 
         private void ReconcileAfterRecall(int memoryIndex, bool applied)

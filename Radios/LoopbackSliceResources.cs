@@ -84,11 +84,22 @@ internal sealed class LoopbackSliceResources
         SavedMode = Slice.DemodMode;
         SavedPanCenter = Pan.CenterFreq;
         double before = Slice.Freq;
-        Slice.Freq = transmitMhz;
         // A typed tune of ours is evidence of where the slice may be (#1444,
         // repair round eleven); FlexLib's setter sends only when its cache moves.
-        if (Slice.Freq != before)
-            SliceTuneEvidence.TypedWritten(Slice.Radio?.CurrentCommandConnection, Slice.Index, Slice.Freq, "the Loopback ears' tune");
+        // Bound to the attempt it is written on (repair round fourteen): a pin of
+        // identity only holds the write to the connection read here, so the
+        // evidence is never recorded on a connection the bytes did not go to,
+        // and a tune refused before any byte went records nothing.
+        var connection = Slice.Radio?.CurrentCommandConnection;
+        CommandLineOutcome outcome;
+        CommandCommunicationBase.WatchFirstLine();
+        using (connection != null ? CommandWritePin.Pin(connection) : null)
+        {
+            Slice.Freq = transmitMhz;
+            outcome = CommandCommunicationBase.FirstLineOutcome(out _);
+        }
+        if (Slice.Freq != before && outcome != CommandLineOutcome.NotWritten)
+            SliceTuneEvidence.TypedWritten(connection, Slice.Index, Slice.Freq, "the Loopback ears' tune");
         Slice.DemodMode = transmit.DemodMode;
         Slice.RXAnt = antenna;
         return true;
