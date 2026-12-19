@@ -3506,6 +3506,9 @@ namespace Radios.Tests
                 "settings.layer_restore.moved_elsewhere",
                 "settings.layer_restore.refused",
                 "settings.layer_restore.no_answer",
+                // #1429, the steps 6 to 8 repair round 3 (repair 2): an earlier
+                // visit's late success, once its put-back said it had no answer. DRAFT.
+                "settings.layer_restore.back_after_no_answer",
                 "settings.tuning_layer.steps_restored",
             };
 

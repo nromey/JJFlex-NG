@@ -159,6 +159,7 @@
   "settings.layer_restore.moved_elsewhere": {"text": "The frequency has moved since, so it was left there. {closed}", "delivery": null},
   "settings.layer_restore.refused": {"text": "The frequency was not put back. {closed}", "delivery": null},
   "settings.layer_restore.no_answer": {"text": "No answer from the radio yet, so the frequency may not be back. {closed}", "delivery": null},
+  "settings.layer_restore.back_after_no_answer": {"text": "The radio answered after all, so the frequency is back.", "delivery": null},
   "settings.band.field_label": {"text": "Band", "delivery": null},
   "settings.band.field_no_band": {"text": "None", "delivery": null},
   "settings.band.field_help": {"text": "The band your slice is on. Up and Down go to the next higher or lower band, Home and End to 160 or 6 meters, using your band memory, the same as the band keys.", "delivery": null},

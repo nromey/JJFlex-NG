@@ -812,6 +812,49 @@ public sealed class LayerEscapeTests : IDisposable
         Assert.Null(SpokenAfter(() => s.AnswerLastTune(ok: true)));
     }
 
+    // ---------------- Repair round 3, repair 2: a late success after "no answer" ----------------
+    //
+    // The layers recheck of repair round 2 (Codex's blocker 2): an earlier
+    // visit's put-back said "No answer from the radio yet", the layer was open
+    // again, and the radio's late acknowledgement said nothing, so the
+    // uncertainty the operator heard never ended.
+
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_earlier_visit_s_late_success_after_no_answer_is_said_while_the_layer_is_open_again(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        EscapeAndReopen(s, commands, layer);
+        var live = commands.LiveValueLayer;
+        Assert.Equal(Lexicon.Get("settings.layer_restore.no_answer", ("closed", "")).TrimEnd(), SpokenAfterWaiting(s.ElapseWaits));
+
+        string? said = SpokenAfter(() => s.AnswerLastTune(ok: true));
+        Assert.Equal(Lexicon.Get("settings.layer_restore.back_after_no_answer"), said);
+        Assert.DoesNotContain(Closed(layer), said!, StringComparison.OrdinalIgnoreCase);
+        Assert.Same(live, commands.LiveValueLayer);             // the new visit is untouched
+        Assert.Equal(14_100_000UL, s.Rig.RXFrequency);
+    }
+
+    /// <summary>
+    /// The control: the same late success, said while no newer visit is open
+    /// any more, is the layer's own restored sentence, which says it closed.
+    /// </summary>
+    [Theory]
+    [InlineData("T")]
+    [InlineData("B")]
+    public void An_earlier_visit_s_late_success_after_no_answer_and_the_newer_visit_closed_says_the_layer_closed(string layer)
+    {
+        var s = NewStation();
+        var commands = OpenAndMove(s, layer);
+        EscapeAndReopen(s, commands, layer);
+        Assert.Equal(Lexicon.Get("settings.layer_restore.no_answer", ("closed", "")).TrimEnd(), SpokenAfterWaiting(s.ElapseWaits));
+        Press(commands, Keys.Return);
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Equal(Restored(layer), SpokenAfter(() => s.AnswerLastTune(ok: true)));
+    }
+
     // ---------------- Controls ----------------
 
     [Theory]

@@ -6614,7 +6614,8 @@ public class KeyCommands
                 SetTuneDebounce(config, d);
                 othersPutBack = true;
             }
-            back = frequency.PutBack(later => SayLayerEscapeLater("tuning", visit, later, Escaped));
+            var answers = new LayerEscapeAnswers();   // this put-back's own answers (repair round 3, repair 2)
+            back = frequency.PutBack(later => SayLayerEscapeLater("tuning", visit, answers, later, Escaped));
         };
 
         bool TuningKeys(Keys k) => frequency.Key(() => TuningKey(k));
@@ -6790,7 +6791,8 @@ public class KeyCommands
 
         Action Restore() => () =>
         {
-            back = frequency.PutBack(later => SayLayerEscapeLater("band", visit, later, Escaped));
+            var answers = new LayerEscapeAnswers();   // this put-back's own answers (repair round 3, repair 2)
+            back = frequency.PutBack(later => SayLayerEscapeLater("band", visit, answers, later, Escaped));
         };
 
         bool BandKeys(Keys k) => frequency.Key(() => BandKey(k));
@@ -6930,15 +6932,21 @@ public class KeyCommands
     /// <summary>
     /// What an earlier visit's late Escape answer says while a newer visit of
     /// the same layer is open (#1429, the steps 6 to 8 repair round 2, repair
-    /// 3): what became of the frequency, never that the layer closed, and
-    /// nothing at all when it is back as the Escape intended. DRAFT: the
-    /// existing refusal and no-answer sentences with the closing part left
-    /// empty.
+    /// 3): what became of the frequency, never that the layer closed. An
+    /// acknowledgement says nothing when it is back as the Escape intended,
+    /// unless that put-back already said it had no answer: then the success
+    /// ends the uncertainty the operator heard (repair round 3, repair 2).
+    /// DRAFT: the existing refusal and no-answer sentences with the closing
+    /// part left empty, and settings.layer_restore.back_after_no_answer.
     /// </summary>
-    internal static string LayerEscapeWordsForAnEarlierVisit(LayerFrequencyUndo.Back back)
+    /// <param name="back">What became of the frequency.</param>
+    /// <param name="noAnswerSaid">Whether this put-back already said "No answer from the radio yet".</param>
+    internal static string LayerEscapeWordsForAnEarlierVisit(LayerFrequencyUndo.Back back, bool noAnswerSaid)
     {
         switch (back)
         {
+            case LayerFrequencyUndo.Back.Accepted:
+                return noAnswerSaid ? Radios.Lexicon.Get("settings.layer_restore.back_after_no_answer") : "";
             case LayerFrequencyUndo.Back.Refused:
                 EarconPlayer.LeaderInvalidTone();
                 return Radios.Lexicon.Get("settings.layer_restore.refused", ("closed", "")).TrimEnd();
@@ -6947,6 +6955,16 @@ public class KeyCommands
             default:
                 return "";
         }
+    }
+
+    /// <summary>
+    /// What one layer Escape's put-back has said so far (repair round 3,
+    /// repair 2). Read and written on the window's thread only.
+    /// </summary>
+    private sealed class LayerEscapeAnswers
+    {
+        /// <summary>"No answer from the radio yet" was said for this put-back.</summary>
+        public bool NoAnswerSaid;
     }
 
     /// <summary>
@@ -6970,13 +6988,16 @@ public class KeyCommands
     /// A layer's Escape, answered by the radio after the layer closed: said
     /// on the layer's status subject, as Escape itself is. On the window's
     /// thread. While a newer visit of the same layer is open, the earlier
-    /// visit's answer never says the layer closed (repair round 2, repair 3).
+    /// visit's answer never says the layer closed (repair round 2, repair 3),
+    /// and a success after this put-back said it had no answer is still said
+    /// (repair round 3, repair 2).
     /// </summary>
-    private void SayLayerEscapeLater(string layerId, Radios.ValueSubLayer? visit, LayerFrequencyUndo.Back back,
-        Func<LayerFrequencyUndo.Back, string> escaped)
+    private void SayLayerEscapeLater(string layerId, Radios.ValueSubLayer? visit, LayerEscapeAnswers answers,
+        LayerFrequencyUndo.Back back, Func<LayerFrequencyUndo.Back, string> escaped)
     {
         bool newer = NewerVisitOpen(layerId, visit);
-        string text = newer ? LayerEscapeWordsForAnEarlierVisit(back) : escaped(back);
+        string text = newer ? LayerEscapeWordsForAnEarlierVisit(back, answers.NoAnswerSaid) : escaped(back);
+        if (back == LayerFrequencyUndo.Back.NoAnswerYet && !string.IsNullOrEmpty(text)) answers.NoAnswerSaid = true;
         if (newer)
             JJTrace.Tracing.TraceLine("SayLayerEscapeLater(" + layerId + "): an earlier visit's " + back
                 + " while a newer visit is open; said without the closing", System.Diagnostics.TraceLevel.Info);
