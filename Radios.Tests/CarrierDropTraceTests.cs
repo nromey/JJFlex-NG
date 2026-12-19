@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.IO;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using JJTrace;
@@ -653,172 +654,9 @@ namespace Radios.Tests
             }
         }
 
-        // ── Repair round 5 (#1470): a warning said only for its own transmission ──
-
-        /// <summary>
-        /// The second recheck's probe: the cutoff off, 20 W out and 8 W back,
-        /// the warning's alarm held, and the check's arm ended while it is
-        /// held. The warning checked only the kill count, and an ordinary end
-        /// of the arm counts no kill, so it was said after the check had ended.
-        /// Now it is not.
-        /// </summary>
-        [Fact]
-        public void A_warning_whose_arm_ended_while_it_waited_is_not_said()
-        {
-            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
-            using var letGo = new ManualResetEventSlim(false);
-            using var alarmed = new ManualResetEventSlim(false);
-            using var alarmReturned = new ManualResetEventSlim(false);
-            TransmitKillSwitch.Alarm = () =>
-            {
-                if (alarmed.IsSet) return;
-                alarmed.Set();
-                letGo.Wait(TimeSpan.FromSeconds(15));
-                alarmReturned.Set();
-            };
-            try
-            {
-                string marker = Mark();
-                var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
-                RaiseCarrierForTheWatch();
-                long killsBefore = TransmitKillSwitch.KillCount;
-                FeedUntil(() => alarmed.IsSet, forwardDbm: 43.01f, reflectedDbm: 39.03f);
-                Assert.True(alarmed.IsSet, "positive control: the warning was given and its alarm reached");
-                arm.Dispose();                                          // the check ends, as a check does
-                Assert.False(TransmitKillSwitch.Armed);
-                Assert.Equal(killsBefore, TransmitKillSwitch.KillCount);   // no kill: an ordinary end
-                letGo.Set();
-                Assert.True(alarmReturned.Wait(TimeSpan.FromSeconds(10)));
-                Thread.Sleep(SettleMs);
-                Assert.DoesNotContain(SaidSince(marker), IsTheWarning);
-            }
-            finally
-            {
-                letGo.Set();
-                TransmitKillSwitch.Alarm = null;
-            }
-        }
-
-        /// <summary>
-        /// A kill that latched just after the warning latched, where the
-        /// warning used to read the kill count: it took that kill for its own
-        /// starting count and could be said after the kill's words. Now its
-        /// capture is taken in the step that latched it, and it is not said;
-        /// nor is its alarm played.
-        /// </summary>
-        [Fact]
-        public void A_kill_latched_between_the_warnings_latch_and_its_old_capture_is_not_followed_by_the_warning()
-        {
-            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
-            int alarmsOffTheWatcher = 0;
-            TransmitKillSwitch.Alarm = () => { if (Thread.CurrentThread.Name != WatcherThread) Interlocked.Increment(ref alarmsOffTheWatcher); };
-            int hooked = 0;
-            TransmitKillSwitch.WarningLatchedForTests = () =>
-            {
-                if (Interlocked.Exchange(ref hooked, 1) == 0)
-                    TransmitKillSwitch.Request(TransmitKillSwitch.Source.HostRequest);
-            };
-            try
-            {
-                string marker = Mark();
-                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
-                RaiseCarrierForTheWatch();
-                long killsBefore = TransmitKillSwitch.KillCount;
-                FeedUntil(() => Volatile.Read(ref hooked) == 1 && TransmitKillSwitch.KillCount > killsBefore,
-                          forwardDbm: 43.01f, reflectedDbm: 39.03f);
-                Assert.Equal(1, Volatile.Read(ref hooked));                          // positive control: the warning latched
-                Assert.True(TransmitKillSwitch.KillRequested, "positive control: the kill latched");
-                Thread.Sleep(SettleMs);
-                string[] said = SaidSince(marker);
-                // Positive control: the kill said its own words (this unconnected
-                // rig never reads its key down, so the not-stopped sentence).
-                Assert.True(said.Any(s => s == Lexicon.Get("audio.ptt.kill_stopped") || s == Lexicon.Get("audio.ptt.kill_not_stopped")),
-                    "the kill's own words were not said: " + string.Join(" | ", said));
-                Assert.DoesNotContain(said, IsTheWarning);
-                Assert.Equal(0, Volatile.Read(ref alarmsOffTheWatcher));
-            }
-            finally
-            {
-                TransmitKillSwitch.WarningLatchedForTests = null;
-                TransmitKillSwitch.Alarm = null;
-            }
-        }
-
-        /// <summary>Control: a warning still about its armed transmission is said, its alarm off the watcher's thread.</summary>
-        [Fact]
-        public void Control_a_warning_still_about_its_armed_transmission_is_said()
-        {
-            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
-            int alarmsOffTheWatcher = 0;
-            TransmitKillSwitch.Alarm = () => { if (Thread.CurrentThread.Name != WatcherThread) Interlocked.Increment(ref alarmsOffTheWatcher); };
-            try
-            {
-                string marker = Mark();
-                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
-                RaiseCarrierForTheWatch();
-                var latched = Stopwatch.StartNew();
-                FeedUntil(() => Volatile.Read(ref alarmsOffTheWatcher) > 0, forwardDbm: 43.01f, reflectedDbm: 39.03f);
-                Assert.Equal(1, Volatile.Read(ref alarmsOffTheWatcher));
-                var until = DateTime.UtcNow.AddMilliseconds(SettleMs);
-                while (DateTime.UtcNow < until && !SaidSince(marker).Any(IsTheWarning)) Thread.Sleep(5);
-                string[] said = SaidSince(marker);
-                Assert.Contains(said, IsTheWarning);   // within the settle the two tests above wait
-                Assert.Contains(said, s => s.EndsWith(Lexicon.Get("audio.ptt.reflected_cutoff_is_off"), StringComparison.Ordinal));   // the captured cutoff, off
-            }
-            finally
-            {
-                TransmitKillSwitch.Alarm = null;
-            }
-        }
-
-        /// <summary>How long a warning, once its alarm has returned, is given to be said; the control is said well inside it.</summary>
-        private const int SettleMs = 1000;
-
-        private static readonly string WarningLead = TransmitSafety.ReflectedWarningText(0.4f, "").Substring(0, 12);
-
-        private static bool IsTheWarning(string s) => s.StartsWith(WarningLead, StringComparison.Ordinal);
-
-        private static string Mark()
-        {
-            string marker = "marker " + Guid.NewGuid().ToString("N");
-            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
-            Assert.Equal(marker, ScreenReaderOutput.RecentMessages.FirstOrDefault());
-            return marker;
-        }
-
-        /// <summary>What was handed to the reader after <paramref name="marker"/>, newest first.</summary>
-        private static string[] SaidSince(string marker)
-        {
-            var said = new List<string>();
-            foreach (string s in ScreenReaderOutput.RecentMessages)
-            {
-                if (s == marker) return said.ToArray();
-                said.Add(s);
-            }
-            Assert.Fail("the marker is no longer in the reader's recent messages");
-            return said.ToArray();
-        }
-
-        /// <summary>The check's carrier is up, as RaiseCarrier records it.</summary>
-        private static void RaiseCarrierForTheWatch()
-        {
-            lock (typeof(TransmitKillSwitch).GetField("Gate", PrivateStatic)!.GetValue(null)!)
-                typeof(TransmitKillSwitch).GetField("_carrierRaised", PrivateStatic)!.SetValue(null, true);
-        }
-
-        private void FeedUntil(Func<bool> done, float forwardDbm, float reflectedDbm)
-        {
-            var until = DateTime.UtcNow.AddSeconds(10);
-            while (DateTime.UtcNow < until && !done())
-            {
-                FeedPower(_rig, forwardDbm, reflectedDbm);
-                Thread.Sleep(20);
-            }
-        }
-
         // ── machinery ───────────────────────────────────────────────────
 
-        private static void AssertTheDeskIsSafe()
+        internal static void AssertTheDeskIsSafe()
         {
             Assert.False(OutputChannelRecorder.RenderEnabled, "Refusing: render is on, so speech could reach the screen reader");
             string backend = ScreenReaderOutput.BackendName;
@@ -848,7 +686,7 @@ namespace Radios.Tests
                 Thread.Sleep(2);
         }
 
-        private static void FeedPower(FlexBase rig, float forwardDbm, float reflectedDbm)
+        internal static void FeedPower(FlexBase rig, float forwardDbm, float reflectedDbm)
         {
             const BindingFlags Field = BindingFlags.NonPublic | BindingFlags.Instance;
             var t = typeof(FlexBase);
@@ -894,6 +732,327 @@ namespace Radios.Tests
                 _release.Set();
                 base.Dispose(disposing);
             }
+        }
+    }
+
+    /// <summary>
+    /// The kill switch's reflected-power warning is said only for the
+    /// transmission it was judged on (#1470, repair round 5): not after its
+    /// check ended, nor after a kill that latched while it waited; and, the
+    /// control, still said while its check runs.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why these listen to the transcript, not the speech
+    /// history</b> (repair round 6). They were written in
+    /// <see cref="KillSwitchBlockedTraceTests"/> against
+    /// <see cref="ScreenReaderOutput.RecentMessages"/>, passed alone, and
+    /// failed in every whole-project run that reached them with the
+    /// marker's own check finding the history empty. Nothing ran beside them
+    /// (this assembly runs one test at a time, <c>TestParallelism.cs</c>).
+    /// The history keeps only what a backend took, and the backend is bound
+    /// once per process, by the first test that speaks:
+    /// <see cref="OutputChannelRecorder.RenderEnabled"/> starts true, so if
+    /// that test had not turned render off, the factory found no prism.dll
+    /// beside the tests and bound the backend that takes nothing ("none",
+    /// which the desk check rightly allows). From then on nothing reached the
+    /// history in that process. The transcript records every utterance the
+    /// speech layer hands toward the reader, whichever backend is bound,
+    /// which is how the other speech tests listen
+    /// (<c>ReflectedCutHoldTests</c>, <c>SixtyMeterModeDeliveryTests</c>).
+    /// Each test runs with the backend the process bound and again with none
+    /// bound, so the whole run's condition is tested here, every time.</para>
+    /// <para>Same rig, watcher and feed as
+    /// <see cref="KillSwitchBlockedTraceTests"/>; render off and the backend
+    /// asserted silent.</para>
+    /// </remarks>
+    [Collection(RadioConfigStaticsCollection.Name)]
+    public sealed class KillSwitchWarningSpeechTests : IDisposable
+    {
+        private const BindingFlags PrivateStatic = BindingFlags.Static | BindingFlags.NonPublic;
+        private const string WatcherThread = "TransmitKillSwitch";
+
+        private readonly RadioConfigStaticsScope _scope = new(nameof(KillSwitchWarningSpeechTests));
+        private readonly bool _onWas = Tracing.On;
+        private readonly TraceLevel _levelWas = Tracing.TheSwitch.Level;
+        private readonly FlexBase _rig = new(new FlexBase.OpenParms { ProgramName = "JJFlexTests" }) { SuppressSpeech = true };
+        private readonly string _path;
+
+        public KillSwitchWarningSpeechTests()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "jjflex-kill-switch-warning-tests");
+            Directory.CreateDirectory(dir);
+            _path = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".jsonl");
+            OutputChannelRecorder.Configure(render: false, record: true, explicitPath: _path);
+            ScreenReaderOutput.ResetTransientSpeechStateForTest();
+            KillSwitchBlockedTraceTests.AssertTheDeskIsSafe();
+            TransmitKillSwitch.ResetForTests();
+            Tracing.On = true;
+            Tracing.TheSwitch.Level = TraceLevel.Verbose;
+            _rig.q.MainLoop = true;   // admitted and counted, never run
+        }
+
+        public void Dispose()
+        {
+            TransmitKillSwitch.ResetForTests();
+            _rig.q.MainLoop = false;
+            Tracing.On = _onWas;
+            Tracing.TheSwitch.Level = _levelWas;
+            _rig.Dispose();
+            ScreenReaderOutput.ResetTransientSpeechStateForTest();
+            OutputChannelRecorder.Configure(render: false, record: false);
+            try { File.Delete(_path); } catch { }
+            _scope.Dispose();
+        }
+
+        /// <summary>
+        /// The instrument, under the condition that broke the history: with no
+        /// backend bound the history takes nothing (the positive control that
+        /// the condition is real), and the transcript still hears the marker.
+        /// </summary>
+        [Fact]
+        public void With_no_speech_backend_bound_the_transcript_still_hears_what_is_said()
+        {
+            using (NoSpeechBackend.Bind())
+            {
+                Assert.Equal("none", ScreenReaderOutput.BackendName);
+                string probe = "history probe " + Guid.NewGuid().ToString("N");
+                ScreenReaderOutput.Speak(probe, VerbosityLevel.Critical, true);
+                Assert.DoesNotContain(probe, ScreenReaderOutput.RecentMessages);
+                Assert.Equal(probe, Said().LastOrDefault());
+                Mark();
+            }
+        }
+
+        /// <summary>
+        /// The second recheck's probe: the cutoff off, 20 W out and 8 W back,
+        /// the warning's alarm held, and the check's arm ended while it is
+        /// held. The warning checked only the kill count, and an ordinary end
+        /// of the arm counts no kill, so it was said after the check had ended.
+        /// Now it is not.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_warning_whose_arm_ended_while_it_waited_is_not_said(bool withNoSpeechBackend)
+        {
+            using var unbound = withNoSpeechBackend ? NoSpeechBackend.Bind() : null;
+            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
+            using var letGo = new ManualResetEventSlim(false);
+            using var alarmed = new ManualResetEventSlim(false);
+            using var alarmReturned = new ManualResetEventSlim(false);
+            TransmitKillSwitch.Alarm = () =>
+            {
+                if (alarmed.IsSet) return;
+                alarmed.Set();
+                letGo.Wait(TimeSpan.FromSeconds(15));
+                alarmReturned.Set();
+            };
+            try
+            {
+                string marker = Mark();
+                var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                RaiseCarrierForTheWatch();
+                long killsBefore = TransmitKillSwitch.KillCount;
+                FeedUntil(() => alarmed.IsSet, forwardDbm: 43.01f, reflectedDbm: 39.03f);
+                Assert.True(alarmed.IsSet, "positive control: the warning was given and its alarm reached");
+                arm.Dispose();                                          // the check ends, as a check does
+                Assert.False(TransmitKillSwitch.Armed);
+                Assert.Equal(killsBefore, TransmitKillSwitch.KillCount);   // no kill: an ordinary end
+                letGo.Set();
+                Assert.True(alarmReturned.Wait(TimeSpan.FromSeconds(10)));
+                Thread.Sleep(SettleMs);
+                Assert.DoesNotContain(SaidSince(marker), IsTheWarning);
+            }
+            finally
+            {
+                letGo.Set();
+                TransmitKillSwitch.Alarm = null;
+            }
+        }
+
+        /// <summary>
+        /// A kill that latched just after the warning latched, where the
+        /// warning used to read the kill count: it took that kill for its own
+        /// starting count and could be said after the kill's words. Now its
+        /// capture is taken in the step that latched it, and it is not said;
+        /// nor is its alarm played.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_kill_latched_between_the_warnings_latch_and_its_old_capture_is_not_followed_by_the_warning(bool withNoSpeechBackend)
+        {
+            using var unbound = withNoSpeechBackend ? NoSpeechBackend.Bind() : null;
+            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
+            int alarmsOffTheWatcher = 0;
+            TransmitKillSwitch.Alarm = () => { if (Thread.CurrentThread.Name != WatcherThread) Interlocked.Increment(ref alarmsOffTheWatcher); };
+            int hooked = 0;
+            TransmitKillSwitch.WarningLatchedForTests = () =>
+            {
+                if (Interlocked.Exchange(ref hooked, 1) == 0)
+                    TransmitKillSwitch.Request(TransmitKillSwitch.Source.HostRequest);
+            };
+            try
+            {
+                string marker = Mark();
+                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                RaiseCarrierForTheWatch();
+                long killsBefore = TransmitKillSwitch.KillCount;
+                FeedUntil(() => Volatile.Read(ref hooked) == 1 && TransmitKillSwitch.KillCount > killsBefore,
+                          forwardDbm: 43.01f, reflectedDbm: 39.03f);
+                Assert.Equal(1, Volatile.Read(ref hooked));                          // positive control: the warning latched
+                Assert.True(TransmitKillSwitch.KillRequested, "positive control: the kill latched");
+                Thread.Sleep(SettleMs);
+                string[] said = SaidSince(marker);
+                // Positive control: the kill said its own words (this unconnected
+                // rig never reads its key down, so the not-stopped sentence).
+                Assert.True(said.Any(s => s == Lexicon.Get("audio.ptt.kill_stopped") || s == Lexicon.Get("audio.ptt.kill_not_stopped")),
+                    "the kill's own words were not said: " + string.Join(" | ", said));
+                Assert.DoesNotContain(said, IsTheWarning);
+                Assert.Equal(0, Volatile.Read(ref alarmsOffTheWatcher));
+            }
+            finally
+            {
+                TransmitKillSwitch.WarningLatchedForTests = null;
+                TransmitKillSwitch.Alarm = null;
+            }
+        }
+
+        /// <summary>Control: a warning still about its armed transmission is said, its alarm off the watcher's thread.</summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Control_a_warning_still_about_its_armed_transmission_is_said(bool withNoSpeechBackend)
+        {
+            using var unbound = withNoSpeechBackend ? NoSpeechBackend.Bind() : null;
+            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
+            int alarmsOffTheWatcher = 0;
+            TransmitKillSwitch.Alarm = () => { if (Thread.CurrentThread.Name != WatcherThread) Interlocked.Increment(ref alarmsOffTheWatcher); };
+            try
+            {
+                string marker = Mark();
+                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                RaiseCarrierForTheWatch();
+                var latched = Stopwatch.StartNew();
+                FeedUntil(() => Volatile.Read(ref alarmsOffTheWatcher) > 0, forwardDbm: 43.01f, reflectedDbm: 39.03f);
+                Assert.Equal(1, Volatile.Read(ref alarmsOffTheWatcher));
+                var until = DateTime.UtcNow.AddMilliseconds(SettleMs);
+                while (DateTime.UtcNow < until && !SaidSince(marker).Any(IsTheWarning)) Thread.Sleep(5);
+                string[] said = SaidSince(marker);
+                Assert.Contains(said, IsTheWarning);   // within the settle the two tests above wait
+                Assert.Contains(said, s => s.EndsWith(Lexicon.Get("audio.ptt.reflected_cutoff_is_off"), StringComparison.Ordinal));   // the captured cutoff, off
+            }
+            finally
+            {
+                TransmitKillSwitch.Alarm = null;
+            }
+        }
+
+        /// <summary>How long a warning, once its alarm has returned, is given to be said; the control is said well inside it.</summary>
+        private const int SettleMs = 1000;
+
+        private static readonly string WarningLead = TransmitSafety.ReflectedWarningText(0.4f, "").Substring(0, 12);
+
+        private static bool IsTheWarning(string s) => s.StartsWith(WarningLead, StringComparison.Ordinal);
+
+        /// <summary>
+        /// A marker handed to the speech layer, and found as the newest
+        /// utterance in the transcript: the positive control that what this
+        /// class reads hears what is said.
+        /// </summary>
+        private string Mark()
+        {
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+            Assert.Equal(marker, Said().LastOrDefault());
+            return marker;
+        }
+
+        /// <summary>What was handed to the reader after <paramref name="marker"/>, newest first.</summary>
+        private string[] SaidSince(string marker)
+        {
+            string[] said = Said();
+            int at = Array.LastIndexOf(said, marker);
+            Assert.True(at >= 0, "the marker is no longer in the transcript");
+            return said.Skip(at + 1).Reverse().ToArray();
+        }
+
+        /// <summary>
+        /// Every utterance the transcript records past the verbosity gate and
+        /// unsuppressed, oldest first: what the speech layer handed toward the
+        /// reader, whichever backend this process bound.
+        /// </summary>
+        private string[] Said()
+        {
+            using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd()
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => JsonDocument.Parse(l).RootElement)
+                .Where(e => e.GetProperty("event").GetString() == "speech"
+                            && !e.GetProperty("gated").GetBoolean()
+                            && !e.GetProperty("suppressed").GetBoolean())
+                .Select(e => e.GetProperty("text").GetString() ?? "")
+                .ToArray();
+        }
+
+        /// <summary>The check's carrier is up, as RaiseCarrier records it.</summary>
+        private static void RaiseCarrierForTheWatch()
+        {
+            lock (typeof(TransmitKillSwitch).GetField("Gate", PrivateStatic)!.GetValue(null)!)
+                typeof(TransmitKillSwitch).GetField("_carrierRaised", PrivateStatic)!.SetValue(null, true);
+        }
+
+        private void FeedUntil(Func<bool> done, float forwardDbm, float reflectedDbm)
+        {
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < until && !done())
+            {
+                KillSwitchBlockedTraceTests.FeedPower(_rig, forwardDbm, reflectedDbm);
+                Thread.Sleep(20);
+            }
+        }
+
+        /// <summary>
+        /// Binds the backend a whole run can end up with ("none": it takes
+        /// nothing, so nothing reaches the history) until disposed, then puts
+        /// back what was bound. Never loads Prism and never makes a sound.
+        /// </summary>
+        private sealed class NoSpeechBackend : IDisposable
+        {
+            private static readonly Type Output = typeof(ScreenReaderOutput);
+            private readonly object? _backend;
+            private readonly bool _available;
+            private readonly bool _initialized;
+
+            private NoSpeechBackend()
+            {
+                lock (Field("_backendLock").GetValue(null)!)
+                {
+                    _backend = Field("_backend").GetValue(null);
+                    _available = (bool)Field("_available").GetValue(null)!;
+                    _initialized = (bool)Field("_initialized").GetValue(null)!;
+                    Field("_backend").SetValue(null, new Speech.NullScreenReader());
+                    Field("_available").SetValue(null, false);
+                    Field("_initialized").SetValue(null, true);
+                }
+            }
+
+            internal static NoSpeechBackend Bind() => new();
+
+            public void Dispose()
+            {
+                lock (Field("_backendLock").GetValue(null)!)
+                {
+                    Field("_backend").SetValue(null, _backend);
+                    Field("_available").SetValue(null, _available);
+                    Field("_initialized").SetValue(null, _initialized);
+                }
+            }
+
+            private static FieldInfo Field(string name) =>
+                Output.GetField(name, BindingFlags.Static | BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("ScreenReaderOutput." + name + " is gone; this helper no longer binds anything");
         }
     }
 }
