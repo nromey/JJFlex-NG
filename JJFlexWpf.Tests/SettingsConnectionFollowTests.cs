@@ -1,7 +1,15 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using JJFlexWpf.Controls;
+using JJFlexWpf.Tests.Infrastructure;
 using JJFlexWpf.Dialogs;
 using Radios;
 using Xunit;
@@ -18,11 +26,14 @@ namespace JJFlexWpf.Tests;
 /// confirmation) is open.
 /// </summary>
 /// <remarks>
-/// <b>Windowless and silent.</b> MTA thread throughout. The radios and the
-/// dialog are uninitialized objects (no constructor, no window, no
-/// connection); the rest is pure methods and source text. The route from a
-/// real notification to the words on a real tab needs a built dialog and is
-/// not reached here.
+/// <b>Windowless and silent.</b> The test thread is MTA throughout. The radios
+/// and the dialog are uninitialized objects (no constructor, no window, no
+/// connection); repair 2's draft tests build the addressing control and bare
+/// text boxes unhosted on a private STA thread, with no presentation source;
+/// the rest is pure methods and source text. The route from a real
+/// notification to the words on a real tab is
+/// <c>SettingsConnectionFollowRealizedTests</c>, which builds the window and
+/// runs only through <c>tools/deskrun</c>.
 /// </remarks>
 public sealed class SettingsConnectionFollowTests
 {
@@ -71,6 +82,221 @@ public sealed class SettingsConnectionFollowTests
         // port while forwarding is off; keeping the fields must not.
         Assert.False(SettingsDialog.PortForwardChanged(shown, false, 25678, 4992, false, 4992, 4992));
         Assert.False(SettingsDialog.PortFieldsEdited(null, true, "1", "2"));          // nothing recorded, nothing to keep
+    }
+
+    // ── repair 2: the drafts ──
+
+    [Fact]
+    public void The_separate_ports_tick_is_part_of_the_draft()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var shown = new Shown(true, 4992, 4992);
+        // Codex's B3: ticked, no number changed yet.
+        Assert.True(SettingsDialog.PortFieldsEdited(shown, true, "4992", "4992", separateShown: false, separate: true));
+        Assert.True(SettingsDialog.PortFieldsEdited(shown, true, "4992", "4992", separateShown: true, separate: false));
+        Assert.False(SettingsDialog.PortFieldsEdited(shown, true, "4992", "4992", separateShown: true, separate: true));   // control
+    }
+
+    [Fact]
+    public void A_draft_belongs_to_its_own_radio_and_to_none_other()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(SettingsDialog.DraftBelongsTo("1234-5678", "1234-5678"));   // a reconnect of the same radio
+        Assert.False(SettingsDialog.DraftBelongsTo("1234-5678", "9999-0000"));  // a different radio
+        Assert.True(SettingsDialog.DraftBelongsTo("", "9999-0000"));            // made with no radio known
+        Assert.True(SettingsDialog.DraftBelongsTo("1234-5678", ""));            // no radio now
+        Assert.Equal("", SettingsDialog.RadioIdentity(null));
+        Assert.Equal("1234-5678", SettingsDialog.RadioIdentity(Radio("1234-5678", connected: false)));
+    }
+
+    /// <summary>An unconnected radio object with a serial and a connection bit, nothing else.</summary>
+    private static FlexBase Radio(string serial, bool connected)
+    {
+        var rig = Radio();
+        typeof(FlexBase).GetField("<SelectedRadioSerial>k__BackingField", Inst)!.SetValue(rig, serial);
+        typeof(FlexBase).GetField("_IsConnected", Inst)!.SetValue(rig, connected);
+        return rig;
+    }
+
+    [Fact]
+    public void A_fixed_address_draft_survives_a_drop_and_a_reconnect_of_the_same_radio()
+    {
+        OnSta(() =>
+        {
+            var control = new StaticIpControl();
+            Assert.Null(PresentationSource.FromVisual(control));
+            control.Rig = Radio("1234-5678", connected: true);          // on DHCP
+            Assert.True(control.DhcpRadio.IsChecked);
+
+            control.StaticRadio.IsChecked = true;                       // the operator's draft
+            control.IpBox.Text = "192.168.1.50";
+            control.GatewayBox.Text = "192.168.1.1";
+            control.NetmaskBox.Text = "255.255.255.0";
+            Assert.True(control.HasDraft);
+
+            control.Rig = Radio("1234-5678", connected: false);         // the drop, as Settings' refresh hands it over
+            Assert.True(control.StaticRadio.IsChecked);
+            Assert.Equal("192.168.1.50", control.IpBox.Text);
+            Assert.Equal("192.168.1.1", control.GatewayBox.Text);
+            Assert.Equal("255.255.255.0", control.NetmaskBox.Text);
+            Assert.False(control.ApplyAddressButton.IsEnabled);         // availability follows the connection
+
+            control.Rig = Radio("1234-5678", connected: true);          // a reconnect builds a new radio object
+            Assert.True(control.StaticRadio.IsChecked);
+            Assert.Equal("192.168.1.50", control.IpBox.Text);
+            Assert.True(control.ApplyAddressButton.IsEnabled);
+        });
+    }
+
+    [Fact]
+    public void Control_a_different_radio_is_not_offered_the_old_radio_s_address_draft()
+    {
+        OnSta(() =>
+        {
+            var control = new StaticIpControl();
+            control.Rig = Radio("1234-5678", connected: true);
+            control.StaticRadio.IsChecked = true;
+            control.IpBox.Text = "192.168.1.50";
+
+            control.Rig = Radio("9999-0000", connected: true);          // another radio, on DHCP
+            Assert.False(control.HasDraft);
+            Assert.True(control.DhcpRadio.IsChecked);
+            Assert.Equal("", control.IpBox.Text);
+
+            // And with no draft, a refresh still shows the radio, as before.
+            control.Rig = Radio("9999-0000", connected: false);
+            Assert.True(control.DhcpRadio.IsChecked);
+        });
+    }
+
+    /// <summary>Settings with only Radio Setup's name box and its button, holding a radio.</summary>
+    private static SettingsDialog NameStep(FlexBase rig)
+    {
+        var dlg = (SettingsDialog)RuntimeHelpers.GetUninitializedObject(typeof(SettingsDialog));
+        typeof(SettingsDialog).GetField("SetupRadioNameBox", Inst)!.SetValue(dlg, new TextBox());
+        typeof(SettingsDialog).GetField("SetupApplyNameButton", Inst)!.SetValue(dlg, new Button());
+        typeof(SettingsDialog).GetField("_setupNameFor", Inst)!.SetValue(dlg, "");
+        typeof(SettingsDialog).GetField("_rig", Inst)!.SetValue(dlg, rig);
+        return dlg;
+    }
+
+    private static void HoldRadio(SettingsDialog dlg, FlexBase rig) =>
+        typeof(SettingsDialog).GetField("_rig", Inst)!.SetValue(dlg, rig);
+
+    private static TextBox NameBox(SettingsDialog dlg) =>
+        (TextBox)typeof(SettingsDialog).GetField("SetupRadioNameBox", Inst)!.GetValue(dlg)!;
+
+    private static (List<string> applied, List<string> failed) CommitName(SettingsDialog dlg)
+    {
+        var applied = new List<string>();
+        var failed = new List<string>();
+        Call(dlg, "CommitSetupRadioNameIfDirty", applied, failed);
+        return (applied, failed);
+    }
+
+    [Fact]
+    public void A_radio_name_typed_and_left_by_Tab_survives_a_drop_and_is_committed_to_its_radio()
+    {
+        OnSta(() =>
+        {
+            var dlg = NameStep(Radio("1234-5678", connected: true));
+            NameBox(dlg).Text = "Shack";
+            Call(dlg, "NoteSetupNameTyped");              // typed with focus inside; focus has since moved on
+
+            Call(dlg, "RefreshRadioNameField", false);   // the drop
+            Assert.Equal("Shack", NameBox(dlg).Text);
+            Assert.False(NameBox(dlg).IsEnabled);
+
+            HoldRadio(dlg, Radio("1234-5678", connected: true));   // the same radio back
+            Call(dlg, "RefreshRadioNameField", true);
+            Assert.Equal("Shack", NameBox(dlg).Text);
+
+            // OK or Apply still tries the rename on that radio. This radio
+            // object has no vendor radio behind it, so the rename reports
+            // failed: the attempt is what is measured.
+            var (applied, failed) = CommitName(dlg);
+            Assert.Empty(applied);
+            Assert.Single(failed);
+        });
+    }
+
+    [Fact]
+    public void Control_a_name_typed_for_one_radio_is_not_offered_to_another()
+    {
+        OnSta(() =>
+        {
+            var dlg = NameStep(Radio("1234-5678", connected: true));
+            NameBox(dlg).Text = "Shack";
+            Call(dlg, "NoteSetupNameTyped");
+
+            HoldRadio(dlg, Radio("9999-0000", connected: true));
+            Call(dlg, "RefreshRadioNameField", true);
+            Assert.Equal("", NameBox(dlg).Text);          // the new radio's own name (none on this object)
+            var (applied, failed) = CommitName(dlg);
+            Assert.Empty(applied);
+            Assert.Empty(failed);                          // never tried
+        });
+    }
+
+    [Fact]
+    public void The_fill_records_its_own_radio_and_connection_and_Loaded_does_not_resample_them()
+    {
+        OnSta(() =>
+        {
+            var dlg = (SettingsDialog)RuntimeHelpers.GetUninitializedObject(typeof(SettingsDialog));
+            var rig = Radio("1234-5678", connected: true);
+            // The window's own dispatcher, which a constructed window would have; no window is made.
+            typeof(DispatcherObject).GetField("_dispatcher", Inst)!.SetValue(dlg, Dispatcher.CurrentDispatcher);
+            typeof(SettingsDialog).GetField("_rig", Inst)!.SetValue(dlg, rig);
+            Call(dlg, "NoteFilledFrom", rig);                     // the Rig setter's fill saw it connected
+            typeof(FlexBase).GetField("_IsConnected", Inst)!.SetValue(rig, false);   // dropped before Loaded
+
+            Call(dlg, "StartFollowingTheConnection");              // Loaded
+            try
+            {
+                var filled = (FlexBase?)typeof(SettingsDialog).GetField("_filledRig", Inst)!.GetValue(dlg);
+                bool filledConnected = (bool)typeof(SettingsDialog).GetField("_filledConnected", Inst)!.GetValue(dlg)!;
+                Assert.Same(rig, filled);
+                Assert.True(filledConnected);
+                Assert.Equal(Step.Refresh, SettingsDialog.NextConnectionStep(filled, filledConnected, rig, rig.IsConnected, busy: false));
+            }
+            finally { Call(dlg, "StopFollowingTheConnection"); }
+        });
+    }
+
+    [Fact]
+    public void The_network_test_reads_its_report_from_the_radio_that_ran_it()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string main = Source("SettingsDialog.xaml.cs");
+        int start = main.IndexOf("RunNetworkTestFlow(\n            Action<string> show", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        int end = main.IndexOf("private void RefreshNetworkDiagnosticSections()", start, StringComparison.Ordinal);
+        string body = main.Substring(start, end - start);
+        int capture = body.IndexOf("FlexBase? rig = _rig;", StringComparison.Ordinal);
+        Assert.True(capture > 0, "the test no longer holds its radio");
+        string after = body.Substring(capture + "FlexBase? rig = _rig;".Length);
+        Assert.DoesNotContain("_rig.", after);
+        Assert.Contains("await rig.RunNetworkTestAsync(", after);
+        Assert.Contains("rig.NetworkDiagnosticFor(run.Serial)", after);
+    }
+
+    private static void OnSta(Action body)
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        Assert.True(QuietRun.Silenced, "Refusing: " + QuietRun.Describe());
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { body(); }
+            catch (TargetInvocationException ex) when (ex.InnerException != null) { failure = ex.InnerException; }
+            catch (Exception ex) { failure = ex; }
+            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "The draft test did not finish.");
+        if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     // ── the subscription ──
@@ -134,6 +360,11 @@ public sealed class SettingsConnectionFollowTests
         Assert.DoesNotContain("RecordPortForwardShown()", keepBody);
         Assert.DoesNotContain("PortForwardTcpBox", keepBody);
         Assert.DoesNotContain("PortForwardEnabledCheck", keepBody);
+        // Repair 2: the port words follow this connection's evidence, by #1065's own two doors.
+        Assert.Contains("ShowPortFieldWords(_rig.PortForwardingTcpPort, _rig.PortForwardingUdpPort);", keepBody);
+        Assert.Contains("else ShowPortFieldWordsWithNoRadio();", keepBody);
+        // And a port edit made for another radio is not kept.
+        Assert.Contains("bool keepPorts = edited && sameRadio;", follow);
 
         // The commit, confirmation included, holds the follow off.
         int commit = main.IndexOf("private bool CommitPortForwardIfDirty(", StringComparison.Ordinal);

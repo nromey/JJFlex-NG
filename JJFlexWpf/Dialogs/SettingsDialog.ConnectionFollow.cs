@@ -24,9 +24,16 @@ namespace JJFlexWpf.Dialogs
     /// <see cref="CheckYourAudioDialog.RigSource"/>, which the main window sets
     /// at startup; with none set, the held radio is the current one.</para>
     /// <para>What a connection change must not disturb: port fields the operator
-    /// has edited and not committed stay as typed, with the snapshot they are
-    /// compared against (<see cref="RecordPortForwardShown"/>,
-    /// <see cref="PortForwardChanged"/>); and nothing refreshes while the
+    /// has edited and not committed stay as typed (the separate-ports tick
+    /// included), with the snapshot they are compared against
+    /// (<see cref="RecordPortForwardShown"/>, <see cref="PortForwardChanged"/>);
+    /// a fixed-address draft in either addressing control (mode, address,
+    /// gateway, mask); and a radio name typed and left by Tab. Each draft
+    /// belongs to the radio it was made for (<see cref="DraftBelongsTo"/>): a
+    /// reconnect of that radio keeps it, a different radio does not get it,
+    /// and nothing is said either way. Availability, the live status lines and
+    /// the port words follow the connection now current, whatever is kept
+    /// (repair 2, Codex's check B1 to B3). And nothing refreshes while the
     /// port-forward commit or any window this one owns (its confirmation, the
     /// device picker) is open. A deferred change is picked up by the next
     /// look. The Audio tab and the keyer speed are not refreshed here: the
@@ -38,8 +45,14 @@ namespace JJFlexWpf.Dialogs
         /// <summary>The radio whose ConnectionStateChanged this window listens to.</summary>
         private FlexBase? _followedRig;
 
-        /// <summary>Whether that radio was connected when the tabs were last filled.</summary>
-        private bool _followedConnected;
+        /// <summary>
+        /// The radio the tabs were last filled from, and whether it was
+        /// connected then: recorded by the fill itself (the Rig setter, then
+        /// each follow), not sampled at Loaded, so a change between the two is
+        /// still seen (repair 2).
+        /// </summary>
+        private FlexBase? _filledRig;
+        private bool _filledConnected;
 
         private DispatcherTimer? _connectionWatch;
 
@@ -69,12 +82,41 @@ namespace JJFlexWpf.Dialogs
         /// difference counts here: a typed port is the operator's, sent or not.
         /// With nothing recorded there is nothing to keep.
         /// </summary>
-        internal static bool PortFieldsEdited(PortForwardShown? shown, bool enabled, string? tcpText, string? udpText)
+        internal static bool PortFieldsEdited(PortForwardShown? shown, bool enabled, string? tcpText, string? udpText,
+            bool separateShown = false, bool separate = false)
         {
             if (shown is not PortForwardShown s) return false;
             int tcp = int.TryParse(tcpText, out int t) ? t : -1;
             int udp = int.TryParse(udpText, out int u) ? u : -1;
-            return enabled != s.Enabled || tcp != s.Tcp || udp != s.Udp;
+            // The separate-ports tick is part of the draft (Codex's B3): ticked
+            // before a different UDP port is typed, it changes no number yet.
+            return enabled != s.Enabled || tcp != s.Tcp || udp != s.Udp || separate != separateShown;
+        }
+
+        /// <summary>
+        /// Whether an unapplied edit made for one radio still belongs to the
+        /// radio now current: yes for the same radio (a reconnect), and yes
+        /// when either is not known (an edit made with no radio, or no radio
+        /// now: nothing else can claim it); no for a different radio, whose
+        /// operator never made it. Pure.
+        /// </summary>
+        internal static bool DraftBelongsTo(string? draftRadio, string? currentRadio) =>
+            string.IsNullOrEmpty(draftRadio) || string.IsNullOrEmpty(currentRadio)
+            || string.Equals(draftRadio, currentRadio, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The radio a draft is made for: its serial, connected or last selected; empty when none is known.</summary>
+        internal static string RadioIdentity(FlexBase? rig)
+        {
+            if (rig == null) return "";
+            try { return rig.DiagnosticRadioSerial ?? ""; }
+            catch (Exception) { return ""; }
+        }
+
+        /// <summary>The fill's own record of the radio and its connection, taken before the fill reads either.</summary>
+        private void NoteFilledFrom(FlexBase? rig)
+        {
+            _filledRig = rig;
+            _filledConnected = rig?.IsConnected == true;
         }
 
         private void InitializeConnectionFollow()
@@ -87,7 +129,6 @@ namespace JJFlexWpf.Dialogs
         {
             if (_connectionWatch != null) return;
             Follow(_rig);
-            _followedConnected = _rig?.IsConnected == true;
             _connectionWatch = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
             {
                 Interval = TimeSpan.FromSeconds(1),
@@ -121,13 +162,14 @@ namespace JJFlexWpf.Dialogs
             var source = CheckYourAudioDialog.RigSource;
             FlexBase? current = source != null ? source() : _rig;
             bool connected = current?.IsConnected == true;
-            var step = NextConnectionStep(_followedRig, _followedConnected, current, connected,
+            var step = NextConnectionStep(_filledRig, _filledConnected, current, connected,
                 busy: _portForwardCommitting || OwnedWindows.Count > 0);
             if (step != ConnectionFollowStep.Refresh) return;
 
             _rig = current;
             Follow(current);
-            _followedConnected = connected;
+            _filledRig = current;
+            _filledConnected = connected;
             RefreshForConnectionChange(connected);
         }
 
@@ -137,11 +179,16 @@ namespace JJFlexWpf.Dialogs
         /// </summary>
         private void RefreshForConnectionChange(bool connected)
         {
-            bool keepPorts = PortForwardEnabledCheck != null && PortFieldsEdited(_portForwardShown,
-                PortForwardEnabledCheck.IsChecked == true, PortForwardTcpBox.Text, PortForwardUdpBox.Text);
+            bool edited = PortForwardEnabledCheck != null && PortFieldsEdited(_portForwardShown,
+                PortForwardEnabledCheck.IsChecked == true, PortForwardTcpBox.Text, PortForwardUdpBox.Text,
+                _portSeparateShown, PortForwardSeparatePortsCheck.IsChecked == true);
+            // A port edit made for another radio is not offered to this one.
+            bool sameRadio = DraftBelongsTo(_portForwardShownFor, RadioIdentity(_rig));
+            bool keepPorts = edited && sameRadio;
             Tracing.TraceLine("Settings: the radio " + (connected ? "connected" : "is not connected")
                 + " while open; Network tab and Radio Setup refreshed"
-                + (keepPorts ? ", the edited port fields kept" : ""), TraceLevel.Info);
+                + (keepPorts ? ", the edited port fields kept" : "")
+                + (edited && !sameRadio ? ", an edit made for another radio dropped" : ""), TraceLevel.Info);
 
             if (keepPorts) RefreshNetworkTabKeepingPortEdits(connected);
             else RefreshNetworkTabFromRig();
@@ -149,9 +196,12 @@ namespace JJFlexWpf.Dialogs
         }
 
         /// <summary>
-        /// <see cref="RefreshNetworkTabFromRig"/> without the port fields, their
-        /// words or their snapshot: the state line, the diagnostic and the tier
-        /// follow the connection, in the words that method uses.
+        /// <see cref="RefreshNetworkTabFromRig"/> without the port fields' values
+        /// or their snapshot: the state line, the diagnostic and the tier follow
+        /// the connection, in the words that method uses, and so do the port
+        /// boxes' words, from this connection's evidence (#1065's rules: plain
+        /// words with no radio, the radio's report when connected) against the
+        /// numbers the operator typed (repair 2).
         /// </summary>
         private void RefreshNetworkTabKeepingPortEdits(bool connected)
         {
@@ -160,6 +210,8 @@ namespace JJFlexWpf.Dialogs
                 ? ForwardingStateLine(_rig.PortForwardingEnabled, _rig.PortForwardingTcpPort,
                     _rig.PortForwardingUdpPort, RadioLanIpText())
                 : Lexicon.Get("settings.network.no_radio_configure_forwarding");
+            if (connected && _rig != null) ShowPortFieldWords(_rig.PortForwardingTcpPort, _rig.PortForwardingUdpPort);
+            else ShowPortFieldWordsWithNoRadio();
             ShowTierInUse();
         }
     }

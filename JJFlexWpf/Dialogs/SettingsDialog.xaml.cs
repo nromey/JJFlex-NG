@@ -26,7 +26,7 @@ namespace JJFlexWpf.Dialogs
         public FlexBase? Rig
         {
             get => _rig;
-            set { _rig = value; RefreshNetworkTabFromRig(); RefreshRadioSetupTab(); RefreshAudioTabFromRig(); RefreshKeyerSpeedFromRig(); }
+            set { _rig = value; NoteFilledFrom(value); RefreshNetworkTabFromRig(); RefreshRadioSetupTab(); RefreshAudioTabFromRig(); RefreshKeyerSpeedFromRig(); }
         }
 
         /// <summary>
@@ -238,7 +238,7 @@ namespace JJFlexWpf.Dialogs
             // discarding it.
             SetupRadioNameBox.TextChanged += (s, e) =>
             {
-                if (SetupRadioNameBox.IsKeyboardFocusWithin) _setupNameEdited = true;
+                if (SetupRadioNameBox.IsKeyboardFocusWithin) NoteSetupNameTyped();
             };
 
             // Configure volume controls
@@ -951,12 +951,22 @@ namespace JJFlexWpf.Dialogs
 
         private PortForwardShown? _portForwardShown;
 
+        /// <summary>
+        /// Beside the snapshot, for the connection follow only (#1355 repair 2):
+        /// the separate-ports tick as filled, and the radio the fields were
+        /// filled for. Neither changes what OK or Apply sends.
+        /// </summary>
+        private bool _portSeparateShown;
+        private string _portForwardShownFor = "";
+
         private void RecordPortForwardShown()
         {
             _portForwardShown = new PortForwardShown(
                 PortForwardEnabledCheck.IsChecked == true,
                 int.TryParse(PortForwardTcpBox.Text, out int t) ? t : -1,
                 int.TryParse(PortForwardUdpBox.Text, out int u) ? u : -1);
+            _portSeparateShown = PortForwardSeparatePortsCheck?.IsChecked == true;
+            _portForwardShownFor = RadioIdentity(_rig);
         }
 
         /// <summary>
@@ -1335,9 +1345,14 @@ namespace JJFlexWpf.Dialogs
         private async System.Threading.Tasks.Task<Radios.SmartLink.NetworkDiagnosticReport?> RunNetworkTestFlow(
             Action<string> show, NetworkTestWords words)
         {
-            string serial = _rig?.DiagnosticRadioSerial ?? "";
-            var gate = Radios.SmartLink.NetworkTestGate.Decide(_rig != null && _rig.IsConnected, serial);
-            if (_rig == null || gate == Radios.SmartLink.NetworkTestGateAnswer.NoRadio)
+            // The radio this test is for, held for the whole operation (#1355
+            // repair 2): Settings now follows the connection, so _rig can be
+            // replaced or cleared during the await below, and the report must
+            // be read from the radio that ran it, under the serial it ran for.
+            FlexBase? rig = _rig;
+            string serial = rig?.DiagnosticRadioSerial ?? "";
+            var gate = Radios.SmartLink.NetworkTestGate.Decide(rig != null && rig.IsConnected, serial);
+            if (rig == null || gate == Radios.SmartLink.NetworkTestGateAnswer.NoRadio)
             {
                 show(Lexicon.Get("settings.network.diag.test_no_radio"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.no_radio_connected"),
@@ -1365,7 +1380,7 @@ namespace JJFlexWpf.Dialogs
             FlexBase.NetworkTestRun run;
             try
             {
-                run = await _rig.RunNetworkTestAsync(forceRefresh: true);
+                run = await rig.RunNetworkTestAsync(forceRefresh: true);
             }
             catch (Exception ex)
             {
@@ -1384,7 +1399,7 @@ namespace JJFlexWpf.Dialogs
             {
                 // Not sent: the radio's brokering account is unknown or not
                 // signed in. Said as such; no other account is tried.
-                string radioName = _rig.NetworkDiagnosticInputsFor(run.Serial).RadioName;
+                string radioName = rig.NetworkDiagnosticInputsFor(run.Serial).RadioName;
                 string why = run.Pairing.Kind == Radios.SmartLink.DiagnosticPairingKind.AccountNotSignedIn
                     ? Lexicon.Get("settings.network.diag.pairing_not_signed_in",
                         ("email", run.Pairing.Account), ("radioName", radioName))
@@ -1403,7 +1418,7 @@ namespace JJFlexWpf.Dialogs
             }
 
             // The summary by the one rule, then the five results, as before.
-            var sections = _rig.NetworkDiagnosticFor(run.Serial);
+            var sections = rig.NetworkDiagnosticFor(run.Serial);
             string summary = string.IsNullOrEmpty(sections.SummaryLine)
                 ? BuildNetworkDiagnosticSummary(report)
                 : sections.SummaryLine + " " + BuildNetworkDiagnosticSummary(report);

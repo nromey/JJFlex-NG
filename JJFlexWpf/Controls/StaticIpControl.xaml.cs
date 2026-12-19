@@ -52,10 +52,40 @@ namespace JJFlexWpf.Controls
         /// </summary>
         private bool _suppressAnnouncements;
 
+        /// <summary>
+        /// The radio an unapplied address edit was made for (its serial; empty
+        /// when no radio was known), or null when the fields are not the
+        /// operator's draft. While it is set, <see cref="Refresh"/> keeps the
+        /// mode, address, gateway and mask as the operator left them and
+        /// updates only the live status and what can be pressed, so a drop and
+        /// a reconnect of the same radio no longer throw the draft away (#1355
+        /// repair 2, Codex's B1). A different radio does not get it: the
+        /// fields are refilled from that radio, silently. Cleared when the
+        /// radio accepts a change from this control.
+        /// </summary>
+        private string? _draftFor;
+
         public StaticIpControl()
         {
             InitializeComponent();
+            IpBox.TextChanged += (_, _) => NoteOperatorEdit();
+            GatewayBox.TextChanged += (_, _) => NoteOperatorEdit();
+            NetmaskBox.TextChanged += (_, _) => NoteOperatorEdit();
             Refresh();
+        }
+
+        /// <summary>True while the fields hold an address edit not yet applied.</summary>
+        internal bool HasDraft => _draftFor != null;
+
+        /// <summary>
+        /// An edit that did not come from <see cref="Refresh"/> (typing, the
+        /// mode buttons, Use current address) makes the fields a draft for the
+        /// radio now held.
+        /// </summary>
+        private void NoteOperatorEdit()
+        {
+            if (_suppressAnnouncements || _draftFor != null) return;
+            _draftFor = SettingsDialog.RadioIdentity(_rig);
         }
 
         /// <summary>
@@ -69,11 +99,20 @@ namespace JJFlexWpf.Controls
             _suppressAnnouncements = true;
             try
             {
+                // A draft made for another radio is not offered to this one:
+                // its values go too, so choosing Fixed cannot bring them back.
+                if (_draftFor != null && !SettingsDialog.DraftBelongsTo(_draftFor, SettingsDialog.RadioIdentity(_rig)))
+                {
+                    _draftFor = null;
+                    IpBox.Text = GatewayBox.Text = NetmaskBox.Text = string.Empty;
+                }
+                bool keepDraft = _draftFor != null;
+
                 if (_rig == null || !_rig.IsConnected)
                 {
                     CurrentStateText.Text = Lexicon.Get("connect.network.no_radio_explain");
                     SetFieldsEnabled(false);
-                    DhcpRadio.IsChecked = true;
+                    if (!keepDraft) DhcpRadio.IsChecked = true;
                     return;
                 }
 
@@ -85,7 +124,12 @@ namespace JJFlexWpf.Controls
                     ? Lexicon.Get("connect.network.state_fixed", ("staticIp", staticIp), ("reachableAt", reachableAt))
                     : Lexicon.Get("connect.network.state_automatic", ("reachableAt", reachableAt));
 
-                if (isStatic)
+                if (keepDraft)
+                {
+                    // The operator's mode and values stay; only the line above,
+                    // and what can be pressed, follow the radio.
+                }
+                else if (isStatic)
                 {
                     IpBox.Text = staticIp!.ToString();
                     GatewayBox.Text = _rig.CurrentStaticGateway?.ToString() ?? string.Empty;
@@ -149,6 +193,7 @@ namespace JJFlexWpf.Controls
         {
             UpdateFieldEnablement();
             if (_suppressAnnouncements) return;
+            NoteOperatorEdit();
 
             ScreenReaderOutput.Speak(
                 StaticRadio.IsChecked == true
@@ -245,6 +290,7 @@ namespace JJFlexWpf.Controls
                 {
                     Report(Lexicon.Get("connect.network.fixed_accepted_report", ("ip", ip)),
                            speak: Lexicon.Get("connect.network.fixed_accepted_speak"));
+                    _draftFor = null;   // the radio holds what was drafted
                     AddressChanged?.Invoke(this, EventArgs.Empty);
                     Refresh();
                 }),
@@ -307,6 +353,7 @@ namespace JJFlexWpf.Controls
                 {
                     Report(Lexicon.Get("connect.network.dhcp_accepted_report"),
                            speak: Lexicon.Get("connect.network.dhcp_accepted_speak"));
+                    _draftFor = null;   // the radio holds what was drafted
                     AddressChanged?.Invoke(this, EventArgs.Empty);
                     Refresh();
                 }),

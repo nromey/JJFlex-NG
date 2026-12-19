@@ -211,7 +211,8 @@ namespace Radios.Tests
             string flow = Body(net, "Task<Radios.SmartLink.NetworkDiagnosticReport?> RunNetworkTestFlow(");
             int gate = flow.IndexOf("NetworkTestGate.Decide(", StringComparison.Ordinal);
             int warn = flow.IndexOf("ConfirmNetworkTestOnPunchedSession()", StringComparison.Ordinal);
-            int test = flow.IndexOf("_rig.RunNetworkTestAsync(", StringComparison.Ordinal);
+            // The flow holds its radio for the whole run (#1355 repair 2), so the test runs on that.
+            int test = flow.IndexOf("await rig.RunNetworkTestAsync(", StringComparison.Ordinal);
             Assert.True(gate > 0 && warn > gate && test > warn,
                 "the flow must decide the gate, then put the punched-session warning, then test");
             // The warning itself still reads the method actually used (Track A).

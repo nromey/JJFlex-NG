@@ -331,6 +331,26 @@ namespace JJFlexWpf.Dialogs
         private bool _setupNameEdited;
 
         /// <summary>
+        /// The radio a typed name was typed for (#1355 repair 2): a reconnect
+        /// of that radio keeps the name, a different radio is never offered
+        /// it. Empty when no radio was known.
+        /// </summary>
+        private string _setupNameFor = "";
+
+        /// <summary>The operator typed in the name box (focus inside it): the name is theirs until committed.</summary>
+        private void NoteSetupNameTyped()
+        {
+            if (!_setupNameEdited) _setupNameFor = RadioIdentity(_rig);
+            _setupNameEdited = true;
+        }
+
+        private void ForgetSetupNameEdit()
+        {
+            _setupNameEdited = false;
+            _setupNameFor = "";
+        }
+
+        /// <summary>
         /// Fold a typed-but-not-yet-applied setup-tab name into the dialog's
         /// OK/Apply commit. The "Apply name" button remains for the checklist's
         /// do-it-now flow; this is the safety net under it. Runs AFTER the
@@ -343,11 +363,18 @@ namespace JJFlexWpf.Dialogs
         {
             if (!_setupNameEdited) return;
             if (SetupRadioNameBox == null || _rig == null || !_rig.IsConnected) return;
+            // Typed for another radio: not offered to this one, and nothing said.
+            if (!DraftBelongsTo(_setupNameFor, RadioIdentity(_rig)))
+            {
+                ForgetSetupNameEdit();
+                RefreshRadioNameField(connected: true);
+                return;
+            }
 
             string newName = SetupRadioNameBox.Text?.Trim() ?? string.Empty;
             if (newName.Length == 0 || newName == _rig.RadioNickname)
             {
-                _setupNameEdited = false;
+                ForgetSetupNameEdit();
                 if (newName.Length == 0) RefreshRadioNameField(connected: true);
                 return;
             }
@@ -355,20 +382,24 @@ namespace JJFlexWpf.Dialogs
             if (_rig.RenameRadio(newName))
             {
                 applied.Add(Lexicon.Get("settings.radio.name.renamed", ("newName", newName)));
+                ForgetSetupNameEdit();
                 RefreshRadioNameField(connected: true);
             }
             else
             {
                 failed.Add(Lexicon.Get("settings.radio.name.rename_failed_note"));   // #1088: not done
             }
-            _setupNameEdited = false;
+            ForgetSetupNameEdit();
         }
 
         /// <summary>
         /// Keep the name box tracking the radio's actual name. Skipped while the
         /// user is typing in it — the status refresh runs on several triggers
         /// (address changes, registration completing) and clobbering a
-        /// half-typed name would be rude.
+        /// half-typed name would be rude — and while a typed name waits for OK
+        /// or Apply, focus elsewhere or not: Tab away, a drop and a reconnect
+        /// of the same radio keep it (#1355 repair 2, Codex's B2). A name typed
+        /// for a different radio is put back to this radio's name, silently.
         /// </summary>
         private void RefreshRadioNameField(bool connected)
         {
@@ -377,11 +408,11 @@ namespace JJFlexWpf.Dialogs
             SetupRadioNameBox.IsEnabled = connected;
             SetupApplyNameButton.IsEnabled = connected;
 
-            if (!SetupRadioNameBox.IsKeyboardFocusWithin)
-            {
+            if (_setupNameEdited && !DraftBelongsTo(_setupNameFor, RadioIdentity(_rig)))
+                ForgetSetupNameEdit();
+
+            if (!SetupRadioNameBox.IsKeyboardFocusWithin && !_setupNameEdited)
                 SetupRadioNameBox.Text = connected ? _rig!.RadioNickname : string.Empty;
-                _setupNameEdited = false;
-            }
         }
 
         /// <summary>
@@ -419,7 +450,7 @@ namespace JJFlexWpf.Dialogs
                 ScreenReaderOutput.Speak(
                     Lexicon.Get("settings.radio.name.renamed_spoken", ("newName", newName)),
                     VerbosityLevel.Critical, interrupt: true);
-                _setupNameEdited = false;
+                ForgetSetupNameEdit();
                 RefreshRadioNameField(connected: true);
             }
             else
