@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Collections.Generic;
+using System.Threading;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
@@ -39,10 +41,15 @@ namespace JJFlexWpf
     /// where native libraries live; tests and the bench pass a path.
     /// </para>
     /// </remarks>
-    public sealed class DeepFilterNet3Engine : INeuralDenoiseEngine
+    public sealed class DeepFilterNet3Engine : IDenoiseEngine
     {
         /// <summary>The shipped file name (built as <c>df.dll</c> upstream, renamed).</summary>
         public const string LibraryFileName = "deepfilter.dll";
+
+        /// <summary>The attenuation limit's stops, in decibels: fine at the gentle end (Noel, 2026-10-17). 100 is shown as "unlimited".
+        /// The engine owns them (#1016): they used to live in DenoiseEngineCatalog, which needs the radio layer, so the noise bench
+        /// tool could not compile this file on its own. Declared before SettingDescriptors, which reads it during static initialisation.</summary>
+        public static readonly IReadOnlyList<double> LimitStops = new double[] { 0, 3, 6, 9, 12, 15, 18, 24, 30, 40, 60, 100 };
 
         /// <summary>Upstream's DeepFilterNet3 model archive, shipped beside the DLL unchanged.</summary>
         public const string ModelFileName = "DeepFilterNet3_onnx.tar.gz";
@@ -67,7 +74,9 @@ namespace JJFlexWpf
         private readonly string? _modelPath;
         private Api? _api;
         private IntPtr _state;
-        private float _attenLimitDb;
+        private sealed record Parameters(float Attenuation, float Beta);
+        private Parameters _pending;
+        private Parameters? _applied;
         private readonly float[] _in = new float[480];
         private readonly float[] _out = new float[480];
 
@@ -77,7 +86,7 @@ namespace JJFlexWpf
         public DeepFilterNet3Engine(float attenuationLimitDb = DefaultAttenuationLimitDb,
                                     string? libraryPath = null, string? modelPath = null)
         {
-            _attenLimitDb = attenuationLimitDb;
+            _pending = new Parameters(attenuationLimitDb, 0);
             _libraryPath = libraryPath;
             _modelPath = modelPath;
             Start();
@@ -100,24 +109,49 @@ namespace JJFlexWpf
         /// derived: <c>EngineLatencyTests</c> finds it by cross-correlation, and
         /// tools/nrbench reports the same 30.0 ms.
         /// </summary>
-        public int LatencySamples => (960 - FrameLength) + 2 * FrameLength;
+        public int LatencySamples => LatencyAtFrame(FrameLength);
+
+        /// <summary>The delay at a frame length, before an engine exists: the catalog's expected figure (Sprint 49 Track H2 bench round, item 4).</summary>
+        public static int LatencyAtFrame(int frameLength) => (960 - frameLength) + 2 * frameLength;
 
         /// <summary>Why <see cref="IsAvailable"/> is false, in plain words; empty when it is true.</summary>
-        public string UnavailableReason { get; private set; } = "";
+        public Unavailability Unavailability { get; private set; }
+        public string UnavailabilityDetail { get; private set; } = "";
+        public static IReadOnlyList<EngineSettingDescriptor> SettingDescriptors { get; } = new[] {
+            // Stops, not a step (Sprint 49 Track E): fine at the gentle end, where
+            // Noel heard the difference (2026-10-17), coarse above. 100 is spoken
+            // as "unlimited". A stored value between stops snaps to the nearest
+            // one on load (PcDenoiseSlot.RestoreSettings), never to the default.
+            new EngineSettingDescriptor("attenuation_limit_db", "audio.denoise.attenuation_limit_db", EngineSettingKind.Number,
+                new EngineSettingValue(9), 0, 100, 1, "audio.denoise.db", Stops: LimitStops),
+            new EngineSettingDescriptor("post_filter_beta", "audio.denoise.post_filter_beta", EngineSettingKind.Number,
+                new EngineSettingValue(0), 0, 0.05, 0.001, Advanced: true)
+        };
+        public IReadOnlyList<EngineSettingDescriptor> Settings => SettingDescriptors;
+        public EngineSettingValue GetSetting(string name) => name switch {
+            "attenuation_limit_db" => new EngineSettingValue(Volatile.Read(ref _pending).Attenuation),
+            "post_filter_beta" => new EngineSettingValue(Volatile.Read(ref _pending).Beta),
+            _ => throw new ArgumentException("Unknown setting", nameof(name))
+        };
+        public bool TrySetSetting(string name, EngineSettingValue value)
+        {
+            EngineSettingDescriptor? descriptor = null;
+            for (int i = 0; i < Settings.Count; i++)
+                if (Settings[i].Name == name) { descriptor = Settings[i]; break; }
+            if (descriptor == null || !descriptor.Accepts(value)) return false;
+            Parameters before, after;
+            do {
+                before = Volatile.Read(ref _pending);
+                float next = (float)value.Number;
+                if ((name == "attenuation_limit_db" ? before.Attenuation : before.Beta) == next) return true;
+                after = name == "attenuation_limit_db" ? before with { Attenuation = (float)value.Number }
+                    : before with { Beta = (float)value.Number };
+            } while (Interlocked.CompareExchange(ref _pending, after, before) != before);
+            return true;
+        }
 
         /// <summary>The DLL actually loaded, or the path that was tried.</summary>
         public string LibraryPath { get; private set; } = "";
-
-        /// <summary>Most the engine may take off, in dB (100 = unlimited). Applies live.</summary>
-        public float AttenuationLimitDb
-        {
-            get => _attenLimitDb;
-            set
-            {
-                _attenLimitDb = value;
-                if (_state != IntPtr.Zero) _api!.SetAttenLim(_state, value);
-            }
-        }
 
         /// <summary>The local SNR, in dB, the model reported for the most recent frame.</summary>
         public float LastFrameSnrDb { get; private set; }
@@ -128,22 +162,22 @@ namespace JJFlexWpf
         /// <summary>Sum of every reported per-frame SNR, for a mean.</summary>
         public double SnrSumDb { get; private set; }
 
-        /// <summary>Post-filter strength; 0 disables it (upstream default). Upstream suggests 0 to 0.05.</summary>
-        public void SetPostFilterBeta(float beta)
-        {
-            if (_state != IntPtr.Zero) _api!.SetPostFilterBeta(_state, beta);
-        }
-
-        public void ProcessFrame(ReadOnlySpan<float> input, Span<float> output)
+        public bool ProcessFrame(ReadOnlySpan<float> input, Span<float> output)
         {
             if (_state == IntPtr.Zero)
-                throw new InvalidOperationException("DeepFilterNet3 is not available: " + UnavailableReason);
+                throw new InvalidOperationException("DeepFilterNet3 is not available: " + UnavailabilityDetail);
             if (input.Length != FrameLength || output.Length != FrameLength)
                 throw new ArgumentException($"DeepFilterNet3 frames are exactly {FrameLength} samples.");
 
             // Copied in and out: the C signature takes a mutable input pointer,
             // and nothing outside this class should have to trust that it is
             // never written.
+            var pending = Volatile.Read(ref _pending);
+            if (!ReferenceEquals(pending, _applied)) {
+                _api!.SetAttenLim(_state, pending.Attenuation);
+                _api.SetPostFilterBeta(_state, pending.Beta);
+                _applied = pending;
+            }
             input.CopyTo(_in);
             float snr = _api!.ProcessFrame(_state, _in, _out);
             _out.AsSpan(0, FrameLength).CopyTo(output);
@@ -151,6 +185,7 @@ namespace JJFlexWpf
             LastFrameSnrDb = snr;
             SnrSumDb += snr;
             FramesProcessed++;
+            return true;
         }
 
         public void Reset()
@@ -180,7 +215,7 @@ namespace JJFlexWpf
 
             if (!File.Exists(lib))
             {
-                Unavailable($"{LibraryFileName} was not found at {lib}.");
+                Unavailable(Unavailability.LibraryMissing, $"{LibraryFileName} was not found at {lib}.");
                 return;
             }
 
@@ -188,14 +223,14 @@ namespace JJFlexWpf
             string? modelProblem = CheckModel(model);
             if (modelProblem != null)
             {
-                Unavailable(modelProblem);
+                Unavailable(Unavailability.ModelMissing, modelProblem);
                 return;
             }
 
             var api = Api.Load(lib, out string? loadProblem);
             if (api == null)
             {
-                Unavailable(loadProblem ?? $"{LibraryFileName} would not load.");
+                Unavailable(Unavailability.InitFailed, loadProblem ?? $"{LibraryFileName} would not load.");
                 return;
             }
             _api = api;
@@ -203,7 +238,7 @@ namespace JJFlexWpf
             IntPtr pathUtf8 = Marshal.StringToCoTaskMemUTF8(model);
             try
             {
-                _state = api.Create(pathUtf8, _attenLimitDb);
+                _state = api.Create(pathUtf8, Volatile.Read(ref _pending).Attenuation);
             }
             finally
             {
@@ -212,7 +247,7 @@ namespace JJFlexWpf
 
             if (_state == IntPtr.Zero)
             {
-                Unavailable("DeepFilterNet3 did not initialise its model.");
+                Unavailable(Unavailability.InitFailed, "DeepFilterNet3 did not initialise its model.");
                 return;
             }
 
@@ -222,16 +257,19 @@ namespace JJFlexWpf
                 // The buffers are sized for this model; a different one is a
                 // different pin and must be reviewed, not absorbed.
                 Stop();
-                Unavailable($"DeepFilterNet3 reported a {frame}-sample frame; this build expects {_in.Length}.");
+                Unavailable(Unavailability.InitFailed, $"DeepFilterNet3 reported a {frame}-sample frame; this build expects {_in.Length}.");
                 return;
             }
             FrameLength = frame;
-            UnavailableReason = "";
+            Unavailability = Unavailability.None;
+            UnavailabilityDetail = "";
+            _applied = null;
         }
 
-        private void Unavailable(string reason)
+        private void Unavailable(Unavailability reasonCode, string reason)
         {
-            UnavailableReason = reason;
+            Unavailability = reasonCode;
+            UnavailabilityDetail = reason;
             Trace.WriteLine("DeepFilterNet3Engine: unavailable: " + reason);
         }
 
@@ -308,51 +346,33 @@ namespace JJFlexWpf
             public float ProcessFrame(IntPtr st, float[] input, float[] output) => _process(st, input, output);
             public void Free(IntPtr st) => _free(st);
 
-            private static readonly object Gate = new();
-            private static string? _loadedPath;
-            private static Api? _loaded;
-
-            /// <summary>One handle per process: the library is never unloaded.</summary>
+            /// <summary>
+            /// One handle per process, through the shared loader (#1016, Sprint 49
+            /// Track S; NativeEngineLibrary). The checks and the two problems they
+            /// report are unchanged, in the same order: the file will not load,
+            /// then the file loads but lacks the C API. A handle refused for a
+            /// missing export is now freed rather than kept.
+            /// </summary>
             public static Api? Load(string path, out string? problem)
             {
-                lock (Gate)
+                problem = null;
+                var api = NativeEngineLibrary.TryLoad(path, "deepfilter", exports =>
                 {
-                    problem = null;
-                    if (_loaded != null && string.Equals(_loadedPath, path, StringComparison.OrdinalIgnoreCase))
-                        return _loaded;
-
-                    if (!NativeLibrary.TryLoad(path, out IntPtr h))
-                    {
-                        problem = $"{path} exists but would not load (wrong architecture, or a missing dependency).";
-                        return null;
-                    }
-
-                    var api = new Api();
-                    if (!Bind(h, "df_create", out IntPtr create)
-                        || !Bind(h, "df_get_frame_length", out IntPtr frame)
-                        || !Bind(h, "df_set_atten_lim", out IntPtr atten)
-                        || !Bind(h, "df_set_post_filter_beta", out IntPtr beta)
-                        || !Bind(h, "df_process_frame", out IntPtr process)
-                        || !Bind(h, "df_free", out IntPtr free))
-                    {
-                        problem = $"{path} loaded but does not export DeepFilterNet's C API.";
-                        return null;
-                    }
-                    api._create = Marshal.GetDelegateForFunctionPointer<CreateFn>(create);
-                    api._frame = Marshal.GetDelegateForFunctionPointer<GetFrameLengthFn>(frame);
-                    api._atten = Marshal.GetDelegateForFunctionPointer<SetFloatFn>(atten);
-                    api._beta = Marshal.GetDelegateForFunctionPointer<SetFloatFn>(beta);
-                    api._process = Marshal.GetDelegateForFunctionPointer<ProcessFrameFn>(process);
-                    api._free = Marshal.GetDelegateForFunctionPointer<FreeFn>(free);
-
-                    _loadedPath = path;
-                    _loaded = api;
-                    return api;
-                }
+                    var create = exports.TryBind<CreateFn>("df_create");
+                    var frame = exports.TryBind<GetFrameLengthFn>("df_get_frame_length");
+                    var atten = exports.TryBind<SetFloatFn>("df_set_atten_lim");
+                    var beta = exports.TryBind<SetFloatFn>("df_set_post_filter_beta");
+                    var process = exports.TryBind<ProcessFrameFn>("df_process_frame");
+                    var free = exports.TryBind<FreeFn>("df_free");
+                    if (create == null || frame == null || atten == null || beta == null || process == null || free == null) return null;
+                    return new Api { _create = create, _frame = frame, _atten = atten, _beta = beta, _process = process, _free = free };
+                }, out bool loaded);
+                if (api != null) return api;
+                problem = loaded
+                    ? $"{path} loaded but does not export DeepFilterNet's C API."
+                    : $"{path} exists but would not load (wrong architecture, or a missing dependency).";
+                return null;
             }
-
-            private static bool Bind(IntPtr h, string name, out IntPtr fn)
-                => NativeLibrary.TryGetExport(h, name, out fn);
         }
     }
 }

@@ -35,13 +35,17 @@ namespace JJPortaudio
     /// <see cref="RxPlaybackQueue"/>.
     /// </para>
     /// <para>
-    /// <b>What IS true is that the callback cannot catch up.</b> PortAudio sizes
-    /// the output buffer, so however far behind the queue falls, no callback can
-    /// write more than one buffer's worth — the drain rate is capped at exactly
-    /// the nominal rate and can never exceed it. Every millisecond of silence
-    /// inserted is therefore permanent: nothing anywhere plays faster afterwards
-    /// to reclaim it. That is the ratchet, and the only way to give any of it
-    /// back is to discard queued audio.
+    /// <b>What was true until Sprint 49 Track P2 is that a copying callback
+    /// cannot catch up.</b> PortAudio sizes the output buffer, so however far
+    /// behind the queue falls, no callback can write more than one buffer's
+    /// worth, and a callback that only COPIES drains at exactly the nominal rate.
+    /// That is still true of today's path (the CW monitor,
+    /// <c>JJFLEX_RX_PRIME_MS=0</c>, <c>JJFLEX_RX_CATCHUP=off</c>), where the only
+    /// way to give a backlog back is to discard it. With catch-up on, the
+    /// callback renders through the lag shifter (<see cref="RxLagShifter"/>),
+    /// which consumes slightly MORE than one buffer's worth per buffer it writes
+    /// by cutting whole periods and gap time, so late audio is played back
+    /// faster rather than thrown away (#473, ruled 2026-11-08; #873 phase 2).
     /// </para>
     /// <para>
     /// The arithmetic here is deliberately the same float expression
@@ -135,6 +139,41 @@ namespace JJPortaudio
         {
             _rxRateResolved = false;
             _rxRate = DefaultCallbacksPerSecond;
+        }
+
+        /// <summary>
+        /// Environment variable that sets the TRANSMIT capture's callback rate
+        /// for one launch (Sprint 49 Track H, item D), the bench's lever for
+        /// "try smaller callbacks": 10, 20, 50 or 100 measured against each
+        /// other without a rebuild. A testing lever like
+        /// <see cref="RxCallbackRateEnvironmentVariable"/>: never a setting,
+        /// never a UI toggle. Without it, the machine's own measurements decide
+        /// (Radios.TxCallbackRate).
+        /// </summary>
+        public const string TxCallbackRateEnvironmentVariable = "JJFLEX_TX_CALLBACKS_PER_SEC";
+
+        /// <summary>
+        /// The transmit callback rate the environment sets for this launch, or
+        /// null when it sets none (or sets something unusable, which is traced).
+        /// Read every time it is asked: it is asked once per stream open.
+        /// </summary>
+        public static int? ConfiguredTxCallbacksPerSecond() => ParseTxCallbackRate(ReadTxVariable());
+
+        private static string ReadTxVariable()
+        {
+            try { return Environment.GetEnvironmentVariable(TxCallbackRateEnvironmentVariable); }
+            catch { return null; }
+        }
+
+        /// <summary>The parse, apart from the environment, for tests: a whole number 1 to 100, or null.</summary>
+        public static int? ParseTxCallbackRate(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            if (int.TryParse(raw.Trim(), out int rate) && rate >= 1 && rate <= 100) return rate;
+            JJTrace.Tracing.TraceLine("AudioBuffering: " + TxCallbackRateEnvironmentVariable + "=\"" + raw
+                + "\" is not a whole number of callbacks a second between 1 and 100; ignored",
+                System.Diagnostics.TraceLevel.Error);
+            return null;
         }
 
         /// <summary>

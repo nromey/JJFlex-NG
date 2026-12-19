@@ -57,6 +57,28 @@ public sealed class RefusedTuneArrivalTests
                 FreqOutHandlers.RefusedTuneSpeech(other, VerbosityLevel.Terse));
     }
 
+    /// <summary>
+    /// #1444, repair round nine: a jump or a 60 m stop that would move the
+    /// transmit slice to another band while an Audio Check holds the
+    /// transmitter says the check's own sentence, and a memory recall is refused
+    /// at its door before any landing is promised.
+    /// </summary>
+    [Fact]
+    public void A_jump_refused_while_a_check_holds_the_transmitter_says_the_checks_sentence()
+    {
+        AssertWindowless();
+        var held = FreqOutHandlers.RefusedTuneSpeech(FlexBase.TuneRefusal.CheckHoldsTransmitter, VerbosityLevel.Terse);
+        Assert.True(held.Beep);
+        Assert.False(held.Arrived);
+        Assert.Equal(Lexicon.Get("audio.tune.not_during_check"), held.Sentence);
+
+        string window = Source("JJFlexWpf", "MainWindow.xaml.cs");
+        int door = window.IndexOf("ZeroPowerDoors.RefuseBandChangeWhileCheckHolds(RigControl, \"memory recall\")", StringComparison.Ordinal);
+        int landing = window.IndexOf("_pendingRecall = new Radios.PendingRecall(", StringComparison.Ordinal);
+        int recall = window.IndexOf("RigControl.RecallMemory(mem)", StringComparison.Ordinal);
+        Assert.True(door > 0 && door < recall && recall < landing, "the memory recall's door is asked first");
+    }
+
     [Fact]
     public void The_refusal_reads_the_cause_the_radio_recorded_at_the_set()
     {

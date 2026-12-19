@@ -227,6 +227,12 @@ namespace Radios
             if (slc == null) return false;
             // Can't remove the active or transmit slice.
             if ((slc == VFOToSlice(RXVFO)) | (CanTransmit & (slc == VFOToSlice(TXVFO)))) return false;
+            // Nor the slice an Audio Check's transmit route is on, while the check
+            // holds the transmitter (#1444, repair round eight): refused here and
+            // said, and asked again when the queued close runs.
+            if (RefusedWhileCheckHolds("slice-removal",
+                    new CheckPowerClaim.PowerRoute.Change(null, null, null, slc.Index, null, null, RouteRemoved: true)))
+                return false;
 
             Panadapter pan = slc.Panadapter;
 
@@ -239,7 +245,13 @@ namespace Radios
             _pendingRemovals++;
             q.Enqueue((FunctionDel)(() =>
             {
-                slc.Close();
+                // Noticed as it is sent (#1444, repair round six): a check whose
+                // route is on this slice is broken here, whatever was true when
+                // the removal was asked.
+                // Refused there (repair round eight): neither the slice nor its
+                // panadapter is closed, for closing the panadapter removes the
+                // slice too.
+                if (!CloseSliceNoticed(slc, "removing a slice")) { _pendingRemovals--; return; }
                 pan.Close();
                 _pendingRemovals--;
                 if (!await(() => mySliceRemoved, 3000))

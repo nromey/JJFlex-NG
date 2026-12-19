@@ -81,8 +81,17 @@ public sealed class UnifiedTakesContractTests
         _ => throw new Xunit.Sdk.XunitException("No evidence for " + key)
     };
 
-    private static string Take(string root, TakeSetup.SetupSource source) =>
-        UnifiedTakeFixtures.AudioTake(root, facts: TakeSetup.Snapshot(source).ToDictionary(f => f.Key, f => (string?)f.Value));
+    /// <summary>
+    /// A new take's header as a producer writes it: the snapshot, then the
+    /// power's route, unit and ceiling beside it (#1444, repair round six,
+    /// <see cref="TakePowerFacts"/>), here an amplifier at the 100 W scale.
+    /// </summary>
+    private static string Take(string root, TakeSetup.SetupSource source)
+    {
+        var facts = TakeSetup.Snapshot(source).ToList();
+        TakePowerFacts.WriteInto(facts, TakePowerFacts.For(false, source.RfPower, PowerScale.Standard, false));
+        return UnifiedTakeFixtures.AudioTake(root, facts: facts.ToDictionary(f => f.Key, f => (string?)f.Value));
+    }
 
     [Fact]
     public void Every_registered_field_is_stored_by_a_new_take_and_named_when_it_alone_changes()
@@ -130,8 +139,12 @@ public sealed class UnifiedTakesContractTests
         string source = File.ReadAllText(Path.Combine(RepoRoot(), "Radios", "FlexBase.Listenback.cs"));
         // mic-boost and mic-bias are new with Unified takes and recorded by
         // playback takes only; an old header's absence reads as unknown.
-        foreach (var field in TakeSetup.Registered.Where(f => f.Key is not ("mic-boost" or "mic-bias" or "tx-equalizer")))
+        // rf-power is written with its route and unit by TakePowerFacts
+        // (#1444, repair round six), not as a bare dictionary entry.
+        foreach (var field in TakeSetup.Registered.Where(f => f.Key is not ("mic-boost" or "mic-bias" or "tx-equalizer" or "rf-power")))
             Assert.Contains("[\"" + field.Key + "\"]", source, StringComparison.Ordinal);
+        Assert.Contains("TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, radio.RFPower))", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("[\"rf-power\"] =", source, StringComparison.Ordinal);
         Assert.Contains("Event(\"tx-equalizer\"", source, StringComparison.Ordinal);
         Assert.Contains("TakeSetup.TxEqualizerRecord(", source, StringComparison.Ordinal);
         Assert.Equal(1, CountOf(source, "GetTxEq()"));

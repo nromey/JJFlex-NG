@@ -322,11 +322,13 @@ namespace Radios.Tests
             Assert.Equal(1, Count(src, "_standaloneTx = BuildStandaloneTx();"));
 
             string proc = MethodBody(src, "private void remoteAudioProc(long run)");
-            int open = proc.IndexOf("opusInputAvailable = opusInputChannel.PortAudioStream.OpenOpus(", StringComparison.Ordinal);
+            // Sprint 49 Track H2 opens the microphone through OpenTxCaptureAt, the one
+            // transmit open path; re-anchored at the trial merge of Sprint 49 (2026-12-12).
+            int open = proc.IndexOf("opusInputAvailable = micStream != null;", StringComparison.Ordinal);
             Assert.True(open > 0, "the microphone's open has moved; re-anchor this rule");
             int failed = proc.IndexOf("if (!opusInputAvailable)", open, StringComparison.Ordinal);
-            // The success branch's first comment marks where the failure branch ends.
-            int opened = proc.IndexOf("Always log what the transmit stream actually opened as", failed, StringComparison.Ordinal);
+            // The setup's closing trace marks where the failure branch ends.
+            int opened = proc.IndexOf("remoteAudioProc:Opus Input Channel setup", failed, StringComparison.Ordinal);
             int build = proc.IndexOf("_standaloneTx = BuildStandaloneTx();", StringComparison.Ordinal);
             Assert.True(failed > open && build > failed && build < opened,
                 "the standalone path is built somewhere other than the microphone's failed open — "

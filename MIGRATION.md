@@ -289,6 +289,13 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       resumes. The app marks its own unkey there, so the radio's first receive
       report after the bytes left is never dated before them. Keep it with
       `Delivered`, marked "item 22".
+    - **The app reads FlexLib's privates by reflection here (recorded
+      2026-12-18, repair round fourteen).** `Radios/FlexBase.MoxPutBack.cs` reads
+      `_moxReports`, `_reportedCacheSync`, `_mox`, `_interlockState` and
+      `_txClientHandle` from `Radio`; `MoxPutBackTests` fails if any is renamed.
+      Since item 35 the `Mox` setter puts back its own refused value itself, so
+      the put-back mostly finds nothing to do, and raises nothing when it does
+      nothing.
     - **When it could be removed.** If FlexLib's setters stop skipping equal values
       for commands, or offer an always-send variant.
 
@@ -419,6 +426,13 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     - **Re-apply after an upgrade.** Merge, never blind-copy. Each adapter's write
       must take the gate after `AdmitWrite` and before its writer, ask
       `AdmitAtTheBytes` under it, and report to the pin only after releasing it.
+    - **The check key's mark lives inside its question at the bytes (recorded
+      2026-12-18, repair round fourteen; done in round eleven).** An Audio Check's
+      key is marked admitted inside its own `AtTheBytes` question
+      (`FlexBase`'s `claimAtTheBytes`, after `CheckPowerClaim.CommitKeyAtTheBytes`),
+      under this gate, so the reports the radio sent while the key waited are
+      never read as its carrier. Since item 35 the same key also carries its
+      claim as `CommandWriteAuthority`, so the line's admission passes it.
     - **When it could be removed.** If FlexLib serializes its own command writes
       and offers a conditional write asked at the moment of writing.
 
@@ -627,6 +641,556 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     and its neighbours. **Numbering:** it was 31 on the tiers branches and
     became 33 at the merge (2026-11-24), because main's PG-XL item already held
     31; `sprint49/integration`'s own 21 takes the next free number, 34.
+
+34. **Slice noise levels in status (2026-11-11, Sprint 49 Track E follow-up,
+    #1012)**: keep the three comment-marked cases in `Slice.StatusUpdate` in
+    `FlexLib_API/FlexLib/Slice.cs`: `nrl_level`, `anfl_level` and `nrs_level`.
+    The radio sets Legacy NR's level with `lms_nr_level`, Legacy Auto-Notch's
+    with `lms_anf_level` and Spectral NR's with `speex_nr_level`, and reports
+    them back in ordinary slice status under the shorter keys (read from a
+    FLEX-8600 on 2026-11-08). Stock FlexLib has no case for the reported keys,
+    so they fell to "Key not parsed" and its cache held only what this client
+    last wrote. Each case does exactly what the neighbouring `nr_level` and
+    `anf_level` cases do: parse 0 to 100, set the private field (`_nrl_level`,
+    `_anfl_level`, `_nrs_level`) and raise `PropertyChanged` for `NRL_Level`,
+    `ANFL_Level` or `NRSLevel`. **They must never assign the public properties:
+    those setters send `slice set` to the radio, so every status line would
+    write back.** NR Filter's level (`nrf_level`) is not reported (an 8600
+    answers it "Bad field") and gets no case. Ruled by Noel 2026-11-09 15:42
+    (S5, "yes") as an exception to "never edit vendored FlexLib" for these
+    three cases only. With them, JJ Flexible follows the radio for those three
+    levels instead of holding a saved intent (ruled 2026-11-11 20:30, S12).
+    Purely additive: no vendor line changes, so a 3-way merge cannot conflict,
+    but a wholesale copy of `Slice.cs` drops them silently and the three levels
+    read 0 again. `Radios.Tests` `SliceNoiseLevelStatusTests` fails if they go.
+    Remove if a later FlexLib release parses these keys itself.
+
+35. **One admission at the bytes for every command line (2026-12-18, Sprint 49
+    repair round fourteen, #1444, the S4 ruling, Route A)**. Ruled by Noel
+    2026-12-18: *"yes A, and it wouldn't be the only time we've fixed flexlib.
+    When we integrate flexlib new versions, we'll check all of our changes and
+    make sure that it all works/codex is also happy."* The approval covers
+    three things and nothing else: the admission at the bytes, its outcome
+    plumbing, and the optimistic setters' outcome. Repair round fifteen added
+    two more under the same ruling: one grammar for stop and start, and each
+    send's outcome scoped to that send. Repair round seventeen added one more:
+    FlexLib marks a slice's and a transverter's lifetime boundary itself (see
+    "The lifetime boundary" below). Repair round eighteen added one more:
+    FlexLib records which of a slice's safety fields the radio has positively
+    reported (see "Positive evidence" below). Every line is comment-marked "JJFlex
+    patch (MIGRATION.md item 35)". Numbered 35 because 34 was the last item on
+    this branch.
+    - **What it is.** Every command line FlexLib writes through its TCP or TLS
+      adapter is asked ONE question under the adapter's write gate (item 25),
+      immediately after the pin's own question at the bytes and immediately
+      before the writer. The app answers it. Until this round an Audio Check's
+      hold was asked at each road's send and again at its queued run, so a write
+      already past those questions and waiting at the gate went out under a
+      claim that opened while it waited. Codex's thirteenth recheck showed three
+      such histories (Home's Tune ON, the automatic tuner's `atu start`, a
+      memory recall). Now nothing reaches the radio past the hold.
+    - **Files and symbols, in `FlexLib_API/FlexLib/`:**
+      - `CommandConnection.cs`: the `CommandLine` struct (the decoded line: `C`
+        or `CD`, the decimal sequence, `|`, the command; its connection, its
+        authority, whether it is urgent, whether it is an unkey of the caller's
+        own carrier, and the sending thread, all captured on the calling thread
+        before any await; `IsStop`, `StopCommand`, `IsCompound`,
+        `GoesWhateverTheAnswer`, `FramingLength` and the internal `Ticket`), the
+        `CommandLineAdmission` delegate, `CommandLineOutcome`,
+        `CommandWriteAuthority` (`Grant`, `Current`), and since round fifteen
+        `CarrierCommand`, `CommandGrammar` (`Of`, `IsCompound`),
+        `CommandLineOutcomeScope`, `FirstLineWatch` and `CommandLineTicket`. In
+        `CommandCommunicationBase`: `LineAdmission` (the one registration),
+        `LineFor` (which binds the write's ticket), the overload
+        `AdmitAtTheBytes(CommandWritePin?, in CommandLine, out string?)`, the
+        sender's scope (`BeginLineOutcome`, which returns a
+        `CommandLineOutcomeScope`, and `TakeLineOutcome(scope, out why)`, with
+        the parameterless `TakeLineOutcome(out why)` closing the innermost),
+        `WatchFirstLine` (which returns a `FirstLineWatch`), and
+        `ReportNotWritten`. `ReportRefusal`, `ReportWrite`, `ReportNotWritten`
+        and `AdmitWrite` all take the line (`in CommandLine`) and tell its
+        ticket; `AdmitWrite`'s three refusals tell it before the pin's callback
+        runs. `NoteLineOutcome` and the static `FirstLineOutcome` are gone.
+      - `TcpCommandCommunication.cs` (`Write`, `WriteAsync`) and
+        `TlsCommandCommunication.cs` (`Write`): `var line = LineFor(...)` before
+        `AdmitWrite`, the new `AdmitAtTheBytes` under the gate, and a connection
+        with no writer reported through `ReportNotWritten`, since no byte went.
+        TLS also reports a client with no writer while its session still reads
+        Connected as not written, through `SslClientTls12.TryWrite(string, out
+        string?, out bool noWriter)` (round fifteen; the two-argument
+        `TryWrite` is kept and calls it).
+      - `Radio.cs`: the internal `SendCommand(int, string, out string)` and
+        `SendCommand(string, out string)`, which return 0, trace "(not sent:
+        ...)" and count no bytes when the line was refused before any byte went;
+        the public `SendReplyCommand(ReplyHandler, string, out string)`; the
+        `_replyTable` entry removed when the send returns 0; `SendCommandAsync`
+        finishing with `CommandNotSentException` (a local refusal, never a
+        firmware code); the static `CommandNotSent` event, raised after the gate.
+        The optimistic setters: `Mox`, `TXTune`, `ProfileGlobalSelection`,
+        `ProfileTXSelection` and `ProfileMICSelection` (with
+        `_profileSelectionSync`, the three report counts taken in
+        `UpdateProfileListSelection`, and `PutProfileSelectionBack`).
+      - `Xvtr.cs`: `MaxPower` with `_maxPowerSync` and `_maxPowerReports`,
+        counted in `StatusUpdate`.
+      - `Slice.cs`: `Freq` with `_freqSync` and `_freqReports`, counted in
+        `SetFreqReply`, `AcceptTuneReply` and `StatusUpdate`'s `RF_frequency`.
+    - **The app's half** is `Radios/FlexBase.CommandLineHold.cs`:
+      `InstallCommandLineHold` (the one registration, made by the first
+      `CheckPowerClaim`), `CommandLineHoldRefusal` (the fast path) and
+      `CommandLineHeldRefusal` (the held path), reading only snapshots that
+      `CheckPowerClaim` publishes outside the gate (`HoldRules`, its slice and
+      transverter rosters, the published claims and check keys).
+      `FlexBase.IsCarrierStart` and `FlexBase.IsRawTuneStart` read the same
+      grammar as FlexLib's `CommandLine.StopCommand` (round fifteen).
+    - **One grammar for stop and start (repair round fifteen, Codex's
+      eighteenth recheck, blocking 1).** Until round fifteen `StopCommand` and
+      `IsCarrierStart` were two tokenizers, and the vendor's own
+      `cw key immediate 0` (`Radio.CWKeyImmediate(false)`) was read as a start
+      by both, so it was refused while a check held. Now `CommandGrammar.Of`
+      reads every command as `Stop`, `Start` or `Other`, and the fast path,
+      the held path, the app's catch, FlexLib's catch when an admission throws,
+      and the app's start decision all ask it. A value word `off`, `0` or
+      `false` is off; anything else, missing or unreadable included, is on, so
+      an unreadable carrier verb is held. Each OFF spelling FlexLib builds, with
+      the vendor method that builds it:
+      - `xmit 0`: `Radio.Mox = false`, `Radio.SendMoxOff`.
+      - `transmit tune 0` (and the `tune=0` form): `Radio.TXTune = false`,
+        `Radio.SendTuneOff`.
+      - `atu bypass`: `Radio.ATUTuneBypass`.
+      - `cw key 0 time=... index=... client_handle=...`: `Radio.CWKey(false, ...)`.
+      - `cw ptt 0 time=... index=... client_handle=...`: `Radio.CWPTT(false, ...)`.
+      - `cw key immediate 0`: `Radio.CWKeyImmediate(false)`.
+      - `cwx clear`: `CWX.ClearBuffer`.
+      - `cwx erase N` and `cwx erase N M`: `CWX.Erase(int)` and `CWX.Erase(int, int)`.
+      - `transmit set inhibit=1`: `Radio.TXInhibit = true`.
+      - `transmit bandset N inhibit=1`: `TxBandSettings.IsPttInhibit = true`.
+      Each ON spelling: `xmit 1` (`Radio.Mox = true`), `transmit tune 1`
+      (`Radio.TXTune = true`), `atu start` (`Radio.ATUTuneStart`),
+      `cw key 1 ...` and `cw ptt 1 ...` (`Radio.CWKey(true, ...)`,
+      `Radio.CWPTT(true, ...)`), `cw key immediate 1`
+      (`Radio.CWKeyImmediate(true)`), `cwx send "..."` and `cwx send "..." N`
+      (`CWX.Send`), `cwx insert ...` (`CWX.Insert`), `cwx macro send N`
+      (`CWX.SendMacro`), and `tgxl autotune handle=...` (`Tuner.AutoTune`,
+      read as a start because it needs the interlock ready and the transmit
+      antenna on the tuner's port, so it asks the radio for a tune carrier).
+      `atu clear`, `atu set ...`, `cwx delay`, `cwx wpm`, `cwx qsk_enabled`,
+      `cwx macro save`, other `cw` verbs and other `tgxl` verbs are neither.
+    - **One command per line (round fifteen, blocking 3).** A line carrying a
+      line break inside it (after its own ending is taken off) is COMPOUND,
+      and it is judged as a whole before any exemption, in the app's path and
+      FlexLib's catch alike. While a check holds, a compound line goes only
+      when every command in it is a stop (`CommandGrammar` classifies each
+      one as a stop); anything else in it is refused, whether or not the line
+      is urgent or an unkey (`CommandLine.GoesWhateverTheAnswer`). The reason: a stop is exempt because ending a
+      carrier is always safe, and that never vouches for a second command
+      written with it, so `cw key 0 ...\nC81|xmit 1` cannot ride the stop
+      through. Outside a hold a compound line is never refused: the holder
+      check comes first. No FlexLib producer builds one except where user text
+      carrying a line break is embedded in a command (CW text, a memory or
+      profile name).
+    - **The rosters' lifetime (round fifteen, blocking 2).** A claim's slice
+      and transverter rosters are held by reference: the open claim holds
+      them from its opening, and each check key of its holds them for as long
+      as it is in the early-return set (`s_lineKeys`), from
+      `NoteKeyPowerClaim` to its retirement, its OFF, or a connection change.
+      The last holder to settle retires the subscriptions. Until round fifteen
+      the claim's close unsubscribed them while its written key still held,
+      so the bytes read a frozen roster for the rest of the key's life. The
+      setter's `DriveInForce` and the question at the bytes read one drive
+      (`DriveFromRoster`), so they cannot disagree about whether a transverter
+      exists. A transverter missing from the roster is judged by the radio's
+      settled word on the current object only (round sixteen, below): a
+      lowering at or under that word, lowered by every other drive in flight,
+      goes; a raise, or any drive with no such word, is refused. Until round
+      sixteen it was judged by the connection's evidence for the index alone,
+      which a removed transverter's word, or the line's own pending record,
+      could satisfy. A slice tune of an
+      index missing from the roster is refused while held, since its
+      designation and band are unknown. FlexLib puts a new slice in its list
+      with a `SliceList` property change (`Radio.AddSlice`) before
+      `SliceAdded`, which waits for its panadapter, and the roster follows
+      both. Since round seventeen a slice in the roster is read only once its
+      first status has been applied, and never half way through a status (see
+      "The lifetime boundary" below), so a tune written before FlexLib has
+      applied the slice's first status is refused too.
+    - **The evidence's lifetime (repair round sixteen, Codex's nineteenth
+      recheck).** Round fifteen's rule above for a transverter missing from
+      the roster read the connection's drive evidence by index alone, and
+      that evidence outlived the object: `TransverterDriveEvidence.Received`
+      dropped nothing on `in_use=0`, so a removed transverter's +5 authorised
+      a +2 to an index with nothing there, and a drive sent through
+      `FlexBase.SendReplyCommandRecorded` was authorised by its own pending
+      entry, recorded before its bytes. Now:
+      - **The radio's word belongs to one object.** A status line carrying
+        `in_use=0` ends the evidence for that index
+        (`TransverterDriveEvidence.Removed`, `SliceTuneEvidence.Removed`): the
+        last word goes, and the removal's place in `EvidenceOrder` is kept
+        (`Drive.RemovedAt`, `Tunes.RemovedAt`). A reply to a drive or tune
+        recorded before that place never becomes the word on whatever object
+        holds the index next; refused, it is dropped. A connection change
+        starts a new book, as before.
+      - **Our writes in flight outlive the removal, as lowerers only.** A
+        drive or tune of ours still unresolved is a command to an index, and
+        the radio runs it on whatever object holds the index when it arrives,
+        so it still lowers every drive bound read for that index and is still
+        one more band the slice there may be on. It never authorises anything.
+        So the evidence is keyed by index plus the place of the last removal,
+        not cleared at it: clearing would drop a write the radio may yet run on
+        the re-created object, and leave the bound above it.
+      - **A transverter missing from the roster is judged by the radio's
+        settled word on the current object only**
+        (`TransverterDriveEvidence.Snapshot.SettledBound`): its status since
+        the last removal, or a drive of ours recorded since then that its reply
+        accepted, lowered by every other pending drive. With no such word every
+        drive to it is refused while held, a lowering included: there is
+        nothing on the air to lower. A refused lowering never leaves a carrier
+        up, because every stop goes whatever the hold says (guarantee 1).
+      - **A line's own record never authorises it.** The recorded send hands
+        its drive's token to its own line as `CommandWriteAuthority`
+        (`FlexBase.RecordedLine`, carrying any authority already granted on
+        the thread), and the question at the bytes reads every bound without
+        that entry (`CheckPowerClaim.RefusalAtTheBytes` with the own token).
+        Other pending entries still lower the bound.
+      - **A memory recall** in flight when a slice is removed stays open for
+        that index unless its own yes had already arrived: it may yet run on a
+        slice created at the index. Until round sixteen any removal settled it.
+      - **A drive queued from a transverter removed before its bytes** is
+        judged at the bytes against the roster and the evidence as they stand
+        then: the roster follows FlexLib's `XvtrRemoved`, raised synchronously
+        by `Radio.RemoveXvtr` while the removal's status is parsed.
+      - **FlexLib's parser reads a status line before the books do.** `Radio`
+        subscribes to the transport's `DataReceived` at connect, before
+        `InterlockReports.Watch`, and both run in `PublishData` under
+        `ConnectionSync`; the question at the bytes takes no lock. So a claim's
+        roster drops a removed transverter before the drive book reads the
+        removal, and a drive reaching its bytes in between saw no transverter
+        and the dead word. Round sixteen ended the book's word from the claim's
+        `XvtrRemoved` handler; that closed the window only for subscribers
+        after the claim's, and the rig's own handler runs first (Codex's
+        twentieth recheck). Since round seventeen the word ends in FlexLib's
+        parse of the removal itself, and the claim's handler only refreshes
+        the roster (below). The slice book needs no such step: a slice missing
+        from the roster, or ended, is refused while held, and a stale word is
+        one more conjunct of the band gate.
+    - **The lifetime boundary (repair round seventeen, Codex's twentieth
+      recheck).** The check at the bytes reads the claim's rosters and the
+      evidence books lock-free, while FlexLib changes its lists and raises
+      its events in the middle of its own parse and the app's records catch
+      up afterwards. Two windows were proven: a new slice was published
+      (`SliceList`) before its first status was applied, reading as a receive
+      slice at 0 MHz, so a tune of any band passed; and a removed
+      transverter's word still authorised a drive in every `XvtrRemoved`
+      subscriber that ran before the claim's, the rig's own included. The
+      class, not the two instances, is closed by FlexLib marking the boundary
+      where it happens, and the app reading anything short of a settled,
+      living object as unknown, which is refused while held exactly like an
+      index the roster does not hold. Outside a hold nothing changes.
+      - **`Slice` (`Slice.cs`):** `StatusSequence` (odd while any status is
+        being applied, a seqlock), `StatusBeingApplied` (a count of the
+        statuses running, so a status applied from a subscriber inside
+        another, or on another thread, keeps it set), `FirstStatusPending`
+        (set by `Radio.ParseStatus` for a slice it is creating, BEFORE
+        `AddSlice` publishes it; cleared once its first status has been
+        applied, unless that line was a `waveform_status`, which the vendor
+        applies to no field), and
+        `LifeEnded` (set by `Radio.RemoveSlice` and `RemoveAllSlices` under
+        the list's lock BEFORE the slice leaves the list). The vendor's
+        `StatusUpdate` body is now `StatusUpdateCore`; `StatusUpdate` (and,
+        since round eighteen, `StatusUpdateFromRadio`, both through one
+        private body) marks the span around it and runs the vendor's readiness check
+        (`CheckReady`, which raises `SliceAdded`) after the span, as it
+        always ran last. A `waveform_status` line still skips the readiness
+        check, as the vendor's early `return` did.
+      - **`Xvtr` (`Xvtr.cs`):** `LifeEnded`, set (`EndLife`) by
+        `Radio.ParseStatus` the moment it parses `in_use=0` for an index it
+        holds, and by `Radio.RemoveXvtr` under the list's lock (`Disconnect`),
+        BEFORE the object leaves the list and before any `XvtrRemoved`
+        subscriber runs.
+      - **`Radio` (`Radio.cs`):** the static hook `XvtrLifeEnding`
+        (`Action<Radio, CommandConnection, int>`), told on the parsing thread
+        with the connection the status arrived on, right after the object is
+        ended and before it leaves the list, and also for an index the list
+        does not hold; a hook that throws is traced and never stops the
+        parse. The app's one registration
+        (`TransverterDriveEvidence.InstallLifetimeHook`, installed by the
+        book's first use, so before any word can be recorded in it, claim or
+        no claim, and again harmlessly by `InterlockReports.Watch`) ends
+        the drive book's word there (`TransverterDriveEvidence.Removed`). That
+        is the ONE place the word ends: the claim's `XvtrRemoved` handler no
+        longer ends it, and the book's own reading of `in_use=0` (`Received`)
+        is not a report and does nothing.
+      - **The app's reading.** `CheckPowerClaim.SettledRead` reads a slice
+        only when no status is being applied, its first status has been
+        applied and its life has not ended, and only if none of that changed
+        while it read, so every reading is one coherent status; it retries a
+        few times without yielding or waiting, and a status being applied on
+        the asking thread (a subscriber inside the parse) is refused. It is
+        used for the slice tune at the bytes
+        (`TransmitSliceTuneAtTheBytes`), the route slice's antenna and
+        designation, and every other slice's designation and owner in the
+        key's own pin question (`RouteRefusalNow`, `DesignationRefusalNow`).
+        `DriveFromRoster` skips an ended transverter, and while the roster
+        still holds one at the index it reads the index as unknown, not by
+        the book: the object is ended before its word is, so neither the dead
+        cache nor a word that has not ended yet can authorise. The route's
+        rules carry the route's slice object (`HoldRules.RouteObject`), so a
+        command to the route's index is the check's route only while that
+        object lives.
+      - **Noel's three conditions hold.** Nothing here takes a lock, waits or
+        speaks: the marks are a volatile flag and an interlocked counter, and
+        the reading is lock-free (guarantee 2). Every stop still goes
+        whatever the answer (guarantee 1), and a line refused for an unknown
+        object reaches its sender exactly as any other refusal (guarantee 3).
+      - **What an unknown object costs.** A tune or a drive written to a
+        slice or transverter whose status is mid-parse, or before its first
+        status, is refused while held; it is microseconds on the parse thread.
+        A key whose route slice, or any other slice, is mid-status at that
+        instant is refused too, the check's own key included: the conservative
+        direction. Round seventeen read any applied first status as the
+        radio's word, whatever keys it carried; that was wrong (Codex's
+        twenty-first recheck, below), and since round eighteen a settled
+        status is necessary but not enough: each field the hold reads must
+        also have been reported.
+    - **Positive evidence (repair round eighteen, Codex's twenty-first
+      recheck).** A slice's safety field is known only when the radio has
+      positively reported THAT KEY in the object's life; anything else is
+      unknown, and an unknown field is refused while held, exactly as an
+      unknown object is. Outside a hold nothing changes.
+      - **Why.** FlexLib's `Slice` holds a default in every field until the
+        radio reports its key (receive, 0 MHz, no antenna, owner 0), and the
+        radio's first line for a slice is often partial. The 8600 bench of
+        2026-11-08 (`control-hold.log`, 08:24:48.674): slice 0's first line
+        carried mode, filter and AGC only, three more partial lines followed,
+        and the full line with `tx=1`, `RF_frequency`, `client_handle` and
+        `txant` came 19 ms later. Four `probe999` captures began with
+        `pan=0x40000000 mode=CW qsk=1 tx=1`, no frequency, owner or antenna,
+        and the full line came 5 to 7 ms later. Round seventeen counted the
+        first applied line as known, so a default was read as the radio's
+        word: a cross-band tune of a slice about to be designated transmit
+        passed, and so did the key's route question. Two more forms of the
+        same mistake: a status a subscriber interrupts part-way leaves some
+        keys applied and later ones not, with the depth back at zero; and
+        `StatusUpdateCore` returns normally for a line whose keys it ignored
+        or could not parse.
+      - **Where it lives: FlexLib (Route A), on the object.** `Slice.Reported`
+        (`SliceReported` flags: `Designation` for `tx`, `Frequency` for
+        `RF_frequency`, `TransmitAntenna` for `txant`, `Owner` for
+        `client_handle`), in `Slice.cs`. The evidence is built from the
+        line's parsed key-value pairs (`Slice.ReportedBy`, which reads them
+        exactly as the vendor's body does: the same split, key match and
+        validity tests, nothing after a `waveform_status` word), never from
+        the object's fields after its subscribers ran. Not the app's books:
+        they read the line after FlexLib's parse, so they cannot know what the
+        object holds while the parse runs, and the check reads the object.
+      - **When it changes.** Only inside the status sequence's odd span, so a
+        settled reading sees the evidence and the fields of one status. A
+        line `Radio.ParseStatus` delivered (`Slice.StatusUpdateFromRadio`)
+        adds the fields it carried once the WHOLE line has been applied. A
+        line a subscriber interrupts clears the fields it carried, whatever
+        its source: the object may hold any mix of its old and new values for
+        them, so neither "all recorded" nor "not counted" would be true of the
+        object (the brief allowed either; the first would read a half-applied
+        field as reported, the second would leave the earlier report's bit on
+        a field the line may have changed). A new object starts with none, so
+        a slice re-created at an index starts unknown.
+      - **What is not a report.** The optimistic setters (`TXAnt`,
+        `IsTransmitSlice`, `Freq`'s after-write cache), `AcceptTuneReply`, and
+        a status applied by a caller outside the parser (the public
+        `Slice.StatusUpdate`: `FlexLibRestoreCache.Accept` after a success
+        reply, the repeater offset) change values and never make a field
+        known. Round fourteen's recorded limits on the setters stand; their
+        caches are still read (as values, under known bits), which is the
+        conservative side for the designation round six relies on.
+      - **The app's reading.** `CheckPowerClaim.SettledRead` now takes the
+        fields it needs and always needs the designation; a field needed only
+        on one branch is tested inside the reading against the same settled
+        `Reported`. The slice tune at the bytes needs the designation, and for
+        a transmit slice the frequency. The route slice needs its designation
+        AND its transmit antenna for the route to count as asserted. Another
+        slice needs its designation; designated transmit, it is another
+        client's only with its owner reported too (on top of round seven's
+        rule: the owner book and the object's handle agree).
+      - **The snapshot, considered and not built.** Codex suggested an
+        immutable per-object snapshot of the known fields, published at the
+        end of each status, read instead of spinning on the sequence. It is
+        not at least as safe, so the sequence stays. (1) Published at the
+        end, a subscriber inside the parse reads the previous word while
+        reacting to the new line: round seventeen's half-applied test (a
+        receive slice whose line moves it to 7.1 and designates it transmit,
+        asked at `Freq` for a 21.2 tune) would pass, judged by a word the
+        line in hand already contradicts. That is not the network race; the
+        command is caused by the status. (2) The hold reads FlexLib's values
+        with the optimistic setters' caches in them on purpose (round six: a
+        designation in flight through FlexLib's own setter reads as
+        transmit), and a snapshot of reported values drops that. (3) The
+        snapshot's publication order is not the object's application order
+        under a nested or overlapping status (Codex's own control builds
+        exactly that: the object ends designated, the last line begun said
+        receive). A snapshot published at the START of a line and conjoined
+        with the object's fields might be at least as safe; it was not shown
+        to be this round, and it would change what Codex's controls assert.
+        Round seventeen's cost therefore stands: a key is refused if a slice
+        is mid-status at its bytes. Measuring that is for the bench.
+      - **Fixtures.** The test fixture's built slice
+        (`VendorRadioFixture.NewSlice`) carries all four as reported, as a
+        real slice's full line does (`MarkReported` takes any away); status
+        lines that model a receive slice say `tx=0` outright.
+    - **Each send's outcome belongs to that send (round fifteen).** Every
+      write carries a ticket bound when it begins (`LineFor`, on the calling
+      thread, before any await): the innermost sender scope if no line has
+      begun in it yet, and every open first-line watch. The outcome is told
+      only there, once. So a send nested in a pin's refusal or written
+      callback, whether it opens its own scope or writes raw, can neither take
+      nor overwrite its caller's result. `Radio.SendCommand` opens its scope
+      and closes it even if the write throws. The binding (`BindTicket`) does
+      not tell a synchronous write from an asynchronous one: a `WriteAsync`
+      line binds the innermost unclaimed sender scope on its calling thread,
+      if one is open, and its open first-line watches, like any other line,
+      and its outcome reaches them from whichever thread finishes it. So a
+      raw `WriteAsync` under a scope opened by hand and not yet claimed takes
+      that scope's first line. No FlexLib path does that today
+      (`WriteAsync` has no caller in FlexLib, and `Radio.SendCommand`'s
+      scope is claimed by its own write). The pin's callbacks mean what they meant: `OnWritten` runs
+      when the writer returned.
+    - **The guarantees, each pinned by a test.**
+      1. An OFF is never stopped: an urgent write, an unkey of the caller's own
+         carrier, a stop (every OFF spelling above, read by `CommandGrammar`)
+         and every lowering the hold's own rule reads
+         as one go: a power of 0, a transmit power at or under what the check
+         holds once the radio has reported it (or under its promise), a tune
+         power at or under the check's, a drive at or under the drive in force.
+         A transmit power below the check's but before the radio has reported
+         the check's is refused, as it always was at the setter. An admission that
+         throws still lets an urgent write, an unkey or a stop through, and
+         refuses everything else; a compound line goes then only when every
+         command in it is a stop. Item 25's urgent priority is unchanged.
+      2. Nothing waits. With no claim and no check key that may hold, the
+         question reads two published references and returns (measured: no
+         allocation over 10,000 calls, about 4 ns a call). While something
+         holds, it reads published, immutable snapshots only: no lock (not
+         `ConnectionSync`, the claim's lock, `_xvtrs`, `_slices` or the dispatch
+         gate), no I/O, no speech, no callback.
+      3. The sender is told: `SendCommand` returns 0, the reply entry is
+         removed exactly once, the async caller finishes with
+         `CommandNotSentException`, and the outcome is published after the gate.
+      4. The optimistic setters learn the outcome. `Mox`, `TXTune` and the three
+         profile selections still cache before the send, and on a refusal put
+         back only their own value, only while no report of that property has
+         arrived since; they raise nothing on a refusal. `Xvtr.MaxPower` and
+         `Slice.Freq` (and its diversity child) now cache only AFTER the line
+         was written, and not at all if a report arrived meanwhile, because the
+         admission at the bytes judges a drive and a band change against the
+         values the radio holds; a speculative cache would let a raise judge
+         itself.
+      5. The app settles what was never written (Tune, the automatic tuner's
+         start, a memory recall's landing), each through its own
+         `FirstLineWatch`.
+      6. A hold-sensitive line that cannot be read is refused while something
+         holds; check-free traffic passes.
+      7. The TLS keepalive (`SslClientTls12.PingEvent`) and the disconnect
+         control byte (`\x04`, both adapters' `Disconnect`) are not asked.
+    - **Re-check after an upgrade.** Merge, never blind-copy. (a) Every write
+      path of every adapter builds its line before `AdmitWrite` and asks the new
+      `AdmitAtTheBytes` under the gate, and a new adapter or a new write path
+      must do the same, or it bypasses the hold. (b) No new FlexLib write
+      bypasses `Write`/`WriteAsync`. (c) The five setters above keep their
+      outcome handling, and any NEW optimistic setter whose line the hold judges
+      by value (a drive or a frequency) caches after the write. (d) A new
+      carrier-starting command (anything that keys) and a new stop go in
+      `CommandGrammar` in `CommandConnection.cs`, the one grammar
+      `CommandLine.StopCommand`, `FlexBase.IsCarrierStart` and
+      `FlexBase.IsRawTuneStart` read; never a second tokenizer.
+      (e) The reply-table removal and `SendCommandAsync`'s exception survive.
+      (f) Grep the new FlexLib for every command it builds starting with
+      `xmit`, `transmit tune`, `transmit set inhibit`, `transmit bandset`,
+      `atu`, `cw key`, `cw ptt`, `cwx` and `tgxl`, and compare each with the
+      OFF and ON lists above; a new spelling, or a new verb under one of those
+      words, is classified in `CommandGrammar` with a row in
+      `CommandLineHoldTests.RoundFifteen.cs`. (g) A new FlexLib producer that
+      writes more than one command in one line is read by the compound rule;
+      confirm that is what it should be. (h) A new adapter or write path binds
+      its ticket with `LineFor` before anything can report, and passes the line
+      to every report. (i) FlexLib still ends a transverter's or a slice's life
+      only with a status carrying `in_use=0`, by `s.Contains("in_use=0")`, and
+      still creates a new object for the next status at that index
+      (`Radio.ParseStatus`, cases `xvtr` and `slice`); the evidence books
+      read the same key (the transverter book by the same substring test, the
+      slice book as a whole token of the status). A new removal signal (another key, a reply, a list
+      reset) must end the evidence too, and the object's life with it, at
+      the same point. (j) `Radio.RemoveXvtr` still raises
+      `XvtrRemoved` synchronously, and `Radio.AddXvtr` still raises
+      `XvtrAdded` after the new object's first status has been applied, so the
+      roster and the evidence change on the same status line. If `Radio` ever
+      stops subscribing to its transport before the app's readers do, the
+      parser-to-reader order above changes; the drive book's word no longer
+      depends on it (it ends inside the parse), but the slice book's does.
+      (k) The lifetime boundary: `Radio.ParseStatus` still ends a
+      transverter's life and then tells `XvtrLifeEnding` BEFORE `RemoveXvtr`,
+      for every `in_use=0` line including an index it does not hold; still
+      marks a slice it creates `AwaitFirstStatus` BEFORE `AddSlice`;
+      `RemoveSlice`, `RemoveAllSlices` and `RemoveXvtr` still end the life
+      inside the list's lock before the removal; and every status reaches a
+      slice through `Slice.StatusUpdate` or `Slice.StatusUpdateFromRadio`,
+      never `StatusUpdateCore` directly.
+      A new way into a slice's or a transverter's list (another add, a reset,
+      a re-index such as `Slice.UpdateIndex`, which has no caller today) must
+      make the same marks, or the check reads a half-built object as known.
+      (l) Positive evidence: `Radio.ParseStatus`, case slice, still delivers
+      the radio's line through `Slice.StatusUpdateFromRadio`, and no other
+      path does; `Slice.ReportedBy` still reads `tx`, `rf_frequency`, `txant`
+      and `client_handle` exactly as the vendor's body applies them (compare
+      the four `case` blocks, their validity tests, and the
+      `waveform_status` stop), and a new key that changes one of those four
+      fields (or a new safety field the hold reads) gets a bit. A new FlexLib
+      path that sets one of those fields from a radio line outside
+      `StatusUpdateCore` must record it too, or the field stays unknown and
+      the hold refuses (safe, but a regression to find).
+    - **Facts an upgrade must not lose** (recorded this round, true before it):
+      - The FlexLib sequence number is not evidence of a write. `SendCommand`
+        returns it whenever the line was not refused before its bytes,
+        including after a writer that failed.
+      - `CommandCommunicationBase.ConnectionChanged` is raised under
+        `ConnectionSync`.
+      - `CommandWritePin.Admitted` is counted after every admission question of
+        `AdmitWrite` and BEFORE the question at the bytes, so an admitted write
+        can still be refused at the bytes.
+      - A refusal at the bytes and a writer failure look the same on the pin
+        (both end in `Refuse`). The line outcome tells them apart:
+        `NotWritten` against `Failed`.
+      - `Xvtr.StatusUpdate` is public and sends nothing. The app calls it to
+        move FlexLib's drive cache to the radio's acknowledged word
+        (`FlexBase.FollowDriveCache`), also after a refusal or a withdrawal, and
+        since this round only under `ConnectionSync`, bounded by
+        `CommandWritePin.SerializeBound`.
+      - `Xvtr.MaxPower`'s clamp and its line format are mirrored in the app
+        (`FlexBase.ClampedTransverterDrive`,
+        `CheckPowerClaim.PowerRoute.TransverterDriveCommand`). A change to
+        either in FlexLib must be made in both places.
+      - `TcpCommandCommunication.WriteAsync` has no caller in FlexLib today;
+        its line outcome is told through its ticket, on whichever thread
+        finishes it.
+      - FlexLib raises `SliceAdded` only once a slice's panadapter is ready
+        (`Slice.CheckReady`), well after the slice is in `SliceList`; the
+        `SliceList` property change is the earlier signal.
+    - **Pinned by** `Radios.Tests` `CommandLineHoldTests` (each guarantee, the
+      real TCP adapter, the fast path measured, the held path under every lock,
+      and this entry's structure; round fifteen's grammar, compound lines,
+      rosters and outcome scoping in `CommandLineHoldTests.RoundFifteen.cs`,
+      on the real TCP and TLS adapters; round sixteen's evidence lifetime,
+      own record and unknown transverter, with Codex's nineteenth-recheck
+      probes, in `CommandLineHoldTests.RoundSixteen.cs`; round seventeen's
+      lifetime boundary, every window asked from a subscriber before the
+      claim, after it and from inside the parse, in both phases, with Codex's
+      twentieth-recheck probes, in `CommandLineHoldTests.RoundSeventeen.cs`;
+      round eighteen's positive evidence, the 8600's real partial-then-complete
+      orders in both phases, the interrupted status and what is not a report,
+      with Codex's twenty-first-recheck probes, in
+      `CommandLineHoldTests.RoundEighteen.cs`), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
+      `TransportWriteOrderTests` (the adapters' call sites), and
+      `JJFlexWpf.Tests` `CheckPowerAcceptedBeforeKeyTests.LineHold.cs` (Codex's
+      three histories).
+    - **When it could be removed.** If FlexLib offers a conditional write asked
+      at the moment of writing, with its outcome told to the sender.
 
 ## Other vendored trees — NOT FlexLib, but they carry patches too
 

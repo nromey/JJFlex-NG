@@ -61,8 +61,77 @@ namespace Radios
                     Tracing.TraceLine("FlexTunerOn: " + what + " not sent; a stop revoked this automatic start", TraceLevel.Info);
                     return;
                 }
+                // Neither the tuner's key nor its "atu start" goes out while an
+                // Audio Check holds the transmitter (#1444, repair round seven).
+                if (CheckHoldsTransmitterSilently("the automatic tuner's " + what))
+                {
+                    _FlexTunerOn = false;
+                    // And the tuner's key already queued by this start's first
+                    // write is revoked with it (repair round eight): it would
+                    // otherwise run after this and key over the check.
+                    System.Threading.Volatile.Read(ref _tunerKeyTicket)?.Revoke(
+                        "an Audio Check holds the transmitter, so the automatic tuner's start was held");
+                    return;
+                }
                 write();
             }
+        }
+
+        /// <summary>
+        /// The automatic start's "atu start" was refused before any byte went
+        /// (#1444, repair round fourteen): the hold at the bytes found an Audio
+        /// Check holding the transmitter. Settled as the hold at the run settles
+        /// it: the latch off, and this start's queued tuner key revoked.
+        /// </summary>
+        private void SettleAtuStartNotWritten(string why)
+        {
+            _FlexTunerOn = false;
+            System.Threading.Volatile.Read(ref _tunerKeyTicket)?.Revoke(
+                "the automatic tuner's start was not written, so its key may not go");
+            Tracing.TraceLine("FlexTunerOn: atu start not written - " + why, TraceLevel.Warning);
+        }
+
+        /// <summary>
+        /// Run <paramref name="write"/>, a FlexLib call that sends one line, and
+        /// say why when that line was refused before any byte went (repair round
+        /// fourteen, MIGRATION.md item 35); null when it was written, failed at
+        /// its writer, or nothing reported.
+        /// </summary>
+        internal static string FirstLineNotWritten(System.Action write)
+        {
+            // Its own watch (repair round fifteen): one opened by a handler the
+            // write raises cannot reset or take this one.
+            using var watch = Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();
+            write();
+            return watch.Outcome(out string why)
+                == Flex.Smoothlake.FlexLib.CommandLineOutcome.NotWritten ? why ?? "it was not written" : null;
+        }
+
+        // ── The automatic tuner's own queued key (#1444, repair round eight) ──
+
+        /// <summary>
+        /// The automatic tuner's latest queued key: revoked when its start is
+        /// held, read at the key's write and at its bytes. Only that one key: a
+        /// check's own key and every other key are never revoked by it, which
+        /// <see cref="RevokeAdmittedTransmitWork"/> would do (it revokes all
+        /// admitted transmit work, the check's key included).
+        /// </summary>
+        private TunerKeyTicket _tunerKeyTicket;
+
+        private TunerKeyTicket IssueTunerKeyTicket()
+        {
+            var ticket = new TunerKeyTicket();
+            System.Threading.Volatile.Write(ref _tunerKeyTicket, ticket);
+            return ticket;
+        }
+
+        /// <summary>One tuner key's revocation, read with nothing but memory at its bytes.</summary>
+        internal sealed class TunerKeyTicket
+        {
+            private string _revoked;
+            /// <summary>Why this key may not be written, or null.</summary>
+            internal string Revoked => System.Threading.Volatile.Read(ref _revoked);
+            internal void Revoke(string why) => System.Threading.Interlocked.CompareExchange(ref _revoked, why, null);
         }
     }
 }

@@ -39,7 +39,7 @@ public sealed class SettingsChoicesKeptTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         var fields = FieldsSettingsWrites();
-        var missing = MissingFromSave(fields, AudioOutputConfig.PersistUserScope);
+        var missing = MissingFromSave(fields, SettingsSave);
         Assert.True(missing.Count == 0,
             "Settings writes these into the audio config, and with no radio connected the save Settings' OK makes "
             + "(AudioOutputConfig.PersistUserScope) does not keep them, so each is lost at the first connect and the "
@@ -75,7 +75,13 @@ public sealed class SettingsChoicesKeptTests
         // a whole-object save keeps every field, and the same save with one
         // field put back must be named, alone.
         NoiseReductionPerChannelTests.AssertWindowless();
-        var fields = FieldsSettingsWrites();
+        var all = FieldsSettingsWrites();
+        // The shared noise favourites have one writer (the words repair): a whole-object save never writes them,
+        // and the guard names them when only a whole save is made. Every other field a whole save keeps.
+        const string favourites = nameof(AudioOutputConfig.NoiseFavourites);
+        Assert.Contains(favourites, all);
+        Assert.Equal(new[] { favourites }, MissingFromSave(new[] { favourites }, (chosen, dir) => chosen.Save(dir)));
+        var fields = all.Where(f => f != favourites).ToList();
         Assert.Empty(MissingFromSave(fields, (chosen, dir) => chosen.Save(dir)));
         var missing = MissingFromSave(fields, (chosen, dir) =>
         {
@@ -398,6 +404,19 @@ public sealed class SettingsChoicesKeptTests
     };
 
     /// <summary>
+    /// What Settings' OK or Apply persists with no radio connected, as NativeMenuBar's SettingsApplied runs it:
+    /// <see cref="AudioOutputConfig.PersistUserScope"/>, then the shared noise favourites through their one writer,
+    /// only when Settings changed them since it opened (<see cref="AudioOutputConfig.CommitSettingsFavourites"/>;
+    /// the words repair). Settings opened on the file as it stands, so that is the list it opened with.
+    /// </summary>
+    private static void SettingsSave(AudioOutputConfig chosen, string dir)
+    {
+        var atOpen = AudioOutputConfig.Load(dir).NoiseFavourites;
+        AudioOutputConfig.PersistUserScope(chosen, dir);
+        AudioOutputConfig.CommitSettingsFavourites(chosen, atOpen, dir);
+    }
+
+    /// <summary>
     /// Runs every named field through <paramref name="save"/> and a reload,
     /// one at a time, each with a value that differs from the file's, and
     /// returns the ones that do not come back.
@@ -455,6 +474,9 @@ public sealed class SettingsChoicesKeptTests
                 new Radios.CountdownSettings { Seconds = Radios.CountdownSettings.DefaultSeconds + 3, PipHz = 800 },
             Type t when t == typeof(List<AudioOutputConfig.EarconLevelTrim>) =>
                 new List<AudioOutputConfig.EarconLevelTrim> { new() { Id = "kept-" + name, Db = -3f } },
+            // Sprint 49's noise favourites (Track E), met at the trial merge, 2026-12-12.
+            Type t when t == typeof(List<JJFlexWpf.NoiseFavourite>) =>
+                new List<JJFlexWpf.NoiseFavourite> { new() { EngineId = "kept-" + name, Name = "kept-" + name } },
             _ => throw new Xunit.Sdk.XunitException(
                 "Settings writes '" + name + "' of type " + p.PropertyType.Name
                 + ", and this guard has no test value for that type: add one to SetSentinel"),

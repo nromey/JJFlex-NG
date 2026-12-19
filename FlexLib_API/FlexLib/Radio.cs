@@ -174,6 +174,25 @@ namespace Flex.Smoothlake.FlexLib
 
     #endregion
 
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35): a command that was never written, so
+    /// the radio never answered it. A local refusal: it carries no firmware code.
+    /// </summary>
+    public sealed class CommandNotSentException : Exception
+    {
+        public CommandNotSentException(string command, string why) : base("'" + command + "' was not sent: " + why)
+        {
+            Command = command;
+            Why = why;
+        }
+
+        /// <summary>The command that was not sent.</summary>
+        public string Command { get; }
+
+        /// <summary>Why it was not sent.</summary>
+        public string Why { get; }
+    }
+
     public class SmartSdrCommandErrorException : Exception
     {
         public uint responseValue;
@@ -3746,6 +3765,13 @@ namespace Flex.Smoothlake.FlexLib
 
                             slc = new Slice(this);
                             slc.Index = (int)index;
+                            // JJFlex patch (MIGRATION.md item 35, repair round
+                            // seventeen): AddSlice below publishes the slice (the
+                            // "SliceList" change) BEFORE its status is applied, with
+                            // FlexLib's defaults (receive, 0 MHz). Until its first
+                            // status has been applied it is unknown, not a receive
+                            // slice.
+                            slc.AwaitFirstStatus();
 
                             lock (_meters)
                             {
@@ -3783,7 +3809,10 @@ namespace Flex.Smoothlake.FlexLib
                         if (add_slice)
                             AddSlice(slc);
 
-                        slc.StatusUpdate(update);
+                        // JJFlex patch (MIGRATION.md item 35, repair round
+                        // eighteen): the radio's own line, so the safety fields
+                        // it carries become positive evidence once applied.
+                        slc.StatusUpdateFromRadio(update);
                         break;
                     }
 
@@ -3997,6 +4026,20 @@ namespace Flex.Smoothlake.FlexLib
                         {
                             Debug.WriteLine("ParseStatus: Invalid xvtr index (" + s + ")");
                             return;
+                        }
+
+                        // JJFlex patch (MIGRATION.md item 35, repair round
+                        // seventeen): a removal ends the object's life and its
+                        // word first, before it leaves the list and before any
+                        // XvtrRemoved subscriber runs; the word also for an index
+                        // the list does not hold. In that order: once the object
+                        // reads as ended the app judges the index unknown, so the
+                        // word may end after it but must end before the object
+                        // leaves the list (after which only the word is read).
+                        if (s.Contains("in_use=0"))
+                        {
+                            FindXvtrByIndex((int)index)?.EndLife();
+                            TellXvtrLifeEnding((int)index);
                         }
 
                         bool add_xvtr = false;
@@ -4803,8 +4846,20 @@ namespace Flex.Smoothlake.FlexLib
             return Interlocked.Increment(ref _cmdSequenceNumber);
         }
 
-        internal int SendCommand(int seq_num, string s)
+        internal int SendCommand(int seq_num, string s) => SendCommand(seq_num, s, out _);
+
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35): <see cref="SendCommand(int, string)"/>,
+        /// telling the caller why when the line was refused before any byte went
+        /// (a write pin, the line's admission at the write gate, an attempt with no
+        /// writer): then 0 is returned, nothing is counted as sent, and
+        /// <paramref name="refused"/> says why. Null when it was written, when its
+        /// writer failed (some bytes may have gone: the sequence is returned), and
+        /// when there was no connection at all (0, as before this patch).
+        /// </summary>
+        internal int SendCommand(int seq_num, string s, out string refused)
         {
+            refused = null;
             if (_commandCommunication is null || !_commandCommunication.IsConnected)
             {
                 // TODO: handle disconnect
@@ -4812,6 +4867,8 @@ namespace Flex.Smoothlake.FlexLib
                 CommandWritePin.Current?.Refuse("the command connection is not connected");
                 return 0;
             }
+
+            bool traced = false;
 
             // If this topic is to be traced, keep a copy of the command for tracing, and store the sequence number so the response can be traced.
             lock (SelectedTelnetTraceTopics)
@@ -4826,6 +4883,7 @@ namespace Flex.Smoothlake.FlexLib
                                 TelnetTraceOutput.Add(s);
                                 TelnetTraceResponseSeqNums.Add(seq_num);
                             }
+                        traced = true;   // JJFlex patch (MIGRATION.md item 35)
                         RaisePropertyChanged(nameof(TelnetTraceOutput));
                     }
                 }
@@ -4851,19 +4909,62 @@ namespace Flex.Smoothlake.FlexLib
             cmd_time_table.Add(seq_num, cmd_time);
 #endif
 
-            _commandCommunication.Write(msg);
+            // JJFlex patch: one admission for every command line (MIGRATION.md item 35).
+            // The adapter says, after letting its write gate go, whether the line was
+            // written; one refused before any byte went returns 0 and is not counted.
+            // Repair round fifteen: this send's own scope, closed even if the write
+            // throws, so a send nested in this line's callbacks has its own.
+            var outcomeScope = CommandCommunicationBase.BeginLineOutcome();
+            CommandLineOutcome lineOutcome;
+            string why;
+            try { _commandCommunication.Write(msg); }
+            finally { lineOutcome = CommandCommunicationBase.TakeLineOutcome(outcomeScope, out why); }
+            if (lineOutcome == CommandLineOutcome.NotWritten)
+            {
+                refused = why ?? "the command was not written";
+                if (traced)
+                {
+                    lock (TelnetTraceResponseSeqNums) lock (TelnetTraceOutput)
+                        {
+                            TelnetTraceOutput.Add("(not sent: " + refused + ")");
+                            TelnetTraceResponseSeqNums.Remove(seq_num);
+                        }
+                    RaisePropertyChanged(nameof(TelnetTraceOutput));
+                }
+                try { CommandNotSent?.Invoke(this, s, refused); } catch { }
+                return 0;
+            }
             _countTXCommand += msg.Length + TCP_HEADER_SIZE;
 
             return seq_num;
         }
+
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35): a command line refused before any
+        /// byte went (the radio, the command, why), raised on the sending thread
+        /// after the adapter let its write gate go. For the app's trace.
+        /// </summary>
+        public static event Action<Radio, string, string> CommandNotSent;
+
+        /// <summary>JJFlex patch (MIGRATION.md item 35): <see cref="SendCommand(string)"/>, saying why when it was refused (see the overload).</summary>
+        internal int SendCommand(string s, out string refused) => SendCommand(GetNextSeqNum(), s, out refused);
 
         internal int SendCommand(string s)
         {
             return SendCommand(GetNextSeqNum(), s);
         }
 
-        internal int SendReplyCommand(int seq_num, ReplyHandler handler, string s)
+        internal int SendReplyCommand(int seq_num, ReplyHandler handler, string s) => SendReplyCommand(seq_num, handler, s, out _);
+
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35): a reply-bearing send that says why
+        /// when its line was refused before any byte went. Its reply registration
+        /// is then removed, exactly once, and its handler is never called: no
+        /// reply can come, and none is made up.
+        /// </summary>
+        internal int SendReplyCommand(int seq_num, ReplyHandler handler, string s, out string refused)
         {
+            refused = null;
             if (!_commandCommunication.IsConnected)
             {
                 // TODO: handle disconnect
@@ -4874,7 +4975,12 @@ namespace Flex.Smoothlake.FlexLib
             lock (_replyTable)
                 _replyTable.Add(seq_num, handler);
 
-            return SendCommand(seq_num, s);
+            int sent = SendCommand(seq_num, s, out refused);
+            // JJFlex patch (MIGRATION.md item 35): nothing went, so nothing will answer.
+            if (sent == 0)
+                lock (_replyTable)
+                    _replyTable.Remove(seq_num);
+            return sent;
         }
 
         public int SendReplyCommand(ReplyHandler handler, string s)
@@ -4882,11 +4988,24 @@ namespace Flex.Smoothlake.FlexLib
             return SendReplyCommand(GetNextSeqNum(), handler, s);
         }
 
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35): <see cref="SendReplyCommand(ReplyHandler, string)"/>,
+        /// saying why when the line was refused before any byte went. 0 then, and
+        /// the handler is never called.
+        /// </summary>
+        public int SendReplyCommand(ReplyHandler handler, string s, out string refused)
+        {
+            return SendReplyCommand(GetNextSeqNum(), handler, s, out refused);
+        }
+
         public Task<string> SendCommandAsync(string message)
         {
             var tcs = new TaskCompletionSource<string>();
 
-            SendReplyCommand(CommandCompleted, message);
+            // JJFlex patch (MIGRATION.md item 35): a command that never went finishes
+            // at once with a local refusal, never a firmware code it did not receive.
+            if (SendReplyCommand(CommandCompleted, message, out string refused) == 0)
+                tcs.TrySetException(new CommandNotSentException(message, refused ?? "the command connection is not connected"));
 
             return tcs.Task;
 
@@ -5738,6 +5857,10 @@ namespace Flex.Smoothlake.FlexLib
             lock (_slices)
             {
                 if (!_slices.Contains(slc)) return;
+                // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
+                // slice's life ends before it leaves the list and before any
+                // SliceRemoved or "SliceList" subscriber runs.
+                slc.EndLife();
                 _slices.Remove(slc);
             }
 
@@ -5753,6 +5876,7 @@ namespace Flex.Smoothlake.FlexLib
                 while (_slices.Count > 0)
                 {
                     Slice slc = _slices[0];
+                    slc.EndLife();   // JJFlex patch (MIGRATION.md item 35): ended before it leaves the list
                     _slices.Remove(slc);
                     OnSliceRemoved(slc);
                 }
@@ -8918,11 +9042,24 @@ namespace Flex.Smoothlake.FlexLib
             {
                 if (_profileMICSelection != value)
                 {
-                    _profileMICSelection = value;
-                    if (_profileMICSelection != null &&
-                        _profileMICSelection != "")
+                    // JJFlex patch (MIGRATION.md item 35): a refused load puts back only its own selection.
+                    string before;
+                    long reports;
+                    lock (_profileSelectionSync)
                     {
-                        SendCommand("profile mic load \"" + _profileMICSelection + "\"");
+                        before = _profileMICSelection;
+                        reports = _profileMICReports;
+                        _profileMICSelection = value;
+                    }
+                    if (value != null &&
+                        value != "")
+                    {
+                        SendCommand("profile mic load \"" + value + "\"", out string refused);
+                        if (refused != null)
+                        {
+                            PutProfileSelectionBack(ref _profileMICSelection, ref _profileMICReports, reports, value, before);
+                            return;
+                        }
                         RaisePropertyChanged("ProfileMICSelection");
                     }
                 }
@@ -8947,12 +9084,25 @@ namespace Flex.Smoothlake.FlexLib
             get { return _profileTXSelection; }
             set
             {
-                _profileTXSelection = value;
-                if (_profileTXSelection != null &&
-                    _profileTXSelection != "")
+                // JJFlex patch (MIGRATION.md item 35): a refused load puts back only its own selection.
+                string mine = value != null && value != "" ? value.Replace("*", "") : value;
+                string before;
+                long reports;
+                lock (_profileSelectionSync)
                 {
-                    _profileTXSelection = _profileTXSelection.Replace("*", "");
-                    SendCommand("profile tx load \"" + _profileTXSelection + "\"");
+                    before = _profileTXSelection;
+                    reports = _profileTXReports;
+                    _profileTXSelection = mine;
+                }
+                if (mine != null &&
+                    mine != "")
+                {
+                    SendCommand("profile tx load \"" + mine + "\"", out string refused);
+                    if (refused != null)
+                    {
+                        PutProfileSelectionBack(ref _profileTXSelection, ref _profileTXReports, reports, mine, before);
+                        return;
+                    }
                     RaisePropertyChanged("ProfileTXSelection");
                 }
             }
@@ -9006,14 +9156,41 @@ namespace Flex.Smoothlake.FlexLib
             get { return _profileGlobalSelection; }
             set
             {
-                _profileGlobalSelection = value;
-                if (_profileGlobalSelection != null &&
-                    _profileGlobalSelection != "")
+                // JJFlex patch (MIGRATION.md item 35): a refused load puts back only its own selection.
+                string before;
+                long reports;
+                lock (_profileSelectionSync)
                 {
-                    SendCommand("profile global load \"" + _profileGlobalSelection + "\"");
+                    before = _profileGlobalSelection;
+                    reports = _profileGlobalReports;
+                    _profileGlobalSelection = value;
+                }
+                if (value != null &&
+                    value != "")
+                {
+                    SendCommand("profile global load \"" + value + "\"", out string refused);
+                    if (refused != null)
+                    {
+                        PutProfileSelectionBack(ref _profileGlobalSelection, ref _profileGlobalReports, reports, value, before);
+                        return;
+                    }
                     RaisePropertyChanged("ProfileGlobalSelection");
                 }
             }
+        }
+
+        // JJFlex patch: optimistic setters learn their write's outcome (MIGRATION.md
+        // item 35). The radio's word on each profile selection, counted with the
+        // selection under one lock, so a refused load's put-back never overwrites
+        // a newer report.
+        private readonly object _profileSelectionSync = new object();
+        private long _profileGlobalReports, _profileTXReports, _profileMICReports;
+
+        /// <summary>JJFlex patch (MIGRATION.md item 35): put a refused load's own selection back, unless the radio has spoken since.</summary>
+        private void PutProfileSelectionBack(ref string selection, ref long reportCount, long reportsBefore, string mine, string before)
+        {
+            lock (_profileSelectionSync)
+                if (reportCount == reportsBefore && selection == mine) selection = before;
         }
 
         private void UpdateProfileMicList(string s)
@@ -9632,8 +9809,26 @@ namespace Flex.Smoothlake.FlexLib
             set
             {
                 if (value == _txTune) return;
-                _txTune = value;
-                SendCommand("transmit tune " + Convert.ToByte(_txTune));
+                // JJFlex patch: optimistic setters learn their write's outcome
+                // (MIGRATION.md item 35). Cached before the send, as ever; a line
+                // refused before any byte went puts back only this setter's own
+                // value, and only while no report of TXTune has arrived since
+                // (item 22's count). Nothing more is sent and nothing is announced.
+                bool before;
+                long reports;
+                lock (_reportedCacheSync)
+                {
+                    before = _txTune;
+                    reports = _txTuneReports;
+                    _txTune = value;
+                }
+                SendCommand("transmit tune " + Convert.ToByte(value), out string refused);
+                if (refused != null)
+                {
+                    lock (_reportedCacheSync)
+                        if (_txTuneReports == reports && _txTune == value) _txTune = before;
+                    return;
+                }
                 RaisePropertyChanged(nameof(TXTune));
             }
         }
@@ -9801,8 +9996,25 @@ namespace Flex.Smoothlake.FlexLib
             {
                 if (_mox != value)
                 {
-                    _mox = value;
-                    SendCommand("xmit " + Convert.ToByte(_mox));
+                    // JJFlex patch: optimistic setters learn their write's outcome
+                    // (MIGRATION.md item 35), as TXTune's: a refused line puts back
+                    // only this setter's own value, and only while no report of our
+                    // Mox has arrived since (item 22's count). Nothing is announced.
+                    bool before;
+                    long reports;
+                    lock (_reportedCacheSync)
+                    {
+                        before = _mox;
+                        reports = _moxReports;
+                        _mox = value;
+                    }
+                    SendCommand("xmit " + Convert.ToByte(value), out string refused);
+                    if (refused != null)
+                    {
+                        lock (_reportedCacheSync)
+                            if (_moxReports == reports && _mox == value) _mox = before;
+                        return;
+                    }
                     RaisePropertyChanged("Mox");
                 }
             }
@@ -11969,26 +12181,44 @@ namespace Flex.Smoothlake.FlexLib
             switch (profile_type)
             {
                 case "global":
-                    if (_profileGlobalSelection != profile_name)
+                {
+                    // JJFlex patch (MIGRATION.md item 35): the radio's word and its count, together.
+                    bool changed;
+                    lock (_profileSelectionSync)
                     {
-                        _profileGlobalSelection = profile_name;
-                        RaisePropertyChanged("ProfileGlobalSelection");
+                        _profileGlobalReports++;
+                        changed = _profileGlobalSelection != profile_name;
+                        if (changed) _profileGlobalSelection = profile_name;
                     }
+                    if (changed) RaisePropertyChanged("ProfileGlobalSelection");
                     break;
+                }
                 case "tx":
-                    if (_profileTXSelection != profile_name)
+                {
+                    // JJFlex patch (MIGRATION.md item 35): the radio's word and its count, together.
+                    bool changed;
+                    lock (_profileSelectionSync)
                     {
-                        _profileTXSelection = profile_name;
-                        RaisePropertyChanged("ProfileTXSelection");
+                        _profileTXReports++;
+                        changed = _profileTXSelection != profile_name;
+                        if (changed) _profileTXSelection = profile_name;
                     }
+                    if (changed) RaisePropertyChanged("ProfileTXSelection");
                     break;
+                }
                 case "mic":
-                    if (_profileMICSelection != profile_name)
+                {
+                    // JJFlex patch (MIGRATION.md item 35): the radio's word and its count, together.
+                    bool changed;
+                    lock (_profileSelectionSync)
                     {
-                        _profileMICSelection = profile_name;
-                        RaisePropertyChanged("ProfileMICSelection");
+                        _profileMICReports++;
+                        changed = _profileMICSelection != profile_name;
+                        if (changed) _profileMICSelection = profile_name;
                     }
+                    if (changed) RaisePropertyChanged("ProfileMICSelection");
                     break;
+                }
                 case "displays":
                     if (_profileDisplaySelection != profile_name)
                     {
@@ -14050,9 +14280,38 @@ namespace Flex.Smoothlake.FlexLib
             lock (_xvtrs)
             {
                 if (!_xvtrs.Contains(xvtr)) return;
+                // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
+                // object's life ends before it leaves the list, so no observer of
+                // the list without it, and no XvtrRemoved subscriber (the rig's own
+                // runs first and takes its own lock), can see it still alive.
+                // Already ended in the parse of a removal; this covers Disconnect.
+                xvtr.EndLife();
                 _xvtrs.Remove(xvtr);
             }
             OnXvtrRemoved(xvtr);
+        }
+
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35, repair round seventeen): told, on
+        /// the parsing thread, the moment a status ending the transverter at an
+        /// index (<c>in_use=0</c>, by the parser's own test) is parsed: after
+        /// the object is marked ended (<see cref="Xvtr.LifeEnded"/>), before it
+        /// leaves the list, before any <see cref="XvtrRemoved"/> subscriber
+        /// runs, and also for an index the list does not hold. Arguments: this radio, the connection the status
+        /// arrived on, the index. The app's one registration ends its drive
+        /// evidence's word on that index here, so no moment of the parser's work
+        /// shows the object gone and its word still standing. Keep it cheap: it
+        /// runs inside the parse.
+        /// </summary>
+        public static Action<Radio, CommandConnection, int> XvtrLifeEnding;
+
+        // JJFlex patch (MIGRATION.md item 35): XvtrLifeEnding, told; a throwing hook never stops the parse.
+        private void TellXvtrLifeEnding(int index)
+        {
+            var tell = XvtrLifeEnding;
+            if (tell == null) return;
+            try { tell(this, _parsingConnection ?? CurrentCommandConnection, index); }
+            catch (Exception ex) { Trace.WriteLine("Radio::TellXvtrLifeEnding: the hook threw: " + ex.Message); }
         }
 
         /// <summary>

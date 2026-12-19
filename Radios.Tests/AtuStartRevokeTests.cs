@@ -80,6 +80,75 @@ public sealed class AtuStartRevokeTests : IDisposable
         Assert.Equal(0, Sent(c, "xmit 1"));
     }
 
+    // ── The tuner's queued key and an Audio Check (#1444, repair round eight) ──
+    //
+    // Codex's eleventh recheck: the start's first write queues the tuner's key;
+    // a check's claim opening after that and before the key ran was keyed over,
+    // for the tuner's key asked nothing at its write. Now it asks whether a
+    // check holds the transmitter at its write and at its bytes, and a held
+    // "atu start" revokes it outright.
+
+    private static CheckPowerClaim OpenClaim(RadioCase c) =>
+        new(c.F.Rig, c.F.Vendor.Radio, c.F.Vendor.Radio.CurrentCommandConnection, "tuner key test");
+
+    [Fact]
+    public void Codexs_probe_a_check_claim_opened_after_the_tuners_key_was_queued_keys_nothing()
+    {
+        using var c = Automatic();
+        c.F.Rig.FlexTunerOn = true;
+        RunOne(c);                     // the first callback: the tuner's key is now queued
+        var claim = OpenClaim(c);      // a check's claim opens
+        Drain(c);
+        Assert.Equal(0, Sent(c, "xmit 1"));
+        Assert.Equal(0, Sent(c, "atu start"));
+        Assert.False(c.F.Rig.FlexTunerOn);
+        claim.Close();
+    }
+
+    [Fact]
+    public void A_held_atu_start_revokes_the_tuners_queued_key_even_when_the_check_has_closed_by_its_run()
+    {
+        using var c = Automatic();
+        c.F.Rig.FlexTunerOn = true;
+        RunOne(c);                     // the tuner's key queued, behind "atu start"
+        var claim = OpenClaim(c);
+        RunOne(c);                     // "atu start", held
+        Assert.Equal(0, Sent(c, "atu start"));
+        claim.Close();                 // the check ends before the tuner's key runs
+        Drain(c);
+        Assert.Equal(0, Sent(c, "xmit 1"));
+    }
+
+    [Fact]
+    public void Control_a_claim_opened_and_closed_before_the_start_leaves_the_tuner_alone()
+    {
+        using var c = Automatic();
+        OpenClaim(c).Close();
+        c.F.Rig.FlexTunerOn = true;
+        Drain(c);
+        Assert.True(Sent(c, "atu start") >= 1);
+        Assert.True(Sent(c, "xmit 1") >= 1);
+    }
+
+    [Fact]
+    public void After_a_revoked_tuner_key_an_ordinary_key_and_its_unkey_still_go_out()
+    {
+        using var c = Automatic();
+        c.F.Rig.FlexTunerOn = true;
+        RunOne(c);
+        var claim = OpenClaim(c);
+        Drain(c);                      // the tuner's start and key, held and revoked
+        claim.Close();
+        Assert.Equal(0, Sent(c, "xmit 1"));
+
+        c.F.Rig.Transmit = true;       // an ordinary key after the check
+        Drain(c);
+        Assert.Equal(1, Sent(c, "xmit 1"));
+        c.F.Rig.Transmit = false;      // and its unkey
+        Drain(c);
+        Assert.True(Sent(c, "xmit 0") >= 1);
+    }
+
     [Fact]
     public void A_start_after_a_revoked_one_goes_out()
     {

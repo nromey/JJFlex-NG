@@ -177,9 +177,31 @@ public partial class FlexBase
             atTheWrite = () => ask() ?? callerWrite?.Invoke();
             atTheBytes = () => ask() ?? callerBytes?.Invoke();
         }
-        using var pin = CommandWritePin.Pin((CommandConnection)connection!, atTheWrite, onRefused, unkeyOfOurs, atTheBytes);
+        // Every refusal its question at the bytes gives, counted (repair round
+        // thirteen, Step 3): the recorded send tells a write refused there,
+        // before its writer, from one whose writer failed, which the pin
+        // reports alike. A throw counts unless the step is an unkey of ours,
+        // whose write still goes (CommandWritePin.SendWhenUnconfirmed). Another
+        // station's carrier refusing an unkey of ours at the bytes (#1442,
+        // repair round 7, above) is such a refusal too, so it is counted here.
+        var bytesRefusals = new System.Runtime.CompilerServices.StrongBox<int>();
+        Func<string?>? asked = atTheBytes == null ? null : () =>
+        {
+            string? why;
+            try { why = atTheBytes(); }
+            catch
+            {
+                if (!unkeyOfOurs) System.Threading.Interlocked.Increment(ref bytesRefusals.Value);
+                throw;
+            }
+            if (why != null) System.Threading.Interlocked.Increment(ref bytesRefusals.Value);
+            return why;
+        };
+        using var pin = CommandWritePin.Pin((CommandConnection)connection!, atTheWrite, onRefused, unkeyOfOurs, asked);
         var outer = t_stepPin;
+        var outerRefusals = t_stepBytesRefusals;
         t_stepPin = pin;
+        t_stepBytesRefusals = bytesRefusals;
         try
         {
             string? stepWhy = step();
@@ -187,7 +209,11 @@ public partial class FlexBase
             anotherStation = result != null && said != null && Volatile.Read(ref said.Value);
             return result;
         }
-        finally { t_stepPin = outer; }
+        finally
+        {
+            t_stepPin = outer;
+            t_stepBytesRefusals = outerRefusals;
+        }
     }
 
     /// <summary>
@@ -225,6 +251,14 @@ public partial class FlexBase
 
     /// <summary>The pin of the pinned step running on this thread, if any (repair round 9).</summary>
     [ThreadStatic] private static CommandWritePin? t_stepPin;
+
+    /// <summary>
+    /// How many times the pinned step running on this thread has had its
+    /// question at the bytes refuse a write, if any (#1444, repair round
+    /// thirteen): a refusal before the writer, which the pin alone cannot tell
+    /// from a writer that failed.
+    /// </summary>
+    [ThreadStatic] private static System.Runtime.CompilerServices.StrongBox<int>? t_stepBytesRefusals;
 
     /// <summary>Writes the current pinned step has really written so far (CommandWritePin.Written, MIGRATION.md item 22).</summary>
     private static int PinnedWritesSoFar => t_stepPin?.Written ?? 0;

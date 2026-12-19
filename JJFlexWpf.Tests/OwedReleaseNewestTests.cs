@@ -284,6 +284,13 @@ public sealed class OwedReleaseNewestTests : IDisposable
         Assert.True(reached, "control: the ON reached its bytes");
         Assert.Equal(0, WrittenCount("transmit tune 1"));
         Assert.Equal(0, WrittenCount("transmit tune 0"));
+        // Since Sprint 49's merge into main, FlexLib's own setter puts its tune
+        // flag back when its line is refused before any byte (MIGRATION.md item
+        // 35), unless a report of the flag arrived since, so this refused ON no
+        // longer leaves the cache on by itself. A report that lands between
+        // still does, and that stale on is what this guards against, so it is
+        // planted in FlexLib's own field.
+        _r.Radio.GetType().GetField("_txTune", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(_r.Radio, true);
         Assert.True(_r.Radio.TXTune, "control: FlexLib's cache reads on for a line never written");
         Assert.Equal(1, Owed);
     }

@@ -306,8 +306,18 @@ namespace Radios
         /// key-down backstop reads, moves only when the radio accepts, and a write
         /// the radio refuses (or that never goes out) puts the cache back to the
         /// radio's word.
+        /// <para>
+        /// While an Audio Check holds the transmitter (#1444, repair rounds eight
+        /// and fourteen; merged with Sprint 49): an ordinary write is asked again
+        /// at its run, silently, with the value it would send, and withheld when
+        /// the hold refuses it, unless it is the check's own write
+        /// (<paramref name="ownBy"/>). The check's own write carries its claim to
+        /// the bytes as their authority (<see cref="CommandWriteAuthority"/>),
+        /// where the line's admission passes the holder's own write. Every send
+        /// here is noticed in the exact form sent (SendRadioCommandWithReply).
+        /// </para>
         /// </remarks>
-        private void EnqueuePowerWrite(HeldPower which, int asked)
+        private void EnqueuePowerWrite(HeldPower which, int asked, CheckPowerClaim? ownBy = null)
         {
             var replies = RestoreWriteReplies.Ambient;
             bool rf = which == HeldPower.Transmit;
@@ -316,15 +326,23 @@ namespace Radios
                 int value = ClampToPowerCeiling(asked, (rf ? "XmitPower" : "TunePower") + " at its send", rf);
                 if (replies != null && !replies.ForHold)
                     value = PutBackAtLeastDummyLoadsFloor(value, rf);
-                string v = Math.Clamp(value, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                if (replies != null)
-                {
-                    SendRestoreWrite(replies, rf
-                        ? RadioWrite("rf-power", "transmit set rfpower=" + v, "transmit", "rfpower", v)
-                        : RadioWrite("tune-power", "transmit set tunepower=" + v, "transmit", "tunepower", v));
+                int clamped = Math.Clamp(value, 0, 100);
+                string v = clamped.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (replies == null && ownBy == null && HeldAtRunWhileCheckHolds(rf ? "rf-power" : "tune-power",
+                        rf ? new CheckPowerClaim.PowerRoute.Change(clamped, null, null)
+                           : new CheckPowerClaim.PowerRoute.Change(null, clamped, null)))
                     return;
+                using (ownBy != null ? CommandWriteAuthority.Grant(ownBy) : null)
+                {
+                    if (replies != null)
+                    {
+                        SendRestoreWrite(replies, rf
+                            ? RadioWrite("rf-power", "transmit set rfpower=" + v, "transmit", "rfpower", v)
+                            : RadioWrite("tune-power", "transmit set tunepower=" + v, "transmit", "tunepower", v));
+                        return;
+                    }
+                    SendOrdinaryPowerWrite(rf, value, v, checksOwn: ownBy != null);
                 }
-                SendOrdinaryPowerWrite(rf, value, v);
             }));
         }
 
@@ -351,7 +369,13 @@ namespace Radios
         }
 
         /// <summary>On the command loop: an ordinary power write, with its reply (repair round 2, item 2).</summary>
-        private void SendOrdinaryPowerWrite(bool rf, int value, string v)
+        /// <param name="checksOwn">An Audio Check's own power write, sent under its claim's
+        /// authority (#1444, repair round fourteen): the claim learned the value at the
+        /// setter, as it did when this went through FlexLib's setter, so it is sent
+        /// recorded rather than noticed. A noticed send asks the check's hold, which
+        /// does not read the authority and refused the check's own setting before any
+        /// byte (Sprint 49's merge into main).</param>
+        private void SendOrdinaryPowerWrite(bool rf, int value, string v, bool checksOwn = false)
         {
             var radio = theRadio;
             if (radio == null) return;
@@ -370,11 +394,14 @@ namespace Radios
             {
                 // The cache moves now, as FlexLib's setter moves it: ours, not a report.
                 PublishIntoFlexLibCache(radio, write, cached.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                string? refusal = SendRadioCommandWithReply(radio, write.RestoreCommand, r =>
+                Action<StationConnect.CommandReply> answered = r =>
                 {
                     if (r.Acknowledged) NoteRadioTookPower(write, ticket);
                     else { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, WriteRejected(write.RestoreCommand, r)); }
-                });
+                };
+                string? refusal = checksOwn
+                    ? SendCheckOwnCommandWithReply(radio, write.RestoreCommand, answered)
+                    : SendRadioCommandWithReply(radio, write.RestoreCommand, answered);
                 if (refusal != null) { NotePowerWriteAnswered(ticket); PowerWriteNotTaken(radio, write, "'" + write.RestoreCommand + "' was not sent: " + refusal); }
             }
         }

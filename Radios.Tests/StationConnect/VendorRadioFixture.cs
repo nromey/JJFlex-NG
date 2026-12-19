@@ -74,6 +74,8 @@ namespace Radios.Tests.StationConnect
             if (connection != null) PublishData(connection, line);
         }
 
+        /// <summary>The command link drops: FlexLib sends nothing from here, whatever the app's own connected flag still says.</summary>
+        public void Drop() => PublishDisconnected(CurrentConnection!);
         public Action<string>? CommandWritten;
 
         /// <summary>
@@ -88,14 +90,47 @@ namespace Radios.Tests.StationConnect
 
         /// <summary>Every admitted write whose command starts with this fails, until cleared (repair round 10).</summary>
         public volatile string? FailEveryWriteOf;
+
+        /// <summary>
+        /// Every write whose command starts with this is refused before its
+        /// writer is called (repair round thirteen): nothing reaches the wire,
+        /// and the pin is told without the write being admitted, as a real
+        /// adapter refuses a pinned write whose connection has changed or ended.
+        /// </summary>
+        public volatile string? RefuseBeforeWriterOf;
+
+        /// <summary>
+        /// Every write whose command starts with this reaches the wire and THEN
+        /// its writer reports a failure (repair round thirteen, Codex's
+        /// sixteenth recheck note): a writer that failed does not prove no
+        /// byte reached the radio. No automatic reply follows; a test sends it.
+        /// </summary>
+        public volatile string? FailAfterBytesOf;
+
+        /// <summary>Run first in every write, before admission, with the command's text (repair round thirteen).</summary>
+        public Action<string>? BeforeAdmission;
         public override void Write(string msg)
         {
             // The write-time gate (MIGRATION.md item 21) as the real adapters
             // apply it: this fake's one attempt is its current connection. And
             // the outcome, after the "writer" (item 22): a write the test makes
             // fail is not recorded and refuses its pin, as a throwing writer does.
+            string text = CommandText(msg ?? "");
+            BeforeAdmission?.Invoke(text);
+            // The line's own admission (item 35), as the real adapters ask it:
+            // the line and its attempt, read first, which binds its outcome to
+            // its own sender (repair round fifteen).
+            var line = LineFor(CurrentConnection, msg ?? "");
+            string? refuseBefore = RefuseBeforeWriterOf;
+            if (refuseBefore != null && text.StartsWith(refuseBefore, StringComparison.Ordinal))
+            {
+                ReportRefusal(CurrentPin, in line, "refused before its writer was called (test)");
+                return;
+            }
+            string? failAfter = FailAfterBytesOf;
+            bool failedAfter = false;
             var pin = CurrentPin;
-            if (!AdmitWrite(CurrentConnection)) return;
+            if (!AdmitWrite(CurrentConnection, in line)) return;
             // And the write order (item 25), as the real adapters apply it: the
             // pin's question at the bytes and the "writer" under the write gate,
             // the outcome told after it is let go.
@@ -105,18 +140,23 @@ namespace Radios.Tests.StationConnect
             EnterWriteGate();
             try
             {
-                if (!AdmitAtTheBytes(pin, out refused)) { }
+                if (!AdmitAtTheBytes(pin, in line, out refused)) { }
                 else if (FailNextWrite || (failAll != null && CommandText(msg ?? "").StartsWith(failAll, StringComparison.Ordinal)))
                 {
                     FailNextWrite = false;
                     failed = true;
                 }
-                else lock (Written) Written.Add(msg ?? "");
+                else
+                {
+                    lock (Written) Written.Add(msg ?? "");
+                    failedAfter = failAfter != null && text.StartsWith(failAfter, StringComparison.Ordinal);
+                }
             }
             finally { ExitWriteGate(); }
-            if (refused != null) { ReportRefusal(pin, refused); return; }
-            if (failed) { ReportWrite(pin, false, "the write failed (test)"); return; }
-            ReportWrite(pin, true);
+            if (refused != null) { ReportRefusal(pin, in line, refused); return; }
+            if (failed) { ReportWrite(pin, in line, false, "the write failed (test)"); return; }
+            if (failedAfter) { ReportWrite(pin, in line, false, "the write failed after its bytes (test)"); return; }
+            ReportWrite(pin, in line, true);
             EchoToWriter?.Invoke(CommandText(msg ?? ""));
             CommandWritten?.Invoke(CommandText(msg ?? ""));
         }
@@ -245,8 +285,23 @@ namespace Radios.Tests.StationConnect
             typeof(Slice).GetField("_demodMode", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(slice, mode);
             // A slice from a status is unlocked; the setter refuses a locked one.
             typeof(Slice).GetField("_lock", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(slice, false);
+            // A slice as the radio's full status leaves it (#1444, repair round
+            // eighteen): a real slice's full line carries tx, RF_frequency,
+            // txant and client_handle, so the radio has reported all four, and
+            // the values set here and poked later model that word. A test that
+            // needs a field unknown takes it away with MarkReported.
+            MarkReported(slice, SliceReported.Designation | SliceReported.Frequency | SliceReported.TransmitAntenna | SliceReported.Owner);
             return slice;
         }
+
+        /// <summary>
+        /// Set which safety fields the radio has positively reported for
+        /// <paramref name="slice"/> in its life (FlexLib's
+        /// <see cref="Slice.Reported"/>, MIGRATION.md item 35), for a slice this
+        /// fixture built without a status line.
+        /// </summary>
+        public static void MarkReported(Slice slice, SliceReported reported) =>
+            typeof(Slice).GetField("_reported", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(slice, (int)reported);
 
         /// <summary>Assign the vendor's frequency cache directly: what
         /// Slice.Freq's setter does before it sends — a value that is only

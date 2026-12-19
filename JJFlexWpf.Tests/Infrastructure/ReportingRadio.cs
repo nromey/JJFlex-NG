@@ -90,10 +90,17 @@ internal sealed class ReportingRadio : IDisposable
     /// runs first on a real connection), then the line through the transport,
     /// where the app's record reads it.
     /// </summary>
-    public void Interlock(InterlockState state)
+    public void Interlock(InterlockState state) => Interlock(state, null);
+
+    /// <summary>
+    /// <see cref="Interlock(InterlockState)"/>, with <paramref name="tail"/>
+    /// (more of the radio's fields, such as <c>source=SW tx_client_handle=0x...</c>)
+    /// after the state on the line the transport delivers.
+    /// </summary>
+    public void Interlock(InterlockState state, string? tail)
     {
         typeof(Radio).GetProperty(nameof(Radio.InterlockState))!.GetSetMethod(nonPublic: true)!.Invoke(Radio, new object[] { state });
-        Transport.Deliver("S0|interlock state=" + Word(state));
+        Transport.Deliver("S0|interlock state=" + Word(state) + (string.IsNullOrEmpty(tail) ? "" : " " + tail));
     }
 
     /// <summary>A report in a word FlexLib does not know: its cache keeps what it had.</summary>
@@ -139,23 +146,32 @@ internal sealed class ReportingRadio : IDisposable
 
         public override void Disconnect() { }
 
-        // The write-time gate (MIGRATION.md item 21), and the write order's
-        // gate with its question at the bytes (item 25), as the real adapters
-        // apply them (TcpCommandCommunication.Write): admission, then the write
-        // gate, the pin's question at the bytes and the writer as one step, and
-        // the outcome reported after the gate is let go.
+        // The write-time gate (MIGRATION.md item 21), the write order's gate
+        // with its question at the bytes (item 25), and the line's own
+        // admission (item 35), as the real adapters apply them
+        // (TcpCommandCommunication.Write): the line read first, admission, then
+        // the write gate, the pin's question at the bytes and the writer as one
+        // step, and the outcome reported after the gate is let go (#1444, repair
+        // round three: until then this fake skipped the question at the bytes,
+        // so a write it would refuse went out here).
         public override void Write(string msg)
         {
             var pin = CurrentPin;
-            if (!AdmitWrite(CurrentConnection)) return;
+            // The line's own admission (MIGRATION.md item 35), as the real
+            // adapters ask it: the line and its attempt, read before admission.
+            var line = LineFor(CurrentConnection, msg ?? "");
+            if (!AdmitWrite(CurrentConnection, in line)) return;
             // Between the app's own check and the question at the bytes: where
             // Codex held the ON while a release returned (#1419, repair round 3).
             BeforeTheBytes?.Invoke(msg ?? "");
+            // Where a write waits at the adapter's write gate, between its
+            // admission and its question at the bytes: a test plays what lands then.
+            AtTheGate?.Invoke(msg ?? "");
             string? refused;
             EnterWriteGate();
             try
             {
-                if (AdmitAtTheBytes(pin, out refused))
+                if (AdmitAtTheBytes(pin, in line, out refused))
                 {
                     // Admitted at the bytes: the real adapters call their
                     // writer next, with nothing between that can wait, so the
@@ -167,8 +183,13 @@ internal sealed class ReportingRadio : IDisposable
                 }
             }
             finally { ExitWriteGate(); }
-            if (refused != null) { ReportRefusal(pin, refused); return; }
-            ReportWrite(pin, true);
+            if (refused != null)
+            {
+                ReportRefusal(pin, in line, refused);
+                lock (Refused) Refused.Add(msg ?? "");
+                return;
+            }
+            ReportWrite(pin, in line, true);
             AfterWrite?.Invoke(msg ?? "");
         }
 
@@ -180,6 +201,12 @@ internal sealed class ReportingRadio : IDisposable
 
         /// <summary>Every command whose writer was entered, in order (repair round 4): begun, not necessarily out.</summary>
         public readonly System.Collections.Generic.List<string> Begun = new();
+
+        /// <summary>Called for each write at the adapter's write gate, before its question at the bytes (#1444, repair round three).</summary>
+        public Action<string>? AtTheGate;
+
+        /// <summary>Every command refused at the bytes, as it would have been sent (#1444, repair round three).</summary>
+        public readonly System.Collections.Generic.List<string> Refused = new();
 
         /// <summary>Every command written, as sent (integration fix 2).</summary>
         public readonly System.Collections.Generic.List<string> Written = new();

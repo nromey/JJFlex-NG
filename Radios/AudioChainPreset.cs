@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.IO;
 using System.Xml.Serialization;
 
@@ -25,9 +26,14 @@ public class AudioChainPreset
     /// perfectly legal band level, so the absence is not visible in the
     /// number. <see cref="ApplyTo"/> therefore reads the radio's own 32 Hz
     /// and writes it back unchanged on a version 1 file, rather than flatten
-    /// a band the file never had an opinion about.
+    /// a band the file never had an opinion about. Version 3 (Sprint 49
+    /// Track E): a preset holds SECTIONS — <see cref="ReceiveNoise"/>
+    /// (optional) and the transmit chain (<see cref="HoldsTransmitChain"/>) —
+    /// and applies only the sections it holds. A version 1 or 2 file holds the
+    /// transmit chain and no receive noise reduction, which is exactly what
+    /// it held before.
     /// </summary>
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     /// <summary>Written-by schema version. 0 = a pre-versioning file.
     /// Deliberately NOT defaulted to current: absence must stay detectable.</summary>
@@ -35,6 +41,38 @@ public class AudioChainPreset
     public int SchemaVersion { get; set; }
 
     public string Name { get; set; } = "";
+
+    /// <summary>
+    /// The receive noise reduction section (schema 3), or null when the
+    /// preset holds none. An older build's XmlSerializer skips the element
+    /// it does not know, so a full-chain preset with a noise section still
+    /// loads there as the transmit chain it always was.
+    /// </summary>
+    public ReceiveNoisePresetSection? ReceiveNoise { get; set; }
+
+    /// <summary>
+    /// The transmit noise reduction section (Sprint 49 Track H2; design part
+    /// five, "Transmit noise reduction (the transmit slots the same way, plus
+    /// the gate's settings)"), or null when the preset holds none. The same
+    /// record a transmit noise setup is (<see cref="TxNoiseSetup"/>), so a
+    /// preset and a setup cannot disagree about what a transmit chain is. An
+    /// older build skips the element, as it skips <see cref="ReceiveNoise"/>;
+    /// a preset holding only this section is kept with the noise presets, out
+    /// of <see cref="AudioChainPresets.Presets"/>, so an older build can never
+    /// apply it as a transmit chain of class defaults.
+    /// </summary>
+    public TxNoiseSetup? TransmitNoise { get; set; }
+
+    /// <summary>
+    /// Whether this preset holds the transmit chain (mic gain to TX EQ). True
+    /// for every file before schema 3 and for every preset saved with the
+    /// transmit chain ticked; false for a noise-only preset, which never
+    /// touches the transmit chain. A noise-only preset is also kept out of
+    /// <see cref="AudioChainPresets.Presets"/> (see
+    /// <see cref="AudioChainPresets.NoisePresets"/>), so an older build,
+    /// which knows nothing of this flag, can never apply it.
+    /// </summary>
+    public bool HoldsTransmitChain { get; set; } = true;
     public string Description { get; set; } = "";
     public int MicGain { get; set; } = 50;
     public bool MicBoost { get; set; } = false;
@@ -121,12 +159,19 @@ public class AudioChainPreset
     public string ApplyTo(FlexBase rig, bool applyEq, out bool eqQueued)
     {
         eqQueued = true;
+        // A preset that does not hold the transmit chain never touches it
+        // (schema 3, Sprint 49 Track E).
+        if (!HoldsTransmitChain) return "";
         rig.MicGain = MicGain;
         rig.MicBoost = MicBoost ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off;
         rig.MicBias = MicBias ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off;
         rig.Compander = CompanderOn ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off;
         rig.CompanderLevel = CompanderLevel;
-        rig.ProcessorOn = SpeechProcessorOn ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off;
+        // While our compressor holds the radio's processor off, the operator's own value is the one
+        // the handoff will put back (#1302). A set that says that same value changes nothing: writing
+        // it would turn the processor on under the compressor, or be taken for a new choice.
+        var processor = SpeechProcessorOn ? FlexBase.OffOnValues.on : FlexBase.OffOnValues.off;
+        if (!rig.ProcessorHeldWithOperatorsValue(processor)) rig.ProcessorOn = processor;
         rig.ProcessorSetting = (FlexBase.ProcessorSettings)SpeechProcessorLevel;
         rig.TXFilterLow = TxFilterLow;
         rig.TXFilterHigh = TxFilterHigh;
@@ -203,7 +248,8 @@ public class AudioChainPreset
             MicBias = rig.MicBias == FlexBase.OffOnValues.on,
             CompanderOn = rig.Compander == FlexBase.OffOnValues.on,
             CompanderLevel = rig.CompanderLevel,
-            SpeechProcessorOn = rig.ProcessorOn == FlexBase.OffOnValues.on,
+            // The operator's own value, not the app's temporary off while our compressor holds it (#1302).
+            SpeechProcessorOn = rig.ProcessorOnAsTheOperatorHasIt == FlexBase.OffOnValues.on,
             SpeechProcessorLevel = (int)rig.ProcessorSetting,
             TxFilterLow = rig.TXFilterLow,
             TxFilterHigh = rig.TXFilterHigh,
@@ -263,6 +309,7 @@ public class AudioChainPreset
             var loaded = (AudioChainPreset?)serializer.Deserialize(fs);
             if (loaded == null)
                 return false;
+            loaded.TransmitNoise?.AfterLoad(); // Sprint 49 Track I: the version 1 upgrade (S7, N1)
             preset = loaded;
 
             if (loaded.SchemaVersion > CurrentSchemaVersion)
@@ -363,6 +410,19 @@ public class AudioChainPresets
     public List<AudioChainPreset> Presets { get; set; } = new();
 
     /// <summary>
+    /// Presets that hold receive noise reduction and NOT the transmit chain
+    /// (Sprint 49 Track E). Kept in their own element on purpose: an older
+    /// build reads only <see cref="Presets"/>, and would otherwise apply a
+    /// noise-only preset as a transmit chain of class defaults (mic gain 50,
+    /// compander level 50, TX filter 100 to 2900 Hz, monitor level and pan
+    /// 50, every switch off), changing what goes out on the air.
+    /// </summary>
+    public List<AudioChainPreset> NoisePresets { get; set; } = new();
+
+    /// <summary>True once "Balanced capture" has been offered to this store, so deleting it sticks.</summary>
+    public bool BalancedCaptureOffered { get; set; }
+
+    /// <summary>
     /// Built-in default presets.
     /// </summary>
     public static AudioChainPresets CreateDefaults()
@@ -424,7 +484,11 @@ public class AudioChainPresets
                 var serializer = new XmlSerializer(typeof(AudioChainPresets));
                 var presets = (AudioChainPresets?)serializer.Deserialize(fs);
                 if (presets != null)
+                {
+                    // Sprint 49 Track I: the version 1 upgrade of every transmit section (S7, N1).
+                    foreach (var p in presets.Presets.Concat(presets.NoisePresets)) p?.TransmitNoise?.AfterLoad();
                     return presets;
+                }
             }
             // Deserialized to nothing — same recovery as an exception.
             corruptSidelinedPath = SidelineCorruptFile(filePath);
@@ -493,4 +557,41 @@ public class AudioChainPresets
     {
         return Path.Combine(configDirectory, $"{operatorName}_audioPresets.xml");
     }
+}
+
+/// <summary>
+/// A preset's receive noise reduction section (schema 3, Sprint 49 Track E):
+/// both computer slots and the radio's noise engines, as one picture of what
+/// you hear. Values only: no catalog, no slot, no radio.
+/// </summary>
+public class ReceiveNoisePresetSection
+{
+    public NoisePresetSlot Spectral { get; set; } = new();
+    public NoisePresetSlot Neural { get; set; } = new();
+    /// <summary>Every radio noise engine the preset sets: its switch and, where it has one, its intended level.</summary>
+    public List<NoisePresetRadioEngine> Radio { get; set; } = new();
+
+    /// <summary>
+    /// The receive parametric equaliser (Sprint 49 Track I, repair 1, N2), or
+    /// null for a preset that does not carry one: an older preset loads with
+    /// none, and applying it leaves the equaliser as it is.
+    /// </summary>
+    public ParametricEqSetup? Eq { get; set; }
+}
+
+/// <summary>One computer slot in a preset: on or off, its engine, and that engine's strength and settings.</summary>
+public class NoisePresetSlot
+{
+    public bool On { get; set; }
+    public string EngineId { get; set; } = "";
+    public DenoiseEngineSettings? Settings { get; set; }
+}
+
+/// <summary>One radio noise engine in a preset.</summary>
+public class NoisePresetRadioEngine
+{
+    public string EngineId { get; set; } = "";
+    public bool On { get; set; }
+    /// <summary>The intended level, or null when the engine has no level.</summary>
+    public int? Level { get; set; }
 }

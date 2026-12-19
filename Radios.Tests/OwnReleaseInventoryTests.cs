@@ -152,6 +152,11 @@ namespace Radios.Tests
             ("JJFlexWpf/PttSafetyController.cs", "DropCarrier", "in SetTx", 1,
                 "the controller's safety stops: its time limits (HARD KILL) and its reflected-power cut"),
 
+            // ── A key-ON the scan reads because it is a literal "xmit" ──
+            ("Radios/FlexBase.cs", "raw carrier command", "other", 1,
+                "an Audio Check's own key-ON, xmit 1 under its power claim's authority (#1444, repair round fourteen; "
+                + "listed at the merge of Sprint 49 into main): a carrier start, not a release"),
+
             // ── A cache fall on a link that is down: nothing reaches a radio ──
             ("Radios/FlexBase.OwnRelease.cs", "Mox written false", "dead link in LetTheCacheFallOnADeadLink", 1, "the key's cache"),
             ("Radios/FlexBase.OwnRelease.cs", "TXTune written false", "dead link in LetTheCacheFallOnADeadLink", 1, "the tune's cache"),

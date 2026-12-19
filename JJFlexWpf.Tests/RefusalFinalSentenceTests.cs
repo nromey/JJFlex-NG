@@ -578,7 +578,7 @@ public sealed class RefusalFinalSentenceTests
         AssertWindowless();
         string text = Read("JJFlexWpf", "Dialogs", "AudioWorkshopDialog.MicProfiles.cs").Replace("\r\n", "\n");
         string apply = Body(text, "private void ApplyMicProfile()");
-        Assert.Contains("var capture = ApplyCaptureHalf(profile.Capture);", apply, StringComparison.Ordinal);
+        Assert.Contains("var capture = ApplyCaptureHalf(profile.Capture, profile);", apply, StringComparison.Ordinal);   // since the trial merge of Sprint 49 into main (2026-12-12)
         Assert.Contains("MicProfileAppliedSentence(profile.Name, radioResult, capture)", apply, StringComparison.Ordinal);
         Assert.DoesNotContain("interrupt:", apply, StringComparison.Ordinal);
         Assert.DoesNotContain("audio.micprofile.applied", apply, StringComparison.Ordinal);

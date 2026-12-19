@@ -552,7 +552,21 @@ namespace Radios
         /// setter also leaves the cache honest: a CHANGED value's status
         /// differs from it and is raised as a genuine radio report.
         /// </summary>
-        private static string SendRadioCommandWithReply(Radio radio, string command, Action<CommandReply> onReply)
+        private static string SendRadioCommandWithReply(Radio radio, string command, Action<CommandReply> onReply) =>
+            SendRadioCommandWithReplyAs(radio, command, onReply, checksOwn: false);
+
+        /// <summary>
+        /// <see cref="SendRadioCommandWithReply"/> for an Audio Check's own write,
+        /// sent under its claim's authority (Sprint 49's merge into main;
+        /// <c>SendOrdinaryPowerWrite</c>): recorded, not noticed. The claim already
+        /// learned the value at the setter, and the noticed send's hold does not read
+        /// the authority the question at the bytes reads, so it refused the check's
+        /// own power before any byte.
+        /// </summary>
+        private static string SendCheckOwnCommandWithReply(Radio radio, string command, Action<CommandReply> onReply) =>
+            SendRadioCommandWithReplyAs(radio, command, onReply, checksOwn: true);
+
+        private static string SendRadioCommandWithReplyAs(Radio radio, string command, Action<CommandReply> onReply, bool checksOwn)
         {
             if (radio == null) return "no radio";
             if (string.IsNullOrWhiteSpace(command)) return "empty command";
@@ -560,21 +574,33 @@ namespace Radios
             int seq;
             try
             {
-                seq = radio.SendReplyCommand((s, code, text) =>
+                // A power route (#1444, repairs three and four): a raw power, profile
+                // or drive command breaks a check's power claim as it is sent,
+                // noticed from the very string sent.
+                ReplyHandler handler = (s, code, text) =>
                 {
                     try { onReply?.Invoke(new CommandReply(command, code, text)); }
                     catch (Exception ex)
                     {
                         Tracing.TraceLine("StationConnect: reply handler for '" + command + "' threw: " + ex.Message, TraceLevel.Error);
                     }
-                }, command);
+                };
+                seq = checksOwn
+                    ? SendReplyCommandRecorded(radio, handler, command, "an Audio Check's own power write")
+                    : SendReplyCommandNoticed(radio, handler, command, "a raw command with its reply");
             }
             catch (Exception ex)
             {
                 return "sending '" + command + "' threw: " + ex.Message;
             }
-            // FlexLib returns 0 without sending when its transport is down.
-            return seq == 0 ? "the radio's command transport refused the send" : null;
+            // FlexLib returns 0 without sending when its transport is down; so
+            // does the noticed send when an Audio Check's hold refuses a power or
+            // route command (#1444, repair round eight).
+            if (seq != 0) return null;
+            return radio.Connected && CheckHoldingTransmitterWhyOn(radio, null) is { } held
+                && CheckPowerClaim.PowerRoute.Classify(command) != null
+                ? "an Audio Check holds the transmitter (" + held + ")"
+                : "the radio's command transport refused the send";
         }
 
         /// <summary>The <c>profile ... load</c> command for a type, as
@@ -819,12 +845,13 @@ namespace Radios
                 if (d.RestoreRx)
                 {
                     _rig._RXVFO = d.RxPosition;
+                    _rig.NoteReceiveSliceSelection("identity restored");
                     rx.Active = true;
                 }
                 if (d.RestoreTx)
                 {
                     _rig._TXVFO = d.TxPosition;
-                    tx.IsTransmitSlice = true;
+                    _rig.DesignateTransmitSlice(tx, true, "the station's transmit slice restored");
                 }
             }
 

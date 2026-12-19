@@ -307,7 +307,7 @@ namespace Radios.Tests
             Assert.Contains("ModeCycle.Next(cycle, allModes, currentMode, direction)", body);
             // The mode written and the mode spoken are the one Next returned
             // from the radio's own list, and nothing else.
-            Assert.Contains("RigControl.Mode = newMode;", body);
+            Assert.Contains("AskRadioForMode(() => RigControl.Mode = newMode);", body);   // through Sprint 49's one mode funnel (#1117), since the trial merge
             // Spoken through the one source of mode words (#942).
             Assert.Contains("Radios.ScreenReaderOutput.Speak(Radios.ModeWords.Spoken(newMode), VerbosityLevel.Terse, true);", body);
             Assert.Contains("Radios.ModeCycle.OnlyOneSentenceKey(saved, cycle)", body);
@@ -326,10 +326,10 @@ namespace Radios.Tests
             string menu = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "NativeMenuBar.cs"));
             int sub = menu.IndexOf("var modeSub = AddSubmenu(slice, \"Mode\");", StringComparison.Ordinal);
             Assert.True(sub >= 0, "the Mode submenu moved");
-            int write = menu.IndexOf("Rig.Mode = m;", sub, StringComparison.Ordinal);
+            int write = menu.IndexOf("_window.AskRadioForMode(() => rig.Mode = m);", sub, StringComparison.Ordinal);   // through Sprint 49's one mode funnel (#1117), since the trial merge
             Assert.True(write > sub, "the Mode row no longer writes Rig.Mode");
             string click = menu.Substring(sub, write - sub);
-            int ask = click.IndexOf("if (!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(Rig.RadioModeList), m))",
+            int ask = click.IndexOf("if (!Radios.ModeCycle.Contains(Radios.ModeCycle.KnownModes(rig.RadioModeList), m))",   // the radio captured once (Sprint 49)
                 StringComparison.Ordinal);
             Assert.True(ask >= 0, "the Mode row writes without asking the radio's list again");
             int refuse = click.IndexOf("\"settings.mode.not_on_radio\"", ask, StringComparison.Ordinal);

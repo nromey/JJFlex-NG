@@ -128,11 +128,13 @@ public partial class FlexBase
     /// the value about to be sent (the ceiling changed after the record was made),
     /// the record is rewritten first, so no mutating command precedes its durable
     /// write and a crash recovery never compares the radio with a value it was not
-    /// asked for.
+    /// asked for. <paramref name="requested"/> is the setting the take's power
+    /// claim asks for (#1444, repair round five; 1 unless the radio's scale says
+    /// otherwise), formed here so the claim marks the very value sent.
     /// </summary>
-    private string OffAirSetupPowerAtSend()
+    private string OffAirSetupPowerAtSend(int requested = 1)
     {
-        string value = ClampToPowerCeiling(1, "off-air take setup XmitPower at its send", rf: true).ToString(CultureInfo.InvariantCulture);
+        string value = ClampToPowerCeiling(requested, "off-air take setup XmitPower at its send", rf: true).ToString(CultureInfo.InvariantCulture);
         if (_offAirPowerRecord is { } record)
         {
             var (snapshot, store) = record;
@@ -284,7 +286,7 @@ public partial class FlexBase
         IqTakeWriter writer = null;
         SentAudioWriter sent = null;
         var pipeline = opusInputChannel?.PortAudioStream?.TransmitPipeline;
-        TransmitChangeDel edge = null;
+        RadioCarrierMarks edge = null;
         bool heardKeying = false;
         ListenbackRun run = null;
         var identities = new Dictionary<string, object>();
@@ -386,18 +388,23 @@ public partial class FlexBase
             string sentAbsent = SentAbsentReason(MicSource, pipeline != null, opusInputAvailable, _standaloneTx != null);
             if (sentAbsent == null) sent = new SentAudioWriter(pipeline, directory);
             else writer.Header.Write("sent-absent-reason", sentAbsent);
-            edge = (_, keyed) =>
+            // The radio keyed only by its own interlock report (#1444, repair
+            // round six): TRANSMITTING for this client, until its next report
+            // of any other state. FlexLib's transmit edge rose on PTT_REQUESTED
+            // and can fall under a carrier still up, so it no longer marks a
+            // span radio-keyed. The scheme is said in the header for readers.
+            writer.Header.Write(RadioCarrierMarks.EvidenceKey, RadioCarrierMarks.EvidenceInterlock);
+            edge = new RadioCarrierMarks(connection, () => OwnClientHandle, keyed =>
             {
                 if (keyed) { heardKeying = true; run?.NoteRadioKeying(); }
-                writer.Mark("radio-TransmitChange", keyed);
+                writer.Mark(RadioCarrierMarks.Source, keyed);
                 // What fed the transmitter at the keying edge: the tone, and
                 // since round 14 the reference recording (TxFilePlaying is true
                 // from the moment it is armed; it starts at this key-down). A
                 // comparison refuses to put a number on two takes with
                 // different sources, which it can only do if both wrote this.
                 if (keyed) { writer.MarkTone(TxToneEngaged, TxToneFrequency); writer.MarkReference(TxFilePlaying); }
-            };
-            TransmitChange += edge;
+            });
             var before = radio.SliceList.ToArray();
             var beforePans = radio.PanadapterList.ToArray();
             var diagnosticResources = new LoopbackSliceResources(before, beforePans);
@@ -505,12 +512,14 @@ public partial class FlexBase
                 await IqQueue(() =>
                 {
                     if (!SameConnection()) throw new InvalidOperationException("connection-ended");
-                    int sequence = radio.SendReplyCommand((seq, code, response) =>
+                    // Recorded (#1444, repair round eleven): the listener's tune is
+                    // evidence of where that slice may be until the radio answers it.
+                    int sequence = SendReplyCommandRecorded(radio, (seq, code, response) =>
                     {
                         writer.Header.Event("listener-command-reply", new { Item = item, Command = command,
                             Sequence = seq, Code = code.ToString("X8"), Text = response });
                         reply.TrySetResult(code == 0);
-                    }, command);
+                    }, command, "the Listenback listener's " + item);
                     writer.Header.Event("listener-command-sent", new { Item = item, Command = command, Sequence = sequence });
                 }).ConfigureAwait(false);
                 using var timeout = new CancellationTokenSource(ListenbackConfirmationWait);
@@ -566,7 +575,7 @@ public partial class FlexBase
                 ["pan-id"] = pan.StreamID.ToString("X"), ["receive-antenna"] = pan.RXAnt,
                 ["rf-gain"] = pan.RFGain.ToString(CultureInfo.InvariantCulture),
                 ["tx-frequency-mhz"] = txMhz.ToString("R", CultureInfo.InvariantCulture), ["mode"] = tx.DemodMode,
-                ["tx-antenna"] = tx.TXAnt, ["rf-power"] = radio.RFPower.ToString(CultureInfo.InvariantCulture),
+                ["tx-antenna"] = tx.TXAnt,
                 ["dummy-load"] = DummyLoadMode.ToString(), ["tx-filter-low"] = TXFilterLow.ToString(CultureInfo.InvariantCulture),
                 ["tx-filter-high"] = TXFilterHigh.ToString(CultureInfo.InvariantCulture), ["mic-input"] = MicSource,
                 ["pc-microphone-device"] = remoteInputDevice?.Name ?? "unavailable",
@@ -587,10 +596,21 @@ public partial class FlexBase
                 ["tone-level-db"] = TxToneLevelDb.ToString(CultureInfo.InvariantCulture),
                 ["processor"] = radio.SpeechProcessorEnable.ToString(),
                 ["processor-level"] = radio.SpeechProcessorLevel.ToString(CultureInfo.InvariantCulture),
+                // Sprint 49 Track CL (CL8): what the COMPUTER's transmit chain was
+                // doing, beside the radio's own processor above: the named setup,
+                // the stages on, the compressor and the limiter. A comparison of
+                // our compressor against the radio's processor reads both lines.
+                ["pc-chain"] = PcTransmitChain.DescribeNow(),
                 ["render-scale"] = "1/32768; fixed; no normalization; no AGC",
                 ["preflight"] = RemoteRig ? _listenbackPreflightResult : "LAN; not required",
                 ["kind"] = options.OffAir ? "off-air" : "receive-only-diagnostic"
             };
+            // The transmit power with what it is a power OF (#1444, repair round
+            // six): on the off-air take's XVT route the radio's setting, marked
+            // a setting; on the amplifier, watts on the model's scale. This key
+            // carried the bare setting on every route until now, while the
+            // playback take carried watts, and the two were compared as one.
+            TakePowerFacts.Write((key, value) => provenance[key] = value, TakePowerFactsFor(tx, radio.RFPower));
             // The pan centre is written only once the radio has REPORTED it
             // (#835, fix round 2026-10-28). It was read here from FlexLib's
             // cache, which for a pan we had just moved could still hold the
@@ -711,7 +731,15 @@ public partial class FlexBase
                     return outcome;
                 }
                 finally { if (Interlocked.Exchange(ref leaseReleased, 1) == 0) _iqLease.Release(); }
-            }, () => { TransmitChange -= edge; if (ownedLoopback != null && ReferenceEquals(_lbResources, ownedLoopback)) { _loopbackArranged = false; _lbResources = null; _lbDriveBand = null; } });
+            }, () =>
+            {
+                edge.Dispose();
+                // The take's 1 W keys nothing more once it stops (#1444, repair
+                // round three), released before its capture stops and its restore
+                // runs: until then only an arrangement's own end let it go.
+                if (options.OffAir) ReleaseOffAirPowerClaim("the off-air take stopped");
+                if (ownedLoopback != null && ReferenceEquals(_lbResources, ownedLoopback)) { _loopbackArranged = false; _lbResources = null; _lbDriveBand = null; }
+            });
             if (heardKeying) run.NoteRadioKeying();
             if (joined is { } member)
             {
@@ -724,7 +752,7 @@ public partial class FlexBase
         catch
         {
             if (joined is { } member && writer != null) MarkJoinedTake(member, writer.DirectoryPath, made: false);
-            if (edge != null) TransmitChange -= edge;
+            edge?.Dispose();
             try
             {
                 if (capture != null) await capture.StopAsync("start-failed").ConfigureAwait(false);
@@ -736,6 +764,8 @@ public partial class FlexBase
             }
             finally
             {
+                // A start that failed holds no 1 W for a key either (repair round three).
+                if (options.OffAir) ReleaseOffAirPowerClaim("the off-air take's start was rolled back");
                 if (ownedLoopback != null && ReferenceEquals(_lbResources, ownedLoopback)) { _loopbackArranged = false; _lbResources = null; _lbDriveBand = null; }
                 if (snapshot != null)
                 {
@@ -983,7 +1013,10 @@ public partial class FlexBase
                     // else wrote the cache while the command was out.
                     string cachedBefore = FlexLibRestoreCache.Read(radio, setting);
                     var ticket = PowerWriteGoingOut(setting);
-                    int sequence = radio.SendReplyCommand((sequence, code, text) =>
+                    // A take's restore is never a check's own power write (#1444,
+                    // repairs three and four): a power it sends breaks any claim,
+                    // whatever value it writes, noticed from the very string sent.
+                    int sequence = SendReplyCommandNoticed(radio, (sequence, code, text) =>
                     {
                         trace.Write("reply", new { setting.Name, Sequence = sequence, Code = code.ToString("X8"), Text = text });
                         if (code == 0) NoteRadioTookPower(setting, ticket);
@@ -999,7 +1032,7 @@ public partial class FlexBase
                             trace.Write("cache", new { setting.Name,
                                 Note = PublishIntoFlexLibCache(radio, setting, cachedBefore) });
                         reply.TrySetResult(code == 0);
-                    }, setting.RestoreCommand);
+                    }, setting.RestoreCommand, "a take's raw restore", whateverItWrites: true);
                     if (sequence == 0) NotePowerWriteAnswered(ticket);
                     if (sequence == 0 && leaving != null) ClearRemovingSlice(leaving, leavingMark);
                     trace.Write("sent", new { setting.Name, Sequence = sequence, Command = setting.RestoreCommand });

@@ -69,8 +69,19 @@ namespace Radios.Tests
             string check = Read(Path.Combine("JJFlexWpf", "Dialogs", "CheckYourAudioDialog.Check.cs"));
             int fn = check.IndexOf("bool SayConfirmation()", StringComparison.Ordinal);
             int word = check.IndexOf("ScreenReaderOutput.Speak(\"Transmitting\"", StringComparison.Ordinal);
-            int wait = check.IndexOf("if (!_ptt.SayWhenTheRadioConfirms(SayConfirmation)) SayConfirmation();", StringComparison.Ordinal);
-            Assert.True(fn > 0 && word > fn && wait > word, "Check your audio's Transmitting is said on the radio's report");
+            // Since Sprint 49's merge into main the check's own wait is the
+            // radio's report: it awaits Sprint 49's confirmation of its key
+            // (the radio's TRANSMITTING from our software key and our handle),
+            // refuses and returns when that never comes, and says the line only
+            // after it. Handing the line on to push to talk's watch as well
+            // waited a second time for an answer already in.
+            int confirm = check.IndexOf("bool keyConfirmed = keyWritten && await rig.OwnKeyConfirmedAsync(askedKey);", StringComparison.Ordinal);
+            int refused = check.IndexOf("if (!keyConfirmed || startGone || !stillOurs)", confirm, StringComparison.Ordinal);
+            int wait = check.IndexOf("            SayConfirmation();", StringComparison.Ordinal);
+            Assert.True(confirm > 0 && refused > confirm && check.IndexOf("return false;", refused, StringComparison.Ordinal) < fn,
+                "Check your audio's key is confirmed on the radio's report, and refused without it, before its Transmitting");
+            Assert.True(fn > refused && word > fn && wait > word, "Check your audio's Transmitting is said on the radio's report");
+            Assert.DoesNotContain("SayWhenTheRadioConfirms(SayConfirmation)", check);
             Assert.Equal(check.LastIndexOf("ScreenReaderOutput.Speak(\"Transmitting\"", StringComparison.Ordinal), word);
         }
 

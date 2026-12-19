@@ -195,6 +195,67 @@ namespace Radios
                     Reconcile(s, requested, null);
                 }), "TuneReconcile")));
 
+        /// <summary>
+        /// Whether a tune of <paramref name="slice"/> to <paramref name="toMhz"/>
+        /// stays in one band whatever band the slice is on now (#1444, repair
+        /// rounds nine to eleven): the band of FlexLib's <see cref="Slice.Freq"/>,
+        /// the band of the radio's last word on the slice, and the band of every
+        /// tune of ours to it written and not yet resolved by the radio
+        /// (<see cref="SliceTuneEvidence"/>), must each be the destination's. THE
+        /// one decision of the check's band gate: asked at the ask
+        /// (<see cref="RequestTune"/>) and at the send
+        /// (<c>CheckPowerClaim.PowerRoute.TransmitSliceTuneOn</c>), so the two
+        /// cannot disagree.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Codex's thirteenth recheck, blocking 3: tuning 14.200 to 7.100 MHz,
+        /// written and its reply not yet back, left <see cref="Slice.Freq"/> at
+        /// 14.2, so a tune to 14.250 under the check's hold read as within the
+        /// band, though the radio could already be on 40 m.
+        /// </para>
+        /// <para>
+        /// Codex's fourteenth recheck, blocking 2: round ten read that from the
+        /// echo guard, which forgot a written tune after ten seconds or past 64
+        /// queued requests, and never saw a raw <c>slice tune</c> at all. The
+        /// evidence now lives on the connection, recorded at every road's write,
+        /// resolved only by the radio, with no timeout (repair round eleven). The
+        /// last word and the unresolved tunes are one snapshot, so a tune is
+        /// never seen resolved without the frequency that resolved it. A tune
+        /// still queued is not counted: it has not reached the radio, and it is
+        /// judged here itself at its own write.
+        /// </para>
+        /// </remarks>
+        internal static bool TransmitSliceTuneStaysInBand(Slice slice, double toMhz)
+        {
+            object connection;
+            try { connection = slice.Radio?.CurrentCommandConnection; }
+            catch { return false; }   // unreadable: refused while held rather than guessed
+            return TransmitSliceTuneStaysInBandOn(slice, toMhz, connection);
+        }
+
+        /// <summary>
+        /// <see cref="TransmitSliceTuneStaysInBand"/> against the evidence of
+        /// <paramref name="connection"/> (#1444, repair round fourteen): the
+        /// connection a line is really written on, at the bytes, rather than the
+        /// radio's current one read before the send. The one decision both ask.
+        /// Reads no lock: FlexLib's cached frequency and one snapshot of the
+        /// evidence, which holds the last word and the unresolved tunes together.
+        /// </summary>
+        internal static bool TransmitSliceTuneStaysInBandOn(Slice slice, double toMhz, object connection)
+        {
+            if (!CheckPowerClaim.PowerRoute.SameBand(slice.Freq, toMhz)) return false;
+            var evidence = SliceTuneEvidence.On(connection);
+            // A memory recall of ours not yet settled for this slice (repair
+            // round twelve, Step 4): the slice may be on any band.
+            if (evidence.BandUnknown(slice.Index)) return false;
+            var tunes = evidence.Of(slice.Index);
+            if (tunes.LastWord is double word && !CheckPowerClaim.PowerRoute.SameBand(word, toMhz)) return false;
+            foreach (var written in tunes.Unresolved)
+                if (!CheckPowerClaim.PowerRoute.SameBand(written.Mhz, toMhz)) return false;
+            return true;
+        }
+
         // Repair rounds 9 to 11 subscribed here to FlexLib's Slice.FrequencyReported
         // (MIGRATION.md item 23), to see the radio's report of our own tune
         // arrive. The 8600 bench of 2026-11-06 measured that report never comes
@@ -257,6 +318,22 @@ namespace Radios
                     + " was not sent", System.Diagnostics.TraceLevel.Info);
                 if (answered != null) TellTuneAnswer(answered, TuneAnswer.Refused);
                 t_tuneRefusal = TuneRefusal.SliceLocked;
+                return false;
+            }
+            // While an Audio Check holds the transmitter (#1444, repair round
+            // nine, Codex's twelfth recheck, blocking 4), the transmit slice is
+            // not tuned out of its band: a band change recalls that band's
+            // power. Tuning within the band, and any other slice, still goes.
+            // Silent here; the caller says it by the cause. Asked again as the
+            // tune is sent (the noticed send reads the command against the radio).
+            if (slice.IsTransmitSlice && slice.Radio is { } held
+                && !TransmitSliceTuneStaysInBand(slice, LongFreqToLibFreq(value))
+                && CheckHoldRefusalOn(held, this, CheckPowerClaim.PowerRoute.TransmitSliceToAnotherBand, false, what) != null)
+            {
+                Tracing.TraceLine(what + ": slice " + slice.Letter + " is the transmit slice and an Audio Check holds the transmitter, "
+                    + "so its tune to " + value + ", outside its band, was not sent", System.Diagnostics.TraceLevel.Info);
+                if (answered != null) TellTuneAnswer(answered, TuneAnswer.Refused);
+                t_tuneRefusal = TuneRefusal.CheckHoldsTransmitter;
                 return false;
             }
             long id = EchoGuardFor(slice).Requested(value);
@@ -323,6 +400,11 @@ namespace Radios
             Transmitting,
             /// <summary>Anything else: no slice, the slice gone, a command loop that will not run it.</summary>
             Other,
+            /// <summary>
+            /// An Audio Check holds the transmitter and the tune would move the
+            /// transmit slice to another band (#1444, repair round nine).
+            /// </summary>
+            CheckHoldsTransmitter,
         }
 
         /// <summary>

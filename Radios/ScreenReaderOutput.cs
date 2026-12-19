@@ -290,6 +290,23 @@ namespace Radios
         public static Speech.CountdownSpeech CountdownSpeech =>
             _countdownSpeech ??= new Speech.CountdownSpeech(_arbiter, PumpReachedFirstWord, PumpNextProgress);
 
+        /// <summary>
+        /// A new series of lines on <paramref name="subject"/>, every one to be
+        /// heard in the order added, and all of them withdrawable at once (Sprint
+        /// 49 Track L2 repair 1, #866). See <see cref="Speech.SpokenSeries"/>.
+        /// The verbosity gate is this class's own, and a line it keeps back is
+        /// recorded as gated, as <see cref="Speak(string, Speech.SpeechIntent, VerbosityLevel, string?, Speech.SpeechCoalesceKind, string?, bool, Func{bool}?, string, int, string)"/> records one.
+        /// </summary>
+        public static Speech.SpokenSeries NewSpokenSeries(string subject,
+            [CallerFilePath] string callerFile = "",
+            [CallerLineNumber] int callerLine = 0,
+            [CallerMemberName] string callerMember = "")
+        {
+            string origin = FormatOrigin(callerFile, callerLine, callerMember);
+            return new Speech.SpokenSeries(_arbiter, subject, origin, () => CurrentVerbosity,
+                (message, level) => RecordGated(message, level, Speech.SpeechIntent.Queue, origin));
+        }
+
         /// <summary>The reader's next report of progress (#855); never, with no paced delivery.</summary>
         private static System.Threading.Tasks.Task PumpNextProgress()
         {
@@ -548,13 +565,15 @@ namespace Radios
         /// digit typed so far, in order, rather than only the last one.
         /// </param>
         /// <param name="stillValid">
-        /// Urgent only. The producer's answer to whether the PRESENT state this
-        /// sentence claims still holds, asked before every automatic replay of
-        /// an unheard copy. A transmit-cut sentence says the operator is no
-        /// longer on the air; keyed again, that is false, and the copy is
+        /// Urgent and Queue. The producer's answer to whether the PRESENT state
+        /// this sentence claims still holds, asked before every automatic
+        /// replay of an unheard copy. A transmit-cut sentence says the operator
+        /// is no longer on the air; keyed again, that is false, and the copy is
         /// withdrawn rather than rescued into the new transmission (Astra's
-        /// Track IJK review, blocker 6). Null where the sentence makes no such
-        /// claim.
+        /// Track IJK review, blocker 6). A queued status sentence ("Listening on
+        /// ...") is dropped rather than salvaged once the radio has moved
+        /// (Sprint 49 Track N2). Null where the sentence makes no such claim.
+        /// Ignored for Latest and Interrupt, which retain nothing to replay.
         /// </param>
         public static void Speak(
             string message,
@@ -611,7 +630,10 @@ namespace Radios
                     return;
 
                 case Speech.SpeechIntent.Queue:
-                    _arbiter.Emit(message, interrupt: false, intent, level, origin, subject, additive);
+                    if (stillValid != null)
+                        _arbiter.EmitQueuedWhileTrue(message, intent, level, origin, subject, additive, stillValid);
+                    else
+                        _arbiter.Emit(message, interrupt: false, intent, level, origin, subject, additive);
                     return;
 
                 default:

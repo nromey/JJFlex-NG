@@ -83,7 +83,23 @@ internal sealed class LoopbackSliceResources
         SavedFrequency = Slice.Freq;
         SavedMode = Slice.DemodMode;
         SavedPanCenter = Pan.CenterFreq;
-        Slice.Freq = transmitMhz;
+        double before = Slice.Freq;
+        // A typed tune of ours is evidence of where the slice may be (#1444,
+        // repair round eleven); FlexLib's setter sends only when its cache moves.
+        // Bound to the attempt it is written on (repair round fourteen): a pin of
+        // identity only holds the write to the connection read here, so the
+        // evidence is never recorded on a connection the bytes did not go to,
+        // and a tune refused before any byte went records nothing.
+        var connection = Slice.Radio?.CurrentCommandConnection;
+        CommandLineOutcome outcome;
+        using (var watch = CommandCommunicationBase.WatchFirstLine())   // its own (repair round fifteen)
+        using (connection != null ? CommandWritePin.Pin(connection) : null)
+        {
+            Slice.Freq = transmitMhz;
+            outcome = watch.Outcome(out _);
+        }
+        if (Slice.Freq != before && outcome != CommandLineOutcome.NotWritten)
+            SliceTuneEvidence.TypedWritten(connection, Slice.Index, Slice.Freq, "the Loopback ears' tune");
         Slice.DemodMode = transmit.DemodMode;
         Slice.RXAnt = antenna;
         return true;
@@ -99,7 +115,9 @@ internal sealed class LoopbackSliceResources
         // A surviving pan can outlive our slice; never close it if another
         // slice has since adopted it.
         if (hasPan && roster.Any(s => !ReferenceEquals(s, Slice) && ReferenceEquals(s.Panadapter, Pan))) return false;
-        if (hasSlice) Slice.Close();
+        // Refused while an Audio Check's route is on it (#1444, repair round
+        // eight): then neither it nor its panadapter is closed.
+        if (hasSlice && !FlexBase.CloseSliceNoticed(Slice, "the Loopback check's own slice released")) return false;
         if (hasPan) Pan.Close();
         return true;
     }
