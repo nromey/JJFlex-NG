@@ -55,17 +55,36 @@ public partial class PowerDialog : JJFlexDialog
         RfPowerField.ValueChanged += (s, v) =>
         {
             if (_polling || _rig == null) return;
-            if (_xvtrMode) _rig.XvtrDrivePowerCentiDbm = v;
-            else _rig.XmitPower = v;
+            RefusedByCheck(() =>
+                {
+                    if (_xvtrMode) _rig.XvtrDrivePowerCentiDbm = v;
+                    else _rig.XmitPower = v;
+                },
+                () => RfPowerField.Value = _xvtrMode ? _rig.XvtrDrivePowerCentiDbm : _rig.XmitPower);
         };
         TunePowerField.ValueChanged += (s, v) =>
         {
             if (_polling || _rig == null) return;
-            _rig.TunePower = v;
+            RefusedByCheck(() => _rig.TunePower = v, () => TunePowerField.Value = _rig.TunePower);
         };
 
         Loaded += PowerDialog_Loaded;
         Closed += (s, e) => { _pollTimer?.Stop(); _pollTimer = null; };
+    }
+
+    /// <summary>
+    /// As Home's power fields (#1444, repair round eight): a write an Audio
+    /// Check holding the transmitter refused shows the radio's own value again,
+    /// with the invalid tone; the rig has said why.
+    /// </summary>
+    private void RefusedByCheck(Action write, Action reshow)
+    {
+        if (_rig == null || !_rig.OperatorWriteRefusedByCheck(write)) return;
+        bool wasPolling = _polling;
+        _polling = true;
+        try { reshow(); }
+        finally { _polling = wasPolling; }
+        EarconPlayer.LeaderInvalidTone();
     }
 
     /// <summary>

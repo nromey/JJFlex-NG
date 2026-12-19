@@ -57,6 +57,10 @@ public sealed class ListenbackTakeCompareTests
                 ["serial"] = serial, ["mode"] = "USB", ["rate-echoed"] = Rate.ToString(),
                 ["receive-antenna"] = "XVT-B", ["rf-gain"] = "32", ["tx-antenna"] = "XVT-A",
                 ["rf-power"] = "1", ["tx-frequency-mhz"] = "14.2", ["pan-centre-mhz"] = "14.2",
+                // The off-air take's power with its route (#1444, repair round
+                // six): setting 1 on the XVT route, a setting and not watts.
+                [TakePowerFacts.RouteKey] = TakePowerFacts.Transverter, [TakePowerFacts.UnitKey] = TakePowerFacts.Setting,
+                [TakePowerFacts.CeilingKey] = "False", [TakePowerFacts.SettingKey] = "1",
                 ["tx-filter-low"] = "100", ["tx-filter-high"] = "3000", ["dummy-load"] = "False",
                 ["mic-input"] = "PC", ["pc-microphone-device"] = "Yeti", ["mic-profile"] = "Default",
                 ["reference-audio"] = "False",
@@ -253,10 +257,12 @@ public sealed class ListenbackTakeCompareTests
             var result = TakeAnalysis.CompareTakes(first, narrower);
             Assert.True(result.Comparable, "a narrower transmit filter refused the comparison");
             Assert.Equal(new SetupChange("tx-filter", "100 3000", "100 2700"), Assert.Single(result.SetupChanges!));
-            string hotter = Facts(root, "hotter", 41, ("rf-power", "5"));
+            // Two off-air takes on the XVT route compare their settings, never
+            // as watts (#1444, repair round six).
+            string hotter = Facts(root, "hotter", 41, ("rf-power", "5"), (TakePowerFacts.SettingKey, "5"));
             result = TakeAnalysis.CompareTakes(first, hotter);
             Assert.True(result.Comparable, "a different RF power refused the comparison");
-            Assert.Equal(new SetupChange("rf-power", "1", "5"), Assert.Single(result.SetupChanges!));
+            Assert.Equal(new SetupChange(TakePowerFacts.SettingChangeKey, "1", "5"), Assert.Single(result.SetupChanges!));
             string profile = Facts(root, "profile", 41, ("mic-profile", "Heil PR 781"));
             result = TakeAnalysis.CompareTakes(first, profile);
             Assert.True(result.Comparable, "a different mic profile refused the comparison");
@@ -272,8 +278,11 @@ public sealed class ListenbackTakeCompareTests
             Assert.Equal(new SetupChange("mic-input", "PC", "MIC"), Assert.Single(result.SetupChanges!));
             // Same setup, same numbers as before: nothing to name.
             Assert.Empty(TakeAnalysis.CompareTakes(first, Take(root, "same", 41)).SetupChanges!);
-            // "1" and "1.0" are the same power, not a change.
+            // A figure no producer writes ("1.0") is not read, so never named a change.
             Assert.Empty(TakeAnalysis.CompareTakes(first, Facts(root, "one-point-oh", 41, ("rf-power", "1.0"))).SetupChanges!);
+            // An old header, written before the route and unit, is never compared for power.
+            Assert.Empty(TakeAnalysis.CompareTakes(first, Facts(root, "old-header", 41, ("rf-power", "5"),
+                (TakePowerFacts.RouteKey, null), (TakePowerFacts.UnitKey, null), (TakePowerFacts.CeilingKey, null), (TakePowerFacts.SettingKey, null))).SetupChanges!);
 
             string otherEars = Facts(root, "other-ears", 41, ("receive-antenna", "ANT2"));
             Assert.Equal("unlike-takes:receive-antenna", TakeAnalysis.CompareTakes(first, otherEars).Reason);

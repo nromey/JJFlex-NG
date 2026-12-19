@@ -54,7 +54,11 @@ public sealed class ListenbackRoundTwoTests : IDisposable
             Property(s, "Panadapter", pan);
             Field(s, "_tx_ant_list", new[] { "ANT1", "XVT-A", "XVT-B" });
             Field(s, "_txant", "ANT1");
-            F.Vendor.Radio.SliceList.Add(s); F.Vendor.Radio.PanadapterList.Add(pan);
+            // Into FlexLib's list the way FlexLib puts it there (Radio.AddSlice),
+            // so the list's change is raised and a check's slice roster follows
+            // it, as it does on a real radio (repair round fifteen).
+            typeof(Radio).GetMethod("AddSlice", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(F.Vendor.Radio, new object[] { s });
+            F.Vendor.Radio.PanadapterList.Add(pan);
             var own = (List<Slice>)typeof(FlexBase).GetField("mySlices", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(F.Rig)!;
             own.Sort((a, b) => a.Index.CompareTo(b.Index));
             ((List<Panadapter>)typeof(FlexBase).GetField("myPanAdapters", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(F.Rig)!).Add(pan);

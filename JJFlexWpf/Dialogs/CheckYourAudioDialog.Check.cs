@@ -91,7 +91,8 @@ public partial class CheckYourAudioDialog
             inst != null && (inst._checkStarts.IsBusy || inst._session?.Active == true),
             inst != null && (inst._iqBusy || inst._iqRun != null),
             AudioWorkshopDialog.ABenchTakeIsRunning,
-            inst?.ComputerMicCheckRunning == true);
+            // The audition's recording holds the same microphone (#262).
+            inst?.ComputerMicCheckRunning == true || inst?.AuditionRecording == true);
         JJTrace.Tracing.TraceLine("Fix tool from " + door + ": " + decision, System.Diagnostics.TraceLevel.Info);
         if (decision == FixToolHandoff.RefuseCheckRunning)
         {
@@ -99,7 +100,11 @@ public partial class CheckYourAudioDialog
             ScreenReaderOutput.Speak(Lexicon.Get("audio.fix_tool.wait_for_check"), VerbosityLevel.Critical, interrupt: true);
             return false;
         }
-        if (decision == FixToolHandoff.StopComputerMicThenOpen) inst!.StopComputerMicCheck(speak: false);
+        if (decision == FixToolHandoff.StopComputerMicThenOpen)
+        {
+            inst!.StopComputerMicCheck(speak: false);
+            if (inst.AuditionRecording) inst._audition!.StopRecording();
+        }
         return true;
     }
 
@@ -293,6 +298,9 @@ public partial class CheckYourAudioDialog
         _sections.Add(CheckContent, _playTakeButton);
         AddPlayTakesDoor();
 
+        // The audition's three play buttons and Keep (#262), in the same section.
+        BuildAuditionResults();
+
         BuildOffAirResults();
 
         // The Fix tool, for when a check fails spectacularly or the transmit
@@ -355,6 +363,8 @@ public partial class CheckYourAudioDialog
         AudioCheckListenMethods.RecordPlayback => Lexicon.Get("audio.check.method.record"),
         AudioCheckListenMethods.OffAir => Lexicon.Get("audio.check.method.off_air"),
         AudioCheckListenMethods.Loopback => Lexicon.Get("audio.check.method.loopback"),
+        // #262, X7 ruled 2026-11-19 07:03. WORDING PLACEHOLDER for Codex.
+        AudioCheckListenMethods.Audition => Lexicon.Get("audio.check.method.audition"),
         _ => method.ToString()
     };
 
@@ -383,6 +393,14 @@ public partial class CheckYourAudioDialog
         if (ComputerMicCheckRunning)
         {
             SetMethodSilently(AudioCheckListenMethods.ComputerMic);
+            return;
+        }
+        // An audition take that is recording keeps its method the same way: it
+        // is offered with or without a radio (Noel 2026-11-19 12:23), so a
+        // radio coming or going never takes it out from under the take.
+        if (AuditionRecording)
+        {
+            SetMethodSilently(AudioCheckListenMethods.Audition);
             return;
         }
         // Every choice the operator makes is saved at once, so the saved
@@ -436,6 +454,7 @@ public partial class CheckYourAudioDialog
         }
         ApplyOffAirLayout(method);
         ApplySavePlaybackTakesLayout(method);
+        ApplyAuditionLayout(method);
         SyncPlayTakeLabel();
         UpdateMethodStatus();
         UpdateMethodHelp(method);
@@ -483,8 +502,9 @@ public partial class CheckYourAudioDialog
         // path says, never the departed radio's method (#1043 F1).
         var rig = LiveRig;
         string text;
-        // This computer's microphone needs no radio, so its sentence comes first.
-        if (SelectedMethod == AudioCheckListenMethods.ComputerMic) text = AudioCheckMethods.About(SelectedMethod);
+        // This computer's microphone and the audition need no radio, so their
+        // sentence comes first (the audition with no radio: Noel 2026-11-19 12:23).
+        if (!AudioCheckMethods.NeedsARadio(SelectedMethod)) text = AudioCheckMethods.About(SelectedMethod);
         // An off-air take's own sentence (preparing, recording, its result)
         // takes the line while Off the air is chosen; after a Disconnect, only
         // a take still finishing on the departed radio keeps it.
@@ -545,7 +565,9 @@ public partial class CheckYourAudioDialog
             rig.OffAirListenbackRefusalReason, rig.LoopbackSupported));
         // A computer microphone check already listening keeps its method: a
         // radio arriving does not stop it out from under the operator.
-        SetMethodSilently(ComputerMicCheckRunning ? AudioCheckListenMethods.ComputerMic : ResolvedSavedMethod());
+        // An audition take recording keeps its method too (Track Q2).
+        SetMethodSilently(ComputerMicCheckRunning ? AudioCheckListenMethods.ComputerMic
+            : AuditionRecording ? AudioCheckListenMethods.Audition : ResolvedSavedMethod());
 
         if (_checkPowerControl != null)
         {
@@ -792,6 +814,15 @@ public partial class CheckYourAudioDialog
         if (ComputerMicCheckRunning || SelectedMethod == AudioCheckListenMethods.ComputerMic)
         {
             ToggleComputerMicCheck();
+            return;
+        }
+
+        // The audition records this computer's microphone and keys nothing
+        // (#262): decided here, before anything below asks for the push-to-talk
+        // controller.
+        if (AuditionRecording || SelectedMethod == AudioCheckListenMethods.Audition)
+        {
+            ToggleAudition();
             return;
         }
 
@@ -1158,12 +1189,29 @@ public partial class CheckYourAudioDialog
     /// Play the radio's take through the one recorder surface (#787), which
     /// checks the radio's reply and pauses VOX for local playback.
     /// </summary>
+    /// <remarks>
+    /// <b>The request is the window's from the press, not from the radio's
+    /// reply</b> (Track Q2 repair 4, Codex's second re-check of <c>b9afa71f</c>).
+    /// It joins <see cref="RadioPlayRequests"/> before it waits for the radio,
+    /// so the audition's gate can see it and keep the microphone shut until it
+    /// has been answered; it used to become visible only once the radio had
+    /// said yes, so a take started inside that wait opened capture first and
+    /// the playback, and its sentence, then started inside the take. A start
+    /// admitted while it waits makes it void (the same count the renders'
+    /// requests use): a void request says nothing, whether the radio played or
+    /// refused it, and a playback the radio did start is stopped again, saying
+    /// only a stop the radio refuses, before the gate lets the take open.
+    /// </remarks>
     private async Task PlayRadioTakeAsync()
     {
         if (_rig == null) return;
         var rig = _rig;
         var target = FixedRecorderTarget(rig, RadioTakeTarget);
         if (_closing || !ReferenceEquals(rig, _rig)) return;
+        // The audition's gate (#262): a request made before a take start voids it.
+        int asked = Volatile.Read(ref _auditionPlaybackGeneration);
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (RadioPlayRequests) RadioPlayRequests.Add(answered.Task);
         var start = BeginTakeStart();
         try
         {
@@ -1171,14 +1219,25 @@ public partial class CheckYourAudioDialog
             RecorderControls.PlayStartClick();
             bool underTune = TuneDoors.Up(rig);
             var outcome = await rig.StartSlicePlayAsync(target);
+            // A Stop press while it was on its way (#913) stops it, quietly.
+            if (outcome.Success && (_closing || !ReferenceEquals(rig, _rig) || start.Cancelled))
+            {
+                await RecorderControls.ReportStopFailureAsync(rig.StopSlicePlayAsync(target));
+                return;
+            }
+            if (asked != Volatile.Read(ref _auditionPlaybackGeneration))
+            {
+                // Void: a take start was admitted while the radio answered.
+                if (outcome.Success)
+                    await RecorderControls.ReportStopFailureAsync(rig.StopSlicePlayAsync(target));
+                // One the radio would not stop stays on the list, so the gate
+                // asks again and the take stays shut while it plays.
+                if (rig.IsSlicePlaying(target)) _checkPlayTargets.Add(target);
+                else _checkPlayTargets.Remove(target);
+                return;
+            }
             if (outcome.Success)
             {
-                // A Stop press while it was on its way (#913) stops it, quietly.
-                if (_closing || !ReferenceEquals(rig, _rig) || start.Cancelled)
-                {
-                    await RecorderControls.ReportStopFailureAsync(rig.StopSlicePlayAsync(target));
-                    return;
-                }
                 _checkPlayTargets.Add(target);
                 // Said only of a playback still running as it is said (#913).
                 if (rig.IsSlicePlaying(target))
@@ -1187,7 +1246,45 @@ public partial class CheckYourAudioDialog
             }
             else RecorderControls.Speak(outcome);
         }
-        finally { EndTakeStart(start); }
+        finally
+        {
+            EndTakeStart(start);   // relabels Play last take
+            lock (RadioPlayRequests) RadioPlayRequests.Remove(answered.Task);
+            answered.TrySetResult();
+        }
+    }
+
+    /// <summary>
+    /// Radio playback requests this window has sent and the radio has not yet
+    /// answered, each until <see cref="PlayRadioTakeAsync"/> has finished with
+    /// it. Created on first use, so a dialog built without its constructor (the
+    /// windowless tests) has one too.
+    /// </summary>
+    private HashSet<Task> RadioPlayRequests => _radioPlayRequests ??= new();
+    private HashSet<Task>? _radioPlayRequests;
+
+    /// <summary>True while a radio playback request of this window's is still waiting for the radio's answer.</summary>
+    private bool RadioPlayRequested
+    {
+        get { lock (RadioPlayRequests) return RadioPlayRequests.Count > 0; }
+    }
+
+    /// <summary>
+    /// Every radio playback request still waiting is made void and waited for,
+    /// until none is left: each then either said no, saying nothing, or was
+    /// stopped again, or is on <see cref="_checkPlayTargets"/> as one that
+    /// would not stop. The audition's gate, before the microphone opens.
+    /// </summary>
+    private async Task RadioPlayRequestsAnsweredAsync()
+    {
+        while (true)
+        {
+            Task[] waiting;
+            lock (RadioPlayRequests) waiting = RadioPlayRequests.ToArray();
+            if (waiting.Length == 0) return;
+            VoidAuditionPlaybackRequests();
+            await Task.WhenAll(waiting);
+        }
     }
 
     /// <summary>
@@ -1422,6 +1519,7 @@ public partial class CheckYourAudioDialog
         // The computer microphone method's reading is its own words, not the
         // radio's mic meter, which knows nothing about a check that keyed nothing.
         if (ShowingComputerMicReading()) return;
+        if (ShowingAuditionReading()) return;
         // The live radio (#1043 F1): a departed radio's meter is not read.
         var rig = LiveRig;
         string text;
@@ -1695,6 +1793,13 @@ public partial class CheckYourAudioDialog
             }
             bool capChangesNothing = false;
             int capUnchangedPower = 0;
+            // The radio's answer to the power write below (#1444): nothing keys
+            // until it has accepted it. Null when the check writes no power.
+            Task<CheckPowerWriteAnswer>? powerAnswer = null;
+            // That power, held until the key goes out (#1444, repair round two):
+            // the key is written only while it still governs it. Loopback and the
+            // off-air take hold their arrangement's 1 W the same way.
+            CheckPowerClaim? powerClaim = _loopback ? rig.LoopbackPowerClaim : null;
             if (!_loopback)
             {
                 // Power handling BEFORE keying, decided by one rule
@@ -1710,16 +1815,45 @@ public partial class CheckYourAudioDialog
                 // still rides the dummy load there (RadioPowerFloor.IsZeroWattException).
                 int currentPower = rig.XmitPower;
                 bool theirDummyLoad = rig.DummyLoadMode;
+                // What a setting means on this radio (#1444, repair round four):
+                // an Aurora's 0 to 100 is a percentage of 500 W, so every watt
+                // below is turned into settings through this one scale.
+                var scale = rig.CurrentPowerScale();
                 var power = AudioCheckPowerRule.Plan(rig.RadioModel, _method, _powerMode, _lowPowerWatts,
-                    currentPower, theirDummyLoad);
+                    currentPower, theirDummyLoad, scale);
+                // What this check promises to key at (#1444, repair round three):
+                // zero, the floor, or at or under the cap, in watts at the antenna
+                // connector. Never read from the app. And the radio's settings
+                // that keep it (repair round four).
+                var promise = AudioCheckPowerRule.Promise(rig.RadioModel, _method, _powerMode, _lowPowerWatts);
+                var promisedSettings = AudioCheckPowerRule.Settings(promise, scale);
                 // A level above the radio's power changes nothing, and that is
-                // said once the check is on the air (#567).
+                // said once the check is on the air (#567), in watts.
                 capChangesNothing = AudioCheckPowerRule.CapLeavesPowerUnchanged(rig.RadioModel, _method,
-                    _powerMode, _lowPowerWatts, currentPower, theirDummyLoad);
-                if (capChangesNothing) capUnchangedPower = currentPower;
-                JJTrace.Tracing.TraceLine("AudioCheck: power " + _powerMode + " on " + rig.RadioModel + ", at "
-                    + currentPower + (theirDummyLoad ? " in dummy load" : "") + ": " + power,
+                    _powerMode, _lowPowerWatts, currentPower, theirDummyLoad, scale);
+                if (capChangesNothing) capUnchangedPower = (int)Math.Round(scale.WattsAt(currentPower));
+                JJTrace.Tracing.TraceLine("AudioCheck: power " + _powerMode + " on " + rig.RadioModel + " (" + scale.Source
+                    + "), at setting " + currentPower + (theirDummyLoad ? " in dummy load" : "") + ": " + power
+                    + "; promise " + promise + " is " + promisedSettings,
                     System.Diagnostics.TraceLevel.Info);
+                // A promise this radio cannot keep is refused before anything is
+                // written (#1444, repair round four): a Low power level under an
+                // Aurora's 5 W step would have to become no power at all.
+                // WORDS ITEM for Codex (#1444): round one's stopgap again; the
+                // true sentence says the level is under this radio's smallest step.
+                if (AudioCheckPowerRule.Unkeepable(rig.RadioModel, _method, _powerMode, _lowPowerWatts,
+                        currentPower, theirDummyLoad, scale) is { } unkeepable)
+                {
+                    JJTrace.Tracing.TraceLine("AudioCheck: nothing written and nothing keyed: " + unkeepable,
+                        System.Diagnostics.TraceLevel.Warning);
+                    RestoreWhenReceiving(rig);
+                    if (Records && !recorderAlreadyRunning)
+                        await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                    if (start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                        ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                            VerbosityLevel.Critical);
+                    return false;
+                }
                 if (power.Act == AudioCheckPowerAct.EngageDummyLoad)
                 {
                     // The powers the dummy load will put back, kept here too:
@@ -1728,8 +1862,13 @@ public partial class CheckYourAudioDialog
                     // load is already released, so the retry writes them.
                     int rf = rig.XmitPower, tune = rig.TunePower;
                     bool released = false;
-                    using (rig.ZeroWattException(_method))
-                        rig.DummyLoadMode = true;
+                    // Written with each power's reply (#1444); awaited below,
+                    // once the put-back is registered.
+                    powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: dummy load", () =>
+                    {
+                        using (rig.ZeroWattException(_method))
+                            rig.DummyLoadMode = true;
+                    });
                     // Releasing the dummy load restores transmit AND tune power.
                     Remember(rig, "audio check: dummy load", () =>
                     {
@@ -1754,8 +1893,12 @@ public partial class CheckYourAudioDialog
                     int saved = currentPower, checkPower = power.Watts;
                     // The write is the check's own mechanical act, not an
                     // operator settings change (#225). Same for the restores.
-                    using (rig.AppInitiatedSettingChanges())
-                        rig.XmitPower = checkPower;
+                    // Written with its reply (#1444); awaited below.
+                    powerAnswer = rig.CheckPowerWriteAcceptedAsync("audio check: power", () =>
+                    {
+                        using (rig.AppInitiatedSettingChanges())
+                            rig.XmitPower = checkPower;
+                    });
                     Remember(rig, "audio check: power", () =>
                     {
                         // An operator who released their own dummy load during
@@ -1765,10 +1908,88 @@ public partial class CheckYourAudioDialog
                         using (rig.AppInitiatedSettingChanges()) rig.XmitPower = saved;
                     }, CheckPutBack.Power(saved, checkPower));
                 }
+                else
+                {
+                    // Nothing to change by the rule (#1444, repair round two). The
+                    // rule judged the app's reading, and a reading is not the radio's
+                    // word: the operator's own Dummy Load, the power under a cap, or a
+                    // floor already met may be a value the radio refused (FlexLib
+                    // caches a setter's value before the radio answers). So the power
+                    // the check will key at is asserted again, with its reply, and
+                    // must be accepted like any other.
+                    //
+                    // The PROMISED power, never "whatever the app reads now"
+                    // (repair round three): under the operator's own Dummy Load
+                    // whose zero the radio refused, the radio's report of 50 makes
+                    // the reading 50, and asserting that keyed Test your microphone
+                    // at 50. Under a Dummy Load it is the promise's lowest (zero, or
+                    // the floor); otherwise the reading, which the plan has already
+                    // found inside the promise. Nothing is put back: the operator's
+                    // Dummy Load stays theirs (never released, never re-engaged), and
+                    // its zero is what it already asks of the radio. Refused, the
+                    // radio is as it was and nothing keys.
+                    int asserted = AudioCheckPowerRule.ReassertSetting(promisedSettings, currentPower, theirDummyLoad);
+                    // Under the operator's own Dummy Load a refused zero is asked
+                    // once more (#1444, repair round six, S4), only while this
+                    // start, this radio and its connection stand, the Dummy Load
+                    // is still on, and nothing has changed a power since; never
+                    // more than once, and nothing is put back either way.
+                    powerAnswer = theirDummyLoad && asserted == 0
+                        ? rig.CheckZeroUnderOperatorsDummyLoadAsync("audio check: power as it stands",
+                            () => start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                        : rig.CheckPowerWriteAcceptedAsync("audio check: power as it stands", () =>
+                        {
+                            using (rig.AppInitiatedSettingChanges())
+                                rig.XmitPower = asserted;
+                        });
+                }
                 // The take's header says the power the check commanded (not a
                 // power the radio acknowledged; round five repair, 7h-4), not the
                 // power before this block (Unified takes, round five, 7f).
                 _take?.NoteCheckPower(_powerMode, power, currentPower, theirDummyLoad);
+
+                // Nothing keys until the radio has ACCEPTED that power (#1444).
+                // Test your microphone promises nothing goes on the air, and the
+                // power caps of the other methods promise a ceiling; FlexLib's
+                // setters cache before the radio answers, so a power the radio
+                // refused used to key at the power it still had. Refused, not
+                // answered in time, or the link fell while waiting: everything
+                // this check changed is put back exactly as a refused key puts
+                // it back, and nothing is keyed. Awaited, never blocked on.
+                var answer = powerAnswer == null ? default : await powerAnswer;
+                powerClaim = answer.Claim;
+                // Accepted is not enough (repair round three): the power the radio
+                // accepted must keep this check's promise, or nothing keys on it.
+                string? promiseBroken = powerAnswer != null && answer.Accepted
+                    ? rig.CheckPowerKeepsPromise(powerClaim, promise)
+                    : null;
+                if (powerAnswer != null && (!answer.Accepted || promiseBroken != null))
+                {
+                    if (promiseBroken != null)
+                        JJTrace.Tracing.TraceLine("AudioCheck: the power the radio accepted does not keep the check's promise of "
+                            + promise + ", so nothing keys: " + promiseBroken, System.Diagnostics.TraceLevel.Warning);
+                    rig.ReleaseCheckPowerClaim(powerClaim);
+                    powerClaim = null;
+                    RestoreWhenReceiving(rig);
+                    if (Records && !recorderAlreadyRunning)
+                        await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                    // Said only while this start is still the window's, as the
+                    // recorder's refusal above: a closed window or another radio
+                    // has nobody here to tell. No other reason has been said for
+                    // this refusal, so #1023 item 2 does not apply.
+                    // WORDS ITEM for Codex (#1444): a stopgap. It is true but
+                    // vague; the sentence should say the radio did not take the
+                    // check's power, so nothing was keyed.
+                    // WORDS ITEM for Codex (#1444, repair round six, S4): when
+                    // answer.RadioReportsPowerUnderDummyLoad is set, a second line
+                    // belongs after this one, saying the Dummy Load is on but the
+                    // radio reports power above zero. Its reason is traced by the
+                    // rig; no lexicon key exists for it yet.
+                    if (start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                        ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                            VerbosityLevel.Critical);
+                    return false;
+                }
 
                 if (_method == AudioCheckListenMethods.Monitor &&
                     rig.Monitor != FlexBase.OffOnValues.on)
@@ -1788,6 +2009,7 @@ public partial class CheckYourAudioDialog
             _ptt.PlannedStopSeconds = Records ? FlexBase.SliceRecordBufferSeconds : null;
             bool placeChanged = false;
             string? placeRefusal = null;
+            string? powerNotHeld = null;
             bool admitted = start.TryRun(() =>
             {
                 // And the link it set up on must still be up (#596, Codex's
@@ -1796,6 +2018,17 @@ public partial class CheckYourAudioDialog
                 if (_owner._iqClosing || !ReferenceEquals(rig, Rig) || _ptt.IsTransmitting || rig.Transmit
                     || rig.TeardownInProgress || !rig.IsConnected)
                     return false;
+                // And the power the radio accepted for this check still governs
+                // the key (#1444, repair round two): nothing has written or
+                // reported another transmit power since, and the radio and its
+                // command connection are the ones that accepted it. The queued key
+                // asks the same again at its write, after whatever was queued
+                // ahead of it has run.
+                if (rig.CheckPowerClaimRefusal(powerClaim) is { } notHeld)
+                {
+                    powerNotHeld = notHeld;
+                    return false;
+                }
                 // And it keys the place it announced, read again now (#863,
                 // Codex's check, B2): a slice or frequency changed during the
                 // count is refused, never keyed unannounced.
@@ -1804,10 +2037,22 @@ public partial class CheckYourAudioDialog
                     placeChanged = true;
                     return false;
                 }
-                _ptt.KeyForCheck();
+                using (rig.KeyBoundToPowerClaim(powerClaim))
+                    _ptt.KeyForCheck();
                 return true;
             });
-            if (admitted && _ptt.IsTransmitting) _owner.TransmitSliceNoticeKeyed();
+            // Taken by the queued key when there was one, which releases it at its
+            // write; otherwise released here.
+            rig.ReleaseCheckPowerClaim(powerClaim);
+            // The key this start asked for, and which keying is the check's (7i-2),
+            // both taken now, with nothing awaited since KeyForCheck (repair round
+            // three): the key's own answer is waited for below, before anything
+            // confirms it.
+            var askedKey = admitted ? rig.KeyAskedOnThisThread : null;
+            var keyingAtKey = ReferenceKeying.Now(rig, _ptt);
+            // The transmit slice notice is committed as keyed only once the key is
+            // confirmed below (#1444, repair round four): a withheld key leaves the
+            // split's sentence owed, so the next key still says it.
             if (!admitted)
             {
                 if (placeChanged) RefuseTransmit(placeRefusal, _owner._transmitSliceNotice);
@@ -1817,7 +2062,74 @@ public partial class CheckYourAudioDialog
                 RestoreWhenReceiving(rig);
                 if (Records && !recorderAlreadyRunning)
                     await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                // The accepted power no longer governs the key: refused as a power
+                // the radio did not take is (#1444), with the same stopgap.
+                // WORDS ITEM for Codex (#1444), as above.
+                if (powerNotHeld != null && start.IsCurrent && !_owner._iqClosing && ReferenceEquals(rig, Rig))
+                    ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                        VerbosityLevel.Critical);
                 return false;
+            }
+            if (_ptt.IsTransmitting)
+            {
+                // The key is asked its power claim again at the bytes (#1444,
+                // repair round three), under the transport's write gate, and a key
+                // withheld there must never be confirmed: no "Transmitting", the
+                // check's lock let go, and the start ended as a refusal, put back
+                // with nothing keyed. Awaited, never blocked on; the queued key's
+                // own record answers within one pass of the command loop.
+                bool keyWritten = await rig.OwnKeyWrittenAsync(askedKey);
+                // Written is not transmitting (#1444, repair round five; #1419,
+                // ruled 2026-12-16): the radio must answer the key with 0 and
+                // report TRANSMITTING for it, within a bound, or the check
+                // refuses below, its OFF forced, and never says "Transmitting".
+                bool keyConfirmed = keyWritten && await rig.OwnKeyConfirmedAsync(askedKey);
+                bool startGone = !start.IsCurrent || _owner._iqClosing || !ReferenceEquals(rig, Rig);
+                // The wait is an await, so the keying is asked again: one the
+                // check did not make since is never confirmed as the check's.
+                bool stillOurs = keyingAtKey.StillCurrent(rig, _ptt);
+                if (!keyConfirmed || startGone || !stillOurs)
+                {
+                    JJTrace.Tracing.TraceLine("AudioCheck: " + (!keyWritten
+                            ? "the check's key was not written (withheld at its write, or never sent), so nothing is confirmed"
+                            : !keyConfirmed
+                            ? "the radio refused the check's key or did not report transmitting for it, so nothing is confirmed and the key is let go"
+                            : startGone ? "the start was ended while its key went out; the check's key is let go"
+                            : "the check's keying ended while its key went out; nothing is confirmed"),
+                        System.Diagnostics.TraceLevel.Warning);
+                    // Only the check's own keying is let go, quietly (its
+                    // narration is still on): a key the operator made since is
+                    // theirs, and a controller that keys another radio now is
+                    // not this check's to unkey (#1444, repair round four).
+                    if (stillOurs && _ptt.KeysRadio(rig)) _ptt.EscapeUnlock();
+                    // The controller's check settings and the take's keying mark
+                    // are shared with whatever keys through that controller now
+                    // (repair round four): cleared only while the keying is still
+                    // this check's (repair round five, Codex's eighth recheck).
+                    // A start that is still the window's is not enough: a lock
+                    // made during the wait owns them now, whoever's start this is.
+                    if (stillOurs)
+                    {
+                        _ptt.AudioCheckNarration = false;
+                        _ptt.PlannedStopSeconds = null;
+                        _ptt.SessionTimeoutOverrideSeconds = null;
+                        if (_method == AudioCheckListenMethods.OffAir) _owner._iqRun?.OwnKeying(false);
+                    }
+                    // This session's own put-backs and its own recorder target:
+                    // always its own to undo, whoever holds the window now.
+                    RestoreWhenReceiving(rig);
+                    if (Records && !recorderAlreadyRunning)
+                        await RecorderControls.ReportStopFailureAsync(rig.StopSliceRecordAsync(_recorderTarget));
+                    // Round one's stopgap sentence, as for a power the radio did
+                    // not take (WORDS ITEM for Codex, #1444); nobody to tell when
+                    // the start itself has gone.
+                    if (!startGone)
+                        ScreenReaderOutput.Speak(Lexicon.Get("audio.check.could_not_start"),
+                            VerbosityLevel.Critical);
+                    return false;
+                }
+                // Confirmed: the transmit slice notice is committed now.
+                _owner.TransmitSliceNoticeKeyed();
             }
             if (!_ptt.IsTransmitting)
             {
@@ -1858,8 +2170,15 @@ public partial class CheckYourAudioDialog
             // nothing has spoken since recorder round 5 (c7c6539b); it is gone.
             // "Transmitting" is a claim (#1419, repair round 3): it waits for the
             // radio's own report of this key, as push to talk's line does, and
-            // a key the radio refuses or never answers does not say it. Only
-            // with no radio to ask is it said now, as before.
+            // a key the radio refuses or never answers does not say it. Here
+            // that report is already in: the check awaited OwnKeyConfirmedAsync
+            // above (#1444, repair round five), which reads the radio's
+            // TRANSMITTING for this key on its connection, from our software
+            // key and our handle, and a key it did not confirm never reaches
+            // this line. So it is said now. Waiting again on the push to talk
+            // controller's own watch (SayWhenTheRadioConfirms, lane A) asked the
+            // same question a second time, on a timer, after the answer had
+            // already come (Sprint 49's merge into main).
             int capWatts = _lowPowerWatts;
             bool sayCap = capChangesNothing;
             int capPower = capUnchangedPower;
@@ -1874,12 +2193,13 @@ public partial class CheckYourAudioDialog
                         Radios.Speech.SpeechIntent.Queue, VerbosityLevel.Critical);
                 return true;
             }
-            if (!_ptt.SayWhenTheRadioConfirms(SayConfirmation)) SayConfirmation();
+            SayConfirmation();
 
             _keyedAt = DateTime.UtcNow;
-            // Which transmission is the check's (7i-2): taken here, with no
-            // await since KeyForCheck, so nothing can have keyed in between.
-            _ownKeying = ReferenceKeying.Now(rig, _ptt);
+            // Which transmission is the check's (7i-2): taken with no await since
+            // KeyForCheck, so nothing can have keyed in between (repair round
+            // three moved the taking above the wait for the key's own answer).
+            _ownKeying = keyingAtKey;
             _phase = Phase.Keyed;
             Active = true;
             _watcher.Start();
@@ -2226,7 +2546,13 @@ public partial class CheckYourAudioDialog
                 return;
             }
 
-            // Radio never actually keyed (interlock, wiring): say so once.
+            // Radio stopped transmitting under the check's key: say so once.
+            // Since repair round five (#1444) the check keys only on the radio's
+            // own TRANSMITTING report, so this no longer catches a radio that
+            // never keyed (the start refuses that); it is the backstop for a
+            // radio that reported transmitting and then dropped out of it while
+            // the check still holds its key (an interlock opening, a fault).
+            // WORDS ITEM for Codex: its sentence still says the radio "did not key".
             if (!_noKeyWarned && elapsed >= 3 && !rig.Transmit)
             {
                 _noKeyWarned = true;

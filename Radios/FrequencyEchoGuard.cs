@@ -116,6 +116,14 @@ namespace Radios
         /// <summary>The newest request whose success reply has been put into FlexLib's cache.</summary>
         private long _settledId;
 
+        // Round ten kept here every request of ours written and not yet
+        // answered, for the check's band gate, and forgot it after ten seconds
+        // or past 64 queued requests. That is safety evidence with the wrong
+        // lifetime (#1444, repair round eleven, Codex's fourteenth recheck,
+        // blocking 2): it lives on the connection now (SliceTuneEvidence),
+        // recorded at every road's write and resolved only by the radio. This
+        // guard keeps only its reader model.
+
         /// <param name="name">Appears in traces, e.g. "slice A".</param>
         /// <param name="clock">
         /// Milliseconds from any fixed origin. Injectable so the give-up path can

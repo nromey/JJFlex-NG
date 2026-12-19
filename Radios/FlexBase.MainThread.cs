@@ -148,6 +148,11 @@ namespace Radios
                 // transmitting, or it could not confirm) (#835, 2026-10-29): say so again now.
                 AnnounceCheckRestoreReminder();
 
+                // The radio's speech processor, if an earlier session turned it
+                // off for our compressor and could not put it back (#1278): the
+                // handoff's next tick puts it back or keeps it off, and says so.
+                ProcessorHandoffAtConnect();
+
                 cwx = theRadio.GetCWX();
                 cwx.Delay = theRadio.CWDelay;
                 cwx.Speed = theRadio.CWSpeed;
@@ -274,11 +279,16 @@ namespace Radios
                 }
                 // Admitted before a drop or a teardown, or on another
                 // connection (#596 N4): dropped, not sent.
-                SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwt.IsChar ? "CW typing" : "a CW message", () =>
+                string cwWhat = cwt.IsChar ? "CW typing" : "a CW message";
+                // While an Audio Check holds the transmitter (#1444, repair round
+                // nine): CW asked before the hold is held at its run, silently,
+                // and asked again at the bytes.
+                if (CheckHoldsTransmitterSilently(cwWhat)) return;
+                SendIfStillAdmitted(cwt.Generation, cwt.Owner, cwt.Connection, cwWhat, () =>
                 {
                     if (cwt.IsChar && !string.IsNullOrEmpty(cwt.Text)) sendCWChar(cwt.Text[0]);
                     else sendCWString(cwt.Text);
-                });
+                }, () => CheckHoldingTransmitterWhy());
             }
             // A raw char item (sent without an admission check) is no longer
             // accepted: characters are admitted cwText items (integration fix).
@@ -834,8 +844,14 @@ namespace Radios
             // send only if in transmit mode or VOX is on
             if (!Transmit & (Vox == OffOnValues.off)) return;
 
-            _cwSentThisConnection = true;
-            SendCwTextCounted(c.ToString());
+            // Marked only when the line went, or may have (repair round fifteen):
+            // a send refused before any byte (0) leaves nothing in the radio's CW
+            // queue to clear. Safe after the send: this runs under the transmit
+            // work gate (SendIfStillAdmitted), which teardown takes
+            // (RevokeAdmittedTransmitWork) before it reads the mark. Counted for
+            // an owed clear as well (#1442, repair round 9; SendCwTextCounted).
+            SendCwTextCounted(c.ToString(), out int sent);
+            if (sent != 0) _cwSentThisConnection = true;
 #if CWMonitor
             if (useCWMon)
             {
@@ -867,8 +883,9 @@ namespace Radios
                 return;
             }
 
-            _cwSentThisConnection = true;
-            SendCwTextCounted(str);
+            // Marked only when the line went, or may have (repair round fifteen; see sendCWChar).
+            SendCwTextCounted(str, out int sent);
+            if (sent != 0) _cwSentThisConnection = true;
 #if CWMonitor
             //sentChars.Append(str);
             if (useCWMon)
@@ -885,26 +902,29 @@ namespace Radios
         /// wants sent now. Counted as it was handed on until round 9, so text
         /// the transport refused voided a clear it never followed. The count is
         /// read from the pinned step this runs in (every admitted CW send runs
-        /// in one), or from a pin of its own.
+        /// in one), or from a pin of its own. <paramref name="sent"/> is the
+        /// send's own result, FlexLib's sequence number, 0 when it was refused
+        /// before any byte (Sprint 49 merge: the caller's mark of CW sent
+        /// follows it, repair round fifteen).
         /// </summary>
-        private void SendCwTextCounted(string text)
+        private void SendCwTextCounted(string text, out int sent)
         {
             bool written;
             if (t_stepPin != null)
             {
                 int before = PinnedWritesSoFar;
-                cwx.Send(text);
+                sent = cwx.Send(text);
                 written = PinnedWritesSoFar > before;
             }
             else if (theRadio?.CurrentCommandConnection is CommandConnection current)
             {
                 using var pin = CommandWritePin.Pin(current);
-                cwx.Send(text);
+                sent = cwx.Send(text);
                 written = pin.Written > 0 && pin.Refusal == null;
             }
             else
             {
-                cwx.Send(text);
+                sent = cwx.Send(text);
                 written = false;
             }
             if (written) System.Threading.Interlocked.Increment(ref _cwSends);

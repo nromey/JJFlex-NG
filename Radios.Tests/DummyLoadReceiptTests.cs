@@ -61,10 +61,10 @@ public sealed class DummyLoadReceiptTests : IDisposable
         Assert.Equal(new[] { "JJFlexWpf/NativeMenuBar.cs" }, callers);
 
         string menu = File.ReadAllText(IntegrationPassTree.At("JJFlexWpf/NativeMenuBar.cs"));
-        int setter = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode;", StringComparison.Ordinal);
+        int setter = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode", StringComparison.Ordinal);   // inside the check's refusal question since the merge of Sprint 49 into main (#1444 repair round eight)
         // Split so the Lexicon key coverage scan does not read this line of code as a key.
         int said = menu.IndexOf("SpeakAfterMenuClose(Radios.Lexicon" + ".Get(\"settings.dummy_load.on\"));", StringComparison.Ordinal);
-        Assert.True(setter > 0 && said > setter && said - setter < 300,
+        Assert.True(setter > 0 && said > setter && said - setter < 700,   // 300 plus the check's refusal branch, which sits between since the merge of Sprint 49 (about 390 characters)
             "the receipt is no longer said right after the setter; re-read what it may claim");
     }
 
@@ -125,10 +125,10 @@ public sealed class DummyLoadReceiptTests : IDisposable
         Assert.Equal(new[] { "JJFlexWpf/NativeMenuBar.cs" }, callers);
 
         string menu = File.ReadAllText(IntegrationPassTree.At("JJFlexWpf/NativeMenuBar.cs"));
-        int setter = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode;", StringComparison.Ordinal);
+        int setter = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode", StringComparison.Ordinal);   // inside the check's refusal question since the merge of Sprint 49 into main (#1444 repair round eight)
         // Split so the Lexicon key coverage scan does not read this line of code as a key.
         int said = menu.IndexOf("SpeakAfterMenuClose(Radios.Lexicon" + ".Get(\"settings.dummy_load.off\"));", StringComparison.Ordinal);
-        Assert.True(setter > 0 && said > setter && said - setter < 800,
+        Assert.True(setter > 0 && said > setter && said - setter < 1200,   // 800 plus the check's refusal branch (Sprint 49 merge)
             "the off receipt no longer follows the setter with no power argument; re-read what it may claim");
     }
 

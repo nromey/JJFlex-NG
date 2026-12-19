@@ -172,6 +172,31 @@ namespace JJFlexWpf
         internal static MixingSampleProvider? TestAlertMixer { get; set; }
 
         /// <summary>
+        /// Test seam beside <see cref="TestAlertMixer"/>: the output layer a
+        /// test reads that mixer through, standing in for the alert channel's
+        /// own handoff counter (Track Q3 repair 4). Null in production.
+        /// </summary>
+        internal static CountingSampleProvider? TestAlertCounter { get; set; }
+
+        /// <summary>
+        /// The alert output's handoff (Track Q3 repair 4): runs an action once
+        /// the device read in flight, if any, has returned from the mixer and
+        /// been counted. Null when there is no output layer to watch: an
+        /// offline render, or a test mixer read bare.
+        /// </summary>
+        internal static Action<Action>? AlertHandoff
+        {
+            get
+            {
+                CountingSampleProvider? counter =
+                    TestAlertMixer != null ? TestAlertCounter
+                    : _captureMixer != null ? null
+                    : _alertChannel?.Counter;
+                return counter == null ? null : counter.AfterThisHandoff;
+            }
+        }
+
+        /// <summary>
         /// Whether the operator's switches — master and category — let a
         /// sound in this category through. The same answer <see cref="On"/>
         /// gives the sounds themselves, published for a caller that has to
@@ -858,8 +883,8 @@ namespace JJFlexWpf
         {
             if (!RecorderBeepsEnabled) return;
             BeginUngated(nameof(RecorderStartBeep));
-            PlayVoicedDecaySequence(EarconVoices.Press,
-                new[] { (400, 55), (0, 35), (400, 55) }, VolumeNormal);
+            // The steps are shared with RecorderStartBeepTimed (EarconPlayer.ToneEnd.cs).
+            PlayVoicedDecaySequence(EarconVoices.Press, RecorderStartSteps, VolumeNormal);
         }
 
         public static void RecorderStopBeep()
@@ -2033,6 +2058,29 @@ namespace JJFlexWpf
                 DingTone(); // fallback
         }
 
+        /// <summary>
+        /// The Beep switch's sound (#873, ruled 2026-11-08 12:52 to 12:57): one
+        /// short, clearly pitched beep when a receive computer noise engine takes
+        /// over from another, so the change is marked without speech talking over
+        /// the audio being compared. A tone, not a click: a click is broadband and
+        /// vanishes into band noise. Its pitch and length are placeholders for
+        /// Noel's ear (<see cref="NoiseSwitchBeepHz"/>, <see cref="NoiseSwitchBeepMs"/>);
+        /// its volume trim is its own, keyed by this method's name like every earcon's.
+        /// </summary>
+        [Earcon("WORDING PLACEHOLDER: noise engine changed", EarconCategory.CommandsAndConfirmations, Order = 40,
+            Description = "WORDING PLACEHOLDER: a receive computer noise reduction engine has taken over from another (Settings, Audio, the Beep switch).")]
+        public static void NoiseSwitchBeep()
+        {
+            if (!Gate(EarconCategory.CommandsAndConfirmations)) return;
+            PlayVoicedDecaySequence(EarconVoices.Press, new[] { (NoiseSwitchBeepHz, NoiseSwitchBeepMs) }, VolumeNormal);
+        }
+
+        /// <summary>The Beep's pitch: a placeholder for Noel's ear.</summary>
+        public const int NoiseSwitchBeepHz = 1000;
+
+        /// <summary>The Beep's length in milliseconds: a placeholder for Noel's ear.</summary>
+        public const int NoiseSwitchBeepMs = 60;
+
         /// <summary>Band boundary beep — 600 Hz double-beep.</summary>
         [Earcon("Band edge", EarconCategory.TuningAndFilters, Order = 3,
             Description = "Tuning has reached the edge of the band.")]
@@ -2477,9 +2525,35 @@ namespace JJFlexWpf
             // length, and the duration is stated here rather than guessed at,
             // because the request is a deadline and a wrong one is audible.
             RxDuck.RequestFor(270);
-            PlayVoicedSequence(EarconVoices.Plain,
-                new[] { (440, 90), (0, 50), (370, 130) }, VolumeNormal);
+            PlayVoicedSequence(EarconVoices.Plain, ProblemRecordedSteps, VolumeNormal);
         }
+
+        /// <summary>The problem tone's figure, shared by both ways of playing it so they cannot drift apart.</summary>
+        private static readonly (int freq, int ms)[] ProblemRecordedSteps = { (440, 90), (0, 50), (370, 130) };
+
+        /// <summary>
+        /// The same tone, on the ALERT CHANNEL OR NOT AT ALL: false, and nothing
+        /// played, when the alert channel has no mixer, where
+        /// <see cref="ProblemRecordedTone"/> would fall back to the system beep
+        /// (Sprint 49 Track H, repair round 1, R1). For the transmit fallback
+        /// notice, whose tone is ruled never to take any route but the alert
+        /// device ("Wouldn't transmit a beep on air", Noel 2026-11-18): the
+        /// system beep is a different output this app does not choose.
+        /// </summary>
+        internal static bool ProblemRecordedToneOnAlertChannelOnly()
+        {
+            if (AlertMixer == null || !IsOn(EarconCategory.Warnings)) return false;
+            // The tone itself is ProblemRecordedTone, unchanged (its gate, its
+            // admission and its duck stay where the warning rules look for
+            // them); this only forbids the system-beep fallback while it plays,
+            // should the alert channel vanish between the check and the play.
+            _alertChannelOnly = true;
+            try { ProblemRecordedTone(); }
+            finally { _alertChannelOnly = false; }
+            return true;
+        }
+
+        [ThreadStatic] private static bool _alertChannelOnly;
 
         /// <summary>
         /// The warning alarm: 800 Hz for 750 ms with its 2nd and 3rd harmonics
@@ -4047,6 +4121,7 @@ namespace JJFlexWpf
         {
             if (AlertMixer == null)
             {
+                if (_alertChannelOnly) return; // Sprint 49 Track H, R1: no system beep for this one
                 int first = 800, ms = 150;
                 foreach (var s in steps) { if (s.freq > 0) { first = s.freq; ms = s.ms; break; } }
                 FallbackBeep(first, ms);
@@ -4237,8 +4312,12 @@ namespace JJFlexWpf
             }
         }
 
+        /// <summary>Times the system-beep fallback was asked for since the process began. A test counter (Sprint 49 Track H, R1).</summary>
+        internal static long FallbackBeepsRequested;
+
         private static void FallbackBeep(int frequencyHz, int durationMs)
         {
+            System.Threading.Interlocked.Increment(ref FallbackBeepsRequested);
             // Render-off means NO audio path at all - Console.Beep is still an
             // audio device as far as a blind operator's ears are concerned.
             if (!Radios.OutputChannelRecorder.RenderEnabled) return;
@@ -4312,6 +4391,9 @@ namespace JJFlexWpf
             }
 
             public MixingSampleProvider? Mixer { get; private set; }
+
+            /// <summary>The handoff counter the device reads through (Track Q3 repair 4).</summary>
+            public CountingSampleProvider? Counter => _counter;
 
             public float Volume
             {
@@ -4470,12 +4552,49 @@ namespace JJFlexWpf
         /// handed to the device (#855), so a sound's timing probe can say how
         /// much audio was queued ahead of it. One add per device buffer.
         /// </summary>
-        private sealed class CountingSampleProvider : ISampleProvider
+        /// <remarks>
+        /// <b>It is also the outermost handoff we control (Track Q3 repair 4,
+        /// Codex's re-check 3 of 46a481c7, C1a).</b> The device reads the whole
+        /// channel through this one call, so once it has returned from the
+        /// mixer and counted the frames, nothing of ours still holds them.
+        /// <see cref="AfterThisHandoff"/> runs an action at exactly that point
+        /// for the read in flight, or at once when none is; the start tone's
+        /// end is published there, never from inside the mixer's read.
+        /// </remarks>
+        internal sealed class CountingSampleProvider : ISampleProvider
         {
             private readonly ISampleProvider _source;
             private long _frames;
+            private readonly object _gate = new object();
+            private bool _inRead;
+            private List<Action>? _afterRead;
 
             public CountingSampleProvider(ISampleProvider source) { _source = source; }
+
+            /// <summary>
+            /// Run <paramref name="action"/> once the read in flight has
+            /// returned from the mixer and its frames are counted; at once
+            /// when no read is in flight, since everything handed out has then
+            /// been counted already.
+            /// </summary>
+            public void AfterThisHandoff(Action action)
+            {
+                lock (_gate)
+                {
+                    if (_inRead)
+                    {
+                        (_afterRead ??= new List<Action>()).Add(action);
+                        return;
+                    }
+                }
+                RunAfter(action);
+            }
+
+            private static void RunAfter(Action action)
+            {
+                try { action(); }
+                catch (Exception ex) { Trace.WriteLine("EarconPlayer: an action after the output's handoff failed: " + ex.Message); }
+            }
 
             public WaveFormat WaveFormat => _source.WaveFormat;
 
@@ -4487,8 +4606,27 @@ namespace JJFlexWpf
 
             public int Read(Span<float> buffer)
             {
-                int n = _source.Read(buffer);
-                if (n > 0) System.Threading.Interlocked.Add(ref _frames, n / WaveFormat.Channels);
+                lock (_gate) _inRead = true;
+                int n = 0;
+                List<Action>? after;
+                try
+                {
+                    n = _source.Read(buffer);
+                    if (n > 0) System.Threading.Interlocked.Add(ref _frames, n / WaveFormat.Channels);
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _inRead = false;
+                        after = _afterRead;
+                        _afterRead = null;
+                    }
+                }
+                // The mixer has returned and the frames are counted: nothing of
+                // ours holds them any more. What waited on this handoff runs now.
+                if (after != null)
+                    foreach (var action in after) RunAfter(action);
                 return n;
             }
         }

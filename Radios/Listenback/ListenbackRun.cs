@@ -39,10 +39,18 @@ public sealed class ListenbackRun
     /// <summary>A run whose restore answers only yes or no; a no is never retried.</summary>
     internal ListenbackRun(IqRadioCapture capture, Func<Task<bool>> restore, Action detach)
         : this(capture, async () => await restore().ConfigureAwait(false) ? RestoreOutcome.Done : RestoreOutcome.Failed, detach) { }
+    /// <summary>
+    /// The radio's own carrier report for this take (#1444, repair round six):
+    /// written as <see cref="RadioCarrierMarks.Source"/>, the one marker a
+    /// reader calls radio-keyed. Never fed from FlexLib's transmit edge.
+    /// </summary>
+    private bool _carrierEvidenceWritten;
     public void RadioKeying(bool keyed)
     {
         if (keyed) HasRadioKeying = true;
-        Capture.Writer.Mark("radio-TransmitChange", keyed);
+        // The marker is read only by a take that says it holds it.
+        if (!_carrierEvidenceWritten) { _carrierEvidenceWritten = true; Capture.Writer.Header.Write(RadioCarrierMarks.EvidenceKey, RadioCarrierMarks.EvidenceInterlock); }
+        Capture.Writer.Mark(RadioCarrierMarks.Source, keyed);
     }
     public void OwnKeying(bool keyed) => Capture.Writer.Mark("application-PTT-command", keyed);
     public async Task StopAsync(string reason = "operator-stop")

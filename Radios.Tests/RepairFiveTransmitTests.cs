@@ -610,10 +610,10 @@ namespace Radios.Tests
             string tls = System.IO.File.ReadAllText(Repo("FlexLib_API/FlexLib/TlsCommandCommunication.cs"));
             string radio = System.IO.File.ReadAllText(Repo("FlexLib_API/FlexLib/Radio.cs"));
             Assert.Contains("public sealed class CommandWritePin : IDisposable", connection);
-            Assert.Contains("protected bool AdmitWrite(CommandConnection? target)", connection);
-            Assert.Equal(2, Count(tcp, "if (!AdmitWrite(attempt?.Connection)) return;"));   // Write and WriteAsync
+            Assert.Contains("protected bool AdmitWrite(CommandConnection? target, in CommandLine line)", connection);
+            Assert.Equal(2, Count(tcp, "if (!AdmitWrite(attempt?.Connection, in line)) return;"));   // Write and WriteAsync
             Assert.Contains("bool sendWhenUnconfirmed = false", connection);
-            Assert.Contains("if (!AdmitWrite(session?.Connection)) return;", tls);
+            Assert.Contains("if (!AdmitWrite(session?.Connection, in line)) return;", tls);
             Assert.Contains("CommandWritePin.Current?.Refuse(\"the command connection is not connected\");", radio);
             Assert.Equal(6, Count(connection + tcp + tls + radio, "JJFlex patch: write-time gate (MIGRATION.md item 21)"));
             string migration = System.IO.File.ReadAllText(Repo("MIGRATION.md"));
@@ -816,12 +816,12 @@ namespace Radios.Tests
             string tcp = System.IO.File.ReadAllText(Repo("FlexLib_API/FlexLib/TcpCommandCommunication.cs"));
             string tls = System.IO.File.ReadAllText(Repo("FlexLib_API/FlexLib/TlsCommandCommunication.cs"));
             string ssl = System.IO.File.ReadAllText(Repo("FlexLib_API/FlexLib/SslClientTls12.cs"));
-            Assert.Contains("protected static void ReportWrite(CommandWritePin? pin, bool ok, string? why = null)", connection);
+            Assert.Contains("protected static void ReportWrite(CommandWritePin? pin, in CommandLine line, bool ok, string? why = null)", connection);
             Assert.Contains("internal void Admit() => Admitted++;", connection);
             // Reported after the writer AND after item 25's write gate is let go.
-            Assert.Equal(2, Count(tcp, "ReportWrite(pin, wrote, failed);"));
-            Assert.Contains("else ok = session.Client.TryWrite(msg, out failure);", tls);
-            Assert.Contains("ReportWrite(pin, ok, failure);", tls);
+            Assert.Equal(2, Count(tcp, "ReportWrite(pin, in line, wrote, failed);"));
+            Assert.Contains("ok = session.Client.TryWrite(msg, out failure, out bool noWriter);", tls);
+            Assert.Contains("ReportWrite(pin, in line, ok, failure);", tls);
             Assert.Contains("public bool TryWrite(string message, out string? failure)", ssl);
             Assert.Contains("using var own = pin == null && current != null ? CommandWritePin.Pin(current) : null;", radio);
             Assert.Contains("A write counts only when its writer returned", System.IO.File.ReadAllText(Repo("MIGRATION.md")));

@@ -7,7 +7,7 @@ namespace JJFlexWpf
     /// <summary>
     /// ISampleProvider wrapper that applies neural noise reduction, one engine
     /// per channel. RNNoise is the engine the app uses; 480-sample frames
-    /// (10 ms at 48 kHz). Includes wet/dry mix control via Strength property.
+    /// (10 ms at 48 kHz) and, since the 0.2 model, 960 samples of delay. Includes wet/dry mix control via Strength property.
     /// Sprint 25 Phase 10.
     /// </summary>
     /// <remarks>
@@ -26,23 +26,21 @@ namespace JJFlexWpf
     /// can reach selects it.
     /// </para>
     /// <para>
-    /// The transmit chain uses this class too (<c>TxAudioConditioning</c>). Its
-    /// stream carries the mono microphone duplicated on both channels, and a
-    /// deterministic engine fed identical channels produces identical output,
-    /// so transmit audio is unchanged; it now costs two engine instances
-    /// instead of one.
+    /// The transmit chain used this class until Sprint 49 Track H, which moved
+    /// it to two transmit <see cref="PcDenoiseSlot"/>s (<see cref="TxNoiseChain"/>)
+    /// running one mono engine each. Today the offline bench
+    /// (<c>tools/nrbench</c>) and the tests are its only callers.
     /// </para>
     /// </remarks>
     public class NoiseReductionProvider : ISampleProvider, IDisposable
     {
         private readonly ISampleProvider? _source;
         private readonly WaveFormat _waveFormat;
-        private readonly Func<INeuralDenoiseEngine> _engineFactory;
+        private readonly Func<IDenoiseEngine> _engineFactory;
         private PerChannelDenoiserBank? _bank;
 
         /// <summary>
-        /// Set whenever a buffer goes by unprocessed (disabled, or a non-voice
-        /// mode), so the next processed buffer drops any audio the carry held
+        /// Set whenever a buffer goes by unprocessed (disabled), so the next processed buffer drops any audio the carry held
         /// from before the gap rather than playing it late.
         /// </summary>
         private bool _carryStale;
@@ -53,47 +51,21 @@ namespace JJFlexWpf
         public bool Enabled { get; set; }
 
         /// <summary>
-        /// Wet/dry mix: 0.0 = original signal only, 1.0 = fully processed.
-        /// Default 0.8 to preserve some signal character.
+        /// Wet/dry mix: 0.0 = original signal only, 1.0 = fully processed. The
+        /// operator meets it as a noise floor (#1019; <see cref="Radios.NoiseFloor"/>).
+        /// Defaults to transmit RNNoise's default from the one source (floor 20),
+        /// as it did while the transmit chain was this class's caller.
         /// </summary>
-        public float Strength { get; set; } = 0.8f;
-
-        /// <summary>
-        /// When true, auto-disables NR in CW/digital modes (RNNoise is speech-trained).
-        /// </summary>
-        public bool AutoDisableNonVoice { get; set; } = true;
-
-        /// <summary>Current mode from radio — set externally to control auto-disable.</summary>
-        public string CurrentMode { get; set; } = "";
+        public float Strength { get; set; } = Radios.NoiseFloor.DefaultStrength("rnnoise", Radios.DenoiseDirection.Transmit);
 
         public WaveFormat WaveFormat => _waveFormat;
-
-        /// <summary>
-        /// ISampleProvider constructor — wraps an existing audio source for NAudio chain use.
-        /// </summary>
-        public NoiseReductionProvider(ISampleProvider source)
-        {
-            _source = source;
-            _waveFormat = source.WaveFormat;
-            _engineFactory = DefaultEngine;
-            _bank = CreateBank(_waveFormat.Channels);
-        }
-
-        /// <summary>
-        /// Standalone constructor for live audio pipeline use (no ISampleProvider source).
-        /// Call ProcessInPlace() to process buffers directly.
-        /// </summary>
-        public NoiseReductionProvider(int sampleRate = 48000, int channels = 2)
-            : this(sampleRate, channels, DefaultEngine)
-        {
-        }
 
         /// <summary>
         /// Standalone constructor with a chosen engine, for code and the
         /// offline bench. Not reachable from anything an operator can select.
         /// </summary>
         /// <param name="engineFactory">Called once per channel; each call must return a new instance.</param>
-        public NoiseReductionProvider(int sampleRate, int channels, Func<INeuralDenoiseEngine> engineFactory)
+        public NoiseReductionProvider(int sampleRate, int channels, Func<IDenoiseEngine> engineFactory)
         {
             _source = null;
             _waveFormat = WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, channels);
@@ -106,10 +78,13 @@ namespace JJFlexWpf
 
         /// <summary>
         /// Delay the processed signal currently has, in samples per channel:
-        /// the engine's own (480 for RNNoise) plus any frame carry (0 on
+        /// the engine's own (960 for RNNoise since the 0.2 model) plus any frame carry (0 on
         /// frame-aligned input).
         /// </summary>
         public int LatencySamples => _bank?.LatencySamples ?? 0;
+
+        /// <summary>Delay applied to the most recent buffer, zero when bypassed.</summary>
+        public int AppliedLatencySamples { get; private set; }
 
         /// <summary>The bank, for tests and the bench.</summary>
         internal PerChannelDenoiserBank? Bank => _bank;
@@ -117,10 +92,11 @@ namespace JJFlexWpf
         // NAudio 3.0: ISampleProvider.Read takes a Span<float>.
         public int Read(Span<float> buffer)
         {
+            AppliedLatencySamples = 0;
             int totalRead = _source?.Read(buffer) ?? 0;
 
-            // Pass through if disabled, no engine, or auto-disabled for non-voice modes
-            if (!Enabled || totalRead == 0 || (AutoDisableNonVoice && IsNonVoiceMode(CurrentMode)))
+            // Pass through if disabled or no engine
+            if (!Enabled || totalRead == 0)
             {
                 _carryStale = true;
                 return totalRead;
@@ -137,7 +113,8 @@ namespace JJFlexWpf
         /// </summary>
         public void ProcessInPlace(float[] buffer, int offset, int count, int channels)
         {
-            if (!Enabled || count == 0 || (AutoDisableNonVoice && IsNonVoiceMode(CurrentMode)))
+            AppliedLatencySamples = 0;
+            if (!Enabled || count == 0)
             {
                 _carryStale = true;
                 return;
@@ -160,20 +137,17 @@ namespace JJFlexWpf
             }
             if (bank == null) return;
 
-            // No engine on any channel, and nothing held in the carry: step
-            // aside entirely, so an engine that never loaded leaves the audio
-            // exactly as it was. Once anything is queued, keep going through
-            // the bank, which passes failed frames through itself; bypassing
-            // it then would drop the queued audio and jump the timeline.
-            if (!bank.AnyAvailable && bank.CarryLatencySamples == 0) return;
-
             if (_carryStale)
             {
                 bank.ClearCarry();
                 _carryStale = false;
             }
 
+            // A never-started engine leaves audio untouched. Once the bank
+            // has delayed audio in this stretch, retain its timeline on loss.
+            if (!bank.AnyAvailable && !bank.HasProcessedSinceGap) return;
             bank.Process(samples, Strength);
+            AppliedLatencySamples = samples.Length >= channels ? bank.LatencySamples : 0;
         }
 
         private PerChannelDenoiserBank? CreateBank(int channels)
@@ -191,17 +165,6 @@ namespace JJFlexWpf
                 Trace.WriteLine($"NoiseReductionProvider: engine init failed: {ex.Message}");
                 return null;
             }
-        }
-
-        private static INeuralDenoiseEngine DefaultEngine() => new RnnoiseEngine();
-
-        private static bool IsNonVoiceMode(string mode)
-        {
-            if (string.IsNullOrEmpty(mode)) return false;
-            return mode.StartsWith("CW", StringComparison.OrdinalIgnoreCase) ||
-                   mode.StartsWith("DIG", StringComparison.OrdinalIgnoreCase) ||
-                   mode.StartsWith("FDM", StringComparison.OrdinalIgnoreCase) ||
-                   mode.Equals("RTTY", StringComparison.OrdinalIgnoreCase);
         }
 
         public void Dispose()

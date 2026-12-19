@@ -209,6 +209,11 @@ Public Class ShellForm
                           " inMenuLoop=" & _inNativeMenuLoop.ToString())
         Radios.Speech.SpeechCancelWitness.Shared.Note(Radios.Speech.SpeechCancelWitness.EventKind.Key, keyData.ToString())
 
+        ' Any key outlives a pending late reply, such as the Slice menu's mode
+        ' sentence (#1117, repair round 3). Keys inside the native menu belong
+        ' to the menu, not to a later action.
+        If Not _inNativeMenuLoop Then WpfContent?.NoteOperatorKey()
+
         ' Let DoCommandHandler try first (scope-aware key routing)
         If WpfContent?.DoCommandHandler IsNot Nothing Then
             If WpfContent.DoCommandHandler(keyData) Then

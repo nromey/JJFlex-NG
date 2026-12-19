@@ -139,7 +139,9 @@ public sealed class RadioPowerFloorTests
         Assert.Equal(Leaves, Plan(model, AudioCheckPowerModes.LowPower, 0, false));   // only ever lowers
         Assert.Equal(Leaves, Plan(model, AudioCheckPowerModes.LowPower, 0, true));
         Assert.Equal(Leaves, Plan(model, AudioCheckPowerModes.LowPower, 50, true));   // cannot override the load
-        Assert.Equal(Sets(10), Plan(model, AudioCheckPowerModes.LowPower, 50, false));
+        // A 10 W cap, as the radio's setting: 10 on a 100 W radio, 2 on an
+        // Aurora, whose setting is a percentage of 500 W (#1444, repair round four).
+        Assert.Equal(Sets(PowerScale.IsAurora(model) ? 2 : 10), Plan(model, AudioCheckPowerModes.LowPower, 50, false));
     }
 
     [Theory]
@@ -376,7 +378,9 @@ public sealed class RadioPowerFloorTests
         int item = menu.IndexOf("\"Dummy &Load Mode\"", StringComparison.Ordinal);
         int asks = menu.IndexOf("Radios.RadioPowerFloor.Applies(Rig.RadioModel)", item, StringComparison.Ordinal);
         int says = menu.IndexOf("SpeakAfterMenuClose(Radios.RadioPowerFloor.DummyLoadUnavailable);", item, StringComparison.Ordinal);
-        int write = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode;", item, StringComparison.Ordinal);
+        // Asked through the check's hold since #1444 repair round eight, so the
+        // write is no longer a statement of its own.
+        int write = menu.IndexOf("Rig.DummyLoadMode = !Rig.DummyLoadMode", item, StringComparison.Ordinal);
         Assert.True(item > 0 && asks > item && says > asks && write > says, "the menu must answer before it writes");
     }
 

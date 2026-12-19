@@ -382,16 +382,58 @@ public sealed class UnifiedTakesRunTests : IDisposable
     }
 
     [Theory]
-    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.EngageDummyLoad, 0, 50, false, "dummy-load", 0, true)]
-    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.None, 0, 0, true, "dummy-load", 0, true)]        // the operator's own dummy load, left theirs
-    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.SetPower, 1, 50, false, "dummy-load", 1, false)]  // a radio that cannot run at zero: its floor
-    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.SetPower, 10, 50, false, "low-power", 10, false)]  // the cap
-    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.None, 0, 5, false, "low-power", 5, false)]         // already under the cap
+    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.EngageDummyLoad, 0, 50, false, "dummy-load", 0, true, 0)]
+    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.None, 0, 0, true, "dummy-load", 0, true, 0)]        // the operator's own dummy load, left theirs
+    [InlineData(AudioCheckPowerModes.DummyLoad, AudioCheckPowerAct.SetPower, 1, 50, false, "dummy-load", 1, false, 1)]  // a radio that cannot run at zero: its floor
+    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.SetPower, 10, 50, false, "low-power", 10, false, 10)]  // the cap
+    [InlineData(AudioCheckPowerModes.LowPower, AudioCheckPowerAct.None, 0, 5, false, "low-power", 5, false, 5)]         // already under the cap
     public void The_power_the_check_commanded_is_what_the_header_records(AudioCheckPowerModes mode, AudioCheckPowerAct act, int watts,
-        int current, bool dummyBefore, string choice, int rf, bool dummy)
+        int current, bool dummyBefore, string choice, int rf, bool dummy, int setting)
     {
         var p = CheckTakePower.From(mode, new AudioCheckPowerStep(act, watts), current, dummyBefore);
-        Assert.Equal(new CheckTakePower(choice, rf, dummy), p);
+        // The commanded setting is kept beside the watts (#1444, repair round
+        // six), for a transverter route's header and for restore.
+        Assert.Equal(new CheckTakePower(choice, rf, dummy) { CommandedSetting = setting }, p);
+    }
+
+    /// <summary>
+    /// Codex's eighth recheck (#1444, repair round five): an Aurora's 10 W cap
+    /// is setting 2, and the take's header said 2, which the result sentence
+    /// speaks as 2 watts. The header now says the watts: 10. Created state: an
+    /// AU-520 at setting 40 (200 W), the check's 10 W cap noted as setting 2.
+    /// </summary>
+    [Fact]
+    public async Task An_Aurora_playback_take_at_a_10_W_cap_records_10_watts_not_setting_2()
+    {
+        var c = UnifiedTakesMuteTests.ThreeSlices();
+        using var _ = c;
+        Property(c.F.Vendor.Radio, "Model", "AU-520");
+        c.F.Vendor.Status("transmit rfpower=40");
+        Assert.Equal(40, c.F.Vendor.Radio.RFPower);   // positive control: the radio's setting
+        var run = Admit(c);
+        Assert.Equal("200", ((IEnumerable<KeyValuePair<string, string>>)run.GetType()
+            .GetField("_facts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(run)!).Single(f => f.Key == "rf-power").Value);
+        run.NoteCheckPower(AudioCheckPowerModes.LowPower,
+            new AudioCheckPowerStep(AudioCheckPowerAct.SetPower, 2), currentPower: 40, dummyLoadActive: false);
+        var sink = new Sink();
+        Assert.True(await Within(c, run.ArmAsync(_root, sink.Start, muteOthers: true)), run.NotSavedReason);
+        sink.Plays(1);
+        Assert.True(await Within(c, run.Finished));
+
+        Assert.Equal("10", Header(run.DirectoryPath!, "rf-power"));
+        Assert.Equal("low-power", Header(run.DirectoryPath!, "check-power"));
+    }
+
+    [Theory]
+    [InlineData("AU-520", AudioCheckPowerAct.SetPower, 2, 50, 10)]    // the 10 W cap, setting 2
+    [InlineData("AU-510", AudioCheckPowerAct.None, 0, 1, 5)]          // already under the cap at setting 1: 5 W
+    [InlineData("FLEX-8600", AudioCheckPowerAct.SetPower, 10, 50, 10)] // control: on 100 W a setting is watts
+    [InlineData("FLEX-8600", AudioCheckPowerAct.None, 0, 5, 5)]
+    public void The_header_records_watts_on_the_radios_scale(string model, AudioCheckPowerAct act, int setting, int current, int watts)
+    {
+        var p = CheckTakePower.From(AudioCheckPowerModes.LowPower, new AudioCheckPowerStep(act, setting), current, false,
+            PowerScale.For(model, null));
+        Assert.Equal(watts, p.CommandedRfPowerWatts);
     }
 
     /// <summary>The check notes its power after the power rule has acted and before it keys.</summary>

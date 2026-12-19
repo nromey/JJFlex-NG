@@ -39,7 +39,20 @@ namespace Flex.Smoothlake.FlexLib
                 _radio.SendCommand("xvtr remove " + _index);
             }
         }
-        
+
+        // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
+        // object's end of life, published at the lifetime boundary. Set by
+        // Radio.ParseStatus the moment it parses the removal (in_use=0), and by
+        // Radio.RemoveXvtr under the list's lock (Disconnect), BEFORE the object
+        // leaves the list, so anything that can see the list without it (a
+        // reader of the list, any XvtrRemoved subscriber, the rig's own
+        // included) already sees it ended. Read lock-free by the app's admission at the bytes, whose
+        // published roster may still hold the object for a moment.
+        private volatile bool _lifeEnded;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true once FlexLib has begun removing this transverter from its list. Never cleared; a later status at the same index creates a new object.</summary>
+        public bool LifeEnded => _lifeEnded;
+        internal void EndLife() => _lifeEnded = true;   // JJFlex patch (MIGRATION.md item 35)
+
         private int _index = -1;
         public int Index
         {
@@ -167,6 +180,9 @@ namespace Flex.Smoothlake.FlexLib
         }
 
         private double _maxPower; // in dBm
+        // JJFlex patch (MIGRATION.md item 35): the radio's word on the drive, counted with it under one lock.
+        private readonly object _maxPowerSync = new object();
+        private long _maxPowerReports;
         public double MaxPower
         {
             get { return _maxPower; }
@@ -197,8 +213,19 @@ namespace Flex.Smoothlake.FlexLib
 
                 if (_maxPower != new_power)
                 {
-                    _maxPower = new_power;
-                    _radio.SendCommand("xvtr set " + _index + " max_power=" + StringHelper.DoubleToString(_maxPower, "f2"));
+                    // JJFlex patch: optimistic setters learn their write's outcome
+                    // (MIGRATION.md item 35). Cached only AFTER the line was written,
+                    // so the admission at the bytes reads the drive the radio holds,
+                    // not this setter's own unsent value; and not at all when a report
+                    // of the drive arrived meanwhile (the radio's word is newer). A
+                    // line refused before any byte went changes nothing and raises
+                    // nothing.
+                    long reports;
+                    lock (_maxPowerSync) reports = _maxPowerReports;
+                    _radio.SendCommand("xvtr set " + _index + " max_power=" + StringHelper.DoubleToString(new_power, "f2"), out string refused);
+                    if (refused != null) return;   // JJFlex patch (MIGRATION.md item 35)
+                    lock (_maxPowerSync)
+                        if (_maxPowerReports == reports) _maxPower = new_power;   // JJFlex patch (MIGRATION.md item 35)
                     RaisePropertyChanged("MaxPower");
                 }
                 else if (new_power != value)
@@ -284,7 +311,12 @@ namespace Flex.Smoothlake.FlexLib
                                 continue;
                             }
 
-                            _maxPower = temp;
+                            // JJFlex patch (MIGRATION.md item 35): the report and its count as one step.
+                            lock (_maxPowerSync)
+                            {
+                                _maxPower = temp;
+                                _maxPowerReports++;
+                            }
                             RaisePropertyChanged("MaxPower");
                         }
                         break;

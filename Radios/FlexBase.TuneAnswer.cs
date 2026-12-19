@@ -205,7 +205,7 @@ namespace Radios
                         if (latest) _tuneOnQueued = false;
                         return;
                     }
-                    if (value && TeardownHeldSilently(what))
+                    if (value && (TeardownHeldSilently(what) || CheckHoldsTransmitterSilently(what)))
                     {
                         if (latest) _tuneOnQueued = false;
                         held?.Invoke();
@@ -228,6 +228,11 @@ namespace Radios
                         // (#1442): one decision with the revocation.
                         var tuneConnection = radio.CurrentCommandConnection;
                         bool revokedAtTheBytes = false;
+                        // And whether it was refused before any byte went (repair
+                        // round fourteen, MIGRATION.md item 35): the hold at the
+                        // bytes, asked under the transport's write gate, may refuse
+                        // an ON a check's claim opened behind.
+                        using var tuneWatch = Flex.Smoothlake.FlexLib.CommandCommunicationBase.WatchFirstLine();   // its own (repair round fifteen)
                         using (var pin = tuneConnection != null ? Flex.Smoothlake.FlexLib.CommandWritePin.Pin(tuneConnection,
                             atTheBytes: () => TuneOnRevoked(onNumber) ? "the radio's NotKeyed answer to this tune was already said" : null) : null)
                         {
@@ -301,6 +306,23 @@ namespace Radios
                                 JJTrace.Tracing.TraceLine("TuneWrite: the tune off after its NotKeyed answer was NOT sent - "
                                     + (offRefused ?? "the transport did not take it"), System.Diagnostics.TraceLevel.Warning);
                             }
+                        }
+                        else if (!tuneWritten && !wasOn
+                            && tuneWatch.Outcome(out string notWritten)
+                                == Flex.Smoothlake.FlexLib.CommandLineOutcome.NotWritten)
+                        {
+                            // Never written: nothing of ours is up, so nothing is
+                            // requested, nothing waits for an answer, and the caller
+                            // is told as for a hold at the run. FlexLib's setter put
+                            // its own cache back. Silent, as the hold at the run is.
+                            JJTrace.Tracing.TraceLine("TuneWrite: the " + what + " ON was not written - " + notWritten, System.Diagnostics.TraceLevel.Warning);
+                            if (latest)
+                            {
+                                _tuneOnQueued = false;
+                                NoteTuneRequest(false);
+                            }
+                            held?.Invoke();
+                            return;
                         }
                         else if (!wasOn) _ownTuneRequested = true;
                     }

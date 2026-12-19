@@ -32,6 +32,25 @@ namespace Flex.Smoothlake.FlexLib
         Fast
     }
 
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round eighteen): a slice's
+    /// safety fields, as positive evidence that the radio reported each key in
+    /// the object's life (<see cref="Slice.Reported"/>).
+    /// </summary>
+    [Flags]
+    public enum SliceReported
+    {
+        None = 0,
+        /// <summary>The transmit designation (<c>tx</c>).</summary>
+        Designation = 1,
+        /// <summary>The frequency (<c>RF_frequency</c>).</summary>
+        Frequency = 2,
+        /// <summary>The transmit antenna (<c>txant</c>).</summary>
+        TransmitAntenna = 4,
+        /// <summary>The owning client (<c>client_handle</c>).</summary>
+        Owner = 8,
+    }
+
     public class Slice : ObservableObject
     {
         private Radio _radio;
@@ -385,11 +404,23 @@ namespace Flex.Smoothlake.FlexLib
         // the value changes. Returns whether it changed.
         public bool AcceptTuneReply(double mhz)
         {
-            if (_freq == mhz) return false;
-            _freq = mhz;
+            // JJFlex patch (MIGRATION.md item 35): the radio's word and its count, together.
+            lock (_freqSync)
+            {
+                _freqReports++;
+                if (_freq == mhz) return false;
+                _freq = mhz;
+            }
             RaisePropertyChanged("Freq");
             return true;
         }
+
+        // JJFlex patch: optimistic setters learn their write's outcome (MIGRATION.md
+        // item 35). The radio's word on the frequency (a status, a tune's reply),
+        // counted with the cache under one lock, so a refused tune's put-back
+        // never overwrites a newer report.
+        private readonly object _freqSync = new object();
+        private long _freqReports;
 
         private double _freq; // the frequency in MHz
         /// <summary>
@@ -416,21 +447,44 @@ namespace Flex.Smoothlake.FlexLib
 
                 if (_freq != value)
                 {
-                    _freq = value;
+                    // JJFlex patch: optimistic setters learn their write's outcome
+                    // (MIGRATION.md item 35). Cached only AFTER the line was written
+                    // (this slice's and its diversity child's), so the admission at
+                    // the bytes reads the frequency the radio holds, not this setter's
+                    // own unsent value; and not at all when a report of the frequency
+                    // arrived meanwhile (the radio's word is newer). A line refused
+                    // before any byte went changes nothing and raises nothing.
+                    long reports;
+                    lock (_freqSync) reports = _freqReports;
 
                     // Change the diversity child frequency so that does not appear to lag behind
+                    Slice partner = null;
+                    long partnerReports = 0;
                     if (_diversity_on && !_diversity_child && _diversitySlicePartner != null)
                     {
-                        if (_diversitySlicePartner._freq != _freq)
+                        if (_diversitySlicePartner._freq != value)
                         {
-                            _diversitySlicePartner._freq = _freq;
-                            _diversitySlicePartner.RaisePropertyChanged("Freq");
+                            partner = _diversitySlicePartner;
+                            lock (partner._freqSync) partnerReports = partner._freqReports;
                         }
                     }
 
-                    string cmd = "slice tune " + _index + " " + StringHelper.DoubleToString(_freq, "f6");
+                    string cmd = "slice tune " + _index + " " + StringHelper.DoubleToString(value, "f6");
                     if(!_autoPan) cmd += " autopan=0";
-                    _radio.SendReplyCommand(new ReplyHandler(SetFreqReply), cmd);
+                    _radio.SendReplyCommand(new ReplyHandler(SetFreqReply), cmd, out string refused);
+                    if (refused != null) return;   // JJFlex patch (MIGRATION.md item 35)
+                    if (partner != null)
+                    {
+                        bool moved;
+                        lock (partner._freqSync)
+                        {
+                            moved = partner._freqReports == partnerReports;
+                            if (moved) partner._freq = value;
+                        }
+                        if (moved) partner.RaisePropertyChanged("Freq");
+                    }
+                    lock (_freqSync)
+                        if (_freqReports == reports) _freq = value;   // JJFlex patch (MIGRATION.md item 35)
                     RaisePropertyChanged("Freq");
                 }
             }
@@ -448,7 +502,12 @@ namespace Flex.Smoothlake.FlexLib
                 return;
             }
 
-            _freq = temp;
+            // JJFlex patch (MIGRATION.md item 35): the radio's word and its count, together.
+            lock (_freqSync)
+            {
+                _freq = temp;
+                _freqReports++;
+            }
             RaisePropertyChanged("Freq");
         }
 
@@ -2038,8 +2097,134 @@ namespace Flex.Smoothlake.FlexLib
         #endregion
 
         bool _fullStatusReceived = false;
-        public void StatusUpdate(string s)
-        {            
+
+        // JJFlex patch (MIGRATION.md item 35, repair round seventeen): what the
+        // app's admission at the bytes reads of this slice's life and status,
+        // lock-free. A status is applied key by key, raising notifications as it
+        // goes, so a reader in the middle of one (a subscriber, or a sender on
+        // another thread) can see the new designation with the old frequency, or
+        // a brand-new slice's defaults (receive, 0 MHz) before its first status:
+        // a partly applied status counts as unknown, never as a receive slice.
+        //  - _statusSequence is odd while any StatusUpdate runs (a seqlock: a
+        //    reader takes it before and after reading, and trusts only an even,
+        //    equal pair); _statusDepth counts the StatusUpdates running, so a
+        //    status applied from inside another (a subscriber's) or on another
+        //    thread keeps it odd until the last one finishes;
+        //  - _firstStatusPending is set by Radio.ParseStatus for a slice it is
+        //    creating, before the slice enters the list, and cleared once its
+        //    first status has been applied (a waveform_status line, which the
+        //    vendor applies to no field, does not count);
+        //  - _lifeEnded is set by Radio.RemoveSlice and RemoveAllSlices before the
+        //    slice leaves the list, so no observer of the list without it, and no
+        //    SliceRemoved subscriber, sees it alive.
+        private int _statusSequence;
+        private int _statusDepth;
+        private volatile bool _firstStatusPending;
+        private volatile bool _lifeEnded;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): odd while a status is being applied; changes with every status.</summary>
+        public int StatusSequence => System.Threading.Volatile.Read(ref _statusSequence);
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true while any status is being applied to this slice.</summary>
+        public bool StatusBeingApplied => System.Threading.Volatile.Read(ref _statusDepth) != 0;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true from FlexLib's creation of this slice until its first status has been applied.</summary>
+        public bool FirstStatusPending => _firstStatusPending;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true once FlexLib has begun removing this slice from its list. Never cleared.</summary>
+        public bool LifeEnded => _lifeEnded;
+        internal void AwaitFirstStatus() => _firstStatusPending = true;   // JJFlex patch (MIGRATION.md item 35)
+        internal void EndLife() => _lifeEnded = true;                     // JJFlex patch (MIGRATION.md item 35)
+
+        // JJFlex patch (MIGRATION.md item 35, repair round eighteen): which of
+        // the safety fields the radio has positively reported in THIS object's
+        // life. A field holds FlexLib's default (receive, 0 MHz, no antenna,
+        // owner 0) until the radio reports its key, and the radio's first line
+        // for a slice is often partial (the 8600's first slice 0 line carried
+        // mode, filter and AGC only; the full line came 19 ms later), so neither
+        // "a first status was applied" nor "the parse returned" says a field is
+        // known. A bit is set only from the keys parsed out of a line FlexLib's
+        // parser delivered (StatusUpdateFromRadio) and fully applied; a line a
+        // subscriber interrupted clears the bits of every field it carried,
+        // whatever its source, because the object may hold any mix of its old
+        // and new values for them. Optimistic setters (TXAnt, IsTransmitSlice,
+        // Freq's after-write cache), AcceptTuneReply and a status applied by a
+        // caller outside the parser (StatusUpdate) never set a bit. Changed only
+        // inside the sequence's odd span, so a settled reading sees the bits
+        // and the fields of one status. A new object starts with none.
+        private int _reported;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): the safety fields the radio has positively reported in this object's life.</summary>
+        public SliceReported Reported => (SliceReported)System.Threading.Volatile.Read(ref _reported);
+
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35): the safety fields a status line
+        /// carries, read exactly as <see cref="StatusUpdateCore"/> reads them (the
+        /// same split, the same key match, the same validity tests, and nothing
+        /// after a <c>waveform_status</c> word, where the vendor stops).
+        /// </summary>
+        internal static SliceReported ReportedBy(string s)
+        {
+            var carried = SliceReported.None;
+            if (string.IsNullOrEmpty(s)) return carried;
+            foreach (string kv in s.Split(' '))
+            {
+                if (kv.StartsWith("waveform_status")) break;
+                string[] tokens = kv.Split('=');
+                if (tokens.Length != 2) continue;
+                string value = tokens[1];
+                switch (tokens[0].ToLower())
+                {
+                    case "tx":
+                        if (uint.TryParse(value, out uint tx) && tx <= 1) carried |= SliceReported.Designation;
+                        break;
+                    case "rf_frequency":
+                        if (StringHelper.TryParseDouble(value, out _)) carried |= SliceReported.Frequency;
+                        break;
+                    case "txant":
+                        carried |= SliceReported.TransmitAntenna;
+                        break;
+                    case "client_handle":
+                        if (StringHelper.TryParseInteger(value, out uint _)) carried |= SliceReported.Owner;
+                        break;
+                }
+            }
+            return carried;
+        }
+
+        /// <summary>JJFlex patch (MIGRATION.md item 35): a status line FlexLib's parser received from the radio (Radio.ParseStatus).</summary>
+        internal void StatusUpdateFromRadio(string s) => ApplyStatus(s, fromRadio: true);
+
+        public void StatusUpdate(string s) => ApplyStatus(s, fromRadio: false);   // JJFlex patch (MIGRATION.md item 35)
+
+        private void ApplyStatus(string s, bool fromRadio)
+        {
+            // JJFlex patch (MIGRATION.md item 35, repair rounds seventeen and
+            // eighteen): the status is applied inside the sequence's odd span;
+            // the readiness check runs after it, as it always ran last. The
+            // positive evidence changes inside the span too: the fields the line
+            // carries become known only once the whole line has been applied
+            // (and only for a line from the radio), and become unknown if it was
+            // interrupted part-way.
+            var carried = ReportedBy(s);
+            if (System.Threading.Interlocked.Increment(ref _statusDepth) == 1)
+                System.Threading.Interlocked.Increment(ref _statusSequence);
+            bool checkReady = false, applied = false;
+            try { checkReady = StatusUpdateCore(s); applied = true; }
+            finally
+            {
+                if (carried != SliceReported.None)
+                {
+                    if (!applied) System.Threading.Interlocked.And(ref _reported, ~(int)carried);
+                    else if (fromRadio) System.Threading.Interlocked.Or(ref _reported, (int)carried);
+                }
+                if (checkReady) _firstStatusPending = false;
+                if (System.Threading.Interlocked.Decrement(ref _statusDepth) == 0)
+                    System.Threading.Interlocked.Increment(ref _statusSequence);
+            }
+            if (checkReady && _fullStatusReceived && !_ready)
+                CheckReady();
+        }
+
+        // JJFlex patch (MIGRATION.md item 35): the vendor's StatusUpdate body. False
+        // where the vendor returned before its readiness check (waveform_status).
+        private bool StatusUpdateCore(string s)
+        {
             string[] words = s.Split(' ');
 
             foreach (string kv in words)
@@ -2051,7 +2236,7 @@ namespace Flex.Smoothlake.FlexLib
                     OnWaveformStatusReceived(status);
 
                     // ensure that we don't process pieces of the command as other status key/value pairs
-                    return;
+                    return false;
                 }
                 else
                 {
@@ -2183,6 +2368,25 @@ namespace Flex.Smoothlake.FlexLib
 
                                 _anfl_on = Convert.ToBoolean(temp);
                                 RaisePropertyChanged(nameof(ANFLOn));
+                            }
+                            break;
+
+                        // JJFlex carried patch (MIGRATION.md, "Slice noise levels in status"):
+                        // the radio reports lms_anf_level back as anfl_level. Set the field only;
+                        // the public setter would send "slice set" back to the radio.
+                        case "anfl_level":
+                            {
+                                if (!uint.TryParse(value, out uint temp) || temp > 100)
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+
+                                if (_anfl_level == (int)temp)
+                                    continue;
+
+                                _anfl_level = (int)temp;
+                                RaisePropertyChanged(nameof(ANFL_Level));
                             }
                             break;
 
@@ -2820,6 +3024,25 @@ namespace Flex.Smoothlake.FlexLib
                             }
                             break;
 
+                        // JJFlex carried patch (MIGRATION.md, "Slice noise levels in status"):
+                        // the radio reports lms_nr_level back as nrl_level. Set the field only;
+                        // the public setter would send "slice set" back to the radio.
+                        case "nrl_level":
+                            {
+                                if (!uint.TryParse(value, out uint temp) || temp > 100)
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+
+                                if (_nrl_level == (int)temp)
+                                    continue;
+
+                                _nrl_level = (int)temp;
+                                RaisePropertyChanged(nameof(NRL_Level));
+                            }
+                            break;
+
                         case "nrf":
                             {
                                 if (!uint.TryParse(value, out uint temp) || temp > 1)
@@ -2865,6 +3088,25 @@ namespace Flex.Smoothlake.FlexLib
 
                                 _nrs_on = Convert.ToBoolean(temp);
                                 RaisePropertyChanged(nameof(NRSOn));
+                            }
+                            break;
+
+                        // JJFlex carried patch (MIGRATION.md, "Slice noise levels in status"):
+                        // the radio reports speex_nr_level back as nrs_level. Set the field only;
+                        // the public setter would send "slice set" back to the radio.
+                        case "nrs_level":
+                            {
+                                if (!uint.TryParse(value, out uint temp) || temp > 100)
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+
+                                if (_nrs_level == (int)temp)
+                                    continue;
+
+                                _nrs_level = (int)temp;
+                                RaisePropertyChanged(nameof(NRSLevel));
                             }
                             break;
 
@@ -3016,14 +3258,21 @@ namespace Flex.Smoothlake.FlexLib
                                     continue;
                                 }
 
-                                if (_freq == temp)
+                                // JJFlex patch (MIGRATION.md item 35): the report and its count as one step.
+                                bool equal;
+                                lock (_freqSync)
+                                {
+                                    _freqReports++;
+                                    equal = _freq == temp;
+                                    if (!equal) _freq = temp;
+                                }
+                                if (equal)
                                 {
                                     // JJFlex patch (MIGRATION.md item 23): an equal report still arrived.
                                     OnFrequencyReported(temp, false);
                                     continue;
                                 }
 
-                                _freq = temp;
                                 // JJFlex patch (MIGRATION.md item 23): report every arrival, before the Freq notification, so a throwing Freq subscriber cannot hide it.
                                 OnFrequencyReported(temp, true);
                                 RaisePropertyChanged("Freq");
@@ -3370,8 +3619,7 @@ namespace Flex.Smoothlake.FlexLib
                 }
             }
 
-            if (_fullStatusReceived && !_ready)
-                CheckReady();
+            return true;   // JJFlex patch (MIGRATION.md item 35): the readiness check now runs in StatusUpdate, after the status
         }
 
         private bool _ready = false;

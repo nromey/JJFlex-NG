@@ -267,6 +267,432 @@ public sealed class CommandWriteGate
     }
 }
 
+// JJFlex patch: one admission for every command line (MIGRATION.md item 35).
+// Ruled by Noel 2026-12-18 (S4, Route A): "yes A, and it wouldn't be the only
+// time we've fixed flexlib." Every command FlexLib writes through an adapter's
+// Write or WriteAsync, raw or from a typed setter, is asked ONE question under
+// the adapter's write gate, immediately before its writer: the line itself,
+// decoded from its framing, with the attempt it is written through. The app
+// supplies the decision (CommandCommunicationBase.LineAdmission); FlexLib knows
+// nothing of what it decides. A refused line is not written, and its sender is
+// told (CommandCommunicationBase.TakeLineOutcome, Radio.SendCommand).
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35). One command line as an adapter is about
+/// to write it: the line, decoded from its framing (<c>C</c> or <c>CD</c>, the
+/// decimal sequence, <c>|</c>, the command), and the connection of the attempt it
+/// is written through. Decoding allocates nothing; <see cref="Command"/> does.
+/// </summary>
+public readonly struct CommandLine
+{
+    private readonly int _start, _length;
+
+    internal CommandLine(CommandConnection? connection, string text, object? authority, bool urgent, bool unkey, int senderThread)
+        : this(connection, text, authority, urgent, unkey, senderThread, null) { }
+
+    internal CommandLine(CommandConnection? connection, string text, object? authority, bool urgent, bool unkey, int senderThread,
+        CommandLineTicket? ticket)
+    {
+        Ticket = ticket;
+        Connection = connection;
+        SenderThread = senderThread;
+        Text = text ?? "";
+        Authority = authority;
+        Urgent = urgent;
+        Unkey = unkey;
+        int end = Text.Length;
+        while (end > 0 && (Text[end - 1] == '\n' || Text[end - 1] == '\r')) end--;
+        Framed = false;
+        Verbose = false;
+        Sequence = 0;
+        _start = 0;
+        _length = end;
+        // The one decoder (repair round fifteen): the same one reads every
+        // command a compound line carries (CommandGrammar).
+        int framing = FramingLength(Text.AsSpan(0, end), out bool verbose, out int seq);
+        if (framing == 0) return;
+        Framed = true;
+        Verbose = verbose;
+        Sequence = seq;
+        _start = framing;
+        _length = end - _start;
+    }
+
+    /// <summary>The connection of the attempt or session the line is written through; null when there is none.</summary>
+    public CommandConnection? Connection { get; }
+
+    /// <summary>The line exactly as the adapter was given it.</summary>
+    public string Text { get; }
+
+    /// <summary>True when the line carries FlexLib's command framing; false for anything else, whose command is the whole line.</summary>
+    public bool Framed { get; }
+
+    /// <summary>The framing was <c>CD</c> (FlexLib's verbose replies).</summary>
+    public bool Verbose { get; }
+
+    /// <summary>The framing's sequence number; 0 when not framed.</summary>
+    public int Sequence { get; }
+
+    /// <summary>The command, without its framing or line ending (allocates).</summary>
+    public string Command => Text.Substring(_start, _length);
+
+    /// <summary>The command, without its framing or line ending, without allocating.</summary>
+    public ReadOnlySpan<char> CommandSpan => Text.AsSpan(_start, _length);
+
+    /// <summary>
+    /// What the calling thread authorized when the write began
+    /// (<see cref="CommandWriteAuthority.Grant"/>), captured before any await; null for none.
+    /// </summary>
+    public object? Authority { get; }
+
+    /// <summary>The write is urgent (a forced OFF, <see cref="CommandWritePin.UrgentWrites"/>).</summary>
+    public bool Urgent { get; }
+
+    /// <summary>The write's pin is an unkey of the caller's own carrier (<see cref="CommandWritePin.SendWhenUnconfirmed"/>).</summary>
+    public bool Unkey { get; }
+
+    /// <summary>The managed thread that called the adapter's Write, read before any await.</summary>
+    public int SenderThread { get; }
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): where this
+    /// write's outcome is told, bound when the write began; null for a line
+    /// built outside an adapter.
+    /// </summary>
+    internal CommandLineTicket? Ticket { get; }
+
+    /// <summary>
+    /// True when every command the line carries ends or lowers nothing but a
+    /// carrier of the radio's own (<see cref="CommandGrammar"/>, the one grammar
+    /// the app's start decision reads too). An admission that cannot answer
+    /// never stops one of these. Allocates; asked only off the fast path.
+    /// </summary>
+    public bool IsStop => StopCommand(Command);
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): the line
+    /// carries more than one command (a line break inside it, after its own
+    /// ending is taken off). Judged as a whole, before any stop exemption.
+    /// </summary>
+    public bool IsCompound => CommandGrammar.IsCompound(CommandSpan);
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): what goes
+    /// whatever an admission answers, or when it throws. A single command that
+    /// is urgent, an unkey of the caller's own carrier, or a stop; a compound
+    /// line only when every command in it is a stop, urgent or not, because a
+    /// stop never authorises another command written with it.
+    /// </summary>
+    public bool GoesWhateverTheAnswer => IsCompound ? IsStop : (Urgent || Unkey || IsStop);
+
+    /// <summary>See <see cref="IsStop"/>: whether <paramref name="command"/>, without framing, is a stop (<see cref="CommandGrammar.Of"/>).</summary>
+    public static bool StopCommand(string? command) => CommandGrammar.Of(command) == CarrierCommand.Stop;
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): the length of
+    /// FlexLib's framing (<c>C</c> or <c>CD</c>, the decimal sequence, <c>|</c>)
+    /// at the start of <paramref name="text"/>, or 0
+    /// when it carries none. The one decoder, for the line and for every command
+    /// a compound line carries.
+    /// </summary>
+    internal static int FramingLength(ReadOnlySpan<char> text, out bool verbose, out int sequence)
+    {
+        verbose = false;
+        sequence = 0;
+        int end = text.Length;
+        if (end < 3 || text[0] != 'C') return 0;
+        int i = 1;
+        bool cd = text[1] == 'D';
+        if (cd) i = 2;
+        int digits = i;
+        long seq = 0;
+        while (i < end && text[i] >= '0' && text[i] <= '9' && i - digits < 10)
+        {
+            seq = seq * 10 + (text[i] - '0');
+            i++;
+        }
+        if (i == digits || i >= end || text[i] != '|' || seq > int.MaxValue) return 0;
+        verbose = cd;
+        sequence = (int)seq;
+        return i + 1;
+    }
+}
+
+/// <summary>JJFlex patch (MIGRATION.md item 35, repair round fifteen): what a command does to a carrier of the radio's own.</summary>
+public enum CarrierCommand
+{
+    /// <summary>Neither starts nor stops a carrier; read by the hold's rules for what else it changes.</summary>
+    Other,
+    /// <summary>Ends or lowers nothing but a carrier: never stopped.</summary>
+    Stop,
+    /// <summary>Starts a carrier, or is a carrier command that cannot be read: held while a check holds.</summary>
+    Start,
+}
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35, repair round fifteen). The ONE grammar
+/// for whether a command starts or stops a carrier of the radio's own, read by
+/// the stop exemption (<see cref="CommandLine.StopCommand"/>), the app's start
+/// decision and the catch path when a decision throws, so stop and start can
+/// never disagree about a line. Until round fifteen they were two vocabularies
+/// and the vendor's own <c>cw key immediate 0</c> was read as a start by both
+/// (Codex's eighteenth recheck, blocking 1).
+/// </summary>
+/// <remarks>
+/// <para>Every carrier command FlexLib builds (MIGRATION.md item 35 lists each with its method):</para>
+/// <list type="bullet">
+/// <item><c>xmit V</c>: a stop when V is 0, off or false; otherwise a start (an
+/// unreadable value included).</item>
+/// <item><c>transmit tune V</c> and <c>transmit tune=V</c>: the same.</item>
+/// <item><c>transmit set inhibit=1</c> and <c>transmit bandset N inhibit=1</c>,
+/// alone on their line: stops.</item>
+/// <item><c>atu start</c> a start; <c>atu bypass</c> a stop; <c>atu clear</c>
+/// and <c>atu set</c> other; any other <c>atu</c> verb a start.</item>
+/// <item><c>cw key V ...</c>, <c>cw ptt V ...</c> and <c>cw key immediate V</c>:
+/// V decides, as for <c>xmit</c>. Other <c>cw</c> verbs are settings.</item>
+/// <item><c>cwx send</c>, <c>cwx insert</c> and <c>cwx macro send</c> starts;
+/// <c>cwx clear</c> and <c>cwx erase</c> stops; <c>cwx delay</c>,
+/// <c>cwx wpm</c>, <c>cwx qsk_enabled</c> and <c>cwx macro save</c> other; any
+/// other <c>cwx</c> verb a start.</item>
+/// <item><c>tgxl autotune</c> a start (the tuner asks the radio for a tune
+/// carrier); other <c>tgxl</c> verbs are settings.</item>
+/// </list>
+/// <para>A compound line (more than one command) is a stop only when every
+/// command in it is a stop, a start when any is, and other otherwise; each
+/// command's own framing is read by the same decoder as the line's.</para>
+/// </remarks>
+public static class CommandGrammar
+{
+    private static readonly char[] s_breaks = { '\r', '\n' };
+    private static readonly char[] s_blanks = { ' ', '\t' };
+
+    /// <summary>The command carries a line break: more than one command.</summary>
+    public static bool IsCompound(ReadOnlySpan<char> command) => command.IndexOfAny('\r', '\n') >= 0;
+
+    /// <summary>What <paramref name="command"/>, without its own framing, does to a carrier.</summary>
+    public static CarrierCommand Of(string? command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return CarrierCommand.Other;
+        if (command.IndexOfAny(s_breaks) < 0) return OfOne(command);
+        bool any = false, stops = true, start = false;
+        foreach (string part in command.Split(s_breaks))
+        {
+            if (string.IsNullOrWhiteSpace(part)) continue;
+            any = true;
+            string trimmed = part.TrimStart();
+            int framing = CommandLine.FramingLength(trimmed.AsSpan(), out _, out _);
+            var kind = OfOne(trimmed.Substring(framing));
+            if (kind == CarrierCommand.Start) start = true;
+            if (kind != CarrierCommand.Stop) stops = false;
+        }
+        return start ? CarrierCommand.Start : any && stops ? CarrierCommand.Stop : CarrierCommand.Other;
+    }
+
+    private static CarrierCommand OfOne(string command)
+    {
+        string[] t = command.Trim().ToLowerInvariant().Split(s_blanks, StringSplitOptions.RemoveEmptyEntries);
+        if (t.Length == 0) return CarrierCommand.Other;
+        switch (t[0])
+        {
+            case "xmit":
+                return Keyed(t.Length >= 2 ? t[1] : null);
+            case "transmit":
+                if (t.Length < 2) return CarrierCommand.Other;
+                if (t[1] == "tune") return Keyed(t.Length >= 3 ? t[2] : null);
+                if (t[1].StartsWith("tune=", StringComparison.Ordinal)) return Keyed(t[1].Substring("tune=".Length));
+                if (t[1] == "set" && t.Length == 3 && t[2] == "inhibit=1") return CarrierCommand.Stop;
+                if (t[1] == "bandset" && t.Length == 4 && t[3] == "inhibit=1") return CarrierCommand.Stop;
+                return CarrierCommand.Other;
+            case "atu":
+                if (t.Length < 2) return CarrierCommand.Start;
+                return t[1] switch
+                {
+                    "bypass" => CarrierCommand.Stop,
+                    "clear" or "set" => CarrierCommand.Other,
+                    _ => CarrierCommand.Start,
+                };
+            case "cw":
+                if (t.Length < 2 || !(t[1] is "key" or "ptt")) return CarrierCommand.Other;
+                int at = t.Length >= 3 && t[1] == "key" && t[2] == "immediate" ? 3 : 2;
+                return Keyed(t.Length > at ? t[at] : null);
+            case "cwx":
+                if (t.Length < 2) return CarrierCommand.Start;
+                switch (t[1])
+                {
+                    case "clear":
+                    case "erase":
+                        return CarrierCommand.Stop;
+                    case "delay":
+                    case "wpm":
+                    case "qsk_enabled":
+                        return CarrierCommand.Other;
+                    case "macro":
+                        return t.Length >= 3 && t[2] == "save" ? CarrierCommand.Other : CarrierCommand.Start;
+                    default:
+                        return CarrierCommand.Start;
+                }
+            case "tgxl":
+                return t.Length >= 2 && t[1] == "autotune" ? CarrierCommand.Start : CarrierCommand.Other;
+            default:
+                return CarrierCommand.Other;
+        }
+
+        static CarrierCommand Keyed(string? value) => value is "0" or "off" or "false" ? CarrierCommand.Stop : CarrierCommand.Start;
+    }
+}
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35). The app's question of a command line,
+/// asked under the adapter's write gate: null to write it, else why not. It must
+/// read only immutable, safely published memory: no lock, no I/O, no callback.
+/// </summary>
+public delegate string? CommandLineAdmission(in CommandLine line);
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35). What a line written now is, by the
+/// adapter's own account, once its write has returned.
+/// </summary>
+public enum CommandLineOutcome
+{
+    /// <summary>No adapter said (an adapter that reports nothing): read as written, as before this patch.</summary>
+    None,
+    /// <summary>The writer returned without an exception: the bytes were handed to the stream.</summary>
+    Written,
+    /// <summary>Refused before any byte (a pin, the line's admission, no writer): it never reached the radio.</summary>
+    NotWritten,
+    /// <summary>The writer was called and failed: some bytes may have reached the radio.</summary>
+    Failed,
+}
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35, repair round fifteen). One synchronous
+/// sender's outcome: opened by <see cref="CommandCommunicationBase.BeginLineOutcome"/>
+/// and closed by <see cref="CommandCommunicationBase.TakeLineOutcome(CommandLineOutcomeScope, out string?)"/>.
+/// Only the first line BEGUN on this thread while it is the innermost scope is
+/// its line, so a send nested in that line's callbacks (a refusal, a write
+/// reported) has a scope of its own or none, and can neither take nor
+/// overwrite this one's outcome.
+/// </summary>
+public sealed class CommandLineOutcomeScope : IDisposable
+{
+    internal readonly CommandLineOutcomeScope? Outer;
+    internal CommandLineTicket? Owner;
+    private CommandLineOutcome _outcome;
+    private string? _why;
+    internal bool Closed;
+
+    internal CommandLineOutcomeScope(CommandLineOutcomeScope? outer) { Outer = outer; }
+
+    internal void Tell(CommandLineOutcome outcome, string? why)
+    {
+        lock (this) { if (_outcome == CommandLineOutcome.None) { _outcome = outcome; _why = why; } }
+    }
+
+    /// <summary>This scope's line's outcome so far, and why when it was not written or failed.</summary>
+    public CommandLineOutcome Outcome(out string? why)
+    {
+        lock (this) { why = _why; return _outcome; }
+    }
+
+    /// <summary>Close the scope (and any left open inside it) without reading it.</summary>
+    public void Dispose() => CommandCommunicationBase.CloseScope(this);
+}
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35, repair round fifteen). The outcome of the
+/// first command line this thread BEGINS after the watch opens
+/// (<see cref="CommandCommunicationBase.WatchFirstLine"/>): for a caller of a
+/// FlexLib setter, which sends one line and then raises its notifications, whose
+/// handlers may send more. Each watch is its own: one opened inside those
+/// handlers cannot reset or take another's. Dispose when done.
+/// </summary>
+public sealed class FirstLineWatch : IDisposable
+{
+    private CommandLineOutcome _outcome;
+    private string? _why;
+    internal bool Claimed;
+
+    internal void Tell(CommandLineOutcome outcome, string? why)
+    {
+        lock (this) { if (_outcome == CommandLineOutcome.None) { _outcome = outcome; _why = why; } }
+    }
+
+    /// <summary>
+    /// The first line's outcome, and why when it was not written or failed;
+    /// None when no line was begun, or its adapter has not reported (an
+    /// asynchronous write still in flight, or an adapter that reports nothing).
+    /// </summary>
+    public CommandLineOutcome Outcome(out string? why)
+    {
+        lock (this) { why = _why; return _outcome; }
+    }
+
+    /// <summary>Stop watching (a watch that already has its line keeps it).</summary>
+    public void Dispose() => CommandCommunicationBase.CloseWatch(this);
+}
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35, repair round fifteen). Where one write
+/// invocation's outcome is told: the sender's scope it was the first line of,
+/// if any, and the watches it was the first line of. Bound when the write
+/// began, on the calling thread, before any await, and carried in its
+/// <see cref="CommandLine"/>, so an outcome reported on another thread (an
+/// asynchronous write) still reaches only its own sender.
+/// </summary>
+public sealed class CommandLineTicket
+{
+    private readonly CommandLineOutcomeScope? _scope;
+    private readonly FirstLineWatch[]? _watches;
+    private int _told;
+
+    internal CommandLineTicket(CommandLineOutcomeScope? scope, FirstLineWatch[]? watches)
+    {
+        _scope = scope;
+        _watches = watches;
+    }
+
+    /// <summary>Tell this write's outcome to its own sender and watches; the first word stands.</summary>
+    internal void Tell(CommandLineOutcome outcome, string? why)
+    {
+        if (System.Threading.Interlocked.Exchange(ref _told, 1) != 0) return;
+        _scope?.Tell(outcome, why);
+        if (_watches != null) foreach (var w in _watches) w.Tell(outcome, why);
+    }
+}
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35). A token the calling thread hands every
+/// command line it writes until Dispose (<see cref="CommandLine.Authority"/>):
+/// how the app's admission knows a line is the very write it permits. Captured
+/// by the adapter on the calling thread, before any await. Nests.
+/// </summary>
+public static class CommandWriteAuthority
+{
+    [ThreadStatic] private static object? _current;
+
+    /// <summary>This thread's authority now, or null.</summary>
+    public static object? Current => _current;
+
+    /// <summary>Hand <paramref name="token"/> to this thread's command writes until Dispose.</summary>
+    public static IDisposable Grant(object token) => new Scope(token ?? throw new ArgumentNullException(nameof(token)));
+
+    private sealed class Scope : IDisposable
+    {
+        private readonly object? _outer;
+        private bool _disposed;
+        public Scope(object token)
+        {
+            _outer = _current;
+            _current = token;
+        }
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _current = _outer;
+        }
+    }
+}
+
 // JJFlex patch: both adapters serialize identity selection and delivery on this gate.
 // No socket wait holds it. Radio's teardown uses the same gate, so an old callback
 // cannot pass a check and then tear down a replacement installed in the gap.
@@ -333,7 +759,171 @@ public abstract class CommandCommunicationBase : ICommandCommunication
     }
 
     /// <summary>JJFlex patch: write order (MIGRATION.md item 25). A refusal at the bytes, told to the pin outside the write gate.</summary>
-    protected static void ReportRefusal(CommandWritePin? pin, string why) => pin?.Refuse(why);
+    /// <remarks>JJFlex patch (MIGRATION.md item 35): and to the sender, as <see cref="CommandLineOutcome.NotWritten"/>.</remarks>
+    protected static void ReportRefusal(CommandWritePin? pin, in CommandLine line, string why)
+    {
+        line.Ticket?.Tell(CommandLineOutcome.NotWritten, why);
+        pin?.Refuse(why);
+    }
+
+    // JJFlex patch: one admission for every command line (MIGRATION.md item 35).
+
+    private static CommandLineAdmission? s_lineAdmission;
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35). The app's question of every command
+    /// line, asked under the write gate after the pin's question at the bytes;
+    /// null asks nothing. Set once by the app.
+    /// </summary>
+    public static CommandLineAdmission? LineAdmission
+    {
+        get => System.Threading.Volatile.Read(ref s_lineAdmission);
+        set => System.Threading.Volatile.Write(ref s_lineAdmission, value);
+    }
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35). The line <paramref name="msg"/> as it
+    /// will be asked about, with <paramref name="connection"/>, this thread's
+    /// authority, its urgency and its pin's unkey flag, all read now, on the
+    /// calling thread, before any await.
+    /// </summary>
+    /// <remarks>
+    /// Repair round fifteen: and the write's outcome ticket
+    /// (<see cref="CommandLineTicket"/>), bound now: the innermost open
+    /// sender's scope if no line has begun in it yet, and every open watch
+    /// with no line yet. So a write nested in another's callbacks, begun after
+    /// the outer line, is told to its own sender and no one else's.
+    /// </remarks>
+    protected static CommandLine LineFor(CommandConnection? connection, string msg) =>
+        new CommandLine(connection, msg, CommandWriteAuthority.Current, CommandWritePin.UrgentNow,
+            CommandWritePin.Current?.SendWhenUnconfirmed == true, Environment.CurrentManagedThreadId, BindTicket());
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md items 25 and 35). Called UNDER the write gate,
+    /// immediately before the writer: the pin's question at the bytes
+    /// (<see cref="AdmitAtTheBytes(CommandWritePin?, out string?)"/>, unchanged),
+    /// then the line's admission (<see cref="LineAdmission"/>). True to write.
+    /// An admission that throws refuses, except for an urgent write or an unkey
+    /// of the caller's own carrier, which no unanswerable question may stop.
+    /// </summary>
+    protected static bool AdmitAtTheBytes(CommandWritePin? pin, in CommandLine line, out string? why)
+    {
+        if (!AdmitAtTheBytes(pin, out why)) return false;
+        var admission = LineAdmission;
+        if (admission == null) return true;
+        try { why = admission(in line); }
+        catch (Exception ex)
+        {
+            // Never an OFF (item 35's first guarantee): an urgent write, an unkey of
+            // the caller's own carrier, or a stop goes whatever the question did.
+            // A compound line goes only when every command in it is a stop (repair
+            // round fifteen): a stop never authorises another command with it.
+            bool stop;
+            try { stop = line.GoesWhateverTheAnswer; }
+            catch { stop = (line.Urgent || line.Unkey) && !line.IsCompound; }
+            why = stop ? null : "the command's admission failed (" + ex.Message + ")";
+        }
+        return why == null;
+    }
+
+    // JJFlex patch (MIGRATION.md item 35, repair round fifteen): each outcome
+    // belongs to the write that made it. Until round fifteen one thread-static
+    // slot held "this thread's last line", so a send nested in a pin's refusal
+    // or written callback (which run after the outer line's outcome is noted)
+    // reset and overwrote it, and the outer SendCommand read the nested line's
+    // Written as its own (Codex's eighteenth recheck). Now each write carries a
+    // ticket bound at its start (LineFor), and only its own sender's scope and
+    // its own first-line watches hear it.
+    [ThreadStatic] private static CommandLineOutcomeScope? t_scope;
+    [ThreadStatic] private static System.Collections.Generic.List<FirstLineWatch>? t_watches;
+
+    private static CommandLineTicket? BindTicket()
+    {
+        CommandLineOutcomeScope? scope = null;
+        var open = t_scope;
+        if (open != null && open.Owner == null) scope = open;
+        FirstLineWatch[]? watches = null;
+        var list = t_watches;
+        if (list != null && list.Count > 0)
+        {
+            watches = list.ToArray();
+            foreach (var w in watches) w.Claimed = true;
+            list.Clear();   // a watch has its line; it no longer waits for one
+        }
+        if (scope == null && watches == null) return null;
+        var ticket = new CommandLineTicket(scope, watches);
+        if (scope != null) scope.Owner = ticket;
+        return ticket;
+    }
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen). Watch for the
+    /// first line this thread begins from now (<see cref="FirstLineWatch"/>).
+    /// Dispose the watch when done.
+    /// </summary>
+    public static FirstLineWatch WatchFirstLine()
+    {
+        var watch = new FirstLineWatch();
+        (t_watches ??= new System.Collections.Generic.List<FirstLineWatch>()).Add(watch);
+        return watch;
+    }
+
+    internal static void CloseWatch(FirstLineWatch watch)
+    {
+        if (!watch.Claimed) t_watches?.Remove(watch);
+    }
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35). Open this thread's sender scope for
+    /// a synchronous Write: the first line begun while it is innermost is its
+    /// line. Close it with <see cref="TakeLineOutcome(CommandLineOutcomeScope, out string?)"/>.
+    /// </summary>
+    public static CommandLineOutcomeScope BeginLineOutcome() => t_scope = new CommandLineOutcomeScope(t_scope);
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35). Close <paramref name="scope"/> (and
+    /// any scope left open inside it) and read its line's outcome, as its
+    /// adapter reported it after letting the write gate go, and why when it was
+    /// not written or failed.
+    /// </summary>
+    public static CommandLineOutcome TakeLineOutcome(CommandLineOutcomeScope scope, out string? why)
+    {
+        CloseScope(scope);
+        return scope.Outcome(out why);
+    }
+
+    /// <summary>JJFlex patch (MIGRATION.md item 35). Close this thread's innermost sender scope and read it; None with no scope open.</summary>
+    public static CommandLineOutcome TakeLineOutcome(out string? why)
+    {
+        var scope = t_scope;
+        if (scope == null) { why = null; return CommandLineOutcome.None; }
+        return TakeLineOutcome(scope, out why);
+    }
+
+    internal static void CloseScope(CommandLineOutcomeScope scope)
+    {
+        if (scope.Closed) return;
+        // Only a scope on this thread's chain is unwound; one closed elsewhere is just marked.
+        for (var s = t_scope; s != null; s = s.Outer)
+        {
+            if (!ReferenceEquals(s, scope)) continue;
+            for (var inner = t_scope; inner != null && !ReferenceEquals(inner, scope); inner = inner.Outer) inner.Closed = true;
+            t_scope = scope.Outer;
+            break;
+        }
+        scope.Closed = true;
+    }
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35). Nothing was written because the
+    /// attempt had no writer or was no longer connected: told to the pin as a
+    /// failed write (item 22, unchanged), and to the sender as not written.
+    /// </summary>
+    protected static void ReportNotWritten(CommandWritePin? pin, in CommandLine line, string why)
+    {
+        line.Ticket?.Tell(CommandLineOutcome.NotWritten, why);
+        pin?.Delivered(false, why);
+    }
     public CommandConnection? CurrentConnection { get; private set; }
     public bool IsConnected => CurrentConnection?.State == CommandConnectionState.Connected;
     public abstract System.Net.IPAddress? LocalIp { get; set; }
@@ -349,7 +939,12 @@ public abstract class CommandCommunicationBase : ICommandCommunication
     /// began. <paramref name="ok"/> false (no writer, a writer that threw) refuses the
     /// pin, so the caller knows the command did not go out.
     /// </summary>
-    protected static void ReportWrite(CommandWritePin? pin, bool ok, string? why = null) => pin?.Delivered(ok, why);
+    /// <remarks>JJFlex patch (MIGRATION.md item 35): and to the sender, as written or failed.</remarks>
+    protected static void ReportWrite(CommandWritePin? pin, in CommandLine line, bool ok, string? why = null)
+    {
+        line.Ticket?.Tell(ok ? CommandLineOutcome.Written : CommandLineOutcome.Failed, ok ? null : why ?? "the write failed");
+        pin?.Delivered(ok, why);
+    }
 
     /// <summary>JJFlex patch (MIGRATION.md item 22): the pin current on this thread, for an adapter to report its write against.</summary>
     protected static CommandWritePin? CurrentPin => CommandWritePin.Current;
@@ -359,18 +954,22 @@ public abstract class CommandCommunicationBase : ICommandCommunication
     /// adapter's Write with the connection of the attempt it is about to write
     /// through. True to write. An unpinned write is always admitted.
     /// </summary>
-    protected bool AdmitWrite(CommandConnection? target)
+    protected bool AdmitWrite(CommandConnection? target, in CommandLine line)
     {
         var pin = CommandWritePin.Current;
         if (pin == null) return true;
         if (!ReferenceEquals(target, pin.Connection))
         {
-            pin.Refuse("the command connection it was pinned to is no longer the one being written");
+            const string moved = "the command connection it was pinned to is no longer the one being written";
+            line.Ticket?.Tell(CommandLineOutcome.NotWritten, pin.Refusal ?? moved);   // JJFlex patch (MIGRATION.md item 35)
+            pin.Refuse(moved);
             return false;
         }
         if (target!.State != CommandConnectionState.Connected)
         {
-            pin.Refuse("the command connection it was pinned to has ended");
+            const string ended = "the command connection it was pinned to has ended";
+            line.Ticket?.Tell(CommandLineOutcome.NotWritten, pin.Refusal ?? ended);   // JJFlex patch (MIGRATION.md item 35)
+            pin.Refuse(ended);
             return false;
         }
         var predicate = pin.Predicate;
@@ -403,6 +1002,7 @@ public abstract class CommandCommunicationBase : ICommandCommunication
             }
             if (why != null)
             {
+                line.Ticket?.Tell(CommandLineOutcome.NotWritten, pin.Refusal ?? why);   // JJFlex patch (MIGRATION.md item 35)
                 pin.Refuse(why);
                 return false;
             }

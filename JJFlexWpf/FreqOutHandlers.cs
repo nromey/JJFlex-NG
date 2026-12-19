@@ -136,7 +136,8 @@ public class FreqOutHandlers
 
         if (currentlyTransceive && priorIsValid)
         {
-            if (Rig.CanTransmit) Rig.TXVFO = restored;
+            // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+            if (Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = restored)) return;
             string rxLetter = Rig.VFOToLetter(rx);
             string txLetter = Rig.VFOToLetter(restored);
             Radios.ScreenReaderOutput.Speak(
@@ -150,7 +151,8 @@ public class FreqOutHandlers
             // No-op if we're already transceive (nothing meaningful to save).
             if (tx != rx && Rig.ValidVFO(tx))
                 _priorSplitTxSliceIndex = Rig.VFOToSliceIndex(tx);
-            if (Rig.CanTransmit) Rig.TXVFO = rx;
+            // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+            if (Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = rx)) return;
             string letter = Rig.VFOToLetter(rx);
             Radios.ScreenReaderOutput.Speak(
                 Lexicon.Get("settings.slice.transceive", ("letter", letter)), VerbosityLevel.Terse, true);
@@ -954,6 +956,9 @@ public class FreqOutHandlers
             FlexBase.TuneRefusal.SliceLocked => (true, Lexicon.Get("settings.tuning.refused_slice_locked"), false),
             FlexBase.TuneRefusal.Transmitting when keyDownOnly => (true, Lexicon.Get("settings.tuning.refused_key_down"), false),
             FlexBase.TuneRefusal.Transmitting => (true, Lexicon.Get("settings.tuning.refused_transmitting"), false),
+            // An Audio Check holds the transmitter and the jump would leave the
+            // transmit slice's band (#1444, repair round nine): the check's sentence.
+            FlexBase.TuneRefusal.CheckHoldsTransmitter => (true, Lexicon.Get("audio.tune.not_during_check"), false),
             _ => TypedTuneSpeech(FlexBase.TuneAnswer.Refused, level),
         };
 
@@ -1258,8 +1263,10 @@ public class FreqOutHandlers
         CheckBandBoundary(freqHz);
         var outcome = QuickTypeCommitOutcome(License?.Country ?? "US", freqHz, rig?.Mode, display);
         if (rig != null && outcome.Correction != null)
-            SixtyMeterModeDelivery.Deliver(rig, outcome.Arrival, outcome.Correction,
-                Radios.Speech.SpeechIntent.Interrupt);
+        {
+            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(rig, outcome.Arrival, outcome.Correction,
+                Radios.Speech.SpeechIntent.Interrupt));
+        }
         else
             Radios.ScreenReaderOutput.Speak(outcome.Arrival, VerbosityLevel.Terse, true,
                 subject: Radios.Speech.SpeechSubject.TypedTuneAnswer);
@@ -1579,10 +1586,11 @@ public class FreqOutHandlers
             case 'T':
                 if (Rig.CanTransmit && Rig.ValidVFO(vfo))
                 {
-                    Rig.TXVFO = vfo;
-                    Radios.ScreenReaderOutput.Speak(
-                        Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
-                        VerbosityLevel.Terse);
+                    // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                    if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo))
+                        Radios.ScreenReaderOutput.Speak(
+                            Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
+                            VerbosityLevel.Terse);
                 }
                 e.Handled = true;
                 break;
@@ -1593,11 +1601,11 @@ public class FreqOutHandlers
                 if (Rig.ValidVFO(vfo))
                 {
                     Rig.RXVFO = vfo;
-                    if (Rig.CanTransmit)
-                        Rig.TXVFO = vfo;
-                    Radios.ScreenReaderOutput.Speak(
-                        Lexicon.Get("settings.slice.transceive", ("letter", Rig.VFOToLetter(vfo))),
-                        VerbosityLevel.Terse);
+                    // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                    if (!(Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo)))
+                        Radios.ScreenReaderOutput.Speak(
+                            Lexicon.Get("settings.slice.transceive", ("letter", Rig.VFOToLetter(vfo))),
+                            VerbosityLevel.Terse);
                 }
                 e.Handled = true;
                 break;
@@ -1906,11 +1914,11 @@ public class FreqOutHandlers
                     // Jim parity: make this slice the TX slice.
                     if (Rig.CanTransmit && Rig.ValidVFO(vfo))
                     {
-                        Rig.TXVFO = vfo;
-                        string letter = Rig.VFOToLetter(vfo);
-                        Radios.ScreenReaderOutput.Speak(
-                            Lexicon.Get("settings.slice.transmit", ("letter", letter)),
-                            VerbosityLevel.Terse, true);
+                        // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                        if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo))
+                            Radios.ScreenReaderOutput.Speak(
+                                Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
+                                VerbosityLevel.Terse, true);
                     }
                     e.Handled = true;
                 }
@@ -1923,11 +1931,11 @@ public class FreqOutHandlers
                     if (Rig.ValidVFO(vfo))
                     {
                         Rig.RXVFO = vfo;
-                        if (Rig.CanTransmit) Rig.TXVFO = vfo;
-                        string letter = Rig.VFOToLetter(vfo);
-                        Radios.ScreenReaderOutput.Speak(
-                            Lexicon.Get("settings.slice.transceive", ("letter", letter)),
-                            VerbosityLevel.Terse, true);
+                        // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                        if (!(Rig.CanTransmit && Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo)))
+                            Radios.ScreenReaderOutput.Speak(
+                                Lexicon.Get("settings.slice.transceive", ("letter", Rig.VFOToLetter(vfo))),
+                                VerbosityLevel.Terse, true);
                     }
                     e.Handled = true;
                 }
@@ -2380,10 +2388,11 @@ public class FreqOutHandlers
             int vfo = Rig.RXVFO;
             if (Rig.ValidVFO(vfo))
             {
-                Rig.TXVFO = vfo;
-                Radios.ScreenReaderOutput.Speak(
-                    Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
-                    VerbosityLevel.Terse, true);
+                // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = vfo))
+                    Radios.ScreenReaderOutput.Speak(
+                        Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(vfo))),
+                        VerbosityLevel.Terse, true);
             }
             e.Handled = true;
             return;
@@ -2398,10 +2407,11 @@ public class FreqOutHandlers
         {
             if (Rig.HasTransmitSlice)
             {
-                Rig.ClearTransmitSlice();
-                Radios.ScreenReaderOutput.Speak(
-                    Lexicon.Get("settings.txslice.cleared"),
-                    VerbosityLevel.Terse, true);
+                // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                if (!Rig.OperatorWriteRefusedByCheck(Rig.ClearTransmitSlice))
+                    Radios.ScreenReaderOutput.Speak(
+                        Lexicon.Get("settings.txslice.cleared"),
+                        VerbosityLevel.Terse, true);
             }
             else
             {
@@ -2426,9 +2436,10 @@ public class FreqOutHandlers
             }
             if (target >= 0)
             {
-                Rig.TXVFO = target;
-                Radios.ScreenReaderOutput.Speak(
-                    Lexicon.Get("settings.slice.transmit", ("letter", ch)), VerbosityLevel.Terse, true);
+                // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+                if (!Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = target))
+                    Radios.ScreenReaderOutput.Speak(
+                        Lexicon.Get("settings.slice.transmit", ("letter", ch)), VerbosityLevel.Terse, true);
             }
             else
             {
@@ -2474,7 +2485,8 @@ public class FreqOutHandlers
         }
         if (!Rig.ValidVFO(next)) return;
 
-        Rig.TXVFO = next;
+        // #1444 repair round eight: a designation an Audio Check holding the transmitter refused says nothing more; the rig has said why.
+        if (Rig.OperatorWriteRefusedByCheck(() => Rig.TXVFO = next)) return;
         Radios.ScreenReaderOutput.Speak(
             Lexicon.Get("settings.slice.transmit", ("letter", Rig.VFOToLetter(next))),
             VerbosityLevel.Terse, true);
@@ -4429,6 +4441,12 @@ public class FreqOutHandlers
         // jump refused (a locked slice, the radio transmitting, no slice)
         // changed nothing, and used to say a band the operator was not on.
         // The current frequency saved above stays saved; it is true.
+        // Every band jump counts as a mode choice before its write: the radio's
+        // band memory can answer it with another mode, and a late reply about an
+        // older mode choice must not follow it (#1117, repair round 3, the
+        // harness's R3-5 and Codex). Counted before TuneTo, so a refused jump
+        // also retires a pending menu reply, which is harmless (merge note).
+        _window.NoteModeChoice();
         if (!TuneTo(targetFreq))
         {
             SayTuneRefused("band jump to " + targetBand);
@@ -4451,7 +4469,9 @@ public class FreqOutHandlers
             targetBand == Bands.BandNames.m60 && Rig != null, License?.Country ?? "US", targetFreq, mode,
             BandWordComesFirst(targetBand));
         if (jump.Correction != null && Rig != null)
-            SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt);
+        {
+            _window.AskRadioForMode(() => SixtyMeterModeDelivery.Deliver(Rig, jump.Arrival, jump.Correction, Radios.Speech.SpeechIntent.Interrupt));
+        }
         else
             Radios.ScreenReaderOutput.Speak(jump.Arrival, VerbosityLevel.Terse, interrupt: true);
         EarconPlayer.BandBoundaryBeep();

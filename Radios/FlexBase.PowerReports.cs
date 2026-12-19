@@ -438,6 +438,42 @@ namespace Radios
             lock (s) s.Out.Remove(ticket.Send);
         }
 
+        /// <summary>
+        /// The power writes of ours a raw command line carries, read from the very
+        /// string sent, in the form <see cref="PowerWriteGoingOut"/> tickets (Sprint
+        /// 49's merge into main, repair 1). For a raw sender that forms its own line
+        /// on the queue (the off-air take's power setup, through
+        /// <c>LoopbackRadioCommandAsync</c>), so lane B's ledger hears every power
+        /// that line writes, read by the same grammar the check's power notices
+        /// read (<c>CheckPowerClaim.PowerRoute.Classify</c>). Empty for a line that
+        /// writes no readable transmit or tune power.
+        /// </summary>
+        /// <remarks>
+        /// Why a second entry point beside <see cref="PowerWriteGoingOut"/> rather
+        /// than a caller building the write: the raw sender is shared, and its line
+        /// is formed where it is sent (the power ceiling asked at the send), so
+        /// only the sender holds the exact string. Codex's merge check: the raw
+        /// setup's accepted 1 W with no status echo left this ledger at 0, so a
+        /// later ceiling of 0 sent no lowering and the check's key went out at 1.
+        /// </remarks>
+        private static Listenback.SavedRadioSetting[] PowerWritesIn(string command)
+        {
+            if (string.IsNullOrWhiteSpace(command) || CheckPowerClaim.PowerRoute.Classify(command) is not { } change)
+                return Array.Empty<Listenback.SavedRadioSetting>();
+            var writes = new System.Collections.Generic.List<Listenback.SavedRadioSetting>(2);
+            if (change.Rf is int rf)
+            {
+                string v = rf.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                writes.Add(RadioWrite("rf-power", command, "transmit", "rfpower", v));
+            }
+            if (change.Tune is int tune)
+            {
+                string v = tune.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                writes.Add(RadioWrite("tune-power", command, "transmit", "tunepower", v));
+            }
+            return writes.ToArray();
+        }
+
         private void ForgetRadioPowerWords()
         {
             foreach (var s in new[] { _rfWord, _tuneWord })

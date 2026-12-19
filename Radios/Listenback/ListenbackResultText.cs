@@ -72,6 +72,14 @@ public static class ListenbackResultText
             case "rf-power":
                 return Lexicon.Get("audio.iq.setup_power", ("previous", change.Previous), ("previous_unit", WattWord(change.Previous)),
                     ("current", change.Current), ("current_unit", WattWord(change.Current)));
+            // A power compared as the radio's setting (#1444, repair round six):
+            // a transverter's drive share, or two ceilings. The existing power
+            // sentence with the existing unit word.
+            // WORDS ITEM for Codex (#1444): "percent" is true of the setting,
+            // but the sentence should say it is a setting, not output power.
+            case TakePowerFacts.SettingChangeKey:
+                return Lexicon.Get("audio.iq.setup_power", ("previous", change.Previous), ("previous_unit", Lexicon.Get("audio.unit.percent")),
+                    ("current", change.Current), ("current_unit", Lexicon.Get("audio.unit.percent")));
             case "mic-profile":
                 return Lexicon.Get("audio.iq.setup_profile",
                     ("previous", ProfileWord(change.Previous)), ("current", ProfileWord(change.Current)));

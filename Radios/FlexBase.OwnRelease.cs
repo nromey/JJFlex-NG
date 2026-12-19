@@ -573,6 +573,11 @@ public partial class FlexBase
             EnqueueTuneWrite(false, "tune", null, ownCarrierOnly: false, unconditional: true);
             return;
         }
+        // Sprint 49 Track H2 (S13): an unkey request is recorded for the
+        // transmit capture swap, as the Transmit setter records it; the safety
+        // stops reached it through that setter before this method existed.
+        // Bookkeeping only (FlexBase.TxCaptureTry.cs).
+        NoteTxKeyUpRequested();
         CancelSlicePlayback();
         NoteKeyOffAsked();
         var offFor = LatestOwnKey;

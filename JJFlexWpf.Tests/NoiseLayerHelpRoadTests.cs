@@ -30,6 +30,9 @@ namespace JJFlexWpf.Tests;
 public sealed class NoiseLayerHelpRoadTests : IDisposable
 {
     private readonly FlexBase _rig;
+    // Sprint 49's noise layer stands on a noise controller; the fixture's is
+    // over a fake radio and fake engines (trial merge, 2026-12-12).
+    private readonly NoiseFixture _noise;
     private readonly VerbosityLevel _verbosityBefore;
     private KeyLayerHelp.HelpPresentation? _presented;
     private int _presentations;
@@ -38,6 +41,7 @@ public sealed class NoiseLayerHelpRoadTests : IDisposable
     {
         Lexicon.Load(Lexicon.Partitions);
         _rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+        _noise = new NoiseFixture();
         _verbosityBefore = ScreenReaderOutput.CurrentVerbosity;
         ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Chatty;
         KeyLayerHelp.PresentationSink = model => { _presented = model; _presentations++; };
@@ -48,6 +52,7 @@ public sealed class NoiseLayerHelpRoadTests : IDisposable
         KeyLayerHelp.PresentationSink = null;
         KeyCommands.NoiseLayerGateOverride = null;
         ScreenReaderOutput.CurrentVerbosity = _verbosityBefore;
+        _noise.Dispose();
         _rig.Dispose();
     }
 
@@ -67,7 +72,7 @@ public sealed class NoiseLayerHelpRoadTests : IDisposable
             GetPower = () => true,
         };
         var commands = new KeyCommands(context, setDefault: true);
-        commands.EnterNoiseLayer();
+        commands.EnterNoiseLayer(_noise.Noise);
         Assert.NotNull(commands.LiveValueLayer);
         return commands;
     }
@@ -111,7 +116,7 @@ public sealed class NoiseLayerHelpRoadTests : IDisposable
         Assert.NotNull(model.ClosingLine);
     }
 
-    private static readonly string[] GatedKeys = { "R", "S", "Ctrl+N" };
+    private static readonly string[] GatedKeys = { "R", "S", "F" };   // Sprint 49: the radio's NR Filter is F; Ctrl+N is NNR, a computer engine
 
     [Fact]
     public void H_on_a_radio_where_the_three_are_shut_lists_only_what_it_can_use_and_names_the_rest()
@@ -128,7 +133,7 @@ public sealed class NoiseLayerHelpRoadTests : IDisposable
             Assert.DoesNotContain(model.Rows, r => r.key == gated);
 
         Assert.Equal(
-            Lexicon.Get("audio.noise_layer.gated_keys_unavailable", ("keys", "R, S and Ctrl+N")),
+            Lexicon.Get("audio.noise_layer.gated_keys_unavailable", ("keys", "R, S and F")),
             model.ClosingLine);
     }
 

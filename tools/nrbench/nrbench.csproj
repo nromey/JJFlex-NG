@@ -24,14 +24,40 @@
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="FftSharp" Version="2.2.0" />
     <PackageReference Include="NAudio.Core" Version="3.0.0" />
-    <PackageReference Include="YellowDogMan.RRNoise.NET" Version="0.1.9" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\..\JJFlexWpf\INeuralDenoiseEngine.cs" Link="src\INeuralDenoiseEngine.cs" />
+    <Compile Include="..\..\JJFlexWpf\SpectralSubtractionProvider.cs" Link="src\SpectralSubtractionProvider.cs" />
+    <Compile Include="..\..\JJFlexWpf\SpectralCaptureEngine.cs" Link="src\SpectralCaptureEngine.cs" />
+    <Compile Include="..\..\JJPortaudio\JJPortaudio\LufsMeter.cs" Link="src\LufsMeter.cs" />
+    <Compile Include="..\..\JJFlexWpf\EngineSettingDescriptor.cs" Link="src\EngineSettingDescriptor.cs" />
+    <Compile Include="..\..\Radios\DenoiseEngineSettings.cs" Link="src\DenoiseEngineSettings.cs" />
+    <!-- #1019: NoiseReductionProvider's default Strength comes from the one source. -->
+    <Compile Include="..\..\Radios\NoiseFloor.cs" Link="src\NoiseFloor.cs" />
+    <Compile Include="..\..\JJFlexWpf\IDenoiseEngine.cs" Link="src\IDenoiseEngine.cs" />
     <Compile Include="..\..\JJFlexWpf\RnnoiseEngine.cs" Link="src\RnnoiseEngine.cs" />
+    <!-- #1019: every RNNoise model loads through the one shared loader. -->
+    <Compile Include="..\..\JJFlexWpf\NativeEngineLibrary.cs" Link="src\NativeEngineLibrary.cs" />
     <Compile Include="..\..\JJFlexWpf\DeepFilterNet3Engine.cs" Link="src\DeepFilterNet3Engine.cs" />
+    <Compile Include="..\..\JJFlexWpf\SpecbleachEngine.cs" Link="src\SpecbleachEngine.cs" />
+    <Compile Include="..\..\JJFlexWpf\CapturedNoiseWolaEngine.cs" Link="src\CapturedNoiseWolaEngine.cs" />
     <Compile Include="..\..\JJFlexWpf\PerChannelDenoiserBank.cs" Link="src\PerChannelDenoiserBank.cs" />
     <Compile Include="..\..\JJFlexWpf\NoiseReductionProvider.cs" Link="src\NoiseReductionProvider.cs" />
+    <!-- Sprint 49 Track L (#866): the one measuring core, shared with the Audio Workshop's speed test. -->
+    <Compile Include="..\..\JJFlexWpf\EngineSpeedCore.cs" Link="src\EngineSpeedCore.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\runtimes\win-x64\native\deepfilter.dll;..\..\runtimes\win-x64\native\deepfilter.LICENSE-*.txt;..\..\runtimes\win-x64\native\DeepFilterNet3_onnx.tar.gz">
+      <Link>runtimes\win-x64\native\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="run-cpu.bat;NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- #1019: every RNNoise model's library, so the bench can run all three. -->
+    <Content Include="..\..\runtimes\win-x64\native\rnnoise.dll;..\..\runtimes\win-x64\native\rnnoise.COPYING.txt;..\..\runtimes\win-x64\native\rnnoise_v02.dll;..\..\runtimes\win-x64\native\rnnoise_v02.COPYING.txt;..\..\runtimes\win-x64\native\rnnoise_vad011.dll;..\..\runtimes\win-x64\native\rnnoise_vad011.COPYING.txt" Link="runtimes\win-x64\native\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\runtimes\win-x86\native\rnnoise.dll;..\..\runtimes\win-x86\native\rnnoise.COPYING.txt;..\..\runtimes\win-x86\native\rnnoise_v02.dll;..\..\runtimes\win-x86\native\rnnoise_v02.COPYING.txt;..\..\runtimes\win-x86\native\rnnoise_vad011.dll;..\..\runtimes\win-x86\native\rnnoise_vad011.COPYING.txt" Link="runtimes\win-x86\native\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

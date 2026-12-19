@@ -19,6 +19,8 @@
   <ItemGroup>
     <Compile Include="DebugMonitorProbe.cs" />
     <Compile Include="ErrMessageTrace.cs" />
+    <Compile Include="OffAudioDrainer.cs" />
+    <Compile Include="OffAudioRecords.cs" />
     <Compile Include="RotatingTraceListener.cs" />
     <Compile Include="SessionArchive.cs" />
     <Compile Include="SessionLifecycle.cs" />
@@ -28,6 +30,7 @@
     <Compile Include="TraceCoordinator.cs" />
     <Compile Include="TraceDeferred.cs" />
     <Compile Include="TraceFileNaming.cs" />
+    <Compile Include="TraceKept.cs" />
     <Compile Include="TraceLeftoverAdoption.cs" />
     <Compile Include="TraceOutcomeLabels.cs" />
     <Compile Include="TraceRecordingHealth.cs" />
