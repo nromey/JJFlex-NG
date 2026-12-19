@@ -10098,12 +10098,19 @@ namespace Radios
         internal Slice VFOToSlice(int vfo)
         {
             Slice rv;
+            int slices;
             lock (mySlices)
             {
                 rv = (ValidVFO(vfo)) ? mySlices[vfo] : null;
+                slices = mySlices.Count;
             }
-            if (rv == null && vfo != noVFO)
-                Tracing.TraceLine($"VFOToSlice:null for vfo={vfo} slices={MyNumSlices}", TraceLevel.Warning);
+            // A miss is traced where its run starts and where it ends, never
+            // per call: the audio loop asks on every pass (SliceLookupMisses).
+            if (vfo != noVFO)
+            {
+                string line = LazyInitializer.EnsureInitialized(ref _sliceLookupMisses).Note(vfo, rv != null, slices);
+                if (line != null) Tracing.TraceLine(line, rv == null ? TraceLevel.Warning : TraceLevel.Info);
+            }
             return rv;
         }
 
