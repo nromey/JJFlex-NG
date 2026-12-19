@@ -4285,21 +4285,17 @@ public class NativeMenuBar : IDisposable
     {
         // Index 0 of the license/mode lists means "All" (no filter), matching
         // the enums' "none" member — the dialog treats index 0 the same way.
-        // Both lists stay in enum order, so a list position IS the enum value;
-        // only the words are the app's own (#1312): the class names Settings
-        // shows (never "technition"), and the mode names the notices say.
-        static string ModeWord(Bands.Modes m) => m switch
-        {
-            Bands.Modes.none => Lexicon.Get("settings.band.license_all"),
-            Bands.Modes.MCW => Lexicon.Get("settings.band.mode_mcw"),
-            Bands.Modes.M60Data => Lexicon.Get("settings.band.mode_60m_data"),
-            _ => FreqOutHandlers.FormatMode(m),
-        };
+        // License choices stay in enum order. Mode choices omit duplicate
+        // filters, so map their list positions through listedModes (#1393:
+        // Phone and CW, USB and SSB were three choices returning the same
+        // divisions; one choice, "Phone, including SSB", stands for all three).
+        // The words are the app's own (#1312): the class names Settings shows
+        // (never "technition"), and the mode names the notices say.
         var licenseNames = Enum.GetValues(typeof(Bands.Licenses)).Cast<Bands.Licenses>()
             .Select(l => l == Bands.Licenses.none ? Lexicon.Get("settings.band.license_all") : LicenseConfig.ClassLabel(l))
             .ToArray();
-        var modeNames = Enum.GetValues(typeof(Bands.Modes)).Cast<Bands.Modes>()
-            .Select(ModeWord).ToArray();
+        var listedModes = BandPlanModeChoices;
+        var modeNames = listedModes.Select(BandPlanModeWord).ToArray();
         // The band list maps a position to a band through this array rather
         // than casting the position (#1282): a retired band (9 cm) keeps its
         // enum slot for band memory but is not listed.
@@ -4314,9 +4310,7 @@ public class NativeMenuBar : IDisposable
             var current = Bands.Query(rig.RXFrequency);
             if (current != null) initialBand = Array.IndexOf(listedBands, current.Band);
             string mode = rig.Mode ?? "";
-            initialMode = mode.StartsWith("CW", StringComparison.OrdinalIgnoreCase)
-                ? (int)Bands.Modes.CW
-                : (int)Bands.Modes.PhoneCW;
+            initialMode = BandPlanInitialModeIndex(mode);
         }
 
         var dialog = new Dialogs.ShowBandsDialog
@@ -4332,20 +4326,52 @@ public class NativeMenuBar : IDisposable
                 if (bandIdx < 0 || bandIdx >= listedBands.Length) return null;
                 var band = listedBands[bandIdx];
                 bool haveLicense = licenseIdx > 0;
-                bool haveMode = modeIdx > 0;
+                bool haveMode = modeIdx > 0 && modeIdx < listedModes.Length;
                 Bands.BandItem result;
                 if (haveLicense && haveMode)
-                    result = Bands.Query(band, (Bands.Licenses)licenseIdx, (Bands.Modes)modeIdx);
+                    result = Bands.Query(band, (Bands.Licenses)licenseIdx, listedModes[modeIdx]);
                 else if (haveLicense)
                     result = Bands.Query(band, (Bands.Licenses)licenseIdx);
                 else if (haveMode)
-                    result = Bands.Query(band, (Bands.Modes)modeIdx);
+                    result = Bands.Query(band, listedModes[modeIdx]);
                 else
                     result = Bands.Query(band);
                 return result == null ? "No band plan entry found." : FormatBandPlan(result);
             }
         };
         dialog.ShowDialog();
+    }
+
+    /// <summary>
+    /// The Band Plans picker's mode choices, in list order (#1393): every
+    /// filter once. USB and SSB are left out because the browser's filter
+    /// treats them exactly as Phone and CW (<see cref="Bands.Allows"/>), which
+    /// is listed as "Phone, including SSB". Position 0 is "All".
+    /// </summary>
+    internal static readonly Bands.Modes[] BandPlanModeChoices = Enum.GetValues<Bands.Modes>()
+        .Where(m => m is not (Bands.Modes.USB or Bands.Modes.SSB)).ToArray();
+
+    /// <summary>A Band Plans mode choice in words: the phone choice is its
+    /// own name (#1393), because the result and the boundary notice still
+    /// name each division's actual mark ("Phone and CW", "USB").</summary>
+    internal static string BandPlanModeWord(Bands.Modes m) => m switch
+    {
+        Bands.Modes.none => Lexicon.Get("settings.band.license_all"),
+        Bands.Modes.PhoneCW => Lexicon.Get("settings.band.filter_phone"),
+        Bands.Modes.MCW => Lexicon.Get("settings.band.mode_mcw"),
+        Bands.Modes.M60Data => Lexicon.Get("settings.band.mode_60m_data"),
+        _ => FreqOutHandlers.FormatMode(m),
+    };
+
+    /// <summary>The picker position Band Plans preselects for a slice in
+    /// <paramref name="sliceMode"/>: CW for a CW slice, otherwise the phone
+    /// choice, mapped through <see cref="BandPlanModeChoices"/>.</summary>
+    internal static int BandPlanInitialModeIndex(string sliceMode)
+    {
+        var preferredMode = (sliceMode ?? "").StartsWith("CW", StringComparison.OrdinalIgnoreCase)
+            ? Bands.Modes.CW
+            : Bands.Modes.PhoneCW;
+        return Array.IndexOf(BandPlanModeChoices, preferredMode);
     }
 
     /// <summary>
