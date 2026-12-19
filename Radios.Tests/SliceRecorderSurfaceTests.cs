@@ -390,6 +390,148 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
         Assert.True(await c.Pump(WaitUntil(() => c.F.Vendor.Transport.Commands.Contains("slice set 1 play=0"))));
     }
 
+    /// <summary>
+    /// #1470, repair round 3: the wait a DIFFERENT thread holds. The radio's
+    /// status thread takes the recorder dictionary's lock for a record_time
+    /// report and writes a trace line inside it; with that thread's trace
+    /// listener stalled, an emergency drop on a third thread used to wait at
+    /// the same lock in <c>CancelSlicePlayback</c> with neither unkey asked
+    /// (measured by both rechecks at <c>f0c5d7b7</c>). The drop now finds its
+    /// playback from a list no other thread can hold.
+    /// </summary>
+    [Fact]
+    public async Task An_emergency_drop_asks_both_offs_while_a_record_time_report_holds_the_recorder_lock_on_the_status_thread()
+    {
+        using var c = new RadioCase();
+        c.F.Rig.AttachSliceRecorderStatus(c.F.Vendor.Radio);
+        OwnTransmission(c);
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        Assert.True(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.ActiveSlice));   // positive control: it plays on the air
+        object recorders = typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+
+        bool onWas = JJTrace.Tracing.On;
+        var levelWas = JJTrace.Tracing.TheSwitch.Level;
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+        var listener = new BlockingTraceListener();
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        Thread? status = null, dropper = null;
+        try
+        {
+            // The radio's report on a status thread of its own, blocked in the
+            // trace line it writes under the recorder lock.
+            status = new Thread(() => c.F.Vendor.Status("slice 1 record_time=12.5")) { IsBackground = true };
+            listener.Watch(status);
+            status.Start();
+            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the record_time report reached the trace listener");
+            Assert.False(status.Join(200), "positive control: the status thread is held by the listener");
+            bool lockFree = Monitor.TryEnter(recorders);
+            if (lockFree) Monitor.Exit(recorders);
+            Assert.False(lockFree, "positive control: the held status thread holds the recorder lock the old drop took");
+
+            long releasesBefore = c.F.Rig.KeyReleasesAsked;
+            int queuedBefore = c.F.Rig.q.Count;
+            dropper = new Thread(() =>
+            {
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Tune);
+            }) { IsBackground = true };
+            dropper.Start();
+            bool returned = dropper.Join(TimeSpan.FromSeconds(2));
+            long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
+            int queued = c.F.Rig.q.Count - queuedBefore;
+            bool statusStillHeld = status.IsAlive;
+            listener.Release();
+            Assert.True(status.Join(TimeSpan.FromSeconds(10)), "the status thread never finished after the listener let go");
+            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the listener let go");
+
+            Assert.True(statusStillHeld, "the status thread was let go before the drop was measured, so this proves nothing");
+            Assert.True(returned, "the drop waited on the status thread's recorder lock");
+            Assert.Equal(1, released);   // the key's off
+            Assert.Equal(3, queued);     // the playback's stop, the key's off and the tune's off
+        }
+        finally
+        {
+            listener.Release();
+            status?.Join(TimeSpan.FromSeconds(10));
+            dropper?.Join(TimeSpan.FromSeconds(10));
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+            listener.Dispose();
+            JJTrace.Tracing.On = onWas;
+            JJTrace.Tracing.TheSwitch.Level = levelWas;
+        }
+        Assert.True(await c.Pump(WaitUntil(() => c.F.Vendor.Transport.Commands.Contains("slice set 1 play=0"))));
+    }
+
+    /// <summary>
+    /// #1470, repair round 3: a playback asked for but neither playing nor
+    /// reported (its intent set, the radio's play off) is let go on the
+    /// drop's own thread, before its unkey, and used to give back its
+    /// on-air monitor there; that put-back can write a trace line. With the
+    /// monitor's give-back stalled, both offs are still asked.
+    /// </summary>
+    [Fact]
+    public async Task An_emergency_drop_asks_both_offs_while_a_stopped_playbacks_monitor_give_back_is_stalled()
+    {
+        using var c = new RadioCase();
+        OwnTransmission(c);
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        var dictionary = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+        object state = dictionary.Values.Cast<object>().Single();
+        var stateType = state.GetType();
+        Assert.NotNull(stateType.GetField("Intent", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(state));   // positive control: a playback is intended
+        // Neither playing by our account nor by the radio's: the early road.
+        stateType.GetField("Playing", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(state, false);
+        Field(c.Tx, "_playOn", false);
+        var monitor = new StalledGiveBack();
+        stateType.GetField("PlaybackMonitor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(state, monitor);
+
+        long releasesBefore = c.F.Rig.KeyReleasesAsked;
+        int queuedBefore = c.F.Rig.q.Count;
+        var dropper = new Thread(() =>
+        {
+            TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+            TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Tune);
+        }) { IsBackground = true };
+        try
+        {
+            dropper.Start();
+            bool returned = dropper.Join(TimeSpan.FromSeconds(2));
+            long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
+            int queued = c.F.Rig.q.Count - queuedBefore;
+            bool entered = monitor.Entered.Wait(TimeSpan.FromSeconds(5));
+            bool onTheDropper = monitor.Thread == dropper.ManagedThreadId;
+            monitor.Release();
+            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the give-back let go");
+
+            Assert.True(entered, "positive control: the stopped playback's monitor was given back");
+            Assert.False(onTheDropper, "the monitor was given back on the dropping thread, before its unkey");
+            Assert.True(returned, "the drop waited on the monitor's give-back");
+            Assert.Equal(1, released);   // the key's off
+            Assert.Equal(2, queued);     // the key's off and the tune's off; nothing was playing to stop
+        }
+        finally
+        {
+            monitor.Release();
+            dropper.Join(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    /// <summary>A monitor hold whose give-back blocks until released, recording the thread it ran on.</summary>
+    private sealed class StalledGiveBack : IDisposable
+    {
+        private readonly ManualResetEventSlim _release = new(false);
+        internal readonly ManualResetEventSlim Entered = new(false);
+        internal volatile int Thread = -1;
+        internal void Release() => _release.Set();
+        public void Dispose()
+        {
+            Thread = Environment.CurrentManagedThreadId;
+            Entered.Set();
+            _release.Wait(TimeSpan.FromSeconds(15));
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

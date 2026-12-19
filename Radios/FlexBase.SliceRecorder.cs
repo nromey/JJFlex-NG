@@ -175,6 +175,14 @@ public partial class FlexBase
     }
 
     private readonly Dictionary<Slice, SliceRecorderState> _sliceRecorders = new(ReferenceEqualityComparer.Instance);
+    // The same states, republished under _sliceRecorders at its one add
+    // (StateFor) and its one remove (DropStateLocked), and read WITHOUT it by
+    // CancelSlicePlayback alone. Every emergency key drop goes through that
+    // method before it asks the radio to unkey, and the dictionary lock is
+    // held by the radio's status thread across trace lines, a monitor's
+    // put-back and lexicon lookups; a stall in any of those must not hold the
+    // drop (#1470, repair round 3). A new array per change, never edited.
+    private volatile SliceRecorderState[] _sliceRecorderList = Array.Empty<SliceRecorderState>();
     private readonly Dictionary<int, string> _sliceRecordTimeLogged = new();
     private Radio _sliceRecorderTapRadio;
     public event Action<RecorderOutcome> SlicePlaybackFinished;
@@ -236,9 +244,13 @@ public partial class FlexBase
     public void CancelSlicePlayback()
     {
         long generation = Interlocked.Increment(ref _slicePlaybackGeneration);
-        List<SliceRecorderState> playing;
-        lock (_sliceRecorders) playing = _sliceRecorders.Values.Where(s => s.Playing || s.Intent != null).ToList();
-        foreach (var state in playing) _ = StopPlayingForTransmitAsync(state, generation);
+        // The candidates come from the published list, not the dictionary: no
+        // other thread can hold this read across a wait, so the emergency drop
+        // that calls this before its unkey never waits for the status thread.
+        // The increment above is a full fence, so the reads below are as fresh
+        // as they were under the lock.
+        foreach (var state in _sliceRecorderList)
+            if (state.Playing || state.Intent != null) _ = StopPlayingForTransmitAsync(state, generation);
     }
 
     /// <summary>
@@ -611,6 +623,7 @@ public partial class FlexBase
                 };
                 state.Radio.SliceRemoved += state.Removed;
                 _sliceRecorders[slice] = state;
+                PublishSliceRecorderListLocked();
                 ObserveSliceRecorderStatus(state.Radio, slice);
             }
             return state;
@@ -634,7 +647,11 @@ public partial class FlexBase
         state.Removed = null;
         state.Owner = null;
         _sliceRecorders.Remove(slice);
+        PublishSliceRecorderListLocked();
     }
+
+    /// <summary>Republish <see cref="_sliceRecorderList"/>; called with _sliceRecorders held, after each add or remove.</summary>
+    private void PublishSliceRecorderListLocked() => _sliceRecorderList = _sliceRecorders.Values.ToArray();
 
     private void OnRecorderSliceStatus(SliceRecorderState state, string property)
     {
@@ -882,7 +899,10 @@ public partial class FlexBase
             // A delayed stop belongs to the invalidated press, not to a new
             // press admitted after that edge or safety cut.
             if (state.Intent?.Generation >= generation) return;
-            if (!state.Playing && !state.Slice.PlayOn) { state.Intent = null; ReleasePlaybackVox(state); return; }
+            // With the gate free this also runs on the dropping thread before
+            // its unkey, so whatever the stop still held is given back off it:
+            // a monitor's put-back and a VOX release can each write a trace.
+            if (!state.Playing && !state.Slice.PlayOn) { state.Intent = null; ReleasePlaybackVoxOffThisThread(state); return; }
             // Deferred, stamped when queued. With the recorder's gate free this
             // runs on the caller's thread before its first real wait, and the
             // emergency drop calls it before it asks the radio to unkey, so a
@@ -1084,6 +1104,26 @@ public partial class FlexBase
         if (System.Threading.Monitor.IsEntered(_sliceRecorders))
             _ = Task.Run(() => ReleaseVoxWhenReceive(lease, playbackTail: true));
         else ReleaseVoxWhenReceive(lease, playbackTail: true);
+    }
+
+    /// <summary>
+    /// <see cref="ReleasePlaybackVox"/> for a caller that must not wait: the
+    /// monitor and the lease are taken from the state here, so nobody else
+    /// gives them back twice, and given back on the thread pool. The monitor's
+    /// put-back and the VOX release can each write a trace line, and this is
+    /// reached on the emergency drop's own thread before it asks the radio to
+    /// unkey (#1470, repair round 3).
+    /// </summary>
+    private void ReleasePlaybackVoxOffThisThread(SliceRecorderState state)
+    {
+        var monitor = Interlocked.Exchange(ref state.PlaybackMonitor, null);
+        var lease = Interlocked.Exchange(ref state.PlaybackVoxLease, null);
+        if (monitor == null && lease == null) return;
+        _ = Task.Run(() =>
+        {
+            monitor?.Dispose();
+            if (lease != null) ReleaseVoxWhenReceive(lease, playbackTail: true);
+        });
     }
 
     private async Task<RecorderOutcome> StartPlayLockedAsync(SliceRecorderState state, SliceRecorderTarget target, PlaybackIntent intent, object owner = null)

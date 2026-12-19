@@ -238,7 +238,9 @@ namespace Radios.Tests
         private readonly bool _onWas = Tracing.On;
         private readonly TraceLevel _levelWas = Tracing.TheSwitch.Level;
         private readonly FlexBase _rig = new(new FlexBase.OpenParms { ProgramName = "JJFlexTests" }) { SuppressSpeech = true };
-        private readonly FieldInfo _recorders = typeof(FlexBase).GetField("_sliceRecorders", Private)!;
+        // The list the key drop's first step reads (#1470, repair round 3: no
+        // longer the dictionary, which another thread can hold across a wait).
+        private readonly FieldInfo _recorders = typeof(FlexBase).GetField("_sliceRecorderList", Private)!;
         private readonly object _recordersWere;
 
         public CarrierDropBlockedTraceTests()
@@ -279,7 +281,7 @@ namespace Radios.Tests
                 Assert.True(control.Join(TimeSpan.FromSeconds(10)));
                 listener.Reset();
 
-                // The key's drop throws: its first step locks the slice recorder table.
+                // The key's drop throws: its first step reads the slice recorder list.
                 _recorders.SetValue(_rig, null);
                 long releasesBefore = _rig.KeyReleasesAsked;
                 int queuedBefore = _rig.q.Count;
