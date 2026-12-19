@@ -133,6 +133,7 @@ namespace JJFlexWpf.Dialogs
                              string.Equals(c.Group, selectedCategory, StringComparison.OrdinalIgnoreCase))
                          && (string.IsNullOrEmpty(query) || MatchesQuery(c, query)))
                 .ToList();
+            filtered = PhraseMatchesFirst(filtered, query);
 
             ResultsListView.ItemsSource = filtered;
             ResultCountLabel.Text = $"{filtered.Count} commands";
@@ -182,7 +183,40 @@ namespace JJFlexWpf.Dialogs
             }
         }
 
+        /// <summary>
+        /// A row is found when EVERY word of the query is in one of its fields
+        /// (the description, the group, the menu text or a keyword); each word
+        /// may be in a different field. So "go home" finds the row whose
+        /// keywords are "go" and "home", which a whole-phrase match missed. A
+        /// one-word query is the whole phrase, so it is matched as it always was.
+        /// </summary>
         private static bool MatchesQuery(CommandFinderItem item, string query)
+        {
+            var words = QueryWords(query);
+            if (words.Length <= 1) return MatchesPhrase(item, query);
+            foreach (var word in words)
+            {
+                if (!MatchesPhrase(item, word)) return false;
+            }
+            return true;
+        }
+
+        private static string[] QueryWords(string query) =>
+            (query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+        /// <summary>
+        /// The rows whose fields hold the whole query as typed come first, in
+        /// their own order, then the rows that hold its words separately. A
+        /// one-word query changes nothing: every row it finds holds the phrase.
+        /// </summary>
+        private static List<CommandFinderItem> PhraseMatchesFirst(List<CommandFinderItem> rows, string query)
+        {
+            if (QueryWords(query).Length <= 1) return rows;
+            return rows.OrderBy(r => MatchesPhrase(r, query) ? 0 : 1).ToList();   // a stable sort
+        }
+
+        /// <summary>The whole query as one substring of any one field.</summary>
+        private static bool MatchesPhrase(CommandFinderItem item, string query)
         {
             var q = query.ToLowerInvariant();
             if (item.Description.ToLowerInvariant().Contains(q)) return true;
