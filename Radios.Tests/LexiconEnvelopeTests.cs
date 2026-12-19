@@ -1438,6 +1438,15 @@ namespace Radios.Tests
                 "audio.ptt.status_hold_unconfirmed",
                 "audio.ptt.status_locked_unconfirmed",
                 "audio.ptt.locked_not_reported_transmitting",
+                // Junk box #1452 (2026-12-17): the radio dropped its tune tone
+                // and kept our transmitter keyed; said once, and by the tune
+                // reminder while it lasts. DRAFT PROSE.
+                "audio.tune.key_stranded",
+                // Junk box #1452 repair round 6 (2026-12-18; J1): JJ Flexible
+                // unkeyed a stranded key of ours by itself, or could not; said
+                // once in place of the stranded warning. DRAFT PROSE.
+                "audio.tune.key_stranded_unkeyed",
+                "audio.tune.key_stranded_unkey_failed",
                 // Junk box 2026-11-11, batch 7 (#210): the test tone started on
                 // its own source in a session whose microphone could not be
                 // opened, said once per connection. A local start, not proof

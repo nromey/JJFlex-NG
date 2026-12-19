@@ -187,7 +187,10 @@ namespace Radios.Tests
             string asked = Body(flex, "public bool TuneAskedOrUp");
             // Counted until it runs or is revoked; no timeout stands in for the
             // queue. The behaviour is TuneWriteLifetimeTests'.
-            Assert.Contains("return _tuneOnQueued || radio.TXTune;", asked);
+            // A stranded key counts too (#1452), and a fall the interlock has
+            // not yet decided (#1452 repair round 2); another station's tune
+            // does not (#1455 repair round 2).
+            Assert.Contains("return _tuneOnQueued || TuneFlagNotAnotherStations(radio) || TuneKeyStrandedOrUndecided;", asked);
             Assert.DoesNotContain("Pending", asked);
         }
 

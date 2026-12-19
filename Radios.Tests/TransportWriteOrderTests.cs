@@ -714,5 +714,86 @@ namespace Radios.Tests
             gate.Exit();
         }
 
+        // ── #1452 repair round 9, Codex's stranded recheck 8: reports held at the bytes ──
+
+        /// <summary>
+        /// The order of a write whose reports are held at the bytes
+        /// (<see cref="CommandWritePin.HoldReportsAtTheBytes"/>), on the REAL TCP
+        /// adapter: an urgent forced off, as the automatic unkey's is. "free":
+        /// the write gate free, the dispatch gate held from admission through the
+        /// question at the bytes, and let go with the write gate. "busy": an
+        /// earlier writer holds the write gate; while this one waits for it, the
+        /// dispatch gate is free for the reader, and it is held again at the
+        /// bytes. "dispatching": a report is being dispatched when the write gate
+        /// comes free; the dispatch gate is only tried, the write is refused and
+        /// nothing is written, and the refusal is recorded as contention.
+        /// </summary>
+        [Theory]
+        [InlineData("free")]
+        [InlineData("busy")]
+        [InlineData("dispatching")]
+        public void A_write_holding_reports_at_the_bytes_never_holds_them_while_it_waits_for_the_write_gate(string gate)
+        {
+            OnTheRealTcpAdapter(cw: false, pauseTheRestore: false);
+            var connection = (CommandConnection)_f.Vendor.Radio.CurrentCommandConnection!;
+            var writeGate = (CommandWriteGate)typeof(CommandCommunicationBase).GetField("_writeGate", Any)!.GetValue(_tcp)!;
+            bool heldAtTheBytes = false, heldAfter = true, waited = false;
+            int written = -1;
+            string? refusal = null, contention = null;
+            if (gate != "free") writeGate.Enter(false);              // an earlier writer holds the write gate
+            var off = new Thread(() =>
+            {
+                using var reports = CommandWritePin.HoldReportsAtTheBytes();
+                using var urgent = CommandWritePin.UrgentWrites();
+                using (var pin = CommandWritePin.Pin(connection, () => null, sendWhenUnconfirmed: true,
+                    atTheBytes: () => { heldAtTheBytes = Monitor.IsEntered(_tcp.ConnectionSync); return null; }))
+                {
+                    _tcp.Write("C1|transmit tune 0");
+                    written = pin.Written;
+                    refusal = pin.Refusal;
+                }
+                contention = reports.Contention;
+                waited = reports.WaitedForTheWriteGate;
+                heldAfter = Monitor.IsEntered(_tcp.ConnectionSync);
+            }) { IsBackground = true };
+            off.Start();
+            bool readerHolds = false;
+            try
+            {
+                if (gate != "free")
+                {
+                    WaitFor(() => writeGate.UrgentWaiting == 1, "the off waiting at the write gate");
+                    // The reader can dispatch while the off waits.
+                    readerHolds = Monitor.TryEnter(_tcp.ConnectionSync, 2000);
+                    Assert.True(readerHolds, "the dispatch gate is free while the off waits for the write gate");
+                    if (gate == "busy") { Monitor.Exit(_tcp.ConnectionSync); readerHolds = false; }
+                    writeGate.Exit();
+                }
+                Assert.True(off.Join(5000), "the off finished");
+            }
+            finally
+            {
+                if (readerHolds) Monitor.Exit(_tcp.ConnectionSync);
+            }
+            Assert.False(heldAfter, "both gates are let go with the write");
+            if (gate == "dispatching")
+            {
+                Assert.Equal(0, written);
+                Assert.NotNull(refusal);
+                Assert.Equal(refusal, contention);
+                Assert.False(heldAtTheBytes, "nothing is asked at the bytes without the dispatch gate");
+                Assert.DoesNotContain("transmit tune 0", _writer.Commands);
+                return;
+            }
+            Assert.Equal(1, written);
+            Assert.Null(refusal);
+            Assert.Null(contention);
+            Assert.True(heldAtTheBytes, "the question at the bytes is asked holding the dispatch gate");
+            Assert.Equal(gate == "busy", waited);
+            Assert.Contains("transmit tune 0", _writer.Commands);
+            Assert.True(writeGate.TryEnter(), "the write gate is let go");
+            writeGate.Exit();
+        }
+
     }
 }

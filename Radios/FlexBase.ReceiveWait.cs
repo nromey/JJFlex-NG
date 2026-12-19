@@ -438,6 +438,9 @@ namespace Radios
                     if (!seen) { at = InterlockReports.Sequence; seen = true; }
                     before?.Invoke();
                 };
+            // Our own off, for the tune flag's fall it raises on this thread:
+            // never a stranded key (#1452, FlexBase.StrandedTune.cs).
+            t_ownCarrierOffWrite++;
             try
             {
                 bool written = send(radio);
@@ -446,6 +449,7 @@ namespace Radios
             }
             finally
             {
+                t_ownCarrierOffWrite--;
                 if (pin != null) pin.OnWritten = before;
                 own?.Dispose();
             }

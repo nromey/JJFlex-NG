@@ -5642,6 +5642,9 @@ namespace Radios
                         // go the moment it reports receive (#835).
                         if (!RadioInterlockReportsTransmit) _checkRestorations?.Kick();
                         NoteInterlockForRefusals();
+                        // A stranded tune key ends with the keyed states (#1452).
+                        NoteInterlockForStrandedTune(r);
+                        NoteInterlockForUnaskedTuneRise(r);
                     }
                     break;
                 case "IsMuteLocalAudioWhenRemoteOn":
@@ -5788,8 +5791,25 @@ namespace Radios
                         Tracing.TraceLine("ProfileMICList:" + line, TraceLevel.Info);
                     }
                     break;
+                case "TXClientHandle":
+                    // The radio naming another client as its transmitter ends a
+                    // stranded tune key of ours (#1452).
+                    NoteInterlockForStrandedTune(r);
+                    NoteInterlockForUnaskedTuneRise(r);
+                    break;
                 case "PTTSource":
                     Tracing.TraceLine("PTTSource:" + r.PTTSource.ToString(), TraceLevel.Info);
+                    // FlexLib parses an interlock line's source after its
+                    // state: a late report of our tune key is judged when its
+                    // source arrives (#1452 repair round 4).
+                    DecideLateOwnKey(r, sourceJustReported: true);
+                    // A held fall decided on this key's own source (#1452
+                    // repair round 6): one that is not a tune is ordinary.
+                    DecideUndecidedTuneFall(r, lineWhole: true);
+                    // And a strand, however it was recognised, is withdrawn if
+                    // this key's own source is not a tune, and confirmed if it
+                    // is (#1452 repair rounds 5 and 6).
+                    RevalidateLateStrandOnItsSource(r);
                     break;
                 case "RFPower":
                     Tracing.TraceLine("RFPower:" + theRadio.RFPower, TraceLevel.Info);
@@ -5873,14 +5893,30 @@ namespace Radios
                         Tracing.TraceLine("TXTune:" + r.TXTune.ToString(), TraceLevel.Info);
                         // Both edges, so a manual carrier gets a tuneResult line.
                         // Only the rising edge raises FlexAntTuneStartStop below.
-                        noteTuneCarrier(r.TXTune);
-                        if (!r.TXTune) OnTuneFlagFell();
+                        // A fall while our transmitter is still keyed by our tune is
+                        // a stranded key, not the end of our tune (#1452): its fall
+                        // waits for the interlock (FlexBase.StrandedTune.cs).
+                        if (!r.TXTune && RecogniseStrandedTuneKey(r)) break;
                         if (r.TXTune)
                         {
-                            // Report status if starting up.
-                            ATUTuneStatus stat = ATUTuneStatus.InProgress;
-                            RaiseFlexAntTuneStartStop(new FlexAntTunerArg
-                                (FlexTunerType, stat, _SWR));
+                            ClearStrandedTuneKeyOnRise();
+                            // A rise we did not ask for is not ours until the
+                            // interlock names our handle (#1455,
+                            // FlexBase.UnaskedTuneRise.cs): another client's
+                            // Tune sets this flag too.
+                            if (HoldUnaskedTuneRise(r)) break;
+                            BeginOurTuneOnRise();
+                        }
+                        else
+                        {
+                            // A held rise's fall is another station's tune
+                            // ending (#1455 repair round 2, Codex's unasked
+                            // check N1): not our fall. It raises no
+                            // TuneCarrierFell and clears no ask of ours that
+                            // overlaps it.
+                            if (EndUnaskedTuneRise("the tune flag fell")) break;
+                            noteTuneCarrier(false);
+                            OnTuneFlagFell();
                         }
                     }
                     break;
@@ -9423,6 +9459,8 @@ namespace Radios
                 // Withheld because an Audio Check holds the transmitter (repair
                 // round nine): never continues a carrier, never the record.
                 bool heldForCheck = false;
+                // An admitted key ON's outcome told to the late-key watch once (#1452 repair round 6).
+                bool keySettled = false;
                 try
                 {
                     if (TeardownHeldSilently("transmit")) return;
@@ -9484,7 +9522,9 @@ namespace Radios
                         if (pin != null) pin.OnWritten = () =>
                         {
                             // A transport that asked no question at the bytes: the writer's return, as before.
-                            if (!markedAtTheBytes) onMark = InterlockReports.Sequence;
+                            if (!markedAtTheBytes) { onMark = InterlockReports.Sequence; NoteOurKeyOnWritten(what); }
+                            // Admitted and now written: the watch's replacement is real (#1452 repair round 6).
+                            else if (!keySettled) { keySettled = true; SettleOurKeyOn(what, written: true); }
                             KeyOnBytesDone();
                             prior?.Invoke();
                         };
@@ -9552,6 +9592,13 @@ namespace Radios
                         // none before it can be credited to this key.
                         onMark = InterlockReports.Sequence;
                         markedAtTheBytes = true;
+                        // Admitted, not yet written (#1452 repair round 6,
+                        // both of Codex's rechecks of round 5): an early
+                        // zero's watch waits for the writer's outcome. An
+                        // ask that never gets here is not one. Last, after
+                        // every refusal above, so it is counted only for a
+                        // key that really goes to its writer; it never waits.
+                        NoteOurKeyOnAdmitted(what);
                         return null;
                     },
                     // Admitted at its bytes and then not written (no writer, or it
@@ -9566,6 +9613,10 @@ namespace Radios
                     // The route stays held only when this key was written (repair
                     // round eight, Step 3).
                     powerClaim?.Close(keyWritten: on);
+                    // Admitted and never written (its writer failed, threw or
+                    // was refused): the watch stands and is judged again, here,
+                    // holding no lock (#1452 repair round 6).
+                    if (markedAtTheBytes && !keySettled) { keySettled = true; SettleOurKeyOn(what, written: false); }
                     // No ON of its own, but an ON of ours is still outstanding on
                     // that connection (round 10, Codex's #863 S6): this key
                     // continues that carrier, so its end is this key's end. Only
@@ -11353,7 +11404,10 @@ namespace Radios
                                     {
                                         // Refused before any byte went (repair round
                                         // fourteen): settled as the hold at the run is.
-                                        if (FirstLineNotWritten(() => theRadio.ATUTuneStart()) is { } notWritten)
+                                        // Written, it replaces an early zero's watch as a key
+                                        // ON does (#1452 repair round 6): the tuner keys by
+                                        // its own command when its key was a cache no-op.
+                                        if (FirstLineNotWritten(() => WriteCountedAsOurKey("an ATU start", () => theRadio.ATUTuneStart())) is { } notWritten)
                                             SettleAtuStartNotWritten(notWritten);
                                     });
                                 }), "ATUTuneStart");

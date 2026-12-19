@@ -125,7 +125,8 @@ namespace Radios.Tests
                 + "the automatic tuner's latch stop, a voice message's own key, the Fix tool's end and its stop"),
             ("Radios/FlexBase.OwnRelease.cs", "SendTuneOff", "own", 1,
                 "the TxTune setter's off: Home's Tune carrier button and hotkey, Check Your Audio's tune key, "
-                + "the manual tuner's delayed finish, the tune probe's end"),
+                + "the manual tuner's delayed finish, the tune probe's end; and a stranded key's automatic unkey (#1452 J1), "
+                + "which asks its own question at the write, the admission and the bytes and is never owed"),
             ("Radios/FlexBase.OwnRelease.cs", "ClearBuffer", "own", 1, "StopCW's clear: F12, and the hand key taking over a CW message"),
             ("Radios/FlexBase.PinnedWrites.cs", "SendMoxOff", "own", 1, "a send's own release: voice message, slice send, box send"),
             ("Radios/FlexBase.TeardownUnkey.cs", "SendMoxOff", "own", 1,
@@ -452,7 +453,8 @@ namespace Radios.Tests
             Assert.Contains("EnqueueOwnKeyRelease();", flexBase.Substring(setter, end - setter));
 
             string tune = File.ReadAllText(Path.Combine(root, "Radios", "FlexBase.TuneAnswer.cs"));
-            Assert.Contains("else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite);", tune);
+            // A Stop on a strand keeps the connection it was asked on (#1452 repair round 9).
+            Assert.Contains("else OwnTuneOff(radio, stopOnAStrand ? connection : radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite, stopOnAStrand: stopOnAStrand);", tune);
 
             string main = File.ReadAllText(Path.Combine(root, "Radios", "FlexBase.MainThread.cs"));
             int stop = main.IndexOf("private void stopCW()", StringComparison.Ordinal);

@@ -4297,6 +4297,7 @@ public partial class MainWindow : UserControl
         if (!ReferenceEquals(rig, RigControl)) return;
         if (!rig.IsConnected) TuneAnswers.Ended("the connection fell");   // #1127, repair round 2
         if (!rig.IsConnected) EndTuneAnswer("the connection fell");
+        if (!rig.IsConnected) StopStrandedTuneNotice("the connection fell");   // #1452 repair round 3: teardown, not the answer
         if (!rig.IsConnected) ConnectionFell();
         if (_sessionTitle.OwesNoRadioTitle(rig.IsConnected)) ShowNoRadioTitle();
     }
@@ -4940,6 +4941,7 @@ public partial class MainWindow : UserControl
         _radioPowerOn = false;
         TuneAnswers.Ended("the radio's events were unwired");   // #1127, repair round 2
         EndTuneAnswer("the radio's events were unwired");
+        StopStrandedTuneNotice("the radio's events were unwired");   // #1452 repair round 3
         StopWatchingConnection();
 
         // Sprint 42 Track D (#395): a teardown ends any quiet scope a failed
@@ -4960,6 +4962,10 @@ public partial class MainWindow : UserControl
             RigControl.TransmitChange -= TransmitChangeHandler;
             RigControl.TransmitChange -= TuneReminderTransmitEdge;
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
+            RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
+            RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+            RigControl.TuneKeyStrandedUnkeying -= TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+            RigControl.TuneKeyStrandedUnkeyed -= TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
@@ -6270,6 +6276,12 @@ public partial class MainWindow : UserControl
         // radio's own ATU status in progress (IsAtuCycleStart).
         bool atuStart = IsAtuCycleStart(e.Status, atuRunning);
 
+        // A tune carrier of ours rose (#1452 repair round 6): FlexBase raises
+        // InProgress for every rise it takes as ours, an adopted late one
+        // included, so the Tune carrier button follows it up. It reads the
+        // live state, so a stale InProgress changes nothing.
+        if (e.Status == "InProgress") TuneToggleFollowsTheFlag();
+
         // The ATU's own status, to the transmit episode (#571, Astra B6):
         // a real ATU cycle in progress is RF on, every other status is its end.
         _pttController?.NoteAtuTuning(atuStart);
@@ -6643,6 +6655,10 @@ public partial class MainWindow : UserControl
             // refusal's error tone (#1419). A property, so no unwiring is owed.
             RigControl.RadioRefusalSaid = _ => EarconPlayer.ATUFailTone();
             RigControl.TuneCarrierFell += TuneCarrierFellHandler;
+            RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
+            RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+            RigControl.TuneKeyStrandedUnkeying += TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+            RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
             RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent += ConnectedEventHandler;
         }
@@ -7199,12 +7215,17 @@ public partial class MainWindow : UserControl
             RigControl.TransmitChange -= TransmitChangeHandler;
             RigControl.TransmitChange -= TuneReminderTransmitEdge;
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
+            RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
+            RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+            RigControl.TuneKeyStrandedUnkeying -= TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+            RigControl.TuneKeyStrandedUnkeyed -= TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
 
         TuneAnswers.Ended("the radio powered off");   // #1127, repair round 2
         EndTuneAnswer("the radio powered off");
+        StopStrandedTuneNotice("the radio powered off");   // #1452 repair round 3
 
         _radioPowerOn = false;
 
@@ -8010,6 +8031,27 @@ public partial class MainWindow : UserControl
             }
         }
 
+        // An Audio Check holding the transmitter is said FIRST of every
+        // refusal (#1444, repair round seven), so it comes before another
+        // station's tune below: the Tune press order is the check's door,
+        // then J4, then zero tune power and 60 m (the merge of #1452 into
+        // Sprint 49). The button goes back.
+        if (ZeroPowerDoors.RefuseCheckHoldsTransmitter(RigControl, "the tune carrier"))
+        {
+            if (TuneToggleButton != null) TuneToggleButton.IsChecked = false;
+            return;
+        }
+
+        // A press that would start a tune while another station's tune holds
+        // the radio (#1455 repair round 2): refused, sending nothing, until
+        // Noel rules on J4 (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune
+        // is the one place that decision lives). The button goes back.
+        if (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune(RigControl, "the tune carrier"))
+        {
+            if (TuneToggleButton != null) TuneToggleButton.IsChecked = false;
+            return;
+        }
+
         // A press that would START a tune on a rig whose tune power reads 0
         // watts (#859). Ahead of the debounce, which would leave a click's
         // button checked, and of everything below, so a refused press tells
@@ -8043,9 +8085,13 @@ public partial class MainWindow : UserControl
         // the notice its answer watch closes is opened before it (#1419, repair
         // round 1); the watch below only extends it.
         if (newState) RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
+        // A newer Tune, counted before it is asked (#1452 repair round 9): a Stop's feedback posted before it is not its.
+        if (newState) System.Threading.Interlocked.Increment(ref _tuneStartsAsked);
         RigControl.TxTune = newState;
         // A new owner for what is said about this carrier (#1127, repair round 2).
         if (newState) TuneAnswers.Started("a new tune carrier was asked for");
+        // Nor is a Stop on an older stranded key still owed its feedback (#1452 repair round 8).
+        System.Threading.Interlocked.Exchange(ref _stopOnAStrand, null);
         // Plumbing only (#571, Astra B6): the carrier is RF, so the transmit
         // episode hears about it and an unheard off-air sentence is withdrawn
         // rather than replayed under it. The carrier is NOT held and keys
@@ -8108,12 +8154,37 @@ public partial class MainWindow : UserControl
         FlexBase? rig = RigControl;
         if (rig == null || !rig.TuneAskedOrUp) return false;
         float capturedSwr = rig.TuneCycleSettledComputedSwr;
+        // A Stop on a still-stranded key of ours (#1452 repair round 8,
+        // Codex's unasked recheck 7, B2): its forced off is asked at once, but
+        // only the radio reporting our key down ends the strand, so the button,
+        // the off tone and "Tune off" wait for that, and the stranded warning
+        // and the reminder stand. Read before the off is asked and recorded
+        // first, so the strand's end can never come between the ask and the
+        // record; a newer Stop replaces it, and an ordinary one clears it.
+        long strandEpisode = rig.TuneKeyStrandedEpisode;
+        var waiting = rig.TuneKeyStranded
+            ? new StopOnAStrand(rig, strandEpisode, capturedSwr, System.Threading.Interlocked.Read(ref _tuneStartsAsked)) : null;
+        System.Threading.Interlocked.Exchange(ref _stopOnAStrand, waiting);
         rig.TxTune = false;
         _pttController?.NoteTuneCarrier(false);
         _pttController?.NoteAtuTuning(false);   // the stop ends any ATU episode with it (batch 14 repair round 4)
         // A toggle press right behind this one is more of it: a start inside
         // the toggle's window is swallowed, which is the safe direction.
         _lastTuneToggleTicks = Environment.TickCount64;
+        if (waiting != null)
+        {
+            // The press has flipped the button; our transmitter is still keyed.
+            if (TuneToggleButton != null) TuneToggleButton.IsChecked = true;
+            Tracing.TraceLine("TuneToggle: Stop on stranded key " + strandEpisode
+                + "; the tune off is asked, and its feedback waits for the radio to report our key down", TraceLevel.Info);
+            // Ended between the read and the record: its fall found nothing waiting.
+            if (!rig.TuneKeyStranded || rig.TuneKeyStrandedEpisode != strandEpisode)
+            {
+                TuneToggleFollowsTheFlag();
+                StopOnAStrandEnded(waiting, "its strand ended as the Stop was asked");
+            }
+            return true;
+        }
         if (TuneToggleButton != null) TuneToggleButton.IsChecked = false;
         // The Ant Tune button's own label (batch 14 repair 2, #1144) comes
         // with TuneOffFeedback's end of cycle (#1193).
@@ -8248,6 +8319,14 @@ public partial class MainWindow : UserControl
         Radios.ScreenReaderOutput.Supersede(Radios.Speech.SpeechSubject.TuneNotKeyed, why);
         Radios.ScreenReaderOutput.Supersede(Radios.Speech.SpeechSubject.TuneRefused, why);
         _tuneReminder.End(why);
+        // NOT a stranded key's sentence (#1452 repair round 3, Codex's
+        // stranded recheck): this answer ends when the tune keys, when a new
+        // tune is pressed and at our own tune off, and a strand recognised
+        // before the answer's first tick was settled here unsaid, while the
+        // answer could still say "Tune on" with the tone gone. A strand's
+        // sentence ends with the strand itself (TuneKeyStrandedEnded, the
+        // tone rising, the fall) or at teardown, where StopStrandedTuneNotice
+        // is called beside this.
     }
 
     private DispatcherTimer? _tuneReminderTimer;
@@ -8266,6 +8345,11 @@ public partial class MainWindow : UserControl
             Interval = TimeSpan.FromSeconds(1),
         };
         _tuneReminderTimer.Tick += (_, _) => TuneReminderTick();
+        // While a stranded key holds, the reminder says so instead of "a carrier" (#1452).
+        _tuneReminder.Stranded = () => RigControl?.TuneKeyStranded == true;
+        // Its first sentence is the notice's; a reminder due then says nothing (#1452 repair round 2).
+        _tuneReminder.FirstStrandedSentencePending = () =>
+            RigControl is FlexBase rig && _strandedTuneNotice.OwnsTheFirstSentence(rig.TuneKeyStrandedEpisode);
         _tuneReminderTimer.Start();
     }
 
@@ -8275,15 +8359,245 @@ public partial class MainWindow : UserControl
     /// own timer, which would say the cut reminder again after the carrier has
     /// gone. <see cref="TuneReminder.End"/> touches no UI.
     /// </summary>
-    private void TuneCarrierFellHandler()
+    /// <param name="episode">The stranded key whose deferred fall this is, or 0 for a fall that ends none (#1452 repair round 5).</param>
+    private void TuneCarrierFellHandler(long episode)
     {
-        // Its "Tune on" too, by whatever road the carrier went (#1127, repair round 2).
-        TuneAnswers.RadioDropped("the radio dropping tune");
-        _tuneReminder.End("the radio dropping tune");
+        // Only its own (#1452 repair round 5, Codex's stranded recheck 4), as
+        // the named end does since round 4: a fall raised for a stranded key
+        // that has ended, delivered after a newer strand began, settled the
+        // newer key's warning unsaid and ended its reminder and "Tune on".
+        if (TuneFallIsStillCurrent(episode))
+        {
+            // Its "Tune on" too, by whatever road the carrier went (#1127, repair round 2).
+            TuneAnswers.RadioDropped("the radio dropping tune");
+            _tuneReminder.End("the radio dropping tune");
+        }
         // The Tune carrier button follows the flag down (#1442, repair round 6):
         // a tune off written behind a refused tune clears the flag with no
         // press, and the button the press checked showed a carrier that was gone.
+        // It reads the live state, so it runs for an old fall too.
         TuneToggleFollowsTheFlag();
+        // A Stop pressed on this stranded key gets its feedback now (#1452 repair round 8).
+        var stop = System.Threading.Volatile.Read(ref _stopOnAStrand);
+        if (stop != null && episode != 0 && stop.Episode == episode) StopOnAStrandEnded(stop, "its strand's fall");
+    }
+
+    /// <summary>A Stop pressed on a still-stranded key of ours (#1452 repair round 8): what its feedback waits for, the SWR latched at the press, and the Tunes asked by then (repair round 9).</summary>
+    private sealed record StopOnAStrand(FlexBase Rig, long Episode, float CapturedSwr, long StartsAtPress);
+
+    /// <summary>The Stop on a stranded key still waiting for the radio to report the key down (#1452 repair round 8); null when none.</summary>
+    private StopOnAStrand? _stopOnAStrand;
+
+    /// <summary>Tunes asked from this window, a carrier or an ATU cycle, counted before each is asked (#1452 repair round 9).</summary>
+    private long _tuneStartsAsked;
+
+    /// <summary>
+    /// Why a stranded key's Stop may not have its feedback now; null when it
+    /// may (#1452 repair round 9, Codex's unasked recheck 8, new blocker 2): no
+    /// newer Tune asked since that Stop, the same rig, and that episode let go
+    /// by the radio. Asked where the feedback is given, so one posted before a
+    /// newer Tune and run after it ends nothing of the newer Tune's.
+    /// </summary>
+    private string? StopOnAStrandFeedbackRefused(StopOnAStrand stop)
+    {
+        if (System.Threading.Interlocked.Read(ref _tuneStartsAsked) != stop.StartsAtPress) return "a newer Tune was asked since that Stop";
+        if (!ReferenceEquals(RigControl, stop.Rig)) return "the rig has changed";
+        if (!stop.Rig.TuneKeyStrandedLetGo(stop.Episode)) return "the radio did not report that key down";
+        return null;
+    }
+
+    /// <summary>
+    /// The stranded key a Stop was pressed on has ended (#1452 repair round 8,
+    /// Codex's unasked recheck 7, B2): taken once. When the radio reported our
+    /// key down, the Stop's ordinary feedback (the off tone, "Tune off", the
+    /// SWR) is given now, on the button's thread. Any other end (the
+    /// connection went, the tone came back, its source was not a tune) is
+    /// not the Stop taking: nothing is said for it, and the button follows
+    /// the flag.
+    /// </summary>
+    private void StopOnAStrandEnded(StopOnAStrand stop, string why)
+    {
+        if (System.Threading.Interlocked.CompareExchange(ref _stopOnAStrand, null, stop) != stop) return;
+        string? refused = StopOnAStrandFeedbackRefused(stop);
+        Tracing.TraceLine("TuneToggle: the Stop on stranded key " + stop.Episode + " - " + why + "; "
+            + (refused == null ? "the radio reported our key down, so its feedback is given now" : "nothing said for it - " + refused),
+            TraceLevel.Info);
+        if (refused != null) return;
+        Action give = () =>
+        {
+            // Asked again where it is given (repair round 9): a newer Tune
+            // asked while it was posted owns the answer, the reminder and the
+            // tone now, and an old "Tune off" would end them.
+            string? late = StopOnAStrandFeedbackRefused(stop);
+            if (late != null)
+            {
+                Tracing.TraceLine("TuneToggle: the Stop on stranded key " + stop.Episode + ": its feedback is not given - " + late, TraceLevel.Info);
+                return;
+            }
+            try { TuneOffFeedback(stop.CapturedSwr); }
+            catch (Exception ex) { Tracing.TraceLine("TuneToggle: the stranded Stop's feedback threw: " + ex.Message, TraceLevel.Error); }
+        };
+        Dispatcher? dispatcher = TuneToggleButton?.Dispatcher ?? Dispatcher;   // null only in a test's uninitialized window
+        if (dispatcher == null || dispatcher.CheckAccess()) give();
+        else dispatcher.BeginInvoke(give);
+    }
+
+    /// <summary>
+    /// A tune fall still belongs to what the operator is being told now
+    /// (#1452 repair round 5): no stranded key it did not end is up on the
+    /// rig, and a stranded key's own fall settles that key's sentence, and
+    /// no newer one's. A fall that ends no stranded key leaves the notice
+    /// alone: every strand's end raises its own named end.
+    /// </summary>
+    private bool TuneFallIsStillCurrent(long episode)
+    {
+        if (RigControl is FlexBase rig && rig.TuneKeyStranded && rig.TuneKeyStrandedEpisode != episode)
+        {
+            Tracing.TraceLine("TuneToggle: a tune fall (episode " + episode + ") arrived while stranded key " + rig.TuneKeyStrandedEpisode
+                + " is up; it retires nothing of that key", TraceLevel.Info);
+            return false;
+        }
+        // null only in a test's uninitialized window
+        if (episode != 0 && _strandedTuneNotice != null && !_strandedTuneNotice.End(episode, "the radio dropping tune")) return false;
+        return true;
+    }
+
+    private readonly StrandedTuneNotice _strandedTuneNotice = new();
+    private DispatcherTimer? _strandedTuneSay;
+
+    /// <summary>
+    /// The radio dropped its tune tone and kept our transmitter keyed (#1452),
+    /// raised on FlexLib's read loop. Nothing here waits there: the sentence is
+    /// said from this window's thread <see cref="StrandedTuneNotice.SayAfterMs"/>
+    /// later, if that same stranded key still holds. The Tune carrier button is
+    /// checked (the key is ours and up; repair round 5 checks it again for a late
+    /// strand an ordinary fall had unchecked), and the next Tune press is a Stop,
+    /// which sends the tune off that ends it (measured on the 8600, M1).
+    /// </summary>
+    private void TuneKeyStrandedHandler(long episode)
+    {
+        // Only the rig this window holds now (#1452 repair round 3): a begin
+        // from a rig since replaced, or posted before a reconnect and run
+        // after it, would stop the new rig's pending notice.
+        if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode))
+        {
+            Tracing.TraceLine("StrandedTune: episode " + episode + " is not the current rig's newest; nothing said or withdrawn for it", TraceLevel.Info);
+            return;
+        }
+        if (!Dispatcher.CheckAccess())
+        {
+            // On the thread that recognised it, before anything is posted
+            // (#1452 repair round 2): its first sentence is the notice's from
+            // this moment, and a reminder queued or held now says "a carrier,
+            // not audio" with the microphone path live, so it goes now.
+            _strandedTuneNotice.Began(episode);
+            _tuneReminder.Withdraw("the tune tone stopped with our key still up");
+            Dispatcher.BeginInvoke(new Action(() => TuneKeyStrandedHandler(episode)));
+            return;
+        }
+        _strandedTuneNotice.Began(episode);
+        // The Tune carrier button shows it (#1452 repair round 5): a late
+        // strand comes after an ordinary fall has unchecked it.
+        TuneToggleFollowsTheFlag();
+        FlexBase? rig = RigControl;
+        if (rig == null) return;
+        _strandedTuneSay?.Stop();
+        var timer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (ReferenceEquals(_strandedTuneSay, timer)) _strandedTuneSay = null;
+            bool same = ReferenceEquals(RigControl, rig);
+            // Said: the reminder's next one is a whole length from now (#1452 repair round 2).
+            if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))
+                _tuneReminder.Restart(Environment.TickCount64);
+        };
+        _strandedTuneSay = timer;
+        timer.Start();
+    }
+
+    /// <summary>
+    /// A stranded key is over (#1452 repair round 2). Raised where it ended,
+    /// FlexLib's read loop included, and handled there: the tone coming back
+    /// raises no fall, so without this its sentence and a stranded-key
+    /// reminder still waiting would say the tone had stopped while it plays.
+    /// Touches no UI.
+    /// </summary>
+    private void TuneKeyStrandedEndedHandler(long episode)
+    {
+        // Only the episode it names (repair round 4, Codex's stranded recheck
+        // 3): an end delivered after a newer strand began, from a replaced rig
+        // or behind a newer key on this one, leaves that one's warning and the
+        // reminder alone.
+        if (!_strandedTuneNotice.End(episode, "the stranded tune key ended")) return;
+        _tuneReminder.Withdraw("the stranded tune key ended");
+    }
+
+    /// <summary>
+    /// The rig is unkeying stranded key <paramref name="episode"/> by itself
+    /// (#1452 J1, repair round 6), raised where its source was confirmed,
+    /// FlexLib's read loop included: the warning waiting on its moment is not
+    /// said, because the unkey's outcome is the key's first sentence. Touches no UI.
+    /// </summary>
+    private void TuneKeyStrandedUnkeyingHandler(long episode)
+    {
+        if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode)) return;
+        _strandedTuneNotice?.UnkeyStarted(episode);   // null only in a test's uninitialized window
+    }
+
+    /// <summary>
+    /// The outcome of the rig's own unkey of stranded key
+    /// <paramref name="episode"/> (#1452 J1, repair round 6): said once, from
+    /// this window's thread. Not taken: the key is still up, so the tune
+    /// reminder's next one is a whole length from now.
+    /// </summary>
+    private void TuneKeyStrandedUnkeyedHandler(long episode, bool took)
+    {
+        if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode)) return;
+        _strandedTuneNotice?.Unkeyed(episode, took, said => Dispatcher.BeginInvoke(new Action(() => SayStrandedUnkeyOutcome(episode, said))));
+    }
+
+    /// <summary>
+    /// The automatic unkey's outcome, on this window's thread, at the moment
+    /// it is submitted for speech (#1452 repair round 8, Codex's stranded
+    /// recheck 7). A failure says our transmitter is still keyed, so it is
+    /// said only while that same key is still stranded on the rig this window
+    /// holds: one posted before the radio let go and run after it said "still
+    /// transmitting" for a key that was down. A success is said even after
+    /// the key's end, which is when it is true.
+    /// </summary>
+    private void SayStrandedUnkeyOutcome(long episode, bool took)
+    {
+        if (!took && !(RigControl is FlexBase rig && rig.TuneKeyStranded && rig.TuneKeyStrandedEpisode == episode))
+        {
+            Tracing.TraceLine("StrandedTune: episode " + episode + ": the automatic unkey's failure is not said - that key is no longer stranded",
+                TraceLevel.Info);
+            // Not said is not told (#1452 repair round 9): the outcome is open
+            // again, so the radio's late let-go after the deadline can still
+            // be said as the unkey taking. A failure that was said stays the
+            // only outcome.
+            _strandedTuneNotice?.OutcomeNotSaid(episode);   // null only in a test's uninitialized window
+            if (RigControl is FlexBase rigNow) rigNow.TuneKeyStrandedUnkeyFailureNotSaid(episode);
+            return;
+        }
+        StrandedTuneNotice.SayUnkeyOutcome(took);
+        if (!took) _tuneReminder.Restart(Environment.TickCount64);
+    }
+
+    /// <summary>A teardown or our own stop: the stranded key's sentence waiting on its timer is not said, and one unheard is withdrawn (repair round 2).</summary>
+    private void StopStrandedTuneNotice(string why)
+    {
+        if (_strandedTuneSay != null && Dispatcher.CheckAccess())
+        {
+            _strandedTuneSay.Stop();
+            _strandedTuneSay = null;
+        }
+        _strandedTuneNotice?.End(why);   // null only in a test's uninitialized window
+        // A teardown is not the radio letting go: a Stop waiting on a stranded key says nothing for it (#1452 repair round 8).
+        System.Threading.Interlocked.Exchange(ref _stopOnAStrand, null);
     }
 
     /// <summary>
@@ -8323,6 +8637,26 @@ public partial class MainWindow : UserControl
         {
             button.IsChecked = false;
             Tracing.TraceLine("TuneToggle: no tune of ours is asked or up; the Tune carrier button is unchecked", TraceLevel.Info);
+        }
+        // And back up for a stranded key of ours (#1452 repair round 5,
+        // Codex's stranded recheck 4): a late strand is recognised after the
+        // early zero's bound already unchecked the button with its ordinary
+        // fall, and a refresh that only ever unchecks left it showing no tune
+        // while our transmitter was still keyed. Checking it starts nothing:
+        // only a press runs TuneToggleButton_Click.
+        // And for our own tone up with the button unchecked (repair round 6,
+        // Codex's stranded recheck 5): a late rise adopted as ours, or a late
+        // strand's tone back before this refresh ran, after a fall unchecked it.
+        else if (up == true && button.IsChecked != true && rig != null && (rig.TuneKeyStranded || rig.OurTuneToneUp))
+        {
+            button.IsChecked = true;
+            // Says which it was (#1452 repair round 7, Codex's stranded
+            // recheck 6): this line read "without its tone" on both branches,
+            // which was false whenever our own tone was up.
+            Tracing.TraceLine(rig.TuneKeyStranded
+                ? "TuneToggle: our transmitter is still keyed by our tune without its tone (a stranded key); the Tune carrier button is checked"
+                : "TuneToggle: our own tune's tone is up; the Tune carrier button is checked",
+                TraceLevel.Info);
         }
     }
 
@@ -8558,6 +8892,7 @@ public partial class MainWindow : UserControl
         // notice the watch below closes is opened before it (#1419, repair round
         // 1); the watch only extends it.
         RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
+        System.Threading.Interlocked.Increment(ref _tuneStartsAsked);   // a newer Tune (#1452 repair round 9)
         RigControl.FlexTunerOn = true;
         TuneAnswers.Started("an ATU tune was asked for");   // a carrier too (#1127, repair round 2)
         _pttController?.NoteAtuTuning(true);   // #571, Astra B6: an ATU cycle is RF; see ToggleTuneCarrier
@@ -8814,7 +9149,8 @@ public partial class MainWindow : UserControl
             list.Items.Add("ATU Tune");
         if (canTx)
         {
-            bool tuning = RigControl.TxTune;
+            // Ours asked or up, a stranded key included (#1452): the item is a Stop.
+            bool tuning = RigControl.TuneAskedOrUp;
             list.Items.Add(tuning ? "Stop Tune Carrier" : "Start Tune Carrier");
             list.Items.Add(isTx ? "Stop Transmit" : "Start Transmit");
         }

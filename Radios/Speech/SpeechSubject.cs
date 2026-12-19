@@ -214,6 +214,24 @@ namespace Radios.Speech
         public const string TuneStillOn = "tune-still-on";
 
         /// <summary>
+        /// The radio dropped its tune tone while it kept our transmitter keyed
+        /// (#1452): said once, a moment after, while it still holds. Critical:
+        /// the radio is on the air with the microphone path live. The key
+        /// letting go, by any road, retires one still unheard.
+        /// </summary>
+        public const string TuneKeyStranded = "tune-key-stranded";
+
+        /// <summary>
+        /// JJ Flexible unkeyed a stranded tune key of ours by itself (#1452,
+        /// J1, repair round 6): said once, in place of the stranded warning.
+        /// Its own subject, so the key's end, which retires a
+        /// <see cref="TuneKeyStranded"/> sentence still unheard, leaves it be.
+        /// When the unkey does not take, the sentence that says so is a
+        /// <see cref="TuneKeyStranded"/> one: the key is still up.
+        /// </summary>
+        public const string TuneKeyStrandedUnkeyed = "tune-key-stranded-unkeyed";
+
+        /// <summary>
         /// A recorder or send door turned away while tune is up (#860): the
         /// answer to the key just pressed, out of date the moment tune goes off.
         /// </summary>

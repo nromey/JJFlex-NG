@@ -47,6 +47,17 @@ namespace Radios
         /// <summary>A real edge between ticks: the next carrier starts from nothing.</summary>
         public void Reset() => _since = null;
 
+        /// <summary>
+        /// The same carrier was just told about by someone else (#1452 repair
+        /// round 2, a stranded key's own first sentence): the next reminder is
+        /// a whole set length from <paramref name="nowMs"/>. Nothing when no
+        /// carrier is being watched.
+        /// </summary>
+        public void Restart(long nowMs)
+        {
+            if (_since != null) _since = nowMs;
+        }
+
         /// <param name="carrierUp">The radio reports this client's tune carrier up.</param>
         /// <param name="exempt">The carrier belongs to a check.</param>
         /// <param name="nowMs">A monotonic clock, in milliseconds.</param>

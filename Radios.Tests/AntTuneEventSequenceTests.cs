@@ -98,6 +98,13 @@ public sealed class AntTuneEventSequenceTests : IDisposable
         var seen = Wire(c, FlexBase.FlexTunerTypes.auto);
         c.F.Vendor.Status("atu status=TUNE_MANUAL_BYPASS");
         seen.Clear();
+        // Our own Tune press, as on the bench (#1455: a tune flag rise we did
+        // not ask for is not ours until the interlock names our handle, so the
+        // radio's line alone no longer stands in for our press).
+        c.F.Rig.TxTune = true;
+        while (c.F.Rig.q.Count > 0)
+            if (c.F.Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+        Assert.Contains("transmit tune 1", c.F.Vendor.Transport.Commands);
         c.F.Vendor.Status("transmit tune=1");
 
         Assert.Contains(seen, x => x.Status == "InProgress");

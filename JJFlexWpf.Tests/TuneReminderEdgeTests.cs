@@ -74,7 +74,7 @@ public sealed class TuneReminderEdgeTests
 
         // A worker thread, and an uninitialized window has no dispatcher to
         // post to: only a retirement made right here can land.
-        Task.Run(() => method.Invoke(window, transmitEvent ? new object?[] { window, false } : null)).GetAwaiter().GetResult();
+        Task.Run(() => method.Invoke(window, transmitEvent ? new object?[] { window, false } : new object?[] { 0L })).GetAwaiter().GetResult();
 
         Assert.Single(_retired);
         Assert.Equal(SpeechSubject.TuneStillOn, _retired[0].Subject);

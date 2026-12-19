@@ -2189,10 +2189,18 @@ public partial class NativeMenuBar : IDisposable
         AddChecked(parent, "Tune &Carrier\tCtrl+Shift+T", () =>
             {
                 // Asked here too, so its sentence can wait for the menu to close (#859).
-                if (Rig?.TxTune == false && ZeroPowerDoors.RefuseTunePress(Rig, "the tune menu", afterMenu: true)) return;
+                // A tune of ours asked or up, a stranded key included (#1452), is a
+                // Stop, which no power reading refuses. Another station's tune is
+                // not ours (#1455 repair round 2): the item reads unchecked over
+                // it, and a press is refused there (J4, open).
+                // An Audio Check holding the transmitter first, ahead of J4 (the
+                // merge of #1452 into Sprint 49): its refusal is the true reason.
+                if (Rig?.TuneAskedOrUp == false && ZeroPowerDoors.RefuseCheckHoldsTransmitter(Rig, "the tune menu", afterMenu: true)) return;
+                if (Rig?.TuneAskedOrUp == false && (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune(Rig, "the tune menu", afterMenu: true)
+                    || ZeroPowerDoors.RefuseTunePress(Rig, "the tune menu", afterMenu: true))) return;
                 _window.ToggleTuneCarrier();
             },
-            () => Rig?.TxTune == true);
+            () => Rig?.TuneAskedOrUp == true);
 
         AddSep(parent);
 

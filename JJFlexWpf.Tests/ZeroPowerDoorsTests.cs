@@ -518,7 +518,8 @@ public sealed class ZeroPowerDoorsTests : IDisposable
         string tune = Body(Source("JJFlexWpf", "MainWindow.xaml.cs"), "public void ToggleTuneCarrier()");
         // Repair round 10 (J1), on purpose: the carrier's door also asks Tune's 60 m rule.
         int door = tune.IndexOf("ZeroPowerDoors.RefuseTuneCarrierPress(RigControl, \"the tune carrier\")", StringComparison.Ordinal);
-        int uncheck = tune.IndexOf("TuneToggleButton.IsChecked = false;", StringComparison.Ordinal);
+        // From the door on (#1455 repair round 2 put the another-station refusal, with its own uncheck, ahead of it).
+        int uncheck = tune.IndexOf("TuneToggleButton.IsChecked = false;", Math.Max(door, 0), StringComparison.Ordinal);
         int leaves = tune.IndexOf("return;", uncheck, StringComparison.Ordinal);
         int debounce = tune.IndexOf("_lastTuneToggleTicks < 500", StringComparison.Ordinal);
         int write = tune.IndexOf("RigControl.TxTune = newState;", StringComparison.Ordinal);
@@ -608,7 +609,12 @@ public sealed class ZeroPowerDoorsTests : IDisposable
     public void The_menus_ask_first_so_the_sentence_outlives_the_menu_closing()
     {
         string menu = Source("JJFlexWpf", "NativeMenuBar.cs");
-        Assert.Contains("if (Rig?.TxTune == false && ZeroPowerDoors.RefuseTunePress(Rig, \"the tune menu\", afterMenu: true)) return;", menu);
+        // Junk box #1452: the Tune Carrier item reads our tune as the press gate does, a stranded key
+        // included, so a Stop is never refused by a power reading; it asks first, as before.
+        // #1455 repair round 2: another station's tune refuses the item first (J4, open), then the power door.
+        string flatMenu = System.Text.RegularExpressions.Regex.Replace(menu, @"\s+", " ");
+        Assert.Contains("if (Rig?.TuneAskedOrUp == false && (ZeroPowerDoors.RefuseTuneOverAnotherStationsTune(Rig, \"the tune menu\", afterMenu: true) "
+            + "|| ZeroPowerDoors.RefuseTunePress(Rig, \"the tune menu\", afterMenu: true))) return;", flatMenu);
         // The Start tune item is also the stop for a carrier the tune key started in manual type, so its door asks only when neither the tuner latch nor our carrier is up.
         // Repair round 2 of batch 31 changed this pin on purpose: where the press starts the ATU, the
         // tuner's whole door is asked after the menu closes; otherwise RefuseTunePress, as before.
