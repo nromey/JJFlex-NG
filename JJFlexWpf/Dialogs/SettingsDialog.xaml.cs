@@ -279,6 +279,10 @@ namespace JJFlexWpf.Dialogs
             // The keyer speed (#879): Tuning tab. See SettingsDialog.KeyerSpeed.cs.
             InitializeKeyerSpeed();
 
+            // Following the radio connecting and disconnecting while open. See
+            // SettingsDialog.ConnectionFollow.cs.
+            InitializeConnectionFollow();
+
             // The reflected cut's full explanation is Ctrl+F1, on demand —
             // NOT AutomationProperties.HelpText, which NVDA recites as the
             // control's description on every focus (#91).
@@ -1022,6 +1026,15 @@ namespace JJFlexWpf.Dialogs
         }
 
         private bool CommitPortForwardIfDirty(List<string> queued, List<string> applied, List<string> refused, List<string> failed)
+        {
+            // A connection change waits for the commit and its confirmation
+            // (SettingsDialog.ConnectionFollow.cs).
+            _portForwardCommitting = true;
+            try { return CommitPortForwardIfDirtyNow(queued, applied, refused, failed); }
+            finally { _portForwardCommitting = false; }
+        }
+
+        private bool CommitPortForwardIfDirtyNow(List<string> queued, List<string> applied, List<string> refused, List<string> failed)
         {
             if (PortForwardEnabledCheck == null) return true;
             bool wantEnabled = PortForwardEnabledCheck.IsChecked == true;
