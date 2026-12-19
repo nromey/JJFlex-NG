@@ -62,10 +62,10 @@ namespace Radios
     /// ends one object's life with <c>xvtr N in_use=0</c>: its parser removes
     /// the object, and the next status for that index creates a new one
     /// (<c>Radio.ParseStatus</c>, case <c>xvtr</c>). The same line ends the
-    /// object's evidence here (<see cref="Removed"/>; a holding claim ends it
-    /// first, from FlexLib's own <c>XvtrRemoved</c>, before its roster drops
-    /// the object, since this book reads the line only after FlexLib's
-    /// parser has run): the radio's word about
+    /// object's evidence here (<see cref="Removed"/>), told from inside
+    /// FlexLib's parse of it before the object leaves the list or any
+    /// subscriber runs (<see cref="InstallLifetimeHook"/>, repair round
+    /// seventeen): the radio's word about
     /// it is gone, and the place of the removal is kept
     /// (<see cref="Drive.RemovedAt"/>), so a reply to a drive recorded before
     /// it can never become the new object's word. Until round sixteen a
@@ -327,12 +327,17 @@ namespace Radios
         /// remarks).
         /// </summary>
         /// <remarks>
-        /// Told twice for one removal: first by a holding claim's
-        /// <c>XvtrRemoved</c> handler, before its roster drops the transverter,
-        /// so there is no moment when the roster has lost it and this book still
-        /// holds its word; then by <see cref="Received"/>, which FlexLib's
-        /// dispatch runs after its own parser. The second is a no-op while
-        /// nothing has been said or recorded since the first.
+        /// <b>Told in one place: FlexLib's parse of the removal</b> (repair round
+        /// seventeen, Codex's twentieth recheck, blocking 2), through
+        /// <c>Radio.XvtrLifeEnding</c> (<see cref="InstallLifetimeHook"/>): the
+        /// moment the parser reads <c>in_use=0</c> for the index, before it
+        /// marks the object ended (<c>Xvtr.LifeEnded</c>), before the object
+        /// leaves FlexLib's list, and before any <c>XvtrRemoved</c> subscriber
+        /// runs, the rig's own included; and for an index FlexLib's list does not
+        /// hold. Round sixteen told it from a holding claim's <c>XvtrRemoved</c>
+        /// handler and again from <see cref="Received"/>, which closed the window
+        /// only for subscribers after the claim's. A second telling for one
+        /// removal is still a no-op while nothing has been said or recorded since.
         /// </remarks>
         internal static void Removed(CommandConnection? connection, int index)
         {
@@ -355,10 +360,10 @@ namespace Radios
         /// <paramref name="body"/>: called by <see cref="InterlockReports"/>'
         /// transport hook, after FlexLib's own parser. A line with no
         /// <c>max_power=</c> is not a drive report. A line carrying
-        /// <c>in_use=0</c>, by FlexLib's own test (<c>s.Contains("in_use=0")</c>,
-        /// so the two agree about when an object died), ends the evidence for
-        /// that index (<see cref="Removed"/>, repair round sixteen); until then
-        /// it dropped nothing.
+        /// <c>in_use=0</c>, by FlexLib's own test (<c>s.Contains("in_use=0")</c>),
+        /// is a removal, and its word was already ended in FlexLib's parse of
+        /// this same line (<see cref="InstallLifetimeHook"/>, repair round
+        /// seventeen), so here it is not a report and nothing more.
         /// </summary>
         internal static void Received(CommandConnection? connection, string text, int body)
         {
@@ -367,7 +372,8 @@ namespace Radios
             int space = rest.IndexOf(' ');
             if (space <= 0) return;
             if (!int.TryParse(rest.Substring(0, space), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index)) return;
-            if (rest.IndexOf("in_use=0", StringComparison.Ordinal) >= 0) { Removed(connection, index); return; }
+            // A removal: ended in FlexLib's parse of this line (repair round seventeen).
+            if (rest.IndexOf("in_use=0", StringComparison.Ordinal) >= 0) return;
             foreach (string token in rest.Substring(space + 1).Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (!token.StartsWith("max_power=", StringComparison.Ordinal)) continue;
@@ -375,6 +381,29 @@ namespace Radios
                     Reported(connection, index, dbm);
                 return;
             }
+        }
+
+        private static int s_lifetimeHook;
+
+        // The hook is in place before anything can be recorded here: the first
+        // touch of this book installs it, so no word (a status read, or a reply
+        // accepting a recorded drive, with or without a claim or a watch) is
+        // ever recorded that a removal could not end.
+        static TransverterDriveEvidence() => InstallLifetimeHook();
+
+        /// <summary>
+        /// Install the one place a transverter's word ends (repair round
+        /// seventeen, MIGRATION.md item 35): FlexLib's <c>Radio.XvtrLifeEnding</c>,
+        /// told inside its parse of <c>xvtr N in_use=0</c> after the object is
+        /// ended and before it leaves the list or any <c>XvtrRemoved</c>
+        /// subscriber runs. Installed once: by this book's first use, and by
+        /// <see cref="InterlockReports.Watch"/> before it subscribes the reader
+        /// that feeds this book.
+        /// </summary>
+        internal static void InstallLifetimeHook()
+        {
+            if (Interlocked.Exchange(ref s_lifetimeHook, 1) != 0) return;
+            Radio.XvtrLifeEnding = (_, connection, index) => Removed(connection, index);
         }
 
         private static Drive Add(Drive d, Written w)

@@ -3765,6 +3765,13 @@ namespace Flex.Smoothlake.FlexLib
 
                             slc = new Slice(this);
                             slc.Index = (int)index;
+                            // JJFlex patch (MIGRATION.md item 35, repair round
+                            // seventeen): AddSlice below publishes the slice (the
+                            // "SliceList" change) BEFORE its status is applied, with
+                            // FlexLib's defaults (receive, 0 MHz). Until its first
+                            // status has been applied it is unknown, not a receive
+                            // slice.
+                            slc.AwaitFirstStatus();
 
                             lock (_meters)
                             {
@@ -4016,6 +4023,20 @@ namespace Flex.Smoothlake.FlexLib
                         {
                             Debug.WriteLine("ParseStatus: Invalid xvtr index (" + s + ")");
                             return;
+                        }
+
+                        // JJFlex patch (MIGRATION.md item 35, repair round
+                        // seventeen): a removal ends the object's life and its
+                        // word first, before it leaves the list and before any
+                        // XvtrRemoved subscriber runs; the word also for an index
+                        // the list does not hold. In that order: once the object
+                        // reads as ended the app judges the index unknown, so the
+                        // word may end after it but must end before the object
+                        // leaves the list (after which only the word is read).
+                        if (s.Contains("in_use=0"))
+                        {
+                            FindXvtrByIndex((int)index)?.EndLife();
+                            TellXvtrLifeEnding((int)index);
                         }
 
                         bool add_xvtr = false;
@@ -5833,6 +5854,10 @@ namespace Flex.Smoothlake.FlexLib
             lock (_slices)
             {
                 if (!_slices.Contains(slc)) return;
+                // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
+                // slice's life ends before it leaves the list and before any
+                // SliceRemoved or "SliceList" subscriber runs.
+                slc.EndLife();
                 _slices.Remove(slc);
             }
 
@@ -5848,6 +5873,7 @@ namespace Flex.Smoothlake.FlexLib
                 while (_slices.Count > 0)
                 {
                     Slice slc = _slices[0];
+                    slc.EndLife();   // JJFlex patch (MIGRATION.md item 35): ended before it leaves the list
                     _slices.Remove(slc);
                     OnSliceRemoved(slc);
                 }
@@ -14251,9 +14277,38 @@ namespace Flex.Smoothlake.FlexLib
             lock (_xvtrs)
             {
                 if (!_xvtrs.Contains(xvtr)) return;
+                // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
+                // object's life ends before it leaves the list, so no observer of
+                // the list without it, and no XvtrRemoved subscriber (the rig's own
+                // runs first and takes its own lock), can see it still alive.
+                // Already ended in the parse of a removal; this covers Disconnect.
+                xvtr.EndLife();
                 _xvtrs.Remove(xvtr);
             }
             OnXvtrRemoved(xvtr);
+        }
+
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35, repair round seventeen): told, on
+        /// the parsing thread, the moment a status ending the transverter at an
+        /// index (<c>in_use=0</c>, by the parser's own test) is parsed: after
+        /// the object is marked ended (<see cref="Xvtr.LifeEnded"/>), before it
+        /// leaves the list, before any <see cref="XvtrRemoved"/> subscriber
+        /// runs, and also for an index the list does not hold. Arguments: this radio, the connection the status
+        /// arrived on, the index. The app's one registration ends its drive
+        /// evidence's word on that index here, so no moment of the parser's work
+        /// shows the object gone and its word still standing. Keep it cheap: it
+        /// runs inside the parse.
+        /// </summary>
+        public static Action<Radio, CommandConnection, int> XvtrLifeEnding;
+
+        // JJFlex patch (MIGRATION.md item 35): XvtrLifeEnding, told; a throwing hook never stops the parse.
+        private void TellXvtrLifeEnding(int index)
+        {
+            var tell = XvtrLifeEnding;
+            if (tell == null) return;
+            try { tell(this, _parsingConnection ?? CurrentCommandConnection, index); }
+            catch (Exception ex) { Trace.WriteLine("Radio::TellXvtrLifeEnding: the hook threw: " + ex.Message); }
         }
 
         /// <summary>

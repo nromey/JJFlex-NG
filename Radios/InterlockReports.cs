@@ -245,6 +245,9 @@ namespace Radios
         internal static bool Watch(Radio? radio)
         {
             if (radio == null) return false;
+            // The drive book's one end of a transverter's word (repair round
+            // seventeen): installed before the reader that feeds the book.
+            TransverterDriveEvidence.InstallLifetimeHook();
             var watch = Watches.GetValue(radio, _ => new WatchState());
             lock (watch)
             {

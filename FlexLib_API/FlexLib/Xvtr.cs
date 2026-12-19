@@ -39,7 +39,20 @@ namespace Flex.Smoothlake.FlexLib
                 _radio.SendCommand("xvtr remove " + _index);
             }
         }
-        
+
+        // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
+        // object's end of life, published at the lifetime boundary. Set by
+        // Radio.ParseStatus the moment it parses the removal (in_use=0), and by
+        // Radio.RemoveXvtr under the list's lock (Disconnect), BEFORE the object
+        // leaves the list, so anything that can see the list without it (a
+        // reader of the list, any XvtrRemoved subscriber, the rig's own
+        // included) already sees it ended. Read lock-free by the app's admission at the bytes, whose
+        // published roster may still hold the object for a moment.
+        private volatile bool _lifeEnded;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): true once FlexLib has begun removing this transverter from its list. Never cleared; a later status at the same index creates a new object.</summary>
+        public bool LifeEnded => _lifeEnded;
+        internal void EndLife() => _lifeEnded = true;   // JJFlex patch (MIGRATION.md item 35)
+
         private int _index = -1;
         public int Index
         {
