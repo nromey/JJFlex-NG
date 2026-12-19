@@ -13733,13 +13733,29 @@ namespace Radios
                     throw new InvalidOperationException("loopback-connection-changed");
                 string command = form();
                 beforeSend?.Invoke();
+                // Lane B's power tickets for any power this line writes (Sprint
+                // 49's merge into main, repair 1): the off-air take's raw 1 W is
+                // possibly on the radio from here until its own reply settles it,
+                // exactly as an ordinary power write is, so a ceiling lowered after
+                // an acceptance the radio never echoed still sends its lowering.
+                var power = PowerWritesIn(command);
+                var tickets = new PowerWriteTicket[power.Length];
+                for (int i = 0; i < power.Length; i++) tickets[i] = PowerWriteGoingOut(power[i]);
                 // Recorded (#1444, repair round eleven): a drive this writes is
                 // evidence on the connection from before its bytes to its reply.
                 int sent = SendReplyCommandRecorded(radio, (sequence, code, response) =>
                 {
+                    for (int i = 0; i < power.Length; i++)
+                        if (code == 0) NoteRadioTookPower(power[i], tickets[i]);
+                        else NotePowerWriteAnswered(tickets[i]);
                     Tracing.TraceLine($"Loopback {purpose}: reply {sequence} {code:X8} {response}", TraceLevel.Info);
                     reply.TrySetResult(code == 0);
                 }, command, "Loopback " + purpose);
+                // Refused before any byte (sequence 0): definitely unwritten, and no
+                // reply will come. A writer that failed (a sequence, no reply) or
+                // threw keeps its tickets out, possibly on the radio, as lane B's
+                // ordinary writes keep a send whose outcome is not known.
+                if (sent == 0) foreach (var ticket in tickets) NotePowerWriteAnswered(ticket);
                 Tracing.TraceLine($"Loopback {purpose}: sent {sent} {command}", TraceLevel.Info);
             }).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(ListenbackConfirmationWait);
