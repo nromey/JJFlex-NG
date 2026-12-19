@@ -540,7 +540,14 @@ public partial class FlexBase
         switch (atTheFall)
         {
             case TuneFallVerdict.Stranded:
-                StrandTuneKey(r, onGen, onNumber, "the radio's tune flag fell (a radio report)");
+                // Confirmed at once only when the radio said TUNE on its last
+                // interlock line (repair round 7, Codex's stranded recheck 6):
+                // a missing, composite or unknown source on that line leaves
+                // FlexLib's cache on an older TUNE, so the key is warned about
+                // and offered the Stop, and waits for a line that says TUNE
+                // before it is unkeyed by itself.
+                StrandTuneKey(r, onGen, onNumber, "the radio's tune flag fell (a radio report)",
+                    onCachedSource: TuneSourceFresh(r) == false);
                 return true;
             case TuneFallVerdict.Undecided:
                 Volatile.Write(ref _undecidedTuneFall, new UndecidedTuneFall(r, onGen) { OnNumber = onNumber, Connection = r.CurrentCommandConnection });
@@ -919,7 +926,12 @@ public partial class FlexBase
                 + source + ", which is not a tune");
             return;
         }
-        if (lineWhole && source == PTTSource.TUNE && stranded.ConfirmSource())
+        // Only a line that said TUNE itself confirms (repair round 7): a line
+        // with no source, or a composite or unknown one, leaves FlexLib's
+        // cache on an older TUNE, and confirms nothing. Nor does it withdraw
+        // the key: the radio still names our handle transmitting, so its
+        // warning and its Stop stand (a builder's choice, for Noel).
+        if (lineWhole && source == PTTSource.TUNE && (TuneSourceFresh(r) ?? true) && stranded.ConfirmSource())
         {
             Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": its source reads TUNE with the interlock line whole; confirmed",
                 TraceLevel.Info);
@@ -971,6 +983,11 @@ public partial class FlexBase
             return "the radio names 0x" + r.TXClientHandle.ToString("X8") + " as the one transmitting";
         if (r.PTTSource != PTTSource.TUNE) return "the radio names source " + r.PTTSource;
         if (!stranded.SourceConfirmed) return "its source is not confirmed";
+        // The radio's own last line, not FlexLib's cache (repair round 7): it
+        // said TUNE, alone, on our handle TRANSMITTING, and nothing since.
+        if (TuneSourceFresh(r) == false)
+            return "the radio's last interlock line did not say TUNE on our handle (its last source named: "
+                + (InterlockReports.LastNamedSource(r.CurrentCommandConnection as CommandConnection) ?? "none") + ")";
         return null;
     }
 
@@ -1318,9 +1335,13 @@ public partial class FlexBase
         }
         undecided.Bound?.Dispose();
         if (verdict == TuneFallVerdict.Stranded)
+        {
+            // A whole line confirms only when it said TUNE itself (repair round 7).
+            bool fresh = lineWhole && (TuneSourceFresh(r) ?? true);
             StrandTuneKey(r, undecided.OnGen, undecided.OnNumber, "the interlock now names our handle TRANSMITTING after the radio's tune flag fell"
-                + (lineWhole ? "" : " (its source read before its line was whole)"),
-                onCachedSource: !lineWhole);
+                + (fresh ? "" : lineWhole ? " (its line did not say TUNE itself)" : " (its source read before its line was whole)"),
+                onCachedSource: !fresh);
+        }
         else CompleteUndecidedTuneFall(undecided, "CarrierOff", "the interlock reads " + r.InterlockState + " tx_client_handle=0x"
             + r.TXClientHandle.ToString("X8") + " source " + r.PTTSource + (asked ? "" : ", and an off of ours was asked"));
     }

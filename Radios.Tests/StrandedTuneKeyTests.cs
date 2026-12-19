@@ -1120,6 +1120,99 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(new[] { (episode, true) }, _unkeyed);
     }
 
+    // ---- a fresh TUNE source means TUNE was on THIS report (repair round 7, Codex's stranded recheck 6) ----
+
+    /// <summary>
+    /// Codex's replay: our tune up, then a whole line naming our handle
+    /// TRANSMITTING with the composite source MIC,SW. FlexLib's parser keeps
+    /// its older TUNE for a token it does not know. The tone's fall then
+    /// strands the key (the radio still names our handle transmitting, so the
+    /// warning and the Stop stand), but the radio never said TUNE for it, so
+    /// it is not unkeyed by itself. A line that says TUNE confirms it, once.
+    /// </summary>
+    [Fact]
+    public void Review6_CompositeRawSourceIsNotPositiveTune()
+    {
+        OurTuneUp();
+        Interlock("TRANSMITTING", Ours, "MIC,SW");
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);    // control: FlexLib's cache kept the older TUNE
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded, "our handle still transmitting with the tone down: the warning and the Stop");
+        Assert.True(Rig.TuneAskedOrUp);
+        Assert.Empty(_unkeying);
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Interlock("TRANSMITTING", Ours, "MIC,SW");           // a whole line again, still not TUNE: confirms nothing
+        Assert.True(Rig.TuneKeyStranded, "not withdrawn by a source FlexLib cannot read");
+        Assert.Empty(_unkeying);
+
+        Interlock("TRANSMITTING", Ours, "TUNE");             // the positive control: a line that says TUNE
+        Assert.Single(_unkeying);
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Interlock("TRANSMITTING", Ours, "TUNE");             // repeated: no second automatic unkey
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Single(_unkeying);
+    }
+
+    /// <summary>A held fall decided by a whole line naming our handle TRANSMITTING with a composite source: stranded, its warning and its Stop, but not unkeyed by itself.</summary>
+    [Fact]
+    public void A_held_fall_decided_on_a_composite_source_is_not_unkeyed_by_itself()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("PTT_REQUESTED");
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);                    // control: undecided
+        Interlock("TRANSMITTING", Ours, "MIC,SW");
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Empty(_unkeying);
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Interlock("TRANSMITTING", Ours, "TUNE");             // control: a line that says TUNE confirms it
+        Assert.Single(_unkeying);
+    }
+
+    /// <summary>The same for a whole line that carries no source at all: FlexLib keeps its TUNE, and the radio did not say it.</summary>
+    [Fact]
+    public void A_line_with_no_source_before_the_fall_is_not_positive_tune()
+    {
+        OurTuneUp();
+        Status("interlock tx_client_handle=" + Hex(Ours) + " state=TRANSMITTING reason=");
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
+        AnotherClientsRefusedUnkey();
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.Empty(_unkeying);
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>
+    /// After the automatic unkey is taken, a state-free interlock line names
+    /// a composite source. FlexLib's cache still reads TUNE, but the radio's
+    /// last word on the source is not TUNE, so the unkey's write sends nothing
+    /// and owes nothing; the strand, its warning and its Stop stand.
+    /// </summary>
+    [Fact]
+    public void A_state_free_line_naming_another_source_refuses_the_automatic_unkey()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.Single(_unkeying);                             // control: taken on a line that said TUNE
+        Status("interlock source=MIC,SW");
+        Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);    // control: the cache did not move
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.True(Rig.TuneAskedOrUp);
+    }
+
     /// <summary>
     /// A newer tune ON at its bytes is a write in its writer: until it
     /// returns, the watch decides nothing. Our key reported inside that
