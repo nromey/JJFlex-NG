@@ -2489,6 +2489,10 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [InlineData("StrandedTuneNotice.SayUnkeyOutcome(said);", 1)]
     [InlineData("if (e.Status == \"InProgress\") TuneToggleFollowsTheFlag();", 1)]   // an adopted late rise checks the button (repair round 6)
     [InlineData("(rig.TuneKeyStranded || rig.OurTuneToneUp)", 1)]
+    [InlineData("Tracing.TraceLine(rig.TuneKeyStranded", 1)]   // the trace says which (repair round 7)
+    [InlineData("? \"TuneToggle: our transmitter is still keyed by our tune without its tone (a stranded key); the Tune carrier button is checked\"", 1)]
+    [InlineData("TraceLine(\"TuneToggle: our transmitter is still keyed by our tune without its tone", 0)]   // never for both branches
+    [InlineData(": \"TuneToggle: our own tune's tone is up; the Tune carrier button is checked\"", 1)]
     [InlineData("RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;", 2)]
     [InlineData("if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))", 1)]
     [InlineData("Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),", 1)]

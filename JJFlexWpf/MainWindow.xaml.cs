@@ -8310,7 +8310,12 @@ public partial class MainWindow : UserControl
         else if (up == true && button.IsChecked != true && rig != null && (rig.TuneKeyStranded || rig.OurTuneToneUp))
         {
             button.IsChecked = true;
-            Tracing.TraceLine("TuneToggle: our transmitter is still keyed by our tune without its tone (a stranded key); the Tune carrier button is checked",
+            // Says which it was (#1452 repair round 7, Codex's stranded
+            // recheck 6): this line read "without its tone" on both branches,
+            // which was false whenever our own tone was up.
+            Tracing.TraceLine(rig.TuneKeyStranded
+                ? "TuneToggle: our transmitter is still keyed by our tune without its tone (a stranded key); the Tune carrier button is checked"
+                : "TuneToggle: our own tune's tone is up; the Tune carrier button is checked",
                 TraceLevel.Info);
         }
     }
