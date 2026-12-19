@@ -673,7 +673,9 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     three things and nothing else: the admission at the bytes, its outcome
     plumbing, and the optimistic setters' outcome. Repair round fifteen added
     two more under the same ruling: one grammar for stop and start, and each
-    send's outcome scoped to that send. Every line is comment-marked "JJFlex
+    send's outcome scoped to that send. Repair round seventeen added one more:
+    FlexLib marks a slice's and a transverter's lifetime boundary itself (see
+    "The lifetime boundary" below). Every line is comment-marked "JJFlex
     patch (MIGRATION.md item 35)". Numbered 35 because 34 was the last item on
     this branch.
     - **What it is.** Every command line FlexLib writes through its TCP or TLS
@@ -775,8 +777,9 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       line break inside it (after its own ending is taken off) is COMPOUND,
       and it is judged as a whole before any exemption, in the app's path and
       FlexLib's catch alike. While a check holds, a compound line goes only
-      when every command in it is a stop, urgent, unkey or neither; anything
-      else in it is refused. The reason: a stop is exempt because ending a
+      when every command in it is a stop (`CommandGrammar` classifies each
+      one as a stop); anything else in it is refused, whether or not the line
+      is urgent or an unkey (`CommandLine.GoesWhateverTheAnswer`). The reason: a stop is exempt because ending a
       carrier is always safe, and that never vouches for a second command
       written with it, so `cw key 0 ...\nC81|xmit 1` cannot ride the stop
       through. Outside a hold a compound line is never refused: the holder
@@ -804,8 +807,10 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       designation and band are unknown. FlexLib puts a new slice in its list
       with a `SliceList` property change (`Radio.AddSlice`) before
       `SliceAdded`, which waits for its panadapter, and the roster follows
-      both, so on a real radio only a tune written before FlexLib has heard of
-      the slice at all is refused.
+      both. Since round seventeen a slice in the roster is read only once its
+      first status has been applied, and never half way through a status (see
+      "The lifetime boundary" below), so a tune written before FlexLib has
+      applied the slice's first status is refused too.
     - **The evidence's lifetime (repair round sixteen, Codex's nineteenth
       recheck).** Round fifteen's rule above for a transverter missing from
       the roster read the connection's drive evidence by index alone, and
@@ -857,11 +862,89 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
         `ConnectionSync`; the question at the bytes takes no lock. So a claim's
         roster drops a removed transverter before the drive book reads the
         removal, and a drive reaching its bytes in between saw no transverter
-        and the dead word. The claim's `XvtrRemoved` handler therefore ends the
-        book's word for the index first; the book's own reading of the line is
-        then a no-op. The slice book needs no such step: a slice missing from
-        the roster is refused while held, and a stale word is one more conjunct
-        of the band gate.
+        and the dead word. Round sixteen ended the book's word from the claim's
+        `XvtrRemoved` handler; that closed the window only for subscribers
+        after the claim's, and the rig's own handler runs first (Codex's
+        twentieth recheck). Since round seventeen the word ends in FlexLib's
+        parse of the removal itself, and the claim's handler only refreshes
+        the roster (below). The slice book needs no such step: a slice missing
+        from the roster, or ended, is refused while held, and a stale word is
+        one more conjunct of the band gate.
+    - **The lifetime boundary (repair round seventeen, Codex's twentieth
+      recheck).** The check at the bytes reads the claim's rosters and the
+      evidence books lock-free, while FlexLib changes its lists and raises
+      its events in the middle of its own parse and the app's records catch
+      up afterwards. Two windows were proven: a new slice was published
+      (`SliceList`) before its first status was applied, reading as a receive
+      slice at 0 MHz, so a tune of any band passed; and a removed
+      transverter's word still authorised a drive in every `XvtrRemoved`
+      subscriber that ran before the claim's, the rig's own included. The
+      class, not the two instances, is closed by FlexLib marking the boundary
+      where it happens, and the app reading anything short of a settled,
+      living object as unknown, which is refused while held exactly like an
+      index the roster does not hold. Outside a hold nothing changes.
+      - **`Slice` (`Slice.cs`):** `StatusSequence` (odd while any status is
+        being applied, a seqlock), `StatusBeingApplied` (a count of the
+        statuses running, so a status applied from a subscriber inside
+        another, or on another thread, keeps it set), `FirstStatusPending`
+        (set by `Radio.ParseStatus` for a slice it is creating, BEFORE
+        `AddSlice` publishes it; cleared once its first status has been
+        applied, unless that line was a `waveform_status`, which the vendor
+        applies to no field), and
+        `LifeEnded` (set by `Radio.RemoveSlice` and `RemoveAllSlices` under
+        the list's lock BEFORE the slice leaves the list). The vendor's
+        `StatusUpdate` body is now `StatusUpdateCore`; `StatusUpdate` marks
+        the span around it and runs the vendor's readiness check
+        (`CheckReady`, which raises `SliceAdded`) after the span, as it
+        always ran last. A `waveform_status` line still skips the readiness
+        check, as the vendor's early `return` did.
+      - **`Xvtr` (`Xvtr.cs`):** `LifeEnded`, set (`EndLife`) by
+        `Radio.ParseStatus` the moment it parses `in_use=0` for an index it
+        holds, and by `Radio.RemoveXvtr` under the list's lock (`Disconnect`),
+        BEFORE the object leaves the list and before any `XvtrRemoved`
+        subscriber runs.
+      - **`Radio` (`Radio.cs`):** the static hook `XvtrLifeEnding`
+        (`Action<Radio, CommandConnection, int>`), told on the parsing thread
+        with the connection the status arrived on, right after the object is
+        ended and before it leaves the list, and also for an index the list
+        does not hold; a hook that throws is traced and never stops the
+        parse. The app's one registration
+        (`TransverterDriveEvidence.InstallLifetimeHook`, installed by
+        `InterlockReports.Watch` before the reader that feeds the book) ends
+        the drive book's word there (`TransverterDriveEvidence.Removed`). That
+        is the ONE place the word ends: the claim's `XvtrRemoved` handler no
+        longer ends it, and the book's own reading of `in_use=0` (`Received`)
+        is not a report and does nothing.
+      - **The app's reading.** `CheckPowerClaim.SettledRead` reads a slice
+        only when no status is being applied, its first status has been
+        applied and its life has not ended, and only if none of that changed
+        while it read, so every reading is one coherent status; it retries a
+        few times without yielding or waiting, and a status being applied on
+        the asking thread (a subscriber inside the parse) is refused. It is
+        used for the slice tune at the bytes
+        (`TransmitSliceTuneAtTheBytes`), the route slice's antenna and
+        designation, and every other slice's designation and owner in the
+        key's own pin question (`RouteRefusalNow`, `DesignationRefusalNow`).
+        `DriveFromRoster` skips an ended transverter, and while the roster
+        still holds one at the index it reads the index as unknown, not by
+        the book: the object is ended before its word is, so neither the dead
+        cache nor a word that has not ended yet can authorise. The route's
+        rules carry the route's slice object (`HoldRules.RouteObject`), so a
+        command to the route's index is the check's route only while that
+        object lives.
+      - **Noel's three conditions hold.** Nothing here takes a lock, waits or
+        speaks: the marks are a volatile flag and an interlocked counter, and
+        the reading is lock-free (guarantee 2). Every stop still goes
+        whatever the answer (guarantee 1), and a line refused for an unknown
+        object reaches its sender exactly as any other refusal (guarantee 3).
+      - **What an unknown object costs.** A tune or a drive written to a
+        slice or transverter whose status is mid-parse, or before its first
+        status, is refused while held; it is microseconds on the parse thread.
+        A key whose route slice, or any other slice, is mid-status at that
+        instant is refused too, the check's own key included: the conservative
+        direction. A first status read as the radio's word need not carry
+        `in_use=1` (FlexLib's own test for `SliceAdded`): another client's
+        slice is known from its first status line, whatever keys it carries.
     - **Each send's outcome belongs to that send (round fifteen).** Every
       write carries a ticket bound when it begins (`LineFor`, on the calling
       thread, before any await): the innermost sender scope if no line has
@@ -869,9 +952,15 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       only there, once. So a send nested in a pin's refusal or written
       callback, whether it opens its own scope or writes raw, can neither take
       nor overwrite its caller's result. `Radio.SendCommand` opens its scope
-      and closes it even if the write throws. A `WriteAsync` line's outcome
-      reaches its own watch from whichever thread finishes it, and never a
-      sender scope. The pin's callbacks mean what they meant: `OnWritten` runs
+      and closes it even if the write throws. The binding (`BindTicket`) does
+      not tell a synchronous write from an asynchronous one: a `WriteAsync`
+      line binds the innermost unclaimed sender scope on its calling thread,
+      if one is open, and its open first-line watches, like any other line,
+      and its outcome reaches them from whichever thread finishes it. So a
+      raw `WriteAsync` under a scope opened by hand and not yet claimed takes
+      that scope's first line. No FlexLib path does that today
+      (`WriteAsync` has no caller in FlexLib, and `Radio.SendCommand`'s
+      scope is claimed by its own write). The pin's callbacks mean what they meant: `OnWritten` runs
       when the writer returned.
     - **The guarantees, each pinned by a test.**
       1. An OFF is never stopped: an urgent write, an unkey of the caller's own
@@ -937,13 +1026,24 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       (`Radio.ParseStatus`, cases `xvtr` and `slice`); the evidence books
       read the same key (the transverter book by the same substring test, the
       slice book as a whole token of the status). A new removal signal (another key, a reply, a list
-      reset) must end the evidence too. (j) `Radio.RemoveXvtr` still raises
+      reset) must end the evidence too, and the object's life with it, at
+      the same point. (j) `Radio.RemoveXvtr` still raises
       `XvtrRemoved` synchronously, and `Radio.AddXvtr` still raises
       `XvtrAdded` after the new object's first status has been applied, so the
       roster and the evidence change on the same status line. If `Radio` ever
       stops subscribing to its transport before the app's readers do, the
-      parser-to-reader order above changes, and the claim's early end of the
-      drive book's word must be re-examined.
+      parser-to-reader order above changes; the drive book's word no longer
+      depends on it (it ends inside the parse), but the slice book's does.
+      (k) The lifetime boundary: `Radio.ParseStatus` still ends a
+      transverter's life and then tells `XvtrLifeEnding` BEFORE `RemoveXvtr`,
+      for every `in_use=0` line including an index it does not hold; still
+      marks a slice it creates `AwaitFirstStatus` BEFORE `AddSlice`;
+      `RemoveSlice`, `RemoveAllSlices` and `RemoveXvtr` still end the life
+      inside the list's lock before the removal; and every status reaches a
+      slice through `Slice.StatusUpdate`, never `StatusUpdateCore` directly.
+      A new way into a slice's or a transverter's list (another add, a reset,
+      a re-index such as `Slice.UpdateIndex`, which has no caller today) must
+      make the same marks, or the check reads a half-built object as known.
     - **Facts an upgrade must not lose** (recorded this round, true before it):
       - The FlexLib sequence number is not evidence of a write. `SendCommand`
         returns it whenever the line was not refused before its bytes,
@@ -977,7 +1077,10 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       rosters and outcome scoping in `CommandLineHoldTests.RoundFifteen.cs`,
       on the real TCP and TLS adapters; round sixteen's evidence lifetime,
       own record and unknown transverter, with Codex's nineteenth-recheck
-      probes, in `CommandLineHoldTests.RoundSixteen.cs`), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
+      probes, in `CommandLineHoldTests.RoundSixteen.cs`; round seventeen's
+      lifetime boundary, every window asked from a subscriber before the
+      claim, after it and from inside the parse, in both phases, with Codex's
+      twentieth-recheck probes, in `CommandLineHoldTests.RoundSeventeen.cs`), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
       `TransportWriteOrderTests` (the adapters' call sites), and
       `JJFlexWpf.Tests` `CheckPowerAcceptedBeforeKeyTests.LineHold.cs` (Codex's
       three histories).
