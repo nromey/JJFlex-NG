@@ -7865,6 +7865,8 @@ public partial class MainWindow : UserControl
         RigControl.TxTune = newState;
         // A new owner for what is said about this carrier (#1127, repair round 2).
         if (newState) TuneAnswers.Started("a new tune carrier was asked for");
+        // Nor is a Stop on an older stranded key still owed its feedback (#1452 repair round 8).
+        System.Threading.Interlocked.Exchange(ref _stopOnAStrand, null);
         // Plumbing only (#571, Astra B6): the carrier is RF, so the transmit
         // episode hears about it and an unheard off-air sentence is withdrawn
         // rather than replayed under it. The carrier is NOT held and keys
@@ -7927,12 +7929,36 @@ public partial class MainWindow : UserControl
         FlexBase? rig = RigControl;
         if (rig == null || !rig.TuneAskedOrUp) return false;
         float capturedSwr = rig.TuneCycleSettledComputedSwr;
+        // A Stop on a still-stranded key of ours (#1452 repair round 8,
+        // Codex's unasked recheck 7, B2): its forced off is asked at once, but
+        // only the radio reporting our key down ends the strand, so the button,
+        // the off tone and "Tune off" wait for that, and the stranded warning
+        // and the reminder stand. Read before the off is asked and recorded
+        // first, so the strand's end can never come between the ask and the
+        // record; a newer Stop replaces it, and an ordinary one clears it.
+        long strandEpisode = rig.TuneKeyStrandedEpisode;
+        var waiting = rig.TuneKeyStranded ? new StopOnAStrand(rig, strandEpisode, capturedSwr) : null;
+        System.Threading.Interlocked.Exchange(ref _stopOnAStrand, waiting);
         rig.TxTune = false;
         _pttController?.NoteTuneCarrier(false);
         _pttController?.NoteAtuTuning(false);   // the stop ends any ATU episode with it (batch 14 repair round 4)
         // A toggle press right behind this one is more of it: a start inside
         // the toggle's window is swallowed, which is the safe direction.
         _lastTuneToggleTicks = Environment.TickCount64;
+        if (waiting != null)
+        {
+            // The press has flipped the button; our transmitter is still keyed.
+            if (TuneToggleButton != null) TuneToggleButton.IsChecked = true;
+            Tracing.TraceLine("TuneToggle: Stop on stranded key " + strandEpisode
+                + "; the tune off is asked, and its feedback waits for the radio to report our key down", TraceLevel.Info);
+            // Ended between the read and the record: its fall found nothing waiting.
+            if (!rig.TuneKeyStranded || rig.TuneKeyStrandedEpisode != strandEpisode)
+            {
+                TuneToggleFollowsTheFlag();
+                StopOnAStrandEnded(waiting, "its strand ended as the Stop was asked");
+            }
+            return true;
+        }
         if (TuneToggleButton != null) TuneToggleButton.IsChecked = false;
         // The Ant Tune button's own label (batch 14 repair 2, #1144) comes
         // with TuneOffFeedback's end of cycle (#1193).
@@ -8125,6 +8151,42 @@ public partial class MainWindow : UserControl
         // press, and the button the press checked showed a carrier that was gone.
         // It reads the live state, so it runs for an old fall too.
         TuneToggleFollowsTheFlag();
+        // A Stop pressed on this stranded key gets its feedback now (#1452 repair round 8).
+        var stop = System.Threading.Volatile.Read(ref _stopOnAStrand);
+        if (stop != null && episode != 0 && stop.Episode == episode) StopOnAStrandEnded(stop, "its strand's fall");
+    }
+
+    /// <summary>A Stop pressed on a still-stranded key of ours (#1452 repair round 8): what its feedback waits for, and the SWR latched at the press.</summary>
+    private sealed record StopOnAStrand(FlexBase Rig, long Episode, float CapturedSwr);
+
+    /// <summary>The Stop on a stranded key still waiting for the radio to report the key down (#1452 repair round 8); null when none.</summary>
+    private StopOnAStrand? _stopOnAStrand;
+
+    /// <summary>
+    /// The stranded key a Stop was pressed on has ended (#1452 repair round 8,
+    /// Codex's unasked recheck 7, B2): taken once. When the radio reported our
+    /// key down, the Stop's ordinary feedback (the off tone, "Tune off", the
+    /// SWR) is given now, on the button's thread. Any other end (the
+    /// connection went, the tone came back, its source was not a tune) is
+    /// not the Stop taking: nothing is said for it, and the button follows
+    /// the flag.
+    /// </summary>
+    private void StopOnAStrandEnded(StopOnAStrand stop, string why)
+    {
+        if (System.Threading.Interlocked.CompareExchange(ref _stopOnAStrand, null, stop) != stop) return;
+        bool down = ReferenceEquals(RigControl, stop.Rig) && stop.Rig.TuneKeyStrandedLetGo(stop.Episode);
+        Tracing.TraceLine("TuneToggle: the Stop on stranded key " + stop.Episode + " - " + why + "; "
+            + (down ? "the radio reported our key down, so its feedback is given now" : "not ended by the radio reporting our key down; nothing said for it"),
+            TraceLevel.Info);
+        if (!down) return;
+        Action give = () =>
+        {
+            try { TuneOffFeedback(stop.CapturedSwr); }
+            catch (Exception ex) { Tracing.TraceLine("TuneToggle: the stranded Stop's feedback threw: " + ex.Message, TraceLevel.Error); }
+        };
+        Dispatcher? dispatcher = TuneToggleButton?.Dispatcher ?? Dispatcher;   // null only in a test's uninitialized window
+        if (dispatcher == null || dispatcher.CheckAccess()) give();
+        else dispatcher.BeginInvoke(give);
     }
 
     /// <summary>
@@ -8258,6 +8320,8 @@ public partial class MainWindow : UserControl
             _strandedTuneSay = null;
         }
         _strandedTuneNotice?.End(why);   // null only in a test's uninitialized window
+        // A teardown is not the radio letting go: a Stop waiting on a stranded key says nothing for it (#1452 repair round 8).
+        System.Threading.Interlocked.Exchange(ref _stopOnAStrand, null);
     }
 
     /// <summary>

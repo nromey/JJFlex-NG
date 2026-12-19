@@ -448,6 +448,20 @@ public partial class FlexBase
     public long TuneKeyStrandedEpisode => Interlocked.Read(ref _strandedTuneEpisodes);
 
     /// <summary>
+    /// Stranded key <paramref name="episode"/> ended with the radio reporting
+    /// our key down (#1452 repair round 8, Codex's unasked recheck 7, B2): its
+    /// interlock left the keyed states, or named another client as the one
+    /// transmitting. False for a strand that ended any other way (the
+    /// connection went, the tone came back, its source was not a tune, a newer
+    /// tune ON of ours), and while it is still up. A Stop pressed on a stranded
+    /// key gives its feedback only on this.
+    /// </summary>
+    public bool TuneKeyStrandedLetGo(long episode) => episode != 0 && Interlocked.Read(ref _strandedKeyDownEpisode) == episode;
+
+    /// <summary>The last stranded key whose end was the radio reporting our key down (repair round 8); 0 before the first.</summary>
+    private long _strandedKeyDownEpisode;
+
+    /// <summary>
     /// A stranded key was recognised (#1452), with its episode number. Raised
     /// once per stranded key, on FlexLib's read loop, so a subscriber must
     /// not wait.
@@ -1440,6 +1454,11 @@ public partial class FlexBase
         else if (outcome == "StrandedKeyEnded")
             Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended with the interlock " + stranded.Radio.InterlockState
                 + "; not told as the automatic unkey taking", TraceLevel.Info);
+        // The radio reported our key down (repair round 8): recorded before
+        // the end and the fall are raised, so a Stop waiting on this key reads
+        // it there.
+        if (outcome is "StrandedKeyEnded" or "StrandedKeyAnotherClient")
+            Interlocked.Exchange(ref _strandedKeyDownEpisode, stranded.Episode);
         RaiseTuneKeyStrandedEnded(stranded.Episode);
         // Its own ON's provenance and request only (repair round 4), and its
         // own episode on the fall (repair round 5).
