@@ -652,7 +652,10 @@ namespace Radios
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine("TransmitKillSwitch: COULD NOT UNKEY the " + carrier
+                // Deferred, stamped when queued: the caller goes straight on
+                // to the other carrier, and a stalled trace listener must not
+                // hold that drop back.
+                Tracing.TraceLineDeferred("TransmitKillSwitch: COULD NOT UNKEY the " + carrier
                                   + " carrier — " + ex.Message, TraceLevel.Error);
             }
         }

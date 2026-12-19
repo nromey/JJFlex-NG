@@ -966,7 +966,11 @@ namespace JJFlexWpf
             FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
 
-            Tracing.TraceLine("PTT: HARD KILL requested by " + source
+            // Deferred, stamped when queued: a stalled trace listener or disk
+            // must not stand between a kill and the carrier-off below. The
+            // watchdog calls this from the thread pool when the UI thread is
+            // not answering, and that is exactly when nothing may wait.
+            Tracing.TraceLineDeferred("PTT: HARD KILL requested by " + source
                               + " (controller state " + State + ")", TraceLevel.Warning);
 
             // 1. RF off, here, now. Independently, so a throw on one carrier
@@ -1018,7 +1022,9 @@ namespace JJFlexWpf
         {
             FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
-            Tracing.TraceLine("PTT: carrier dropped without waiting, by " + source
+            // Deferred, stamped when queued: this is the drop for a caller that
+            // must not wait, so it does not wait on the trace listener either.
+            Tracing.TraceLineDeferred("PTT: carrier dropped without waiting, by " + source
                               + " (controller state " + State + ")", TraceLevel.Warning);
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);
