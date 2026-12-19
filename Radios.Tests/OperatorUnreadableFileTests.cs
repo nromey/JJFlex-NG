@@ -42,11 +42,15 @@ namespace Radios.Tests
         private readonly string _base = Path.Combine(Path.GetTempPath(), "jjf-opunread-" + Guid.NewGuid().ToString("N"));
         private string OpsDir => Path.Combine(_base, "Operators");
         private readonly List<FileStream> _held = new();
+        // An error box the store would show (a write failure that is not
+        // read-only goes to Tracing.ErrMessageTrace) is recorded, never shown.
+        private readonly IDisposable _errorBoxes = JJTrace.Tracing.HoldErrorBoxesForTests();
 
         public OperatorUnreadableFileTests() => Directory.CreateDirectory(OpsDir);
 
         public void Dispose()
         {
+            _errorBoxes.Dispose();
             foreach (var h in _held) h.Dispose();
             try
             {

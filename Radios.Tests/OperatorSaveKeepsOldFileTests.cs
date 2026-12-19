@@ -29,11 +29,15 @@ namespace Radios.Tests
         // own, so a test can also load the folder as PersonalData (#1254).
         private readonly string _base = Path.Combine(Path.GetTempPath(), "jjf-opsave-" + Guid.NewGuid().ToString("N"));
         private string _dir => Path.Combine(_base, "Operators");
+        // An error box the store would show (a write failure that is not
+        // read-only goes to Tracing.ErrMessageTrace) is recorded, never shown.
+        private readonly IDisposable _errorBoxes = JJTrace.Tracing.HoldErrorBoxesForTests();
 
         public OperatorSaveKeepsOldFileTests() => Directory.CreateDirectory(_dir);
 
         public void Dispose()
         {
+            _errorBoxes.Dispose();
             try
             {
                 foreach (string f in Directory.GetFiles(_base, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
