@@ -1552,7 +1552,10 @@ namespace Radios.ChainChecks
         private static bool CallsignMissingSilently(FlexBase rig)
         {
             if (rig == null) return false;
-            try { return rig.OperatorCallsignMissing; } catch { return false; }
+            // A question that cannot be answered refuses (#1407): this stops
+            // a keying stage, so the safe failure is "missing", as the
+            // doors' own catch (ZeroPowerDoors) and CallsignMissing's do.
+            try { return rig.OperatorCallsignMissing; } catch { return true; }
         }
 
         private static bool HeldSilently()

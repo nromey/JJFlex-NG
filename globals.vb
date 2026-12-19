@@ -2947,6 +2947,11 @@ Module globals
 
         ' Load operator and rig data.
         Operators = New PersonalData(BaseConfigDir)
+        ' The microphone hold reads the operator's callsign at each notice, on
+        ' the thread that changed the list, never on the audio thread (#1407).
+        ' Handed in HERE, once the list exists: handing it in takes the first
+        ' reading, and every later notice the list raises takes another.
+        Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign
         ' There must be a default operator!
         ' #1306: remembered so the no-callsign reminder is not shown on the
         ' launch that has just been through the operator form, which asks.

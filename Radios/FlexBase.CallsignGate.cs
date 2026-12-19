@@ -107,8 +107,10 @@ namespace Radios
                 _callsignCheckOn = value;
                 // Every rig's microphone hold follows the switch (#1385). Told on
                 // every write, not only a change: a write is rare and cheap, and
-                // a missed notice would leave a hold standing.
-                NoteTransmitRefusalMayHaveChanged();
+                // a missed notice would leave a hold standing. Not a callsign
+                // reading (#1407): the switch cannot change the callsign, and
+                // this setter is written from more than one place.
+                NoteCallsignCheckChanged();
             }
         }
 

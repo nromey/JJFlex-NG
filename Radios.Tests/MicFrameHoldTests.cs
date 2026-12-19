@@ -40,18 +40,23 @@ public sealed class MicFrameHoldTests : IDisposable
     private const string FakeCall = "N0CALL";
     private static readonly byte[] Frame = MicHoldStation.Frame;
 
-    /// <summary>A rig whose callsign is <see cref="Call"/>, counting its reads.</summary>
-    private sealed class Station : MicHoldStation
+    /// <summary>A rig whose callsign is <see cref="Call"/>, counting its reads
+    /// and the thread of each.</summary>
+    /// <remarks>A primary constructor, so <see cref="Call"/> holds the starting
+    /// callsign BEFORE the base constructor hands the source in and takes the
+    /// first reading (#1407).</remarks>
+    private sealed class Station(string call = "", bool provider = true, bool handSourceIn = true)
+        : MicHoldStation(null, provider, handSourceIn)
     {
-        internal string Call = "";
+        internal string Call = call;
         internal int CallsignReads;
+        internal readonly System.Collections.Generic.List<int> ReadThreads = new();
         internal Func<int, string>? OnRead;
-
-        internal Station(bool provider = true) : base(null, provider) { }
 
         protected override string ReadCallsign()
         {
             CallsignReads++;
+            ReadThreads.Add(Environment.CurrentManagedThreadId);
             return OnRead != null ? OnRead(CallsignReads) : Call;
         }
     }
@@ -69,7 +74,7 @@ public sealed class MicFrameHoldTests : IDisposable
     [Fact]
     public void Control_with_a_callsign_every_microphone_frame_reaches_the_radio()
     {
-        using var s = new Station { Call = FakeCall };
+        using var s = new Station(FakeCall);
         s.Send(10);
         Assert.Equal(10 * Frame.Length, s.BytesToRadio);
     }
@@ -89,6 +94,66 @@ public sealed class MicFrameHoldTests : IDisposable
         using var s = new Station(provider: false);
         s.Send(10);
         Assert.Equal(10 * Frame.Length, s.BytesToRadio);
+    }
+
+    [Fact]
+    public void With_a_gate_installed_but_no_callsign_source_handed_in_the_microphone_is_held()
+    {
+        // #1407: nothing to read reads as missing, the hold's safe side. The
+        // control is the test above it with a callsign: the same station with
+        // the source handed in and a callsign sends every frame.
+        var was = FlexBase.MicHoldCallsignSource;
+        FlexBase.MicHoldCallsignSource = null;
+        try
+        {
+            using var s = new Station(FakeCall, handSourceIn: false);
+            s.Send(10);
+            Assert.Equal(0, s.BytesToRadio);
+            Assert.Equal(0, s.CallsignReads);
+        }
+        finally { FlexBase.MicHoldCallsignSource = was; }
+    }
+
+    [Fact]
+    public void A_callsign_reading_that_throws_holds_the_microphone_until_a_reading_succeeds()
+    {
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, s.SendAndCount(5));   // positive control: admitted with a callsign
+
+        s.OnRead = n => throw new ArgumentOutOfRangeException("index", "the list changed under the read");
+        FlexBase.NoteTransmitRefusalMayHaveChanged();
+        Assert.Equal(0, s.SendAndCount(5));                  // unreadable reads as missing: held
+
+        s.OnRead = null;
+        FlexBase.NoteTransmitRefusalMayHaveChanged();
+        Assert.Equal(5 * Frame.Length, s.SendAndCount(5));   // a reading that succeeds lets it through again
+    }
+
+    [Fact]
+    public void The_send_never_reads_the_callsign_on_its_own_thread()
+    {
+        // #1407: the audio thread reads one flag the last notice left; the
+        // callsign itself is read only on the thread that raised the notice.
+        using var s = new Station();
+        int testThread = Environment.CurrentManagedThreadId;
+
+        int SendOnAnotherThread()
+        {
+            int bytes = -1;
+            var audio = new System.Threading.Thread(() => bytes = s.SendAndCount(5));
+            audio.Start();
+            audio.Join();
+            return bytes;
+        }
+
+        FlexBase.NoteTransmitRefusalMayHaveChanged();
+        Assert.Equal(0, SendOnAnotherThread());                   // held: no callsign
+        s.Call = FakeCall;
+        FlexBase.NoteTransmitRefusalMayHaveChanged();
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread());    // admitted: the notice's reading reached the send
+
+        Assert.Equal(3, s.CallsignReads);                         // handed in, then two notices; no read per send
+        Assert.All(s.ReadThreads, t => Assert.Equal(testThread, t));
     }
 
     // ── Release, with no reconnect ──────────────────────────────────────
@@ -141,6 +206,7 @@ public sealed class MicFrameHoldTests : IDisposable
     public void The_callsign_is_read_once_per_notice_not_once_per_frame()
     {
         using var s = new Station();
+        Assert.Equal(1, s.CallsignReads);   // handing the source in takes the first reading
         s.Send(50);
         Assert.Equal(1, s.CallsignReads);
         FlexBase.NoteTransmitRefusalMayHaveChanged();
@@ -149,24 +215,26 @@ public sealed class MicFrameHoldTests : IDisposable
     }
 
     [Fact]
-    public void A_notice_that_lands_while_the_hold_is_worked_out_makes_the_next_frame_work_it_out_again()
+    public void A_reading_overtaken_by_a_later_notice_never_puts_the_older_answer_back()
     {
-        // The lost-notice race (the Opus check's N1): the operator saves a
-        // callsign at the very moment the audio thread is reading the old,
-        // blank one. That read must not swallow the notice, or the stale
-        // answer would stand until some later, unrelated notice.
+        // The lost-notice race (the Opus check's N1), where the reading now
+        // lives (#1407): the operator saves a callsign while an earlier
+        // notice's reading is still in progress and has seen the old, blank
+        // one. The later reading lands first; the earlier one, finishing
+        // after it, must not overwrite it, or the stale answer would stand
+        // until some later, unrelated notice.
         using var s = new Station();
         s.OnRead = n =>
         {
-            if (n != 1) return s.Call;
-            s.Call = FakeCall;                          // the save lands...
-            FlexBase.NoteTransmitRefusalMayHaveChanged(); // ...and says so
-            return "";                                  // but this read saw the old value
+            if (n != 2) return s.Call;
+            s.Call = FakeCall;                            // the save lands...
+            FlexBase.NoteTransmitRefusalMayHaveChanged(); // ...and says so, reading FakeCall
+            return "";                                    // but this earlier reading saw the old value
         };
 
-        Assert.Equal(0, s.SendAndCount(1));             // worked out on the stale read: held
-        Assert.Equal(5 * Frame.Length, s.SendAndCount(5)); // the next frame works it out again
-        Assert.Equal(2, s.CallsignReads);
+        FlexBase.NoteTransmitRefusalMayHaveChanged();
+        Assert.Equal(3, s.CallsignReads);                   // positive control: both readings ran, nested
+        Assert.Equal(5 * Frame.Length, s.SendAndCount(5));  // the later reading stands: admitted
     }
 
     // ── Only the microphone's frames ────────────────────────────────────
@@ -246,6 +314,45 @@ public sealed class MicFrameHoldTests : IDisposable
     }
 
     [Fact]
+    public void The_application_hands_the_hold_its_callsign_source_once_the_operator_list_exists()
+    {
+        // #1407: the same reading the doors use, handed in right after the
+        // list is built, so every notice the list raises can read it.
+        string globals = Source("globals.vb");
+        int built = globals.IndexOf("Operators = New PersonalData(BaseConfigDir)", StringComparison.Ordinal);
+        int handed = globals.IndexOf("Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign", StringComparison.Ordinal);
+        Assert.True(built > 0, "positive control: the operator list is built in globals.vb");
+        Assert.True(handed > built, "the callsign source must be handed in after the operator list exists");
+        Assert.Equal(1, Regex.Matches(globals, @"MicHoldCallsignSource\s*=").Count);
+    }
+
+    [Fact]
+    public void The_hold_itself_never_asks_the_operator_list_or_the_rigs_provider_for_the_callsign()
+    {
+        string hold = Source("Radios", "FlexBase.MicFrameHold.cs");
+        Match reason = Regex.Match(hold, @"internal string MicHoldReason\(\)\s*\{(?<body>.*?)\n        \}", RegexOptions.Singleline);
+        Assert.True(reason.Success, "positive control: MicHoldReason was found");
+        string body = Regex.Replace(reason.Groups["body"].Value, @"//[^\n]*", "");
+        Assert.DoesNotContain("OperatorCallsignMissing", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("CallsignMissing(", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetOperatorCallsign(", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetOperatorCallsign?.Invoke", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_Fix_tools_quiet_callsign_question_refuses_when_it_cannot_be_answered()
+    {
+        // #1407: its catch said "a callsign is present", the sending side.
+        // OperatorCallsignMissing does not throw today, so no behaviour test
+        // can reach this catch; the line is pinned instead.
+        string fixer = Source("Radios", "ChainChecks", "FixerTransmitAudioBoundary.cs");
+        Match quiet = Regex.Match(fixer, @"private static bool CallsignMissingSilently\(FlexBase rig\)\s*\{(?<body>.*?)\n        \}", RegexOptions.Singleline);
+        Assert.True(quiet.Success, "positive control: CallsignMissingSilently was found");
+        string body = Regex.Replace(quiet.Groups["body"].Value, @"//[^\n]*", "");
+        Assert.Contains("try { return rig.OperatorCallsignMissing; } catch { return true; }", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_operator_list_tells_the_hold_when_the_operator_changes_or_is_edited()
     {
         string data = Source("PersonalData.vb");
@@ -276,15 +383,26 @@ internal class MicHoldStation : IDisposable
     internal readonly TXRemoteAudioStream Tx = new TXRemoteAudioStream(null);
     private readonly Func<string>? _callsign;
     private readonly Action<byte[]> _send;
+    private readonly bool _handedSourceIn;
+    private readonly Func<string>? _sourceBefore;
 
     /// <param name="callsign">Where the operator's callsign is read, or null to
     /// use <see cref="ReadCallsign"/>.</param>
     /// <param name="provider">False: no callsign provider installed at all.</param>
-    internal MicHoldStation(Func<string>? callsign, bool provider = true)
+    /// <param name="handSourceIn">Also hand the same reading to the hold as
+    /// <see cref="FlexBase.MicHoldCallsignSource"/>, as the application does at
+    /// start (#1407), which takes the first reading; put back on dispose.</param>
+    internal MicHoldStation(Func<string>? callsign, bool provider = true, bool handSourceIn = true)
     {
         _callsign = callsign;
         var parms = new FlexBase.OpenParms { ProgramName = "JJFlexTests", StationName = "MicFrameHold" };
         if (provider) parms.GetOperatorCallsign = () => _callsign != null ? _callsign() : ReadCallsign();
+        if (provider && handSourceIn)
+        {
+            _handedSourceIn = true;
+            _sourceBefore = FlexBase.MicHoldCallsignSource;
+            FlexBase.MicHoldCallsignSource = parms.GetOperatorCallsign;
+        }
         Rig = new FlexBase(parms);
         typeof(FlexBase).GetField("opusInputChannel", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(Rig, new FlexBase.audioChannelData(Tx, "MicHoldStation"));
@@ -324,5 +442,9 @@ internal class MicHoldStation : IDisposable
         (int)typeof(FlexBase).GetField("_transmitRefusalNotices", BindingFlags.Static | BindingFlags.NonPublic)!
             .GetValue(null)!;
 
-    public void Dispose() => Rig.Dispose();
+    public void Dispose()
+    {
+        Rig.Dispose();
+        if (_handedSourceIn) FlexBase.MicHoldCallsignSource = _sourceBefore;
+    }
 }
