@@ -3809,7 +3809,10 @@ namespace Flex.Smoothlake.FlexLib
                         if (add_slice)
                             AddSlice(slc);
 
-                        slc.StatusUpdate(update);
+                        // JJFlex patch (MIGRATION.md item 35, repair round
+                        // eighteen): the radio's own line, so the safety fields
+                        // it carries become positive evidence once applied.
+                        slc.StatusUpdateFromRadio(update);
                         break;
                     }
 

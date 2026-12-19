@@ -597,7 +597,10 @@ public sealed class CheckRouteClaimTests : IDisposable
         using var r = new RouteRadio("AU-520");
         Assert.True(await r.OffAir());
         var claim = r.Rig.LoopbackPowerClaim;
-        r.C.F.Vendor.Status("slice 7 client_handle=0x" + OtherClient.ToString("X8") + " RF_frequency=7.100000 mode=LSB");
+        // tx=0 said outright (repair round eighteen): a designation the radio
+        // never reported is unknown, and refuses the key, as a real slice's
+        // full status never leaves it.
+        r.C.F.Vendor.Status("slice 7 client_handle=0x" + OtherClient.ToString("X8") + " tx=0 RF_frequency=7.100000 mode=LSB");
         Assert.True(r.Keys(claim, afterAdmission: () => r.C.F.Vendor.Status("slice 7 tx=1")));
     }
 

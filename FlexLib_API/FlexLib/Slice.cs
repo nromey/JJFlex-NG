@@ -32,6 +32,25 @@ namespace Flex.Smoothlake.FlexLib
         Fast
     }
 
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round eighteen): a slice's
+    /// safety fields, as positive evidence that the radio reported each key in
+    /// the object's life (<see cref="Slice.Reported"/>).
+    /// </summary>
+    [Flags]
+    public enum SliceReported
+    {
+        None = 0,
+        /// <summary>The transmit designation (<c>tx</c>).</summary>
+        Designation = 1,
+        /// <summary>The frequency (<c>RF_frequency</c>).</summary>
+        Frequency = 2,
+        /// <summary>The transmit antenna (<c>txant</c>).</summary>
+        TransmitAntenna = 4,
+        /// <summary>The owning client (<c>client_handle</c>).</summary>
+        Owner = 8,
+    }
+
     public class Slice : ObservableObject
     {
         private Radio _radio;
@@ -2113,17 +2132,87 @@ namespace Flex.Smoothlake.FlexLib
         internal void AwaitFirstStatus() => _firstStatusPending = true;   // JJFlex patch (MIGRATION.md item 35)
         internal void EndLife() => _lifeEnded = true;                     // JJFlex patch (MIGRATION.md item 35)
 
-        public void StatusUpdate(string s)
+        // JJFlex patch (MIGRATION.md item 35, repair round eighteen): which of
+        // the safety fields the radio has positively reported in THIS object's
+        // life. A field holds FlexLib's default (receive, 0 MHz, no antenna,
+        // owner 0) until the radio reports its key, and the radio's first line
+        // for a slice is often partial (the 8600's first slice 0 line carried
+        // mode, filter and AGC only; the full line came 19 ms later), so neither
+        // "a first status was applied" nor "the parse returned" says a field is
+        // known. A bit is set only from the keys parsed out of a line FlexLib's
+        // parser delivered (StatusUpdateFromRadio) and fully applied; a line a
+        // subscriber interrupted clears the bits of every field it carried,
+        // whatever its source, because the object may hold any mix of its old
+        // and new values for them. Optimistic setters (TXAnt, IsTransmitSlice,
+        // Freq's after-write cache), AcceptTuneReply and a status applied by a
+        // caller outside the parser (StatusUpdate) never set a bit. Changed only
+        // inside the sequence's odd span, so a settled reading sees the bits
+        // and the fields of one status. A new object starts with none.
+        private int _reported;
+        /// <summary>JJFlex patch (MIGRATION.md item 35): the safety fields the radio has positively reported in this object's life.</summary>
+        public SliceReported Reported => (SliceReported)System.Threading.Volatile.Read(ref _reported);
+
+        /// <summary>
+        /// JJFlex patch (MIGRATION.md item 35): the safety fields a status line
+        /// carries, read exactly as <see cref="StatusUpdateCore"/> reads them (the
+        /// same split, the same key match, the same validity tests, and nothing
+        /// after a <c>waveform_status</c> word, where the vendor stops).
+        /// </summary>
+        internal static SliceReported ReportedBy(string s)
         {
-            // JJFlex patch (MIGRATION.md item 35, repair round seventeen): the
-            // status is applied inside the sequence's odd span; the readiness
-            // check runs after it, as it always ran last.
+            var carried = SliceReported.None;
+            if (string.IsNullOrEmpty(s)) return carried;
+            foreach (string kv in s.Split(' '))
+            {
+                if (kv.StartsWith("waveform_status")) break;
+                string[] tokens = kv.Split('=');
+                if (tokens.Length != 2) continue;
+                string value = tokens[1];
+                switch (tokens[0].ToLower())
+                {
+                    case "tx":
+                        if (uint.TryParse(value, out uint tx) && tx <= 1) carried |= SliceReported.Designation;
+                        break;
+                    case "rf_frequency":
+                        if (StringHelper.TryParseDouble(value, out _)) carried |= SliceReported.Frequency;
+                        break;
+                    case "txant":
+                        carried |= SliceReported.TransmitAntenna;
+                        break;
+                    case "client_handle":
+                        if (StringHelper.TryParseInteger(value, out uint _)) carried |= SliceReported.Owner;
+                        break;
+                }
+            }
+            return carried;
+        }
+
+        /// <summary>JJFlex patch (MIGRATION.md item 35): a status line FlexLib's parser received from the radio (Radio.ParseStatus).</summary>
+        internal void StatusUpdateFromRadio(string s) => ApplyStatus(s, fromRadio: true);
+
+        public void StatusUpdate(string s) => ApplyStatus(s, fromRadio: false);   // JJFlex patch (MIGRATION.md item 35)
+
+        private void ApplyStatus(string s, bool fromRadio)
+        {
+            // JJFlex patch (MIGRATION.md item 35, repair rounds seventeen and
+            // eighteen): the status is applied inside the sequence's odd span;
+            // the readiness check runs after it, as it always ran last. The
+            // positive evidence changes inside the span too: the fields the line
+            // carries become known only once the whole line has been applied
+            // (and only for a line from the radio), and become unknown if it was
+            // interrupted part-way.
+            var carried = ReportedBy(s);
             if (System.Threading.Interlocked.Increment(ref _statusDepth) == 1)
                 System.Threading.Interlocked.Increment(ref _statusSequence);
-            bool checkReady = false;
-            try { checkReady = StatusUpdateCore(s); }
+            bool checkReady = false, applied = false;
+            try { checkReady = StatusUpdateCore(s); applied = true; }
             finally
             {
+                if (carried != SliceReported.None)
+                {
+                    if (!applied) System.Threading.Interlocked.And(ref _reported, ~(int)carried);
+                    else if (fromRadio) System.Threading.Interlocked.Or(ref _reported, (int)carried);
+                }
                 if (checkReady) _firstStatusPending = false;
                 if (System.Threading.Interlocked.Decrement(ref _statusDepth) == 0)
                     System.Threading.Interlocked.Increment(ref _statusSequence);

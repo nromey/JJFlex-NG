@@ -499,10 +499,11 @@ public sealed partial class CommandLineHoldTests
 
     // ── The same mistake looked for in the slice and recall evidence ────────
 
-    /// <summary>Slice 6 created at 14.1 MHz and made the transmit slice in FlexLib's view.</summary>
+    /// <summary>Slice 6 created at 14.1 MHz and made the transmit slice in FlexLib's view. Its status says tx=0
+    /// outright (repair round eighteen), so its designation is the radio's reported word before FlexLib's view moves.</summary>
     private static Slice TransmitSliceSix(RadioCase c)
     {
-        c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB");
+        c.F.Vendor.Status("slice 6 in_use=1 RF_frequency=14.100000 mode=USB tx=0");
         var six = c.F.Vendor.Radio.SliceList.Single(s => s.Index == 6);
         typeof(Slice).GetField("_isTransmitSlice", Any)!.SetValue(six, true);
         return six;
