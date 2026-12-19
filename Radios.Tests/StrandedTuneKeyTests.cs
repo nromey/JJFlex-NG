@@ -2194,6 +2194,42 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>
+    /// Codex's replay (unasked recheck 8, noted): our key stranded and its
+    /// automatic off written, then the operator's Stop asked and still queued
+    /// when the same radio reconnects; the rig forgets its tune writes, and the
+    /// new connection reports our handle keyed on the microphone. Round 8's
+    /// Stop on a strand wrote to whatever connection was current when it ran,
+    /// so it went out on the new link over a key that was not its own. Now it
+    /// keeps the connection captured when it was asked, and the changed one
+    /// takes nothing. "same link" is Codex's control: the Stop, run on the link
+    /// it was asked on, is the second off.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Review8_QueuedStrandStopKeepsItsConnection(bool reconnect)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: the automatic off, once
+        Assert.True(Rig.TuneKeyStranded, "control: the radio has not let go");
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the operator's Stop, asked and not yet run
+        Assert.True(Rig.q.Count > 0, "control: the Stop is queued");
+        if (reconnect)
+        {
+            var before = _c.F.Vendor.Radio.CurrentCommandConnection;
+            _c.F.Vendor.Transport.Reconnect();
+            Assert.NotSame(before, _c.F.Vendor.Radio.CurrentCommandConnection);
+            typeof(FlexBase).GetMethod("ForgetTuneWrites", Any)!.Invoke(Rig, null);
+            Assert.False(Rig.TuneKeyStranded, "control: the connection's end ended the strand");
+            Interlock("TRANSMITTING", Ours, "MIC");            // our handle keyed on the new link, the microphone
+        }
+        Drain();
+        Assert.Equal(reconnect ? 1 : 2, Sent("transmit tune 0"));
+    }
+
+    /// <summary>
     /// Codex's replay: another station's key between the two items ends our
     /// strand. The automatic unkey was a decision about that strand, not a
     /// debt: nothing is sent while their key is up, and nothing after the

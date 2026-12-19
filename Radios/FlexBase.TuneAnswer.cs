@@ -435,7 +435,12 @@ namespace Radios
                             // Unconditional: a safety stop never asks. A link that is down takes nothing; the cache falls.
                             else radio.TXTune = false;
                         }
-                        else OwnTuneOff(radio, radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite, stopOnAStrand: stopOnAStrand);
+                        // A Stop on a strand keeps the connection it was asked
+                        // on (#1452 repair round 9, Codex's unasked recheck 8):
+                        // run after a reconnect, it went out on the new link
+                        // over a key that was not its own. Every other own off
+                        // is unchanged.
+                        else OwnTuneOff(radio, stopOnAStrand ? connection : radio.CurrentCommandConnection, what, gen, tuneOffFor, askedAtThisWrite, stopOnAStrand: stopOnAStrand);
                     }
                     if (latest) _tuneOnQueued = false;
                 }
