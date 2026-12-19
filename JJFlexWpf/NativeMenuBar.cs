@@ -4325,18 +4325,7 @@ public class NativeMenuBar : IDisposable
             {
                 if (bandIdx < 0 || bandIdx >= listedBands.Length) return null;
                 var band = listedBands[bandIdx];
-                bool haveLicense = licenseIdx > 0;
-                bool haveMode = modeIdx > 0 && modeIdx < listedModes.Length;
-                Bands.BandItem result;
-                if (haveLicense && haveMode)
-                    result = Bands.Query(band, (Bands.Licenses)licenseIdx, listedModes[modeIdx]);
-                else if (haveLicense)
-                    result = Bands.Query(band, (Bands.Licenses)licenseIdx);
-                else if (haveMode)
-                    result = Bands.Query(band, listedModes[modeIdx]);
-                else
-                    result = Bands.Query(band);
-                return result == null ? "No band plan entry found." : FormatBandPlan(result);
+                return BandPlanResult(band, licenseIdx, modeIdx);
             }
         };
         dialog.ShowDialog();
@@ -4350,6 +4339,28 @@ public class NativeMenuBar : IDisposable
     /// </summary>
     internal static readonly Bands.Modes[] BandPlanModeChoices = Enum.GetValues<Bands.Modes>()
         .Where(m => m is not (Bands.Modes.USB or Bands.Modes.SSB)).ToArray();
+
+    /// <summary>
+    /// The Band Plans result for <paramref name="band"/>, with the licence and
+    /// mode pickers at the given positions (0 is "All"). The mode position is
+    /// mapped through <see cref="BandPlanModeChoices"/> (#1393), never cast.
+    /// </summary>
+    internal static string BandPlanResult(Bands.BandNames band, int licenseIdx, int modeIdx)
+    {
+        var listedModes = BandPlanModeChoices;
+        bool haveLicense = licenseIdx > 0;
+        bool haveMode = modeIdx > 0 && modeIdx < listedModes.Length;
+        Bands.BandItem result;
+        if (haveLicense && haveMode)
+            result = Bands.Query(band, (Bands.Licenses)licenseIdx, listedModes[modeIdx]);
+        else if (haveLicense)
+            result = Bands.Query(band, (Bands.Licenses)licenseIdx);
+        else if (haveMode)
+            result = Bands.Query(band, listedModes[modeIdx]);
+        else
+            result = Bands.Query(band);
+        return result == null ? "No band plan entry found." : FormatBandPlan(result);
+    }
 
     /// <summary>A Band Plans mode choice in words: the phone choice is its
     /// own name (#1393), because the result and the boundary notice still

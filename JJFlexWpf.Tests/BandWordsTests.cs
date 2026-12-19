@@ -257,9 +257,29 @@ public sealed class BandWordsTests
         Assert.True(start > 0 && end > start);
         string body = src.Substring(start, end - start);
         Assert.DoesNotContain("(Bands.Modes)modeIdx", body, StringComparison.Ordinal);
-        Assert.Contains("listedModes[modeIdx]", body, StringComparison.Ordinal);
+        Assert.Contains("return BandPlanResult(band, licenseIdx, modeIdx);", body, StringComparison.Ordinal);
         Assert.Contains("listedModes.Select(BandPlanModeWord)", body, StringComparison.Ordinal);
         Assert.Contains("initialMode = BandPlanInitialModeIndex(mode);", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_picker_position_after_the_phone_choice_queries_the_filter_it_names()
+    {
+        AssertWindowless();
+        // Positions past the phone choice moved when USB left the list: the
+        // position named Image must query Image, not the USB the enum has there.
+        var choices = NativeMenuBar.BandPlanModeChoices;
+        int image = Array.IndexOf(choices, Bands.Modes.Image);
+        Assert.NotEqual((int)Bands.Modes.Image, image);   // positive control: the cast would be wrong here
+        for (int i = 1; i < choices.Length; i++)
+        {
+            Assert.Equal(PlanOrNull(Bands.Query(Bands.BandNames.m10, choices[i])) ?? "No band plan entry found.",
+                NativeMenuBar.BandPlanResult(Bands.BandNames.m10, 0, i));
+            Assert.Equal(PlanOrNull(Bands.Query(Bands.BandNames.m10, Bands.Licenses.general, choices[i])) ?? "No band plan entry found.",
+                NativeMenuBar.BandPlanResult(Bands.BandNames.m10, (int)Bands.Licenses.general, i));
+        }
+        Assert.NotEqual(NativeMenuBar.BandPlanResult(Bands.BandNames.m10, 0, Array.IndexOf(choices, Bands.Modes.PhoneCW)),
+            NativeMenuBar.BandPlanResult(Bands.BandNames.m10, 0, image));
     }
 
     [Fact]
