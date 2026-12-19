@@ -1651,6 +1651,89 @@ public sealed class TuneKeyCarrierTests : IDisposable
         else Assert.DoesNotContain(sentence, afterTheEnd);
     }
 
+    /// <summary>
+    /// Codex's replay (unasked recheck 8, new blocker 2): Stop pressed on a
+    /// stranded key; the radio's let-go is read on another thread, so the
+    /// Stop's feedback is POSTED to the button's thread; before that thread
+    /// pumps, a new Tune is pressed and asked. Round 8 gave the old feedback
+    /// anyway: "Tune off" over the newer Tune, ending its answer and its
+    /// reminder while it was still asked. Now the feedback asks again where it
+    /// is given and says nothing once a newer Tune is asked. "no new start" is
+    /// the control: the posted feedback says "Tune off", once.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Review8_DelayedStopFeedbackMustNotEndLaterStart(bool newStart)
+    {
+        RadioFor();
+        ManualTypeWithNoAtu();
+        string tuneOff = Lexicon.Get("audio.tune.tune_off");
+        bool askedAfterPress = false, onAfterPress = false, posted = false, askedAtEnd = false;
+        List<string> saidAtPump = new(), saidAtEnd = new();
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var button = new System.Windows.Controls.Primitives.ToggleButton { IsChecked = true };
+                Assert.Null(System.Windows.PresentationSource.FromVisual(button));
+                var main = OwnedWindow(new List<string>());
+                typeof(MainWindow).GetField("TuneToggleButton", Any)!.SetValue(main, button);
+                var notice = new StrandedTuneNotice((_, _) => { }, () => { });
+                typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(main, notice);
+                var fell = typeof(MainWindow).GetMethod("TuneCarrierFellHandler", Any)!;
+                Action<long> onFell = e => fell.Invoke(main, new object[] { e });
+                _rig.TuneCarrierFell += onFell;
+                try
+                {
+                    Strand();
+                    notice.Began(_rig.TuneKeyStrandedEpisode);
+                    Assert.True(main.TurnTuneCarrierOff(), "control: the Stop was taken");
+                    Assert.True(_rig.TuneKeyStranded, "control: still stranded at the Stop");
+                    var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                    var worker = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        Assert.False(dispatcher.CheckAccess());
+                        saidAtEnd = Said(() => EndStrand("StrandedKeyEnded"));   // the radio's let-go, read off the button's thread
+                    });
+                    Assert.True(worker.Wait(TimeSpan.FromSeconds(10)), "the let-go did not finish");
+                    if (worker.Exception != null) throw worker.Exception;
+                    Assert.False(_rig.TuneKeyStranded, "control: the strand is over");
+                    Assert.DoesNotContain(tuneOff, saidAtEnd);                    // posted, not yet given
+                    posted = true;
+                    if (newStart)
+                    {
+                        _now += 1000;
+                        DebounceSpent(main);
+                        Press(main);                                              // a new Tune, before the thread pumps
+                        askedAfterPress = _rig.TuneAskedOrUp;
+                        onAfterPress = LastWriteWasOn();
+                    }
+                    saidAtPump = Said(() => dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { })));
+                    askedAtEnd = _rig.TuneAskedOrUp;
+                }
+                finally { _rig.TuneCarrierFell -= onFell; }
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the button test did not finish");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        Assert.True(posted, "reached: the Stop's feedback was posted to the button's thread");
+        if (!newStart)
+        {
+            Assert.Equal(new[] { tuneOff }, saidAtPump.Where(s => s == tuneOff));   // control: given once, when pumped
+            return;
+        }
+        Assert.True(askedAfterPress, "control: the new Tune is asked");
+        Assert.True(onAfterPress, "control: its ON is the last write asked");
+        Assert.DoesNotContain(tuneOff, saidAtPump);                                  // never over the newer Tune
+        Assert.True(askedAtEnd, "the newer Tune is still asked");
+    }
+
     /// <summary>The control: an ordinary Stop with no strand is unchanged, unchecked and "Tune off" at once.</summary>
     [Fact]
     public void An_ordinary_stop_with_no_strand_still_says_tune_off_at_once()

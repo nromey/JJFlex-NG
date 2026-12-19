@@ -7862,6 +7862,8 @@ public partial class MainWindow : UserControl
         // the notice its answer watch closes is opened before it (#1419, repair
         // round 1); the watch below only extends it.
         if (newState) RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
+        // A newer Tune, counted before it is asked (#1452 repair round 9): a Stop's feedback posted before it is not its.
+        if (newState) System.Threading.Interlocked.Increment(ref _tuneStartsAsked);
         RigControl.TxTune = newState;
         // A new owner for what is said about this carrier (#1127, repair round 2).
         if (newState) TuneAnswers.Started("a new tune carrier was asked for");
@@ -7937,7 +7939,8 @@ public partial class MainWindow : UserControl
         // first, so the strand's end can never come between the ask and the
         // record; a newer Stop replaces it, and an ordinary one clears it.
         long strandEpisode = rig.TuneKeyStrandedEpisode;
-        var waiting = rig.TuneKeyStranded ? new StopOnAStrand(rig, strandEpisode, capturedSwr) : null;
+        var waiting = rig.TuneKeyStranded
+            ? new StopOnAStrand(rig, strandEpisode, capturedSwr, System.Threading.Interlocked.Read(ref _tuneStartsAsked)) : null;
         System.Threading.Interlocked.Exchange(ref _stopOnAStrand, waiting);
         rig.TxTune = false;
         _pttController?.NoteTuneCarrier(false);
@@ -8156,11 +8159,29 @@ public partial class MainWindow : UserControl
         if (stop != null && episode != 0 && stop.Episode == episode) StopOnAStrandEnded(stop, "its strand's fall");
     }
 
-    /// <summary>A Stop pressed on a still-stranded key of ours (#1452 repair round 8): what its feedback waits for, and the SWR latched at the press.</summary>
-    private sealed record StopOnAStrand(FlexBase Rig, long Episode, float CapturedSwr);
+    /// <summary>A Stop pressed on a still-stranded key of ours (#1452 repair round 8): what its feedback waits for, the SWR latched at the press, and the Tunes asked by then (repair round 9).</summary>
+    private sealed record StopOnAStrand(FlexBase Rig, long Episode, float CapturedSwr, long StartsAtPress);
 
     /// <summary>The Stop on a stranded key still waiting for the radio to report the key down (#1452 repair round 8); null when none.</summary>
     private StopOnAStrand? _stopOnAStrand;
+
+    /// <summary>Tunes asked from this window, a carrier or an ATU cycle, counted before each is asked (#1452 repair round 9).</summary>
+    private long _tuneStartsAsked;
+
+    /// <summary>
+    /// Why a stranded key's Stop may not have its feedback now; null when it
+    /// may (#1452 repair round 9, Codex's unasked recheck 8, new blocker 2): no
+    /// newer Tune asked since that Stop, the same rig, and that episode let go
+    /// by the radio. Asked where the feedback is given, so one posted before a
+    /// newer Tune and run after it ends nothing of the newer Tune's.
+    /// </summary>
+    private string? StopOnAStrandFeedbackRefused(StopOnAStrand stop)
+    {
+        if (System.Threading.Interlocked.Read(ref _tuneStartsAsked) != stop.StartsAtPress) return "a newer Tune was asked since that Stop";
+        if (!ReferenceEquals(RigControl, stop.Rig)) return "the rig has changed";
+        if (!stop.Rig.TuneKeyStrandedLetGo(stop.Episode)) return "the radio did not report that key down";
+        return null;
+    }
 
     /// <summary>
     /// The stranded key a Stop was pressed on has ended (#1452 repair round 8,
@@ -8174,13 +8195,22 @@ public partial class MainWindow : UserControl
     private void StopOnAStrandEnded(StopOnAStrand stop, string why)
     {
         if (System.Threading.Interlocked.CompareExchange(ref _stopOnAStrand, null, stop) != stop) return;
-        bool down = ReferenceEquals(RigControl, stop.Rig) && stop.Rig.TuneKeyStrandedLetGo(stop.Episode);
+        string? refused = StopOnAStrandFeedbackRefused(stop);
         Tracing.TraceLine("TuneToggle: the Stop on stranded key " + stop.Episode + " - " + why + "; "
-            + (down ? "the radio reported our key down, so its feedback is given now" : "not ended by the radio reporting our key down; nothing said for it"),
+            + (refused == null ? "the radio reported our key down, so its feedback is given now" : "nothing said for it - " + refused),
             TraceLevel.Info);
-        if (!down) return;
+        if (refused != null) return;
         Action give = () =>
         {
+            // Asked again where it is given (repair round 9): a newer Tune
+            // asked while it was posted owns the answer, the reminder and the
+            // tone now, and an old "Tune off" would end them.
+            string? late = StopOnAStrandFeedbackRefused(stop);
+            if (late != null)
+            {
+                Tracing.TraceLine("TuneToggle: the Stop on stranded key " + stop.Episode + ": its feedback is not given - " + late, TraceLevel.Info);
+                return;
+            }
             try { TuneOffFeedback(stop.CapturedSwr); }
             catch (Exception ex) { Tracing.TraceLine("TuneToggle: the stranded Stop's feedback threw: " + ex.Message, TraceLevel.Error); }
         };
@@ -8633,6 +8663,7 @@ public partial class MainWindow : UserControl
         // notice the watch below closes is opened before it (#1419, repair round
         // 1); the watch only extends it.
         RigControl.RefusalNotice.WatchOpened(Environment.TickCount64);
+        System.Threading.Interlocked.Increment(ref _tuneStartsAsked);   // a newer Tune (#1452 repair round 9)
         RigControl.FlexTunerOn = true;
         TuneAnswers.Started("an ATU tune was asked for");   // a carrier too (#1127, repair round 2)
         _pttController?.NoteAtuTuning(true);   // #571, Astra B6: an ATU cycle is RF; see ToggleTuneCarrier
