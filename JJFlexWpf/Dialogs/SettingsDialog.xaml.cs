@@ -435,9 +435,9 @@ namespace JJFlexWpf.Dialogs
 
             // A saved device that is not connected (a USB headset unplugged)
             // is shown as its own last item, selected, instead of falling back
-            // to the first device: an untouched combo then commits nothing and
-            // the saved choice survives OK (see DeviceNumberToCommit).
-            FillDeviceCombosFromConfig();
+            // to the first device: an untouched combo then commits the saved
+            // number again and the choice survives OK (see DeviceNumberToCommit).
+            FillDeviceCombosAtOpen();
 
             // Meter section
             MeterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MeterMasterVolume);
@@ -1790,16 +1790,12 @@ namespace JJFlexWpf.Dialogs
             // Alert section
             _audioConfig.AlertVolume = EarconVolumeControl.Value / 100f;
             _audioConfig.MasterEarconVolume = EarconVolumeControl.Value; // backward compat
-            // Against the list the combos were filled from, not a fresh one:
-            // a device plugged in while Settings was open would shift a fresh
-            // list's positions under the operator's selection.
-            if (DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex, firstIsSameAsAlerts: false) is int alertDev)
-                _audioConfig.EarconDeviceNumber = alertDev;
 
             // Meter section
             _audioConfig.MeterMasterVolume = MeterVolumeControl.Value / 100f;
-            if (DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex, firstIsSameAsAlerts: true) is int meterDev)
-                _audioConfig.MeterDeviceNumber = meterDev;
+            // The alert and meter devices, against the list the combos were
+            // filled from (see SettingsDialog.Audio.cs).
+            CommitDeviceChoices();
             int presetIdx = MeterPresetCombo.SelectedIndex;
             if (presetIdx >= 0 && presetIdx < MeterPresetOptions.Length)
                 _audioConfig.MeterPreset = MeterPresetOptions[presetIdx];
@@ -2034,6 +2030,7 @@ namespace JJFlexWpf.Dialogs
             SettingsApplied?.Invoke();
             VerbosityCommitted();       // #1014 repair 4: the choice is spent; see VerbosityCommitted
             CallsignCheckCommitted();   // #1306 repair 2: Apply is a commit; see SettingsDialog.CallsignCheck.cs
+            DeviceChoicesCommitted(closing);   // the saved-device row follows what was saved; see SettingsDialog.Audio.cs
             ReevaluateTransmitHoldsIfChanged();   // #1161: after the licence is live
 
             // The tiers work, Track C repair 1 (Codex's check, B2): a saved

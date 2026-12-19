@@ -971,6 +971,8 @@ namespace Radios.Tests
                 // for Codex to word.
                 "settings.audio.saved_device_missing",
                 "audio.device.held_for_settings",
+                // Repair 2: Audio Devices from Settings with nothing saved and nothing held.
+                "settings.audio.picker_nothing_changed",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",
