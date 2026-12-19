@@ -429,37 +429,14 @@ namespace JJFlexWpf.Dialogs
             // Alert section
             EarconVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.AlertVolume);
 
-            var devices = EarconPlayer.GetOutputDevices();
-            foreach (var (devNum, name) in devices)
-            {
-                EarconDeviceCombo.Items.Add(name);
-                if (devNum == _audioConfig.EarconDeviceNumber)
-                    EarconDeviceCombo.SelectedIndex = EarconDeviceCombo.Items.Count - 1;
-            }
-            if (EarconDeviceCombo.SelectedIndex < 0) EarconDeviceCombo.SelectedIndex = 0;
+            // A saved device that is not connected (a USB headset unplugged)
+            // is shown as its own last item, selected, instead of falling back
+            // to the first device: an untouched combo then commits nothing and
+            // the saved choice survives OK (see DeviceNumberToCommit).
+            FillDeviceCombosFromConfig();
 
             // Meter section
             MeterVolumeControl.Value = AudioOutputConfig.PercentOf(_audioConfig.MeterMasterVolume);
-
-            // Meter device dropdown: first item is "Same as Alerts", then all devices
-            MeterDeviceCombo.Items.Add(Lexicon.Get("settings.audio.meter_device_same_as_alerts"));
-            foreach (var (devNum, name) in devices)
-                MeterDeviceCombo.Items.Add(name);
-            if (_audioConfig.MeterDeviceNumber == -1)
-            {
-                MeterDeviceCombo.SelectedIndex = 0; // "Same as Alerts"
-            }
-            else
-            {
-                // Find matching device: offset by 1 for the "Same as Alerts" entry
-                int meterDevIdx = -1;
-                for (int i = 0; i < devices.Count; i++)
-                {
-                    if (devices[i].deviceNumber == _audioConfig.MeterDeviceNumber)
-                    { meterDevIdx = i + 1; break; }
-                }
-                MeterDeviceCombo.SelectedIndex = meterDevIdx >= 0 ? meterDevIdx : 0;
-            }
 
             foreach (var preset in MeterPresetOptions)
             {
@@ -1800,25 +1777,16 @@ namespace JJFlexWpf.Dialogs
             // Alert section
             _audioConfig.AlertVolume = EarconVolumeControl.Value / 100f;
             _audioConfig.MasterEarconVolume = EarconVolumeControl.Value; // backward compat
-            var devices = EarconPlayer.GetOutputDevices();
-            int devIdx = EarconDeviceCombo.SelectedIndex;
-            if (devIdx >= 0 && devIdx < devices.Count)
-                _audioConfig.EarconDeviceNumber = devices[devIdx].deviceNumber;
+            // Against the list the combos were filled from, not a fresh one:
+            // a device plugged in while Settings was open would shift a fresh
+            // list's positions under the operator's selection.
+            if (DeviceNumberToCommit(_shownOutputDevices, EarconDeviceCombo.SelectedIndex, firstIsSameAsAlerts: false) is int alertDev)
+                _audioConfig.EarconDeviceNumber = alertDev;
 
             // Meter section
             _audioConfig.MeterMasterVolume = MeterVolumeControl.Value / 100f;
-            int meterDevSel = MeterDeviceCombo.SelectedIndex;
-            if (meterDevSel <= 0)
-            {
-                _audioConfig.MeterDeviceNumber = -1; // Same as Alerts
-            }
-            else
-            {
-                // Offset by 1 for the "Same as Alerts" entry
-                int devListIdx = meterDevSel - 1;
-                if (devListIdx >= 0 && devListIdx < devices.Count)
-                    _audioConfig.MeterDeviceNumber = devices[devListIdx].deviceNumber;
-            }
+            if (DeviceNumberToCommit(_shownOutputDevices, MeterDeviceCombo.SelectedIndex, firstIsSameAsAlerts: true) is int meterDev)
+                _audioConfig.MeterDeviceNumber = meterDev;
             int presetIdx = MeterPresetCombo.SelectedIndex;
             if (presetIdx >= 0 && presetIdx < MeterPresetOptions.Length)
                 _audioConfig.MeterPreset = MeterPresetOptions[presetIdx];

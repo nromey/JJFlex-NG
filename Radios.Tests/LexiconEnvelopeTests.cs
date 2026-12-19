@@ -965,6 +965,12 @@ namespace Radios.Tests
                 // for Codex to word.
                 "settings.network.reachability.not_listed_now",
                 "settings.network.reachability.no_current_list",
+                // Junk box batch 36: the Audio tab's item for a saved alert or
+                // meter device that is not connected, and what Audio Devices
+                // opened from Settings says Settings still has to save. DRAFT,
+                // for Codex to word.
+                "settings.audio.saved_device_missing",
+                "audio.device.held_for_settings",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",

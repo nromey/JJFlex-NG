@@ -575,36 +575,94 @@ namespace JJFlexWpf.Dialogs
 
         /// <summary>
         /// Re-point the Audio tab's alert and meter combos at whatever the
-        /// config now says, after the picker has changed it.
+        /// config now says, after the picker has changed it. Refilled from a
+        /// fresh device list, so a device the picker could offer and the tab's
+        /// older list did not is shown, and OK commits against the same list.
         /// </summary>
-        private void SyncDeviceCombosFromConfig()
+        private void SyncDeviceCombosFromConfig() => FillDeviceCombosFromConfig();
+
+        /// <summary>The output devices the alert and meter combos were last filled from.</summary>
+        private List<(int deviceNumber, string name)> _shownOutputDevices = new();
+
+        /// <summary>
+        /// Fill the alert and meter combos from the config. A saved device that
+        /// is not connected (a USB headset unplugged) is its own last item,
+        /// selected, instead of the first device: an untouched combo then
+        /// commits nothing (<see cref="DeviceNumberToCommit"/>) and OK keeps
+        /// the saved choice for when the device comes back.
+        /// </summary>
+        private void FillDeviceCombosFromConfig()
         {
-            var devices = EarconPlayer.GetOutputDevices();
+            _shownOutputDevices = EarconPlayer.GetOutputDevices();
+            string savedMissing = Lexicon.Get("settings.audio.saved_device_missing");
+            FillDeviceCombo(EarconDeviceCombo,
+                AlertDeviceItems(_shownOutputDevices, _audioConfig.EarconDeviceNumber, savedMissing));
+            FillDeviceCombo(MeterDeviceCombo,
+                MeterDeviceItems(_shownOutputDevices, _audioConfig.MeterDeviceNumber,
+                    Lexicon.Get("settings.audio.meter_device_same_as_alerts"), savedMissing));
+        }
 
-            for (int i = 0; i < devices.Count && i < EarconDeviceCombo.Items.Count; i++)
-            {
-                if (devices[i].deviceNumber == _audioConfig.EarconDeviceNumber)
-                {
-                    EarconDeviceCombo.SelectedIndex = i;
-                    break;
-                }
-            }
+        private static void FillDeviceCombo(ComboBox combo, (List<string> items, int selected) fill)
+        {
+            combo.Items.Clear();
+            foreach (string item in fill.items) combo.Items.Add(item);
+            combo.SelectedIndex = fill.selected;
+        }
 
-            if (_audioConfig.MeterDeviceNumber == -1)
+        /// <summary>
+        /// The alert combo's items and selection: every output device, then,
+        /// when the saved device is not among them, the missing-device item,
+        /// selected.
+        /// </summary>
+        internal static (List<string> items, int selected) AlertDeviceItems(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, string savedMissing)
+        {
+            var items = new List<string>();
+            int selected = -1;
+            foreach (var (number, name) in devices)
             {
-                MeterDeviceCombo.SelectedIndex = 0;
+                if (number == saved && selected < 0) selected = items.Count;
+                items.Add(name);
             }
-            else
+            if (selected < 0) { items.Add(savedMissing); selected = items.Count - 1; }
+            return (items, selected);
+        }
+
+        /// <summary>
+        /// The meter combo's items and selection: "Same as Alerts" first (the
+        /// saved -1), then every output device, then the missing-device item
+        /// when the saved device is not among them.
+        /// </summary>
+        internal static (List<string> items, int selected) MeterDeviceItems(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int saved, string sameAsAlerts, string savedMissing)
+        {
+            var items = new List<string> { sameAsAlerts };
+            int selected = saved == -1 ? 0 : -1;
+            foreach (var (number, name) in devices)
             {
-                for (int i = 0; i < devices.Count; i++)
-                {
-                    if (devices[i].deviceNumber == _audioConfig.MeterDeviceNumber)
-                    {
-                        MeterDeviceCombo.SelectedIndex = i + 1;
-                        break;
-                    }
-                }
+                if (selected < 0 && number == saved) selected = items.Count;
+                items.Add(name);
             }
+            if (selected < 0) { items.Add(savedMissing); selected = items.Count - 1; }
+            return (items, selected);
+        }
+
+        /// <summary>
+        /// The device number an alert or meter combo commits, or null to keep
+        /// the saved one: the missing-device item (past the last device) and
+        /// no selection commit nothing. For the meter combo the first item is
+        /// "Same as Alerts" (-1).
+        /// </summary>
+        internal static int? DeviceNumberToCommit(
+            IReadOnlyList<(int deviceNumber, string name)> devices, int selectedIndex, bool firstIsSameAsAlerts)
+        {
+            if (selectedIndex < 0) return null;
+            if (firstIsSameAsAlerts)
+            {
+                if (selectedIndex == 0) return -1;
+                selectedIndex--;
+            }
+            return selectedIndex < devices.Count ? devices[selectedIndex].deviceNumber : null;
         }
     }
 }

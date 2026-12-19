@@ -2451,8 +2451,15 @@ namespace JJFlexWpf.Dialogs
                 Radios.MicPathVerification.Invalidate("the audio devices were changed");
             }
 
+            // Opened from Settings, the alert and meter devices and the rate go
+            // into Settings' copy of the config, which Settings saves at its
+            // OK or Apply. Those are not saved here, so they are not said to be.
+            var held = new List<string>();
+            bool heldChanged = false;
             if (_audioConfig != null)
             {
+                int alertBefore = _audioConfig.EarconDeviceNumber;
+                int meterBefore = _audioConfig.MeterDeviceNumber;
                 int alertIdx = AlertDeviceCombo.SelectedIndex;
                 if (alertIdx >= 0 && alertIdx < _naudioDevices.Count)
                     _audioConfig.EarconDeviceNumber = _naudioDevices[alertIdx].deviceNumber;
@@ -2477,9 +2484,13 @@ namespace JJFlexWpf.Dialogs
                     && _audioConfig.OpusTxSampleRate != (int)TxRates[txIdx])
                 {
                     _audioConfig.OpusTxSampleRate = (int)TxRates[txIdx];
-                    saved.Add($"Transmit audio quality: {TxRateLabel(TxRates[txIdx])}"
+                    (HeldForSettings ? held : saved).Add($"Transmit audio quality: {TxRateLabel(TxRates[txIdx])}"
                         + ", from your next connection");
                 }
+                heldChanged = HeldForSettings
+                    && (held.Count > 0
+                        || _audioConfig.EarconDeviceNumber != alertBefore
+                        || _audioConfig.MeterDeviceNumber != meterBefore);
 
                 // Alerts move to the new device immediately — waiting for a
                 // restart to find out whether you picked right is not a thing we
@@ -2491,17 +2502,16 @@ namespace JJFlexWpf.Dialogs
 
             // Every change speaks. Naming the devices back is the confirmation
             // the old form never gave — it saved silently and closed.
-            ScreenReaderOutput.Speak(
-                saved.Count > 0
-                    ? Lexicon.Get("audio.device.saved") + " " + string.Join(". ", saved) + "."
-                    : Lexicon.Get("audio.device.saved"),
-                VerbosityLevel.Terse, true);
+            ScreenReaderOutput.Speak(OkReceipt(saved, heldChanged, held), VerbosityLevel.Terse, true);
 
             // Whichever door opened this picker, every open window's Windows
             // input level follows the saved choice now (#835, fix round
             // 2026-10-28). Only the Workshop's own button used to say so; the
             // Audio menu's door left each window to notice the file on its poll.
             _savedOnOk.AddRange(saved);
+            if (heldChanged)
+                _savedOnOk.Add("held for Settings' OK: alert and meter devices"
+                    + (held.Count > 0 ? ", " + string.Join(", ", held) : ""));
             TransmitGainControls.MicrophoneChoiceMayHaveChanged(null);
 
             DialogResult = true;
@@ -2510,6 +2520,27 @@ namespace JJFlexWpf.Dialogs
 
         /// <summary>What OK saved, for the closing trace line.</summary>
         private readonly List<string> _savedOnOk = new();
+
+        /// <summary>
+        /// Opened from Settings: a config to write into and no way to save it
+        /// here. Settings saves it at its own OK or Apply.
+        /// </summary>
+        internal bool HeldForSettings => _audioConfig != null && _persistAudioConfig == null;
+
+        /// <summary>
+        /// What OK says: the radio's devices, saved here, then, when Settings
+        /// holds a changed alert device, meter device or rate, that those wait
+        /// for Settings' OK or Apply.
+        /// </summary>
+        internal static string OkReceipt(IReadOnlyList<string> saved, bool heldChanged, IReadOnlyList<string> held)
+        {
+            string text = saved.Count > 0
+                ? Lexicon.Get("audio.device.saved") + " " + string.Join(". ", saved) + "."
+                : Lexicon.Get("audio.device.saved");
+            if (!heldChanged) return text;
+            text += " " + Lexicon.Get("audio.device.held_for_settings");
+            return held.Count > 0 ? text + " " + string.Join(". ", held) + "." : text;
+        }
 
         /// <summary>
         /// True when this list's selection is something the engine can open.
