@@ -90,14 +90,19 @@ public partial class FlexBase
     /// </summary>
     private static string? CommandLineHeldRefusal(in CommandLine line, CheckPowerClaim[] claims, KeyValuePair<OwnKey, CheckPowerClaim>[] keys)
     {
-        // An OFF is never stopped (the first guarantee): a forced write, an
-        // unkey of our own carrier, and nothing asked at all for them.
-        if (line.Urgent || line.Unkey) return null;
         var connection = line.Connection;
         if (connection == null) return null;
         string raw;
         try { raw = line.Command; }
         catch { return null; }
+        // A line carrying more than one command is judged before any exemption
+        // (repair round fifteen, Codex's eighteenth recheck, blocking 3): a
+        // stop, an urgent write or an unkey never authorises another command
+        // written with it.
+        bool compound = CommandGrammar.IsCompound(raw.AsSpan());
+        // An OFF is never stopped (the first guarantee): a forced write, an
+        // unkey of our own carrier, and nothing asked at all for them.
+        if (!compound && (line.Urgent || line.Unkey)) return null;
         try
         {
             CheckPowerClaim? one = null;
@@ -109,13 +114,18 @@ public partial class FlexBase
                     Holder(pair.Value, ref one, ref more);
             if (one == null) return null;
 
-            if (CommandLine.StopCommand(raw)) return null;
+            // The one grammar (repair round fifteen): the same reading decides
+            // stop and start, so they can never disagree about a line.
+            var carrier = CommandGrammar.Of(raw);
             // Two commands in one line would be judged as one (the radio splits
-            // on the line ending, FlexLib never sends one): refused while held.
-            if (raw.IndexOf('\n') >= 0 || raw.IndexOf('\r') >= 0)
-                return "a command line carrying more than one command, while an Audio Check holds the transmitter";
+            // on the line ending, FlexLib never sends one): while held it goes
+            // only when every command it carries is a stop.
+            if (compound)
+                return carrier == CarrierCommand.Stop ? null
+                    : "a command line carrying more than one command, while an Audio Check holds the transmitter";
+            if (carrier == CarrierCommand.Stop) return null;
             string command = Collapse(raw);
-            bool start = IsCarrierStart(command);
+            bool start = carrier == CarrierCommand.Start;
             var change = start ? null : CheckPowerClaim.PowerRoute.Classify(command);
             string? why = Judge(one, in line, command, start, change, connection);
             if (why != null || more == null) return why;
@@ -126,9 +136,11 @@ public partial class FlexBase
         catch (Exception ex)
         {
             // Fail closed only where that is safe (the sixth guarantee): a stop
-            // still goes; anything else is refused while something may hold.
+            // still goes, by the same grammar and the same compound rule as
+            // FlexLib's own catch (CommandLine.GoesWhateverTheAnswer); anything
+            // else is refused while something may hold.
             bool stop;
-            try { stop = CommandLine.StopCommand(raw); }
+            try { stop = CommandGrammar.Of(raw) == CarrierCommand.Stop; }
             catch { stop = false; }
             return stop ? null : "the hold could not read this command (" + ex.GetType().Name + ")";
         }
@@ -156,24 +168,17 @@ public partial class FlexBase
     }
 
     /// <summary>
-    /// A command that starts a carrier of ours (repair round fourteen): a key
-    /// (<c>xmit 1</c>), a tune carrier or the tuner (<see cref="IsRawTuneStart"/>),
+    /// A command that starts a carrier of ours, or a carrier command that
+    /// cannot be read (repair rounds fourteen and fifteen): FlexLib's one
+    /// grammar (<see cref="CommandGrammar.Of"/>), the same reading the stop
+    /// exemption makes, so the two can never disagree about a line. A key
+    /// (<c>xmit 1</c>), a tune carrier or a tuner (<see cref="IsRawTuneStart"/>),
     /// CW sent as text (<c>cwx send</c>, <c>cwx macro send</c>, <c>cwx insert</c>),
-    /// and the CW key or PTT closed by command (<c>cw key 1</c>, <c>cw ptt 1</c>).
-    /// CW keyed over the network stream is not a command line, and is not seen.
+    /// and the CW key or PTT closed by command (<c>cw key 1</c>,
+    /// <c>cw key immediate 1</c>, <c>cw ptt 1</c>). CW keyed over the network
+    /// stream is not a command line, and is not seen.
     /// </summary>
-    internal static bool IsCarrierStart(string? command)
-    {
-        if (string.IsNullOrWhiteSpace(command)) return false;
-        string c = Collapse(command).ToLowerInvariant();
-        if (IsRawTuneStart(c)) return true;
-        string[] t = c.Split(' ');
-        if (t.Length == 2 && t[0] == "xmit") return t[1] is "1" or "on" or "true";
-        if (t.Length >= 2 && t[0] == "cwx" && (t[1] == "send" || t[1] == "insert")) return true;
-        if (t.Length >= 3 && t[0] == "cwx" && t[1] == "macro" && t[2] == "send") return true;
-        if (t.Length >= 3 && t[0] == "cw" && (t[1] == "key" || t[1] == "ptt")) return !(t[2] is "0" or "off" or "false");
-        return false;
-    }
+    internal static bool IsCarrierStart(string? command) => CommandGrammar.Of(command) == CarrierCommand.Start;
 
     /// <summary>Runs of spaces and tabs as one space, trimmed; case kept (an antenna's name keeps its case).</summary>
     internal static string Collapse(string command)

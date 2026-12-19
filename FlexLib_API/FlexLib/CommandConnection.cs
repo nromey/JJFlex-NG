@@ -301,22 +301,14 @@ public readonly struct CommandLine
         Sequence = 0;
         _start = 0;
         _length = end;
-        if (end < 3 || Text[0] != 'C') return;
-        int i = 1;
-        bool verbose = Text[1] == 'D';
-        if (verbose) i = 2;
-        int digits = i;
-        long seq = 0;
-        while (i < end && Text[i] >= '0' && Text[i] <= '9' && i - digits < 10)
-        {
-            seq = seq * 10 + (Text[i] - '0');
-            i++;
-        }
-        if (i == digits || i >= end || Text[i] != '|' || seq > int.MaxValue) return;
+        // The one decoder (repair round fifteen): the same one reads every
+        // command a compound line carries (CommandGrammar).
+        int framing = FramingLength(Text.AsSpan(0, end), out bool verbose, out int seq);
+        if (framing == 0) return;
         Framed = true;
         Verbose = verbose;
-        Sequence = (int)seq;
-        _start = i + 1;
+        Sequence = seq;
+        _start = framing;
         _length = end - _start;
     }
 
@@ -357,28 +349,182 @@ public readonly struct CommandLine
     public int SenderThread { get; }
 
     /// <summary>
-    /// True when the command ends or lowers nothing but a carrier of the radio's
-    /// own: <c>xmit 0</c>, <c>transmit tune 0</c> (or <c>off</c>, <c>false</c>,
-    /// or the <c>=</c> form), <c>atu bypass</c>, <c>cw key 0</c>, <c>cw ptt 0</c>,
-    /// <c>cwx clear</c>. An admission that cannot answer never stops one of
-    /// these. Allocates; asked only off the fast path.
+    /// True when every command the line carries ends or lowers nothing but a
+    /// carrier of the radio's own (<see cref="CommandGrammar"/>, the one grammar
+    /// the app's start decision reads too). An admission that cannot answer
+    /// never stops one of these. Allocates; asked only off the fast path.
     /// </summary>
     public bool IsStop => StopCommand(Command);
 
-    /// <summary>See <see cref="IsStop"/>: whether <paramref name="command"/>, without framing, is a stop.</summary>
-    public static bool StopCommand(string? command)
-    {
-        if (string.IsNullOrWhiteSpace(command)) return false;
-        string[] t = command.Trim().ToLowerInvariant().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-        if (t.Length == 2 && t[0] == "xmit") return Off(t[1]);
-        if (t.Length == 2 && t[0] == "transmit" && t[1].StartsWith("tune=", StringComparison.Ordinal)) return Off(t[1].Substring(5));
-        if (t.Length == 3 && t[0] == "transmit" && t[1] == "tune") return Off(t[2]);
-        if (t.Length == 2 && t[0] == "atu" && t[1] == "bypass") return true;
-        if (t.Length >= 3 && t[0] == "cw" && (t[1] == "key" || t[1] == "ptt")) return Off(t[2]);
-        if (t.Length == 2 && t[0] == "cwx" && t[1] == "clear") return true;
-        return false;
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): the line
+    /// carries more than one command (a line break inside it, after its own
+    /// ending is taken off). Judged as a whole, before any stop exemption.
+    /// </summary>
+    public bool IsCompound => CommandGrammar.IsCompound(CommandSpan);
 
-        static bool Off(string value) => value is "0" or "off" or "false";
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): what goes
+    /// whatever an admission answers, or when it throws. A single command that
+    /// is urgent, an unkey of the caller's own carrier, or a stop; a compound
+    /// line only when every command in it is a stop, urgent or not, because a
+    /// stop never authorises another command written with it.
+    /// </summary>
+    public bool GoesWhateverTheAnswer => IsCompound ? IsStop : (Urgent || Unkey || IsStop);
+
+    /// <summary>See <see cref="IsStop"/>: whether <paramref name="command"/>, without framing, is a stop (<see cref="CommandGrammar.Of"/>).</summary>
+    public static bool StopCommand(string? command) => CommandGrammar.Of(command) == CarrierCommand.Stop;
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): the length of
+    /// FlexLib's framing (<c>C</c> or <c>CD</c>, the decimal sequence, <c>|</c>)
+    /// at the start of <paramref name="text"/>, or 0
+    /// when it carries none. The one decoder, for the line and for every command
+    /// a compound line carries.
+    /// </summary>
+    internal static int FramingLength(ReadOnlySpan<char> text, out bool verbose, out int sequence)
+    {
+        verbose = false;
+        sequence = 0;
+        int end = text.Length;
+        if (end < 3 || text[0] != 'C') return 0;
+        int i = 1;
+        bool cd = text[1] == 'D';
+        if (cd) i = 2;
+        int digits = i;
+        long seq = 0;
+        while (i < end && text[i] >= '0' && text[i] <= '9' && i - digits < 10)
+        {
+            seq = seq * 10 + (text[i] - '0');
+            i++;
+        }
+        if (i == digits || i >= end || text[i] != '|' || seq > int.MaxValue) return 0;
+        verbose = cd;
+        sequence = (int)seq;
+        return i + 1;
+    }
+}
+
+/// <summary>JJFlex patch (MIGRATION.md item 35, repair round fifteen): what a command does to a carrier of the radio's own.</summary>
+public enum CarrierCommand
+{
+    /// <summary>Neither starts nor stops a carrier; read by the hold's rules for what else it changes.</summary>
+    Other,
+    /// <summary>Ends or lowers nothing but a carrier: never stopped.</summary>
+    Stop,
+    /// <summary>Starts a carrier, or is a carrier command that cannot be read: held while a check holds.</summary>
+    Start,
+}
+
+/// <summary>
+/// JJFlex patch (MIGRATION.md item 35, repair round fifteen). The ONE grammar
+/// for whether a command starts or stops a carrier of the radio's own, read by
+/// the stop exemption (<see cref="CommandLine.StopCommand"/>), the app's start
+/// decision and the catch path when a decision throws, so stop and start can
+/// never disagree about a line. Until round fifteen they were two vocabularies
+/// and the vendor's own <c>cw key immediate 0</c> was read as a start by both
+/// (Codex's eighteenth recheck, blocking 1).
+/// </summary>
+/// <remarks>
+/// <para>Every carrier command FlexLib builds (MIGRATION.md item 35 lists each with its method):</para>
+/// <list type="bullet">
+/// <item><c>xmit V</c>: a stop when V is 0, off or false; otherwise a start (an
+/// unreadable value included).</item>
+/// <item><c>transmit tune V</c> and <c>transmit tune=V</c>: the same.</item>
+/// <item><c>transmit set inhibit=1</c> and <c>transmit bandset N inhibit=1</c>,
+/// alone on their line: stops.</item>
+/// <item><c>atu start</c> a start; <c>atu bypass</c> a stop; <c>atu clear</c>
+/// and <c>atu set</c> other; any other <c>atu</c> verb a start.</item>
+/// <item><c>cw key V ...</c>, <c>cw ptt V ...</c> and <c>cw key immediate V</c>:
+/// V decides, as for <c>xmit</c>. Other <c>cw</c> verbs are settings.</item>
+/// <item><c>cwx send</c>, <c>cwx insert</c> and <c>cwx macro send</c> starts;
+/// <c>cwx clear</c> and <c>cwx erase</c> stops; <c>cwx delay</c>,
+/// <c>cwx wpm</c>, <c>cwx qsk_enabled</c> and <c>cwx macro save</c> other; any
+/// other <c>cwx</c> verb a start.</item>
+/// <item><c>tgxl autotune</c> a start (the tuner asks the radio for a tune
+/// carrier); other <c>tgxl</c> verbs are settings.</item>
+/// </list>
+/// <para>A compound line (more than one command) is a stop only when every
+/// command in it is a stop, a start when any is, and other otherwise; each
+/// command's own framing is read by the same decoder as the line's.</para>
+/// </remarks>
+public static class CommandGrammar
+{
+    private static readonly char[] s_breaks = { '\r', '\n' };
+    private static readonly char[] s_blanks = { ' ', '\t' };
+
+    /// <summary>The command carries a line break: more than one command.</summary>
+    public static bool IsCompound(ReadOnlySpan<char> command) => command.IndexOfAny('\r', '\n') >= 0;
+
+    /// <summary>What <paramref name="command"/>, without its own framing, does to a carrier.</summary>
+    public static CarrierCommand Of(string? command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return CarrierCommand.Other;
+        if (command.IndexOfAny(s_breaks) < 0) return OfOne(command);
+        bool any = false, stops = true, start = false;
+        foreach (string part in command.Split(s_breaks))
+        {
+            if (string.IsNullOrWhiteSpace(part)) continue;
+            any = true;
+            string trimmed = part.TrimStart();
+            int framing = CommandLine.FramingLength(trimmed.AsSpan(), out _, out _);
+            var kind = OfOne(trimmed.Substring(framing));
+            if (kind == CarrierCommand.Start) start = true;
+            if (kind != CarrierCommand.Stop) stops = false;
+        }
+        return start ? CarrierCommand.Start : any && stops ? CarrierCommand.Stop : CarrierCommand.Other;
+    }
+
+    private static CarrierCommand OfOne(string command)
+    {
+        string[] t = command.Trim().ToLowerInvariant().Split(s_blanks, StringSplitOptions.RemoveEmptyEntries);
+        if (t.Length == 0) return CarrierCommand.Other;
+        switch (t[0])
+        {
+            case "xmit":
+                return Keyed(t.Length >= 2 ? t[1] : null);
+            case "transmit":
+                if (t.Length < 2) return CarrierCommand.Other;
+                if (t[1] == "tune") return Keyed(t.Length >= 3 ? t[2] : null);
+                if (t[1].StartsWith("tune=", StringComparison.Ordinal)) return Keyed(t[1].Substring("tune=".Length));
+                if (t[1] == "set" && t.Length == 3 && t[2] == "inhibit=1") return CarrierCommand.Stop;
+                if (t[1] == "bandset" && t.Length == 4 && t[3] == "inhibit=1") return CarrierCommand.Stop;
+                return CarrierCommand.Other;
+            case "atu":
+                if (t.Length < 2) return CarrierCommand.Start;
+                return t[1] switch
+                {
+                    "bypass" => CarrierCommand.Stop,
+                    "clear" or "set" => CarrierCommand.Other,
+                    _ => CarrierCommand.Start,
+                };
+            case "cw":
+                if (t.Length < 2 || !(t[1] is "key" or "ptt")) return CarrierCommand.Other;
+                int at = t.Length >= 3 && t[1] == "key" && t[2] == "immediate" ? 3 : 2;
+                return Keyed(t.Length > at ? t[at] : null);
+            case "cwx":
+                if (t.Length < 2) return CarrierCommand.Start;
+                switch (t[1])
+                {
+                    case "clear":
+                    case "erase":
+                        return CarrierCommand.Stop;
+                    case "delay":
+                    case "wpm":
+                    case "qsk_enabled":
+                        return CarrierCommand.Other;
+                    case "macro":
+                        return t.Length >= 3 && t[2] == "save" ? CarrierCommand.Other : CarrierCommand.Start;
+                    default:
+                        return CarrierCommand.Start;
+                }
+            case "tgxl":
+                return t.Length >= 2 && t[1] == "autotune" ? CarrierCommand.Start : CarrierCommand.Other;
+            default:
+                return CarrierCommand.Other;
+        }
+
+        static CarrierCommand Keyed(string? value) => value is "0" or "off" or "false" ? CarrierCommand.Stop : CarrierCommand.Start;
     }
 }
 
@@ -555,9 +701,11 @@ public abstract class CommandCommunicationBase : ICommandCommunication
         {
             // Never an OFF (item 35's first guarantee): an urgent write, an unkey of
             // the caller's own carrier, or a stop goes whatever the question did.
+            // A compound line goes only when every command in it is a stop (repair
+            // round fifteen): a stop never authorises another command with it.
             bool stop;
-            try { stop = line.Urgent || line.Unkey || line.IsStop; }
-            catch { stop = line.Urgent || line.Unkey; }
+            try { stop = line.GoesWhateverTheAnswer; }
+            catch { stop = (line.Urgent || line.Unkey) && !line.IsCompound; }
             why = stop ? null : "the command's admission failed (" + ex.Message + ")";
         }
         return why == null;

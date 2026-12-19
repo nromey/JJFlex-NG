@@ -33,7 +33,7 @@ namespace Radios.Tests;
 /// writer; no socket, no radio, nothing keys.
 /// </remarks>
 [Collection(RadioConfigStaticsCollection.Name)]
-public sealed class CommandLineHoldTests : IDisposable
+public sealed partial class CommandLineHoldTests : IDisposable
 {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
     private readonly RadioConfigStaticsScope _scope = new(nameof(CommandLineHoldTests));

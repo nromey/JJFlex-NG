@@ -357,19 +357,19 @@ public partial class FlexBase
     }
 
     /// <summary>
-    /// A raw command that starts a tune carrier or the tuner: <c>transmit tune 1</c>
-    /// (or <c>on</c>, <c>true</c>, or the <c>=</c> form) and <c>atu start</c>
-    /// (#1444, repair round seven). <c>transmit tune 0</c> is a stop and never one.
+    /// A raw command that starts a tune carrier or a tuner: <c>transmit tune 1</c>
+    /// (or <c>on</c>, <c>true</c>, or the <c>=</c> form), <c>atu start</c>
+    /// (#1444, repair round seven) and the TGXL's <c>tgxl autotune</c> (repair
+    /// round fifteen). Read by FlexLib's one grammar (<see cref="CommandGrammar.Of"/>)
+    /// since round fifteen: a start of the tune or tuner families, so
+    /// <c>transmit tune 0</c> is a stop and never one, and an unreadable tune
+    /// value is held rather than guessed.
     /// </summary>
     internal static bool IsRawTuneStart(string? command)
     {
-        if (string.IsNullOrWhiteSpace(command)) return false;
-        string c = string.Join(' ', command.Trim().ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        if (c == "atu start") return true;
-        string? value = c.StartsWith("transmit tune ", StringComparison.Ordinal) ? c.Substring("transmit tune ".Length)
-            : c.StartsWith("transmit tune=", StringComparison.Ordinal) ? c.Substring("transmit tune=".Length)
-            : null;
-        return value is "1" or "on" or "true";
+        if (CommandGrammar.Of(command) != CarrierCommand.Start || command!.IndexOfAny(new[] { '\r', '\n' }) >= 0) return false;
+        string first = command.TrimStart().Split(new[] { ' ', '\t', '=' }, 2)[0].ToLowerInvariant();
+        return first is "transmit" or "atu" or "tgxl";
     }
 
     // ── The hold for the check's key's whole life (#1444, repair round eight) ──
