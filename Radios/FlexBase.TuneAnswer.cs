@@ -222,6 +222,8 @@ namespace Radios
                 gen = ++_tuneWriteGen;
                 _tuneOnQueued = value;
                 _latestQueuedTuneOn = onNumber;
+                // A stranded key's automatic unkey (#1452 J1, repair round 6): its write, by generation.
+                if (!value) t_strandedUnkeyFor?.NoteUnkeyGen(gen);
             }
             NoteTuneRequest(value, onNumber);
             // A tune carrier is a transmission too (#863 S1, repair round 6).
@@ -401,7 +403,10 @@ namespace Radios
                     // own release (#1442, repair round 8): refused, then owed,
                     // while another station's carrier is up. Only the safety
                     // stops' OFF (TransmitKillSwitch.DropCarrier) asks nothing.
-                    else if (radio.TXTune || _ownTuneRequested)
+                    // And while a key of ours is stranded (#1452 J1, repair
+                    // round 6): after an automatic unkey that did not take,
+                    // the operator's Stop still sends one.
+                    else if (radio.TXTune || _ownTuneRequested || TuneKeyStranded)
                     {
                         if (unconditional)
                         {

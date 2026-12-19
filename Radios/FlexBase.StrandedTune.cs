@@ -106,11 +106,13 @@ public partial class FlexBase
     // 80 ms, four times) and that `xmit 0` is accepted and leaves it keyed
     // (twice), so no `xmit 0` is added.
     //
-    // NOT BUILT: unkeying a stranded key by itself. Whether the app should is
-    // night question J1, for Noel (the 2026-10-22 ruling keeps the tune
-    // carrier unheld, but did not contemplate a live microphone path). If he
-    // rules yes, it is ONE call at the point of recognition, at the end of
-    // RecogniseStrandedTuneKey below: `TxTune = false;` (the same Stop).
+    // A stranded key of ours is unkeyed by itself (repair round 6; J1, ruled
+    // by Noel 2026-12-18: "yes"). Once its TUNE source is confirmed with the
+    // interlock line whole, the same forced tune off the Stop sends goes out
+    // once, from the command queue, never waited for by the reader. The key
+    // stays stranded until the interlock lets go, so if the radio stays keyed
+    // the warning, the reminder and the Stop remain, and the operator is told
+    // the unkey did not take. Nothing else is sent: no `xmit 0`.
 
     /// <summary>One stranded key: what the radio read when it was recognised, and the tune write of ours whose ON it strands.</summary>
     private sealed class StrandedTuneKey
@@ -136,6 +138,34 @@ public partial class FlexBase
 
         /// <summary>Confirm it; true only for the call that did.</summary>
         public bool ConfirmSource() => Interlocked.Exchange(ref _sourceConfirmed, 1) == 0;
+
+        private int _unkeyTaken, _unkeyOutcomeTold, _unkeyWritten;
+        private long _unkeyGen;
+
+        /// <summary>Its automatic unkey is taken (J1, repair round 6); true only for the one call that took it. Once per stranded key.</summary>
+        public bool TakeUnkey() => Interlocked.Exchange(ref _unkeyTaken, 1) == 0;
+
+        /// <summary>Its automatic unkey was taken.</summary>
+        public bool UnkeyTaken => Volatile.Read(ref _unkeyTaken) != 0;
+
+        /// <summary>The tune write generation of its automatic unkey; 0 before it is asked. That write does not end this key at its bytes: the interlock letting go does.</summary>
+        public long UnkeyGen => Interlocked.Read(ref _unkeyGen);
+
+        public void NoteUnkeyGen(long gen) => Interlocked.CompareExchange(ref _unkeyGen, gen, 0);
+
+        /// <summary>Its automatic unkey reached the bytes and was written.</summary>
+        public bool UnkeyWritten => Volatile.Read(ref _unkeyWritten) != 0;
+
+        public void NoteUnkeyWritten() => Volatile.Write(ref _unkeyWritten, 1);
+
+        /// <summary>Its unkey's outcome told; true only for the one call that tells it.</summary>
+        public bool TakeUnkeyOutcome() => Interlocked.Exchange(ref _unkeyOutcomeTold, 1) == 0;
+
+        /// <summary>The unkey's bound, while it runs.</summary>
+        public IDisposable? UnkeyBound { get; set; }
+
+        /// <summary>The newest tune write generation asked when its automatic unkey was taken: a tune write asked after it (an ON retried, the operator's Stop) is its own decision, and the unkey stands down for it.</summary>
+        public long TuneWritesAskedAtUnkey { get; set; }
 
         /// <summary>
         /// Recognised late on a transmit source not freshly reported for this
@@ -770,8 +800,130 @@ public partial class FlexBase
         }
     }
 
-    /// <summary>A stranded key's TUNE source is confirmed (repair round 6). Repair 4 acts here.</summary>
-    private void OnStrandedSourceConfirmed(StrandedTuneKey stranded) { }
+    // ---- J1: a stranded key of ours is unkeyed by itself (repair round 6) ----
+
+    /// <summary>How long the radio has, after our automatic unkey is sent, to let go before the operator is told it did not take: the tune answer's own wait.</summary>
+    internal const int StrandedUnkeyBoundMs = EarlyZeroHoldMs;
+
+    /// <summary>Starts the unkey's bound's timer: after the given milliseconds, run the action once. For tests, which run it themselves.</summary>
+    internal Func<int, Action, IDisposable?> StartStrandedUnkeyBound { get; set; } =
+        (ms, action) => new Timer(_ => action(), null, ms, Timeout.Infinite);
+
+    /// <summary>
+    /// A stranded key of ours is about to be unkeyed by itself (J1, repair
+    /// round 6), with its episode number: its first sentence is the unkey's
+    /// outcome, not the stranded warning. Raised once per stranded key, on
+    /// the thread that confirmed it, FlexLib's read loop included, so a
+    /// subscriber must not wait.
+    /// </summary>
+    public event Action<long>? TuneKeyStrandedUnkeying;
+
+    /// <summary>
+    /// The outcome of a stranded key's automatic unkey (J1, repair round 6):
+    /// its episode, and true when the interlock let go after our tune off
+    /// was written, false when the key was still stranded at the bound (or
+    /// the unkey could not be sent). Raised once per unkey, before the key's
+    /// own end, on the thread that saw it; a subscriber must not wait.
+    /// </summary>
+    public event Action<long, bool>? TuneKeyStrandedUnkeyed;
+
+    /// <summary>Set on the thread inside our automatic unkey's <see cref="TxTune"/> write, so its tune write generation is recorded on the key (J1).</summary>
+    [ThreadStatic] private static StrandedTuneKey? t_strandedUnkeyFor;
+
+    /// <summary>Why <paramref name="stranded"/> is not ours to unkey now; null when it is: still the stranded key, on the radio and connection it was recognised on, the tone down, and the interlock naming our handle TRANSMITTING, source TUNE, confirmed.</summary>
+    private string? StrandedUnkeyRefused(StrandedTuneKey stranded)
+    {
+        Radio r = stranded.Radio;
+        if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) return "it is no longer the stranded key";
+        if (!ReferenceEquals(r, theRadio)) return "the radio has changed";
+        if (stranded.Connection != null && !ReferenceEquals(stranded.Connection, r.CurrentCommandConnection)) return "the connection has changed";
+        if (r.TXTune) return "the tune tone is back";
+        if (r.InterlockState != InterlockState.Transmitting) return "the interlock reads " + r.InterlockState;
+        uint ours = clientHandle;
+        if (ours == 0 || ours == noClient || r.TXClientHandle != ours)
+            return "the radio names 0x" + r.TXClientHandle.ToString("X8") + " as the one transmitting";
+        if (r.PTTSource != PTTSource.TUNE) return "the radio names source " + r.PTTSource;
+        if (!stranded.SourceConfirmed) return "its source is not confirmed";
+        return null;
+    }
+
+    /// <summary>
+    /// A stranded key's TUNE source is confirmed (repair round 6): unkey it by
+    /// itself (J1), once. The forced tune off is queued, never sent from here:
+    /// this runs on FlexLib's read loop.
+    /// </summary>
+    private void OnStrandedSourceConfirmed(StrandedTuneKey stranded)
+    {
+        string? why = StrandedUnkeyRefused(stranded);
+        if (why != null)
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " is not unkeyed by itself - " + why, TraceLevel.Info);
+            return;
+        }
+        if (!stranded.TakeUnkey()) return;
+        stranded.TuneWritesAskedAtUnkey = Interlocked.Read(ref _tuneWriteGen);
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": our own key is stranded, source TUNE confirmed;"
+            + " JJ Flexible unkeys it by itself with the Stop's forced tune off (J1)", TraceLevel.Warning);
+        try { TuneKeyStrandedUnkeying?.Invoke(stranded.Episode); }
+        catch (Exception ex) { Tracing.TraceLine("StrandedTune: a listener threw - " + ex.Message, TraceLevel.Error); }
+        bool queued = false;
+        try
+        {
+            queued = q != null && q.Enqueue((FunctionDel)(() => UnkeyStrandedTuneKey(stranded)), "StrandedTuneUnkey",
+                () => StrandedUnkeyDidNotTake(stranded, "the command queue dropped it when it closed"));
+        }
+        catch (Exception ex) { Tracing.TraceLine("StrandedTune: the unkey could not be queued - " + ex.Message, TraceLevel.Error); }
+        if (!queued) StrandedUnkeyDidNotTake(stranded, "the command queue did not take it");
+    }
+
+    /// <summary>The automatic unkey, on the command queue (J1): asked again, then the Stop's own write, then its bound.</summary>
+    private void UnkeyStrandedTuneKey(StrandedTuneKey stranded)
+    {
+        string? why = StrandedUnkeyRefused(stranded);
+        // A tune write of ours asked since it was taken (the operator's Stop,
+        // or an ON retried) is that write's own decision: the Stop is already
+        // on its way, and a retried ON is not revoked by an unkey it did not
+        // ask for. Its bound still runs, so a key left stranded is said.
+        if (why == null && Interlocked.Read(ref _tuneWriteGen) != stranded.TuneWritesAskedAtUnkey)
+            why = "a tune write of ours was asked since";
+        if (why == null)
+        {
+            t_strandedUnkeyFor = stranded;
+            try { TxTune = false; }
+            finally { t_strandedUnkeyFor = null; }
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey asked our forced tune off (write "
+                + stranded.UnkeyGen + "); the key stays stranded until the interlock lets go", TraceLevel.Info);
+        }
+        else Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey sent nothing - " + why, TraceLevel.Info);
+        if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) return;
+        try { stranded.UnkeyBound = StartStrandedUnkeyBound(StrandedUnkeyBoundMs, () => StrandedUnkeyBoundReached(stranded)); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("StrandedTune: the unkey's bound could not start - " + ex.Message, TraceLevel.Error);
+            StrandedUnkeyDidNotTake(stranded, "its bound could not start");
+        }
+    }
+
+    private void StrandedUnkeyBoundReached(StrandedTuneKey stranded)
+    {
+        if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) return;
+        StrandedUnkeyDidNotTake(stranded, "the radio still reads our key stranded " + StrandedUnkeyBoundMs + " ms after the automatic unkey");
+    }
+
+    /// <summary>The unkey did not take: the key stays stranded with its warning, reminder and Stop, and the operator is told (J1).</summary>
+    private void StrandedUnkeyDidNotTake(StrandedTuneKey stranded, string why)
+    {
+        if (!stranded.TakeUnkeyOutcome()) return;
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey did not take - " + why
+            + "; the warning, the reminder and the Stop remain", TraceLevel.Warning);
+        RaiseTuneKeyStrandedUnkeyed(stranded.Episode, took: false);
+    }
+
+    private void RaiseTuneKeyStrandedUnkeyed(long episode, bool took)
+    {
+        try { TuneKeyStrandedUnkeyed?.Invoke(episode, took); }
+        catch (Exception ex) { Tracing.TraceLine("StrandedTune: a listener threw - " + ex.Message, TraceLevel.Error); }
+    }
 
     // ---- the end of an interlock line (repair round 6, Codex's stranded recheck 5) ----
     //
@@ -1009,6 +1161,16 @@ public partial class FlexBase
     {
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - " + why + "; the deferred fall of the tune flag completes now",
             TraceLevel.Info);
+        stranded.UnkeyBound?.Dispose();
+        // Its automatic unkey took (J1): written, and then the interlock let
+        // go. Told before its end, so its sentence is the one the operator
+        // hears. Any other end (the tone back, another client, a source that
+        // is not a tune, the connection) says nothing of an unkey.
+        if (outcome == "StrandedKeyEnded" && stranded.UnkeyWritten && stranded.TakeUnkeyOutcome())
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey took", TraceLevel.Info);
+            RaiseTuneKeyStrandedUnkeyed(stranded.Episode, took: true);
+        }
         RaiseTuneKeyStrandedEnded(stranded.Episode);
         // Its own ON's provenance and request only (repair round 4), and its
         // own episode on the fall (repair round 5).
@@ -1040,6 +1202,16 @@ public partial class FlexBase
         {
             Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " stands - the tune write that reached the bytes (" + gen
                 + ") is not later than its own tune ON (" + stranded.OnGen + ")", TraceLevel.Verbose);
+            return;
+        }
+        // Its own automatic unkey (J1): the key ends when the interlock lets
+        // go, not at the bytes, so a radio that stays keyed keeps it stranded,
+        // with its Stop.
+        if (gen == stranded.UnkeyGen)
+        {
+            if (wrote) stranded.NoteUnkeyWritten();
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " stands - the tune write at the bytes (" + gen
+                + ") is its own automatic unkey" + (wrote ? "" : ", not written") + "; it ends when the interlock lets go", TraceLevel.Info);
             return;
         }
         if (Interlocked.CompareExchange(ref _strandedTune, null, stranded) != stranded) return;

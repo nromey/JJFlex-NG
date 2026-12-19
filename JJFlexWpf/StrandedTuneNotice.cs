@@ -9,8 +9,10 @@ namespace JJFlexWpf;
 /// <summary>
 /// What the operator is told when the radio drops its tune tone but keeps our
 /// transmitter keyed (#1452): one sentence, a moment after, and only while it
-/// still holds. Speech only: nothing here touches the transmitter. Whether the
-/// app should also unkey it by itself is night question J1, for Noel.
+/// still holds. Speech only: nothing here touches the transmitter. When the
+/// rig unkeys the key by itself (J1, ruled by Noel 2026-12-18, repair round
+/// 6), the first sentence is that unkey's outcome instead: it was unkeyed, or
+/// it could not be and the Stop is still there.
 /// </summary>
 /// <remarks>
 /// <para><b>Why a moment after, not at once.</b> The order of the interlock
@@ -42,6 +44,12 @@ internal sealed class StrandedTuneNotice
     /// </summary>
     private long _settled;
 
+    /// <summary>The newest stranded key whose automatic unkey is under way (J1, repair round 6): its first sentence is the unkey's outcome, not the warning.</summary>
+    private long _unkeying;
+
+    /// <summary>The newest stranded key whose unkey outcome was taken for saying: once per key.</summary>
+    private long _outcomeTaken;
+
     /// <param name="retire">For tests: stands in for the arbiter's withdrawal.</param>
     /// <param name="say">For tests: stands in for the sentence.</param>
     internal StrandedTuneNotice(Action<string, string>? retire = null, Action? say = null)
@@ -55,6 +63,16 @@ internal sealed class StrandedTuneNotice
         VerbosityLevel.Critical, subject: SpeechSubject.TuneKeyStranded);
 
     /// <summary>
+    /// The automatic unkey's outcome (J1, repair round 6), queued and
+    /// Critical. Taken: its own subject, which the key's end does not retire.
+    /// Not taken: the key is still up, so it is a stranded key's sentence,
+    /// retired the moment the key lets go.
+    /// </summary>
+    internal static void SayUnkeyOutcome(bool took) => ScreenReaderOutput.Speak(
+        Lexicon.Get(took ? "audio.tune.key_stranded_unkeyed" : "audio.tune.key_stranded_unkey_failed"), SpeechIntent.Queue,
+        VerbosityLevel.Critical, subject: took ? SpeechSubject.TuneKeyStrandedUnkeyed : SpeechSubject.TuneKeyStranded);
+
+    /// <summary>
     /// <see cref="SayAfterMs"/> after stranded key <paramref name="episode"/>
     /// was recognised: say it if that same key is still stranded. True when
     /// said.
@@ -66,6 +84,14 @@ internal sealed class StrandedTuneNotice
     {
         // Already said, or its key ended (or the radio went) before this
         // moment came (repair round 2): nothing to say.
+        // Its automatic unkey is under way (J1, repair round 6): its outcome
+        // is its first sentence, said when it is known. Not settled here, so
+        // the tune reminder still leaves it to that outcome.
+        if (episode <= System.Threading.Interlocked.Read(ref _unkeying))
+        {
+            Tracing.TraceLine("StrandedTune: episode " + episode + " is being unkeyed by itself; its outcome is said instead", TraceLevel.Info);
+            return false;
+        }
         if (!Settle(episode))
         {
             Tracing.TraceLine("StrandedTune: episode " + episode + " was already settled; nothing said", TraceLevel.Info);
@@ -78,6 +104,53 @@ internal sealed class StrandedTuneNotice
         }
         Tracing.TraceLine("StrandedTune: episode " + episode + " still holds after " + SayAfterMs + " ms; said", TraceLevel.Info);
         _say();
+        return true;
+    }
+
+    /// <summary>
+    /// Stranded key <paramref name="episode"/> is being unkeyed by the rig
+    /// itself (J1, repair round 6): the warning waiting on its moment is not
+    /// said, and its first sentence is the unkey's outcome. An episode older
+    /// than the newest begun is not this notice's. Any thread.
+    /// </summary>
+    internal void UnkeyStarted(long episode)
+    {
+        if (episode < System.Threading.Interlocked.Read(ref _began)) return;
+        Raise(ref _unkeying, episode);
+    }
+
+    /// <summary>
+    /// The automatic unkey of stranded key <paramref name="episode"/> is
+    /// decided (J1, repair round 6): settle it and say whether it took, once.
+    /// False for an older key than the newest begun, or an outcome already
+    /// said. Any thread.
+    /// </summary>
+    /// <param name="say">For tests and the window: stands in for <see cref="SayUnkeyOutcome"/>.</param>
+    internal bool Unkeyed(long episode, bool took, Action<bool>? say = null)
+    {
+        if (episode < System.Threading.Interlocked.Read(ref _began))
+        {
+            Tracing.TraceLine("StrandedTune: the unkey outcome of episode " + episode + " arrived after a newer key began; nothing said", TraceLevel.Info);
+            return false;
+        }
+        if (!Raise(ref _outcomeTaken, episode)) return false;
+        Settle(episode);
+        Tracing.TraceLine("StrandedTune: episode " + episode + ": the automatic unkey " + (took ? "took" : "did not take") + "; said",
+            TraceLevel.Info);
+        (say ?? SayUnkeyOutcome)(took);
+        return true;
+    }
+
+    /// <summary>Raise <paramref name="field"/> to <paramref name="episode"/>; true when this call raised it.</summary>
+    private static bool Raise(ref long field, long episode)
+    {
+        long seen;
+        do
+        {
+            seen = System.Threading.Interlocked.Read(ref field);
+            if (seen >= episode) return false;
+        }
+        while (System.Threading.Interlocked.CompareExchange(ref field, episode, seen) != seen);
         return true;
     }
 

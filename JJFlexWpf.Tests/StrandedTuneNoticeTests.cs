@@ -40,6 +40,66 @@ public sealed class StrandedTuneNoticeTests
         Assert.Equal(1, _said);
     }
 
+    // ---- J1: the rig unkeys a stranded key by itself (repair round 6) ----
+
+    [Fact]
+    public void A_key_being_unkeyed_by_itself_has_its_outcome_said_in_place_of_the_warning()
+    {
+        var notice = Notice();
+        var outcomes = new List<bool>();
+        notice.Began(3);
+        notice.UnkeyStarted(3);
+        Assert.True(notice.OwnsTheFirstSentence(3), "the reminder leaves it to the outcome");
+        Assert.False(notice.SayIfStillStranded(strandedNow: true, episodeNow: 3, episode: 3));
+        Assert.Equal(0, _said);                               // the warning is not said
+        Assert.True(notice.OwnsTheFirstSentence(3), "still the outcome's");
+
+        Assert.True(notice.Unkeyed(3, took: true, outcomes.Add));
+        Assert.Equal(new[] { true }, outcomes);
+        Assert.False(notice.OwnsTheFirstSentence(3), "settled");
+        Assert.False(notice.Unkeyed(3, took: false, outcomes.Add));   // once
+        Assert.True(notice.End(3, "the stranded tune key ended"));
+        Assert.Equal(new[] { true }, outcomes);
+        Assert.Equal(0, _said);
+    }
+
+    [Fact]
+    public void An_unkey_that_did_not_take_is_said_and_hands_the_key_to_the_reminder()
+    {
+        var notice = Notice();
+        var outcomes = new List<bool>();
+        notice.Began(5);
+        notice.UnkeyStarted(5);
+        Assert.True(notice.Unkeyed(5, took: false, outcomes.Add));
+        Assert.Equal(new[] { false }, outcomes);
+        Assert.False(notice.OwnsTheFirstSentence(5), "the reminder carries on with the stranded sentence");
+        Assert.False(notice.SayIfStillStranded(strandedNow: true, episodeNow: 5, episode: 5));
+        Assert.Equal(0, _said);
+    }
+
+    [Fact]
+    public void An_older_keys_unkey_outcome_says_nothing_over_a_newer_key()
+    {
+        var notice = Notice();
+        var outcomes = new List<bool>();
+        notice.Began(3);
+        notice.UnkeyStarted(3);
+        notice.Began(4);
+        notice.UnkeyStarted(3);                               // late: not this notice's any more
+        Assert.False(notice.Unkeyed(3, took: true, outcomes.Add));
+        Assert.Empty(outcomes);
+        Assert.True(notice.SayIfStillStranded(strandedNow: true, episodeNow: 4, episode: 4));   // the newer key's warning, as before
+        Assert.Equal(1, _said);
+    }
+
+    [Fact]
+    public void The_outcome_sentences_are_in_the_lexicon_under_their_own_subjects()
+    {
+        Assert.False(string.IsNullOrWhiteSpace(Lexicon.Get("audio.tune.key_stranded_unkeyed")));
+        Assert.False(string.IsNullOrWhiteSpace(Lexicon.Get("audio.tune.key_stranded_unkey_failed")));
+        Assert.NotEqual(SpeechSubject.TuneKeyStranded, SpeechSubject.TuneKeyStrandedUnkeyed);
+    }
+
     [Fact]
     public void One_already_over_is_not_said()
     {

@@ -46,7 +46,16 @@ public sealed class StrandedTuneKeyTests : IDisposable
         _c.F.Rig.TuneKeyStrandedBegan += _stranded.Add;
         // The early zero's bound, run by the test rather than a timer (repair round 3).
         _c.F.Rig.StartEarlyZeroBound = (ms, action) => { _boundMs = ms; _bound = action; return null; };
+        // The automatic unkey's bound (J1, repair round 6), run by the test too.
+        _c.F.Rig.StartStrandedUnkeyBound = (ms, action) => { _unkeyBoundMs = ms; _unkeyBounds.Add(action); return null; };
+        _c.F.Rig.TuneKeyStrandedUnkeyed += (episode, took) => _unkeyed.Add((episode, took));
+        _c.F.Rig.TuneKeyStrandedUnkeying += _unkeying.Add;
     }
+
+    private readonly List<Action> _unkeyBounds = new();
+    private int _unkeyBoundMs;
+    private readonly List<(long Episode, bool Took)> _unkeyed = new();
+    private readonly List<long> _unkeying = new();
 
     private Action? _bound;
     private int _boundMs;
@@ -375,12 +384,13 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
         Assert.Single(_stranded);                             // recognised (the reachability control)
         Assert.True(Rig.TuneKeyStranded);                     // and still standing after the writer noted its bytes
+        Assert.Equal(1, Sent("transmit tune 0"));            // its automatic unkey ran in the same drain (J1), and the key stands until the interlock lets go
         Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
         Assert.Equal(0, _falls);
 
-        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop still sends one
         Drain();
-        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(2, Sent("transmit tune 0"));
         Assert.False(Rig.TuneKeyStranded);
         Assert.Equal(1, _falls);
     }
@@ -677,10 +687,11 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>The newer ON's key is stranded, on its own episode, and the next press is our one forced tune off.</summary>
-    private void TheNewerOnsKeyIsStranded(long olderEpisode, int strandsBefore)
+    /// <param name="unkeyedInTheDrain">1 when the newer strand was recognised inside a drain of the command queue, which then also ran its automatic unkey (J1, repair round 6): one forced tune off, with the key still stranded until the interlock lets go.</param>
+    private void TheNewerOnsKeyIsStranded(long olderEpisode, int strandsBefore, int unkeyedInTheDrain = 0)
     {
         Assert.Equal(2, Sent("transmit tune 1"));            // control: the newer ON reached the radio
-        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(unkeyedInTheDrain, Sent("transmit tune 0"));
         Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
         Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
         Assert.Equal(PTTSource.TUNE, _c.F.Vendor.Radio.PTTSource);
@@ -688,14 +699,17 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneKeyStranded, "the newer ON's key, its tone fallen before its writer returned, is our key stranded");
         Assert.True(Rig.TuneKeyStrandedEpisode > olderEpisode, "on its own episode, not the older strand's");
         Assert.Equal(strandsBefore + 1, _stranded.Count);    // its own warning's begin, once
-        Assert.Equal(OurTuneOnGen, StrandedOnGen);            // it belongs to the newer ON
+        // It belongs to the newer ON. Once its automatic unkey's off is
+        // written, no ON of ours is on the air, though the key stays stranded.
+        if (unkeyedInTheDrain == 0) Assert.Equal(OurTuneOnGen, StrandedOnGen);
+        else { Assert.True(StrandedOnGen > 0); Assert.Equal(0, OurTuneOnGen); }
         Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
         Assert.True(Rig.TuneAskedOrUpWithoutWaiting);
         Assert.True(Rig.TuneCarrierUp);
 
         Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop
         Drain();
-        Assert.Equal(1, Sent("transmit tune 0"));            // our forced tune off, once
+        Assert.Equal(unkeyedInTheDrain + 1, Sent("transmit tune 0"));   // our forced tune off, once more
         Assert.Equal(2, Sent("transmit tune 1"));            // no third ON
         Assert.False(Rig.TuneKeyStranded);
     }
@@ -730,12 +744,14 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneKeyStranded, "control: the old key is recognised stranded");
         Assert.Single(_stranded);
         long older = Rig.TuneKeyStrandedEpisode;
-        Assert.Equal(1, Rig.q.Count);                         // control: the retry still waits
+        Assert.Equal(2, Rig.q.Count);                         // control: the retry still waits, and behind it the old key's automatic unkey (J1)
 
         ZeroOnTheNextTuneOnsBytes();
         Drain();
 
-        TheNewerOnsKeyIsStranded(older, strandsBefore: 1);
+        // The old key's unkey stands down for the retry asked before it; the
+        // newer key, stranded inside this drain, is unkeyed by itself in it.
+        TheNewerOnsKeyIsStranded(older, strandsBefore: 1, unkeyedInTheDrain: 1);
     }
 
     /// <summary>The direct form: an ordinary strand of ours, then a newer tune ON written over it, its zero before its writer returns.</summary>
@@ -751,7 +767,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Rig.TxTune = true;                                    // a newer ON, not a press (the press reads Stop here)
         Drain();
 
-        TheNewerOnsKeyIsStranded(older, strandsBefore: 1);
+        TheNewerOnsKeyIsStranded(older, strandsBefore: 1, unkeyedInTheDrain: 1);
     }
 
     /// <summary>The same for a held fall: an older ON's fall held at PTT_REQUESTED, then a newer ON written whose zero beats its writer. The zero is the newer ON's, held on its own, and our key named TRANSMITTING strands it.</summary>
@@ -977,13 +993,14 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(once, "control: the replay ran inside the newer ON's writer");
         Assert.Equal(2, Sent("transmit tune 1"));
         Assert.True(Rig.TuneKeyStranded, "the newer ON's key stranded, still standing after its writer returned");
-        Assert.Equal(OurTuneOnGen, StrandedOnGen);
+        Assert.True(StrandedOnGen > 0);                       // the newer ON's: its automatic unkey's off has since been written (J1)
         Assert.Equal(new[] { Rig.TuneKeyStrandedEpisode }, _stranded);   // once, for the newer ON: the old watch never began one of its own
         Assert.False(Rig.LateOwnKeyWatched, "the newer ON was written: the old watch is over");
+        Assert.Equal(1, Sent("transmit tune 0"));            // its automatic unkey ran in the same drain (J1)
         Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
         Rig.TxTune = !Rig.TuneAskedOrUp;
         Drain();
-        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(2, Sent("transmit tune 0"));
         Assert.Equal(2, Sent("transmit tune 1"));
     }
 
@@ -1107,6 +1124,208 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Interlock("TRANSMITTING", Ours, "TUNE");
         Assert.True(Rig.TuneKeyStranded);
         Assert.True(Rig.TuneAskedOrUp);
+    }
+
+    // ---- J1: a stranded key of ours is unkeyed by itself (repair round 6; ruled by Noel 2026-12-18, "yes") ----
+
+    /// <summary>
+    /// The measured case: our Tune up, another client's refused unkey drops
+    /// the tone with our key still up. JJ Flexible sends the Stop's own forced
+    /// tune off once, by itself, and nothing else; the key stays stranded
+    /// until the radio lets go, and then the unkey is told as taken, before
+    /// the key's end.
+    /// </summary>
+    [Fact]
+    public void A_measured_tune_strand_is_unkeyed_by_itself_exactly_once()
+    {
+        var order = new List<string>();
+        Rig.TuneKeyStrandedUnkeyed += (_, took) => order.Add(took ? "took" : "did not take");
+        Rig.TuneKeyStrandedEnded += _ => order.Add("ended");
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.True(Rig.TuneKeyStranded, "control: stranded");
+        Assert.Equal(new[] { episode }, _unkeying);           // its first sentence is the unkey's
+        Assert.Equal(0, Sent("transmit tune 0"));            // queued, never sent from the read loop
+
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // the Stop's forced tune off, once
+        Assert.Equal(1, Sent("transmit tune 1"));            // and no ON
+        Assert.Equal(0, _c.F.Vendor.Transport.Commands.Count(x => x.StartsWith("xmit", StringComparison.Ordinal)));
+        Assert.True(Rig.TuneKeyStranded, "stranded until the radio lets go");
+        Assert.True(Rig.TuneAskedOrUp, "the Stop is still there");
+        Assert.Single(_unkeyBounds);
+        Assert.Equal(FlexBase.StrandedUnkeyBoundMs, _unkeyBoundMs);
+
+        Interlock("UNKEY_REQUESTED");
+        Interlock("READY");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+        Assert.Equal(new[] { "took", "ended" }, order);
+        Assert.Equal(1, _falls);
+
+        _unkeyBounds[0]();                                   // its bound, late: nothing more
+        Interlock("TRANSMITTING", Ours);                      // a later report of our key, its tone still down
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.Single(_unkeyed);
+        Assert.Single(_unkeying);
+    }
+
+    /// <summary>The same strand restated by the radio is still one episode, and is unkeyed once.</summary>
+    [Fact]
+    public void A_strand_restated_is_unkeyed_once()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Interlock("TRANSMITTING", Ours);
+        Drain();
+        Interlock("TRANSMITTING", Ours);
+        Drain();
+        Assert.Single(_unkeying);
+        Assert.Equal(1, Sent("transmit tune 0"));
+    }
+
+    /// <summary>
+    /// The radio stays keyed: at the bound the key is still stranded, so
+    /// the operator is told the unkey did not take, and the warning, the
+    /// reminder and the Stop remain. The Stop still sends one.
+    /// </summary>
+    [Fact]
+    public void A_strand_still_keyed_at_the_unkeys_bound_keeps_its_warning_and_its_stop()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: the unkey went
+        _unkeyBounds.Single()();
+
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.True(Rig.TuneAskedOrUp, "own keyed transmitter, tone off, stop must remain available");
+        Assert.True(Rig.TuneAskedOrUpWithoutWaiting);
+        Assert.True(Rig.TuneCarrierUp);
+
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the operator's Stop
+        Drain();
+        Assert.Equal(2, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Single(_unkeyed);
+    }
+
+    /// <summary>The automatic unkey's own write, refused by the transport, is not taken for an unkey: at the bound the key is still stranded and the operator is told.</summary>
+    [Fact]
+    public void An_unkey_whose_write_fails_is_told_as_not_taken()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        var transport = _c.F.Vendor.Transport;
+        try { transport.FailEveryWriteOf = "transmit tune 0"; Drain(); }
+        finally { transport.FailEveryWriteOf = null; }
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.True(Rig.TuneKeyStranded);
+        Assert.True(Rig.TuneAskedOrUp, "the Stop is still there");
+        _unkeyBounds.Single()();
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);
+        // The radio lets go later by itself: no unkey of ours took, so none is told as taken.
+        Interlock("READY");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);
+    }
+
+    /// <summary>The radio letting go with no unkey of ours written (the write failed) is not told as taken, even before the bound.</summary>
+    [Fact]
+    public void A_strand_that_ends_after_a_failed_unkey_write_is_not_told_as_taken()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        var transport = _c.F.Vendor.Transport;
+        try { transport.FailEveryWriteOf = "transmit tune 0"; Drain(); }
+        finally { transport.FailEveryWriteOf = null; }
+        Interlock("READY");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_unkeyed);
+    }
+
+    /// <summary>A strand withdrawn before the queue runs (its own source names the microphone) is never unkeyed: nothing sent, nothing told.</summary>
+    [Fact]
+    public void A_strand_withdrawn_before_its_unkey_runs_sends_nothing()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.Single(_unkeying);                             // control: taken
+        Interlock("TRANSMITTING", Ours, "MIC");
+        Assert.False(Rig.TuneKeyStranded, "control: withdrawn");
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Empty(_unkeyBounds);
+        Assert.Empty(_unkeyed);
+    }
+
+    /// <summary>Another station's key is never ours to unkey: a strand whose radio then names another client, before the queue runs, sends nothing.</summary>
+    [Fact]
+    public void A_strand_the_radio_then_gives_to_another_client_sends_nothing()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Interlock("TRANSMITTING", Theirs, "TUNE");
+        Assert.False(Rig.TuneKeyStranded, "control: another client's now");
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Empty(_unkeyed);
+    }
+
+    /// <summary>Another client's own tune dropped while ours is not up: no strand, so nothing sent.</summary>
+    [Fact]
+    public void Another_clients_key_is_never_unkeyed()
+    {
+        Rig.TxTune = true;
+        Drain();
+        Interlock("TRANSMITTING", Theirs, "TUNE");
+        AnotherClientsRefusedUnkey();
+        Drain();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_unkeying);
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>The microphone-source histories of Codex's probes, with the queue run: nothing is unkeyed.</summary>
+    [Fact]
+    public void A_microphone_key_is_never_unkeyed()
+    {
+        OurTuneUp();
+        Interlock("TRANSMITTING", Ours, "MIC");
+        AnotherClientsRefusedUnkey();
+        Drain();
+        Assert.Empty(_unkeying);
+        Assert.Equal(0, Sent("transmit tune 0"));
+
+        Rig.TxTune = true;
+        Drain();
+        Interlock("READY", 0, "");
+        Status("transmit tune=0");
+        Interlock("PTT_REQUESTED", Ours);
+        Interlock("TRANSMITTING", Ours, "MIC");
+        Drain();
+        Assert.Empty(_unkeying);
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>The operator's own Stop, asked before the queue reaches the unkey, is the only off: the unkey stands down.</summary>
+    [Fact]
+    public void The_operators_stop_before_the_unkey_runs_is_the_only_off()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop, pressed at once
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_unkeyed);
     }
 
     // ---- a stale source never strands a different key (repair round 5, Codex's stranded recheck 4) ----
@@ -1505,7 +1724,14 @@ public sealed class StrandedTuneKeyTests : IDisposable
     /// <summary>The window hears the stranded key, says it through its notice, and retires it when the key lets go; the reminder asks whether one holds.</summary>
     [Theory]
     [InlineData("RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;", 1)]
-    [InlineData("if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode))", 1)]
+    [InlineData("if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode))", 3)]   // the begin, and the unkey's two handlers
+    [InlineData("if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode)) return;", 2)]   // the unkey's two handlers (J1, repair round 6)
+    [InlineData("RigControl.TuneKeyStrandedUnkeying += TuneKeyStrandedUnkeyingHandler;", 1)]
+    [InlineData("RigControl.TuneKeyStrandedUnkeying -= TuneKeyStrandedUnkeyingHandler;", 2)]
+    [InlineData("RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;", 1)]
+    [InlineData("RigControl.TuneKeyStrandedUnkeyed -= TuneKeyStrandedUnkeyedHandler;", 2)]
+    [InlineData("_strandedTuneNotice?.UnkeyStarted(episode);", 1)]
+    [InlineData("StrandedTuneNotice.SayUnkeyOutcome(said);", 1)]
     [InlineData("RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;", 2)]
     [InlineData("if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))", 1)]
     [InlineData("Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),", 1)]
@@ -1517,7 +1743,7 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [InlineData("_tuneReminder.Withdraw(\"the tune tone stopped with our key still up\");", 1)]
     [InlineData("_tuneReminder.Withdraw(\"the stranded tune key ended\");", 1)]
     [InlineData("if (!_strandedTuneNotice.End(episode, \"the stranded tune key ended\")) return;", 1)]   // its own episode only (repair round 4)
-    [InlineData("_tuneReminder.Restart(Environment.TickCount64);", 1)]
+    [InlineData("_tuneReminder.Restart(Environment.TickCount64);", 2)]   // the warning said, or the unkey that did not take said (J1)
     [InlineData("RigControl is FlexBase rig && _strandedTuneNotice.OwnsTheFirstSentence(rig.TuneKeyStrandedEpisode);", 1)]
     [InlineData("if (!rig.IsConnected) StopStrandedTuneNotice(\"the connection fell\");", 1)]
     [InlineData("StopStrandedTuneNotice(\"the radio's events were unwired\");", 1)]

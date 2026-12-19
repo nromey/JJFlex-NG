@@ -4789,6 +4789,8 @@ public partial class MainWindow : UserControl
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
             RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
             RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+            RigControl.TuneKeyStrandedUnkeying -= TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+            RigControl.TuneKeyStrandedUnkeyed -= TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
@@ -6474,6 +6476,8 @@ public partial class MainWindow : UserControl
             RigControl.TuneCarrierFell += TuneCarrierFellHandler;
             RigControl.TuneKeyStrandedBegan += TuneKeyStrandedHandler;   // #1452
             RigControl.TuneKeyStrandedEnded += TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+            RigControl.TuneKeyStrandedUnkeying += TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+            RigControl.TuneKeyStrandedUnkeyed += TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
             RigControl.FlexAntTunerStartStop += FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent += ConnectedEventHandler;
         }
@@ -7027,6 +7031,8 @@ public partial class MainWindow : UserControl
             RigControl.TuneCarrierFell -= TuneCarrierFellHandler;
             RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;   // #1452
             RigControl.TuneKeyStrandedEnded -= TuneKeyStrandedEndedHandler;   // #1452 repair round 2
+            RigControl.TuneKeyStrandedUnkeying -= TuneKeyStrandedUnkeyingHandler;   // #1452 J1, repair round 6
+            RigControl.TuneKeyStrandedUnkeyed -= TuneKeyStrandedUnkeyedHandler;   // #1452 J1, repair round 6
             RigControl.FlexAntTunerStartStop -= FlexAntTuneStartStopHandler;
             RigControl.ConnectedEvent -= ConnectedEventHandler;
         }
@@ -8207,6 +8213,34 @@ public partial class MainWindow : UserControl
         // reminder alone.
         if (!_strandedTuneNotice.End(episode, "the stranded tune key ended")) return;
         _tuneReminder.Withdraw("the stranded tune key ended");
+    }
+
+    /// <summary>
+    /// The rig is unkeying stranded key <paramref name="episode"/> by itself
+    /// (#1452 J1, repair round 6), raised where its source was confirmed,
+    /// FlexLib's read loop included: the warning waiting on its moment is not
+    /// said, because the unkey's outcome is the key's first sentence. Touches no UI.
+    /// </summary>
+    private void TuneKeyStrandedUnkeyingHandler(long episode)
+    {
+        if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode)) return;
+        _strandedTuneNotice?.UnkeyStarted(episode);   // null only in a test's uninitialized window
+    }
+
+    /// <summary>
+    /// The outcome of the rig's own unkey of stranded key
+    /// <paramref name="episode"/> (#1452 J1, repair round 6): said once, from
+    /// this window's thread. Not taken: the key is still up, so the tune
+    /// reminder's next one is a whole length from now.
+    /// </summary>
+    private void TuneKeyStrandedUnkeyedHandler(long episode, bool took)
+    {
+        if (!StrandedTuneNotice.FromTheRigNow(RigControl, episode)) return;
+        _strandedTuneNotice?.Unkeyed(episode, took, said => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            StrandedTuneNotice.SayUnkeyOutcome(said);
+            if (!said) _tuneReminder.Restart(Environment.TickCount64);
+        })));
     }
 
     /// <summary>A teardown or our own stop: the stranded key's sentence waiting on its timer is not said, and one unheard is withdrawn (repair round 2).</summary>
