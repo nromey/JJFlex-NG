@@ -286,6 +286,12 @@ public sealed partial class CommandLineHoldTests
             Assert.True(six.IsTransmitSlice);                                          // the designation is the radio's word
             Assert.Equal(SliceReported.Designation, six.Reported);                     // and nothing else is
             Assert.Equal(0, Send(radio, "slice tune 6 14.150000"));                   // its band is not known: refused
+            // FlexLib's 0 MHz default is in no band, so it refuses by itself; a
+            // tune reply's cache is in one, and it is still not the radio's report.
+            six.AcceptTuneReply(14.1);
+            Assert.Equal(14.1, six.Freq);
+            Assert.Equal(SliceReported.Designation, six.Reported);
+            Assert.Equal(0, Send(radio, "slice tune 6 14.150000"));
             c.F.Vendor.Status(EightSixHundredFull(1));
             Assert.NotEqual(0, Send(radio, "slice tune 6 14.150000"));                 // complete: judged on the radio's word
             Assert.Equal(0, Send(radio, "slice tune 6 7.100000"));
