@@ -1317,8 +1317,122 @@ namespace JJFlexWpf.Dialogs
 
         private async void TestNetworkButton_Click(object sender, RoutedEventArgs e)
         {
-            await RunNetworkTestFlow(text => NetworkDiagnosticResultText.Text = text, NetworkTabTestWords);
+            await RunNetworkTestFlow(NetworkTabTestLine, NetworkTabTestWords);
         }
+
+        /// <summary>
+        /// One test running on one radio: the radio the test was started on and
+        /// the serial it ran for. Its identity is what owns a line's running
+        /// words (#1355 repair 6).
+        /// </summary>
+        private sealed class NetworkTestOperation
+        {
+            internal NetworkTestOperation(FlexBase rig, string serial)
+            {
+                Rig = rig;
+                Serial = serial;
+            }
+
+            internal FlexBase Rig { get; }
+            internal string Serial { get; }
+        }
+
+        /// <summary>
+        /// The status line a network test writes to (the Network tab's result
+        /// line, or Radio Setup step 6's), and which test, if any, its running
+        /// words belong to.
+        /// </summary>
+        /// <remarks>
+        /// #1355 repair 6, Codex's recheck of round 4: a test whose radio
+        /// dropped, or that Settings no longer shows, has its result withheld,
+        /// and its running words ("Probing SmartLink. Waiting for results")
+        /// then stayed on the line for good, through the drop and a reconnect.
+        /// Now the line goes back to its ordinary idle state when that test's
+        /// result is withheld, or when Settings follows the connection away
+        /// from it while it runs. Only the test that wrote the running words
+        /// can retire them: a newer test's running words, or anything written
+        /// since, are left alone.
+        /// </remarks>
+        private sealed class NetworkTestLine
+        {
+            private readonly Action<string> _write;
+            private readonly Func<string> _idle;
+
+            internal NetworkTestLine(Action<string> write, Func<string> idle)
+            {
+                _write = write;
+                _idle = idle;
+            }
+
+            /// <summary>The test whose running words the line shows; null when it shows none.</summary>
+            internal NetworkTestOperation? Running { get; private set; }
+
+            /// <summary>A test's running words, which it then owns.</summary>
+            internal void ShowRunning(NetworkTestOperation op, string text)
+            {
+                _write(text);
+                Running = op;
+            }
+
+            /// <summary>Any other words: whatever running words the line showed are replaced.</summary>
+            internal void Show(string text)
+            {
+                _write(text);
+                Running = null;
+            }
+
+            /// <summary>
+            /// The line back to its idle state, if it still shows
+            /// <paramref name="op"/>'s running words; otherwise untouched.
+            /// </summary>
+            internal bool Retire(NetworkTestOperation op)
+            {
+                if (!ReferenceEquals(Running, op)) return false;
+                Running = null;
+                _write(_idle());
+                return true;
+            }
+
+            /// <summary>
+            /// Retire the running test's words if Settings, now showing
+            /// <paramref name="now"/>, would no longer show its result.
+            /// </summary>
+            internal bool RetireUnlessShown(FlexBase? now) =>
+                Running is { } op && !NetworkTestResultShown(op.Rig, op.Serial, now) && Retire(op);
+        }
+
+        private NetworkTestLine? _networkTabTestLine;
+        private NetworkTestLine? _setupTestLine;
+
+        /// <summary>The Network tab's result line; idle, it is empty, as the tab opens with it.</summary>
+        private NetworkTestLine NetworkTabTestLine => _networkTabTestLine ??= new NetworkTestLine(
+            text => NetworkDiagnosticResultText.Text = text, () => "");
+
+        /// <summary>Radio Setup step 6's line; idle, it says what the step says for the radio now shown.</summary>
+        private NetworkTestLine SetupTestLine => _setupTestLine ??= new NetworkTestLine(
+            text => SetupCheckStatus.Text = text, SetupCheckLine);
+
+        /// <summary>
+        /// Settings follows the connection (#1355): a test still running for a
+        /// radio Settings no longer shows connected cannot show its result, so
+        /// neither line goes on saying it runs. The idle words are read for
+        /// the radio now shown.
+        /// </summary>
+        private void RetireNetworkTestsNoLongerShown()
+        {
+            bool network = _networkTabTestLine?.RetireUnlessShown(_rig) == true;
+            bool setup = _setupTestLine?.RetireUnlessShown(_rig) == true;
+            if (network || setup)
+                JJTrace.Tracing.TraceLine("Settings: a running network test's status line was retired;"
+                    + " Settings no longer shows its radio connected", System.Diagnostics.TraceLevel.Info);
+        }
+
+        /// <summary>
+        /// Test seam: when set, the test flow awaits this in place of the
+        /// radio's own <see cref="FlexBase.RunNetworkTestAsync"/>, so a test can
+        /// hold the completion and deliver it later. Null in the app.
+        /// </summary>
+        internal Func<FlexBase, System.Threading.Tasks.Task<FlexBase.NetworkTestRun>>? NetworkTestForTests;
 
         /// <summary>
         /// What a test button says at each step. The Network tab and Radio
@@ -1344,7 +1458,7 @@ namespace JJFlexWpf.Dialogs
         /// or null when none completed; the status line says why.
         /// </summary>
         private async System.Threading.Tasks.Task<Radios.SmartLink.NetworkDiagnosticReport?> RunNetworkTestFlow(
-            Action<string> show, NetworkTestWords words)
+            NetworkTestLine line, NetworkTestWords words)
         {
             // The radio this test is for, held for the whole operation (#1355
             // repair 2): Settings now follows the connection, so _rig can be
@@ -1352,6 +1466,7 @@ namespace JJFlexWpf.Dialogs
             // be read from the radio that ran it, under the serial it ran for.
             FlexBase? rig = _rig;
             string serial = rig?.DiagnosticRadioSerial ?? "";
+            void show(string text) => line.Show(text);
             var gate = Radios.SmartLink.NetworkTestGate.Decide(rig != null && rig.IsConnected, serial);
             if (rig == null || gate == Radios.SmartLink.NetworkTestGateAnswer.NoRadio)
             {
@@ -1374,14 +1489,18 @@ namespace JJFlexWpf.Dialogs
                 return null;
             }
 
-            show(Lexicon.Get(words.Probing));
+            // This test owns its running words until it shows a result, or its
+            // result is withheld and the words are retired (repair 6).
+            var op = new NetworkTestOperation(rig, serial);
+            line.ShowRunning(op, Lexicon.Get(words.Probing));
             ScreenReaderOutput.Speak(Lexicon.Get(words.ProbingSpoken),
                 VerbosityLevel.Terse, interrupt: true);
 
             FlexBase.NetworkTestRun run;
             try
             {
-                run = await rig.RunNetworkTestAsync(forceRefresh: true);
+                var held = NetworkTestForTests?.Invoke(rig);
+                run = held != null ? await held : await rig.RunNetworkTestAsync(forceRefresh: true);
             }
             catch (Exception ex)
             {
@@ -1391,6 +1510,7 @@ namespace JJFlexWpf.Dialogs
                     ScreenReaderOutput.Speak(Lexicon.Get(words.FailedSpoken),
                         VerbosityLevel.Terse, interrupt: true);
                 }
+                else line.Retire(op);
                 return null;
             }
             finally
@@ -1407,6 +1527,9 @@ namespace JJFlexWpf.Dialogs
             {
                 JJTrace.Tracing.TraceLine("Settings: a network test finished for a radio Settings no longer shows"
                     + " connected; its result was not shown", System.Diagnostics.TraceLevel.Info);
+                // Nor do its running words stay: the line goes back to what it
+                // says with no test running, unless a newer test owns it.
+                line.Retire(op);
                 return null;
             }
 

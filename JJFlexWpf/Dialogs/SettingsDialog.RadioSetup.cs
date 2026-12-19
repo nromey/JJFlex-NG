@@ -243,26 +243,32 @@ namespace JJFlexWpf.Dialogs
             // read the newest probe of any radio. The three parts below it come
             // from the Network tab's own code.
             RefreshNetworkDiagnosticSections();
-            var report = _rig.NetworkReportFor(_rig.DiagnosticRadioSerial);
-            if (report == null)
-            {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.not_run");
-            }
-            else if (!report.ProbeCompleted)
-            {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.last_did_not_finish",
-                    ("detail", report.ErrorDetail));
-            }
-            else
-            {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.last",
-                    ("summary", BuildNetworkDiagnosticSummary(report)));
-            }
+            SetupCheckStatus.Text = SetupCheckLine();
 
             // Step 7 — restart.
             SetupRestartStatus.Text = staticIp != null
                 ? Lexicon.Get("settings.radio.restart.pending")
                 : Lexicon.Get("settings.radio.restart.nothing_waiting");
+        }
+
+        /// <summary>
+        /// Step 6's line for the radio now shown, with no check running: the
+        /// step waits on step 1 with no connected radio; otherwise it reports
+        /// THIS radio's last check, or that none has run. What
+        /// <see cref="RefreshSetupStatuses"/> writes, and what a check's
+        /// running words go back to when its result is withheld (#1355
+        /// repair 6).
+        /// </summary>
+        private string SetupCheckLine()
+        {
+            if (_rig == null || !_rig.IsConnected)
+                return Lexicon.Get("settings.radio.waiting_on_step_1");
+            var report = _rig.NetworkReportFor(_rig.DiagnosticRadioSerial);
+            if (report == null)
+                return Lexicon.Get("settings.radio.check.not_run");
+            if (!report.ProbeCompleted)
+                return Lexicon.Get("settings.radio.check.last_did_not_finish", ("detail", report.ErrorDetail));
+            return Lexicon.Get("settings.radio.check.last", ("summary", BuildNetworkDiagnosticSummary(report)));
         }
 
         /// <summary>
@@ -1180,7 +1186,7 @@ namespace JJFlexWpf.Dialogs
             // radio of ours connected nothing warns before a radio-wide probe
             // of a radio someone else may be on, so it now waits on the same
             // switched-off gate as the Network tab.
-            var report = await RunNetworkTestFlow(text => SetupCheckStatus.Text = text, SetupTestWords);
+            var report = await RunNetworkTestFlow(SetupTestLine, SetupTestWords);
             if (report != null) RefreshReachabilityStatus();
         }
 

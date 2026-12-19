@@ -269,7 +269,7 @@ public sealed class SettingsConnectionFollowTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         string main = Source("SettingsDialog.xaml.cs");
-        int start = main.IndexOf("RunNetworkTestFlow(\n            Action<string> show", StringComparison.Ordinal);
+        int start = main.IndexOf("RunNetworkTestFlow(\n            NetworkTestLine line", StringComparison.Ordinal);
         Assert.True(start > 0);
         int end = main.IndexOf("private void RefreshNetworkDiagnosticSections()", start, StringComparison.Ordinal);
         string body = main.Substring(start, end - start);
@@ -667,7 +667,7 @@ public sealed class SettingsConnectionFollowTests
 
         // Every word the test puts on a tab after its await goes through that check.
         string main = Source("SettingsDialog.xaml.cs");
-        int start = main.IndexOf("RunNetworkTestFlow(\n            Action<string> show", StringComparison.Ordinal);
+        int start = main.IndexOf("RunNetworkTestFlow(\n            NetworkTestLine line", StringComparison.Ordinal);
         int end = main.IndexOf("internal static bool NetworkTestResultShown(", start, StringComparison.Ordinal);
         string body = main.Substring(start, end - start);
         int awaitAt = body.IndexOf("await rig.RunNetworkTestAsync(", StringComparison.Ordinal);
@@ -679,6 +679,232 @@ public sealed class SettingsConnectionFollowTests
         Assert.True(guard > finallyAt, "the result is shown without the check");
         Assert.True(body.IndexOf("show(", finallyAt, StringComparison.Ordinal) > guard);
         Assert.DoesNotContain("await", body.Substring(guard));
+    }
+
+    // ── repair 6: Codex's recheck of round 4, the network test's running words ──
+
+    private static readonly BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    /// <summary>
+    /// Settings with only the Network tab's result line and Radio Setup step
+    /// 6's line (unhosted, no presentation source), holding a radio, its
+    /// network test held by the dialog's own seam until the test delivers it.
+    /// </summary>
+    private static (SettingsDialog dlg, TextBlock network, TextBlock setup) TestLines(FlexBase rig,
+        Func<FlexBase, System.Threading.Tasks.Task<FlexBase.NetworkTestRun>> held)
+    {
+        var dlg = (SettingsDialog)RuntimeHelpers.GetUninitializedObject(typeof(SettingsDialog));
+        var network = new TextBlock();
+        var setup = new TextBlock();
+        Assert.Null(PresentationSource.FromVisual(network));
+        typeof(SettingsDialog).GetField("NetworkDiagnosticResultText", Inst)!.SetValue(dlg, network);
+        typeof(SettingsDialog).GetField("SetupCheckStatus", Inst)!.SetValue(dlg, setup);
+        HoldRadio(dlg, rig);
+        dlg.NetworkTestForTests = held;
+        return (dlg, network, setup);
+    }
+
+    /// <summary>
+    /// The real flow, on the real line (the Network tab's result line, or Radio
+    /// Setup's step 6 line), with the words that host uses. Returns the flow's
+    /// own task, so nothing it throws is lost.
+    /// </summary>
+    private static System.Threading.Tasks.Task StartTest(SettingsDialog dlg, bool setupHost = false)
+    {
+        object line = typeof(SettingsDialog).GetProperty(setupHost ? "SetupTestLine" : "NetworkTabTestLine", AnyInstance)!.GetValue(dlg)!;
+        object words = typeof(SettingsDialog).GetField(setupHost ? "SetupTestWords" : "NetworkTabTestWords",
+            BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        return (System.Threading.Tasks.Task)typeof(SettingsDialog).GetMethod("RunNetworkTestFlow", AnyInstance)!
+            .Invoke(dlg, new[] { line, words })!;
+    }
+
+    private static void Dropped(FlexBase rig) =>
+        typeof(FlexBase).GetField("_IsConnected", Inst)!.SetValue(rig, false);
+
+    private static FlexBase.NetworkTestRun Completed(string serial) =>
+        new(Radios.SmartLink.NetworkTestGateAnswer.Run, serial, Radios.SmartLink.DiagnosticPairing.None,
+            new Radios.SmartLink.NetworkDiagnosticReport { RadioSerial = serial });
+
+    private static FlexBase.NetworkTestRun Incomplete(string serial) =>
+        new(Radios.SmartLink.NetworkTestGateAnswer.Run, serial, Radios.SmartLink.DiagnosticPairing.None,
+            new Radios.SmartLink.NetworkDiagnosticReport { RadioSerial = serial, ErrorDetail = "no answer in the wait" });
+
+    private static string Probing => Lexicon.Get("settings.network.probing");
+
+    /// <summary>The three ways a held test can end, each delivered after the radio dropped.</summary>
+    public static IEnumerable<object[]> Endings() => new[]
+    {
+        new object[] { "success" },
+        new object[] { "exception" },
+        new object[] { "incomplete" },
+    };
+
+    private static void Deliver(System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun> held, string ending, string serial)
+    {
+        switch (ending)
+        {
+            case "success": held.SetResult(Completed(serial)); break;
+            case "exception": held.SetException(new InvalidOperationException("the session closed")); break;
+            default: held.SetResult(Incomplete(serial)); break;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Endings))]
+    public void A_test_whose_radio_dropped_no_longer_says_it_is_running_once_it_ends(string ending)
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, _) = TestLines(rig, _ => held.Task);
+
+            var flow = StartTest(dlg);
+            Assert.False(flow.IsCompleted, "the test was never held, so nothing below is measured");
+            Assert.Equal(Probing, network.Text);              // positive control: the running words are up
+
+            Dropped(rig);                                     // the radio drops while the test runs
+            Deliver(held, ending, "1234-5678");
+            Assert.True(flow.IsCompleted);
+            flow.GetAwaiter().GetResult();
+
+            Assert.NotEqual(Probing, network.Text);
+            Assert.Equal("", network.Text);                   // the line's idle state: as the tab opens
+        });
+    }
+
+    /// <remarks>
+    /// Not "success": a completed report is shown with the radio's own
+    /// diagnostic, which this radio object has no account or record behind,
+    /// so the failure and the incomplete report are the results shown here.
+    /// </remarks>
+    [Theory]
+    [InlineData("exception")]
+    [InlineData("incomplete")]
+    public void Control_a_test_whose_radio_is_still_connected_shows_its_real_result(string ending)
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, _) = TestLines(rig, _ => held.Task);
+
+            var flow = StartTest(dlg);
+            Assert.Equal(Probing, network.Text);
+            Deliver(held, ending, "1234-5678");
+            Assert.True(flow.IsCompleted);
+            flow.GetAwaiter().GetResult();
+
+            string expected = ending == "exception"
+                ? Lexicon.Get("settings.network.probe_failed", ("message", "the session closed"))
+                : Lexicon.Get("settings.network.probe_incomplete", ("detail", "no answer in the wait"));
+            Assert.Equal(expected, network.Text);
+        });
+    }
+
+    [Fact]
+    public void Radio_Setup_s_check_line_goes_back_to_what_the_step_says_when_its_test_s_result_is_withheld()
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, _, setup) = TestLines(rig, _ => held.Task);
+
+            var flow = StartTest(dlg, setupHost: true);
+            Assert.Equal(Lexicon.Get("settings.radio.check.running"), setup.Text);   // positive control
+
+            Dropped(rig);
+            Deliver(held, "exception", "1234-5678");
+            flow.GetAwaiter().GetResult();
+            Assert.Equal(Lexicon.Get("settings.radio.waiting_on_step_1"), setup.Text);
+        });
+    }
+
+    [Fact]
+    public void A_newer_test_s_running_words_survive_an_older_test_s_withheld_end()
+    {
+        OnSta(() =>
+        {
+            var first = Radio("1234-5678", connected: true);
+            var second = Radio("9999-0000", connected: true);
+            var heldFirst = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var heldSecond = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, _) = TestLines(first, r => ReferenceEquals(r, first) ? heldFirst.Task : heldSecond.Task);
+
+            var older = StartTest(dlg);
+            Dropped(first);
+            HoldRadio(dlg, second);                         // Settings now shows another radio
+            var newer = StartTest(dlg);                      // and a test is started on it
+            Assert.False(newer.IsCompleted);
+            Assert.Equal(Probing, network.Text);             // the same words as the older test's: only ownership tells them apart
+
+            heldFirst.SetResult(Completed("1234-5678"));     // the older test ends, its result withheld
+            older.GetAwaiter().GetResult();
+            Assert.Equal(Probing, network.Text);             // the newer test is still running, and still says so
+
+            // Positive control: the newer test's own end is shown.
+            heldSecond.SetResult(Incomplete("9999-0000"));
+            newer.GetAwaiter().GetResult();
+            Assert.Equal(Lexicon.Get("settings.network.probe_incomplete", ("detail", "no answer in the wait")), network.Text);
+        });
+    }
+
+    [Fact]
+    public void Following_the_connection_away_from_a_running_test_retires_its_words_on_both_lines()
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var heldNetwork = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var heldSetup = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            int asked = 0;
+            var (dlg, network, setup) = TestLines(rig, _ => ++asked == 1 ? heldNetwork.Task : heldSetup.Task);
+            var onNetwork = StartTest(dlg);
+            var onSetup = StartTest(dlg, setupHost: true);
+            Assert.Equal(Probing, network.Text);
+
+            // Control: a reconnect of the same radio (a new radio object, the
+            // same serial) can still show the result, so the words stay.
+            HoldRadio(dlg, Radio("1234-5678", connected: true));
+            Call(dlg, "RetireNetworkTestsNoLongerShown");
+            Assert.Equal(Probing, network.Text);
+            Assert.Equal(Lexicon.Get("settings.radio.check.running"), setup.Text);
+
+            // The drop, as the follow hands it over: the held radio, not connected.
+            Dropped(rig);
+            HoldRadio(dlg, rig);
+            Call(dlg, "RetireNetworkTestsNoLongerShown");
+            Assert.Equal("", network.Text);
+            Assert.Equal(Lexicon.Get("settings.radio.waiting_on_step_1"), setup.Text);
+
+            // The tests end later, results withheld; nothing is put back.
+            heldNetwork.SetResult(Completed("1234-5678"));
+            heldSetup.SetResult(Completed("1234-5678"));
+            onNetwork.GetAwaiter().GetResult();
+            onSetup.GetAwaiter().GetResult();
+            Assert.Equal("", network.Text);
+            Assert.Equal(Lexicon.Get("settings.radio.waiting_on_step_1"), setup.Text);
+        });
+    }
+
+    [Fact]
+    public void The_follow_retires_a_running_test_s_words_and_both_buttons_use_their_own_line()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string follow = Source("SettingsDialog.ConnectionFollow.cs");
+        int refresh = follow.IndexOf("private void RefreshForConnectionChange(", StringComparison.Ordinal);
+        string body = follow.Substring(refresh, follow.IndexOf("private void RefreshNetworkTabKeepingPortEdits(", refresh, StringComparison.Ordinal) - refresh);
+        Assert.True(body.IndexOf("RetireNetworkTestsNoLongerShown();", StringComparison.Ordinal)
+                    > body.IndexOf("RefreshRadioSetupTab();", StringComparison.Ordinal),
+            "the follow does not retire a running test's words after it refreshes the tabs");
+
+        string main = Source("SettingsDialog.xaml.cs");
+        Assert.Contains("await RunNetworkTestFlow(NetworkTabTestLine, NetworkTabTestWords);", main);
+        Assert.Contains("text => NetworkDiagnosticResultText.Text = text, () => \"\");", main);
+        string setup = Source("SettingsDialog.RadioSetup.cs");
+        Assert.Contains("await RunNetworkTestFlow(SetupTestLine, SetupTestWords);", setup);
+        Assert.Contains("SetupCheckStatus.Text = SetupCheckLine();", setup);
     }
 
     private static List<int> Occurrences(string text, string needle)

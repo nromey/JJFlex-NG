@@ -223,6 +223,10 @@ namespace JJFlexWpf.Dialogs
             }
             else RefreshNetworkTabFromRig();
             RefreshRadioSetupTab();
+            // A network test still running for the radio Settings has just
+            // followed away from cannot show its result (repair 4), so its
+            // running words do not stay on either line (repair 6).
+            RetireNetworkTestsNoLongerShown();
         }
 
         /// <summary>

@@ -197,6 +197,67 @@ public sealed class SettingsConnectionFollowRealizedTests
     }
 
     /// <summary>
+    /// Repair 6, Codex's recheck of round 4: the Network tab's Test network
+    /// is running, held by the dialog's seam, when the radio drops. The
+    /// result line stopped saying the test was running only when another
+    /// action wrote it. Now the drop's own notification puts it back to its
+    /// idle state (empty, as the tab opens), the reconnect leaves it there,
+    /// and the test's end, once Settings shows its radio connected again, is
+    /// shown. Positive control: Radio Setup's step 6 line changes at the drop.
+    /// </summary>
+    [Fact]
+    public void A_drop_during_a_network_test_takes_the_running_words_off_the_result_line()
+    {
+        using var radio = RadioWithSerial("1234-5678", connected: true);
+
+        var outcome = UiThread.RunWithTimeout(() =>
+        {
+            var dialog = Open(radio.Rig);
+            using var realized = RealizedDialog.Realize(dialog, Sweep.Strategy);
+            UiThread.Drain();
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            dialog.NetworkTestForTests = _ => held.Task;
+            var result = Named<TextBlock>(dialog, "NetworkDiagnosticResultText");
+            var check = Named<TextBlock>(dialog, "SetupCheckStatus");
+
+            object line = typeof(SettingsDialog).GetProperty("NetworkTabTestLine", Any)!.GetValue(dialog)!;
+            object words = typeof(SettingsDialog).GetField("NetworkTabTestWords", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            var flow = (System.Threading.Tasks.Task)typeof(SettingsDialog).GetMethod("RunNetworkTestFlow", Any)!
+                .Invoke(dialog, new[] { line, words })!;
+            UiThread.Drain();
+            string running = result.Text;
+            string checkBefore = check.Text;
+            bool heldThen = !flow.IsCompleted;
+
+            Notify(radio, connected: false);
+            string afterDrop = result.Text;
+            string checkAfterDrop = check.Text;
+
+            Notify(radio, connected: true);
+            string afterReconnect = result.Text;
+
+            held.SetResult(new FlexBase.NetworkTestRun(Radios.SmartLink.NetworkTestGateAnswer.Run, "1234-5678",
+                Radios.SmartLink.DiagnosticPairing.None,
+                new Radios.SmartLink.NetworkDiagnosticReport { RadioSerial = "1234-5678", ErrorDetail = "no answer in the wait" }));
+            UiThread.Drain();
+            bool ended = flow.IsCompleted;
+            if (ended) flow.GetAwaiter().GetResult();
+
+            return (realized.LoadedFired, heldThen, running, checkBefore, afterDrop, checkAfterDrop, afterReconnect,
+                ended, Final: result.Text);
+        }, TimeSpan.FromSeconds(60));
+
+        Assert.True(outcome.LoadedFired, "Loaded never fired, so Settings never started following and this proves nothing.");
+        Assert.True(outcome.heldThen, "the test was never held, so the drop did not happen during it");
+        Assert.Equal(Lexicon.Get("settings.network.probing"), outcome.running);
+        Assert.NotEqual(outcome.checkBefore, outcome.checkAfterDrop);   // positive control: the follow ran at the drop
+        Assert.Equal("", outcome.afterDrop);
+        Assert.Equal("", outcome.afterReconnect);
+        Assert.True(outcome.ended);
+        Assert.Equal(Lexicon.Get("settings.network.probe_incomplete", ("detail", "no answer in the wait")), outcome.Final);
+    }
+
+    /// <summary>
     /// Repair 4, Codex's recheck: focus sits in the name box, nothing typed,
     /// when Settings follows a different radio. The box must show the new
     /// radio's name, not keep the old one's in a clean box (where the Apply
