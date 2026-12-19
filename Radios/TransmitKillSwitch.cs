@@ -136,6 +136,24 @@ namespace Radios
         private static volatile bool _killRequested;
         private static long _killCount;
 
+        /// <summary>
+        /// Which armed transmission this is: advanced under <see cref="Gate"/>
+        /// when the first arm begins one and when the last arm ends it, so a
+        /// reflected-power warning still being said off the watcher's thread
+        /// can tell that the check it was judged on has ended or been replaced
+        /// (#1470, repair round 5).
+        /// </summary>
+        private static long _armEpisode;
+
+        /// <summary>
+        /// Advanced under <see cref="Gate"/> in the same step that latches a
+        /// kill, so the warning's capture and a kill's latch are ordered by
+        /// one lock. <see cref="_killCount"/> is counted after that lock, and a
+        /// warning that read it there could take a kill that had already
+        /// latched for its own starting count (#1470, repair round 5).
+        /// </summary>
+        private static long _killEpoch;
+
         private static volatile bool _watching;
         private static int _watchGeneration;
 
@@ -312,6 +330,7 @@ namespace Radios
                     _run.Reset();
                     _killRequested = false;
                     _armedFor = Stopwatch.StartNew();
+                    _armEpisode++;
                 }
                 _arms++;
                 if (escapeStops) _escapeArms++;
@@ -342,6 +361,7 @@ namespace Radios
                     _run.Reset();
                     _killRequested = false;
                     _armedFor = null;
+                    _armEpisode++;
                 }
             }
             if (last)
@@ -725,6 +745,7 @@ namespace Radios
                 if (_arms == 0) return;
                 if (_killRequested) return;   // a held Escape is one kill, not forty
                 _killRequested = true;
+                _killEpoch++;   // under the latch's own lock: a warning's capture is ordered with it
                 rig = _rig;
                 raised = _carrierRaised;
                 what = _what;
@@ -1136,9 +1157,11 @@ namespace Radios
             // else. One decision, so neither caller can consult one rung and
             // forget the other.
             TransmitSafety.ReflectedCut cut;
+            bool cutoff;
             lock (Gate)
             {
-                cut = TransmitSafety.JudgeReflectedCut(CutEnabled(), warned, reading, _run, tuning);
+                cutoff = CutEnabled();
+                cut = TransmitSafety.JudgeReflectedCut(cutoff, warned, reading, _run, tuning);
             }
             if (cut != TransmitSafety.ReflectedCut.None)
             {
@@ -1171,13 +1194,26 @@ namespace Radios
 
             TransmitSafety.ReflectedVerdict verdict;
             int deferrals = 0;
+            WarningCapture capture = default;
             lock (Gate)
             {
                 verdict = TransmitSafety.JudgeReflected(reading, _run, seconds, tuning, warned);
                 if (verdict == TransmitSafety.ReflectedVerdict.Deferred)
                     deferrals = _run.NoteDeferred();
                 else if (verdict == TransmitSafety.ReflectedVerdict.Warn)
+                {
+                    // Latched here, on the watcher, whatever becomes of the
+                    // words: the share rung needs it. What the warning is
+                    // about is captured in the same step, under the lock a
+                    // kill latches under (#1470, repair round 5): this armed
+                    // transmission, its radio, the kills so far, and the
+                    // cutoff the verdict was judged with. A kill already
+                    // latched, or an arm already gone, makes it a warning
+                    // never to be said.
                     _reflectedWarned = true;
+                    capture = new WarningCapture(_armEpisode, rig, _killEpoch, cutoff,
+                        bornValid: _arms > 0 && !_killRequested && ReferenceEquals(_rig, rig));
+                }
             }
 
             // The settling rule (#453): high, sustained, and still MOVING.
@@ -1207,33 +1243,86 @@ namespace Radios
             string what = WhatIsArmed;
             string run;
             lock (Gate) { run = _run.ToString(); }
-            long killsAtWarning = Interlocked.Read(ref _killCount);
-            _ = Task.Run(() => SayReflectedWarning(rig, reading, share, dummy, what, run, killsAtWarning));
+            try { WarningLatchedForTests?.Invoke(); } catch { }
+            _ = Task.Run(() => SayReflectedWarning(rig, reading, share, dummy, what, run, capture));
+        }
+
+        /// <summary>
+        /// Tests only: called on the watcher's thread after a warning is
+        /// latched and captured and before it is handed to its own thread,
+        /// where the kill count used to be read (#1470, repair round 5). Null
+        /// in production.
+        /// </summary>
+        internal static Action WarningLatchedForTests;
+
+        /// <summary>
+        /// What a reflected-power warning was judged about, captured under
+        /// <see cref="Gate"/> in the step that latched it (#1470, repair round 5).
+        /// </summary>
+        private readonly struct WarningCapture
+        {
+            public readonly long ArmEpisode;
+            public readonly FlexBase Rig;
+            public readonly long KillEpoch;
+            public readonly bool Cutoff;
+            public readonly bool BornValid;
+
+            public WarningCapture(long armEpisode, FlexBase rig, long killEpoch, bool cutoff, bool bornValid)
+            {
+                ArmEpisode = armEpisode;
+                Rig = rig;
+                KillEpoch = killEpoch;
+                Cutoff = cutoff;
+                BornValid = bornValid;
+            }
+        }
+
+        /// <summary>
+        /// The warning is still about the transmission now armed: the same arm
+        /// and radio, no kill latched since its capture, and the cutoff setting
+        /// its words state unchanged. Gate is held only for the comparison;
+        /// never across an alarm or speech.
+        /// </summary>
+        private static bool WarningStillValid(in WarningCapture w)
+        {
+            if (!w.BornValid) return false;
+            bool cutoffNow = CutEnabled();
+            lock (Gate)
+            {
+                return _arms > 0 && _armEpisode == w.ArmEpisode && ReferenceEquals(_rig, w.Rig)
+                    && !_killRequested && _killEpoch == w.KillEpoch && cutoffNow == w.Cutoff;
+            }
         }
 
         /// <summary>
         /// The watch's reflected-power warning: the alarm, the sentence and its
-        /// line, off the watcher's thread. A kill asked since the warning was
-        /// judged has said its own words, so this one is not said after them;
-        /// <see cref="SpeechOrder"/> keeps the two from crossing.
+        /// line, off the watcher's thread. Said only while it is still about
+        /// the transmission it was judged on (<see cref="WarningStillValid"/>),
+        /// checked before the alarm and again before the speech (#1470, repair
+        /// round 5): not after its arm has ended or a new check has begun, not
+        /// after a kill has latched since its capture (that kill says its own
+        /// words, and <see cref="SpeechOrder"/> keeps the two from crossing),
+        /// and not once the cutoff its words state has changed.
         /// </summary>
         private static void SayReflectedWarning(FlexBase rig, TransmitPowerReading reading, float share, bool dummy,
-                                                string what, string run, long killsAtWarning)
+                                                string what, string run, WarningCapture capture)
         {
             string antenna = AntennaOrEmpty(rig);
-            if (Interlocked.Read(ref _killCount) == killsAtWarning)
+            if (WarningStillValid(capture))
             {
                 try { Alarm?.Invoke(); } catch { }
                 // cutDisarmed: with the cutoff off — the operator's setting, or a
                 // hook nobody wired, which cuts nothing just the same — this
                 // warning is the moment the cut would have acted, so it says out
-                // loud that no cut is coming (#224). Looked up before the speech
-                // order is taken, so a slow lookup holds no kill's sentence.
+                // loud that no cut is coming (#224). The setting the verdict was
+                // judged with, which the check before the speech holds equal to
+                // the setting now. Looked up before the speech order is taken,
+                // so a slow lookup holds no kill's sentence.
                 string words = TransmitSafety.ReflectedWarningText(share, antenna, dummy,
-                    cutDisarmed: !CutEnabled());
+                    cutDisarmed: !capture.Cutoff);
                 lock (SpeechOrder)
                 {
-                    if (Interlocked.Read(ref _killCount) == killsAtWarning) Say(words);
+                    if (WarningStillValid(capture)) Say(words);
                 }
             }
             Tracing.TraceLineDeferred(
@@ -1316,8 +1405,11 @@ namespace Radios
                 _killRequested = false;
                 _armedFor = null;
                 _watching = false;
+                _armEpisode++;
+                _killEpoch++;
             }
             Interlocked.Exchange(ref _killCount, 0);
+            WarningLatchedForTests = null;
             Alarm = null;
             CutOnReflectedAlarm = null;
             TransmitHeld = null;

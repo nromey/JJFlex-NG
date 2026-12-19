@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
@@ -648,6 +650,169 @@ namespace Radios.Tests
             {
                 letGo.Set();
                 TransmitKillSwitch.Alarm = null;
+            }
+        }
+
+        // ── Repair round 5 (#1470): a warning said only for its own transmission ──
+
+        /// <summary>
+        /// The second recheck's probe: the cutoff off, 20 W out and 8 W back,
+        /// the warning's alarm held, and the check's arm ended while it is
+        /// held. The warning checked only the kill count, and an ordinary end
+        /// of the arm counts no kill, so it was said after the check had ended.
+        /// Now it is not.
+        /// </summary>
+        [Fact]
+        public void A_warning_whose_arm_ended_while_it_waited_is_not_said()
+        {
+            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
+            using var letGo = new ManualResetEventSlim(false);
+            using var alarmed = new ManualResetEventSlim(false);
+            using var alarmReturned = new ManualResetEventSlim(false);
+            TransmitKillSwitch.Alarm = () =>
+            {
+                if (alarmed.IsSet) return;
+                alarmed.Set();
+                letGo.Wait(TimeSpan.FromSeconds(15));
+                alarmReturned.Set();
+            };
+            try
+            {
+                string marker = Mark();
+                var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                RaiseCarrierForTheWatch();
+                long killsBefore = TransmitKillSwitch.KillCount;
+                FeedUntil(() => alarmed.IsSet, forwardDbm: 43.01f, reflectedDbm: 39.03f);
+                Assert.True(alarmed.IsSet, "positive control: the warning was given and its alarm reached");
+                arm.Dispose();                                          // the check ends, as a check does
+                Assert.False(TransmitKillSwitch.Armed);
+                Assert.Equal(killsBefore, TransmitKillSwitch.KillCount);   // no kill: an ordinary end
+                letGo.Set();
+                Assert.True(alarmReturned.Wait(TimeSpan.FromSeconds(10)));
+                Thread.Sleep(SettleMs);
+                Assert.DoesNotContain(SaidSince(marker), IsTheWarning);
+            }
+            finally
+            {
+                letGo.Set();
+                TransmitKillSwitch.Alarm = null;
+            }
+        }
+
+        /// <summary>
+        /// A kill that latched just after the warning latched, where the
+        /// warning used to read the kill count: it took that kill for its own
+        /// starting count and could be said after the kill's words. Now its
+        /// capture is taken in the step that latched it, and it is not said;
+        /// nor is its alarm played.
+        /// </summary>
+        [Fact]
+        public void A_kill_latched_between_the_warnings_latch_and_its_old_capture_is_not_followed_by_the_warning()
+        {
+            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
+            int alarmsOffTheWatcher = 0;
+            TransmitKillSwitch.Alarm = () => { if (Thread.CurrentThread.Name != WatcherThread) Interlocked.Increment(ref alarmsOffTheWatcher); };
+            int hooked = 0;
+            TransmitKillSwitch.WarningLatchedForTests = () =>
+            {
+                if (Interlocked.Exchange(ref hooked, 1) == 0)
+                    TransmitKillSwitch.Request(TransmitKillSwitch.Source.HostRequest);
+            };
+            try
+            {
+                string marker = Mark();
+                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                RaiseCarrierForTheWatch();
+                long killsBefore = TransmitKillSwitch.KillCount;
+                FeedUntil(() => Volatile.Read(ref hooked) == 1 && TransmitKillSwitch.KillCount > killsBefore,
+                          forwardDbm: 43.01f, reflectedDbm: 39.03f);
+                Assert.Equal(1, Volatile.Read(ref hooked));                          // positive control: the warning latched
+                Assert.True(TransmitKillSwitch.KillRequested, "positive control: the kill latched");
+                Thread.Sleep(SettleMs);
+                string[] said = SaidSince(marker);
+                // Positive control: the kill said its own words (this unconnected
+                // rig never reads its key down, so the not-stopped sentence).
+                Assert.True(said.Any(s => s == Lexicon.Get("audio.ptt.kill_stopped") || s == Lexicon.Get("audio.ptt.kill_not_stopped")),
+                    "the kill's own words were not said: " + string.Join(" | ", said));
+                Assert.DoesNotContain(said, IsTheWarning);
+                Assert.Equal(0, Volatile.Read(ref alarmsOffTheWatcher));
+            }
+            finally
+            {
+                TransmitKillSwitch.WarningLatchedForTests = null;
+                TransmitKillSwitch.Alarm = null;
+            }
+        }
+
+        /// <summary>Control: a warning still about its armed transmission is said, its alarm off the watcher's thread.</summary>
+        [Fact]
+        public void Control_a_warning_still_about_its_armed_transmission_is_said()
+        {
+            TransmitKillSwitch.CutOnReflectedAlarm = () => false;
+            int alarmsOffTheWatcher = 0;
+            TransmitKillSwitch.Alarm = () => { if (Thread.CurrentThread.Name != WatcherThread) Interlocked.Increment(ref alarmsOffTheWatcher); };
+            try
+            {
+                string marker = Mark();
+                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                RaiseCarrierForTheWatch();
+                var latched = Stopwatch.StartNew();
+                FeedUntil(() => Volatile.Read(ref alarmsOffTheWatcher) > 0, forwardDbm: 43.01f, reflectedDbm: 39.03f);
+                Assert.Equal(1, Volatile.Read(ref alarmsOffTheWatcher));
+                var until = DateTime.UtcNow.AddMilliseconds(SettleMs);
+                while (DateTime.UtcNow < until && !SaidSince(marker).Any(IsTheWarning)) Thread.Sleep(5);
+                string[] said = SaidSince(marker);
+                Assert.Contains(said, IsTheWarning);   // within the settle the two tests above wait
+                Assert.Contains(said, s => s.EndsWith(Lexicon.Get("audio.ptt.reflected_cutoff_is_off"), StringComparison.Ordinal));   // the captured cutoff, off
+            }
+            finally
+            {
+                TransmitKillSwitch.Alarm = null;
+            }
+        }
+
+        /// <summary>How long a warning, once its alarm has returned, is given to be said; the control is said well inside it.</summary>
+        private const int SettleMs = 1000;
+
+        private static readonly string WarningLead = TransmitSafety.ReflectedWarningText(0.4f, "").Substring(0, 12);
+
+        private static bool IsTheWarning(string s) => s.StartsWith(WarningLead, StringComparison.Ordinal);
+
+        private static string Mark()
+        {
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+            Assert.Equal(marker, ScreenReaderOutput.RecentMessages.FirstOrDefault());
+            return marker;
+        }
+
+        /// <summary>What was handed to the reader after <paramref name="marker"/>, newest first.</summary>
+        private static string[] SaidSince(string marker)
+        {
+            var said = new List<string>();
+            foreach (string s in ScreenReaderOutput.RecentMessages)
+            {
+                if (s == marker) return said.ToArray();
+                said.Add(s);
+            }
+            Assert.Fail("the marker is no longer in the reader's recent messages");
+            return said.ToArray();
+        }
+
+        /// <summary>The check's carrier is up, as RaiseCarrier records it.</summary>
+        private static void RaiseCarrierForTheWatch()
+        {
+            lock (typeof(TransmitKillSwitch).GetField("Gate", PrivateStatic)!.GetValue(null)!)
+                typeof(TransmitKillSwitch).GetField("_carrierRaised", PrivateStatic)!.SetValue(null, true);
+        }
+
+        private void FeedUntil(Func<bool> done, float forwardDbm, float reflectedDbm)
+        {
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < until && !done())
+            {
+                FeedPower(_rig, forwardDbm, reflectedDbm);
+                Thread.Sleep(20);
             }
         }
 
