@@ -9,6 +9,34 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-19 (COVERS 2026-12-18 09:23 TO 2026-12-19 07:51, MEASURED FROM `ed39ef7d9`) — MAIN UNMOVED; SPRINT 49'S MAIN MERGE CHECKED MERGE AND WAITING ON S5; #1452 AND JUNK BOX BATCH 35 PASSED THEIR CHECKS AND THE 8600 BENCH; THE TUNING BUILD BENCHED; JUNK BOX BATCH 36 BUILT AND THROUGH FOUR REPAIR ROUNDS; THE NINETEENTH NIGHT MODE
+
+*Night mode from 2026-12-18 21:48 on Noel's word, ended 07:46 2026-12-19 ("morning"). Two windows: junk box (this seal) and sound processing (wrapped up 07:48). Nothing merged into main and nothing was pushed: neither was authorized for this night. Claude Code was updated before night mode; the Codex update waits for Noel.*
+
+**Main (`ed39ef7d9`):** unchanged since the last seal.
+
+**Sound window (Sprint 49, 4.3):** S4 answered; #1444 repair rounds 14 to 18 merged into `sprint49/words` (`02c73f843`): FlexLib marks when a slice or transverter starts and stops existing, and a slice counts as known only once the radio has reported every field the check reads. The main merge is staged on `sprint49/main-merge` (`d70337866`, `C:\dev\jjflex-49main`): one repair carried the check's 1 W setup into main's power-limit records; Codex recheck says MERGE with no safety finding open; full tests 13,283 and 4,162. Waits only on S5 (Noel's word to move main). #1481 to #1483 filed.
+
+**#1452 stranded Tune (`junkbox/2026-12-17-1452-stranded-tune`, `4d7c95d3a`):** repair rounds 5 to 9; both Codex rechecks MERGE AFTER CHECKS, orchestrator baseline green; the 8600 dummy-load harness bench passed (the automatic unkey six of six, one unkey each time, never over another station). Merges after Sprint 49 on Noel's word. Open for Noel: whether an unkey still queued when the 1,500 ms deadline passes may go out after "did not take" (#1475 is the cut-off sentence).
+
+**Tuning build (`tuning/1429-one-model`, `c46ab06fd`):** repair rounds through 4 on steps 6 to 8; receive-only harness bench on the 8600, 21 checks passed and 4 failed (filed). Waits on Noel's ear.
+
+**Junk box batch 35 (`junkbox/2026-12-18-batch`, `570285243`):** nine entries; five passed first checks, three repaired over three rounds (the microphone hold across an operator switch, built on one atomically published word; the startup cancel landing on JJ Flexible's window; the Network tab's SmartLink ports); the 8600 receive-only bench passed both bench items. Waits on J4's words, #1357's naming ruling and the merge order. **Lane 35b** (`junkbox/2026-12-18-1467-1468`, `8d84ea094`): all three Codex checks FIX FIRST, every fix in Sprint 49's code, so its repair waits for Sprint 49 in main.
+
+**Junk box batch 36 (`junkbox/2026-12-19-batch`, `C:\dev\jjflex-jb1219`, stacked on batch 35; tip `f23356295`):** ten entries built at 03:22. Five Codex first checks: seven items pass (#1469, #1359, #1457, #1356, #1437, #1408, #1480 apart from its words). Four repair rounds since, each with two Codex rechecks and an orchestrator baseline (latest 11,670 and 2,340 by the builder; 11,670 and 2,319 at round 3 by the orchestrator):
+- #1470, emergency carrier drops: Escape, the kill switch, the watchdog, the reflected-power watcher and the slice playback stop now ask the radio to unkey before any trace, lock, antenna read or speech can wait, confirmed by both checkers with probes that hold the other thread (the recorder status lock, FlexLib's slice lock, the warning alarm). Still open: the push-to-talk controller judges its cut and time limits on WPF timer ticks, and a real owed keying line's words or speech can hold the tick (measured). Round 5 (in-tick order, the delayed warning's validity, the playback give-back) is running. The root, an independent safety scheduler, is #1491 (DESIGN, J6).
+- #1384, #1382, #1487 (devices) and #1355 (Settings following the connection): round 4 built; a pending device unplugged before the picker opens is kept, and a name typed for a dropped radio is reported not sent. Round 4's Codex rechecks are held for the Codex update. Noel's choice: queue that name for the radio's return (a new store) or keep "not sent".
+
+**Register:** #1464 to #1491 opened, all targeted; 390 junk box entries, 0 unprioritized. Questions waiting: J1 to J6, S5 to S7 (`for-noel/2026-12-18-night-questions.md`; the recap is at the top of `2026-12-18-night-status.md`).
+
+**News:** SmartSDR and FlexLib 4.4 are out but not yet downloadable (J1).
+
+**Seal checks:** no vulnerable packages; memory drift candidates as before, none in an entry written this window; memory core trimmed to 12.4 KB (terminology, the build checks and the `codex exec` line moved to their topic indexes); Codex sandbox healthy and the prompt-input control present (main unchanged, so the instruction tests were not rerun); for-claude W50 archived to the NAS (18 entries); NVDA log archived (16,347 Speaking lines); backups to NAS. No nightly promote: no new debug build. Freight Fate still holds 16 unpushed commits and rigmeter 13 (both his call). Noel added `C:\dev\c-cpp-c# book` for his book work, so the dev mirror covers it.
+
+**Rigmeter:** main did not move since the last seal. Branch work against main: batch 36 alone 22 commits (+5,248 / -356, 47 files); batch 35 22 (+4,227 / -250); #1452 60 in all (+8,921 / -73); the tuning build 51 (+13,217 / -2,684); lane 35b 3 (+660 / -13). Snapshot written to the NAS.
+
+**Next:** Noel answers S5 first, then J1 to J6, S6 and S7. On S5 the sound window moves main onto Sprint 49, then the harness checks and the 8600 bench. Then the Codex update, round 4's rechecks and round 5's, and the merge order for #1452, batch 35, lane 35b, the tuning build and batch 36.
+
 ## END-OF-DAY SEAL — 2026-12-18 (COVERS 2026-12-17 07:55 TO 2026-12-18 09:20, MEASURED FROM `9e7afd77c`) — JUNK BOX BATCH 34 BOTH LANES IN MAIN; #1462 FOUND IN MAIN AND FIXED; #1452 THROUGH FOUR REPAIR ROUNDS; THE TUNING BUILD'S STEPS 6 TO 8 BUILT; SPRINT 49'S #1444 THROUGH ROUND 13, WAITING ON S4; THE EIGHTEENTH NIGHT MODE
 
 *Night mode from 2026-12-17 21:28 on Noel's word, ended 09:07 2026-12-18 ("morning"). Two windows: junk box (this seal) and sound processing (wrapped up 09:12). Noel authorized pushing to origin and merging checked junk box lanes into main for night mode (21:19).*
