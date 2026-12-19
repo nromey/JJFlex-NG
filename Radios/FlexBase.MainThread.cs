@@ -840,8 +840,12 @@ namespace Radios
             // send only if in transmit mode or VOX is on
             if (!Transmit & (Vox == OffOnValues.off)) return;
 
-            _cwSentThisConnection = true;
-            cwx.Send(c.ToString());
+            // Marked only when the line went, or may have (repair round fifteen):
+            // a send refused before any byte (0) leaves nothing in the radio's CW
+            // queue to clear. Safe after the send: this runs under the transmit
+            // work gate (SendIfStillAdmitted), which teardown takes
+            // (RevokeAdmittedTransmitWork) before it reads the mark.
+            if (cwx.Send(c.ToString()) != 0) _cwSentThisConnection = true;
 #if CWMonitor
             if (useCWMon)
             {
@@ -857,8 +861,8 @@ namespace Radios
             // send only if in transmit mode or VOX is on
             if (!Transmit & (Vox == OffOnValues.off)) return;
 
-            _cwSentThisConnection = true;
-            cwx.Send(str);
+            // Marked only when the line went, or may have (repair round fifteen; see sendCWChar).
+            if (cwx.Send(str) != 0) _cwSentThisConnection = true;
 #if CWMonitor
             //sentChars.Append(str);
             if (useCWMon)

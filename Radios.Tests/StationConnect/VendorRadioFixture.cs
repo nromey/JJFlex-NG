@@ -117,19 +117,20 @@ namespace Radios.Tests.StationConnect
             // fail is not recorded and refuses its pin, as a throwing writer does.
             string text = CommandText(msg ?? "");
             BeforeAdmission?.Invoke(text);
+            // The line's own admission (item 35), as the real adapters ask it:
+            // the line and its attempt, read first, which binds its outcome to
+            // its own sender (repair round fifteen).
+            var line = LineFor(CurrentConnection, msg ?? "");
             string? refuseBefore = RefuseBeforeWriterOf;
             if (refuseBefore != null && text.StartsWith(refuseBefore, StringComparison.Ordinal))
             {
-                ReportRefusal(CurrentPin, "refused before its writer was called (test)");
+                ReportRefusal(CurrentPin, in line, "refused before its writer was called (test)");
                 return;
             }
             string? failAfter = FailAfterBytesOf;
             bool failedAfter = false;
             var pin = CurrentPin;
-            // And the line's own admission (item 35), as the real adapters ask it:
-            // the line and its attempt, read before admission.
-            var line = LineFor(CurrentConnection, msg ?? "");
-            if (!AdmitWrite(CurrentConnection)) return;
+            if (!AdmitWrite(CurrentConnection, in line)) return;
             // And the write order (item 25), as the real adapters apply it: the
             // pin's question at the bytes and the "writer" under the write gate,
             // the outcome told after it is let go.
@@ -152,10 +153,10 @@ namespace Radios.Tests.StationConnect
                 }
             }
             finally { ExitWriteGate(); }
-            if (refused != null) { ReportRefusal(pin, refused); return; }
-            if (failed) { ReportWrite(pin, false, "the write failed (test)"); return; }
-            if (failedAfter) { ReportWrite(pin, false, "the write failed after its bytes (test)"); return; }
-            ReportWrite(pin, true);
+            if (refused != null) { ReportRefusal(pin, in line, refused); return; }
+            if (failed) { ReportWrite(pin, in line, false, "the write failed (test)"); return; }
+            if (failedAfter) { ReportWrite(pin, in line, false, "the write failed after its bytes (test)"); return; }
+            ReportWrite(pin, in line, true);
             EchoToWriter?.Invoke(CommandText(msg ?? ""));
             CommandWritten?.Invoke(CommandText(msg ?? ""));
         }

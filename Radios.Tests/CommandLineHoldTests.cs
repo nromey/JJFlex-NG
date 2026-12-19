@@ -372,6 +372,7 @@ public sealed partial class CommandLineHoldTests : IDisposable
             // its authority and urgency are the caller's; its outcome is noted on
             // whichever thread finishes it, and only the wire is asserted here.
             tcp.WriteAsync("C11|xmit 1\n").GetAwaiter().GetResult();
+            CommandCommunicationBase.BeginLineOutcome();   // a line's outcome is its own sender's (repair round fifteen)
             tcp.Write("C12|slice set 1 nr=1\n");
             Assert.Equal(CommandLineOutcome.Written, CommandCommunicationBase.TakeLineOutcome(out _));
             tcp.WriteAsync("C13|xmit 0\n").GetAwaiter().GetResult();

@@ -156,17 +156,17 @@ internal sealed class ReportingRadio : IDisposable
             // The line's own admission (MIGRATION.md item 35), as the real
             // adapters ask it: the line and its attempt, read before admission.
             var line = LineFor(CurrentConnection, msg ?? "");
-            if (!AdmitWrite(CurrentConnection)) return;
+            if (!AdmitWrite(CurrentConnection, in line)) return;
             // Where a write waits at the adapter's write gate, between its
             // admission and its question at the bytes: a test plays what lands then.
             AtTheGate?.Invoke(msg ?? "");
             if (!AdmitAtTheBytes(pin, in line, out string? refused))
             {
-                ReportRefusal(pin, refused!);
+                ReportRefusal(pin, in line, refused!);
                 lock (Refused) Refused.Add(msg ?? "");
                 return;
             }
-            ReportWrite(pin, true);
+            ReportWrite(pin, in line, true);
             lock (Written) Written.Add(msg ?? "");
             AfterWrite?.Invoke(msg ?? "");
         }

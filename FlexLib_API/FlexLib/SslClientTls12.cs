@@ -69,9 +69,17 @@ public class SslClientTls12
     /// JJFlex patch (MIGRATION.md item 22): <see cref="Write"/>, saying whether the
     /// line was handed to the writer. False with no writer, or when the writer threw.
     /// </summary>
-    public bool TryWrite(string message, out string? failure)
+    public bool TryWrite(string message, out string? failure) => TryWrite(message, out failure, out _);
+
+    /// <summary>
+    /// JJFlex patch (MIGRATION.md item 35, repair round fifteen): as
+    /// <see cref="TryWrite(string, out string?)"/>, and <paramref name="noWriter"/>
+    /// true when there was no writer, so no byte can have gone.
+    /// </summary>
+    public bool TryWrite(string message, out string? failure, out bool noWriter)
     {
         var writer = _writer;
+        noWriter = writer == null;
         if (writer == null) { failure = "the TLS client had no writer"; return false; }
         try
         {

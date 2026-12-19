@@ -501,6 +501,167 @@ public sealed partial class CommandLineHoldTests
         finally { c.F.Rig.Transmit = false; Drain(c); }
     }
 
+    // ── Step 3: a send's outcome belongs to that send ───────────────────────
+
+    [Fact]
+    public void A_send_nested_in_a_written_callback_neither_takes_nor_overwrites_the_outer_sends_outcome()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var radio = c.F.Vendor.Radio;
+        int nested = -1;
+        string? nestedWhy = null;
+        int outer;
+        string? outerWhy;
+        using (var pin = CommandWritePin.Pin(Connection(c)))
+        {
+            pin.OnWritten = () =>
+            {
+                if (nested != -1) return;
+                nested = 0;
+                nested = radio.SendReplyCommand((_, _, _) => { }, "xmit 1", out nestedWhy);   // refused inside the outer's written callback
+            };
+            outer = radio.SendReplyCommand((_, _, _) => { }, "info", out outerWhy);
+        }
+        Assert.Equal(1, Sent(c, "info"));
+        Assert.Equal(0, Sent(c, "xmit 1"));
+        Assert.Equal(0, nested);                         // the nested send's own result: refused
+        Assert.NotNull(nestedWhy);
+        Assert.NotEqual(0, outer);                       // the outer's: written, untouched by the nested refusal
+        Assert.Null(outerWhy);
+        // And the other way round: a written nested send inside a refused outer one.
+        using (var pin = CommandWritePin.Pin(Connection(c), onRefused: _ => nested = Send(radio, "info")))
+            outer = radio.SendReplyCommand((_, _, _) => { }, "xmit 1", out outerWhy);
+        Assert.NotEqual(0, nested);
+        Assert.Equal(0, outer);
+        Assert.NotNull(outerWhy);
+        // And a raw write in the refusal callback, with no sender scope of its
+        // own: written, and still not the outer send's line.
+        int before = Sent(c, "info");
+        using (var pin = CommandWritePin.Pin(Connection(c), onRefused: _ => c.F.Vendor.Transport.Write("C94|info\n")))
+            outer = radio.SendReplyCommand((_, _, _) => { }, "xmit 1", out outerWhy);
+        Assert.Equal(before + 1, Sent(c, "info"));
+        Assert.Equal(0, outer);
+        Assert.NotNull(outerWhy);
+    }
+
+    [Fact]
+    public void A_scope_closed_by_a_throwing_write_does_not_leave_the_next_send_reading_it()
+    {
+        using var c = new RadioCase();
+        c.F.Vendor.Transport.BeforeAdmission = text => { if (text == "info boom") throw new InvalidOperationException("test"); };
+        Assert.ThrowsAny<Exception>(() => Send(c.F.Vendor.Radio, "info boom"));
+        var scope = CommandCommunicationBase.BeginLineOutcome();
+        Assert.NotEqual(0, Send(c.F.Vendor.Radio, "info"));
+        Assert.Equal(CommandLineOutcome.None, CommandCommunicationBase.TakeLineOutcome(scope, out _));   // its own scope saw no line of its own
+        Assert.Equal(CommandLineOutcome.None, CommandCommunicationBase.TakeLineOutcome(out _));          // and none is left open
+    }
+
+    [Fact]
+    public void First_line_watches_nest_and_each_reads_its_own_first_line()
+    {
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var radio = c.F.Vendor.Radio;
+        CommandLineOutcome inner = CommandLineOutcome.None;
+        string? outerWhy;
+        CommandLineOutcome outer;
+        using (var pin = CommandWritePin.Pin(Connection(c), onRefused: _ =>
+               {
+                   using var watch = CommandCommunicationBase.WatchFirstLine();   // a handler's own watch
+                   Send(radio, "info");
+                   inner = watch.Outcome(out _);
+               }))
+        using (var watch = CommandCommunicationBase.WatchFirstLine())
+        {
+            Send(radio, "xmit 1");
+            Send(radio, "slice set 0 nr=1");                                      // a later line is not the first
+            outer = watch.Outcome(out outerWhy);
+        }
+        Assert.Equal(CommandLineOutcome.Written, inner);
+        Assert.Equal(CommandLineOutcome.NotWritten, outer);
+        Assert.NotNull(outerWhy);
+        Assert.Equal(1, Sent(c, "info"));
+        Assert.Equal(0, Sent(c, "xmit 1"));
+        // An un-Begun write in the outer's callbacks is not the outer's first line either.
+        using (var pin = CommandWritePin.Pin(Connection(c), onRefused: _ => c.F.Vendor.Transport.Write("C90|info\n")))
+        using (var watch = CommandCommunicationBase.WatchFirstLine())
+        {
+            Send(radio, "xmit 1");
+            Assert.Equal(CommandLineOutcome.NotWritten, watch.Outcome(out _));
+        }
+        Assert.Equal(2, Sent(c, "info"));
+    }
+
+    [Fact]
+    public void An_asynchronous_write_is_its_watchs_first_line_and_not_a_later_synchronous_one()
+    {
+        using var c = new RadioCase();
+        var (adapter, connection, writer) = RealAdapter(false);
+        var tcp = (TcpCommandCommunication)adapter;
+        using var claim = new ClaimScope(new CheckPowerClaim(c.F.Rig, c.F.Vendor.Radio, connection, "async watch"));
+        using (var watch = CommandCommunicationBase.WatchFirstLine())
+        {
+            tcp.WriteAsync("C91|slice set 1 nr=1\n").GetAwaiter().GetResult();   // written, reported on whichever thread finished it
+            adapter.Write("C92|xmit 1\n");                                       // refused, but not the first line
+            Assert.Equal(CommandLineOutcome.Written, watch.Outcome(out _));
+        }
+        Assert.Equal(new[] { "slice set 1 nr=1" }, writer.Commands);
+    }
+
+    private sealed class ClaimScope : IDisposable
+    {
+        private readonly CheckPowerClaim _claim;
+        internal ClaimScope(CheckPowerClaim claim) { _claim = claim; }
+        public void Dispose() => _claim.Close();
+    }
+
+    [Fact]
+    public void A_TLS_client_with_no_writer_while_connected_is_not_written_rather_than_failed()
+    {
+        var (adapter, connection, writer) = RealAdapter(true);
+        Assert.Equal(CommandConnectionState.Connected, connection.State);
+        var session = typeof(TlsCommandCommunication).GetField("_session", Any)!.GetValue(adapter)!;
+        var client = (SslClientTls12)session.GetType().GetProperty("Client", Any)!.GetValue(session)!;
+        typeof(SslClientTls12).GetField("_writer", Any)!.SetValue(client, null);
+        CommandLineOutcome outcome;
+        string? why;
+        string? refusal = null;
+        bool written = false;
+        using (var pin = CommandWritePin.Pin(connection, onRefused: r => refusal = r))
+        {
+            pin.OnWritten = () => written = true;
+            var scope = CommandCommunicationBase.BeginLineOutcome();
+            adapter.Write("C93|info\n");
+            outcome = CommandCommunicationBase.TakeLineOutcome(scope, out why);
+        }
+        Assert.Equal(CommandLineOutcome.NotWritten, outcome);
+        Assert.Equal("the TLS client had no writer", why);
+        Assert.Equal("the TLS client had no writer", refusal);   // the pin's own meaning unchanged: refused, never written
+        Assert.False(written);
+        Assert.Empty(writer.Commands);
+    }
+
+    [Fact]
+    public void A_CW_line_refused_before_any_byte_does_not_mark_the_connection_as_having_sent_CW()
+    {
+        using var c = new RadioCase();
+        var rig = c.F.Rig;
+        var mark = typeof(FlexBase).GetField("_cwSentThisConnection", Any)!;
+        var cwx = (CWX)Activator.CreateInstance(typeof(CWX), BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { c.F.Vendor.Radio }, null)!;
+        typeof(FlexBase).GetField("cwx", Any)!.SetValue(rig, cwx);
+        typeof(FlexBase).GetField("_Transmit", Any)!.SetValue(rig, true);
+        var sendString = typeof(FlexBase).GetMethod("sendCWString", Any)!;
+        c.F.Vendor.Transport.RefuseBeforeWriterOf = "cwx send";
+        sendString.Invoke(rig, new object[] { "TEST" });
+        Assert.Equal(0, c.F.Vendor.Transport.Commands.Count(x => x.StartsWith("cwx send", StringComparison.Ordinal)));
+        Assert.False((bool)mark.GetValue(rig)!);
+        c.F.Vendor.Transport.RefuseBeforeWriterOf = null;
+        sendString.Invoke(rig, new object[] { "TEST" });
+        Assert.Equal(1, c.F.Vendor.Transport.Commands.Count(x => x.StartsWith("cwx send", StringComparison.Ordinal)));
+        Assert.True((bool)mark.GetValue(rig)!);
+    }
+
     // ── The real adapters, with an in-memory writer ─────────────────────────
 
     private static (CommandCommunicationBase Adapter, CommandConnection Connection, MemoryWriter Writer) RealAdapter(bool tls)
