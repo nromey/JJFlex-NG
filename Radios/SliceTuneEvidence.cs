@@ -57,10 +57,16 @@ namespace Radios
     /// that reply's own tune was recorded (one connection, run in order). A tune
     /// written concurrently is not settled by it. This is how a typed tune,
     /// whose reply FlexLib keeps, is resolved.</item>
-    /// <item><b>A connection change, or the slice's removal</b>
-    /// (<c>slice N in_use=0</c>), after which its index may be another
-    /// slice's.</item>
+    /// <item><b>A connection change.</b></item>
     /// </list>
+    /// <para>
+    /// <b>The slice's removal</b> (<c>slice N in_use=0</c>, repair round
+    /// sixteen) ends the radio's word on that slice, never a tune of ours still
+    /// in flight: the radio runs that on whatever slice holds the index when it
+    /// arrives, and a reply to it never becomes the word on a slice created
+    /// after the removal (<see cref="Tunes.RemovedAt"/>). Until round sixteen
+    /// the removal resolved every tune for the index.
+    /// </para>
     /// <para>
     /// <b>A status updates the last word and nothing else.</b> Round eleven let a
     /// status at a tune's exact frequency resolve it, so an older status that
@@ -77,7 +83,9 @@ namespace Radios
     /// index: the recall's own reply accepted it AND THEN the radio reported
     /// that slice's frequency, after that reply; or a tune of ours to that
     /// slice, recorded after the recall was written, was settled by its own
-    /// reply; or the slice was removed. A refused or unwritten recall changed
+    /// reply; or the slice was removed after the recall's own yes (repair round
+    /// sixteen: a removal before it leaves the question open for a slice created
+    /// at the index next). A refused or unwritten recall changed
     /// nothing. A connection change drops it.
     /// </para>
     /// <para>
@@ -123,10 +131,16 @@ namespace Radios
         internal sealed class Tunes
         {
             internal static readonly Tunes Empty = new(null, Array.Empty<Written>());
-            internal Tunes(double? lastWord, Written[] unresolved, long reportedAt = 0, long settledFrom = 0)
+            internal Tunes(double? lastWord, Written[] unresolved, long reportedAt = 0, long settledFrom = 0, long removedAt = 0)
             {
-                LastWord = lastWord; Unresolved = unresolved; ReportedAt = reportedAt; SettledFrom = settledFrom;
+                LastWord = lastWord; Unresolved = unresolved; ReportedAt = reportedAt; SettledFrom = settledFrom; RemovedAt = removedAt;
             }
+            /// <summary>
+            /// Where, in <see cref="EvidenceOrder"/>, the last slice at this index
+            /// was removed (<c>in_use=0</c>); 0 when none has been, or nothing
+            /// recorded before it is left (repair round sixteen).
+            /// </summary>
+            internal long RemovedAt { get; }
             /// <summary>The radio's last word on the slice's frequency on this connection, in MHz: a status, or a tune of ours its reply settled; null before either.</summary>
             internal double? LastWord { get; }
             /// <summary>Tunes of ours written and not yet resolved, oldest first.</summary>
@@ -290,8 +304,8 @@ namespace Radios
             long token = Interlocked.Increment(ref _token);
             long at = EvidenceOrder.Next();
             Change(connection, index, t => Add(t, new Written(token, mhz, at, long.MaxValue, road)));
-            Trace(index, mhz, "about to be written by " + road + ", unresolved until its own reply, a later settled tune of ours,"
-                + " the slice's removal or a new connection");
+            Trace(index, mhz, "about to be written by " + road + ", unresolved until its own reply, a later settled tune of ours"
+                + " or a new connection");
             return token;
         }
 
@@ -312,7 +326,7 @@ namespace Radios
                     if (w.Token == token) { list.Add(w with { Done = doneAt }); found = true; }
                     else list.Add(w);
                 }
-                return found ? new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom) : t;
+                return found ? new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom, t.RemovedAt) : t;
             });
         }
 
@@ -331,8 +345,9 @@ namespace Radios
         /// A typed tune of ours (FlexLib's <c>Slice.Freq</c> setter) has just
         /// written slice <paramref name="index"/> to <paramref name="mhz"/>: its
         /// bytes are on the wire. FlexLib keeps its reply, so it is resolved only
-        /// by a later tune of ours whose reply settles where the slice is, by the
-        /// slice's removal, or by a new connection; never by a matching report.
+        /// by a later tune of ours whose reply settles where the slice is, or by
+        /// a new connection; never by a matching report, and since repair round
+        /// sixteen not by the slice's removal either.
         /// </summary>
         internal static void TypedWritten(CommandConnection? connection, int index, double mhz, string road)
         {
@@ -340,8 +355,8 @@ namespace Radios
             long token = Interlocked.Increment(ref _token);
             long at = EvidenceOrder.Next();
             Change(connection, index, t => Add(t, new Written(token, mhz, at, at, road)));
-            Trace(index, mhz, "written by " + road + ", whose reply FlexLib keeps; unresolved until a later settled tune of ours,"
-                + " the slice's removal or a new connection");
+            Trace(index, mhz, "written by " + road + ", whose reply FlexLib keeps; unresolved until a later settled tune of ours"
+                + " or a new connection");
         }
 
         /// <summary>
@@ -350,6 +365,15 @@ namespace Radios
         /// reply whose token is gone changes nothing. <paramref name="text"/> is
         /// the reply's body, which on a refusal can name the frequency the radio kept.
         /// </summary>
+        /// <remarks>
+        /// <b>A tune recorded before the slice at its index was removed</b>
+        /// (repair round sixteen): refused, it changed nothing and is dropped,
+        /// whatever frequency the refusal names (that may be the gone slice's);
+        /// accepted, it never becomes the word on the slice there now, since it
+        /// may have run on the one that is gone. It stays unresolved, one more
+        /// band the slice there may be on, until a later tune of ours settles
+        /// the slice or the connection changes.
+        /// </remarks>
         internal static void Answered(CommandConnection? connection, int index, long token, bool accepted, string? text)
         {
             if (connection == null || token == 0) return;
@@ -357,13 +381,15 @@ namespace Radios
             {
                 var rest = Remove(t, token, out var answered);
                 if (rest == null) return t;
+                // Recorded under a slice since removed: never the word on this one.
+                if (answered.Recorded < t.RemovedAt) return accepted ? t : rest;
                 double? settled = accepted ? answered.Mhz
                     : FlexBase.TryKeptFrequency(text ?? "", out double kept) ? kept : null;
                 if (settled is not double at) return rest;
                 // Settled: so is every tune of ours fully written before this one was recorded.
                 var list = new List<Written>();
                 foreach (var w in rest.Unresolved) if (w.Done >= answered.Recorded) list.Add(w);
-                return new Tunes(at, list.ToArray(), rest.ReportedAt, Math.Max(rest.SettledFrom, answered.Recorded));
+                return new Tunes(at, list.ToArray(), rest.ReportedAt, Math.Max(rest.SettledFrom, answered.Recorded), rest.RemovedAt);
             });
         }
 
@@ -377,25 +403,49 @@ namespace Radios
         {
             if (connection == null) return;
             long at = EvidenceOrder.Next();
-            Change(connection, index, t => new Tunes(mhz, (Written[])t.Unresolved, at, t.SettledFrom));
+            Change(connection, index, t => new Tunes(mhz, (Written[])t.Unresolved, at, t.SettledFrom, t.RemovedAt));
         }
 
-        /// <summary>Slice <paramref name="index"/> is gone on <paramref name="connection"/>: its evidence with it, and every recall's question for that index.</summary>
+        /// <summary>
+        /// Slice <paramref name="index"/> is gone on <paramref name="connection"/>
+        /// (repair round sixteen, the transverter book's lifetime rule): the
+        /// radio's word on it ends (its last frequency, when that arrived, and
+        /// which tune of ours settled it), and the removal's place is kept. A tune
+        /// of ours still unresolved stays, one more band the slice at this index
+        /// may be on: it is a command to an index, and the radio runs it on
+        /// whatever slice holds the index when it arrives. A memory recall's
+        /// question for the index is settled by the removal only if the recall's
+        /// own yes had already arrived (the radio ran it before the removal);
+        /// otherwise it may yet run on a slice created at the index, and stays
+        /// open.
+        /// </summary>
+        /// <remarks>
+        /// Until round sixteen the removal dropped everything for the index,
+        /// unresolved tunes included, and settled every recall's question for it.
+        /// So a tune or a recall in flight that the radio then ran on a slice
+        /// re-created at that index was invisible to the band gate, which could
+        /// pass a tune of the new transmit slice across a band.
+        /// </remarks>
         internal static void Removed(CommandConnection? connection, int index)
         {
             if (connection == null) return;
             var book = Books.GetValue(connection, _ => new Book());
             lock (book.Lock)
             {
-                var now = book.Current.With(index, Tunes.Empty);
+                long at = EvidenceOrder.Next();
+                var was = book.Current.Of(index);
+                var now = book.Current.With(index, new Tunes(null, (Written[])was.Unresolved, 0, 0, was.Unresolved.Count > 0 ? at : 0));
                 if (now.Recalls.Count > 0)
                 {
                     var recalls = new Recall[now.Recalls.Count];
                     for (int i = 0; i < recalls.Length; i++)
                     {
                         var r = now.Recalls[i];
-                        var removed = new List<int>(r.Removed);
-                        if (!removed.Contains(index)) removed.Add(index);
+                        // Run before the removal (its yes is here): the gone slice was
+                        // all it could have moved at this index. Otherwise it is still
+                        // open for whatever slice holds the index next.
+                        if (!r.Accepted || r.AnsweredAt == 0 || Array.IndexOf(r.Removed, index) >= 0) { recalls[i] = r; continue; }
+                        var removed = new List<int>(r.Removed) { index };
                         recalls[i] = r.With(r.Done, r.Accepted, r.AnsweredAt, removed.ToArray());
                     }
                     now = now.WithRecalls(recalls);
@@ -480,7 +530,7 @@ namespace Radios
         private static Tunes Add(Tunes t, Written w)
         {
             var list = new List<Written>(t.Unresolved) { w };
-            return new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom);
+            return new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom, t.RemovedAt);
         }
 
         /// <summary><paramref name="t"/> without <paramref name="token"/>, or null when it does not hold it.</summary>
@@ -494,7 +544,7 @@ namespace Radios
                 if (w.Token == token) { removed = w; found = true; continue; }
                 list.Add(w);
             }
-            return found ? new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom) : null;
+            return found ? new Tunes(t.LastWord, list.ToArray(), t.ReportedAt, t.SettledFrom, t.RemovedAt) : null;
         }
 
         private static void Change(CommandConnection connection, int index, Func<Tunes, Tunes> change)

@@ -793,15 +793,75 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       so the bytes read a frozen roster for the rest of the key's life. The
       setter's `DriveInForce` and the question at the bytes read one drive
       (`DriveFromRoster`), so they cannot disagree about whether a transverter
-      exists. A transverter missing from the roster is judged by the
-      connection's evidence alone: a lowering at or under the radio's word
-      goes, a raise or a drive with no evidence is refused. A slice tune of an
+      exists. A transverter missing from the roster is judged by the radio's
+      settled word on the current object only (round sixteen, below): a
+      lowering at or under that word, lowered by every other drive in flight,
+      goes; a raise, or any drive with no such word, is refused. Until round
+      sixteen it was judged by the connection's evidence for the index alone,
+      which a removed transverter's word, or the line's own pending record,
+      could satisfy. A slice tune of an
       index missing from the roster is refused while held, since its
       designation and band are unknown. FlexLib puts a new slice in its list
       with a `SliceList` property change (`Radio.AddSlice`) before
       `SliceAdded`, which waits for its panadapter, and the roster follows
       both, so on a real radio only a tune written before FlexLib has heard of
       the slice at all is refused.
+    - **The evidence's lifetime (repair round sixteen, Codex's nineteenth
+      recheck).** Round fifteen's rule above for a transverter missing from
+      the roster read the connection's drive evidence by index alone, and
+      that evidence outlived the object: `TransverterDriveEvidence.Received`
+      dropped nothing on `in_use=0`, so a removed transverter's +5 authorised
+      a +2 to an index with nothing there, and a drive sent through
+      `FlexBase.SendReplyCommandRecorded` was authorised by its own pending
+      entry, recorded before its bytes. Now:
+      - **The radio's word belongs to one object.** A status line carrying
+        `in_use=0` ends the evidence for that index
+        (`TransverterDriveEvidence.Removed`, `SliceTuneEvidence.Removed`): the
+        last word goes, and the removal's place in `EvidenceOrder` is kept
+        (`Drive.RemovedAt`, `Tunes.RemovedAt`). A reply to a drive or tune
+        recorded before that place never becomes the word on whatever object
+        holds the index next; refused, it is dropped. A connection change
+        starts a new book, as before.
+      - **Our writes in flight outlive the removal, as lowerers only.** A
+        drive or tune of ours still unresolved is a command to an index, and
+        the radio runs it on whatever object holds the index when it arrives,
+        so it still lowers every drive bound read for that index and is still
+        one more band the slice there may be on. It never authorises anything.
+        So the evidence is keyed by index plus the place of the last removal,
+        not cleared at it: clearing would drop a write the radio may yet run on
+        the re-created object, and leave the bound above it.
+      - **A transverter missing from the roster is judged by the radio's
+        settled word on the current object only**
+        (`TransverterDriveEvidence.Snapshot.SettledBound`): its status since
+        the last removal, or a drive of ours recorded since then that its reply
+        accepted, lowered by every other pending drive. With no such word every
+        drive to it is refused while held, a lowering included: there is
+        nothing on the air to lower. A refused lowering never leaves a carrier
+        up, because every stop goes whatever the hold says (guarantee 1).
+      - **A line's own record never authorises it.** The recorded send hands
+        its drive's token to its own line as `CommandWriteAuthority`
+        (`FlexBase.RecordedLine`, carrying any authority already granted on
+        the thread), and the question at the bytes reads every bound without
+        that entry (`CheckPowerClaim.RefusalAtTheBytes` with the own token).
+        Other pending entries still lower the bound.
+      - **A memory recall** in flight when a slice is removed stays open for
+        that index unless its own yes had already arrived: it may yet run on a
+        slice created at the index. Until round sixteen any removal settled it.
+      - **A drive queued from a transverter removed before its bytes** is
+        judged at the bytes against the roster and the evidence as they stand
+        then: the roster follows FlexLib's `XvtrRemoved`, raised synchronously
+        by `Radio.RemoveXvtr` while the removal's status is parsed.
+      - **FlexLib's parser reads a status line before the books do.** `Radio`
+        subscribes to the transport's `DataReceived` at connect, before
+        `InterlockReports.Watch`, and both run in `PublishData` under
+        `ConnectionSync`; the question at the bytes takes no lock. So a claim's
+        roster drops a removed transverter before the drive book reads the
+        removal, and a drive reaching its bytes in between saw no transverter
+        and the dead word. The claim's `XvtrRemoved` handler therefore ends the
+        book's word for the index first; the book's own reading of the line is
+        then a no-op. The slice book needs no such step: a slice missing from
+        the roster is refused while held, and a stale word is one more conjunct
+        of the band gate.
     - **Each send's outcome belongs to that send (round fifteen).** Every
       write carries a ticket bound when it begins (`LineFor`, on the calling
       thread, before any await): the innermost sender scope if no line has
@@ -871,7 +931,19 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       writes more than one command in one line is read by the compound rule;
       confirm that is what it should be. (h) A new adapter or write path binds
       its ticket with `LineFor` before anything can report, and passes the line
-      to every report.
+      to every report. (i) FlexLib still ends a transverter's or a slice's life
+      only with a status carrying `in_use=0`, by `s.Contains("in_use=0")`, and
+      still creates a new object for the next status at that index
+      (`Radio.ParseStatus`, cases `xvtr` and `slice`); the evidence books
+      read the same key (the transverter book by the same substring test, the
+      slice book as a whole token of the status). A new removal signal (another key, a reply, a list
+      reset) must end the evidence too. (j) `Radio.RemoveXvtr` still raises
+      `XvtrRemoved` synchronously, and `Radio.AddXvtr` still raises
+      `XvtrAdded` after the new object's first status has been applied, so the
+      roster and the evidence change on the same status line. If `Radio` ever
+      stops subscribing to its transport before the app's readers do, the
+      parser-to-reader order above changes, and the claim's early end of the
+      drive book's word must be re-examined.
     - **Facts an upgrade must not lose** (recorded this round, true before it):
       - The FlexLib sequence number is not evidence of a write. `SendCommand`
         returns it whenever the line was not refused before its bytes,
@@ -903,7 +975,9 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       real TCP adapter, the fast path measured, the held path under every lock,
       and this entry's structure; round fifteen's grammar, compound lines,
       rosters and outcome scoping in `CommandLineHoldTests.RoundFifteen.cs`,
-      on the real TCP and TLS adapters), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
+      on the real TCP and TLS adapters; round sixteen's evidence lifetime,
+      own record and unknown transverter, with Codex's nineteenth-recheck
+      probes, in `CommandLineHoldTests.RoundSixteen.cs`), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
       `TransportWriteOrderTests` (the adapters' call sites), and
       `JJFlexWpf.Tests` `CheckPowerAcceptedBeforeKeyTests.LineHold.cs` (Codex's
       three histories).

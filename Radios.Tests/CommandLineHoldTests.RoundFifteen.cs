@@ -394,11 +394,14 @@ public sealed partial class CommandLineHoldTests
             Assert.Same(first, XvtrRoster(held.Claim).Single(x => x.Index == 2));
             Assert.Null(Ask(Line(connection, "xvtr set 2 max_power=2.00")));
             Assert.NotNull(Ask(Line(connection, "xvtr set 2 max_power=9.00")));
-            // Removed: out of the roster; its index is judged by the connection's evidence alone.
+            // Removed: out of the roster, and the radio's word on it ended with it
+            // (repair round sixteen): nothing is on the air at index 2 to lower,
+            // so every drive there is refused. Round fifteen let the dead
+            // transverter's +5 authorise this +2 (Codex's nineteenth recheck).
             c.F.Vendor.Status("xvtr 2 in_use=0");
             Assert.Null(radio.FindXvtrByIndex(2));
             Assert.DoesNotContain(XvtrRoster(held.Claim), x => x.Index == 2);
-            Assert.Null(Ask(Line(connection, "xvtr set 2 max_power=2.00")));
+            Assert.NotNull(Ask(Line(connection, "xvtr set 2 max_power=2.00")));
             Assert.NotNull(Ask(Line(connection, "xvtr set 2 max_power=9.00")));
             // Re-created lower: the roster holds the NEW transverter, and its drive is the new one.
             c.F.Vendor.Status("xvtr 2 max_power=3.00");
