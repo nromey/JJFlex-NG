@@ -385,14 +385,20 @@ namespace Radios
 
         private static int s_lifetimeHook;
 
+        // The hook is in place before anything can be recorded here: the first
+        // touch of this book installs it, so no word (a status read, or a reply
+        // accepting a recorded drive, with or without a claim or a watch) is
+        // ever recorded that a removal could not end.
+        static TransverterDriveEvidence() => InstallLifetimeHook();
+
         /// <summary>
         /// Install the one place a transverter's word ends (repair round
         /// seventeen, MIGRATION.md item 35): FlexLib's <c>Radio.XvtrLifeEnding</c>,
-        /// told inside its parse of <c>xvtr N in_use=0</c> before the object is
-        /// ended, leaves the list, or any <c>XvtrRemoved</c> subscriber runs.
-        /// Installed once, by <see cref="InterlockReports.Watch"/> before it
-        /// subscribes the reader that feeds this book, so no word is ever
-        /// recorded that a removal could not end.
+        /// told inside its parse of <c>xvtr N in_use=0</c> after the object is
+        /// ended and before it leaves the list or any <c>XvtrRemoved</c>
+        /// subscriber runs. Installed once: by this book's first use, and by
+        /// <see cref="InterlockReports.Watch"/> before it subscribes the reader
+        /// that feeds this book.
         /// </summary>
         internal static void InstallLifetimeHook()
         {

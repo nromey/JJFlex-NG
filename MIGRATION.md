@@ -909,8 +909,9 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
         ended and before it leaves the list, and also for an index the list
         does not hold; a hook that throws is traced and never stops the
         parse. The app's one registration
-        (`TransverterDriveEvidence.InstallLifetimeHook`, installed by
-        `InterlockReports.Watch` before the reader that feeds the book) ends
+        (`TransverterDriveEvidence.InstallLifetimeHook`, installed by the
+        book's first use, so before any word can be recorded in it, claim or
+        no claim, and again harmlessly by `InterlockReports.Watch`) ends
         the drive book's word there (`TransverterDriveEvidence.Removed`). That
         is the ONE place the word ends: the claim's `XvtrRemoved` handler no
         longer ends it, and the book's own reading of `in_use=0` (`Received`)
