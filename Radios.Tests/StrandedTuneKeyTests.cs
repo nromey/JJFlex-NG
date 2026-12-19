@@ -1126,6 +1126,97 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneAskedOrUp);
     }
 
+    // ---- a watch is never published after its own off (repair round 6, Codex's stranded recheck 5) ----
+
+    /// <summary>
+    /// Codex's probe: a late strand's record taken as its returning tone's
+    /// rise takes it, then an own off of ours drained and written, then the
+    /// rise republishes the watch from the record it took before the off.
+    /// The ON is older than that off: no watch, and our key reported later is
+    /// not read as that ended ON's.
+    /// </summary>
+    [Fact]
+    public void Review5_ReturnedToneRepublishAfterOwnOff()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Interlock("TRANSMITTING", Ours);
+        Assert.True(Rig.TuneKeyStranded, "control: a late strand");
+        var field = typeof(FlexBase).GetField("_strandedTune", Any)!;
+        object taken = field.GetValue(Rig)!;
+        Assert.NotNull(taken.GetType().GetProperty("FromWatch")!.GetValue(taken));   // control: it came from a watch
+        field.SetValue(Rig, null);                            // as ClearStrandedTuneKeyOnRise's exchange takes it
+
+        Rig.TxTune = false;                                   // our own off
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: written
+        Assert.False(Rig.LateOwnKeyWatched, "control: no watch at the off");
+
+        typeof(FlexBase).GetMethod("WatchAgainOnItsRise", Any)!.Invoke(Rig, new[] { taken });
+        Assert.False(Rig.LateOwnKeyWatched, "its ON is older than our off: not watched again");
+
+        Interlock("TRANSMITTING", Ours);
+        AnotherClientsRefusedUnkey();
+        Assert.False(Rig.TuneKeyStranded);
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+    }
+
+    /// <summary>The control: the same republication with no off between is watched again, as round 5 built.</summary>
+    [Fact]
+    public void A_returned_tones_republication_with_no_off_between_is_watched()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Interlock("TRANSMITTING", Ours);
+        var field = typeof(FlexBase).GetField("_strandedTune", Any)!;
+        object taken = field.GetValue(Rig)!;
+        field.SetValue(Rig, null);
+        typeof(FlexBase).GetMethod("WatchAgainOnItsRise", Any)!.Invoke(Rig, new[] { taken });
+        Assert.True(Rig.LateOwnKeyWatched);
+    }
+
+    /// <summary>
+    /// Codex's probe: the early zero's bound completes its fall, and an own
+    /// off of ours is asked and drained inside that fall's callback, before
+    /// the bound publishes its watch. The watch is not published.
+    /// </summary>
+    [Fact]
+    public void Review5_BoundPublishingWatchAfterOwnOff()
+    {
+        OurOnThenAnEarlyZero();
+        bool once = false;
+        Rig.TuneCarrierFell += _ =>
+        {
+            if (once) return;
+            once = true;
+            Rig.TxTune = false;
+            Drain();
+        };
+        _bound!();
+        Assert.True(once, "control: the off ran inside the bound's fall");
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: written
+        Assert.False(Rig.LateOwnKeyWatched, "published after its own off: refused");
+
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_stranded);
+    }
+
+    /// <summary>The consuming side: a watch whose ON a newer written tune write of ours has since overtaken is ended when next judged, not read as ours.</summary>
+    [Fact]
+    public void A_watch_judged_after_a_newer_tune_write_was_written_is_ended_not_consumed()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched");
+        var newest = typeof(FlexBase).GetField("_newestTuneWritten", Any)!;
+        newest.SetValue(Rig, (long)newest.GetValue(Rig)! + 100);   // a write the watch's own retirement did not see
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.False(Rig.LateOwnKeyWatched);
+    }
+
     // ---- J1: a stranded key of ours is unkeyed by itself (repair round 6; ruled by Noel 2026-12-18, "yes") ----
 
     /// <summary>

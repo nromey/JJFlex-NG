@@ -211,6 +211,9 @@ public partial class FlexBase
         {
             Radio = radio; OnGen = onGen; OnNumber = onNumber; StateAtHold = stateAtHold; KeyOnsAt = keyOnsAt;
         }
+
+        /// <summary>The command connection its ON was held on (repair round 6): on any other, it is not watched. Null: unknown, so it matches.</summary>
+        public object? Connection { get; init; }
         public Radio Radio { get; }
         public long OnGen { get; }
         public long OnNumber { get; }
@@ -595,9 +598,26 @@ public partial class FlexBase
     /// </summary>
     private void WatchForOurLateKey(UndecidedTuneFall hold, string why)
     {
+        // Never after its own off (repair round 6, Codex's stranded recheck
+        // 5): the bound took its record before an off of ours was written,
+        // and publishes after it.
+        string? obsolete = LateOwnKeyWatchObsolete(hold.Radio, hold.OnGen, hold.KeyOnsAt, hold.Connection);
+        if (obsolete != null)
+        {
+            Tracing.TraceLine("StrandedTune: the early zero's question ended - " + why + "; its tune ON (write " + hold.OnGen
+                + ") is not watched - " + obsolete, TraceLevel.Info);
+            return;
+        }
         WatchInterlockLineEnds(hold.Radio);
-        Volatile.Write(ref _lateOwnKeyWatch,
-            new LateOwnKeyWatch(hold.Radio, hold.OnGen, hold.OnNumber, hold.StateAtHold, hold.KeyOnsAt));
+        var watch = new LateOwnKeyWatch(hold.Radio, hold.OnGen, hold.OnNumber, hold.StateAtHold, hold.KeyOnsAt) { Connection = hold.Connection };
+        Volatile.Write(ref _lateOwnKeyWatch, watch);
+        // An off written between the check and the publication: taken back.
+        if (LateOwnKeyWatchObsolete(hold.Radio, hold.OnGen, hold.KeyOnsAt, hold.Connection) is string after
+            && Interlocked.CompareExchange(ref _lateOwnKeyWatch, null, watch) == watch)
+        {
+            Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + hold.OnGen + ") is no longer watched - " + after, TraceLevel.Info);
+            return;
+        }
         Tracing.TraceLine("StrandedTune: the early zero's question ended - " + why + "; its tune ON (write " + hold.OnGen
             + ", number " + hold.OnNumber + ") is still watched, so a later report of our key TRANSMITTING without its tone is recognised",
             TraceLevel.Info);
@@ -640,7 +660,11 @@ public partial class FlexBase
             // that never reached its bytes (refused at admission, dropped,
             // revoked) wrote nothing, and the watched ON is still the only
             // explanation for a later report of our key.
-            if (Interlocked.Read(ref _keyOnsWritten) != watch.KeyOnsAt) why = "a key ON of ours has reached its bytes since";
+            // And never on obsolete provenance (repair round 6, Codex's stranded
+            // recheck 5): a tune write of ours written since, or another radio
+            // or connection, as where the watch is published.
+            string? obsolete = LateOwnKeyWatchObsolete(r, watch.OnGen, watch.KeyOnsAt, watch.Connection);
+            if (obsolete != null) why = obsolete;
             else
             {
                 InterlockState state = r.InterlockState;
@@ -970,6 +994,45 @@ public partial class FlexBase
         if (LineEndDecisionPending) WatchInterlockLineEnds(r);
     }
 
+    /// <summary>
+    /// The newest tune write of ours WRITTEN, by generation (repair round 6,
+    /// Codex's stranded recheck 5): an ON or an off whose writer returned
+    /// with its bytes gone. Facts, not intent: an ask, a queued write or a
+    /// refused one never moves it.
+    /// </summary>
+    private long _newestTuneWritten;
+
+    private void NoteTuneWritten(long gen)
+    {
+        long seen;
+        do
+        {
+            seen = Interlocked.Read(ref _newestTuneWritten);
+            if (seen >= gen) return;
+        }
+        while (Interlocked.CompareExchange(ref _newestTuneWritten, gen, seen) != seen);
+    }
+
+    /// <summary>
+    /// Why a watch for the tune ON written as <paramref name="onGen"/> on
+    /// <paramref name="connection"/> is obsolete; null when it is not (repair
+    /// round 6, Codex's stranded recheck 5). Asked where a watch is published
+    /// AND where one is consumed: a newer tune write of ours written since (an
+    /// off of ours, or a newer ON), a key ON of ours written since, or another
+    /// radio or connection. A watch published after its own off, by a bound
+    /// or a returning tone that took its record before the off and published
+    /// after it, would read a later report of our key as that ended ON's.
+    /// </summary>
+    private string? LateOwnKeyWatchObsolete(Radio r, long onGen, long keyOnsAt, object? connection)
+    {
+        long written = Interlocked.Read(ref _newestTuneWritten);
+        if (written > onGen) return "a tune write of ours (write " + written + ") was written after its ON";
+        if (Interlocked.Read(ref _keyOnsWritten) != keyOnsAt) return "a key ON of ours was written since";
+        if (!ReferenceEquals(r, theRadio)) return "the radio has changed";
+        if (connection != null && !ReferenceEquals(connection, r.CurrentCommandConnection)) return "the connection has changed";
+        return null;
+    }
+
     /// <summary>A tune write of ours of generation <paramref name="gen"/> reached the bytes: an early zero's watch for an older ON is over (repair round 4).</summary>
     private void EndLateOwnKeyWatchAfterWrite(long gen, string why)
     {
@@ -1188,7 +1251,8 @@ public partial class FlexBase
     private void EndStrandedTuneKeyAfterWrite(long gen, string why, bool wrote = true)
     {
         // A genuine own off, or a newer ON, at the bytes: an older early zero's watch is over (repair round 4).
-        if (wrote) EndLateOwnKeyWatchAfterWrite(gen, why);
+        // Recorded first (repair round 6), so a watch published after this, from a record taken before it, is refused.
+        if (wrote) { NoteTuneWritten(gen); EndLateOwnKeyWatchAfterWrite(gen, why); }
         var undecided = Volatile.Read(ref _undecidedTuneFall);
         if (undecided != null && gen > undecided.OnGen
             && Interlocked.CompareExchange(ref _undecidedTuneFall, null, undecided) == undecided)
@@ -1249,8 +1313,24 @@ public partial class FlexBase
         var from = stranded.FromWatch;
         if (from == null) return;
         if (t_ownTuneOnWrite > 0 || Interlocked.Read(ref _ourTuneOnGen) > stranded.OnGen) return;
-        var again = new LateOwnKeyWatch(from.Radio, from.OnGen, from.OnNumber, from.StateAtHold, from.KeyOnsAt) { Moved = true };
+        // Never after its own off, or on another connection (repair round 6,
+        // Codex's stranded recheck 5): its record was taken before the off.
+        string? obsolete = LateOwnKeyWatchObsolete(from.Radio, from.OnGen, from.KeyOnsAt, from.Connection);
+        if (obsolete != null)
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + "'s tune ON (write " + from.OnGen + ") is not watched again - " + obsolete,
+                TraceLevel.Info);
+            return;
+        }
+        var again = new LateOwnKeyWatch(from.Radio, from.OnGen, from.OnNumber, from.StateAtHold, from.KeyOnsAt) { Moved = true, Connection = from.Connection };
         if (Interlocked.CompareExchange(ref _lateOwnKeyWatch, again, null) != null) return;
+        if (LateOwnKeyWatchObsolete(from.Radio, from.OnGen, from.KeyOnsAt, from.Connection) is string after
+            && Interlocked.CompareExchange(ref _lateOwnKeyWatch, null, again) == again)
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + "'s tune ON (write " + from.OnGen + ") is no longer watched - " + after,
+                TraceLevel.Info);
+            return;
+        }
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + "'s tune ON (write " + from.OnGen + ", number " + from.OnNumber
             + ") is watched again - its tone came back, and a later fall of it is judged against that ON", TraceLevel.Info);
     }
