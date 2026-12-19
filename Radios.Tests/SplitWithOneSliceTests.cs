@@ -95,11 +95,15 @@ namespace Radios.Tests
         // ── The app's split setting ──────────────────────────────────────────
 
         /// <summary>
-        /// globals.vb's SplitVFOs writes only what SplitTransmitVFO answers. The
-        /// app's VB module cannot be driven from here (it needs the running
-        /// app's RigControl), so the setter's text is pinned instead: the
-        /// unconditional "TXVFO = 1" and the early return on "not split" are
-        /// what made the state reachable and then unrepairable.
+        /// globals.vb's SplitVFOs is FlexBase's split and nothing else (#1468
+        /// repair 1): the getter reads <see cref="FlexBase.IsSplit"/> and the
+        /// setter calls <see cref="FlexBase.ApplySplit"/>, which writes only
+        /// what SplitTransmitVFO answers and is driven on the wire by
+        /// <c>SplitDesignationTests</c>. The app's VB module cannot be driven
+        /// from here (it needs the running app's RigControl), so its text is
+        /// pinned: the unconditional "TXVFO = 1" and the early return on "not
+        /// split" are what made the state reachable and then unrepairable, and
+        /// a second road beside ApplySplit would bring them back.
         /// </summary>
         [Fact]
         public void The_app_s_split_setting_writes_only_what_the_decision_answers()
@@ -107,13 +111,42 @@ namespace Radios.Tests
             string globals = File.ReadAllText(Path.Combine(CaptureMeterSetTests.RepoRoot(), "globals.vb"));
             int start = globals.IndexOf("Friend Property SplitVFOs As Boolean", StringComparison.Ordinal);
             Assert.True(start > 0, "globals.vb declares SplitVFOs");
-            int set = globals.IndexOf("Set(value As Boolean)", start, StringComparison.Ordinal);
-            int end = globals.IndexOf("End Property", set, StringComparison.Ordinal);
-            string setter = globals.Substring(set, end - set);
+            int end = globals.IndexOf("End Property", start, StringComparison.Ordinal);
+            string property = globals.Substring(start, end - start);
+            int set = property.IndexOf("Set(value As Boolean)", StringComparison.Ordinal);
+            string getter = property.Substring(0, set), setter = property.Substring(set);
 
-            Assert.Contains("RigControl.SplitTransmitVFO(value)", setter, StringComparison.Ordinal);
-            Assert.Equal(1, Count(setter, "RigControl.TXVFO ="));
+            Assert.Contains("RigControl.IsSplit", getter, StringComparison.Ordinal);
+            Assert.Contains("RigControl.ApplySplit(value)", setter, StringComparison.Ordinal);
+            Assert.Equal(0, Count(setter, "TXVFO"));
             Assert.DoesNotContain("value = SplitVFOs", setter, StringComparison.Ordinal);
+
+            // ApplySplit itself writes TXVFO once, and only from the decision.
+            string split = File.ReadAllText(Path.Combine(CaptureMeterSetTests.RepoRoot(), "Radios", "FlexBase.SplitTarget.cs"));
+            int apply = split.IndexOf("public void ApplySplit(bool on)", StringComparison.Ordinal);
+            Assert.True(apply > 0, "FlexBase.SplitTarget.cs declares ApplySplit");
+            string body = split.Substring(apply, split.IndexOf("\n        }", apply, StringComparison.Ordinal) - apply);
+            Assert.Contains("SplitTransmitVFO(on)", body, StringComparison.Ordinal);
+            Assert.Equal(1, Count(body, "TXVFO ="));
+        }
+
+        // ── Never from or to nowhere (#1468 repair 1) ────────────────────────
+
+        /// <summary>The deliberate No Transmit Slice is the operator's choice: split leaves it alone both ways.</summary>
+        [Fact]
+        public void No_transmit_slice_is_left_alone_both_ways()
+        {
+            Assert.Null(FlexBase.SplitTransmitVFO(true, rx: 0, tx: None, slices: 2));
+            Assert.Null(FlexBase.SplitTransmitVFO(false, rx: 0, tx: None, slices: 2));
+        }
+
+        /// <summary>With no receive slice to split from or return to, nothing is chosen.</summary>
+        [Fact]
+        public void A_receive_position_that_names_no_slice_chooses_nothing()
+        {
+            Assert.Null(FlexBase.SplitTransmitVFO(true, rx: 3, tx: 0, slices: 2));
+            Assert.Null(FlexBase.SplitTransmitVFO(false, rx: 3, tx: 0, slices: 2));
+            Assert.Null(FlexBase.SplitTransmitVFO(false, rx: None, tx: 1, slices: 1));
         }
 
         private static int Count(string text, string what)

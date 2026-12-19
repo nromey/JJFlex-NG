@@ -3876,20 +3876,15 @@ Module globals
     ''' Only when that position names a slice (2026-12-18): with one slice,
     ''' split on is refused, and split off brings transmit back from a
     ''' position that names no slice. FlexBase.SplitTransmitVFO decides.
+    ''' Both halves live on the rig (#1468 repair 1), IsSplit and ApplySplit,
+    ''' so the road the Split field's keys take can be driven by a test.
     ''' </remarks>
     Friend Property SplitVFOs As Boolean
         Get
-            Return RigControl.CanTransmit And RigControl.ValidVFO(RigControl.TXVFO) And
-                (RigControl.RXVFO <> RigControl.TXVFO)
+            Return RigControl.IsSplit
         End Get
         Set(value As Boolean)
-            If Not RigControl.CanTransmit Then
-                Return
-            End If
-            Dim target As Integer? = RigControl.SplitTransmitVFO(value)
-            If target.HasValue Then
-                RigControl.TXVFO = target.Value
-            End If
+            RigControl.ApplySplit(value)
         End Set
     End Property
 
