@@ -671,9 +671,11 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     When we integrate flexlib new versions, we'll check all of our changes and
     make sure that it all works/codex is also happy."* The approval covers
     three things and nothing else: the admission at the bytes, its outcome
-    plumbing, and the optimistic setters' outcome. Every line is
-    comment-marked "JJFlex patch (MIGRATION.md item 35)". Numbered 35 because
-    34 was the last item on this branch.
+    plumbing, and the optimistic setters' outcome. Repair round fifteen added
+    two more under the same ruling: one grammar for stop and start, and each
+    send's outcome scoped to that send. Every line is comment-marked "JJFlex
+    patch (MIGRATION.md item 35)". Numbered 35 because 34 was the last item on
+    this branch.
     - **What it is.** Every command line FlexLib writes through its TCP or TLS
       adapter is asked ONE question under the adapter's write gate (item 25),
       immediately after the pin's own question at the bytes and immediately
@@ -688,19 +690,31 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
         or `CD`, the decimal sequence, `|`, the command; its connection, its
         authority, whether it is urgent, whether it is an unkey of the caller's
         own carrier, and the sending thread, all captured on the calling thread
-        before any await; `IsStop` and `StopCommand`), the `CommandLineAdmission`
-        delegate, `CommandLineOutcome`, `CommandWriteAuthority` (`Grant`,
-        `Current`). In `CommandCommunicationBase`: `LineAdmission` (the one
-        registration), `LineFor`, the overload
+        before any await; `IsStop`, `StopCommand`, `IsCompound`,
+        `GoesWhateverTheAnswer`, `FramingLength` and the internal `Ticket`), the
+        `CommandLineAdmission` delegate, `CommandLineOutcome`,
+        `CommandWriteAuthority` (`Grant`, `Current`), and since round fifteen
+        `CarrierCommand`, `CommandGrammar` (`Of`, `IsCompound`),
+        `CommandLineOutcomeScope`, `FirstLineWatch` and `CommandLineTicket`. In
+        `CommandCommunicationBase`: `LineAdmission` (the one registration),
+        `LineFor` (which binds the write's ticket), the overload
         `AdmitAtTheBytes(CommandWritePin?, in CommandLine, out string?)`, the
-        thread's line outcome (`BeginLineOutcome`, `TakeLineOutcome`,
-        `WatchFirstLine`, `FirstLineOutcome`, `NoteLineOutcome`), and
-        `ReportNotWritten`. `ReportRefusal`, `ReportWrite` and `AdmitWrite`'s
-        three refusals each note the outcome as well.
+        sender's scope (`BeginLineOutcome`, which returns a
+        `CommandLineOutcomeScope`, and `TakeLineOutcome(scope, out why)`, with
+        the parameterless `TakeLineOutcome(out why)` closing the innermost),
+        `WatchFirstLine` (which returns a `FirstLineWatch`), and
+        `ReportNotWritten`. `ReportRefusal`, `ReportWrite`, `ReportNotWritten`
+        and `AdmitWrite` all take the line (`in CommandLine`) and tell its
+        ticket; `AdmitWrite`'s three refusals tell it before the pin's callback
+        runs. `NoteLineOutcome` and the static `FirstLineOutcome` are gone.
       - `TcpCommandCommunication.cs` (`Write`, `WriteAsync`) and
         `TlsCommandCommunication.cs` (`Write`): `var line = LineFor(...)` before
         `AdmitWrite`, the new `AdmitAtTheBytes` under the gate, and a connection
         with no writer reported through `ReportNotWritten`, since no byte went.
+        TLS also reports a client with no writer while its session still reads
+        Connected as not written, through `SslClientTls12.TryWrite(string, out
+        string?, out bool noWriter)` (round fifteen; the two-argument
+        `TryWrite` is kept and calls it).
       - `Radio.cs`: the internal `SendCommand(int, string, out string)` and
         `SendCommand(string, out string)`, which return 0, trace "(not sent:
         ...)" and count no bytes when the line was refused before any byte went;
@@ -722,17 +736,95 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       `CommandLineHeldRefusal` (the held path), reading only snapshots that
       `CheckPowerClaim` publishes outside the gate (`HoldRules`, its slice and
       transverter rosters, the published claims and check keys).
+      `FlexBase.IsCarrierStart` and `FlexBase.IsRawTuneStart` read the same
+      grammar as FlexLib's `CommandLine.StopCommand` (round fifteen).
+    - **One grammar for stop and start (repair round fifteen, Codex's
+      eighteenth recheck, blocking 1).** Until round fifteen `StopCommand` and
+      `IsCarrierStart` were two tokenizers, and the vendor's own
+      `cw key immediate 0` (`Radio.CWKeyImmediate(false)`) was read as a start
+      by both, so it was refused while a check held. Now `CommandGrammar.Of`
+      reads every command as `Stop`, `Start` or `Other`, and the fast path,
+      the held path, the app's catch, FlexLib's catch when an admission throws,
+      and the app's start decision all ask it. A value word `off`, `0` or
+      `false` is off; anything else, missing or unreadable included, is on, so
+      an unreadable carrier verb is held. Each OFF spelling FlexLib builds, with
+      the vendor method that builds it:
+      - `xmit 0`: `Radio.Mox = false`, `Radio.SendMoxOff`.
+      - `transmit tune 0` (and the `tune=0` form): `Radio.TXTune = false`,
+        `Radio.SendTuneOff`.
+      - `atu bypass`: `Radio.ATUTuneBypass`.
+      - `cw key 0 time=... index=... client_handle=...`: `Radio.CWKey(false, ...)`.
+      - `cw ptt 0 time=... index=... client_handle=...`: `Radio.CWPTT(false, ...)`.
+      - `cw key immediate 0`: `Radio.CWKeyImmediate(false)`.
+      - `cwx clear`: `CWX.ClearBuffer`.
+      - `cwx erase N` and `cwx erase N M`: `CWX.Erase(int)` and `CWX.Erase(int, int)`.
+      - `transmit set inhibit=1`: `Radio.TXInhibit = true`.
+      - `transmit bandset N inhibit=1`: `TxBandSettings.IsPttInhibit = true`.
+      Each ON spelling: `xmit 1` (`Radio.Mox = true`), `transmit tune 1`
+      (`Radio.TXTune = true`), `atu start` (`Radio.ATUTuneStart`),
+      `cw key 1 ...` and `cw ptt 1 ...` (`Radio.CWKey(true, ...)`,
+      `Radio.CWPTT(true, ...)`), `cw key immediate 1`
+      (`Radio.CWKeyImmediate(true)`), `cwx send "..."` and `cwx send "..." N`
+      (`CWX.Send`), `cwx insert ...` (`CWX.Insert`), `cwx macro send N`
+      (`CWX.SendMacro`), and `tgxl autotune handle=...` (`Tuner.AutoTune`,
+      read as a start because it needs the interlock ready and the transmit
+      antenna on the tuner's port, so it asks the radio for a tune carrier).
+      `atu clear`, `atu set ...`, `cwx delay`, `cwx wpm`, `cwx qsk_enabled`,
+      `cwx macro save`, other `cw` verbs and other `tgxl` verbs are neither.
+    - **One command per line (round fifteen, blocking 3).** A line carrying a
+      line break inside it (after its own ending is taken off) is COMPOUND,
+      and it is judged as a whole before any exemption, in the app's path and
+      FlexLib's catch alike. While a check holds, a compound line goes only
+      when every command in it is a stop, urgent, unkey or neither; anything
+      else in it is refused. The reason: a stop is exempt because ending a
+      carrier is always safe, and that never vouches for a second command
+      written with it, so `cw key 0 ...\nC81|xmit 1` cannot ride the stop
+      through. Outside a hold a compound line is never refused: the holder
+      check comes first. No FlexLib producer builds one except where user text
+      carrying a line break is embedded in a command (CW text, a memory or
+      profile name).
+    - **The rosters' lifetime (round fifteen, blocking 2).** A claim's slice
+      and transverter rosters are held by reference: the open claim holds
+      them from its opening, and each check key of its holds them for as long
+      as it is in the early-return set (`s_lineKeys`), from
+      `NoteKeyPowerClaim` to its retirement, its OFF, or a connection change.
+      The last holder to settle retires the subscriptions. Until round fifteen
+      the claim's close unsubscribed them while its written key still held,
+      so the bytes read a frozen roster for the rest of the key's life. The
+      setter's `DriveInForce` and the question at the bytes read one drive
+      (`DriveFromRoster`), so they cannot disagree about whether a transverter
+      exists. A transverter missing from the roster is judged by the
+      connection's evidence alone: a lowering at or under the radio's word
+      goes, a raise or a drive with no evidence is refused. A slice tune of an
+      index missing from the roster is refused while held, since its
+      designation and band are unknown. FlexLib puts a new slice in its list
+      with a `SliceList` property change (`Radio.AddSlice`) before
+      `SliceAdded`, which waits for its panadapter, and the roster follows
+      both, so on a real radio only a tune written before FlexLib has heard of
+      the slice at all is refused.
+    - **Each send's outcome belongs to that send (round fifteen).** Every
+      write carries a ticket bound when it begins (`LineFor`, on the calling
+      thread, before any await): the innermost sender scope if no line has
+      begun in it yet, and every open first-line watch. The outcome is told
+      only there, once. So a send nested in a pin's refusal or written
+      callback, whether it opens its own scope or writes raw, can neither take
+      nor overwrite its caller's result. `Radio.SendCommand` opens its scope
+      and closes it even if the write throws. A `WriteAsync` line's outcome
+      reaches its own watch from whichever thread finishes it, and never a
+      sender scope. The pin's callbacks mean what they meant: `OnWritten` runs
+      when the writer returned.
     - **The guarantees, each pinned by a test.**
       1. An OFF is never stopped: an urgent write, an unkey of the caller's own
-         carrier, a stop (`xmit 0`, `transmit tune 0`, `atu bypass`, `cw key 0`,
-         `cw ptt 0`, `cwx clear`) and every lowering the hold's own rule reads
+         carrier, a stop (every OFF spelling above, read by `CommandGrammar`)
+         and every lowering the hold's own rule reads
          as one go: a power of 0, a transmit power at or under what the check
          holds once the radio has reported it (or under its promise), a tune
          power at or under the check's, a drive at or under the drive in force.
          A transmit power below the check's but before the radio has reported
          the check's is refused, as it always was at the setter. An admission that
          throws still lets an urgent write, an unkey or a stop through, and
-         refuses everything else. Item 25's urgent priority is unchanged.
+         refuses everything else; a compound line goes then only when every
+         command in it is a stop. Item 25's urgent priority is unchanged.
       2. Nothing waits. With no claim and no check key that may hold, the
          question reads two published references and returns (measured: no
          allocation over 10,000 calls, about 4 ns a call). While something
@@ -752,7 +844,8 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
          values the radio holds; a speculative cache would let a raise judge
          itself.
       5. The app settles what was never written (Tune, the automatic tuner's
-         start, a memory recall's landing), through `FirstLineOutcome`.
+         start, a memory recall's landing), each through its own
+         `FirstLineWatch`.
       6. A hold-sensitive line that cannot be read is refused while something
          holds; check-free traffic passes.
       7. The TLS keepalive (`SslClientTls12.PingEvent`) and the disconnect
@@ -764,9 +857,21 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       bypasses `Write`/`WriteAsync`. (c) The five setters above keep their
       outcome handling, and any NEW optimistic setter whose line the hold judges
       by value (a drive or a frequency) caches after the write. (d) A new
-      carrier-starting command (anything that keys) is added to
-      `FlexBase.IsCarrierStart`, and a new stop to `CommandLine.StopCommand`.
+      carrier-starting command (anything that keys) and a new stop go in
+      `CommandGrammar` in `CommandConnection.cs`, the one grammar
+      `CommandLine.StopCommand`, `FlexBase.IsCarrierStart` and
+      `FlexBase.IsRawTuneStart` read; never a second tokenizer.
       (e) The reply-table removal and `SendCommandAsync`'s exception survive.
+      (f) Grep the new FlexLib for every command it builds starting with
+      `xmit`, `transmit tune`, `transmit set inhibit`, `transmit bandset`,
+      `atu`, `cw key`, `cw ptt`, `cwx` and `tgxl`, and compare each with the
+      OFF and ON lists above; a new spelling, or a new verb under one of those
+      words, is classified in `CommandGrammar` with a row in
+      `CommandLineHoldTests.RoundFifteen.cs`. (g) A new FlexLib producer that
+      writes more than one command in one line is read by the compound rule;
+      confirm that is what it should be. (h) A new adapter or write path binds
+      its ticket with `LineFor` before anything can report, and passes the line
+      to every report.
     - **Facts an upgrade must not lose** (recorded this round, true before it):
       - The FlexLib sequence number is not evidence of a write. `SendCommand`
         returns it whenever the line was not refused before its bytes,
@@ -789,10 +894,16 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
         `CheckPowerClaim.PowerRoute.TransverterDriveCommand`). A change to
         either in FlexLib must be made in both places.
       - `TcpCommandCommunication.WriteAsync` has no caller in FlexLib today;
-        its line outcome is noted on whichever thread finishes it.
+        its line outcome is told through its ticket, on whichever thread
+        finishes it.
+      - FlexLib raises `SliceAdded` only once a slice's panadapter is ready
+        (`Slice.CheckReady`), well after the slice is in `SliceList`; the
+        `SliceList` property change is the earlier signal.
     - **Pinned by** `Radios.Tests` `CommandLineHoldTests` (each guarantee, the
       real TCP adapter, the fast path measured, the held path under every lock,
-      and this entry's structure), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
+      and this entry's structure; round fifteen's grammar, compound lines,
+      rosters and outcome scoping in `CommandLineHoldTests.RoundFifteen.cs`,
+      on the real TCP and TLS adapters), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
       `TransportWriteOrderTests` (the adapters' call sites), and
       `JJFlexWpf.Tests` `CheckPowerAcceptedBeforeKeyTests.LineHold.cs` (Codex's
       three histories).
