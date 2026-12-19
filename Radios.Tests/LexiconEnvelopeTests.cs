@@ -961,10 +961,20 @@ namespace Radios.Tests
                 "settings.network.port_help_udp_copied",
                 // Junk box batch 35 repair rounds 2 and 3, #1065: the Network
                 // tab's sentence when a current SmartLink list left the radio
-                // out, and (round 3) when no list is current at all. DRAFT,
-                // for Codex to word.
+                // out, and (round 3) when no list is current at all. Codex's
+                // words, approved by Noel 2026-12-19 (J4).
                 "settings.network.reachability.not_listed_now",
                 "settings.network.reachability.no_current_list",
+                // ...and the seven Network tab sentences Codex reworded for
+                // batch 35, approved by Noel 2026-12-19 (J4), classified and
+                // out of the legacy manifest.
+                "settings.network.reachability.forward_not_seen",
+                "settings.network.reachability.forward_seen",
+                "settings.network.reachability.last_hole_punch_port",
+                "settings.network.reachability.needs_hole_punch",
+                "settings.network.reachability.no_hole_punch_needed",
+                "settings.network.reachability.no_last_hole_punch",
+                "settings.network.reachability.public_ports",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",
@@ -3640,7 +3650,10 @@ namespace Radios.Tests
             // Two fewer (3016 to 3014): junk box batch 34 lane B repair rounds 8
             // and 9 (#1390, #1449) reworded and classified settings.dummy_load.on
             // and settings.dummy_load.off.
-            Assert.Equal(3014, unclassified);
+            // Seven fewer (3014 to 3007): junk box batch 35 (#1065) reworded and
+            // classified seven settings.network.reachability sentences, in the
+            // words Noel approved 2026-12-19 (J4).
+            Assert.Equal(3007, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

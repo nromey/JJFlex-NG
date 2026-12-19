@@ -1,4 +1,4 @@
 ---
 tasks: [1433]
 ---
-- The key list you can export from the Hotkey Editor explains why some commands have no key, and those explanations now send you to the right menus: ATU Memories is under Slice, Antenna; Audio Devices is on the Audio menu; reading the transmit filter is under Radio, Transmit, TX Filter; and the Log Statistics item on the Log menu is described as working, because it does.
+- The key list you get by selecting Export Key List in the Hotkey Editor now gives the right menu directions for commands without a default key. The corrected directions cover ATU Memories, Audio Devices, Read TX Filter, PC Audio On/Off and the S-meter units setting. The list also gives the working Log Statistics command on the Log menu in Logging mode.

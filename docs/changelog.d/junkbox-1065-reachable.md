@@ -1,4 +1,4 @@
 ---
 tasks: [1065]
 ---
-- On a local network connection, the Network tab in Settings no longer says the radio is reachable from the internet on UDP port 4991. It now names the UDP port the radio reported to SmartLink, and leaves the port out when none is known.
+- The What the Radio Reports section of the Network tab in Settings now uses a current SmartLink report for forwarding information and external port numbers. It used to show UDP port 4991 on a local network connection even when SmartLink had reported a different port or none at all. The port numbers are omitted when no current usable pair is available. The readout also tells you whether the connection used hole punching.

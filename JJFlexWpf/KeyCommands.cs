@@ -2203,7 +2203,8 @@ public class KeyCommands
         //    to an operator; the registry row is just not where it lives. ──
         [CommandValues.ShowMemory] = new(UnboundReason.LeaderLayer,
             "Ctrl+J, Alt+M opens the memories dialog."),
-        // DRAFT wording (#1433): the menu routes in these notes are checked
+        // Codex's words, approved by Noel 2026-12-19 (J4) (#1433): the menu
+        // routes in these notes are checked
         // against NativeMenuBar by UnboundNoteRoutesTests; KeyManifest writes
         // each Detail into the key list the operator exports, so no task
         // number goes in one.
@@ -2215,11 +2216,10 @@ public class KeyCommands
         // layer, on its S key, with Track I. Until the layer lands the menu
         // is the only route, so the reason is honest for this build.
         [CommandValues.SpeakTXFilter] = new(UnboundReason.MenuOrDialog,
-            "Radio menu, Transmit, TX Filter, Read TX Filter (also Slice menu, Transmission, "
-            + "TX Filter, Read TX Filter) reaches the same answer by its own route rather than "
-            + "through this command. The "
-            + "JJ key chord this once had, plain F, is the filter layer's door now, and the "
-            + "readout lives inside that layer."),
+            "To hear the transmit filter, use Radio menu, Transmit, TX Filter, Read TX Filter. "
+            + "The same item is available from Slice menu, Transmission, TX Filter, Read TX "
+            + "Filter. The JJ key, then F, opens the filter layer. Press T, then S to hear the "
+            + "transmit filter."),
         [CommandValues.ToggleMeterTonesGlobal] = new(UnboundReason.LeaderLayer,
             "Ctrl+J, Ctrl+T toggles meter tones."),
         [CommandValues.RepeatLastCw] = new(UnboundReason.LeaderLayer,
@@ -2239,11 +2239,9 @@ public class KeyCommands
             + "want the Version. Help, About carries the same facts in full, including the "
             + "commit."),
         [CommandValues.RemoteAudio] = new(UnboundReason.LeaderLayer,
-            "Ctrl+J, A, then Ctrl+P turns PC audio on and off — inside the audio layer, beside "
-            + "O, which sets how loud it plays. P for PC, ruled in Sprint 44; it was a top-level "
-            + "Ctrl+J, Ctrl+P until Sprint 48, when the second door into one switch closed. Noel "
-            + "named this one specifically: 'No hotkey for PC audio on and off available that I "
-            + "know of, you have to do it in the menu.' Also on the Audio menu, PC Audio On/Off."),
+            "The JJ key, then A, opens the audio layer. Press Ctrl+P to turn PC audio on or off, "
+            + "or press O to adjust its volume. The switch is also available from Audio menu, PC "
+            + "Audio On/Off."),
         // Task #337 made this the unit toggle. The citation is HERE and not in
         // the Detail string below: KeyManifest writes every Detail verbatim
         // into the key list the operator exports from the Hotkey Editor, so a
@@ -2251,16 +2249,16 @@ public class KeyCommands
         // pointing into a register no reader can open. See task #389.
         [CommandValues.SmeterDBM] = new(UnboundReason.LeaderLayer,
             "Ctrl+J, then Ctrl+S switches the S-meter between S-units and dBm. Your choice "
-            + "is remembered for this radio. You can also change it in Settings, under "
-            + "Per-radio settings."),
+            + "is remembered for this radio. The same setting is Signal strength unit on the "
+            + "Per-radio settings tab in Settings."),
 
         // ── Menu or dialog, deliberately. These open something; the thing they
         //    open is where the operator already goes. ──
         [CommandValues.AudioSetup] = new(UnboundReason.MenuOrDialog,
-            "Audio menu, Audio Devices (also Slice menu, Audio, Audio Devices). A one-page "
-            + "picker you visit when you change hardware, not during a QSO."),
+            "Audio Devices is where you choose which sound devices to use. Open Audio menu, "
+            + "Audio Devices. The same item is available from Slice menu, Audio, Audio Devices."),
         [CommandValues.ATUMemories] = new(UnboundReason.MenuOrDialog,
-            "Slice menu, Antenna, ATU Memories (on a radio with an antenna tuner)."),
+            "Open Slice menu, Antenna, ATU Memories (on a radio with an antenna tuner)."),
         [CommandValues.Reboot] = new(UnboundReason.MenuOrDialog,
             "Radio menu, Reboot Radio (and Settings, Radio Setup, step 7). Deliberately NOT "
             + "on a chord: it interrupts everyone on a MultiFlex radio, and the confirmation "
