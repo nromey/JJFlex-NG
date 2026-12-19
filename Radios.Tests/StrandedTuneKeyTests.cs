@@ -1775,8 +1775,43 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.False(Rig.TuneKeyStranded, "control: withdrawn");
         Drain();
         Assert.Equal(0, Sent("transmit tune 0"));
-        Assert.Empty(_unkeyBounds);
+        // Its bound started at recognition (repair round 7), and reached
+        // after the strand ended it tells nothing.
+        _unkeyBounds.Single()();
         Assert.Empty(_unkeyed);
+    }
+
+    /// <summary>
+    /// Codex's replay (stranded recheck 6): the automatic unkey is taken, but
+    /// the command queue is held up behind another item, so its first item
+    /// has not run. The deadline runs from recognition, not from the queue:
+    /// when it is reached with nothing written, the operator is told the
+    /// unkey did not take, and the warning, the reminder and the Stop come
+    /// back. When the queue moves again, the unkey's own write still asks its
+    /// question, and goes once while the key is still stranded.
+    /// </summary>
+    [Fact]
+    public void Review6_UnkeyTakenButQueueBlockedBeforeOuterItemHasDeadline()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.Single(_unkeying);                             // control: taken
+        Assert.True(Rig.q.Count > 0, "control: its first item waits on the queue, not yet run");
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Single(_unkeyBounds);                          // the deadline, armed at recognition
+        Assert.Equal(FlexBase.StrandedUnkeyBoundMs, _unkeyBoundMs);
+        _unkeyBounds[0]();                                   // reached while the queue is held up
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);   // told: it did not take
+        Assert.True(Rig.TuneKeyStranded, "the warning, the reminder and the Stop remain");
+        Assert.True(Rig.TuneAskedOrUp);
+
+        Drain();                                              // the queue moves again
+        Assert.Equal(1, Sent("transmit tune 0"));            // its own question still allowed it: once
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        TheRadioLetsGo();
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);   // one outcome per unkey
     }
 
     /// <summary>Another station's key is never ours to unkey: a strand whose radio then names another client, before the queue runs, sends nothing.</summary>

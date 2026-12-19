@@ -941,7 +941,7 @@ public partial class FlexBase
 
     // ---- J1: a stranded key of ours is unkeyed by itself (repair round 6) ----
 
-    /// <summary>How long the radio has, after our automatic unkey is sent, to let go before the operator is told it did not take: the tune answer's own wait.</summary>
+    /// <summary>How long the radio has, from the moment our automatic unkey is taken at the key's recognition (repair round 7; until then, from its write), to let go before the operator is told it did not take: the tune answer's own wait.</summary>
     internal const int StrandedUnkeyBoundMs = EarlyZeroHoldMs;
 
     /// <summary>Starts the unkey's bound's timer: after the given milliseconds, run the action once. For tests, which run it themselves.</summary>
@@ -1010,6 +1010,23 @@ public partial class FlexBase
             + " JJ Flexible unkeys it by itself with the Stop's forced tune off (J1)", TraceLevel.Warning);
         try { TuneKeyStrandedUnkeying?.Invoke(stranded.Episode); }
         catch (Exception ex) { Tracing.TraceLine("StrandedTune: a listener threw - " + ex.Message, TraceLevel.Error); }
+        // The deadline starts here, at recognition (repair round 7, Codex's
+        // stranded recheck 6), not when the command queue reaches the unkey:
+        // the listeners hold the warning back while it is on its way, so a
+        // queue held up behind another item held the warning, the reminder
+        // and the Stop's sentence back with it, for as long as it stalled.
+        // Now, if the radio has not let go by the deadline (the off not yet
+        // written, or written and not taken), the operator is told, and the
+        // warning, the reminder and the Stop come back. The unkey's own write
+        // still asks its own question whenever it runs.
+        try { stranded.UnkeyBound = StartStrandedUnkeyBound(StrandedUnkeyBoundMs, () => StrandedUnkeyBoundReached(stranded)); }
+        catch (Exception ex)
+        {
+            Tracing.TraceLine("StrandedTune: the unkey's bound could not start - " + ex.Message, TraceLevel.Error);
+            StrandedUnkeyDidNotTake(stranded, "its bound could not start");
+        }
+        // Ended meanwhile (the radio let go, another client, a reconnect): its end disposed no bound yet started.
+        if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) stranded.UnkeyBound?.Dispose();
         bool queued = false;
         try
         {
@@ -1020,7 +1037,7 @@ public partial class FlexBase
         if (!queued) StrandedUnkeyDidNotTake(stranded, "the command queue did not take it");
     }
 
-    /// <summary>The automatic unkey, on the command queue (J1): asked again, then the Stop's own write, then its bound.</summary>
+    /// <summary>The automatic unkey, on the command queue (J1): asked again, then the Stop's own write. Its bound started at its recognition (repair round 7).</summary>
     private void UnkeyStrandedTuneKey(StrandedTuneKey stranded)
     {
         string? why = StrandedUnkeyRefused(stranded);
@@ -1039,13 +1056,7 @@ public partial class FlexBase
                 + stranded.UnkeyGen + "); the key stays stranded until the interlock lets go", TraceLevel.Info);
         }
         else Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey sent nothing - " + why, TraceLevel.Info);
-        if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) return;
-        try { stranded.UnkeyBound = StartStrandedUnkeyBound(StrandedUnkeyBoundMs, () => StrandedUnkeyBoundReached(stranded)); }
-        catch (Exception ex)
-        {
-            Tracing.TraceLine("StrandedTune: the unkey's bound could not start - " + ex.Message, TraceLevel.Error);
-            StrandedUnkeyDidNotTake(stranded, "its bound could not start");
-        }
+        // Its bound has run since its recognition (repair round 7).
     }
 
     /// <summary>
@@ -1112,7 +1123,7 @@ public partial class FlexBase
     private void StrandedUnkeyBoundReached(StrandedTuneKey stranded)
     {
         if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) return;
-        StrandedUnkeyDidNotTake(stranded, "the radio still reads our key stranded " + StrandedUnkeyBoundMs + " ms after the automatic unkey");
+        StrandedUnkeyDidNotTake(stranded, "the radio still reads our key stranded " + StrandedUnkeyBoundMs + " ms after its automatic unkey was taken");
     }
 
     /// <summary>The unkey did not take: the key stays stranded with its warning, reminder and Stop, and the operator is told (J1).</summary>
