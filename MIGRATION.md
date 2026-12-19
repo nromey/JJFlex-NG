@@ -675,7 +675,9 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     two more under the same ruling: one grammar for stop and start, and each
     send's outcome scoped to that send. Repair round seventeen added one more:
     FlexLib marks a slice's and a transverter's lifetime boundary itself (see
-    "The lifetime boundary" below). Every line is comment-marked "JJFlex
+    "The lifetime boundary" below). Repair round eighteen added one more:
+    FlexLib records which of a slice's safety fields the radio has positively
+    reported (see "Positive evidence" below). Every line is comment-marked "JJFlex
     patch (MIGRATION.md item 35)". Numbered 35 because 34 was the last item on
     this branch.
     - **What it is.** Every command line FlexLib writes through its TCP or TLS
@@ -893,8 +895,9 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
         applies to no field), and
         `LifeEnded` (set by `Radio.RemoveSlice` and `RemoveAllSlices` under
         the list's lock BEFORE the slice leaves the list). The vendor's
-        `StatusUpdate` body is now `StatusUpdateCore`; `StatusUpdate` marks
-        the span around it and runs the vendor's readiness check
+        `StatusUpdate` body is now `StatusUpdateCore`; `StatusUpdate` (and,
+        since round eighteen, `StatusUpdateFromRadio`, both through one
+        private body) marks the span around it and runs the vendor's readiness check
         (`CheckReady`, which raises `SliceAdded`) after the span, as it
         always ran last. A `waveform_status` line still skips the readiness
         check, as the vendor's early `return` did.
@@ -943,9 +946,95 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
         status, is refused while held; it is microseconds on the parse thread.
         A key whose route slice, or any other slice, is mid-status at that
         instant is refused too, the check's own key included: the conservative
-        direction. A first status read as the radio's word need not carry
-        `in_use=1` (FlexLib's own test for `SliceAdded`): another client's
-        slice is known from its first status line, whatever keys it carries.
+        direction. Round seventeen read any applied first status as the
+        radio's word, whatever keys it carried; that was wrong (Codex's
+        twenty-first recheck, below), and since round eighteen a settled
+        status is necessary but not enough: each field the hold reads must
+        also have been reported.
+    - **Positive evidence (repair round eighteen, Codex's twenty-first
+      recheck).** A slice's safety field is known only when the radio has
+      positively reported THAT KEY in the object's life; anything else is
+      unknown, and an unknown field is refused while held, exactly as an
+      unknown object is. Outside a hold nothing changes.
+      - **Why.** FlexLib's `Slice` holds a default in every field until the
+        radio reports its key (receive, 0 MHz, no antenna, owner 0), and the
+        radio's first line for a slice is often partial. The 8600 bench of
+        2026-11-08 (`control-hold.log`, 08:24:48.674): slice 0's first line
+        carried mode, filter and AGC only, three more partial lines followed,
+        and the full line with `tx=1`, `RF_frequency`, `client_handle` and
+        `txant` came 19 ms later. Four `probe999` captures began with
+        `pan=0x40000000 mode=CW qsk=1 tx=1`, no frequency, owner or antenna,
+        and the full line came 5 to 7 ms later. Round seventeen counted the
+        first applied line as known, so a default was read as the radio's
+        word: a cross-band tune of a slice about to be designated transmit
+        passed, and so did the key's route question. Two more forms of the
+        same mistake: a status a subscriber interrupts part-way leaves some
+        keys applied and later ones not, with the depth back at zero; and
+        `StatusUpdateCore` returns normally for a line whose keys it ignored
+        or could not parse.
+      - **Where it lives: FlexLib (Route A), on the object.** `Slice.Reported`
+        (`SliceReported` flags: `Designation` for `tx`, `Frequency` for
+        `RF_frequency`, `TransmitAntenna` for `txant`, `Owner` for
+        `client_handle`), in `Slice.cs`. The evidence is built from the
+        line's parsed key-value pairs (`Slice.ReportedBy`, which reads them
+        exactly as the vendor's body does: the same split, key match and
+        validity tests, nothing after a `waveform_status` word), never from
+        the object's fields after its subscribers ran. Not the app's books:
+        they read the line after FlexLib's parse, so they cannot know what the
+        object holds while the parse runs, and the check reads the object.
+      - **When it changes.** Only inside the status sequence's odd span, so a
+        settled reading sees the evidence and the fields of one status. A
+        line `Radio.ParseStatus` delivered (`Slice.StatusUpdateFromRadio`)
+        adds the fields it carried once the WHOLE line has been applied. A
+        line a subscriber interrupts clears the fields it carried, whatever
+        its source: the object may hold any mix of its old and new values for
+        them, so neither "all recorded" nor "not counted" would be true of the
+        object (the brief allowed either; the first would read a half-applied
+        field as reported, the second would leave the earlier report's bit on
+        a field the line may have changed). A new object starts with none, so
+        a slice re-created at an index starts unknown.
+      - **What is not a report.** The optimistic setters (`TXAnt`,
+        `IsTransmitSlice`, `Freq`'s after-write cache), `AcceptTuneReply`, and
+        a status applied by a caller outside the parser (the public
+        `Slice.StatusUpdate`: `FlexLibRestoreCache.Accept` after a success
+        reply, the repeater offset) change values and never make a field
+        known. Round fourteen's recorded limits on the setters stand; their
+        caches are still read (as values, under known bits), which is the
+        conservative side for the designation round six relies on.
+      - **The app's reading.** `CheckPowerClaim.SettledRead` now takes the
+        fields it needs and always needs the designation; a field needed only
+        on one branch is tested inside the reading against the same settled
+        `Reported`. The slice tune at the bytes needs the designation, and for
+        a transmit slice the frequency. The route slice needs its designation
+        AND its transmit antenna for the route to count as asserted. Another
+        slice needs its designation; designated transmit, it is another
+        client's only with its owner reported too (on top of round seven's
+        rule: the owner book and the object's handle agree).
+      - **The snapshot, considered and not built.** Codex suggested an
+        immutable per-object snapshot of the known fields, published at the
+        end of each status, read instead of spinning on the sequence. It is
+        not at least as safe, so the sequence stays. (1) Published at the
+        end, a subscriber inside the parse reads the previous word while
+        reacting to the new line: round seventeen's half-applied test (a
+        receive slice whose line moves it to 7.1 and designates it transmit,
+        asked at `Freq` for a 21.2 tune) would pass, judged by a word the
+        line in hand already contradicts. That is not the network race; the
+        command is caused by the status. (2) The hold reads FlexLib's values
+        with the optimistic setters' caches in them on purpose (round six: a
+        designation in flight through FlexLib's own setter reads as
+        transmit), and a snapshot of reported values drops that. (3) The
+        snapshot's publication order is not the object's application order
+        under a nested or overlapping status (Codex's own control builds
+        exactly that: the object ends designated, the last line begun said
+        receive). A snapshot published at the START of a line and conjoined
+        with the object's fields might be at least as safe; it was not shown
+        to be this round, and it would change what Codex's controls assert.
+        Round seventeen's cost therefore stands: a key is refused if a slice
+        is mid-status at its bytes. Measuring that is for the bench.
+      - **Fixtures.** The test fixture's built slice
+        (`VendorRadioFixture.NewSlice`) carries all four as reported, as a
+        real slice's full line does (`MarkReported` takes any away); status
+        lines that model a receive slice say `tx=0` outright.
     - **Each send's outcome belongs to that send (round fifteen).** Every
       write carries a ticket bound when it begins (`LineFor`, on the calling
       thread, before any await): the innermost sender scope if no line has
@@ -1041,10 +1130,21 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       marks a slice it creates `AwaitFirstStatus` BEFORE `AddSlice`;
       `RemoveSlice`, `RemoveAllSlices` and `RemoveXvtr` still end the life
       inside the list's lock before the removal; and every status reaches a
-      slice through `Slice.StatusUpdate`, never `StatusUpdateCore` directly.
+      slice through `Slice.StatusUpdate` or `Slice.StatusUpdateFromRadio`,
+      never `StatusUpdateCore` directly.
       A new way into a slice's or a transverter's list (another add, a reset,
       a re-index such as `Slice.UpdateIndex`, which has no caller today) must
       make the same marks, or the check reads a half-built object as known.
+      (l) Positive evidence: `Radio.ParseStatus`, case slice, still delivers
+      the radio's line through `Slice.StatusUpdateFromRadio`, and no other
+      path does; `Slice.ReportedBy` still reads `tx`, `rf_frequency`, `txant`
+      and `client_handle` exactly as the vendor's body applies them (compare
+      the four `case` blocks, their validity tests, and the
+      `waveform_status` stop), and a new key that changes one of those four
+      fields (or a new safety field the hold reads) gets a bit. A new FlexLib
+      path that sets one of those fields from a radio line outside
+      `StatusUpdateCore` must record it too, or the field stays unknown and
+      the hold refuses (safe, but a regression to find).
     - **Facts an upgrade must not lose** (recorded this round, true before it):
       - The FlexLib sequence number is not evidence of a write. `SendCommand`
         returns it whenever the line was not refused before its bytes,
@@ -1081,7 +1181,11 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       probes, in `CommandLineHoldTests.RoundSixteen.cs`; round seventeen's
       lifetime boundary, every window asked from a subscriber before the
       claim, after it and from inside the parse, in both phases, with Codex's
-      twentieth-recheck probes, in `CommandLineHoldTests.RoundSeventeen.cs`), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
+      twentieth-recheck probes, in `CommandLineHoldTests.RoundSeventeen.cs`;
+      round eighteen's positive evidence, the 8600's real partial-then-complete
+      orders in both phases, the interrupted status and what is not a report,
+      with Codex's twenty-first-recheck probes, in
+      `CommandLineHoldTests.RoundEighteen.cs`), `CheckHoldDirectionTests.Round17_withdrawal_between_vendor_status_and_book_can_overwrite_the_new_cache`,
       `TransportWriteOrderTests` (the adapters' call sites), and
       `JJFlexWpf.Tests` `CheckPowerAcceptedBeforeKeyTests.LineHold.cs` (Codex's
       three histories).
