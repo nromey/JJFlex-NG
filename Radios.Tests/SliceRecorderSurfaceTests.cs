@@ -322,6 +322,74 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
         Assert.Single(c.F.Vendor.Transport.Commands.Where(x => x == "slice set 1 play=1"));
     }
 
+    /// <summary>
+    /// The emergency drop over a recording playing on the air: stopping the
+    /// playback is the key drop's first step, and with the recorder's gate free
+    /// it runs on the dropping thread up to its first real wait. Its trace line
+    /// sat in that stretch, so a blocked trace listener held the drop with no
+    /// unkey asked. Now the key's off and the tune's off are both asked while
+    /// the listener is blocked for the dropping thread, and the playback's own
+    /// stop still goes out.
+    /// </summary>
+    [Fact]
+    public async Task An_emergency_drop_during_an_on_air_play_asks_both_offs_while_the_trace_listener_is_blocked()
+    {
+        using var c = new RadioCase();
+        OwnTransmission(c);
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        Assert.True(c.F.Rig.IsSlicePlaying(SliceRecorderTarget.ActiveSlice));   // positive control: it plays on the air
+
+        bool onWas = JJTrace.Tracing.On;
+        var levelWas = JJTrace.Tracing.TheSwitch.Level;
+        JJTrace.Tracing.On = true;
+        JJTrace.Tracing.TheSwitch.Level = System.Diagnostics.TraceLevel.Verbose;
+        var listener = new BlockingTraceListener();
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        try
+        {
+            // Positive control: the listener really holds a direct line from the thread it watches.
+            var control = new Thread(() => JJTrace.Tracing.TraceLine("SliceRecorderSurfaceTests: control", System.Diagnostics.TraceLevel.Info)) { IsBackground = true };
+            listener.Watch(control);
+            control.Start();
+            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the listener saw the direct line");
+            Assert.False(control.Join(200), "positive control: the direct line is held by the listener");
+            listener.Release();
+            Assert.True(control.Join(TimeSpan.FromSeconds(10)));
+            listener.Reset();
+
+            long releasesBefore = c.F.Rig.KeyReleasesAsked;
+            int queuedBefore = c.F.Rig.q.Count;
+            var dropper = new Thread(() =>
+            {
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Mox);
+                TransmitKillSwitch.DropCarrier(c.F.Rig, TransmitKillSwitch.Carrier.Tune);
+            }) { IsBackground = true };
+            listener.Watch(dropper);
+            dropper.Start();
+            bool returned = dropper.Join(TimeSpan.FromSeconds(2));
+            long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
+            int queued = c.F.Rig.q.Count - queuedBefore;
+            bool entered = listener.Entered;
+            listener.Release();
+            Assert.True(dropper.Join(TimeSpan.FromSeconds(10)), "the drop never finished after the listener let go");
+
+            Assert.True(returned, "the drop waited on the trace listener");
+            Assert.False(entered, "the dropping thread reached the trace listener");
+            Assert.Equal(1, released);   // the key's off
+            Assert.Equal(3, queued);     // the playback's stop, the key's off and the tune's off
+        }
+        finally
+        {
+            listener.Release();
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+            listener.Dispose();
+            JJTrace.Tracing.On = onWas;
+            JJTrace.Tracing.TheSwitch.Level = levelWas;
+        }
+        // And the playback's own stop still reaches the radio.
+        Assert.True(await c.Pump(WaitUntil(() => c.F.Vendor.Transport.Commands.Contains("slice set 1 play=0"))));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

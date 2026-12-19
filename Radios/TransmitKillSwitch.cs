@@ -611,17 +611,17 @@ namespace Radios
             try { rig.CancelSlicePlayback(); }
             catch (Exception ex)
             {
-                Tracing.TraceLine("TransmitKillSwitch: COULD NOT STOP slice playback — " + ex.Message, TraceLevel.Error);
+                Tracing.TraceLineDeferred("TransmitKillSwitch: COULD NOT STOP slice playback — " + ex.Message, TraceLevel.Error);
             }
             try { rig.TxFileStop(); }
             catch (Exception ex)
             {
-                Tracing.TraceLine("TransmitKillSwitch: COULD NOT DISARM the voice file — " + ex.Message, TraceLevel.Error);
+                Tracing.TraceLineDeferred("TransmitKillSwitch: COULD NOT DISARM the voice file — " + ex.Message, TraceLevel.Error);
             }
             try { rig.TxToneStop(); }
             catch (Exception ex)
             {
-                Tracing.TraceLine("TransmitKillSwitch: COULD NOT DISARM the test tone — " + ex.Message, TraceLevel.Error);
+                Tracing.TraceLineDeferred("TransmitKillSwitch: COULD NOT DISARM the test tone — " + ex.Message, TraceLevel.Error);
             }
         }
 
@@ -730,13 +730,31 @@ namespace Radios
             }
 
             Interlocked.Increment(ref _killCount);
-            Tracing.TraceLine("TransmitKillSwitch: KILL requested from " + source
+            // Deferred, stamped when queued: the latch above is already
+            // set, so a second Request returns at it, and a stalled trace
+            // listener or disk here would hold both carrier-offs below.
+            Tracing.TraceLineDeferred("TransmitKillSwitch: KILL requested from " + source
                               + " during " + what + " (carrier had been raised: "
                               + raised + ")", TraceLevel.Warning);
 
             // 1. RF off. Both carriers, independently.
             DropCarrier(rig, Carrier.Mox);
             DropCarrier(rig, Carrier.Tune);
+
+            // The watcher's cut sentence, built now that both offs are asked
+            // and before the hold below pauses VOX, so it says what it said
+            // when it was built before them.
+            Func<string> build = _sentenceAfterTheOffs;
+            _sentenceAfterTheOffs = null;
+            if (build != null && spokenOverride == null)
+            {
+                try { spokenOverride = build(); }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLineDeferred("TransmitKillSwitch: the cut's sentence could not be built — "
+                                              + ex.Message, TraceLevel.Error);
+                }
+            }
 
             // 1b. And nothing left armed to key it again (#699). The transmit
             //     check's own boundary stops its source in a finally, on its
@@ -802,6 +820,25 @@ namespace Radios
             Tracing.TraceLine("TransmitKillSwitch: RADIO STILL REPORTS TRANSMITTING after "
                               + ConfirmDownMs + " ms — the stop did not take", TraceLevel.Error);
             if (source == Source.ReflectedPower) NotifyReflectedCutSpoken();
+        }
+
+        /// <summary>
+        /// The sentence a <see cref="Request(Source, string)"/> on this thread builds once both
+        /// carrier-offs are asked, or null. Thread-static, so it is the calling
+        /// thread's own request's and no other's; Request clears it.
+        /// </summary>
+        [ThreadStatic] private static Func<string> _sentenceAfterTheOffs;
+
+        /// <summary>
+        /// <see cref="Request(Source, string)"/> with the sentence built only after both
+        /// carrier-offs have been asked: the reflected-power watch's cut, whose
+        /// sentence reads the VOX setting. Nothing may wait before the offs.
+        /// </summary>
+        private static void Request(Source source, Func<string> sentence)
+        {
+            _sentenceAfterTheOffs = sentence;
+            try { Request(source); }
+            finally { _sentenceAfterTheOffs = null; }
         }
 
         /// <summary>After the cut's own sentence: the hold may give its queued note now (N4).</summary>
@@ -1030,6 +1067,11 @@ namespace Radios
                 firstDecline = _run.IncoherentSamples == 1 && before == 0;
                 recovered = _run.JustRecovered;
             }
+            // Every line this watch writes is deferred, stamped when queued: it
+            // runs on the thread that polls Escape, and its cut asks for both
+            // carrier-offs, so a stalled trace listener or disk must stop
+            // neither the cut nor the next Escape poll.
+            //
             // Say so ONCE per armed transmission when the two meters do not
             // arrive together. A guard that silently declines to judge is
             // indistinguishable from one that is watching and seeing nothing
@@ -1037,7 +1079,7 @@ namespace Radios
             // bursts this is the only thing that would say the alarm had
             // stopped working.
             if (firstDecline)
-                Tracing.TraceLine(
+                Tracing.TraceLineDeferred(
                     "TransmitKillSwitch: declining to judge reflected power — "
                     + reading.WhyNotCoherent, TraceLevel.Info);
 
@@ -1047,7 +1089,7 @@ namespace Radios
             // operator; the trace is the corroboration a tester's "my tuner
             // said 1.7" never had (#453).
             if (recovered)
-                Tracing.TraceLine(
+                Tracing.TraceLineDeferred(
                     "TransmitKillSwitch: reflected power settled during " + WhatIsArmed
                     + " — " + _run.LastRecovery + " — nothing said; that is what a tuner "
                     + "finding its match looks like", TraceLevel.Info);
@@ -1068,7 +1110,7 @@ namespace Radios
                 // What the hold will say (#571): the rung, the reading and the
                 // antenna, handed to Request through the pending notice.
                 lock (Gate) { _pendingCut = new ReflectedCutNotice(cut, reading, antenna); }
-                Tracing.TraceLine(
+                Tracing.TraceLineDeferred(
                     "TransmitKillSwitch: reflected-power CUT on the "
                     + cut.ToString().ToLowerInvariant() + " rung during " + WhatIsArmed + " — "
                     + reading.ReflectedWatts.ToString("F1") + " W back"
@@ -1076,8 +1118,11 @@ namespace Radios
                     + " at " + reading.ForwardWatts.ToString("F1")
                     + " W forward", TraceLevel.Warning);
                 // In the rung's own unit, never the other's (#237).
+                // Its sentence reads the VOX setting, which takes the slice
+                // list's lock and can write a trace line, so Request builds
+                // it once both offs are asked.
                 Request(Source.ReflectedPower,
-                        TransmitSafety.ReflectedCutTextFor(cut, reading, antenna,
+                        () => TransmitSafety.ReflectedCutTextFor(cut, reading, antenna,
                             rig.CurrentVoxSettingIfOn() == FlexBase.VoxSetting.SimpleVox));
                 return;
             }
@@ -1100,7 +1145,7 @@ namespace Radios
             if (verdict == TransmitSafety.ReflectedVerdict.Deferred)
             {
                 if (deferrals == 1)
-                    Tracing.TraceLine(
+                    Tracing.TraceLineDeferred(
                         "TransmitKillSwitch: reflected power is high but still CHANGING during "
                         + WhatIsArmed + " (" + reading + ", " + _run + ") — alarm deferred while "
                         + "it settles, for up to " + TransmitSafety.ReflectedSettleBoundSeconds.ToString("F0")
@@ -1118,7 +1163,7 @@ namespace Radios
             // loud that no cut is coming (#224).
             Say(TransmitSafety.ReflectedWarningText(share, antenna, dummy,
                 cutDisarmed: !CutEnabled()));
-            Tracing.TraceLine(
+            Tracing.TraceLineDeferred(
                 "TransmitKillSwitch: reflected power " + (share * 100f).ToString("F0")
                 + "% during " + WhatIsArmed + " (" + reading + ", " + _run + ", antenna "
                 + (antenna.Length == 0 ? "unknown" : antenna) + ")", TraceLevel.Info);

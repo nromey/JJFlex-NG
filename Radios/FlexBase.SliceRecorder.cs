@@ -883,7 +883,11 @@ public partial class FlexBase
             // press admitted after that edge or safety cut.
             if (state.Intent?.Generation >= generation) return;
             if (!state.Playing && !state.Slice.PlayOn) { state.Intent = null; ReleasePlaybackVox(state); return; }
-            Tracing.TraceLine($"Slice recorder: playback intent ended, stopping slice {LetterOf(state.Slice)}", TraceLevel.Info);
+            // Deferred, stamped when queued. With the recorder's gate free this
+            // runs on the caller's thread before its first real wait, and the
+            // emergency drop calls it before it asks the radio to unkey, so a
+            // stalled trace listener or disk here would hold the carrier up.
+            Tracing.TraceLineDeferred($"Slice recorder: playback intent ended, stopping slice {LetterOf(state.Slice)}", TraceLevel.Info);
             if (await StopAndReportAsync(state, "play").ConfigureAwait(false))
             {
                 state.Playing = false;

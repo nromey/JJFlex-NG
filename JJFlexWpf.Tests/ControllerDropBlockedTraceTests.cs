@@ -118,7 +118,100 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         Assert.Equal(2, queued);
     }
 
+    // ── The controller's own safety stops: the time limits and the cut ──
+    //
+    // Each asks the unkey GoIdle(safetyStop: true) asks, the key's off and only
+    // that (the tune carrier is not this controller's), BEFORE its trace line,
+    // earcon and words. With the listener blocking the calling thread, the
+    // key's off must already be asked.
+
+    [Fact]
+    public void The_lock_timeout_asks_the_unkey_while_the_trace_listener_is_blocked()
+    {
+        AssertTheDeskIsSafe();
+        _controller.ToggleLock();
+        Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);   // positive control: locked
+        MethodInfo kill = Private("EnterHardKillFromTimeout");
+        Blocked(() => kill.Invoke(_controller, null), false, out _, out long released, out int queued, out _, offs: 1);
+        Assert.Equal(1, released);
+        Assert.Equal(1, queued);
+    }
+
+    [Fact]
+    public void The_fifteen_minute_limit_asks_the_unkey_while_the_trace_listener_is_blocked()
+    {
+        AssertTheDeskIsSafe();
+        _controller.ToggleLock();
+        Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);
+        // The absolute limit's own tick, as its timer would raise it.
+        var timer = (System.Windows.Threading.DispatcherTimer?)typeof(PttSafetyController).GetField("_hardKillTimer", Any)!.GetValue(_controller);
+        Assert.NotNull(timer);   // positive control: locking started the fifteen-minute timer
+        var tick = (EventHandler?)typeof(System.Windows.Threading.DispatcherTimer).GetField("Tick", Any)!.GetValue(timer);
+        Assert.NotNull(tick);
+        Blocked(() => tick!(timer, EventArgs.Empty), false, out _, out long released, out int queued, out _, offs: 1);
+        Assert.Equal(1, released);
+        Assert.Equal(1, queued);
+    }
+
+    [Fact]
+    public void The_held_keys_limit_asks_the_unkey_while_the_trace_listener_is_blocked()
+    {
+        AssertTheDeskIsSafe();
+        _controller.PttDown();
+        Assert.Equal(PttSafetyController.PttState.PttHold, _controller.State);
+        MethodInfo end = Private("EndHoldAtLimit");
+        Blocked(() => end.Invoke(_controller, null), false, out _, out long released, out int queued, out _, offs: 1);
+        Assert.Equal(1, released);
+        Assert.Equal(1, queued);
+    }
+
+    [Fact]
+    public void The_reflected_power_cut_asks_the_unkey_while_the_trace_listener_is_blocked()
+    {
+        AssertTheDeskIsSafe();
+        _controller.ToggleLock();
+        Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);
+        // 100 W forward and 40 W back on one coherent pair, after the warning,
+        // with the cut setting on (the default): the share rung cuts. The
+        // meter fields are set on the bare rig by name, as the radio's meter
+        // callbacks would (the shape of EscapeKillHeldKeyTests.ReflectedCutNow).
+        long now = Stopwatch.GetTimestamp();
+        foreach (var (field, value) in new (string, object)[]
+                 { ("_PowerDBM", 50f), ("_ReflectedPower", 46.02f), ("_forwardStamp", now), ("_reflectedStamp", now) })
+            typeof(FlexBase).GetField(field, Any)!.SetValue(_rig, value);
+        typeof(PttSafetyController).GetField("_healthReflectedWarned", Any)!.SetValue(_controller, true);
+        MethodInfo check = Private("CheckReflectedPower");
+        Blocked(() => check.Invoke(_controller, new object[] { _rig }), false, out _, out long released, out int queued, out _, offs: 1);
+        Assert.Equal(1, released);
+        Assert.Equal(1, queued);
+    }
+
+    [Fact]
+    public void The_watchdogs_sentence_is_looked_up_only_after_both_offs_are_asked()
+    {
+        AssertTheDeskIsSafe();
+        long releasesBefore = _rig.KeyReleasesAsked;
+        int queuedBefore = QueueCount();
+        long releasedWhenLookedUp = -1;
+        int queuedWhenLookedUp = -1;
+        _controller.KillTransmitNow("test", () =>
+        {
+            releasedWhenLookedUp = _rig.KeyReleasesAsked - releasesBefore;
+            queuedWhenLookedUp = QueueCount() - queuedBefore;
+            return "a test sentence";
+        }, null);
+        Assert.Equal(1, releasedWhenLookedUp);   // looked up, and after the key's off...
+        Assert.Equal(2, queuedWhenLookedUp);     // ...and the tune's
+    }
+
     // ── machinery ───────────────────────────────────────────────────
+
+    private static MethodInfo Private(string name)
+    {
+        MethodInfo? m = typeof(PttSafetyController).GetMethod(name, Any);
+        Assert.True(m != null, "production entry PttSafetyController." + name + " is missing");
+        return m!;
+    }
 
     private static void AssertTheDeskIsSafe()
     {
@@ -139,7 +232,8 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
     /// positive control that the listener really holds a direct line from the
     /// thread it watches; report what was asked while it was still blocked.
     /// </summary>
-    private void Blocked(Action action, bool waitForReturn, out bool returned, out long released, out int queued, out bool entered)
+    private void Blocked(Action action, bool waitForReturn, out bool returned, out long released, out int queued, out bool entered,
+                         int offs = 2)
     {
         using var listener = new BlockingListener();
         Trace.Listeners.Add(listener);
@@ -156,14 +250,16 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
 
             long releasesBefore = _rig.KeyReleasesAsked;
             int queuedBefore = QueueCount();
-            var caller = new Thread(() => action()) { IsBackground = true };
+            // What the caller does once the listener lets go is not this test's
+            // subject, and a throw on a plain thread would end the test host.
+            var caller = new Thread(() => { try { action(); } catch (Exception) { } }) { IsBackground = true };
             listener.Watch(caller);
             caller.Start();
             // Both offs asked, or two seconds, whichever is first, with the
             // listener still blocked.
             var until = DateTime.UtcNow.AddSeconds(2);
             while (DateTime.UtcNow < until
-                   && !(_rig.KeyReleasesAsked - releasesBefore >= 1 && QueueCount() - queuedBefore >= 2)
+                   && !(_rig.KeyReleasesAsked - releasesBefore >= 1 && QueueCount() - queuedBefore >= offs)
                    && caller.IsAlive)
                 Thread.Sleep(2);
             released = _rig.KeyReleasesAsked - releasesBefore;

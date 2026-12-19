@@ -742,8 +742,9 @@ namespace JJFlexWpf
                             TraceLevel.Error);
                         // Noel's sentence, verbatim (ruled 2026-10-07): the
                         // release WAS seen; the transmitter kept sending.
+                        // Looked up by the kill once both offs are asked.
                         controller?.KillTransmitNow("system-wide push to talk watchdog (release not honoured)",
-                            Lexicon.Get("audio.ptt.systemwide_release_not_honoured"),
+                            () => Lexicon.Get("audio.ptt.systemwide_release_not_honoured"),
                             Radios.Speech.SpeechSubject.SystemWidePttWatchdog);
                         break;
 
@@ -769,8 +770,9 @@ namespace JJFlexWpf
                         Tracing.TraceLineDeferred("SystemWideKeys: push to talk has been held for "
                             + SystemWidePttWatch.MaxHoldMs / 1000 + " s. Dropping the carrier.", TraceLevel.Error);
                         Post(() => PttEdge?.Invoke(false));
+                        // Looked up by the kill once both offs are asked.
                         controller?.KillTransmitNow("system-wide push to talk watchdog (hold too long)",
-                            Lexicon.Get("audio.ptt.systemwide_held_too_long"),
+                            () => Lexicon.Get("audio.ptt.systemwide_held_too_long"),
                             Radios.Speech.SpeechSubject.SystemWidePttWatchdog);
                         break;
                 }

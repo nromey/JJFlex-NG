@@ -944,7 +944,7 @@ namespace JJFlexWpf
         /// </para>
         /// </remarks>
         /// <param name="source">Who asked, for the trace.</param>
-        public void KillTransmitNow(string source) => KillTransmitNow(source, null, null);
+        public void KillTransmitNow(string source) => KillTransmitNow(source, (string?)null, null);
 
         /// <summary>
         /// The same kill, with the sentence the operator hears chosen by the
@@ -978,6 +978,19 @@ namespace JJFlexWpf
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);
 
+            // The watchdog's sentence, looked up now that both offs are asked:
+            // a lookup in a lexicon not yet loaded reads files and can trace.
+            Func<string>? outcomeAfterTheOffs = _outcomeAfterTheOffs;
+            _outcomeAfterTheOffs = null;
+            if (outcomeAfterTheOffs != null)
+            {
+                try { _pendingKillOutcome = outcomeAfterTheOffs(); }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLineDeferred("PTT: the kill's sentence could not be looked up: " + ex.Message, TraceLevel.Error);
+                }
+            }
+
             // 1b. Nothing left armed to key it again (#699). An engaged voice
             //     file or test tone replaces the microphone, and a deliberate
             //     VOX send reaches the radio while receiving — so a kill that
@@ -999,7 +1012,30 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The first step of <see cref="KillTransmitNow"/> and nothing else:
+        /// The same kill, with its sentence looked up only once both carriers
+        /// have been asked to drop: the system-wide watchdog's, whose sentence
+        /// comes from the lexicon, where a first lookup can read files and
+        /// write a trace line. Nothing may wait before the offs.
+        /// </summary>
+        /// <param name="source">Who asked, for the trace.</param>
+        /// <param name="spokenOutcomeAfterTheOffs">The sentence to say once the carrier is off, looked up after both offs.</param>
+        /// <param name="subject">The sentence's <c>SpeechSubject</c>, or null to declare none.</param>
+        public void KillTransmitNow(string source, Func<string> spokenOutcomeAfterTheOffs, string? subject)
+        {
+            _outcomeAfterTheOffs = spokenOutcomeAfterTheOffs;
+            try { KillTransmitNow(source, (string?)null, subject); }
+            finally { _outcomeAfterTheOffs = null; }
+        }
+
+        /// <summary>
+        /// The sentence a kill on this thread looks up once both offs are
+        /// asked, or null. Thread-static, so it is the calling thread's own
+        /// kill's and no other's; the kill clears it.
+        /// </summary>
+        [ThreadStatic] private static Func<string>? _outcomeAfterTheOffs;
+
+        /// <summary>
+        /// The first step of <see cref="KillTransmitNow(string, string?, string?)"/> and nothing else:
         /// both carriers off, each independently, with no confirmation, no
         /// speech and no bookkeeping. For a caller that must not wait — the
         /// keyboard hook thread, where every keystroke on the machine waits
@@ -1024,7 +1060,9 @@ namespace JJFlexWpf
             try { rig = _getRigControl(); } catch { }
             // Deferred, stamped when queued: this is the drop for a caller that
             // must not wait, so it does not wait on the trace listener either.
-            Tracing.TraceLineDeferred("PTT: carrier dropped without waiting, by " + source
+            // It says what is asked, not that the carrier dropped: whether it
+            // came down is the radio's report, and this line is stamped first.
+            Tracing.TraceLineDeferred("PTT: asking the radio to drop both carriers without waiting, by " + source
                               + " (controller state " + State + ")", TraceLevel.Warning);
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);
@@ -1248,6 +1286,19 @@ namespace JJFlexWpf
             else if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
             else rig.Transmit = on;
         }
+
+        /// <summary>
+        /// A safety stop's unkey, asked BEFORE its trace line, earcon and words:
+        /// the time limits and the reflected-power cut. Exactly the unkey
+        /// <see cref="GoIdle"/> asks for a safety stop, on the same radio and
+        /// thread, so what is unkeyed does not change; nothing that can wait on
+        /// the trace listener, the disk or an audio device comes before it.
+        /// GoIdle asks it again a moment later, which is harmless: the second
+        /// off is written only while the radio, its interlock or our own key
+        /// request still says keyed, and a release counted twice is still a
+        /// release.
+        /// </summary>
+        private void AskTheSafetyStopsUnkeyFirst() => SetTx(false, safetyStop: true);
 
         /// <summary>The rig's release count when our key last went out; null when it could not be read.</summary>
         private long? _releasesAtKey;
@@ -3481,6 +3532,7 @@ namespace JJFlexWpf
 
         private void EnterHardKillFromTimeout()
         {
+            AskTheSafetyStopsUnkeyFirst();
             Tracing.TraceLine("PTT: Timeout hard kill", TraceLevel.Warning);
             EarconPlayer.HardKillTone();
             // The same owner as the "about to end" warning above: this is that
@@ -3536,6 +3588,7 @@ namespace JJFlexWpf
                 _hardKillTimer?.Stop();
                 if (State != PttState.Idle)
                 {
+                    AskTheSafetyStopsUnkeyFirst();
                     Tracing.TraceLine("PTT: HARD KILL (15 min absolute)", TraceLevel.Warning);
                     EarconPlayer.HardKillTone();
                     GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true, safetyStop: true);
@@ -3711,6 +3764,7 @@ namespace JJFlexWpf
         /// </summary>
         private void EndHoldAtLimit()
         {
+            AskTheSafetyStopsUnkeyFirst();
             Tracing.TraceLine("PTT: HARD KILL (a held push to talk, " + PttConfig.HardKillSeconds
                 + " s from its first press)", TraceLevel.Warning);
             EarconPlayer.HardKillTone();
@@ -4056,8 +4110,10 @@ namespace JJFlexWpf
 
             int inconsistentBefore = _reflectedRun.IncoherentSamples;
             _reflectedRun.Observe(reading, _healthTxSeconds);
+            // These two lines come before the cut is judged, so they are
+            // deferred, stamped when queued: nothing may wait before its unkey.
             if (_reflectedRun.IncoherentSamples == 1 && inconsistentBefore == 0)
-                Tracing.TraceLine(
+                Tracing.TraceLineDeferred(
                     "PTT: declining to judge reflected power — " + reading.WhyNotCoherent,
                     TraceLevel.Info);
 
@@ -4067,7 +4123,7 @@ namespace JJFlexWpf
             // Nothing is said; the trace is the corroboration a tester's "my
             // tuner said 1.7" never had (#453).
             if (_reflectedRun.JustRecovered)
-                Tracing.TraceLine(
+                Tracing.TraceLineDeferred(
                     "PTT: reflected power settled — " + _reflectedRun.LastRecovery
                     + " — nothing said; that is what a tuner finding its match looks like",
                     TraceLevel.Info);
@@ -4094,6 +4150,7 @@ namespace JJFlexWpf
                     reading, _reflectedRun, tuning);
             if (cut != TransmitSafety.ReflectedCut.None)
             {
+                AskTheSafetyStopsUnkeyFirst();
                 Tracing.TraceLine(
                     $"PTT: reflected-power CUT on the {cut.ToString().ToLowerInvariant()} rung — "
                     + $"{reading.ReflectedWatts:F1} W back"

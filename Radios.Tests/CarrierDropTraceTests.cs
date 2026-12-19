@@ -38,10 +38,107 @@ namespace Radios.Tests
         {
             string body = Code(MethodBody(Controller(), "public void DropCarrierNow(string source)"));
             Assert.DoesNotContain("Tracing.TraceLine(", body, StringComparison.Ordinal);
-            // Positive control: it still says what it did, deferred, before the drops.
-            int line = body.IndexOf("Tracing.TraceLineDeferred(\"PTT: carrier dropped without waiting, by \"", StringComparison.Ordinal);
+            // Positive control: it still says what it asks, deferred, before the drops.
+            int line = body.IndexOf("Tracing.TraceLineDeferred(\"PTT: asking the radio to drop both carriers without waiting, by \"", StringComparison.Ordinal);
             Assert.True(line > 0, "the drop's own line is gone");
             Assert.True(line < body.IndexOf("TransmitKillSwitch.DropCarrier(", StringComparison.Ordinal));
+            // It says what was asked; whether the carrier dropped is the radio's report.
+            Assert.DoesNotContain("carrier dropped", body, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void The_kill_requests_line_is_deferred_and_nothing_before_the_drops_writes_directly()
+        {
+            string body = Code(MethodBody(Read("Radios", "TransmitKillSwitch.cs"), "public static void Request(Source source, string spokenOverride = null)"));
+            int tune = body.IndexOf("DropCarrier(rig, Carrier.Tune);", StringComparison.Ordinal);
+            Assert.True(tune > 0, "the kill no longer drops the tune carrier here; re-anchor this rule");
+            string beforeTheDrops = body.Substring(0, tune);
+            Assert.DoesNotContain("Tracing.TraceLine(", beforeTheDrops, StringComparison.Ordinal);
+            Assert.Contains("Tracing.TraceLineDeferred(\"TransmitKillSwitch: KILL requested from \"", beforeTheDrops, StringComparison.Ordinal);
+            // The watcher's cut sentence is built after both offs.
+            Assert.True(body.IndexOf("_sentenceAfterTheOffs", StringComparison.Ordinal) > tune);
+        }
+
+        [Fact]
+        public void The_reflected_power_watch_writes_no_line_directly()
+        {
+            // It runs on the thread that polls Escape, and its cut asks both offs.
+            string ks = Read("Radios", "TransmitKillSwitch.cs");
+            string body = Code(MethodBody(ks, "private static void WatchReflectedPower()"));
+            Assert.DoesNotContain("Tracing.TraceLine(", body, StringComparison.Ordinal);
+            Assert.Equal(5, Regex.Matches(body, @"Tracing\.TraceLineDeferred\(").Count);
+            // The cut's sentence reads the VOX setting, so it is built in
+            // Request after the offs, never as an argument before them.
+            int request = body.IndexOf("Request(Source.ReflectedPower,", StringComparison.Ordinal);
+            Assert.True(request > 0, "the watch's cut no longer calls Request; re-anchor this rule");
+            Assert.Contains("() => TransmitSafety.ReflectedCutTextFor(", body.Substring(request), StringComparison.Ordinal);
+            Assert.Contains("private static void Request(Source source, Func<string> sentence)", ks, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void Disarming_the_sources_writes_its_failures_deferred()
+        {
+            // One source's throw must not stall disarming the next.
+            string body = Code(MethodBody(Read("Radios", "TransmitKillSwitch.cs"), "public static void DisarmSources(FlexBase rig)"));
+            Assert.DoesNotContain("Tracing.TraceLine(", body, StringComparison.Ordinal);
+            Assert.Equal(3, Regex.Matches(body, @"Tracing\.TraceLineDeferred\(").Count);
+        }
+
+        [Theory]
+        [InlineData("private void EnterHardKillFromTimeout()")]
+        [InlineData("private void StartHardKillTimer()")]
+        [InlineData("private void EndHoldAtLimit()")]
+        public void A_time_limit_asks_its_unkey_before_its_line_and_its_earcon(string signature)
+        {
+            string body = Code(MethodBody(Controller(), signature));
+            int ask = body.IndexOf("AskTheSafetyStopsUnkeyFirst();", StringComparison.Ordinal);
+            Assert.True(ask > 0, "the limit no longer asks its unkey first");
+            Assert.True(ask < body.IndexOf("Tracing.TraceLine(", StringComparison.Ordinal), "its line comes before its unkey");
+            Assert.True(ask < body.IndexOf("EarconPlayer.HardKillTone()", StringComparison.Ordinal), "its earcon comes before its unkey");
+            Assert.True(ask < body.IndexOf("GoIdle(", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public void The_controllers_reflected_power_cut_asks_its_unkey_before_its_line_and_its_earcon()
+        {
+            string body = Code(MethodBody(Controller(), "private void CheckReflectedPower(FlexBase rig)"));
+            int cut = body.IndexOf("if (cut != TransmitSafety.ReflectedCut.None)", StringComparison.Ordinal);
+            Assert.True(cut > 0, "re-anchor this rule");
+            // Nothing before the cut is judged writes directly.
+            Assert.DoesNotContain("Tracing.TraceLine(", body.Substring(0, cut), StringComparison.Ordinal);
+            string inTheCut = body.Substring(cut);
+            int ask = inTheCut.IndexOf("AskTheSafetyStopsUnkeyFirst();", StringComparison.Ordinal);
+            Assert.True(ask > 0, "the cut no longer asks its unkey first");
+            Assert.True(ask < inTheCut.IndexOf("Tracing.TraceLine(", StringComparison.Ordinal));
+            Assert.True(ask < inTheCut.IndexOf("EarconPlayer.WarningAlarmTone()", StringComparison.Ordinal));
+            Assert.True(ask < inTheCut.IndexOf("CurrentVoxSettingIfOn()", StringComparison.Ordinal));
+            // Positive control: the unkey asked first is GoIdle's own safety stop.
+            Assert.Contains("private void AskTheSafetyStopsUnkeyFirst() => SetTx(false, safetyStop: true);", Controller(), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void The_watchdogs_sentences_are_looked_up_after_the_kill()
+        {
+            // A lookup in a lexicon not yet loaded reads files and can trace.
+            string body = Code(MethodBody(Keys(), "private static void WatchTick(object? _)"));
+            Assert.Equal(2, Regex.Matches(body, @"Lexicon\.Get\(").Count);
+            Assert.Equal(2, Regex.Matches(body, @"\(\)\s*=>\s*Lexicon\.Get\(").Count);
+            string kill = Code(MethodBody(Controller(), "public void KillTransmitNow(string source, string? spokenOutcome, string? subject)"));
+            int tune = kill.IndexOf("TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);", StringComparison.Ordinal);
+            Assert.True(tune > 0 && kill.IndexOf("_outcomeAfterTheOffs", StringComparison.Ordinal) > tune,
+                "the kill looks up its sentence before both offs are asked");
+        }
+
+        [Fact]
+        public void The_playback_stop_writes_nothing_directly_before_its_first_wait()
+        {
+            // The emergency drop calls it before it asks the radio to unkey.
+            string body = Code(MethodBody(Read("Radios", "FlexBase.SliceRecorder.cs"),
+                "private async Task StopPlayingForTransmitAsync(SliceRecorderState state, long generation, PlaybackIntent only = null)"));
+            int stop = body.IndexOf("StopAndReportAsync(state, \"play\")", StringComparison.Ordinal);
+            Assert.True(stop > 0, "re-anchor this rule");
+            Assert.DoesNotContain("Tracing.TraceLine(", body.Substring(0, stop), StringComparison.Ordinal);
+            Assert.Contains("Tracing.TraceLineDeferred($\"Slice recorder: playback intent ended, stopping slice ", body, StringComparison.Ordinal);
         }
 
         [Fact]
@@ -223,6 +320,217 @@ namespace Radios.Tests
             TransmitKillSwitch.DropCarrier(_rig, TransmitKillSwitch.Carrier.Tune);
             Assert.Equal(releasesBefore + 1, _rig.KeyReleasesAsked);
             Assert.Equal(queuedBefore + 2, _rig.q.Count);
+        }
+    }
+
+    /// <summary>
+    /// The transmit kill switch's own safety stops, in behaviour: its kill
+    /// (Escape during an armed check, the host's stop) and its reflected-power
+    /// watch's cut each ask both carrier-offs while the trace listener is
+    /// blocked for the thread doing the stop. Both used to write a line
+    /// directly first: the kill after latching itself, so a second request
+    /// returned at the latch and could not rescue it; the watch on the very
+    /// thread that polls Escape.
+    /// </summary>
+    /// <remarks>
+    /// The rig is an unconnected <see cref="FlexBase"/> whose command queue is
+    /// marked running and never drained, so the offs are counted where they
+    /// would go out and nothing reaches a radio. The watch is the switch's own
+    /// watcher thread, armed with Escape left to the window (so it never reads
+    /// the keyboard), fed a reading through the fields the meter callbacks
+    /// write. Speech render is off and the backend is asserted silent.
+    /// </remarks>
+    [Collection(RadioConfigStaticsCollection.Name)]
+    public sealed class KillSwitchBlockedTraceTests : IDisposable
+    {
+        private const BindingFlags PrivateStatic = BindingFlags.Static | BindingFlags.NonPublic;
+        private const string WatcherThread = "TransmitKillSwitch";
+
+        private readonly RadioConfigStaticsScope _scope = new(nameof(KillSwitchBlockedTraceTests));
+        private readonly bool _onWas = Tracing.On;
+        private readonly TraceLevel _levelWas = Tracing.TheSwitch.Level;
+        private readonly FlexBase _rig = new(new FlexBase.OpenParms { ProgramName = "JJFlexTests" }) { SuppressSpeech = true };
+
+        public KillSwitchBlockedTraceTests()
+        {
+            OutputChannelRecorder.Configure(render: false, record: false);
+            AssertTheDeskIsSafe();
+            TransmitKillSwitch.ResetForTests();
+            Tracing.On = true;
+            Tracing.TheSwitch.Level = TraceLevel.Verbose;
+            _rig.q.MainLoop = true;   // admitted and counted, never run
+        }
+
+        public void Dispose()
+        {
+            TransmitKillSwitch.ResetForTests();
+            _rig.q.MainLoop = false;
+            Tracing.On = _onWas;
+            Tracing.TheSwitch.Level = _levelWas;
+            _rig.Dispose();
+            _scope.Dispose();
+        }
+
+        [Fact]
+        public void A_kill_request_asks_both_offs_while_the_trace_listener_is_blocked()
+        {
+            using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+            Assert.True(TransmitKillSwitch.Armed);   // positive control: there is something to kill
+
+            Thread? caller = null;
+            using var listener = new ThreadBlockingTraceListener(() => caller != null && Environment.CurrentManagedThreadId == caller.ManagedThreadId);
+            Trace.Listeners.Add(listener);
+            try
+            {
+                PositiveControl(listener, t => caller = t);
+
+                long releasesBefore = _rig.KeyReleasesAsked;
+                int queuedBefore = _rig.q.Count;
+                caller = new Thread(() => TransmitKillSwitch.Request(TransmitKillSwitch.Source.HostRequest)) { IsBackground = true };
+                caller.Start();
+                WaitForBothOffs(releasesBefore, queuedBefore, () => caller!.IsAlive);
+                long released = _rig.KeyReleasesAsked - releasesBefore;
+                int queued = _rig.q.Count - queuedBefore;
+                listener.Release();
+                Assert.True(caller.Join(TimeSpan.FromSeconds(10)), "the kill never finished after the listener let go");
+
+                Assert.True(TransmitKillSwitch.KillRequested);
+                Assert.Equal(1, released);   // the key's off
+                Assert.Equal(2, queued);     // the key's off and the tune's off
+            }
+            finally
+            {
+                listener.Release();
+                Trace.Listeners.Remove(listener);
+            }
+        }
+
+        [Fact]
+        public void The_reflected_power_watchs_cut_asks_both_offs_while_the_trace_listener_is_blocked()
+        {
+            ReflectedCutNotice? notice = null;
+            TransmitKillSwitch.CutOnReflectedAlarm = () => true;
+            TransmitKillSwitch.ReflectedCutHappened = n => notice = n;
+
+            using var listener = new ThreadBlockingTraceListener(() => Thread.CurrentThread.Name == WatcherThread);
+            Trace.Listeners.Add(listener);
+            try
+            {
+                PositiveControl(listener, t => t.Name = WatcherThread);
+
+                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                // The check's carrier is up, as RaiseCarrier records it.
+                lock (typeof(TransmitKillSwitch).GetField("Gate", PrivateStatic)!.GetValue(null)!)
+                    typeof(TransmitKillSwitch).GetField("_carrierRaised", PrivateStatic)!.SetValue(null, true);
+
+                long releasesBefore = _rig.KeyReleasesAsked;
+                int queuedBefore = _rig.q.Count;
+                // 100 W out, 20 W back: the watts rung, on two coherent samples.
+                var until = DateTime.UtcNow.AddSeconds(5);
+                while (DateTime.UtcNow < until
+                       && !(_rig.KeyReleasesAsked - releasesBefore >= 1 && _rig.q.Count - queuedBefore >= 2))
+                {
+                    FeedPower(forwardDbm: 50f, reflectedDbm: 43f);
+                    Thread.Sleep(20);
+                }
+                long released = _rig.KeyReleasesAsked - releasesBefore;
+                int queued = _rig.q.Count - queuedBefore;
+                bool killed = TransmitKillSwitch.KillRequested;
+                listener.Release();
+
+                Assert.True(killed, "the watch never cut: re-check the reading this test feeds");
+                Assert.Equal(1, released);
+                Assert.Equal(2, queued);
+                // And the hold was told, after the offs, once the listener let go.
+                var wait = DateTime.UtcNow.AddSeconds(10);
+                while (notice == null && DateTime.UtcNow < wait) Thread.Sleep(10);
+                Assert.True(notice.HasValue, "the cut's hold was never told");
+            }
+            finally
+            {
+                listener.Release();
+                Trace.Listeners.Remove(listener);
+            }
+        }
+
+        // ── machinery ───────────────────────────────────────────────────
+
+        private static void AssertTheDeskIsSafe()
+        {
+            Assert.False(OutputChannelRecorder.RenderEnabled, "Refusing: render is on, so speech could reach the screen reader");
+            string backend = ScreenReaderOutput.BackendName;
+            Assert.True(backend == "diverted" || backend == "none",
+                "Refusing: the live speech backend is '" + backend + "', which could reach the screen reader");
+        }
+
+        /// <summary>The listener really holds a direct line from a thread it blocks.</summary>
+        private static void PositiveControl(ThreadBlockingTraceListener listener, Action<Thread> make)
+        {
+            var control = new Thread(() => Tracing.TraceLine("KillSwitchBlockedTraceTests: control", TraceLevel.Info)) { IsBackground = true };
+            make(control);
+            control.Start();
+            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the listener saw the direct line");
+            Assert.False(control.Join(200), "positive control: the direct line is held by the listener");
+            listener.Release();
+            Assert.True(control.Join(TimeSpan.FromSeconds(10)));
+            listener.Reset();
+        }
+
+        private void WaitForBothOffs(long releasesBefore, int queuedBefore, Func<bool> stillRunning)
+        {
+            var until = DateTime.UtcNow.AddSeconds(2);
+            while (DateTime.UtcNow < until
+                   && !(_rig.KeyReleasesAsked - releasesBefore >= 1 && _rig.q.Count - queuedBefore >= 2)
+                   && stillRunning())
+                Thread.Sleep(2);
+        }
+
+        private void FeedPower(float forwardDbm, float reflectedDbm)
+        {
+            const BindingFlags Field = BindingFlags.NonPublic | BindingFlags.Instance;
+            var t = typeof(FlexBase);
+            object gate = t.GetField("_powerPairLock", Field)!.GetValue(_rig)!;
+            lock (gate)
+            {
+                long now = Stopwatch.GetTimestamp();
+                t.GetField("_PowerDBM", Field)!.SetValue(_rig, forwardDbm);
+                t.GetField("_ReflectedPower", Field)!.SetValue(_rig, reflectedDbm);
+                t.GetField("_forwardStamp", Field)!.SetValue(_rig, now);
+                t.GetField("_reflectedStamp", Field)!.SetValue(_rig, now);
+            }
+        }
+
+        /// <summary>A trace listener that blocks only the threads its rule picks.</summary>
+        private sealed class ThreadBlockingTraceListener : TraceListener
+        {
+            private readonly Func<bool> _blocks;
+            private readonly ManualResetEventSlim _release = new(false);
+            private readonly ManualResetEventSlim _entered = new(false);
+
+            internal ThreadBlockingTraceListener(Func<bool> blocks) => _blocks = blocks;
+            internal bool WaitEntered(TimeSpan within) => _entered.Wait(within);
+            internal void Release() => _release.Set();
+            internal void Reset()
+            {
+                _entered.Reset();
+                _release.Reset();
+            }
+
+            public override void Write(string? message) => Block();
+            public override void WriteLine(string? message) => Block();
+
+            private void Block()
+            {
+                if (!_blocks()) return;
+                _entered.Set();
+                _release.Wait(TimeSpan.FromSeconds(15));
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                _release.Set();
+                base.Dispose(disposing);
+            }
         }
     }
 }
