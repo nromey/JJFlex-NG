@@ -60,17 +60,64 @@ namespace Radios
         /// </remarks>
         internal static AdvertisedPortPair ManualPortPairFor(Radio? radio, Radio? bankedWan)
         {
-            if (radio == null) return NoManualPair;
+            Radio? source = PortReportSourceFor(radio, bankedWan);
+            return source == null ? NoManualPair : RadioPortReport.FromRadio(source).Manual;
+        }
+
+        /// <summary>
+        /// THE guard (#1065): the radio object whose ports
+        /// <see cref="RadioPortReport.FromRadio"/> reads truthfully, or null when
+        /// none is known. Shared by the manual pair and the reachability readout
+        /// (<see cref="ReachableUdpPortFor"/>), so there is one way to attribute
+        /// a port, not two.
+        /// </summary>
+        private static Radio? PortReportSourceFor(Radio? radio, Radio? bankedWan)
+        {
+            if (radio == null) return null;
             // A list described this object, or it is a SmartLink object whose
             // fields are the listed ports: either way FromRadio reads the truth.
-            if (radio.AdvertisedPorts != null || radio.IsWan)
-                return RadioPortReport.FromRadio(radio).Manual;
+            if (radio.AdvertisedPorts != null || radio.IsWan) return radio;
             // A local radio no list has described: its UDP field answers 4991
             // whatever it holds, so it is never read. The bank's SmartLink
             // object for the same radio, when one is held, is.
-            if (bankedWan != null && (bankedWan.AdvertisedPorts != null || bankedWan.IsWan))
-                return RadioPortReport.FromRadio(bankedWan).Manual;
-            return NoManualPair;
+            if (bankedWan != null && (bankedWan.AdvertisedPorts != null || bankedWan.IsWan)) return bankedWan;
+            return null;
+        }
+
+        /// <summary>
+        /// The UDP port the reachability readout names (<see cref="RadioPublicUdpPort"/>),
+        /// or 0 when it is not known (#1065). On a SmartLink connection it is
+        /// FlexLib's own value, which is real there, unchanged. Otherwise it is
+        /// read through the guard above, never from a local radio's UDP field
+        /// (FlexLib answers 4991 on any radio that is not <c>IsWan</c>): the UDP
+        /// half of the pair <see cref="RadioPortReport.FromRadio"/> attributes,
+        /// by the source object's forwarding flag, as the kept pair, the manual
+        /// pair when forwarding is on and the UPnP pair when it is not. A radio
+        /// nobody has described reads 0, which the readout already handles as
+        /// "no port known".
+        /// </summary>
+        internal static int ReachableUdpPortFor(Radio? radio, Radio? bankedWan)
+        {
+            if (radio == null) return 0;
+            if (radio.IsWan) return radio.PublicUdpPort;
+            Radio? source = PortReportSourceFor(radio, bankedWan);
+            if (source == null) return 0;
+            RadioPortReport report = RadioPortReport.FromRadio(source);
+            AdvertisedPortPair pair = source.IsPortForwardOn ? report.Manual : report.Upnp;
+            return pair.UdpPort > 0 ? pair.UdpPort : 0;
+        }
+
+        /// <summary><see cref="ReachableUdpPortFor"/> for the connected radio,
+        /// with the bank's SmartLink object when no list described it, as
+        /// <see cref="ManualPortPair"/> finds it.</summary>
+        private int ReachableUdpPort()
+        {
+            var radio = theRadio;
+            if (radio == null) return 0;
+            Radio? banked = null;
+            if (radio.AdvertisedPorts == null && !radio.IsWan)
+                banked = findWanEntry(radio.Serial, out _);
+            return ReachableUdpPortFor(radio, banked);
         }
     }
 }
