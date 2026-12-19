@@ -851,6 +851,17 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
         judged at the bytes against the roster and the evidence as they stand
         then: the roster follows FlexLib's `XvtrRemoved`, raised synchronously
         by `Radio.RemoveXvtr` while the removal's status is parsed.
+      - **FlexLib's parser reads a status line before the books do.** `Radio`
+        subscribes to the transport's `DataReceived` at connect, before
+        `InterlockReports.Watch`, and both run in `PublishData` under
+        `ConnectionSync`; the question at the bytes takes no lock. So a claim's
+        roster drops a removed transverter before the drive book reads the
+        removal, and a drive reaching its bytes in between saw no transverter
+        and the dead word. The claim's `XvtrRemoved` handler therefore ends the
+        book's word for the index first; the book's own reading of the line is
+        then a no-op. The slice book needs no such step: a slice missing from
+        the roster is refused while held, and a stale word is one more conjunct
+        of the band gate.
     - **Each send's outcome belongs to that send (round fifteen).** Every
       write carries a ticket bound when it begins (`LineFor`, on the calling
       thread, before any await): the innermost sender scope if no line has
@@ -929,7 +940,10 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       reset) must end the evidence too. (j) `Radio.RemoveXvtr` still raises
       `XvtrRemoved` synchronously, and `Radio.AddXvtr` still raises
       `XvtrAdded` after the new object's first status has been applied, so the
-      roster and the evidence change on the same status line.
+      roster and the evidence change on the same status line. If `Radio` ever
+      stops subscribing to its transport before the app's readers do, the
+      parser-to-reader order above changes, and the claim's early end of the
+      drive book's word must be re-examined.
     - **Facts an upgrade must not lose** (recorded this round, true before it):
       - The FlexLib sequence number is not evidence of a write. `SendCommand`
         returns it whenever the line was not refused before its bytes,

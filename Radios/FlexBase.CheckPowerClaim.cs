@@ -147,7 +147,16 @@ public sealed class CheckPowerClaim
         _onSliceAdded = _ => RefreshSliceRoster();
         _onSliceRemoved = _ => RefreshSliceRoster();
         _onXvtrAdded = _ => RefreshXvtrRoster();
-        _onXvtrRemoved = _ => RefreshXvtrRoster();
+        // The book's word ends before the roster drops the transverter (repair
+        // round sixteen): FlexLib raises this from inside its own parse of the
+        // removal, and the book's own reader of that line runs after it, so in
+        // between an index missing from the roster would still be judged by
+        // the removed transverter's word.
+        _onXvtrRemoved = x =>
+        {
+            if (x != null) TransverterDriveEvidence.Removed(Radio.CurrentCommandConnection, x.Index);
+            RefreshXvtrRoster();
+        };
         _onSliceList = (_, e) => { if (e.PropertyName == "SliceList") RefreshSliceRoster(); };
         radio.PropertyChanged += _onReport;
         // The open claim is the rosters' first holder (repair round fifteen):

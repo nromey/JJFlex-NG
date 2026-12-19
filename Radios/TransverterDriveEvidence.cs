@@ -62,7 +62,10 @@ namespace Radios
     /// ends one object's life with <c>xvtr N in_use=0</c>: its parser removes
     /// the object, and the next status for that index creates a new one
     /// (<c>Radio.ParseStatus</c>, case <c>xvtr</c>). The same line ends the
-    /// object's evidence here (<see cref="Removed"/>): the radio's word about
+    /// object's evidence here (<see cref="Removed"/>; a holding claim ends it
+    /// first, from FlexLib's own <c>XvtrRemoved</c>, before its roster drops
+    /// the object, since this book reads the line only after FlexLib's
+    /// parser has run): the radio's word about
     /// it is gone, and the place of the removal is kept
     /// (<see cref="Drive.RemovedAt"/>), so a reply to a drive recorded before
     /// it can never become the new object's word. Until round sixteen a
@@ -323,11 +326,25 @@ namespace Radios
         /// drive of ours still pending stays, as a lowerer only (see the class
         /// remarks).
         /// </summary>
+        /// <remarks>
+        /// Told twice for one removal: first by a holding claim's
+        /// <c>XvtrRemoved</c> handler, before its roster drops the transverter,
+        /// so there is no moment when the roster has lost it and this book still
+        /// holds its word; then by <see cref="Received"/>, which FlexLib's
+        /// dispatch runs after its own parser. The second is a no-op while
+        /// nothing has been said or recorded since the first.
+        /// </remarks>
         internal static void Removed(CommandConnection? connection, int index)
         {
             if (connection == null) return;
             long at = EvidenceOrder.Next();
-            Change(connection, index, d => new Drive(null, (Written[])d.Pending, at));
+            bool again = false;
+            Change(connection, index, d =>
+            {
+                if (d.LastWord is null && d.RemovedAt != 0 && Array.TrueForAll((Written[])d.Pending, w => w.Recorded < d.RemovedAt)) { again = true; return d; }
+                return new Drive(null, (Written[])d.Pending, at);
+            });
+            if (again) return;
             Tracing.TraceLine("Transverter drive evidence: transverter " + index.ToString(CultureInfo.InvariantCulture)
                 + " removed; the radio's word on it ends, and nothing said of it judges the next transverter at that index",
                 System.Diagnostics.TraceLevel.Info);

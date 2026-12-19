@@ -299,6 +299,45 @@ public sealed partial class CommandLineHoldTests
         Assert.Empty(now.Pending);                                           // the older one, run first, is superseded
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Between_FlexLibs_removal_and_the_books_reading_of_it_the_removed_transverters_word_authorises_nothing(bool writtenKey)
+    {
+        // FlexLib raises XvtrRemoved from inside its parse of the removal, and
+        // the book's own reader of that line runs after the parser (as in
+        // production, and as this fixture delivers it). A drive reaching its
+        // bytes in between must not be judged by the dead transverter's word.
+        using var c = new RadioCase();
+        using var held = new Held(c);
+        var radio = c.F.Vendor.Radio;
+        var connection = Connection(c);
+        string? between = "not asked";
+        bool rosterLostIt = false;
+        long removedAtBetween = 0;
+        Radio.XvtrRemovedEventHandler after = x =>
+        {
+            rosterLostIt = !XvtrRoster(held.Claim).Any(r => r.Index == 0);
+            removedAtBetween = TransverterDriveEvidence.On(connection).Of(0).RemovedAt;
+            between = Ask(Line(connection, "xvtr set 0 max_power=2.00"));
+        };
+        try
+        {
+            if (writtenKey) IntoTheWrittenKeyPhase(c, held);
+            Transverter(c, 5);
+            c.F.Vendor.Status("xvtr 0 max_power=5.00");
+            Assert.Null(Ask(Line(connection, "xvtr set 0 max_power=2.00")));     // positive control: a lowering goes
+            radio.XvtrRemoved += after;                                           // after the claim's own handler
+            c.F.Vendor.Status("xvtr 0 in_use=0");
+            Assert.True(rosterLostIt);                                            // the window was reached
+            Assert.NotNull(between);                                              // and nothing went in it
+            Assert.NotEqual("not asked", between);
+            Assert.True(removedAtBetween > 0);
+            Assert.Equal(removedAtBetween, TransverterDriveEvidence.On(connection).Of(0).RemovedAt);   // the reader's removal was a no-op
+        }
+        finally { radio.XvtrRemoved -= after; c.F.Rig.Transmit = false; Drain(c); }
+    }
+
     [Fact]
     public void A_connection_change_leaves_every_transverters_evidence_behind()
     {
