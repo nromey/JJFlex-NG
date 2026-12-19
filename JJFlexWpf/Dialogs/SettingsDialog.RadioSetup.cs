@@ -151,7 +151,7 @@ namespace JJFlexWpf.Dialogs
                 SetupRegisterStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
                 SetupAddressStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
                 SetupWayInStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
+                RefreshSetupCheckLine();
                 SetupRestartStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
                 SetupRegisterButton.IsEnabled = false;
                 SetupUnregisterButton.IsEnabled = false;
@@ -243,7 +243,7 @@ namespace JJFlexWpf.Dialogs
             // read the newest probe of any radio. The three parts below it come
             // from the Network tab's own code.
             RefreshNetworkDiagnosticSections();
-            SetupCheckStatus.Text = SetupCheckLine();
+            RefreshSetupCheckLine();
 
             // Step 7 — restart.
             SetupRestartStatus.Text = staticIp != null
@@ -252,10 +252,19 @@ namespace JJFlexWpf.Dialogs
         }
 
         /// <summary>
+        /// Step 6's line as <see cref="RefreshSetupStatuses"/> writes it, in
+        /// both its branches, through the line's owner (#1355 repair 7): a
+        /// check still running whose result Settings would show, as on a
+        /// reconnect of the same radio, keeps its running words, as the
+        /// Network tab's line does; otherwise <see cref="SetupCheckLine"/>.
+        /// </summary>
+        private void RefreshSetupCheckLine() => SetupTestLine.Refresh(_rig);
+
+        /// <summary>
         /// Step 6's line for the radio now shown, with no check running: the
         /// step waits on step 1 with no connected radio; otherwise it reports
         /// THIS radio's last check, or that none has run. What
-        /// <see cref="RefreshSetupStatuses"/> writes, and what a check's
+        /// <see cref="RefreshSetupCheckLine"/> writes, and what a check's
         /// running words go back to when its result is withheld (#1355
         /// repair 6).
         /// </summary>
@@ -1170,7 +1179,7 @@ namespace JJFlexWpf.Dialogs
         {
             if (_rig == null)
             {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.no_radio_selected");
+                SetupTestLine.Show(Lexicon.Get("settings.radio.check.no_radio_selected"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.radio.check.no_radio_selected_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
                 return;

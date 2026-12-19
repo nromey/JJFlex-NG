@@ -257,6 +257,140 @@ public sealed class SettingsConnectionFollowRealizedTests
         Assert.Equal(Lexicon.Get("settings.network.probe_incomplete", ("detail", "no answer in the wait")), outcome.Final);
     }
 
+    /// <summary>Start the real test flow on a host's own line with that host's words, held by the seam.</summary>
+    private static System.Threading.Tasks.Task StartTest(SettingsDialog dialog, bool setupHost)
+    {
+        object line = typeof(SettingsDialog).GetProperty(setupHost ? "SetupTestLine" : "NetworkTabTestLine", Any)!.GetValue(dialog)!;
+        object words = typeof(SettingsDialog).GetField(setupHost ? "SetupTestWords" : "NetworkTabTestWords",
+            BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        return (System.Threading.Tasks.Task)typeof(SettingsDialog).GetMethod("RunNetworkTestFlow", Any)!
+            .Invoke(dialog, new[] { line, words })!;
+    }
+
+    /// <summary>
+    /// Repair 7, Codex's recheck of round 6, his probe made permanent: a test
+    /// is running, held, when the operator presses Copy report. Deskrun's job
+    /// denies the clipboard, so the real handler takes its real failure door
+    /// and writes its receipt; nothing reaches the clipboard. Then the radio
+    /// drops (its own notification, the real follow) and the held test ends
+    /// with its result withheld. The receipt survives both: until this round
+    /// the receipt was written past the line's owner, so the test still owned
+    /// the line and its retirement at the drop erased the receipt.
+    /// </summary>
+    [Fact]
+    public void A_Copy_report_receipt_written_during_a_test_survives_the_drop_and_the_test_s_end()
+    {
+        using var radio = RadioWithSerial("1234-5678", connected: true);
+
+        var outcome = UiThread.RunWithTimeout(() =>
+        {
+            var dialog = Open(radio.Rig);
+            using var realized = RealizedDialog.Realize(dialog, Sweep.Strategy);
+            UiThread.Drain();
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            dialog.NetworkTestForTests = _ => held.Task;
+            var result = Named<TextBlock>(dialog, "NetworkDiagnosticResultText");
+
+            var flow = StartTest(dialog, setupHost: false);
+            UiThread.Drain();
+            string running = result.Text;
+            bool heldThen = !flow.IsCompleted;
+
+            typeof(SettingsDialog).GetMethod("CopyNetworkReportButton_Click", Any)!.Invoke(dialog, new object?[] { null, null });
+            UiThread.Drain();
+            string receipt = result.Text;
+
+            Notify(radio, connected: false);
+            string afterDrop = result.Text;
+
+            held.SetException(new InvalidOperationException("the session closed"));
+            UiThread.Drain();
+            bool ended = flow.IsCompleted;
+            if (ended) flow.GetAwaiter().GetResult();
+
+            return (realized.LoadedFired, heldThen, running, receipt, afterDrop, ended, Final: result.Text);
+        }, TimeSpan.FromSeconds(60));
+
+        Assert.True(outcome.LoadedFired, "Loaded never fired, so Settings never started following and this proves nothing.");
+        Assert.True(outcome.heldThen, "the test was never held, so the receipt was not written during it");
+        Assert.Equal(Lexicon.Get("settings.network.probing"), outcome.running);
+
+        // The copy failure's own words, around whatever message the clipboard refusal carried.
+        const string marker = "\u0001";
+        string[] around = Lexicon.Get("settings.network.copy_failed", ("message", marker)).Split(marker);
+        Assert.True(outcome.receipt.StartsWith(around[0], StringComparison.Ordinal)
+                    && outcome.receipt.EndsWith(around[1], StringComparison.Ordinal)
+                    && outcome.receipt.Length > around[0].Length + around[1].Length,
+            "the Copy handler did not take its failure door, so this run is not deskrun's: " + outcome.receipt);
+
+        Assert.Equal(outcome.receipt, outcome.afterDrop);
+        Assert.True(outcome.ended);
+        Assert.Equal(outcome.receipt, outcome.Final);
+    }
+
+    /// <summary>
+    /// Repair 7, Codex's recommendation on round 6: Radio Setup's step 6 check
+    /// is running, held, when Settings follows a reconnect of the same radio
+    /// (a new radio object, the same serial). The whole Radio Setup refresh
+    /// runs, and step 6 keeps its running words, as the Network tab's line
+    /// does; the check's own end is then shown there. Until this round the
+    /// refresh wrote the radio's last check over the running words.
+    /// </summary>
+    [Fact]
+    public void On_a_reconnect_of_the_same_radio_step_6_keeps_saying_its_check_is_running()
+    {
+        using var first = RadioWithSerial("1234-5678", connected: true);
+        using var reconnected = RadioWithSerial("1234-5678", connected: true);
+        var before = CheckYourAudioDialog.RigSource;
+
+        try
+        {
+            var outcome = UiThread.RunWithTimeout(() =>
+            {
+                var dialog = Open(first.Rig);
+                using var realized = RealizedDialog.Realize(dialog, Sweep.Strategy);
+                UiThread.Drain();
+                var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+                dialog.NetworkTestForTests = _ => held.Task;
+                var check = Named<TextBlock>(dialog, "SetupCheckStatus");
+                string beforeTest = check.Text;
+
+                var flow = StartTest(dialog, setupHost: true);
+                UiThread.Drain();
+                string running = check.Text;
+                bool heldThen = !flow.IsCompleted;
+
+                CheckYourAudioDialog.RigSource = () => reconnected.Rig;
+                Notify(first, connected: false);
+                bool followed = ReferenceEquals(typeof(SettingsDialog).GetField("_rig", Any)!.GetValue(dialog), reconnected.Rig);
+                string afterReconnect = check.Text;
+
+                held.SetResult(new FlexBase.NetworkTestRun(Radios.SmartLink.NetworkTestGateAnswer.Run, "1234-5678",
+                    Radios.SmartLink.DiagnosticPairing.None,
+                    new Radios.SmartLink.NetworkDiagnosticReport { RadioSerial = "1234-5678", ErrorDetail = "no answer in the wait" }));
+                UiThread.Drain();
+                bool ended = flow.IsCompleted;
+                if (ended) flow.GetAwaiter().GetResult();
+
+                return (realized.LoadedFired, beforeTest, heldThen, running, followed, afterReconnect, ended, Final: check.Text);
+            }, TimeSpan.FromSeconds(60));
+
+            Assert.True(outcome.LoadedFired, "Loaded never fired, so Settings never started following and this proves nothing.");
+            Assert.True(outcome.heldThen, "the check was never held, so the reconnect did not happen during it");
+            string running = Lexicon.Get("settings.radio.check.running");
+            Assert.Equal(running, outcome.running);
+            Assert.NotEqual(running, outcome.beforeTest);     // the running words are the check's, not the step's
+            Assert.True(outcome.followed, "Settings never followed the reconnect, so the refresh never ran");
+            Assert.Equal(running, outcome.afterReconnect);
+            Assert.True(outcome.ended);
+            Assert.Equal(Lexicon.Get("settings.radio.check.did_not_finish", ("detail", "no answer in the wait")), outcome.Final);
+        }
+        finally
+        {
+            CheckYourAudioDialog.RigSource = before;
+        }
+    }
+
     /// <summary>
     /// Repair 4, Codex's recheck: focus sits in the name box, nothing typed,
     /// when Settings follows a different radio. The box must show the new

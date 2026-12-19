@@ -904,7 +904,164 @@ public sealed class SettingsConnectionFollowTests
         Assert.Contains("text => NetworkDiagnosticResultText.Text = text, () => \"\");", main);
         string setup = Source("SettingsDialog.RadioSetup.cs");
         Assert.Contains("await RunNetworkTestFlow(SetupTestLine, SetupTestWords);", setup);
-        Assert.Contains("SetupCheckStatus.Text = SetupCheckLine();", setup);
+
+        // Repair 7: step 6's refresh, in both of RefreshSetupStatuses' branches, goes through the line.
+        int statuses = setup.IndexOf("private void RefreshSetupStatuses(", StringComparison.Ordinal);
+        string statusesBody = setup.Substring(statuses, setup.IndexOf("private void RefreshSetupCheckLine()", statuses, StringComparison.Ordinal) - statuses);
+        Assert.Equal(2, Occurrences(statusesBody, "RefreshSetupCheckLine();").Count);
+        Assert.Contains("private void RefreshSetupCheckLine() => SetupTestLine.Refresh(_rig);", setup);
+    }
+
+    // ── repair 7: Codex's recheck of round 6, every writer through the line ──
+
+    /// <summary>
+    /// Every write of the Network tab's result line or Radio Setup step 6's
+    /// line, anywhere in the WPF library, is the line owner's own (#1355
+    /// repair 7). A receipt written past the owner left a running test owning
+    /// the line, and that test's retirement erased the receipt.
+    /// </summary>
+    [Fact]
+    public void No_code_but_the_line_s_owner_writes_either_result_line()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string root = Path.Combine(RepoRoot(), "JJFlexWpf");
+        var files = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)
+                     && !f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar))
+            .ToList();
+        Assert.True(files.Count > 100, $"only {files.Count} source files found, so the scan proves nothing");
+
+        var write = new System.Text.RegularExpressions.Regex(
+            @"\b(NetworkDiagnosticResultText|SetupCheckStatus)\s*\.\s*(Text\s*(\+)?=(?!=)|SetValue\s*\(|SetCurrentValue\s*\(|ClearValue\s*\(|Inlines\b)");
+        var found = new List<string>();
+        foreach (var file in files)
+            foreach (var (text, number) in File.ReadAllLines(file).Select((t, i) => (t, i + 1)))
+                if (write.IsMatch(text))
+                    found.Add($"{Path.GetFileName(file)}:{number}: {text.Trim()}");
+
+        // Positive control and the whole answer at once: exactly the owner's two writers.
+        Assert.Equal(new[]
+        {
+            "SettingsDialog.xaml.cs: text => NetworkDiagnosticResultText.Text = text, () => \"\");",
+            "SettingsDialog.xaml.cs: text => SetupCheckStatus.Text = text, SetupCheckLine);",
+        }, found.Select(f => System.Text.RegularExpressions.Regex.Replace(f, @":\d+:", ":")).OrderBy(f => f, StringComparer.Ordinal));
+    }
+
+    private static void HoldNoRadio(SettingsDialog dlg) =>
+        typeof(SettingsDialog).GetField("_rig", Inst)!.SetValue(dlg, null);
+
+    /// <summary>The test whose running words the line shows, as the line itself records it.</summary>
+    private static object? Owner(SettingsDialog dlg, string line)
+    {
+        object owner = typeof(SettingsDialog).GetProperty(line, AnyInstance)!.GetValue(dlg)!;
+        return owner.GetType().GetProperty("Running", AnyInstance)!.GetValue(owner);
+    }
+
+    /// <summary>
+    /// Copy report and Save report, their no-radio receipts (the branch
+    /// reached without the clipboard or a save dialog), written while a test
+    /// runs whose radio has gone: the receipt survives the follow's retirement
+    /// and the test's withheld end. Their other receipts take the same call,
+    /// held by the source scan above and, for Copy's failure, by the realized
+    /// class through deskrun.
+    /// </summary>
+    [Theory]
+    [InlineData("CopyNetworkReportButton_Click")]
+    [InlineData("SaveNetworkReportButton_Click")]
+    public void A_report_receipt_written_while_a_test_runs_survives_that_test_s_retirement_and_its_end(string button)
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, _) = TestLines(rig, _ => held.Task);
+
+            var flow = StartTest(dlg);
+            Assert.Equal(Probing, network.Text);
+            Assert.NotNull(Owner(dlg, "NetworkTabTestLine"));           // positive control: the test owns the line
+
+            Dropped(rig);
+            HoldNoRadio(dlg);                                           // Settings shows no radio
+            Call(dlg, button, null, null);
+            string receipt = Lexicon.Get("settings.network.diag.test_no_radio");
+            Assert.Equal(receipt, network.Text);
+            Assert.Null(Owner(dlg, "NetworkTabTestLine"));              // the receipt replaced the running words
+
+            Call(dlg, "RetireNetworkTestsNoLongerShown");               // the follow
+            Assert.Equal(receipt, network.Text);
+
+            Deliver(held, "exception", "1234-5678");                    // the test ends, withheld
+            flow.GetAwaiter().GetResult();
+            Assert.Equal(receipt, network.Text);
+        });
+    }
+
+    /// <summary>
+    /// Step 6's refresh on a reconnect of the same radio while its check runs
+    /// (#1355 repair 7, Codex's recommendation): the running words stay, as
+    /// on the Network tab, and the check's own end is then shown.
+    /// </summary>
+    [Fact]
+    public void On_a_reconnect_of_the_same_radio_step_6_s_refresh_keeps_its_running_check_s_words()
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, _, setup) = TestLines(rig, _ => held.Task);
+
+            var flow = StartTest(dlg, setupHost: true);
+            string running = Lexicon.Get("settings.radio.check.running");
+            Assert.Equal(running, setup.Text);
+
+            HoldRadio(dlg, Radio("1234-5678", connected: true));       // the reconnect: a new radio object, the same serial
+            Call(dlg, "RefreshSetupCheckLine");
+            Assert.Equal(running, setup.Text);
+            Assert.NotNull(Owner(dlg, "SetupTestLine"));
+
+            Deliver(held, "incomplete", "1234-5678");
+            flow.GetAwaiter().GetResult();
+            Assert.Equal(Lexicon.Get("settings.radio.check.did_not_finish", ("detail", "no answer in the wait")), setup.Text);
+        });
+    }
+
+    /// <summary>
+    /// The controls: with no check running, step 6's refresh shows what the
+    /// step says for the radio now shown, as before (this radio object has no
+    /// check on record, so "not run"); a running check for a radio Settings no
+    /// longer shows connected gives way to the step's words, and its end puts
+    /// nothing back.
+    /// </summary>
+    [Fact]
+    public void Control_step_6_s_refresh_shows_the_step_s_own_words_when_no_check_it_would_show_is_running()
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var (idle, _, idleSetup) = TestLines(rig, _ => new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>().Task);
+            idleSetup.Text = "before the refresh";
+            Call(idle, "RefreshSetupCheckLine");
+            Assert.Equal(Lexicon.Get("settings.radio.check.not_run"), idleSetup.Text);
+
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, _, setup) = TestLines(Radio("1234-5678", connected: true), _ => held.Task);
+            var flow = StartTest(dlg, setupHost: true);
+            Assert.Equal(Lexicon.Get("settings.radio.check.running"), setup.Text);
+
+            HoldRadio(dlg, Radio("9999-0000", connected: true));       // another radio
+            Call(dlg, "RefreshSetupCheckLine");
+            Assert.Equal(Lexicon.Get("settings.radio.check.not_run"), setup.Text);
+            Assert.Null(Owner(dlg, "SetupTestLine"));
+
+            var dropped = Radio("9999-0000", connected: false);         // and that one drops
+            HoldRadio(dlg, dropped);
+            Call(dlg, "RefreshSetupCheckLine");
+            Assert.Equal(Lexicon.Get("settings.radio.waiting_on_step_1"), setup.Text);
+
+            Deliver(held, "incomplete", "1234-5678");
+            flow.GetAwaiter().GetResult();
+            Assert.Equal(Lexicon.Get("settings.radio.waiting_on_step_1"), setup.Text);
+        });
     }
 
     private static List<int> Occurrences(string text, string needle)

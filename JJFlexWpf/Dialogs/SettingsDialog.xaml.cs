@@ -1399,6 +1399,21 @@ namespace JJFlexWpf.Dialogs
             /// </summary>
             internal bool RetireUnlessShown(FlexBase? now) =>
                 Running is { } op && !NetworkTestResultShown(op.Rig, op.Serial, now) && Retire(op);
+
+            /// <summary>
+            /// The line as its host's refresh writes it (#1355 repair 7): a
+            /// test still running whose result Settings, now showing
+            /// <paramref name="now"/>, would show keeps its running words, as
+            /// on a reconnect of the same radio; otherwise the line shows its
+            /// idle words for the radio now shown, and no test owns it.
+            /// Returns whether the line was written.
+            /// </summary>
+            internal bool Refresh(FlexBase? now)
+            {
+                if (Running is { } op && NetworkTestResultShown(op.Rig, op.Serial, now)) return false;
+                Show(_idle());
+                return true;
+            }
         }
 
         private NetworkTestLine? _networkTabTestLine;
@@ -1677,12 +1692,17 @@ namespace JJFlexWpf.Dialogs
         /// least once (Test network button or an auto-probe). Announces
         /// success / "no report available yet" via live region + speech.
         /// </summary>
+        /// <remarks>
+        /// Every receipt goes through <see cref="NetworkTabTestLine"/> (#1355
+        /// repair 7): a receipt written past it left a running test owning the
+        /// line, and that test's retirement then erased the receipt.
+        /// </remarks>
         private void CopyNetworkReportButton_Click(object sender, RoutedEventArgs e)
         {
             string? markdown = DiagnosticExport(out _);
             if (markdown == null)
             {
-                NetworkDiagnosticResultText.Text = Lexicon.Get("settings.network.diag.test_no_radio");
+                NetworkTabTestLine.Show(Lexicon.Get("settings.network.diag.test_no_radio"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.no_report_to_copy_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
                 return;
@@ -1690,14 +1710,14 @@ namespace JJFlexWpf.Dialogs
             try
             {
                 System.Windows.Clipboard.SetText(markdown);
-                NetworkDiagnosticResultText.Text = Lexicon.Get("settings.network.report_copied");
+                NetworkTabTestLine.Show(Lexicon.Get("settings.network.report_copied"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.report_copied_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
             catch (Exception ex)
             {
-                NetworkDiagnosticResultText.Text =
-                    Lexicon.Get("settings.network.copy_failed", ("message", ex.Message));
+                NetworkTabTestLine.Show(
+                    Lexicon.Get("settings.network.copy_failed", ("message", ex.Message)));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.copy_failed_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
@@ -1708,12 +1728,13 @@ namespace JJFlexWpf.Dialogs
         /// to a file via SaveFileDialog. Default filename encodes the
         /// timestamp so successive saves don't overwrite each other silently.
         /// </summary>
+        /// <remarks>Every receipt through <see cref="NetworkTabTestLine"/>, as Copy's (#1355 repair 7).</remarks>
         private void SaveNetworkReportButton_Click(object sender, RoutedEventArgs e)
         {
             string? markdown = DiagnosticExport(out DateTime writtenUtc);
             if (markdown == null)
             {
-                NetworkDiagnosticResultText.Text = Lexicon.Get("settings.network.diag.test_no_radio");
+                NetworkTabTestLine.Show(Lexicon.Get("settings.network.diag.test_no_radio"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.no_report_to_save_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
                 return;
@@ -1732,15 +1753,15 @@ namespace JJFlexWpf.Dialogs
             try
             {
                 System.IO.File.WriteAllText(dlg.FileName, markdown);
-                NetworkDiagnosticResultText.Text =
-                    Lexicon.Get("settings.network.report_saved", ("fileName", dlg.FileName));
+                NetworkTabTestLine.Show(
+                    Lexicon.Get("settings.network.report_saved", ("fileName", dlg.FileName)));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.report_saved_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
             catch (Exception ex)
             {
-                NetworkDiagnosticResultText.Text =
-                    Lexicon.Get("settings.network.save_failed", ("message", ex.Message));
+                NetworkTabTestLine.Show(
+                    Lexicon.Get("settings.network.save_failed", ("message", ex.Message)));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.network.save_failed_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
             }
