@@ -517,6 +517,59 @@ public sealed class SliceRecorderSurfaceTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// #1470, repair round 5: a stopped playback's monitor and VOX lease are
+    /// given back on a thread of their own, the monitor first. A monitor whose
+    /// put-back throws (a throwing trace listener is enough) left the lease
+    /// held, so VOX stayed paused. Now the lease is given back whatever the
+    /// monitor does; on the drop's own road and on the ordinary one.
+    /// </summary>
+    [Theory]
+    [InlineData("ReleasePlaybackVoxOffThisThread")]
+    [InlineData("ReleasePlaybackVox")]
+    public async Task A_monitor_whose_give_back_throws_still_gives_back_the_playbacks_VOX_lease(string road)
+    {
+        using var c = new RadioCase();
+        c.F.Vendor.Status("slice 1 play=0");
+        Assert.True((await c.Pump(c.F.Rig.StartSlicePlayAsync(SliceRecorderTarget.ActiveSlice))).Success);
+        var dictionary = (System.Collections.IDictionary)typeof(FlexBase).GetField("_sliceRecorders", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(c.F.Rig)!;
+        object state = dictionary.Values.Cast<object>().Single();
+        var stateType = state.GetType();
+        FieldInfo leaseField = stateType.GetField("PlaybackVoxLease", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var lease = (VoxPauseOwner.Lease?)leaseField.GetValue(state) ?? c.F.Rig.VoxPauses.Acquire(FlexBase.VoxSetting.SimpleVox);
+        Assert.NotNull(lease);
+        leaseField.SetValue(state, lease);
+        var monitor = new ThrowingGiveBack();
+        stateType.GetField("PlaybackMonitor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(state, monitor);
+        Assert.False(Released(lease!));   // positive control: the lease is still held
+
+        MethodInfo giveBack = typeof(FlexBase).GetMethod(road, BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Exception? thrown = null;
+        try { giveBack.Invoke(c.F.Rig, new[] { state }); }
+        catch (TargetInvocationException ex) { thrown = ex.InnerException; }
+
+        Assert.True(monitor.Entered.Wait(TimeSpan.FromSeconds(5)), "positive control: the monitor's give-back ran, and threw");
+        // The ordinary road still throws to its caller, as before; the drop's road gives back off its thread.
+        if (road == "ReleasePlaybackVox") Assert.IsType<InvalidOperationException>(thrown);
+        else Assert.Null(thrown);
+        Assert.True(await c.Pump(WaitUntil(() => Released(lease!))), "the VOX lease was never given back after the monitor's give-back threw");
+        Assert.Null(leaseField.GetValue(state));
+    }
+
+    private static bool Released(VoxPauseOwner.Lease lease) =>
+        (bool)typeof(VoxPauseOwner.Lease).GetField("_released", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(lease)!;
+
+    /// <summary>A monitor hold whose give-back throws, as a throwing trace listener makes it.</summary>
+    private sealed class ThrowingGiveBack : IDisposable
+    {
+        internal readonly ManualResetEventSlim Entered = new(false);
+        public void Dispose()
+        {
+            Entered.Set();
+            throw new InvalidOperationException("a test monitor's give-back throws");
+        }
+    }
+
     /// <summary>A monitor hold whose give-back blocks until released, recording the thread it ran on.</summary>
     private sealed class StalledGiveBack : IDisposable
     {

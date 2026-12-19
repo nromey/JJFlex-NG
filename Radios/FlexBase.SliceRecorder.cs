@@ -1095,15 +1095,22 @@ public partial class FlexBase
     {
         // The on-air playback's transmit monitor goes with it. Its put-back is
         // a queued radio write, so this is safe under the dictionary lock.
-        Interlocked.Exchange(ref state.PlaybackMonitor, null)?.Dispose();
-        var lease = Interlocked.Exchange(ref state.PlaybackVoxLease, null);
-        if (lease == null) return;
-        // FlexLib status and slice retirement hold _sliceRecorders. A release
-        // takes the VOX owner's gate, whose queued write can synchronously
-        // re-enter slice status. Dispose after the dictionary lock is gone.
-        if (System.Threading.Monitor.IsEntered(_sliceRecorders))
-            _ = Task.Run(() => ReleaseVoxWhenReceive(lease, playbackTail: true));
-        else ReleaseVoxWhenReceive(lease, playbackTail: true);
+        // The VOX pause is given back even when the monitor's put-back throws
+        // (#1470, repair round 5): a throw there must not keep VOX paused.
+        try { Interlocked.Exchange(ref state.PlaybackMonitor, null)?.Dispose(); }
+        finally
+        {
+            var lease = Interlocked.Exchange(ref state.PlaybackVoxLease, null);
+            if (lease != null)
+            {
+                // FlexLib status and slice retirement hold _sliceRecorders. A release
+                // takes the VOX owner's gate, whose queued write can synchronously
+                // re-enter slice status. Dispose after the dictionary lock is gone.
+                if (System.Threading.Monitor.IsEntered(_sliceRecorders))
+                    _ = Task.Run(() => ReleaseVoxWhenReceive(lease, playbackTail: true));
+                else ReleaseVoxWhenReceive(lease, playbackTail: true);
+            }
+        }
     }
 
     /// <summary>
@@ -1121,8 +1128,19 @@ public partial class FlexBase
         if (monitor == null && lease == null) return;
         _ = Task.Run(() =>
         {
-            monitor?.Dispose();
-            if (lease != null) ReleaseVoxWhenReceive(lease, playbackTail: true);
+            // The lease is given back even when the monitor's put-back throws
+            // (#1470, repair round 5): a throw there, a throwing trace listener
+            // included, must not keep VOX paused for good.
+            try { monitor?.Dispose(); }
+            catch (Exception ex)
+            {
+                Tracing.TraceLineDeferred("SliceRecorder: a stopped playback's transmit monitor could not be given back: "
+                    + ex.Message, TraceLevel.Warning);
+            }
+            finally
+            {
+                if (lease != null) ReleaseVoxWhenReceive(lease, playbackTail: true);
+            }
         });
     }
 

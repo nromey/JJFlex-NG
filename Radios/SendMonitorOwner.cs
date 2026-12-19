@@ -109,6 +109,18 @@ namespace Radios
         private long _writesAtTurnOn;
         private object? _connection;
 
+        // A last-holder put-back decided and not yet written (#1470, repair
+        // round 5). The release decides under the gate and writes after it, and
+        // its trace line sits in between; a new send that holds the monitor in
+        // that gap finds it still on. That send takes the monitor over, the
+        // owed off is not written, and its own release puts it back. The
+        // generation counts first holds, so an old release can tell that a
+        // newer send has held since it decided.
+        private long _generation;
+        private bool _offOwed;
+        private long _owedWritesAtTurnOn;
+        private object? _owedConnection;
+
         public SendMonitorOwner(IPort port) { _port = port ?? throw new ArgumentNullException(nameof(port)); }
 
         /// <summary>True while at least one send holds the monitor.</summary>
@@ -123,23 +135,41 @@ namespace Radios
         /// </summary>
         public IDisposable Hold(string who)
         {
-            bool turnOn = false, watch = false;
+            bool turnOn = false, watch = false, tookOver = false;
             lock (_gate)
             {
                 if (_holders++ == 0)
                 {
                     watch = true;
+                    _generation++;
                     _weTurnedOn = _sawOn = _operators = false;
                     _connection = _port.Connection;
-                    if (_port.MonitorOn == false && _connection != null)
+                    if (_offOwed && _connection != null && ReferenceEquals(_connection, _owedConnection))
+                    {
+                        // The last send's put-back is decided and not yet
+                        // written, so the monitor is on because a send turned
+                        // it on: this send holds it from here, and its own
+                        // release puts it back (#1470, repair round 5). The
+                        // count of operator writes is the original send's, so
+                        // an operator's write since then still hands it over.
+                        _weTurnedOn = true;
+                        _writesAtTurnOn = _owedWritesAtTurnOn;
+                        tookOver = true;
+                    }
+                    else if (_port.MonitorOn == false && _connection != null)
                     {
                         _weTurnedOn = true;
                         _writesAtTurnOn = _port.OperatorWrites;
                         turnOn = true;
                     }
+                    _offOwed = false;
+                    _owedConnection = null;
                 }
             }
             if (watch) SafePort(() => _port.Watch(true), "watch");
+            if (tookOver)
+                Tracing.TraceLine("SendMonitor: transmit monitor kept on for " + who
+                    + " (the last send's put-back was not yet written)", TraceLevel.Info);
             if (turnOn)
             {
                 Tracing.TraceLine("SendMonitor: transmit monitor on for " + who + " (it was off)", TraceLevel.Info);
@@ -180,6 +210,7 @@ namespace Radios
         private void Release()
         {
             bool turnOff = false, unwatch = false, lost = false;
+            long decidedAt = 0;
             lock (_gate)
             {
                 if (_holders == 0) return;
@@ -189,7 +220,14 @@ namespace Radios
                 if (_weTurnedOn && !_operators)
                 {
                     object? now = _port.Connection;
-                    if (now != null && ReferenceEquals(now, _connection)) turnOff = true;
+                    if (now != null && ReferenceEquals(now, _connection))
+                    {
+                        turnOff = true;
+                        _offOwed = true;
+                        _owedWritesAtTurnOn = _writesAtTurnOn;
+                        _owedConnection = _connection;
+                        decidedAt = _generation;
+                    }
                     else lost = true;
                 }
                 _weTurnedOn = _sawOn = _operators = false;
@@ -198,8 +236,28 @@ namespace Radios
             if (unwatch) SafePort(() => _port.Watch(false), "unwatch");
             if (turnOff)
             {
-                Tracing.TraceLine("SendMonitor: transmit monitor back off", TraceLevel.Info);
-                SafePort(() => _port.WriteMonitor(false), "turn off");
+                try { Tracing.TraceLine("SendMonitor: transmit monitor back off", TraceLevel.Info); }
+                finally
+                {
+                    // Written only if no newer send has held the monitor since
+                    // this release decided (#1470, repair round 5): the line
+                    // above can stall, and a send that held in between took the
+                    // monitor over. Decided even if the line throws, so an owed
+                    // put-back is never left owed for a later send to inherit.
+                    bool stillOwed;
+                    lock (_gate)
+                    {
+                        stillOwed = _offOwed && _holders == 0 && _generation == decidedAt;
+                        if (stillOwed)
+                        {
+                            _offOwed = false;
+                            _owedConnection = null;
+                        }
+                    }
+                    if (stillOwed) SafePort(() => _port.WriteMonitor(false), "turn off");
+                    else Tracing.TraceLine("SendMonitor: a newer send holds the transmit monitor; it is left on for that send",
+                        TraceLevel.Info);
+                }
             }
             else if (lost)
             {
