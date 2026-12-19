@@ -64,7 +64,10 @@ namespace Radios.Tests
             int confirmed = body.IndexOf("_pttController.SayWhenTheRadioConfirms(", StringComparison.Ordinal);
             int now = body.IndexOf("Radios.TransmitSliceNotice.SayAfterKey(RigControl, \"push to talk in a dialog\")", StringComparison.Ordinal);
             Assert.True(confirmed > 0 && now > confirmed, "the notice waits for the radio first; said at once only with nothing to wait on");
-            Assert.True(body.IndexOf("return;", confirmed, StringComparison.Ordinal) < now);
+            // The return must be found, and found between the two (#1498): a
+            // missing one reads -1, which is "less than" anything.
+            int handedOn = body.IndexOf("return;", confirmed, StringComparison.Ordinal);
+            Assert.True(handedOn > confirmed && handedOn < now, "push to talk returns once the radio's watch has the notice");
 
             string check = Read(Path.Combine("JJFlexWpf", "Dialogs", "CheckYourAudioDialog.Check.cs"));
             int fn = check.IndexOf("bool SayConfirmation()", StringComparison.Ordinal);
@@ -78,8 +81,20 @@ namespace Radios.Tests
             int confirm = check.IndexOf("bool keyConfirmed = keyWritten && await rig.OwnKeyConfirmedAsync(askedKey);", StringComparison.Ordinal);
             int refused = check.IndexOf("if (!keyConfirmed || startGone || !stillOurs)", confirm, StringComparison.Ordinal);
             int wait = check.IndexOf("            SayConfirmation();", StringComparison.Ordinal);
-            Assert.True(confirm > 0 && refused > confirm && check.IndexOf("return false;", refused, StringComparison.Ordinal) < fn,
+            Assert.True(confirm > 0 && refused > confirm,
                 "Check your audio's key is confirmed on the radio's report, and refused without it, before its Transmitting");
+            // The refusal's own return, inside its own block (#1498). This
+            // searched for any return before SayConfirmation, so with the
+            // guard's return removed it found the next guard's (the
+            // IsTransmitting rollback) and passed; and a missing return read
+            // -1, which passed too. The block ends where the confirmed path's
+            // comment begins, so a return found past that is not the guard's.
+            int confirmedPath = check.IndexOf("// Confirmed: the transmit slice notice is committed now.", refused, StringComparison.Ordinal);
+            int refusedReturn = check.IndexOf("return false;", refused, StringComparison.Ordinal);
+            Assert.True(confirmedPath > refused, "the confirmed path follows the refusal's block");
+            Assert.True(refusedReturn > refused && refusedReturn < confirmedPath,
+                "a key the radio never confirmed returns from the refusal's own block, before the confirmed path");
+            Assert.True(confirmedPath < fn, "the refusal and the confirmed path come before SayConfirmation");
             Assert.True(fn > refused && word > fn && wait > word, "Check your audio's Transmitting is said on the radio's report");
             Assert.DoesNotContain("SayWhenTheRadioConfirms(SayConfirmation)", check);
             Assert.Equal(check.LastIndexOf("ScreenReaderOutput.Speak(\"Transmitting\"", StringComparison.Ordinal), word);
