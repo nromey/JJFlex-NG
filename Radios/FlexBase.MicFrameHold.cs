@@ -190,7 +190,9 @@ namespace Radios
                 bool held = reason != null;
                 if (held != _micHeld)
                 {
-                    Tracing.TraceLine(held
+                    // Deferred (#1438): this is the audio callback, and a direct
+                    // trace waits on the listener's lock and the disk.
+                    Tracing.TraceLineDeferred(held
                         ? "MicFrameHold: this computer's microphone is held from the radio, because "
                           + reason + "; capture and receive audio carry on"
                         : "MicFrameHold: the microphone hold is lifted; this computer's microphone reaches the radio again",
