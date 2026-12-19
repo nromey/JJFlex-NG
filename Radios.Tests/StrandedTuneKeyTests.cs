@@ -2272,6 +2272,59 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>
+    /// Repair round 9, repair 2 (Codex's stranded recheck 8): the automatic
+    /// unkey refused for contention alone (a report part-way through its
+    /// dispatch when it was admitted) is asked again within its deadline. The
+    /// reader then finishes dispatching an unchanged whole TUNE line and lets
+    /// the gate go: the next attempt asks the whole question again and sends
+    /// exactly one forced off, and the radio's READY says it took, once.
+    /// </summary>
+    [Fact]
+    public void Review8_ContentionThenAFreeGateSendsExactlyOneAutomaticOff()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Assert.Single(_unkeying);                             // control: its source confirmed
+        var transport = _c.F.Vendor.Transport;
+        using var holding = new System.Threading.ManualResetEventSlim();
+        using var contended = new System.Threading.ManualResetEventSlim();
+        var reader = System.Threading.Tasks.Task.Run(() =>
+        {
+            lock (transport.ConnectionSync)
+            {
+                holding.Set();
+                Assert.True(contended.Wait(TimeSpan.FromSeconds(10)), "the reader was never released");
+                Interlock("TRANSMITTING", Ours, "TUNE");      // the same key, unchanged, a whole line
+            }
+        });
+        System.Threading.Tasks.Task? drain = null;
+        try
+        {
+            Assert.True(holding.Wait(TimeSpan.FromSeconds(10)), "control: the reader holds the dispatch gate");
+            drain = System.Threading.Tasks.Task.Run(Drain);
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (Rig.StrandedUnkeyContentions == 0 && DateTime.UtcNow < until) System.Threading.Thread.Sleep(5);
+            Assert.True(Rig.StrandedUnkeyContentions > 0, "reached: the automatic unkey was refused for contention");
+            Assert.Equal(0, Sent("transmit tune 0"));
+        }
+        finally
+        {
+            contended.Set();
+            Assert.True(reader.Wait(TimeSpan.FromSeconds(10)), "the reader did not finish");
+            Assert.True(drain?.Wait(TimeSpan.FromSeconds(10)) ?? true, "the queue did not drain");
+        }
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));             // asked again, and once
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        TheRadioLetsGo();
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+        _unkeyBounds.Single()();                             // its deadline, late: nothing more
+        Assert.Equal(new[] { (episode, true) }, _unkeyed);
+        Assert.Equal(1, Sent("transmit tune 0"));
+    }
+
+    /// <summary>
     /// Codex's replay (stranded recheck 8, the blocker): the automatic unkey is
     /// admitted while an earlier write holds the transport's write gate. Round 8
     /// took the reader's dispatch gate before the write and held it while the

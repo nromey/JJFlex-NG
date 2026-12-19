@@ -173,6 +173,35 @@ public partial class FlexBase
         /// <summary>Its unkey's outcome told; true only for the one call that tells it.</summary>
         public bool TakeUnkeyOutcome() => Interlocked.Exchange(ref _unkeyOutcomeTold, 1) == 0;
 
+        /// <summary>Its unkey's outcome has been told.</summary>
+        public bool UnkeyOutcomeTold => Volatile.Read(ref _unkeyOutcomeTold) != 0;
+
+        private long _unkeyTakenAt;
+
+        /// <summary>When its automatic unkey was taken, for its retries' deadline (repair round 9).</summary>
+        public void NoteUnkeyTakenNow() => Interlocked.Exchange(ref _unkeyTakenAt, System.Diagnostics.Stopwatch.GetTimestamp());
+
+        /// <summary>How long since its automatic unkey was taken; the bound's own length when it never was.</summary>
+        public TimeSpan SinceUnkeyTaken
+        {
+            get
+            {
+                long at = Interlocked.Read(ref _unkeyTakenAt);
+                return at == 0 ? TimeSpan.FromMilliseconds(StrandedUnkeyBoundMs) : System.Diagnostics.Stopwatch.GetElapsedTime(at);
+            }
+        }
+
+        private int _unkeyRetryQueued, _unkeyAttempts;
+
+        /// <summary>Its automatic unkey's next attempt after contention is queued; true only for the call that queued it, so at most one is in flight (repair round 9).</summary>
+        public bool TakeUnkeyRetry() => Interlocked.Exchange(ref _unkeyRetryQueued, 1) == 0;
+
+        /// <summary>That attempt has run, or was dropped: another may be queued.</summary>
+        public void UnkeyRetryRan() => Interlocked.Exchange(ref _unkeyRetryQueued, 0);
+
+        /// <summary>One more attempt of its automatic unkey's write; the attempt's number.</summary>
+        public int NoteUnkeyAttempt() => Interlocked.Increment(ref _unkeyAttempts);
+
         /// <summary>The unkey's bound, while it runs.</summary>
         public IDisposable? UnkeyBound { get; set; }
 
@@ -1079,6 +1108,7 @@ public partial class FlexBase
             return;
         }
         if (!stranded.TakeUnkey()) return;
+        stranded.NoteUnkeyTakenNow();
         stranded.TuneWritesAskedAtUnkey = Interlocked.Read(ref _tuneWriteGen);
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": our own key is stranded, source TUNE confirmed;"
             + " JJ Flexible unkeys it by itself with the Stop's forced tune off (J1)", TraceLevel.Warning);
@@ -1209,6 +1239,7 @@ public partial class FlexBase
         bool written;
         string hold;
         string? contention;
+        int attempt = stranded.NoteUnkeyAttempt();
         using (var reports = CommandWritePin.HoldReportsAtTheBytes())
         {
             written = OwnTuneOff(radio, stranded.Connection ?? radio.CurrentCommandConnection, "automatic unkey of stranded episode "
@@ -1220,10 +1251,16 @@ public partial class FlexBase
                     : "the radio's reports were held from its admission, with the write gate free: ")
                 + (reports.HeldAtTheBytes ? "held at its bytes" : contention != null ? "a report was being dispatched" : "not reached");
         }
-        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen + ") was "
-            + (written ? "written" : "NOT sent" + (contention != null ? " - " + contention : "") + "; nothing is owed") + " (" + hold + ")",
-            TraceLevel.Info);
-        if (!written) return;
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen + ", attempt "
+            + attempt + ") was " + (written ? "written" : "NOT sent" + (contention != null ? " - " + contention : "") + "; nothing is owed")
+            + " (" + hold + ")", TraceLevel.Info);
+        if (!written)
+        {
+            // Refused for contention alone (a report being dispatched), it is
+            // asked again within the episode's deadline (repair round 9).
+            if (contention != null) RetryStrandedUnkeyAfterContention(stranded, gen, tuneOffFor, asked);
+            return;
+        }
         // Whether the radio's READY came first or comes later (repair round 7).
         stranded.NoteUnkeyWritten();
         TellStrandedUnkeyTookIfBoth(stranded);
@@ -1240,6 +1277,78 @@ public partial class FlexBase
         if (!stranded.UnkeyWritten || !stranded.LetGo || !stranded.TakeUnkeyOutcome()) return;
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey took", TraceLevel.Info);
         RaiseTuneKeyStrandedUnkeyed(stranded.Episode, took: true);
+    }
+
+    /// <summary>The automatic unkey's writes refused for contention alone (repair round 9). For tests.</summary>
+    internal int StrandedUnkeyContentions => Volatile.Read(ref _strandedUnkeyContentions);
+    private int _strandedUnkeyContentions;
+
+    /// <summary>Why the automatic unkey is not asked again after contention; null when it may be: its outcome not yet told, inside its deadline, still the stranded key, and no tune write of ours asked since.</summary>
+    private string? StrandedUnkeyRetryRefused(StrandedTuneKey stranded, long gen)
+    {
+        if (stranded.UnkeyOutcomeTold) return "its outcome is already told";
+        if (stranded.SinceUnkeyTaken.TotalMilliseconds >= StrandedUnkeyBoundMs) return "its " + StrandedUnkeyBoundMs + " ms deadline has passed";
+        if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) return "it is no longer the stranded key";
+        if (Interlocked.Read(ref _tuneWriteGen) != gen) return "a tune write of ours was asked since";
+        return null;
+    }
+
+    /// <summary>
+    /// The automatic unkey's write was refused for contention alone: a report
+    /// was being dispatched when it was admitted, or at its bytes (repair
+    /// round 9). That is not an answer about the key, so the same episode's
+    /// off is queued again, the same write, asking the whole question again,
+    /// until its deadline. At most one attempt is in flight, and an attempt
+    /// runs only after the last one sent nothing, so the wire never carries
+    /// two of its offs. Its deadline and its "did not take" are unchanged.
+    /// </summary>
+    private void RetryStrandedUnkeyAfterContention(StrandedTuneKey stranded, long gen, OwnKey? tuneOffFor, long asked)
+    {
+        Interlocked.Increment(ref _strandedUnkeyContentions);
+        string? why = StrandedUnkeyRetryRefused(stranded, gen);
+        if (why != null)
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey is not asked again - " + why, TraceLevel.Info);
+            return;
+        }
+        if (!stranded.TakeUnkeyRetry()) return;
+        bool queued = false;
+        try
+        {
+            queued = q != null && q.Enqueue((FunctionDel)(() => RunStrandedUnkeyRetry(stranded, gen, tuneOffFor, asked)), "StrandedTuneUnkeyRetry",
+                () =>
+                {
+                    stranded.UnkeyRetryRan();
+                    StrandedUnkeyDidNotTake(stranded, "the command queue dropped its retry when it closed");
+                });
+        }
+        catch (Exception ex) { Tracing.TraceLine("StrandedTune: the unkey's retry could not be queued - " + ex.Message, TraceLevel.Error); }
+        if (!queued)
+        {
+            stranded.UnkeyRetryRan();
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's retry was not queued; its deadline still runs",
+                TraceLevel.Info);
+            return;
+        }
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey is asked again after contention ("
+            + stranded.SinceUnkeyTaken.TotalMilliseconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+            + " ms since it was taken)", TraceLevel.Info);
+    }
+
+    /// <summary>The automatic unkey asked again after contention, on the command queue, holding the tune write lock as its first write did (repair round 9).</summary>
+    private void RunStrandedUnkeyRetry(StrandedTuneKey stranded, long gen, OwnKey? tuneOffFor, long asked)
+    {
+        stranded.UnkeyRetryRan();
+        lock (_tuneWriteGate)
+        {
+            string? why = StrandedUnkeyRetryRefused(stranded, gen);
+            if (why != null)
+            {
+                Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's retry sent nothing - " + why, TraceLevel.Info);
+                return;
+            }
+            StrandedUnkeyOff(stranded, stranded.Radio, gen, tuneOffFor, asked);
+        }
     }
 
     private void StrandedUnkeyBoundReached(StrandedTuneKey stranded)
