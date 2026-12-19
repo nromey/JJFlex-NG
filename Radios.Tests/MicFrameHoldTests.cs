@@ -1,9 +1,13 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Flex.Smoothlake.FlexLib;
 using JJPortaudio;
+using JJTrace;
 using Xunit;
 
 namespace Radios.Tests;
@@ -137,20 +141,11 @@ public sealed class MicFrameHoldTests : IDisposable
         using var s = new Station();
         int testThread = Environment.CurrentManagedThreadId;
 
-        int SendOnAnotherThread()
-        {
-            int bytes = -1;
-            var audio = new System.Threading.Thread(() => bytes = s.SendAndCount(5));
-            audio.Start();
-            audio.Join();
-            return bytes;
-        }
-
         FlexBase.NoteTransmitRefusalMayHaveChanged();
-        Assert.Equal(0, SendOnAnotherThread());                   // held: no callsign
+        Assert.Equal(0, SendOnAnotherThread(s));                  // held: no callsign
         s.Call = FakeCall;
         FlexBase.NoteTransmitRefusalMayHaveChanged();
-        Assert.Equal(5 * Frame.Length, SendOnAnotherThread());    // admitted: the notice's reading reached the send
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // admitted: the notice's reading reached the send
 
         Assert.Equal(3, s.CallsignReads);                         // handed in, then two notices; no read per send
         Assert.All(s.ReadThreads, t => Assert.Equal(testThread, t));
@@ -237,6 +232,248 @@ public sealed class MicFrameHoldTests : IDisposable
         Assert.Equal(5 * Frame.Length, s.SendAndCount(5));  // the later reading stands: admitted
     }
 
+    // ── While a reading is in progress (#1407, repair 1) ────────────────
+    //
+    // The operator has already changed when the notice runs, so the last
+    // reading's permit no longer describes them. Each test stretches the
+    // reading with a ManualResetEventSlim inside the source, sends frames from
+    // ANOTHER thread while it waits, and counts them at the real send.
+
+    [Fact]
+    public void A_change_to_a_missing_callsign_holds_every_frame_while_its_reading_is_still_in_progress()
+    {
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // positive control: the permit admits
+
+        s.Call = "";   // the operator list has committed a blank operator
+        using var reading = new WaitingReading(s, answer: () => "");
+        Assert.Equal(0, SendOnAnotherThread(s));                  // pending: the old permit no longer stands
+        reading.Finish();
+        Assert.Equal(0, SendOnAnotherThread(s));                  // and the completed reading holds
+    }
+
+    [Fact]
+    public void A_later_valid_reading_releases_the_microphone_once_it_is_kept()
+    {
+        using var s = new Station();
+        Assert.Equal(0, SendOnAnotherThread(s));                  // no callsign: held
+
+        s.Call = FakeCall;
+        using var reading = new WaitingReading(s, answer: () => FakeCall);
+        Assert.Equal(0, SendOnAnotherThread(s));                  // still held while it is read
+        reading.Finish();
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // kept: released, no other step
+    }
+
+    [Fact]
+    public void A_newer_missing_reading_overtaking_an_older_valid_one_holds_every_frame_while_frames_flow()
+    {
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // positive control: the permit admits
+
+        // The older notice's reading saw a callsign and is slow to return; the
+        // operator then changes to a blank one and that notice reads at once.
+        using var older = new WaitingReading(s, answer: () => FakeCall);
+        Assert.Equal(0, SendOnAnotherThread(s));                  // the older reading is pending: held
+        s.Call = "";
+        FlexBase.NoteTransmitRefusalMayHaveChanged();             // the newer reading completes first
+        Assert.Equal(0, SendOnAnotherThread(s));
+        older.Finish();                                           // the older permit arrives last...
+        Assert.Equal(0, SendOnAnotherThread(s));                  // ...and is never kept
+        Assert.Equal(3, s.CallsignReads);                         // positive control: handed in, older, newer
+    }
+
+    [Fact]
+    public void A_failing_reading_whose_warning_listener_blocks_holds_and_never_waits_on_it()
+    {
+        using var tracing = new TracingOnScope();
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // positive control: the permit admits
+
+        using var listener = new BlockingTraceListener();
+        Trace.Listeners.Add(listener);
+        try
+        {
+            // Positive control: the listener really holds a direct warning from
+            // the thread it watches (the doors' route still writes directly).
+            var control = new Thread(() => FlexBase.CallsignMissing(() => throw new InvalidOperationException("control")))
+                { IsBackground = true };
+            listener.Watch(control);
+            control.Start();
+            Assert.True(listener.WaitEntered(TimeSpan.FromSeconds(10)), "positive control: the listener saw the direct warning");
+            Assert.False(control.Join(200), "positive control: the direct warning is held by the listener");
+            listener.Release();
+            Assert.True(control.Join(TimeSpan.FromSeconds(10)));
+            listener.Reset();
+
+            s.OnRead = n => throw new ArgumentOutOfRangeException("index", "the list changed under the read");
+            var notice = new Thread(FlexBase.NoteTransmitRefusalMayHaveChanged) { IsBackground = true };
+            listener.Watch(notice);
+            notice.Start();
+            bool returned = notice.Join(TimeSpan.FromSeconds(2));
+            Assert.Equal(0, SendOnAnotherThread(s));              // held, whether or not the notice has returned
+            listener.Release();
+            Assert.True(returned, "the notice waited on the trace listener: the hold's warning is written directly");
+            Assert.False(listener.Entered, "the notice's thread reached the listener");
+            Assert.True(notice.Join(TimeSpan.FromSeconds(10)));
+            Assert.Equal(0, SendOnAnotherThread(s));
+        }
+        finally
+        {
+            listener.Release();
+            Trace.Listeners.Remove(listener);
+        }
+    }
+
+    [Fact]
+    public void A_failing_reading_whose_warning_listener_throws_holds_and_the_notice_does_not_throw()
+    {
+        using var tracing = new TracingOnScope();
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // positive control: the permit admits
+
+        using var listener = new ThrowingTraceListener(Environment.CurrentManagedThreadId);
+        Trace.Listeners.Add(listener);
+        try
+        {
+            // Positive control: the listener really throws out of a direct
+            // warning on this thread.
+            Assert.Throws<InvalidOperationException>(() =>
+                FlexBase.CallsignMissing(() => throw new InvalidOperationException("control")));
+
+            s.OnRead = n => throw new ArgumentOutOfRangeException("index", "the list changed under the read");
+            var thrown = Record.Exception(FlexBase.NoteTransmitRefusalMayHaveChanged);
+            Assert.Equal(0, SendOnAnotherThread(s));              // the old permit is gone
+            Assert.Null(thrown);
+        }
+        finally { Trace.Listeners.Remove(listener); }
+    }
+
+    [Fact]
+    public void Control_with_the_check_off_frames_still_flow_while_a_reading_is_in_progress()
+    {
+        FlexBase.CallsignCheckOn = false;   // the ruled default (#1306); the scope puts it back
+        using var s = new Station(FakeCall);
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));
+
+        s.Call = "";
+        using var reading = new WaitingReading(s, answer: () => "");
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));   // pending, but the check is off
+        reading.Finish();
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));
+    }
+
+    [Fact]
+    public void Control_with_no_rig_provider_frames_still_flow_while_a_reading_is_in_progress()
+    {
+        // The unconfigured or test rig's exemption: the gate is not installed.
+        using var bare = new Station(provider: false);
+        using var s = new Station(FakeCall);                       // supplies the source the reading waits in
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(bare));
+
+        using var reading = new WaitingReading(s, answer: () => "");
+        Assert.Equal(0, SendOnAnotherThread(s));                   // positive control: an installed gate holds
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(bare)); // the bare rig is not held
+        reading.Finish();
+    }
+
+    [Fact]
+    public void Control_a_frame_carrying_the_test_tone_flows_while_a_reading_is_in_progress()
+    {
+        // The injected-source exemption (#1385): the tone passes its own door.
+        using var s = new Station(FakeCall);
+        using var reading = new WaitingReading(s, answer: () => "");
+        Assert.Equal(0, SendOnAnotherThread(s));                   // positive control: the microphone is held
+        s.Tone.Start();
+        Assert.True(s.Tone.Engaged, "positive control: the tone engaged");
+        Assert.Equal(5 * Frame.Length, SendOnAnotherThread(s));
+        s.Tone.Stop();
+        reading.Finish();
+    }
+
+    /// <summary>The audio callback's thread: the production send, from a
+    /// thread that is neither the test's nor the notice's.</summary>
+    private static int SendOnAnotherThread(MicHoldStation s, int frames = 5)
+    {
+        int bytes = -1;
+        var audio = new Thread(() => bytes = s.SendAndCount(frames)) { IsBackground = true };
+        audio.Start();
+        Assert.True(audio.Join(TimeSpan.FromSeconds(10)), "the send did not return");
+        return bytes;
+    }
+
+    /// <summary>
+    /// A notice raised on its own thread whose callsign reading waits inside
+    /// the source until <see cref="Finish"/>, then answers. Constructing it
+    /// returns only once the reading has started and is waiting.
+    /// </summary>
+    private sealed class WaitingReading : IDisposable
+    {
+        private readonly ManualResetEventSlim _entered = new(false);
+        private readonly ManualResetEventSlim _release = new(false);
+        private readonly Thread _notice;
+
+        internal WaitingReading(Station s, Func<string> answer)
+        {
+            int waitOn = s.CallsignReads + 1;
+            Func<int, string>? earlier = s.OnRead;
+            s.OnRead = n =>
+            {
+                if (n != waitOn) return earlier != null ? earlier(n) : s.Call;
+                _entered.Set();
+                _release.Wait(TimeSpan.FromSeconds(15));
+                return answer();
+            };
+            _notice = new Thread(FlexBase.NoteTransmitRefusalMayHaveChanged) { IsBackground = true };
+            _notice.Start();
+            Assert.True(_entered.Wait(TimeSpan.FromSeconds(10)), "positive control: the reading started and is waiting");
+            Assert.False(_notice.Join(50), "positive control: the notice is still in its reading");
+        }
+
+        internal void Finish()
+        {
+            _release.Set();
+            Assert.True(_notice.Join(TimeSpan.FromSeconds(10)), "the notice did not finish");
+        }
+
+        public void Dispose()
+        {
+            _release.Set();
+            _notice.Join(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    /// <summary>Tracing on at Verbose for one test, put back after.</summary>
+    private sealed class TracingOnScope : IDisposable
+    {
+        private readonly bool _onWas = Tracing.On;
+        private readonly TraceLevel _levelWas = Tracing.TheSwitch.Level;
+        internal TracingOnScope()
+        {
+            Tracing.On = true;
+            Tracing.TheSwitch.Level = TraceLevel.Verbose;
+        }
+        public void Dispose()
+        {
+            Tracing.On = _onWas;
+            Tracing.TheSwitch.Level = _levelWas;
+        }
+    }
+
+    /// <summary>A listener that throws on the callsign gate's warning, only on
+    /// the one thread it watches, so every other line passes.</summary>
+    private sealed class ThrowingTraceListener(int watched) : TraceListener
+    {
+        public override void Write(string? message) => Throw(message);
+        public override void WriteLine(string? message) => Throw(message);
+        private void Throw(string? message)
+        {
+            if (Environment.CurrentManagedThreadId == watched && message != null
+                && message.Contains("CallsignGate:", StringComparison.Ordinal))
+                throw new InvalidOperationException("the trace listener failed");
+        }
+    }
+
     // ── Only the microphone's frames ────────────────────────────────────
 
     [Fact]
@@ -318,13 +555,63 @@ public sealed class MicFrameHoldTests : IDisposable
     {
         // #1407: the same reading the doors use, handed in right after the
         // list is built, so every notice the list raises can read it.
-        string globals = Source("globals.vb");
-        int built = globals.IndexOf("Operators = New PersonalData(BaseConfigDir)", StringComparison.Ordinal);
-        int handed = globals.IndexOf("Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign", StringComparison.Ordinal);
-        Assert.True(built > 0, "positive control: the operator list is built in globals.vb");
-        Assert.True(handed > built, "the callsign source must be handed in after the operator list exists");
-        Assert.Equal(1, Regex.Matches(globals, @"MicHoldCallsignSource\s*=").Count);
+        //
+        // Read as CODE, not text (repair 1): comment lines and trailing
+        // comments are dropped first, so a commented-out assignment is not an
+        // assignment, and the assignment must be the very next statement after
+        // the list is built, at the same indent, so no If, Return or Exit can
+        // sit between them and make it unreachable or conditional.
+        string[] code = VbCodeLines(Source("globals.vb"));
+        int built = Array.FindIndex(code, l => l.Trim() == "Operators = New PersonalData(BaseConfigDir)");
+        Assert.True(built >= 0, "positive control: the operator list is built in globals.vb");
+        Assert.True(built + 1 < code.Length);
+        string next = code[built + 1];
+        Assert.Equal("Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign", next.Trim());
+        Assert.Equal(Indent(code[built]), Indent(next));
+        Assert.Equal(1, code.Count(l => Regex.IsMatch(l, @"MicHoldCallsignSource\s*=")));
     }
+
+    [Fact]
+    public void Control_the_startup_pin_rejects_a_commented_out_or_conditional_assignment()
+    {
+        // The reader above, on three shapes of the same lines: only the first is wired.
+        const string built = "        Operators = New PersonalData(BaseConfigDir)\n";
+        const string handed = "Radios.FlexBase.MicHoldCallsignSource = AddressOf currentOperatorCallsign";
+        Assert.True(Wired(built + "        ' a comment\n\n        " + handed + " ' trailing\n"));
+        Assert.False(Wired(built + "        ' " + handed + "\n        Foo()\n"));
+        Assert.False(Wired(built + "        If False Then\n            " + handed + "\n        End If\n"));
+
+        static bool Wired(string vb)
+        {
+            string[] code = VbCodeLines(vb);
+            int at = Array.FindIndex(code, l => l.Trim() == "Operators = New PersonalData(BaseConfigDir)");
+            return at >= 0 && at + 1 < code.Length
+                && code[at + 1].Trim() == handed && Indent(code[at]) == Indent(code[at + 1]);
+        }
+    }
+
+    /// <summary>VB source as its statements' lines: comment lines and blank
+    /// lines dropped, and a trailing <c>'</c> comment cut, outside string
+    /// literals.</summary>
+    private static string[] VbCodeLines(string vb)
+    {
+        var lines = new System.Collections.Generic.List<string>();
+        foreach (string raw in vb.Replace("\r\n", "\n").Split('\n'))
+        {
+            bool inString = false;
+            int cut = raw.Length;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                if (raw[i] == '"') inString = !inString;
+                else if (raw[i] == '\'' && !inString) { cut = i; break; }
+            }
+            string line = raw.Substring(0, cut).TrimEnd();
+            if (line.Trim().Length > 0) lines.Add(line);
+        }
+        return lines.ToArray();
+    }
+
+    private static int Indent(string line) => line.Length - line.TrimStart().Length;
 
     [Fact]
     public void The_hold_itself_never_asks_the_operator_list_or_the_rigs_provider_for_the_callsign()
@@ -342,14 +629,35 @@ public sealed class MicFrameHoldTests : IDisposable
     [Fact]
     public void The_Fix_tools_quiet_callsign_question_refuses_when_it_cannot_be_answered()
     {
-        // #1407: its catch said "a callsign is present", the sending side.
-        // OperatorCallsignMissing does not throw today, so no behaviour test
-        // can reach this catch; the line is pinned instead.
+        // #1407: its catch said "a callsign is present", the sending side. The
+        // line is pinned here; the next test reaches the catch in behaviour,
+        // because OperatorCallsignMissing CAN throw (its warning is direct).
         string fixer = Source("Radios", "ChainChecks", "FixerTransmitAudioBoundary.cs");
         Match quiet = Regex.Match(fixer, @"private static bool CallsignMissingSilently\(FlexBase rig\)\s*\{(?<body>.*?)\n        \}", RegexOptions.Singleline);
         Assert.True(quiet.Success, "positive control: CallsignMissingSilently was found");
         string body = Regex.Replace(quiet.Groups["body"].Value, @"//[^\n]*", "");
         Assert.Contains("try { return rig.OperatorCallsignMissing; } catch { return true; }", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_Fix_tools_quiet_callsign_question_is_reached_and_refuses_when_the_warning_throws()
+    {
+        using var tracing = new TracingOnScope();
+        using var s = new Station(FakeCall);
+        var quiet = typeof(Radios.ChainChecks.FixerTransmitAudioBoundary)
+            .GetMethod("CallsignMissingSilently", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Assert.False((bool)quiet.Invoke(null, new object[] { s.Rig })!);   // positive control: a callsign is present
+
+        using var listener = new ThrowingTraceListener(Environment.CurrentManagedThreadId);
+        Trace.Listeners.Add(listener);
+        try
+        {
+            s.OnRead = n => throw new ArgumentOutOfRangeException("index", "the list changed under the read");
+            // Positive control: the property itself throws, so the catch is reached.
+            Assert.Throws<InvalidOperationException>(() => s.Rig.OperatorCallsignMissing);
+            Assert.True((bool)quiet.Invoke(null, new object[] { s.Rig })!);
+        }
+        finally { Trace.Listeners.Remove(listener); }
     }
 
     [Fact]

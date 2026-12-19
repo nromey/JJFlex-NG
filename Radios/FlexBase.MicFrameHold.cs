@@ -59,7 +59,11 @@ namespace Radios
     /// not", for the audio thread to read. Every way that read can fail reads
     /// as missing, so the hold fails toward holding the microphone, never
     /// toward sending it: no source handed in, a source that throws, and no
-    /// notice yet.
+    /// notice yet. And a reading in progress holds too: the notice marks its
+    /// reading pending before it reads or traces anything, and only the newest
+    /// reading, once kept, can give permission, so a read that is slow,
+    /// stalls on its warning, or throws never lets the previous operator's
+    /// permit carry on meanwhile.
     /// </para>
     /// </remarks>
     public partial class FlexBase
@@ -84,10 +88,27 @@ namespace Radios
         /// again (<see cref="NoteCallsignCheckChanged"/>).</remarks>
         public static void NoteTransmitRefusalMayHaveChanged()
         {
-            // The reading first, the counter after: a frame that sees the new
-            // count must find the new reading already in place.
-            TakeCallsignReading();
+            // Pending FIRST, before the source is called and before anything is
+            // traced (#1407): the operator has already changed when this runs,
+            // so the last reading's permit no longer describes them. A reading
+            // outstanding is held, so a reading that is slow, stalls, or throws
+            // can never leave the previous operator's permit in force while it
+            // runs. Then the counter, so every rig's next frame works the hold
+            // out again and sees the pending reading.
+            int reading = Interlocked.Increment(ref _callsignReadingsStarted);
             Interlocked.Increment(ref _transmitRefusalNotices);
+            bool missing = true;   // anything that escapes the reading reads as missing
+            try
+            {
+                missing = CallsignMissingForTheHold();
+            }
+            finally
+            {
+                // Kept only if it is the newest reading to complete; a permit
+                // only counts while no newer reading is outstanding (MicHoldReason).
+                KeepCallsignReading(reading, missing);
+                Interlocked.Increment(ref _transmitRefusalNotices);
+            }
         }
 
         /// <summary>The check's switch moved: work the hold out again, with the
@@ -121,30 +142,58 @@ namespace Radios
             }
         }
 
-        // What the last reading found. Starts missing: before any reading the
-        // hold holds, the safe side.
+        // What the last kept reading found. Starts missing: before any reading
+        // the hold holds, the safe side.
         private static volatile bool _operatorCallsignMissingAtLastNotice = true;
 
-        // Readings are numbered as they start, and only a reading newer than the
+        // Readings are numbered as they START, and only a reading newer than the
         // one in place is kept, so a slow reading that finishes after a later
-        // one can never put back the older answer.
+        // one can never put back the older answer. Ints, so the audio thread's
+        // read is one plain atomic load on either architecture; compared by
+        // difference, so a wrap after two billion notices changes nothing.
         private static readonly object _callsignReadingGate = new object();
-        private static long _callsignReadingsStarted;
-        private static long _callsignReadingKept;
+        private static int _callsignReadingsStarted;
+        private static int _callsignReadingKept;
 
-        private static void TakeCallsignReading()
+        /// <summary>
+        /// True while a reading has started and the newest one to start has not
+        /// been kept: the operator has changed and what they are allowed is not
+        /// yet known, so the hold holds (#1407). Two volatile reads; no lock and
+        /// no list, because the audio thread asks it.
+        /// </summary>
+        /// <remarks>Started is read first: a reading that starts after it is
+        /// read is the next frame's business, because its notice moves the
+        /// counter <see cref="MicFrameHeld"/> read before asking.</remarks>
+        private static bool CallsignReadingPending
         {
-            long reading = Interlocked.Increment(ref _callsignReadingsStarted);
+            get
+            {
+                int started = Volatile.Read(ref _callsignReadingsStarted);
+                return started != Volatile.Read(ref _callsignReadingKept);
+            }
+        }
+
+        /// <summary>The reading itself, on the notice's thread. No source reads
+        /// as missing (the hold's safe side), unlike the doors'
+        /// <c>CallsignMissing(null)</c>, which means "not installed"; a source
+        /// that throws reads as missing too, and its warning is DEFERRED, so a
+        /// stalled or throwing trace listener cannot hold this thread up or
+        /// unwind it before the reading is kept.</summary>
+        private static bool CallsignMissingForTheHold()
+        {
             Func<string>? source = MicHoldCallsignSource;
-            // No source reads as missing (the hold's safe side), unlike the
-            // doors' CallsignMissing(null), which means "not installed"; a
-            // source that throws reads as missing there too.
-            bool missing = source == null || CallsignMissing(source);
+            return source == null || CallsignMissing(source, deferTheWarning: true);
+        }
+
+        private static void KeepCallsignReading(int reading, bool missing)
+        {
             lock (_callsignReadingGate)
             {
-                if (reading <= _callsignReadingKept) return;
-                _callsignReadingKept = reading;
+                if (unchecked(reading - _callsignReadingKept) <= 0) return;   // an older reading finishing late
+                // The answer before the ticket: a frame that sees this ticket
+                // kept finds this answer, or a newer one, beside it.
                 _operatorCallsignMissingAtLastNotice = missing;
+                Volatile.Write(ref _callsignReadingKept, reading);
             }
         }
 
@@ -167,8 +216,13 @@ namespace Radios
             // The same question as OperatorCallsignMissing, answered from the
             // last notice's reading instead of the operator list (#1407): the
             // switch, then whether this rig's gate is installed at all (a
-            // delegate field read, never invoked here), then the reading.
-            if (CallsignCheckOn && Callouts?.GetOperatorCallsign != null && _operatorCallsignMissingAtLastNotice)
+            // delegate field read, never invoked here), then the reading. A
+            // reading still outstanding holds: only the newest reading, once
+            // kept, can give permission.
+            if (!CallsignCheckOn || Callouts?.GetOperatorCallsign == null) return null;
+            if (CallsignReadingPending)
+                return "the operator has changed and their callsign is still being read, and the callsign check is on";
+            if (_operatorCallsignMissingAtLastNotice)
                 return "no operator callsign is entered and the callsign check is on";
             return null;
         }
