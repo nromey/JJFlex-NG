@@ -111,9 +111,113 @@ namespace Radios
             if (radio.IsWan) return radio.PublicUdpPort;
             Radio? source = PortReportSourceFor(radio, bankedWan);
             if (source == null) return 0;
-            RadioPortReport report = RadioPortReport.FromRadio(source);
-            AdvertisedPortPair pair = source.IsPortForwardOn ? report.Manual : report.Upnp;
+            AdvertisedPortPair pair = ReachablePairOf(source);
             return pair.IsUsable ? pair.UdpPort : 0;
+        }
+
+        /// <summary>
+        /// The pair a source object says the radio is reachable on: the
+        /// manual pair when that SAME object's forwarding flag is on, the UPnP
+        /// pair when it is not, read through <see cref="RadioPortReport.FromRadio"/>.
+        /// The one pair rule behind both <see cref="ReachableUdpPortFor"/> and
+        /// <see cref="ReachablePortsFor"/>.
+        /// </summary>
+        private static AdvertisedPortPair ReachablePairOf(Radio source)
+        {
+            RadioPortReport report = RadioPortReport.FromRadio(source);
+            return source.IsPortForwardOn ? report.Manual : report.Upnp;
+        }
+
+        /// <summary>
+        /// What the Settings Network tab may say about a way in from the
+        /// internet for the connected radio (#1065, repair 2): ONE decision.
+        /// The forwarding flag, the TCP port and the UDP port all come from
+        /// the SAME source object and the same usable pair, and the answer
+        /// says how fresh that evidence is. The tab reads only this.
+        /// </summary>
+        /// <param name="radio">The connected radio object.</param>
+        /// <param name="bankedWan">The WAN bank's SmartLink object for the
+        /// same serial (<see cref="findWanEntry"/>), or null when the bank
+        /// holds none.</param>
+        /// <param name="bankedCurrent">Whether the list that wrote that bank
+        /// entry is still the session's current knowledge
+        /// (<see cref="RigData.StillCurrent"/>), as
+        /// <see cref="findCurrentWanRadio"/> asks it.</param>
+        /// <remarks>
+        /// <para><b>Why the round 1 readout was not enough.</b> The tab took
+        /// the forwarding flag and TCP from the connected object and UDP from
+        /// <see cref="ReachableUdpPortFor"/>, which may read the bank instead.
+        /// A local radio no list had yet described, with a current bank entry
+        /// holding a forwarded pair, therefore read "SmartLink does not see a
+        /// forwarded port" beside the bank's UDP port. And a local radio a
+        /// list HAD described keeps that list's <c>AdvertisedPorts</c> and
+        /// flag after a fresh list omits it (the ghost sweep removes only
+        /// SmartLink objects), so the tab still said "SmartLink sees a
+        /// forwarded port" while the current list said the radio was gone.
+        /// A local object's <c>AdvertisedPorts</c> is therefore never a
+        /// freshness check; only the bank's sighting is.</para>
+        /// <para><b>The rules.</b></para>
+        /// <list type="bullet">
+        /// <item>No radio: <see cref="ReachabilityEvidence.Unknown"/>.</item>
+        /// <item>A SmartLink connection: the connected object, with FlexLib's
+        /// own kept pair exactly as before (the connection diagnostic reads
+        /// the same fields; its range is not checked here, as before).
+        /// Current when the bank's entry for the radio is current, otherwise
+        /// last reported.</item>
+        /// <item>A local connection, when the bank holds a SmartLink object
+        /// for the radio: that object, current or last reported by its
+        /// sighting. The bank's object is preferred over the local object's
+        /// copied fields because only the bank knows whether its list is
+        /// still current.</item>
+        /// <item>A local connection a list once described, with nothing in
+        /// the bank: the local object's copied fields, last reported, never
+        /// current.</item>
+        /// <item>A local connection nothing ever described: unknown. Its UDP
+        /// field answers 4991 whatever it holds and is never read.</item>
+        /// </list>
+        /// <para>Outside the SmartLink connection, a pair is named only when
+        /// <see cref="AdvertisedPortPair.IsUsable"/> says the connect policy
+        /// would use it; otherwise both ports read 0, never one without the
+        /// other.</para>
+        /// </remarks>
+        internal static ReachablePorts ReachablePortsFor(Radio? radio, Radio? bankedWan, bool bankedCurrent)
+        {
+            if (radio == null) return ReachablePorts.None;
+            var freshness = bankedWan != null && bankedCurrent
+                ? ReachabilityEvidence.CurrentList
+                : ReachabilityEvidence.LastReported;
+
+            if (radio.IsWan)
+                return new ReachablePorts(freshness, radio.IsPortForwardOn, radio.PublicTlsPort, radio.PublicUdpPort);
+
+            Radio? source = bankedWan != null && (bankedWan.AdvertisedPorts != null || bankedWan.IsWan)
+                ? bankedWan
+                : radio.AdvertisedPorts != null ? radio : null;
+            if (source == null) return ReachablePorts.None;
+            if (!ReferenceEquals(source, bankedWan)) freshness = ReachabilityEvidence.LastReported;
+
+            AdvertisedPortPair pair = ReachablePairOf(source);
+            return pair.IsUsable
+                ? new ReachablePorts(freshness, source.IsPortForwardOn, pair.TlsPort, pair.UdpPort)
+                : new ReachablePorts(freshness, source.IsPortForwardOn, 0, 0);
+        }
+
+        /// <summary>
+        /// <see cref="ReachablePortsFor"/> for the connected radio, with the
+        /// bank's entry for its serial and whether that entry's list is still
+        /// current, read together. What the Settings Network tab reads, and
+        /// the only thing it reads for its forwarding and port sentences.
+        /// </summary>
+        public ReachablePorts RadioReachablePorts
+        {
+            get
+            {
+                var radio = theRadio;
+                if (radio == null) return ReachablePorts.None;
+                Radio? banked = findWanEntry(radio.Serial, out var sighting);
+                bool current = banked != null && sighting != null && sighting.StillCurrent();
+                return ReachablePortsFor(radio, banked, current);
+            }
         }
 
         /// <summary><see cref="ReachableUdpPortFor"/> for the connected radio,
@@ -128,5 +232,34 @@ namespace Radios
                 banked = findWanEntry(radio.Serial, out _);
             return ReachableUdpPortFor(radio, banked);
         }
+    }
+
+    /// <summary>How fresh the evidence behind <see cref="ReachablePorts"/> is.</summary>
+    public enum ReachabilityEvidence
+    {
+        /// <summary>Nothing describes the radio's way in: no SmartLink list
+        /// has ever been seen for it. The Network tab says nothing about
+        /// forwarding or ports.</summary>
+        Unknown = 0,
+        /// <summary>The account's current SmartLink list describes the radio.</summary>
+        CurrentList = 1,
+        /// <summary>A list described the radio once, but no current list
+        /// does: the session dropped, or a fresh list omitted it. The ports
+        /// are what was last reported, not what is true now.</summary>
+        LastReported = 2,
+    }
+
+    /// <summary>
+    /// The Network tab's one piece of evidence about a way in from the
+    /// internet (#1065, repair 2): the forwarding flag and the port pair, all
+    /// from one source object, and how fresh that object's list is. A port
+    /// that is not known reads 0. Built only by
+    /// <see cref="FlexBase.ReachablePortsFor"/>.
+    /// </summary>
+    public readonly record struct ReachablePorts(
+        ReachabilityEvidence Evidence, bool ForwardingOn, int TlsPort, int UdpPort)
+    {
+        /// <summary>No evidence: nothing known, nothing to say.</summary>
+        public static ReachablePorts None => new(ReachabilityEvidence.Unknown, false, 0, 0);
     }
 }

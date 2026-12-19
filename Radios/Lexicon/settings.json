@@ -721,6 +721,8 @@
   "settings.network.reachability.no_hole_punch_needed": "SmartLink does not need a hole-punch for this radio.",
   "settings.network.reachability.no_last_hole_punch": "The last connection did not use a hole-punch.",
   "settings.network.reachability.no_radio": "No radio is connected, so there is nothing to report yet.",
+  "_note_reachability_not_listed_now": "DRAFT (junk box batch 35 repair round 2, 2026-12-19, #1065): settings.network.reachability.not_listed_now is said on the Settings Network tab in place of the forwarding and port sentences when a SmartLink list described this radio once but no current list does (the session dropped, or a fresh list left the radio out). It replaces SmartLink sees or does not see a forwarded port, which would describe a list that is no longer current. Names no port. For Codex to word.",
+  "settings.network.reachability.not_listed_now": {"text": "SmartLink's current radio list does not describe this radio, so what it last reported about a way in from the internet may no longer be true.", "delivery": null},
   "settings.network.reachability.port_none": "none",
   "settings.network.reachability.public_ports": "From the internet the radio is reachable on TCP {tls} and UDP {udp}. If you did not forward those yourself, the router opened them by UPnP.",
   "settings.network.reachability.via_smartlink": "This connection is going through SmartLink.",

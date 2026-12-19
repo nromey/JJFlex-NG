@@ -1167,24 +1167,35 @@ namespace JJFlexWpf.Dialogs
                     : Lexicon.Get("settings.network.reachability.direct")
             };
 
-            if (_rig.RadioPortForwardActive)
+            // The forwarding and port sentences read ONE decision (#1065,
+            // repair 2): the flag and both ports from the same source object
+            // and the same pair, and how fresh that evidence is. Only a
+            // current list is said as what SmartLink sees now; evidence a
+            // current list no longer backs says only that, and a radio no
+            // list ever described gets no SmartLink sentence at all.
+            var reachable = _rig.RadioReachablePorts;
+            switch (reachable.Evidence)
             {
-                parts.Add(Lexicon.Get("settings.network.reachability.forward_seen"));
-            }
-            else
-            {
-                parts.Add(Lexicon.Get("settings.network.reachability.forward_not_seen"));
-            }
-
-            int tls = _rig.RadioPublicTlsPort;
-            int udp = _rig.RadioPublicUdpPort;
-            if (tls > 0 || udp > 0)
-            {
-                parts.Add(Lexicon.Get("settings.network.reachability.public_ports",
-                    ("tls", tls > 0 ? tls.ToString()
-                        : Lexicon.Get("settings.network.reachability.port_none")),
-                    ("udp", udp > 0 ? udp.ToString()
-                        : Lexicon.Get("settings.network.reachability.port_none"))));
+                case ReachabilityEvidence.CurrentList:
+                    parts.Add(reachable.ForwardingOn
+                        ? Lexicon.Get("settings.network.reachability.forward_seen")
+                        : Lexicon.Get("settings.network.reachability.forward_not_seen"));
+                    int tls = reachable.TlsPort;
+                    int udp = reachable.UdpPort;
+                    if (tls > 0 || udp > 0)
+                    {
+                        parts.Add(Lexicon.Get("settings.network.reachability.public_ports",
+                            ("tls", tls > 0 ? tls.ToString()
+                                : Lexicon.Get("settings.network.reachability.port_none")),
+                            ("udp", udp > 0 ? udp.ToString()
+                                : Lexicon.Get("settings.network.reachability.port_none"))));
+                    }
+                    break;
+                case ReachabilityEvidence.LastReported:
+                    parts.Add(Lexicon.Get("settings.network.reachability.not_listed_now"));
+                    break;
+                default:
+                    break;
             }
 
             if (_rig.ConnectedByHolePunch) // the method used, not the radio's flag (the tiers work)

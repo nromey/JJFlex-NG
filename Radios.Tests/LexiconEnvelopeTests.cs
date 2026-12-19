@@ -959,6 +959,10 @@ namespace Radios.Tests
                 "settings.network.port_name_udp_suggested",
                 "settings.network.port_help_suggested",
                 "settings.network.port_help_udp_copied",
+                // Junk box batch 35 repair round 2, #1065: the Network tab's
+                // sentence when no current SmartLink list describes the
+                // radio. DRAFT, for Codex to word.
+                "settings.network.reachability.not_listed_now",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",
