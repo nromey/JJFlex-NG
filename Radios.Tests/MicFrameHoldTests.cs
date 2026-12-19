@@ -675,6 +675,9 @@ public sealed class MicFrameHoldTests : IDisposable
         // Repair 2, the shapes Codex's recheck found passing: one block around
         // both lines, and an exit before both.
         Assert.False(Wired(method + "        If False Then\n    " + built + "            " + handed + "\n        End If\n    End Sub\n"));
+        Assert.False(Wired(method + "        If False Then\n" + built + "        " + handed + "\n        End If\n    End Sub\n"));
+        // A block opened and closed above the list leaves it unconditional.
+        Assert.True(Wired(method + "        If x Then\n            Foo()\n        End If\n        Try\n            Foo()\n        Catch\n        End Try\n" + built + "        " + handed + "\n    End Sub\n"));
         Assert.False(Wired(method + "        Return\n" + built + "        " + handed + "\n    End Sub\n"));
         Assert.False(Wired(method + "        Exit Sub\n" + built + "        " + handed + "\n    End Sub\n"));
         // A lambda's own Return, deeper than the method's top level, is not an exit.
@@ -699,22 +702,41 @@ public sealed class MicFrameHoldTests : IDisposable
         { why = "the assignment is not the next statement after the list is built"; return false; }
         int level = Indent(code[built]);
         if (Indent(code[built + 1]) != level) { why = "the assignment is not at the list's indent"; return false; }
-        for (int i = built - 1; i >= 0; i--)
+        // Find the method: the nearest less-indented code line above must be
+        // its declaration, or the list is built inside a block.
+        int declared = -1;
+        for (int i = built - 1; i >= 0 && declared < 0; i--)
         {
-            int indent = Indent(code[i]);
+            if (Indent(code[i]) >= level) continue;
             string line = code[i].Trim();
-            if (indent < level)
-            {
-                if (Regex.IsMatch(line, @"^((Public|Private|Friend|Protected|Shared|Overrides|Overridable|Async)\s+)*(Sub|Function)\s+\w+\s*\("))
-                { why = ""; return true; }
-                why = "the list is built inside a block, not at its method's top level: " + line;
-                return false;
-            }
-            if (indent == level && Regex.IsMatch(line, @"^(Return\b|Exit\s+(Sub|Function)\b|Throw\b|GoTo\b)"))
+            if (!Regex.IsMatch(line, @"^((Public|Private|Friend|Protected|Shared|Overrides|Overridable|Async)\s+)*(Sub|Function)\s+\w+\s*\("))
+            { why = "the list is built inside a block, not at its method's top level: " + line; return false; }
+            declared = i;
+        }
+        if (declared < 0) { why = "no method declaration above the list"; return false; }
+        // Walk the method's top level down to the list. A block opened at that
+        // indent and not yet closed (an If False Then at the same indent as the
+        // lines it wraps) means the lines are conditional; an exit at that
+        // indent outside any block means they may never run. Multi-line lambdas
+        // close deeper, so only these statement blocks are counted.
+        int depth = 0;
+        for (int i = declared + 1; i < built; i++)
+        {
+            if (Indent(code[i]) != level) continue;
+            string line = code[i].Trim();
+            if (Regex.IsMatch(line, @"^End\s+(If|While|Select|Try|Using|With|SyncLock)\b") || Regex.IsMatch(line, @"^(Next|Loop)\b"))
+                depth--;
+            else if (Regex.IsMatch(line, @"^(ElseIf\b|Else\b|Catch\b|Finally\b|Case\b)"))
+                continue;
+            else if ((Regex.IsMatch(line, @"^If\b") && Regex.IsMatch(line, @"\bThen$"))
+                     || Regex.IsMatch(line, @"^(For|Do|While|Select\s+Case|Try|Using|With|SyncLock)\b"))
+                depth++;
+            else if (depth == 0 && Regex.IsMatch(line, @"^(Return\b|Exit\s+(Sub|Function)\b|Throw\b|GoTo\b)"))
             { why = "the method can leave before the list is built: " + line; return false; }
         }
-        why = "no method declaration above the list";
-        return false;
+        if (depth != 0) { why = "the list is built inside a block opened at its own indent (depth " + depth + ")"; return false; }
+        why = "";
+        return true;
     }
 
     /// <summary>VB source as its statements' lines: comment lines and blank
