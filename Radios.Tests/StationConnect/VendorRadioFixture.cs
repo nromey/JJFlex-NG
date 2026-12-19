@@ -88,6 +88,22 @@ namespace Radios.Tests.StationConnect
 
         /// <summary>Every admitted write whose command starts with this fails, until cleared (repair round 10).</summary>
         public volatile string? FailEveryWriteOf;
+
+        /// <summary>
+        /// Told each command the transport has admitted, before the question at
+        /// its bytes (#1452 repair round 7): a radio report landing between the
+        /// two, as one on the reader can.
+        /// </summary>
+        public Action<string>? BeforeTheBytes;
+
+        /// <summary>
+        /// Told each command admitted at its bytes, after the write gate is let
+        /// go and before its outcome is reported (#1452 repair round 7): a radio
+        /// report landing while its writer is still in flight. A hook that
+        /// throws stands for a writer that throws: no outcome is reported.
+        /// </summary>
+        public Action<string>? AdmittedBeforeItsOutcome;
+
         public override void Write(string msg)
         {
             // The write-time gate (MIGRATION.md item 21) as the real adapters
@@ -96,6 +112,7 @@ namespace Radios.Tests.StationConnect
             // fail is not recorded and refuses its pin, as a throwing writer does.
             var pin = CurrentPin;
             if (!AdmitWrite(CurrentConnection)) return;
+            BeforeTheBytes?.Invoke(CommandText(msg ?? ""));
             // And the write order (item 25), as the real adapters apply it: the
             // pin's question at the bytes and the "writer" under the write gate,
             // the outcome told after it is let go.
@@ -115,6 +132,7 @@ namespace Radios.Tests.StationConnect
             }
             finally { ExitWriteGate(); }
             if (refused != null) { ReportRefusal(pin, refused); return; }
+            AdmittedBeforeItsOutcome?.Invoke(CommandText(msg ?? ""));
             if (failed) { ReportWrite(pin, false, "the write failed (test)"); return; }
             ReportWrite(pin, true);
             EchoToWriter?.Invoke(CommandText(msg ?? ""));

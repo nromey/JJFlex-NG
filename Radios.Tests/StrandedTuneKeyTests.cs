@@ -1486,6 +1486,203 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.Empty(_unkeyed);
     }
 
+    // ---- the automatic unkey keeps its own question to the bytes (repair round 7, both of Codex's rechecks of round 6) ----
+
+    /// <summary>Run only the next item on the command queue.</summary>
+    private void RunOne()
+    {
+        Assert.True(Rig.q.Count > 0, "control: an item is queued");
+        if (Rig.q.Dequeue().Item is FlexBase.FunctionDel action) action();
+    }
+
+    /// <summary>Our key stranded, and only the automatic unkey's first item run: its forced off is queued behind it, nothing sent yet.</summary>
+    private void TheUnkeysFirstItemRuns()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Assert.Single(_unkeying);                             // control: taken
+        Assert.Equal(0, Sent("transmit tune 0"));
+        RunOne();
+        Assert.Equal(0, Sent("transmit tune 0"));            // control: the first item sends nothing itself
+        Assert.True(Rig.q.Count > 0, "control: the unkey's own write is queued behind it");
+        Assert.True(Rig.TuneKeyStranded, "control: still stranded");
+    }
+
+    /// <summary>
+    /// Codex's replays (stranded recheck 6): the automatic unkey's first item
+    /// has queued its write, and then the radio names our key's source as the
+    /// microphone or a footswitch. That key is not the stranded tune's: its
+    /// strand is withdrawn, and the queued write sends nothing and owes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("MIC")]
+    [InlineData("SW")]
+    public void Review6_SourceChangesBetweenUnkeyQueueItems(string source)
+    {
+        TheUnkeysFirstItemRuns();
+        Interlock("TRANSMITTING", Ours, source);
+        Assert.Equal(source == "MIC" ? PTTSource.Mic : PTTSource.SW, _c.F.Vendor.Radio.PTTSource);
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Assert.False(Rig.TuneKeyStranded, "control: withdrawn on its own source");
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Assert.Empty(_unkeyed);
+    }
+
+    /// <summary>Codex's replay: between the two items the radio names no handle as the one transmitting. Ours is not positively named, so nothing is sent and nothing owed; the strand, its warning and its Stop stand.</summary>
+    [Fact]
+    public void Review6_UnknownOwnerBetweenUnkeyQueueItems()
+    {
+        TheUnkeysFirstItemRuns();
+        Interlock("TRANSMITTING", 0, "TUNE");
+        Assert.Equal(0u, _c.F.Vendor.Radio.TXClientHandle);
+        Assert.Equal(InterlockState.Transmitting, _c.F.Vendor.Radio.InterlockState);
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Assert.True(Rig.TuneKeyStranded, "not ended by an unnamed owner: the Stop stays");
+        Assert.True(Rig.TuneAskedOrUp);
+    }
+
+    /// <summary>Codex's replay: a same-radio reconnect between the two items, our handle then reported keyed on the new connection. The strand was recognised on the old one, so its unkey sends nothing on the new.</summary>
+    [Fact]
+    public void Review6_ReconnectBeforeAutomaticOffInnerItem()
+    {
+        TheUnkeysFirstItemRuns();
+        var before = _c.F.Vendor.Radio.CurrentCommandConnection;
+        _c.F.Vendor.Transport.Reconnect();
+        Assert.NotSame(before, _c.F.Vendor.Radio.CurrentCommandConnection);
+        Interlock("TRANSMITTING", Ours, "TUNE");
+        Assert.Equal(Ours, _c.F.Vendor.Radio.TXClientHandle);
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+    }
+
+    /// <summary>
+    /// Codex's replay: another station's key between the two items ends our
+    /// strand. The automatic unkey was a decision about that strand, not a
+    /// debt: nothing is sent while their key is up, and nothing after the
+    /// radio reports READY either.
+    /// </summary>
+    [Fact]
+    public void Review6_ForeignKeyBetweenItemsNeverOwesAutomaticOff()
+    {
+        TheUnkeysFirstItemRuns();
+        Interlock("TRANSMITTING", Theirs, "TUNE");
+        Assert.False(Rig.TuneKeyStranded, "control: another client's now");
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+        Interlock("READY", Theirs, "");
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Empty(_unkeyed);
+    }
+
+    /// <summary>
+    /// The unasked checker's replay (recheck 6, blocker 3): our own handle
+    /// reported on the microphone after the transport admitted the unkey's
+    /// write and before its bytes. The strand is withdrawn there, and the
+    /// question at the bytes refuses: nothing is sent, nothing owed.
+    /// </summary>
+    [Fact]
+    public void Review6_OwnMicrophoneAtTheUnkeysBytesSendsNothing()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        int hooked = 0;
+        var transport = _c.F.Vendor.Transport;
+        transport.BeforeTheBytes = command =>
+        {
+            if (command != "transmit tune 0") return;
+            hooked++;
+            Interlock("TRANSMITTING", Ours, "MIC");
+            Assert.False(Rig.TuneKeyStranded, "control: withdrawn before the bytes");
+        };
+        try { Drain(); }
+        finally { transport.BeforeTheBytes = null; }
+        Assert.Equal(1, hooked);                              // reached: the write was admitted
+        Assert.Equal(0, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+    }
+
+    /// <summary>The same window with another station's key: their carrier refuses the automatic unkey at its bytes, and it is not owed.</summary>
+    [Fact]
+    public void Another_stations_key_at_the_unkeys_bytes_refuses_it_and_owes_nothing()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        int hooked = 0;
+        var transport = _c.F.Vendor.Transport;
+        transport.BeforeTheBytes = command =>
+        {
+            if (command != "transmit tune 0" || hooked++ > 0) return;
+            Interlock("TRANSMITTING", Theirs, "TUNE");
+        };
+        try
+        {
+            Drain();
+            Assert.Equal(1, hooked);
+            Assert.Equal(0, Sent("transmit tune 0"));
+            Assert.Equal(0, Rig.OwedOwnReleases);
+            Interlock("READY", Theirs, "");
+            Drain();
+        }
+        finally { transport.BeforeTheBytes = null; }
+        Assert.Equal(0, Sent("transmit tune 0"));
+    }
+
+    /// <summary>The control: the operator's own Stop refused at its bytes for another station's carrier is still the ordinary release, owed, and sent once the radio reports READY.</summary>
+    [Fact]
+    public void The_operators_stop_refused_at_its_bytes_for_another_station_is_still_owed()
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the Stop, before the unkey runs
+        int hooked = 0;
+        var transport = _c.F.Vendor.Transport;
+        transport.BeforeTheBytes = command =>
+        {
+            if (command != "transmit tune 0" || hooked++ > 0) return;
+            Interlock("TRANSMITTING", Theirs, "TUNE");
+        };
+        try
+        {
+            Drain();
+            Assert.Equal(1, hooked);
+            Assert.Equal(0, Sent("transmit tune 0"));
+            Assert.Equal(1, Rig.OwedOwnReleases);
+            Interlock("READY", Theirs, "");
+            Drain();
+        }
+        finally { transport.BeforeTheBytes = null; }
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(0, Rig.OwedOwnReleases);
+    }
+
+    /// <summary>
+    /// Codex's note: the automatic unkey's first item has run and its write is
+    /// queued, then the operator presses Stop. Both drain before the radio
+    /// says anything. One forced off goes, the operator's: the automatic write
+    /// stands down for the tune write asked after it.
+    /// </summary>
+    [Fact]
+    public void Review6_AutoOffAlreadyQueuedThenOperatorStop()
+    {
+        TheUnkeysFirstItemRuns();
+        Rig.TxTune = !Rig.TuneAskedOrUp;                      // the operator's Stop, behind the unkey's own write
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));
+        Assert.Equal(1, Sent("transmit tune 1"));
+        Interlock("READY", Ours, "");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Empty(_unkeyed);                               // the off that went was the operator's, not told as the unkey's
+    }
+
     // ---- a stale source never strands a different key (repair round 5, Codex's stranded recheck 4) ----
 
     /// <summary>

@@ -125,7 +125,8 @@ namespace Radios.Tests
                 + "the automatic tuner's latch stop, a voice message's own key, the Fix tool's end and its stop"),
             ("Radios/FlexBase.OwnRelease.cs", "SendTuneOff", "own", 1,
                 "the TxTune setter's off: Home's Tune carrier button and hotkey, Check Your Audio's tune key, "
-                + "the manual tuner's delayed finish, the tune probe's end"),
+                + "the manual tuner's delayed finish, the tune probe's end; and a stranded key's automatic unkey (#1452 J1), "
+                + "which asks its own question at the write, the admission and the bytes and is never owed"),
             ("Radios/FlexBase.OwnRelease.cs", "ClearBuffer", "own", 1, "StopCW's clear: F12, and the hand key taking over a CW message"),
             ("Radios/FlexBase.PinnedWrites.cs", "SendMoxOff", "own", 1, "a send's own release: voice message, slice send, box send"),
             ("Radios/FlexBase.TeardownUnkey.cs", "SendMoxOff", "own", 1,

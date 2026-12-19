@@ -977,6 +977,50 @@ public partial class FlexBase
         }
     }
 
+    /// <summary>
+    /// Why the automatic unkey's own write, tune write <paramref name="gen"/>,
+    /// must not go now; null when it may (repair round 7, both of Codex's
+    /// rechecks of round 6): the key's own question
+    /// (<see cref="StrandedUnkeyRefused"/>: the same episode, radio and
+    /// connection, the tone down, our handle TRANSMITTING on a fresh TUNE
+    /// source) and no tune write of ours asked since this one. Reads memory
+    /// only, so it may be asked under the transport's gates.
+    /// </summary>
+    private string? StrandedUnkeyWriteRefused(StrandedTuneKey stranded, long gen) =>
+        StrandedUnkeyRefused(stranded)
+        ?? (Interlocked.Read(ref _tuneWriteGen) != gen ? "a tune write of ours was asked since (write " + Interlocked.Read(ref _tuneWriteGen) + ")" : null);
+
+    /// <summary>
+    /// The automatic unkey's own write, on the command queue, holding the tune
+    /// write lock (repair round 7, both of Codex's rechecks of round 6). The
+    /// Stop's forced tune off and nothing else (<see cref="OwnTuneOff"/>, so
+    /// another station's carrier refuses it at all three points as it refuses
+    /// every release of ours). Until round 7 this was the ordinary off, a
+    /// second queued item that asked only whose carrier it was: a key whose
+    /// source turned to the microphone or a footswitch, an owner the radio no
+    /// longer named, or a new connection, between the two items or at the
+    /// bytes, was unkeyed anyway, and a refusal for another station's carrier
+    /// became an owed release, sent once that carrier was gone. Now the key's
+    /// own question is asked before the write, at the transport's admission
+    /// and at the bytes, and a refusal is never owed: an automatic unkey for a
+    /// key that is no longer the stranded one is not a debt. The operator's
+    /// own Stop is the ordinary release, unchanged.
+    /// </summary>
+    private void StrandedUnkeyOff(StrandedTuneKey stranded, Radio radio, long gen, OwnKey? tuneOffFor, long asked)
+    {
+        string? why = StrandedUnkeyWriteRefused(stranded, gen);
+        if (why != null)
+        {
+            Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen
+                + ") sent nothing - " + why + "; nothing is owed", TraceLevel.Info);
+            return;
+        }
+        bool written = OwnTuneOff(radio, stranded.Connection ?? radio.CurrentCommandConnection, "automatic unkey of stranded episode "
+            + stranded.Episode, gen, tuneOffFor, asked, automatic: () => StrandedUnkeyWriteRefused(stranded, gen));
+        Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey's tune off (write " + gen + ") was "
+            + (written ? "written" : "NOT sent; nothing is owed"), TraceLevel.Info);
+    }
+
     private void StrandedUnkeyBoundReached(StrandedTuneKey stranded)
     {
         if (!ReferenceEquals(Volatile.Read(ref _strandedTune), stranded)) return;

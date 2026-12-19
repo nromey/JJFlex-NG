@@ -81,9 +81,10 @@ public partial class FlexBase
     /// <param name="debtIdentity">What an owed release ends (repair round 8): a second debt with an equal identity on the same connection takes the first one's place (round 9; it was not added until then). Null for none.</param>
     /// <param name="endsACarrier">True for an xmit 0 or a tune off, which an owed retry must not send over a transmission it did not ask for (repair round 8); false for the clear of our CW queue, which has its own rule.</param>
     /// <param name="transmissionsAtAsk">The rig's <see cref="TransmissionsAsked"/> when the release was asked; an owed carrier release is dropped once a transmission of ours asked after it has gone out (round 9; once the count moved, until then). Negative: read it now.</param>
+    /// <param name="askedAtTheWrite">The caller's own question, asked again at the transport's admission and at the bytes, after whose carrier it is (#1452 J1, repair round 7: the automatic unkey's episode question); null for none.</param>
     private string? ReleaseOwnCarrier(Radio? radio, object? connection, string what, Func<string?>? before, Action write,
         Func<bool>? stillOwed = null, Action? again = null, object? debtIdentity = null, bool endsACarrier = true,
-        long transmissionsAtAsk = -1)
+        long transmissionsAtAsk = -1, Func<string?>? askedAtTheWrite = null)
     {
         // An owed retry's own question, asked at its admission and at its
         // bytes, and the moment its release was first asked (repair round 8):
@@ -93,6 +94,11 @@ public partial class FlexBase
         long? retryAskedAt = t_owedRetryAskedAt;
         t_owedRetryQuestion = null;
         t_owedRetryAskedAt = null;
+        if (askedAtTheWrite != null)
+        {
+            var retry = retryQuestion;
+            retryQuestion = retry == null ? askedAtTheWrite : () => retry() ?? askedAtTheWrite();
+        }
         if (transmissionsAtAsk < 0) transmissionsAtAsk = retryAskedAt ?? TransmissionsAsked;
         bool foreignInStep = false;
         string? refused = StepOnPinnedTargetCore(radio, connection, () =>
@@ -488,24 +494,28 @@ public partial class FlexBase
     /// tuner's delayed finish): forced, refused and owed as the key's is
     /// (#1442, repair round 8). Call it holding the tune write lock.
     /// </summary>
-    private void OwnTuneOff(Radio radio, object? connection, string what, long gen, OwnKey? tuneOffFor, long asked)
+    /// <param name="automatic">A stranded key's automatic unkey (#1452 J1, repair round 7): its own question, asked before the write, at the transport's admission and at the bytes, after whose carrier it is; and a refusal is never owed, because an automatic unkey for a key that is no longer the stranded one is not a debt. Null for every other off: the ordinary release, owed as before.</param>
+    /// <returns>Whether the off was written.</returns>
+    private bool OwnTuneOff(Radio radio, object? connection, string what, long gen, OwnKey? tuneOffFor, long asked,
+        Func<string?>? automatic = null)
     {
         bool off = false;
         long offMark = 0;
-        string? refused = ReleaseOwnCarrier(radio, connection, "the " + what + " off", null,
+        string? refused = ReleaseOwnCarrier(radio, connection, "the " + what + " off", automatic,
             () => { off = WriteOwnOff(radio, r => r.SendTuneOff(), out offMark); if (off) NoteTuneWriteAtTheBytes(gen); },
-            stillOwed: () => _ownTuneRequested && OwnTuneOffOwed(gen),
-            again: () =>
+            stillOwed: automatic != null ? null : () => _ownTuneRequested && OwnTuneOffOwed(gen),
+            again: automatic != null ? null : () =>
             {
                 lock (_tuneWriteGate)
                 {
                     if (OwnTuneOffOwed(gen)) OwnTuneOff(radio, connection, what, gen, tuneOffFor, asked);
                 }
             },
-            debtIdentity: tuneOffFor, transmissionsAtAsk: asked);
-        if (refused == null && off) { _ownTuneRequested = false; ForgetOurTuneOn("our tune off was written"); NoteOwnTuneOffWritten(tuneOffFor, offMark); return; }
+            debtIdentity: tuneOffFor, transmissionsAtAsk: asked, askedAtTheWrite: automatic);
+        if (refused == null && off) { _ownTuneRequested = false; ForgetOurTuneOn("our tune off was written"); NoteOwnTuneOffWritten(tuneOffFor, offMark); return true; }
         if (!LetTheCacheFallOnADeadLink(radio, tune: true) && refused != null)
             Tracing.TraceLine("TuneWrite: the " + what + " off NOT sent - " + refused, TraceLevel.Info);
+        return false;
     }
 
     /// <summary>

@@ -217,13 +217,19 @@ namespace Radios
             long gen;
             // Numbered when asked (#1442), so its answer can revoke it.
             long onNumber = value ? System.Threading.Interlocked.Increment(ref _tuneOnsAsked) : 0;
+            // A stranded key's automatic unkey (#1452 J1): carried into the
+            // queued write itself (repair round 7, both of Codex's rechecks of
+            // round 6), so its own question is asked again at the write, at the
+            // transport's admission and at the bytes. Read from the thread-static
+            // only here, where it is set.
+            StrandedTuneKey unkeyFor = value ? null : t_strandedUnkeyFor;
             lock (_tuneWriteGate)
             {
                 gen = ++_tuneWriteGen;
                 _tuneOnQueued = value;
                 _latestQueuedTuneOn = onNumber;
                 // A stranded key's automatic unkey (#1452 J1, repair round 6): its write, by generation.
-                if (!value) t_strandedUnkeyFor?.NoteUnkeyGen(gen);
+                unkeyFor?.NoteUnkeyGen(gen);
             }
             NoteTuneRequest(value, onNumber);
             // A tune carrier is a transmission too (#863 S1, repair round 6).
@@ -398,6 +404,11 @@ namespace Radios
                         }
                         else if (!wasOn) _ownTuneRequested = true;
                     }
+                    // The automatic unkey of a stranded key (#1452 J1, repair
+                    // round 7): its own question all the way to the bytes, and
+                    // never an ordinary release. One it refuses sends nothing
+                    // and owes nothing.
+                    else if (unkeyFor != null) StrandedUnkeyOff(unkeyFor, radio, gen, tuneOffFor, askedAtThisWrite);
                     // An ordinary OFF is forced whenever a tune may be up,
                     // whatever FlexLib's cache reads (round 8, B14). It is our
                     // own release (#1442, repair round 8): refused, then owed,
