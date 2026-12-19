@@ -10971,7 +10971,10 @@ namespace Radios
                                         _FlexTunerOn = false;
                                         return;
                                     }
-                                    WriteAtuStartIfCurrent(atuGen, "atu start", () => theRadio.ATUTuneStart());
+                                    // Written, it replaces an early zero's watch as a key
+                                    // ON does (#1452 repair round 6): the tuner keys by
+                                    // its own command when its key was a cache no-op.
+                                    WriteAtuStartIfCurrent(atuGen, "atu start", () => WriteCountedAsOurKey("an ATU start", () => theRadio.ATUTuneStart()));
                                 }), "ATUTuneStart");
                             }
                             else q.Enqueue((FunctionDel)(() => { Transmit = false; }), "Transmit");

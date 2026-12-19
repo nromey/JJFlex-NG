@@ -1126,6 +1126,73 @@ public sealed class StrandedTuneKeyTests : IDisposable
         Assert.True(Rig.TuneAskedOrUp);
     }
 
+    // ---- a CW send and an ATU start are key writes too (repair round 6, Codex's stranded recheck 5) ----
+
+    private void SendCw(string text)
+    {
+        var field = typeof(FlexBase).GetField("cwx", Any)!;
+        if (field.GetValue(Rig) == null) field.SetValue(Rig, _c.F.Vendor.Radio.GetCWX());   // as the connection's own setup does
+        typeof(FlexBase).GetMethod("SendCwTextCounted", Any)!.Invoke(Rig, new object[] { text });
+    }
+
+    private bool WriteCountedAsOurKey(string what, Action write) =>
+        (bool)typeof(FlexBase).GetMethod("WriteCountedAsOurKey", Any)!.Invoke(Rig, new object[] { what, write })!;
+
+    /// <summary>Codex's replay: after the bound, the real CW send helper writes `cwx send`. Our transmitter keyed by CW replaces the watched ON: our key reported later is that send's, not our tune stranded.</summary>
+    [Fact]
+    public void Review5_ActualCwxCommandDoesNotReplaceWatch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched");
+        SendCw("CQ");
+        Assert.Contains(_c.F.Vendor.Transport.Commands, x => x.StartsWith("cwx send", StringComparison.Ordinal));   // control: really written
+        Assert.False(Rig.LateOwnKeyWatched, "a written CW send replaces the watched ON");
+        Interlock("TRANSMITTING", Ours);
+        Assert.False(Rig.TuneKeyStranded);
+    }
+
+    /// <summary>The control: a CW send whose write fails replaces nothing; the watch stands.</summary>
+    [Fact]
+    public void A_cw_send_whose_write_fails_does_not_end_the_watch()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        var transport = _c.F.Vendor.Transport;
+        try { transport.FailEveryWriteOf = "cwx send"; SendCw("CQ"); }
+        finally { transport.FailEveryWriteOf = null; }
+        Assert.DoesNotContain(_c.F.Vendor.Transport.Commands, x => x.StartsWith("cwx send", StringComparison.Ordinal));
+        Assert.True(Rig.LateOwnKeyWatched);
+    }
+
+    /// <summary>The automatic tuner's `atu start`, written through the counted writer, replaces the watched ON; one that fails does not.</summary>
+    [Fact]
+    public void An_atu_start_written_ends_the_watch_and_one_that_fails_does_not()
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        var radio = _c.F.Vendor.Radio;
+        var transport = _c.F.Vendor.Transport;
+        bool written;
+        try { transport.FailEveryWriteOf = "atu start"; written = WriteCountedAsOurKey("an ATU start", () => radio.ATUTuneStart()); }
+        finally { transport.FailEveryWriteOf = null; }
+        Assert.False(written);
+        Assert.True(Rig.LateOwnKeyWatched, "not written: the watch stands");
+
+        Assert.True(WriteCountedAsOurKey("an ATU start", () => radio.ATUTuneStart()));
+        Assert.Contains("atu start", _c.F.Vendor.Transport.Commands);
+        Assert.False(Rig.LateOwnKeyWatched, "written: replaced");
+    }
+
+    /// <summary>The automatic tuner's own `atu start` goes through the counted writer.</summary>
+    [Fact]
+    public void The_automatic_tuners_atu_start_is_counted_as_our_key()
+    {
+        string src = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "Radios/FlexBase.cs"));
+        Assert.Contains("WriteAtuStartIfCurrent(atuGen, \"atu start\", () => WriteCountedAsOurKey(\"an ATU start\", () => theRadio.ATUTuneStart()));", src);
+        Assert.DoesNotContain("WriteAtuStartIfCurrent(atuGen, \"atu start\", () => theRadio.ATUTuneStart());", src);
+    }
+
     // ---- a watch is never published after its own off (repair round 6, Codex's stranded recheck 5) ----
 
     /// <summary>
@@ -1823,6 +1890,8 @@ public sealed class StrandedTuneKeyTests : IDisposable
     [InlineData("RigControl.TuneKeyStrandedUnkeyed -= TuneKeyStrandedUnkeyedHandler;", 2)]
     [InlineData("_strandedTuneNotice?.UnkeyStarted(episode);", 1)]
     [InlineData("StrandedTuneNotice.SayUnkeyOutcome(said);", 1)]
+    [InlineData("if (e.Status == \"InProgress\") TuneToggleFollowsTheFlag();", 1)]   // an adopted late rise checks the button (repair round 6)
+    [InlineData("(rig.TuneKeyStranded || rig.OurTuneToneUp)", 1)]
     [InlineData("RigControl.TuneKeyStrandedBegan -= TuneKeyStrandedHandler;", 2)]
     [InlineData("if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))", 1)]
     [InlineData("Interval = TimeSpan.FromMilliseconds(StrandedTuneNotice.SayAfterMs),", 1)]

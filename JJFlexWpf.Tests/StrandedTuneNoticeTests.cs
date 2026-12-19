@@ -716,6 +716,34 @@ public sealed class HomeButtonStrandedTuneNoticeTests : IDisposable
         Assert.Contains(retired, r => r.Subject == SpeechSubject.TuneKeyStranded);
     }
 
+    /// <summary>
+    /// Codex's note on round 5 (repair round 6): a late rise adopted as ours,
+    /// or a late strand's tone back before a posted refresh ran, with the
+    /// button unchecked by the fall before it. Our own tone is up, so the
+    /// refresh checks it; checking starts nothing.
+    /// </summary>
+    [Fact]
+    public void Our_own_tone_up_with_the_button_unchecked_is_checked_again()
+    {
+        bool? shown = null;
+        object radio = typeof(FlexBase).GetField("theRadio", Any)!.GetValue(_rig)!;
+        var tone = radio.GetType().GetField("_txTune", Any)!;
+        try
+        {
+            OnAnUnhostedTuneButton(startChecked: false, (main, button) =>
+            {
+                tone.SetValue(radio, true);
+                Assert.False(_rig.TuneKeyStranded, "control: not a strand");
+                Assert.True(_rig.OurTuneToneUp, "control: our own tone up");
+                Assert.Equal(true, _rig.TuneAskedOrUpWithoutWaiting);
+                main.TuneToggleFollowsTheFlag();
+                shown = button.IsChecked;
+            });
+        }
+        finally { tone.SetValue(radio, false); }
+        Assert.Equal(true, shown);
+    }
+
     /// <summary>The control: with nothing of ours up, the refresh never checks the button.</summary>
     [Fact]
     public void With_nothing_of_ours_up_the_refresh_leaves_the_button_unchecked()

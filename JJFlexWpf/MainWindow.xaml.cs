@@ -6101,6 +6101,12 @@ public partial class MainWindow : UserControl
         // radio's own ATU status in progress (IsAtuCycleStart).
         bool atuStart = IsAtuCycleStart(e.Status, atuRunning);
 
+        // A tune carrier of ours rose (#1452 repair round 6): FlexBase raises
+        // InProgress for every rise it takes as ours, an adopted late one
+        // included, so the Tune carrier button follows it up. It reads the
+        // live state, so a stale InProgress changes nothing.
+        if (e.Status == "InProgress") TuneToggleFollowsTheFlag();
+
         // The ATU's own status, to the transmit episode (#571, Astra B6):
         // a real ATU cycle in progress is RF on, every other status is its end.
         _pttController?.NoteAtuTuning(atuStart);
@@ -8298,7 +8304,10 @@ public partial class MainWindow : UserControl
         // fall, and a refresh that only ever unchecks left it showing no tune
         // while our transmitter was still keyed. Checking it starts nothing:
         // only a press runs TuneToggleButton_Click.
-        else if (up == true && button.IsChecked != true && rig != null && rig.TuneKeyStranded)
+        // And for our own tone up with the button unchecked (repair round 6,
+        // Codex's stranded recheck 5): a late rise adopted as ours, or a late
+        // strand's tone back before this refresh ran, after a fall unchecked it.
+        else if (up == true && button.IsChecked != true && rig != null && (rig.TuneKeyStranded || rig.OurTuneToneUp))
         {
             button.IsChecked = true;
             Tracing.TraceLine("TuneToggle: our transmitter is still keyed by our tune without its tone (a stranded key); the Tune carrier button is checked",

@@ -779,6 +779,55 @@ public partial class FlexBase
     }
 
     /// <summary>
+    /// A key write of ours that is not an `xmit 1` (repair round 6, Codex's
+    /// stranded recheck 5): a CW send's `cwx send`, the automatic tuner's
+    /// `atu start`. Each keys our transmitter by its own road, so once
+    /// written it replaces an early zero's watch as a key ON does; one that
+    /// did not go out replaces nothing. The outcome is read from the pinned
+    /// step this runs in, or from a pin of its own.
+    /// </summary>
+    /// <returns>Whether it was written.</returns>
+    private bool WriteCountedAsOurKey(string what, Action write)
+    {
+        bool written;
+        if (t_stepPin != null)
+        {
+            int before = PinnedWritesSoFar;
+            write();
+            written = PinnedWritesSoFar > before;
+        }
+        else if (theRadio?.CurrentCommandConnection is CommandConnection current)
+        {
+            using var pin = CommandWritePin.Pin(current);
+            write();
+            written = pin.Written > 0 && pin.Refusal == null;
+        }
+        else
+        {
+            write();
+            written = false;
+        }
+        if (written) NoteOurKeyOnWritten(what);
+        return written;
+    }
+
+    /// <summary>
+    /// The radio's tune flag is up for a tune of ours, not one held as
+    /// another station's (repair round 6): for the Tune carrier button's
+    /// refresh, which checks the button for an adopted late rise and for a
+    /// late strand's tone that came back before a posted refresh ran.
+    /// Read-only; safe with no radio.
+    /// </summary>
+    public bool OurTuneToneUp
+    {
+        get
+        {
+            Radio radio = theRadio;
+            return radio != null && TuneFlagNotAnotherStations(radio);
+        }
+    }
+
+    /// <summary>
     /// Judge the watch on the radio's present reading (repair round 6), after
     /// a write that might have replaced it did not: a report that landed while
     /// it was unsettled is not missed.
