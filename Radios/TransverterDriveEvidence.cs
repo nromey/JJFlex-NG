@@ -56,11 +56,37 @@ namespace Radios
     /// may be at any of them.
     /// </para>
     /// <para>
-    /// <b>Keyed by the connection and the transverter's index.</b> FlexLib gives
-    /// a transverter no identity beyond its index (<c>Radio.ParseStatus</c>, case
-    /// <c>xvtr</c>), so a transverter removed and re-created at the same index
-    /// cannot be told from the first; a removal drops nothing, which refuses
-    /// more and never less.
+    /// <b>Keyed by the connection, the transverter's index, and the object's
+    /// life at that index</b> (repair round sixteen, Codex's nineteenth
+    /// recheck). FlexLib gives a transverter no identity beyond its index, and
+    /// ends one object's life with <c>xvtr N in_use=0</c>: its parser removes
+    /// the object, and the next status for that index creates a new one
+    /// (<c>Radio.ParseStatus</c>, case <c>xvtr</c>). The same line ends the
+    /// object's evidence here (<see cref="Removed"/>): the radio's word about
+    /// it is gone, and the place of the removal is kept
+    /// (<see cref="Drive.RemovedAt"/>), so a reply to a drive recorded before
+    /// it can never become the new object's word. Until round sixteen a
+    /// removal dropped nothing, which was safe only while a transverter
+    /// absent from the roster was never judged by this book: round fifteen's
+    /// fallback then let a dead object's +5 authorise a +2 to an index with
+    /// no transverter at all.
+    /// </para>
+    /// <para>
+    /// <b>A drive of ours still in flight outlives the removal, as a lowerer
+    /// only.</b> It is a command to an index, not to an object: the radio runs
+    /// it on whatever object holds the index when it arrives, a re-created one
+    /// included. So it still lowers every bound read for that index, which
+    /// refuses more and never less, and it never authorises anything: what
+    /// lets a drive go is FlexLib's cache of a transverter the roster holds,
+    /// or, for one it does not, the radio's settled word on the current object
+    /// (<see cref="Snapshot.SettledBound"/>). Dropping it at the removal could
+    /// leave the bound above a drive the radio is really running.
+    /// </para>
+    /// <para>
+    /// <b>A command never vouches for itself</b> (round sixteen). The bytes
+    /// read every bound without the entry of the line being judged
+    /// (<see cref="Snapshot.Bound(int, long)"/>): the recorded send hands its
+    /// token to its own line (<c>FlexBase.RecordedLine</c>).
     /// </para>
     /// <para>
     /// <b>Read without a lock.</b> Every change publishes a new immutable
@@ -85,23 +111,52 @@ namespace Radios
         {
             internal static readonly Drive Empty = new(null, Array.Empty<Written>());
 
-            internal Drive(double? lastWord, Written[] pending) { LastWord = lastWord; Pending = pending; }
+            internal Drive(double? lastWord, Written[] pending, long removedAt = 0)
+            {
+                LastWord = lastWord; Pending = pending; RemovedAt = removedAt;
+            }
 
-            /// <summary>The radio's last word on this connection: its last status, or a drive of ours its reply accepted; null before either.</summary>
+            /// <summary>
+            /// The radio's last word on this connection about the transverter now
+            /// at this index: its last status, or a drive of ours its reply
+            /// accepted; null before either, and from the object's removal until
+            /// the radio speaks of the next one (repair round sixteen).
+            /// </summary>
             internal double? LastWord { get; }
-            /// <summary>Drives of ours recorded and not yet resolved, oldest first.</summary>
+            /// <summary>Drives of ours recorded and not yet resolved, oldest first, whichever object they were recorded under.</summary>
             internal IReadOnlyList<Written> Pending { get; }
+            /// <summary>
+            /// Where, in <see cref="EvidenceOrder"/>, the last object at this index
+            /// was removed (<c>in_use=0</c>); 0 when none has been (repair round
+            /// sixteen). A drive recorded before it was recorded under an object
+            /// that is gone.
+            /// </summary>
+            internal long RemovedAt { get; }
 
             /// <summary>The lowest of the last word and every pending drive; null when there is no evidence at all.</summary>
-            internal double? Bound
+            internal double? Bound => BoundWithout(0);
+
+            /// <summary>
+            /// <see cref="Bound"/> without the pending drive <paramref name="own"/>
+            /// (repair round sixteen): the bound a line reads at its own bytes,
+            /// where its own record is never evidence for it. 0 excludes nothing.
+            /// </summary>
+            internal double? BoundWithout(long own)
             {
-                get
-                {
-                    double? low = LastWord;
-                    foreach (var w in Pending) if (low == null || w.Dbm < low) low = w.Dbm;
-                    return low;
-                }
+                double? low = LastWord;
+                foreach (var w in Pending)
+                    if ((own == 0 || w.Token != own) && (low == null || w.Dbm < low)) low = w.Dbm;
+                return low;
             }
+
+            /// <summary>
+            /// The bound a drive to a transverter the roster does not hold is
+            /// judged by (repair round sixteen): the radio's settled word on the
+            /// current object, lowered by every other pending drive; null, so
+            /// refused, when the radio has said nothing of the current object.
+            /// A pending drive lowers it and never stands in for that word.
+            /// </summary>
+            internal double? SettledBoundWithout(long own) => LastWord is double ? BoundWithout(own) : null;
         }
 
         /// <summary>One connection's evidence, published whole and never changed.</summary>
@@ -120,6 +175,16 @@ namespace Radios
 
             /// <summary>The lowest drive the evidence says transverter <paramref name="index"/> may be at; null when there is none.</summary>
             internal double? Bound(int index) => Of(index).Bound;
+
+            /// <summary><see cref="Bound(int)"/> without the pending drive <paramref name="own"/>, the line being judged (repair round sixteen).</summary>
+            internal double? Bound(int index, long own) => Of(index).BoundWithout(own);
+
+            /// <summary>
+            /// The bound for transverter <paramref name="index"/> when the roster
+            /// does not hold it (repair round sixteen): null unless the radio has a
+            /// word on the current object (<see cref="Drive.SettledBoundWithout"/>).
+            /// </summary>
+            internal double? SettledBound(int index, long own) => Of(index).SettledBoundWithout(own);
 
             internal Snapshot With(int index, Drive drive)
             {
@@ -186,7 +251,7 @@ namespace Radios
                     if (w.Token == token) { list.Add(w with { Done = doneAt }); found = true; }
                     else list.Add(w);
                 }
-                return found ? new Drive(d.LastWord, list.ToArray()) : d;
+                return found ? new Drive(d.LastWord, list.ToArray(), d.RemovedAt) : d;
             });
         }
 
@@ -209,6 +274,14 @@ namespace Radios
         /// of ours fully written before it was recorded is resolved by it.
         /// Refused: it alone is dropped. True when its value became the last word.
         /// </summary>
+        /// <remarks>
+        /// <b>A drive recorded before the object at its index was removed</b>
+        /// (repair round sixteen): refused, it changed nothing and is dropped;
+        /// accepted, it never becomes the word on the object there now, since
+        /// it may have run on the one that is gone. It stays pending, as a
+        /// lowerer only (it may equally have run on the new one), until a later
+        /// drive of ours supersedes it or the connection changes.
+        /// </remarks>
         internal static bool Answered(CommandConnection? connection, long token, bool accepted)
         {
             if (connection == null || token == 0) return false;
@@ -218,11 +291,13 @@ namespace Radios
                 var rest = Without(d, token, out var answered);
                 if (rest == null) return d;
                 if (!accepted) return rest;
+                // Recorded under an object since removed: never the word on this one.
+                if (answered.Recorded < d.RemovedAt) return d;
                 became = true;
                 // Superseded: written in full before this one was recorded, so run first.
                 var list = new List<Written>(rest.Pending.Count);
                 foreach (var w in rest.Pending) if (w.Done >= answered.Recorded) list.Add(w);
-                return new Drive(answered.Dbm, list.ToArray());
+                return new Drive(answered.Dbm, list.ToArray(), d.RemovedAt);
             });
             return became;
         }
@@ -237,15 +312,36 @@ namespace Radios
         internal static void Reported(CommandConnection? connection, int index, double dbm)
         {
             if (connection == null) return;
-            Change(connection, index, d => new Drive(dbm, (Written[])d.Pending));
+            Change(connection, index, d => new Drive(dbm, (Written[])d.Pending, d.RemovedAt));
+        }
+
+        /// <summary>
+        /// The transverter at <paramref name="index"/> is gone on
+        /// <paramref name="connection"/> (repair round sixteen): the radio's word
+        /// about it ends here, and the removal's place is kept, so nothing said
+        /// of the dead object judges whatever is created at the index next. A
+        /// drive of ours still pending stays, as a lowerer only (see the class
+        /// remarks).
+        /// </summary>
+        internal static void Removed(CommandConnection? connection, int index)
+        {
+            if (connection == null) return;
+            long at = EvidenceOrder.Next();
+            Change(connection, index, d => new Drive(null, (Written[])d.Pending, at));
+            Tracing.TraceLine("Transverter drive evidence: transverter " + index.ToString(CultureInfo.InvariantCulture)
+                + " removed; the radio's word on it ends, and nothing said of it judges the next transverter at that index",
+                System.Diagnostics.TraceLevel.Info);
         }
 
         /// <summary>
         /// Read an <c>xvtr N ...</c> status line, <c>xvtr</c> beginning at
         /// <paramref name="body"/>: called by <see cref="InterlockReports"/>'
         /// transport hook, after FlexLib's own parser. A line with no
-        /// <c>max_power=</c> is not a drive report. <c>in_use=0</c> drops
-        /// nothing (a re-created transverter is treated as the first).
+        /// <c>max_power=</c> is not a drive report. A line carrying
+        /// <c>in_use=0</c>, by FlexLib's own test (<c>s.Contains("in_use=0")</c>,
+        /// so the two agree about when an object died), ends the evidence for
+        /// that index (<see cref="Removed"/>, repair round sixteen); until then
+        /// it dropped nothing.
         /// </summary>
         internal static void Received(CommandConnection? connection, string text, int body)
         {
@@ -254,6 +350,7 @@ namespace Radios
             int space = rest.IndexOf(' ');
             if (space <= 0) return;
             if (!int.TryParse(rest.Substring(0, space), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index)) return;
+            if (rest.IndexOf("in_use=0", StringComparison.Ordinal) >= 0) { Removed(connection, index); return; }
             foreach (string token in rest.Substring(space + 1).Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (!token.StartsWith("max_power=", StringComparison.Ordinal)) continue;
@@ -266,7 +363,7 @@ namespace Radios
         private static Drive Add(Drive d, Written w)
         {
             var list = new List<Written>(d.Pending) { w };
-            return new Drive(d.LastWord, list.ToArray());
+            return new Drive(d.LastWord, list.ToArray(), d.RemovedAt);
         }
 
         /// <summary><paramref name="d"/> without <paramref name="token"/>, or null when it does not hold it.</summary>
@@ -280,7 +377,7 @@ namespace Radios
                 if (w.Token == token) { found = true; removed = w; continue; }
                 list.Add(w);
             }
-            return found ? new Drive(d.LastWord, list.ToArray()) : null;
+            return found ? new Drive(d.LastWord, list.ToArray(), d.RemovedAt) : null;
         }
 
         private static void Change(CommandConnection connection, int index, Func<Drive, Drive> change)

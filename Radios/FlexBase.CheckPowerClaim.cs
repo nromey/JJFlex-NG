@@ -473,9 +473,18 @@ public sealed class CheckPowerClaim
     /// lock, no I/O, no callback. A route that changes the power whatever it
     /// writes is judged here by its value; it was refused at its notice.
     /// </summary>
-    internal string? RefusalAtTheBytes(PowerRoute.Change change, int senderThread, CommandConnection connection)
+    internal string? RefusalAtTheBytes(PowerRoute.Change change, int senderThread, CommandConnection connection) =>
+        RefusalAtTheBytes(change, senderThread, connection, 0);
+
+    /// <summary>
+    /// <see cref="RefusalAtTheBytes(PowerRoute.Change, int, CommandConnection)"/>
+    /// for a line whose own drive was recorded as <paramref name="ownDrive"/>
+    /// before its bytes (repair round sixteen, Codex's nineteenth recheck): that
+    /// record is never evidence for the line itself (0 for a line with none).
+    /// </summary>
+    internal string? RefusalAtTheBytes(PowerRoute.Change change, int senderThread, CommandConnection connection, long ownDrive)
     {
-        double? drive = change.Drive is double && change.DriveIndex is int xvtr ? DriveAtTheBytes(xvtr, connection) : null;
+        double? drive = change.Drive is double && change.DriveIndex is int xvtr ? DriveAtTheBytes(xvtr, connection, ownDrive) : null;
         return RefusalBy(Volatile.Read(ref _rules), change, false, senderThread, drive);
     }
 
@@ -554,10 +563,20 @@ public sealed class CheckPowerClaim
     /// <summary>
     /// <see cref="DriveInForce"/> at the bytes (repair round fourteen): the
     /// transverter from the published roster, never FlexLib's locked list, and
-    /// the evidence of <paramref name="connection"/>, the line's own. Null when
-    /// the roster holds no such transverter or could not be read.
+    /// the evidence of <paramref name="connection"/>, the line's own, without
+    /// the line's own record <paramref name="ownDrive"/> (repair round sixteen).
+    /// Null when nothing authorises a drive there.
     /// </summary>
-    private double? DriveAtTheBytes(int index, CommandConnection connection) => DriveFromRoster(index, connection);
+    private double? DriveAtTheBytes(int index, CommandConnection connection, long ownDrive) =>
+        DriveFromRoster(index, connection, ownDrive);
+
+    /// <summary>
+    /// For tests: the drive the question at the bytes reads for transverter
+    /// <paramref name="index"/>, for a line whose own record is
+    /// <paramref name="ownDrive"/> (repair round sixteen).
+    /// </summary>
+    internal double? DriveAtTheBytesForTests(int index, CommandConnection connection, long ownDrive) =>
+        DriveAtTheBytes(index, connection, ownDrive);
 
     /// <summary>
     /// The drive in force on transverter <paramref name="index"/>, for BOTH
@@ -568,25 +587,39 @@ public sealed class CheckPowerClaim
     /// evidence of <paramref name="connection"/>.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <b>An index absent from the roster</b> (or a roster that could not be
-    /// read) is judged by the connection's evidence alone: the radio's own word
-    /// and every drive of ours written and unresolved, the lowest of them. So a
-    /// lowering at or under it goes though the roster has not seen the add yet,
-    /// and a raise above it, or a drive with no evidence at all, is refused.
-    /// Until round fifteen an absent index returned no drive, and every drive
-    /// value was refused, a genuine lowering included (Codex's eighteenth
-    /// recheck, blocking 2).
+    /// read) is judged by the radio's settled word on the CURRENT object at
+    /// that index only (repair round sixteen, Codex's nineteenth recheck):
+    /// its last status since the last object there was removed, or a drive of
+    /// ours recorded since then that its reply accepted, lowered by every
+    /// other drive of ours still pending. With no such word, every drive is
+    /// refused while held, a lowering included: there is nothing on the air
+    /// to lower. Round fifteen judged it by the connection's evidence alone,
+    /// read by index, so a removed transverter's +5 authorised a +2 to an
+    /// index with no transverter, and a recorded drive's own pending entry,
+    /// written before its bytes, was the only bound those bytes saw.
+    /// </para>
+    /// <para>
+    /// <b>A line's own record is never evidence for it</b> (round sixteen):
+    /// <paramref name="ownDrive"/>, the token its recorded send handed to
+    /// it, is left out of every bound here. Other pending drives still lower
+    /// the bound. For a transverter the roster holds this changes no answer
+    /// (the line's own value is the value asked, and the rule is "at or
+    /// under"); it is what keeps a pending entry from ever standing in for
+    /// the radio's word.
+    /// </para>
     /// </remarks>
-    private double? DriveFromRoster(int index, object? connection)
+    private double? DriveFromRoster(int index, object? connection, long ownDrive = 0)
     {
         double? cache = null;
         var roster = Volatile.Read(ref _xvtrRoster);
         if (roster != null)
             foreach (var x in roster)
                 if (x != null && x.Index == index) { cache = x.MaxPower; break; }
-        double? evidence = TransverterDriveEvidence.On(connection).Bound(index);
-        if (cache is not double inForce) return evidence;
-        if (evidence is double low && low < inForce) inForce = low;
+        var book = TransverterDriveEvidence.On(connection);
+        if (cache is not double inForce) return book.SettledBound(index, ownDrive);
+        if (book.Bound(index, ownDrive) is double low && low < inForce) inForce = low;
         return inForce;
     }
 
@@ -1931,6 +1964,11 @@ public partial class FlexBase
             };
         int sequence = 0;
         string? refused = null;
+        // The drive's own token travels to its own line's admission (repair
+        // round sixteen, Codex's nineteenth recheck): the entry just recorded is
+        // never evidence for the line that recorded it. The authority already
+        // granted on this thread (a check's own write) is carried inside.
+        using var ownRecord = drive != 0 ? CommandWriteAuthority.Grant(new RecordedLine(CommandWriteAuthority.Current, command, drive)) : null;
         try { sequence = radio.SendReplyCommand(send, command, out refused); }
         finally
         {

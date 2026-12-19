@@ -395,11 +395,14 @@ public sealed class CheckHoldBandTests : IDisposable
     }
 
     [Fact]
-    public void A_status_resolves_no_tune_and_a_removal_or_new_connection_drops_them()
+    public void A_status_resolves_no_tune_and_a_removal_ends_only_the_radios_word()
     {
         // Repair round twelve (Codex's fifteenth recheck, blocking 2): a status
         // is the radio's last word and nothing else. Round eleven let one at a
         // tune's exact frequency resolve it, though it may predate the tune.
+        // Repair round sixteen: the slice's removal ends the radio's word on
+        // it, never a tune of ours still in flight, which the radio may run on
+        // a slice created at the index next. Until then the removal dropped both.
         using var c = NewCase(out _);
         var connection = c.F.Vendor.Radio.CurrentCommandConnection;
         TransmitSliceTunesUnanswered(c);
@@ -411,7 +414,7 @@ public sealed class CheckHoldBandTests : IDisposable
         Assert.Equal(new[] { 7.1, 21.2 }, tunes.Unresolved.Select(w => w.Mhz).ToArray());   // both may still be in flight
         Assert.Empty(SliceTuneEvidence.On(new object()).Of(1).Unresolved);  // another connection has none
         c.F.Vendor.Status("slice 1 in_use=0");
-        Assert.Empty(SliceTuneEvidence.On(connection).Of(1).Unresolved);
+        Assert.Equal(new[] { 7.1, 21.2 }, SliceTuneEvidence.On(connection).Of(1).Unresolved.Select(w => w.Mhz).ToArray());
         Assert.Null(SliceTuneEvidence.On(connection).Of(1).LastWord);
     }
 

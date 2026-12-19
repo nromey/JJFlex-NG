@@ -160,11 +160,58 @@ public partial class FlexBase
     {
         // The holder's own write, carried here with its authority, is its own
         // business (a key of its own, or a power it set while collecting).
-        if (ReferenceEquals(line.Authority, claim)) return null;
+        if (ReferenceEquals(RecordedLine.Granted(line.Authority), claim)) return null;
         if (start)
             return "a transmitter start ('" + command + "') while the Audio Check's claim " + claim.Name + " holds the transmitter";
         var asked = change ?? claim.TransmitSliceTuneAtTheBytes(command, connection);
-        return asked is { } c ? claim.RefusalAtTheBytes(c, line.SenderThread, connection) : null;
+        return asked is { } c ? claim.RefusalAtTheBytes(c, line.SenderThread, connection, RecordedLine.OwnDrive(line.Authority, command)) : null;
+    }
+
+    /// <summary>
+    /// What a recorded send hands its own line (#1444, repair round sixteen,
+    /// Codex's nineteenth recheck), as <see cref="CommandWriteAuthority"/>: the
+    /// token of the drive it recorded before the bytes, so the question at the
+    /// bytes judges the line without its own record, and the authority that
+    /// was already granted on the thread, which it carries unchanged.
+    /// </summary>
+    /// <remarks>
+    /// A send nested on the same thread while this is granted (in a pin's
+    /// callback) inherits it. The token is used only for a line whose command
+    /// is this one's, so a nested drive of another value or transverter never
+    /// has another line's record left out of its bound. A nested identical line
+    /// has the same value as the record it leaves out, so leaving it out can
+    /// only refuse more (with no other evidence) and never less.
+    /// </remarks>
+    internal sealed class RecordedLine
+    {
+        internal RecordedLine(object? outer, string command, long driveToken)
+        {
+            Outer = outer;
+            Command = Collapse(command ?? "");
+            DriveToken = driveToken;
+        }
+
+        /// <summary>The authority granted on the thread before this one; null for none.</summary>
+        internal object? Outer { get; }
+        /// <summary>The recorded command, spaces collapsed as the admission collapses a line.</summary>
+        internal string Command { get; }
+        /// <summary>The drive evidence's token for this command (<see cref="TransverterDriveEvidence.Writing"/>).</summary>
+        internal long DriveToken { get; }
+
+        /// <summary>The authority a line really carries, with every recorded send's wrapper taken off.</summary>
+        internal static object? Granted(object? authority)
+        {
+            while (authority is RecordedLine r) authority = r.Outer;
+            return authority;
+        }
+
+        /// <summary>The drive token of the recorded send whose command <paramref name="command"/> (collapsed) is; 0 when none.</summary>
+        internal static long OwnDrive(object? authority, string command)
+        {
+            for (var a = authority; a is RecordedLine r; a = r.Outer)
+                if (string.Equals(r.Command, command, StringComparison.OrdinalIgnoreCase)) return r.DriveToken;
+            return 0;
+        }
     }
 
     /// <summary>
