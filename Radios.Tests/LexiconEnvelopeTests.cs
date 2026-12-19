@@ -975,6 +975,12 @@ namespace Radios.Tests
                 "settings.audio.picker_nothing_changed",
                 // Repair 4: a device chosen in Settings, not saved, and unplugged before the list is filled again.
                 "settings.audio.chosen_device_missing",
+                // Repair 4, Settings following the connection: a rename that had
+                // no radio to go to, and an address confirmation answered after
+                // its radio changed.
+                "settings.radio.name.not_sent_no_radio",
+                "connect.network.radio_changed_report",
+                "connect.network.radio_changed_speak",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",

@@ -31,7 +31,8 @@ namespace JJFlexWpf.Dialogs
     /// gateway, mask); and a radio name typed and left by Tab. Each draft
     /// belongs to the radio it was made for (<see cref="DraftBelongsTo"/>): a
     /// reconnect of that radio keeps it, a different radio does not get it,
-    /// and nothing is said either way. Availability, the live status lines and
+    /// and nothing is said either way; one begun with no radio known is
+    /// claimed by the first known radio it meets (repair 4). Availability, the live status lines and
     /// the port words follow the connection now current, whatever is kept
     /// (repair 2, Codex's check B1 to B3). And nothing refreshes while the
     /// port-forward commit or any window this one owns (its confirmation, the
@@ -103,6 +104,31 @@ namespace JJFlexWpf.Dialogs
         internal static bool DraftBelongsTo(string? draftRadio, string? currentRadio) =>
             string.IsNullOrEmpty(draftRadio) || string.IsNullOrEmpty(currentRadio)
             || string.Equals(draftRadio, currentRadio, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The radio a kept port edit belongs to, its own owner apart from the
+        /// fill's snapshot (repair 4): null while the ports are not a kept
+        /// draft; empty for an edit begun with no radio known, until the first
+        /// known radio it is shown against claims it.
+        /// </summary>
+        private string? _portDraftFor;
+
+        /// <summary>
+        /// Whether edited port fields are kept for the radio now current, and
+        /// who then owns them. An edit is first owned by the radio the fields
+        /// were filled for; one begun with no radio known is claimed by the
+        /// first known radio it meets, so it can never travel on to a second
+        /// (repair 4, Codex's recheck). A different radio's edit is not kept.
+        /// Pure.
+        /// </summary>
+        internal static (bool keep, string? owner) KeepPortDraft(bool edited, string? draftFor, string filledFor,
+            string current)
+        {
+            if (!edited) return (false, null);
+            string owner = draftFor ?? filledFor;
+            if (!DraftBelongsTo(owner, current)) return (false, null);
+            return (true, owner.Length == 0 ? current : owner);
+        }
 
         /// <summary>The radio a draft is made for: its serial, connected or last selected; empty when none is known.</summary>
         internal static string RadioIdentity(FlexBase? rig)
@@ -182,15 +208,19 @@ namespace JJFlexWpf.Dialogs
             bool edited = PortForwardEnabledCheck != null && PortFieldsEdited(_portForwardShown,
                 PortForwardEnabledCheck.IsChecked == true, PortForwardTcpBox.Text, PortForwardUdpBox.Text,
                 _portSeparateShown, PortForwardSeparatePortsCheck.IsChecked == true);
-            // A port edit made for another radio is not offered to this one.
-            bool sameRadio = DraftBelongsTo(_portForwardShownFor, RadioIdentity(_rig));
-            bool keepPorts = edited && sameRadio;
+            // A port edit made for another radio is not offered to this one;
+            // one begun with no radio known now belongs to the first it meets.
+            var (keepPorts, portOwner) = KeepPortDraft(edited, _portDraftFor, _portForwardShownFor, RadioIdentity(_rig));
             Tracing.TraceLine("Settings: the radio " + (connected ? "connected" : "is not connected")
                 + " while open; Network tab and Radio Setup refreshed"
                 + (keepPorts ? ", the edited port fields kept" : "")
-                + (edited && !sameRadio ? ", an edit made for another radio dropped" : ""), TraceLevel.Info);
+                + (edited && !keepPorts ? ", an edit made for another radio dropped" : ""), TraceLevel.Info);
 
-            if (keepPorts) RefreshNetworkTabKeepingPortEdits(connected);
+            if (keepPorts)
+            {
+                _portDraftFor = portOwner;
+                RefreshNetworkTabKeepingPortEdits(connected);
+            }
             else RefreshNetworkTabFromRig();
             RefreshRadioSetupTab();
         }

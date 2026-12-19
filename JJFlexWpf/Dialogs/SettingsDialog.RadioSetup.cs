@@ -333,15 +333,43 @@ namespace JJFlexWpf.Dialogs
         /// <summary>
         /// The radio a typed name was typed for (#1355 repair 2): a reconnect
         /// of that radio keeps the name, a different radio is never offered
-        /// it. Empty when no radio was known.
+        /// it. Empty when no radio was known, and then claimed by the first
+        /// known radio it is shown against (repair 4).
         /// </summary>
         private string _setupNameFor = "";
+
+        /// <summary>
+        /// The radio whose own name the box was last filled with, when the box
+        /// holds no typed name: a refill for a different radio replaces it
+        /// even with focus in the box (repair 4, Codex's recheck), where a
+        /// refill for the same radio leaves a focused box alone.
+        /// </summary>
+        private string? _setupNameShownFor;
+
+        /// <summary>True while the box is filled from the radio, so the fill is never taken for typing.</summary>
+        private bool _fillingSetupName;
 
         /// <summary>The operator typed in the name box (focus inside it): the name is theirs until committed.</summary>
         private void NoteSetupNameTyped()
         {
-            if (!_setupNameEdited) _setupNameFor = RadioIdentity(_rig);
+            if (_fillingSetupName) return;
+            if (!_setupNameEdited || _setupNameFor.Length == 0) _setupNameFor = RadioIdentity(_rig);
             _setupNameEdited = true;
+        }
+
+        /// <summary>
+        /// Whether the typed name belongs to a different radio from the one now
+        /// held: never offered to it, by OK, Apply or the Apply name button
+        /// alike. A name typed with no radio known is claimed here by the
+        /// first known radio, so it can never travel on to a second (repair 4).
+        /// </summary>
+        private bool SetupNameTypedForAnotherRadio()
+        {
+            if (!_setupNameEdited) return false;
+            string now = RadioIdentity(_rig);
+            if (!DraftBelongsTo(_setupNameFor, now)) return true;
+            if (_setupNameFor.Length == 0) _setupNameFor = now;
+            return false;
         }
 
         private void ForgetSetupNameEdit()
@@ -361,25 +389,38 @@ namespace JJFlexWpf.Dialogs
         private void CommitSetupRadioNameIfDirty(System.Collections.Generic.List<string> applied,
             System.Collections.Generic.List<string> failed)
         {
-            if (!_setupNameEdited) return;
-            if (SetupRadioNameBox == null || _rig == null || !_rig.IsConnected) return;
+            if (!_setupNameEdited || SetupRadioNameBox == null) return;
+            bool connected = _rig != null && _rig.IsConnected;
             // Typed for another radio: not offered to this one, and nothing said.
-            if (!DraftBelongsTo(_setupNameFor, RadioIdentity(_rig)))
+            if (SetupNameTypedForAnotherRadio())
             {
                 ForgetSetupNameEdit();
-                RefreshRadioNameField(connected: true);
+                RefreshRadioNameField(connected);
                 return;
             }
 
             string newName = SetupRadioNameBox.Text?.Trim() ?? string.Empty;
-            if (newName.Length == 0 || newName == _rig.RadioNickname)
+
+            // The radio dropped after the name was typed (repair 4, Codex's
+            // recheck). The name lives in the radio, and nothing in the app
+            // keeps a radio-side change for the radio's return once this
+            // window closes, so it is filed as not done: the receipt says so
+            // instead of "Settings saved.", and Apply leaves it in the box,
+            // still the operator's, to send when that radio is back.
+            if (!connected)
+            {
+                if (newName.Length > 0)
+                    failed.Add(Lexicon.Get("settings.radio.name.not_sent_no_radio"));   // DRAFT
+                return;
+            }
+            if (newName.Length == 0 || newName == _rig!.RadioNickname)
             {
                 ForgetSetupNameEdit();
                 if (newName.Length == 0) RefreshRadioNameField(connected: true);
                 return;
             }
 
-            if (_rig.RenameRadio(newName))
+            if (_rig!.RenameRadio(newName))
             {
                 applied.Add(Lexicon.Get("settings.radio.name.renamed", ("newName", newName)));
                 ForgetSetupNameEdit();
@@ -399,7 +440,10 @@ namespace JJFlexWpf.Dialogs
         /// half-typed name would be rude — and while a typed name waits for OK
         /// or Apply, focus elsewhere or not: Tab away, a drop and a reconnect
         /// of the same radio keep it (#1355 repair 2, Codex's B2). A name typed
-        /// for a different radio is put back to this radio's name, silently.
+        /// for a different radio is put back to this radio's name, silently;
+        /// and a box holding a different radio's name is refilled even with
+        /// focus inside it, so a clean box never shows the old radio's name
+        /// (repair 4).
         /// </summary>
         private void RefreshRadioNameField(bool connected)
         {
@@ -408,11 +452,18 @@ namespace JJFlexWpf.Dialogs
             SetupRadioNameBox.IsEnabled = connected;
             SetupApplyNameButton.IsEnabled = connected;
 
-            if (_setupNameEdited && !DraftBelongsTo(_setupNameFor, RadioIdentity(_rig)))
+            if (SetupNameTypedForAnotherRadio())
                 ForgetSetupNameEdit();
+            if (_setupNameEdited) return;
 
-            if (!SetupRadioNameBox.IsKeyboardFocusWithin && !_setupNameEdited)
-                SetupRadioNameBox.Text = connected ? _rig!.RadioNickname : string.Empty;
+            string shownFor = RadioIdentity(_rig);
+            bool anotherRadiosName = !string.Equals(_setupNameShownFor, shownFor, StringComparison.OrdinalIgnoreCase);
+            if (SetupRadioNameBox.IsKeyboardFocusWithin && !anotherRadiosName) return;
+
+            _fillingSetupName = true;
+            try { SetupRadioNameBox.Text = connected ? _rig!.RadioNickname : string.Empty; }
+            finally { _fillingSetupName = false; }
+            _setupNameShownFor = shownFor;
         }
 
         /// <summary>
@@ -427,6 +478,14 @@ namespace JJFlexWpf.Dialogs
             {
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.no_radio_connected"),
                     VerbosityLevel.Terse, interrupt: true);
+                return;
+            }
+            // The commit's own guard (repair 4): a name typed for another
+            // radio is never sent to this one; the box shows this radio's name.
+            if (SetupNameTypedForAnotherRadio())
+            {
+                ForgetSetupNameEdit();
+                RefreshRadioNameField(connected: true);
                 return;
             }
 

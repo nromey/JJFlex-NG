@@ -281,6 +281,397 @@ public sealed class SettingsConnectionFollowTests
         Assert.Contains("rig.NetworkDiagnosticFor(run.Serial)", after);
     }
 
+    // ── repair 4: Codex's recheck of repair 2 ──
+
+    private static void Typed(SettingsDialog dlg, string text)
+    {
+        NameBox(dlg).Text = text;
+        Call(dlg, "NoteSetupNameTyped");   // typed with focus inside; focus has since moved on
+    }
+
+    private static bool NameEdited(SettingsDialog dlg) =>
+        (bool)typeof(SettingsDialog).GetField("_setupNameEdited", Inst)!.GetValue(dlg)!;
+
+    [Fact]
+    public void A_name_waiting_when_the_radio_drops_is_said_not_sent_by_OK_and_Apply_and_stays_in_the_box()
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var dlg = NameStep(rig);
+            Typed(dlg, "Shack");
+            typeof(FlexBase).GetField("_IsConnected", Inst)!.SetValue(rig, false);   // the drop
+            Call(dlg, "RefreshRadioNameField", false);
+
+            var (applied, failed) = CommitName(dlg);
+            string notSent = Lexicon.Get("settings.radio.name.not_sent_no_radio");
+            Assert.Empty(applied);
+            Assert.Equal(new[] { notSent }, failed);
+            // Apply keeps the dialog open: the name is still the operator's, in the box.
+            Assert.Equal("Shack", NameBox(dlg).Text);
+            Assert.True(NameEdited(dlg));
+
+            // The receipt: never "Settings saved." or "Settings applied." over it.
+            foreach (bool closing in new[] { true, false })
+            {
+                var said = SettingsDialog.CommitAnnouncement(closing, false, Array.Empty<string>(),
+                    Array.Empty<string>(), applied, failed);
+                Assert.StartsWith(notSent, said.Spoken);
+                Assert.NotEqual(Lexicon.Get("settings.commit.saved_spoken"), said.Spoken);
+                Assert.DoesNotContain(Lexicon.Get(closing ? "settings.commit.saved_spoken" : "settings.commit.applied_spoken"),
+                    said.Spoken);
+            }
+
+            // Control: the radio back, the same name is tried on it (and fails here: no vendor radio).
+            typeof(FlexBase).GetField("_IsConnected", Inst)!.SetValue(rig, true);
+            var (_, failedBack) = CommitName(dlg);
+            Assert.Equal(new[] { Lexicon.Get("settings.radio.name.rename_failed_note") }, failedBack);
+        });
+    }
+
+    [Fact]
+    public void Control_with_no_name_typed_a_disconnected_commit_files_nothing()
+    {
+        OnSta(() =>
+        {
+            var dlg = NameStep(Radio("1234-5678", connected: false));
+            var (applied, failed) = CommitName(dlg);
+            Assert.Empty(applied);
+            Assert.Empty(failed);
+        });
+    }
+
+    [Fact]
+    public void An_address_draft_begun_with_no_radio_belongs_to_the_first_radio_it_meets()
+    {
+        OnSta(() =>
+        {
+            var control = new StaticIpControl();
+            Assert.Null(PresentationSource.FromVisual(control));
+            control.Rig = null;
+            control.StaticRadio.IsChecked = true;                        // chosen with no radio known
+            Assert.True(control.HasDraft);
+
+            control.Rig = Radio("1234-5678", connected: true);           // radio A arrives
+            control.IpBox.Text = "192.168.1.50";                         // and the values are typed for it
+            control.GatewayBox.Text = "192.168.1.1";
+            control.NetmaskBox.Text = "255.255.255.0";
+            Assert.True(control.StaticRadio.IsChecked);                  // the draft is kept for A
+
+            control.Rig = Radio("9999-0000", connected: true);           // radio B: A's draft does not come along
+            Assert.False(control.HasDraft);
+            Assert.True(control.DhcpRadio.IsChecked);
+            Assert.Equal("", control.IpBox.Text);
+        });
+    }
+
+    [Fact]
+    public void Control_an_address_draft_begun_with_no_radio_is_kept_for_a_reconnect_of_the_radio_that_claimed_it()
+    {
+        OnSta(() =>
+        {
+            var control = new StaticIpControl();
+            control.Rig = null;
+            control.StaticRadio.IsChecked = true;
+            control.Rig = Radio("1234-5678", connected: true);
+            control.IpBox.Text = "192.168.1.50";
+            control.Rig = Radio("1234-5678", connected: false);
+            control.Rig = Radio("1234-5678", connected: true);
+            Assert.True(control.HasDraft);
+            Assert.True(control.StaticRadio.IsChecked);
+            Assert.Equal("192.168.1.50", control.IpBox.Text);
+        });
+    }
+
+    [Fact]
+    public void A_name_typed_with_no_radio_known_belongs_to_the_first_radio_it_meets()
+    {
+        OnSta(() =>
+        {
+            var dlg = NameStep(Radio("", connected: true));   // no serial known yet
+            Typed(dlg, "Shack");
+
+            HoldRadio(dlg, Radio("1234-5678", connected: true));
+            Call(dlg, "RefreshRadioNameField", true);
+            Assert.Equal("Shack", NameBox(dlg).Text);      // claimed by the first known radio
+
+            HoldRadio(dlg, Radio("9999-0000", connected: true));
+            Call(dlg, "RefreshRadioNameField", true);
+            Assert.Equal("", NameBox(dlg).Text);           // never offered to the second
+            Assert.False(NameEdited(dlg));
+            var (applied, failed) = CommitName(dlg);
+            Assert.Empty(applied);
+            Assert.Empty(failed);
+        });
+    }
+
+    [Fact]
+    public void A_port_edit_begun_with_no_radio_belongs_to_the_first_radio_it_meets()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        // Filled with no radio, edited, then radio A arrives: kept, and A owns it now.
+        var (keep, owner) = SettingsDialog.KeepPortDraft(edited: true, draftFor: null, filledFor: "", current: "1234-5678");
+        Assert.True(keep);
+        Assert.Equal("1234-5678", owner);
+        // A drops (no radio known now): still A's.
+        (keep, owner) = SettingsDialog.KeepPortDraft(true, owner, "", "");
+        Assert.True(keep);
+        Assert.Equal("1234-5678", owner);
+        // Radio B: never offered A's edit.
+        Assert.Equal((false, (string?)null), SettingsDialog.KeepPortDraft(true, owner, "", "9999-0000"));
+        // Controls: a draft filled for A goes on belonging to A; nothing edited is nothing kept.
+        Assert.Equal((true, "1234-5678"), SettingsDialog.KeepPortDraft(true, null, "1234-5678", "1234-5678"));
+        Assert.Equal((false, (string?)null), SettingsDialog.KeepPortDraft(false, null, "", "1234-5678"));
+        Assert.Equal((true, ""), SettingsDialog.KeepPortDraft(true, null, "", ""));   // nobody known yet: unowned still
+
+        // The follow records the owner when it keeps the ports, and a fresh fill forgets it.
+        string follow = Source("SettingsDialog.ConnectionFollow.cs");
+        Assert.Contains("var (keepPorts, portOwner) = KeepPortDraft(edited, _portDraftFor, _portForwardShownFor, RadioIdentity(_rig));", follow);
+        Assert.Contains("_portDraftFor = portOwner;", follow);
+        string main = Source("SettingsDialog.xaml.cs");
+        int record = main.IndexOf("private void RecordPortForwardShown()", StringComparison.Ordinal);
+        Assert.Contains("_portDraftFor = null;", main.Substring(record, 600));
+    }
+
+    // ── the addressing control's two confirmations and its replies ──
+
+    private sealed class SentCommands
+    {
+        public readonly List<(FlexBase rig, string ip, string gateway, string netmask)> Fixed = new();
+        public readonly List<FlexBase> Dhcp = new();
+        public Action? Accepted;
+    }
+
+    private static SentCommands Record(StaticIpControl control)
+    {
+        var sent = new SentCommands();
+        control.SendFixed = (rig, ip, gw, mask, ok, fail) =>
+        {
+            sent.Fixed.Add((rig, ip, gw, mask));
+            sent.Accepted = ok;
+            return GuardedOutcome.Done;
+        };
+        control.SendDhcp = (rig, ok, fail) =>
+        {
+            sent.Dhcp.Add(rig);
+            sent.Accepted = ok;
+            return GuardedOutcome.Done;
+        };
+        return sent;
+    }
+
+    private static void CallControl(StaticIpControl control, string method, params object?[] args) =>
+        typeof(StaticIpControl).GetMethod(method, Inst)!.Invoke(control, args);
+
+    private static StaticIpControl FixedDraftOn(FlexBase rig)
+    {
+        var control = new StaticIpControl();
+        control.Rig = rig;
+        control.StaticRadio.IsChecked = true;
+        control.IpBox.Text = "192.168.1.50";
+        control.GatewayBox.Text = "192.168.1.1";
+        control.NetmaskBox.Text = "255.255.255.0";
+        return control;
+    }
+
+    [Fact]
+    public void A_fixed_address_answered_after_its_radio_changed_is_sent_to_no_radio()
+    {
+        OnSta(() =>
+        {
+            var a = Radio("1234-5678", connected: true);
+            var control = FixedDraftOn(a);
+            var sent = Record(control);
+            // While the question is open, Settings follows radio B.
+            control.Confirm = _ => { control.Rig = Radio("9999-0000", connected: true); return true; };
+            CallControl(control, "ConfirmThenSendFixed", a, "192.168.1.50", "192.168.1.1", "255.255.255.0", null);
+            Assert.Empty(sent.Fixed);
+            Assert.Equal(Lexicon.Get("connect.network.radio_changed_report"), control.ResultText.Text);
+
+            // And while it is open the radio drops.
+            var b = Radio("1234-5678", connected: true);
+            var dropped = FixedDraftOn(b);
+            var sentDropped = Record(dropped);
+            dropped.Confirm = _ => { typeof(FlexBase).GetField("_IsConnected", Inst)!.SetValue(b, false); return true; };
+            CallControl(dropped, "ConfirmThenSendFixed", b, "192.168.1.50", "192.168.1.1", "255.255.255.0", null);
+            Assert.Empty(sentDropped.Fixed);
+        });
+    }
+
+    [Fact]
+    public void Control_a_fixed_address_answered_for_the_same_radio_sends_the_values_that_were_asked_about()
+    {
+        OnSta(() =>
+        {
+            var a = Radio("1234-5678", connected: true);
+            var control = FixedDraftOn(a);
+            var sent = Record(control);
+            StaticIpControl.StaticIpConfirmation? asked = null;
+            // A field changed while the question is open is not what was confirmed.
+            control.Confirm = ask => { asked = ask; control.IpBox.Text = "10.0.0.9"; return true; };
+            CallControl(control, "ConfirmThenSendFixed", a, "192.168.1.50", "192.168.1.1", "255.255.255.0", null);
+            Assert.Contains("192.168.1.50", asked!.Body);
+            Assert.Equal(new[] { (a, "192.168.1.50", "192.168.1.1", "255.255.255.0") }, sent.Fixed);
+        });
+    }
+
+    [Fact]
+    public void Automatic_addressing_answered_after_its_radio_changed_is_sent_to_no_radio()
+    {
+        OnSta(() =>
+        {
+            var a = Radio("1234-5678", connected: true);
+            var control = new StaticIpControl();
+            control.Rig = a;
+            var sent = Record(control);
+            control.Confirm = _ => { control.Rig = Radio("9999-0000", connected: true); return true; };
+            CallControl(control, "ConfirmThenSendDhcp", a);
+            Assert.Empty(sent.Dhcp);
+            Assert.Equal(Lexicon.Get("connect.network.radio_changed_report"), control.ResultText.Text);
+
+            // Control: the same radio held, the command goes to it.
+            var held = new StaticIpControl();
+            held.Rig = a;
+            var sentHeld = Record(held);
+            held.Confirm = _ => true;
+            CallControl(held, "ConfirmThenSendDhcp", a);
+            Assert.Equal(new[] { a }, sentHeld.Dhcp);
+        });
+    }
+
+    [Fact]
+    public void The_confirmations_are_owned_by_the_Settings_window_and_asked_through_one_place()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "Controls", "StaticIpControl.xaml.cs"))
+            .Replace("\r\n", "\n");
+        Assert.Single(Occurrences(src, "new ConfirmActionDialog("));
+        int owned = src.IndexOf("private bool ConfirmOwned(", StringComparison.Ordinal);
+        Assert.True(owned > 0 && src.IndexOf("new ConfirmActionDialog(", StringComparison.Ordinal) > owned);
+        Assert.Contains("var host = Window.GetWindow(this);\n            if (host != null) confirm.Owner = host;", src);
+        Assert.Contains("Confirm = ConfirmOwned;", src);
+        Assert.Equal(2, Occurrences(src, "if (!Confirm(new StaticIpConfirmation(").Count);
+        Assert.Equal(2, Occurrences(src, "if (!StillHolding(target))").Count);
+        Assert.DoesNotContain("_rig.ApplyStaticIp(", src);
+        Assert.DoesNotContain("_rig.RevertToDhcp(", src);
+    }
+
+    [Fact]
+    public void A_reply_spends_only_the_draft_its_command_sent()
+    {
+        OnSta(() =>
+        {
+            var a = Radio("1234-5678", connected: true);
+            var control = FixedDraftOn(a);
+            var sent = Record(control);
+            control.Confirm = _ => true;
+            CallControl(control, "ConfirmThenSendFixed", a, "192.168.1.50", "192.168.1.1", "255.255.255.0", null);
+            Assert.Single(sent.Fixed);
+
+            control.IpBox.Text = "192.168.1.60";      // a newer edit while the radio's answer is on its way
+            sent.Accepted!();
+            Assert.True(control.HasDraft);
+            Assert.True(control.StaticRadio.IsChecked);
+            Assert.Equal("192.168.1.60", control.IpBox.Text);
+        });
+    }
+
+    [Fact]
+    public void Control_a_reply_with_no_edit_since_spends_the_draft_it_sent()
+    {
+        OnSta(() =>
+        {
+            var a = Radio("1234-5678", connected: true);
+            var control = FixedDraftOn(a);
+            var sent = Record(control);
+            control.Confirm = _ => true;
+            CallControl(control, "ConfirmThenSendFixed", a, "192.168.1.50", "192.168.1.1", "255.255.255.0", null);
+            sent.Accepted!();
+            Assert.False(control.HasDraft);
+
+            Assert.True(StaticIpControl.ReplySpendsDraft("1234-5678", 3, "1234-5678", 3));
+            Assert.False(StaticIpControl.ReplySpendsDraft("1234-5678", 4, "1234-5678", 3));   // edited since
+            Assert.False(StaticIpControl.ReplySpendsDraft("9999-0000", 3, "1234-5678", 3));   // another radio's draft
+            Assert.False(StaticIpControl.ReplySpendsDraft(null, 3, "1234-5678", 3));          // nothing to spend
+        });
+    }
+
+    [Fact]
+    public void The_already_automatic_answer_spends_the_draft_it_answered()
+    {
+        OnSta(() =>
+        {
+            var control = new StaticIpControl();
+            control.Rig = Radio("1234-5678", connected: true);   // no static address: on DHCP
+            control.StaticRadio.IsChecked = true;
+            control.DhcpRadio.IsChecked = true;                  // the operator's draft: automatic
+            Assert.True(control.HasDraft);
+            var sent = Record(control);
+            CallControl(control, "ApplyAddressButton_Click", null, null);
+            Assert.Empty(sent.Dhcp);                             // nothing to send
+            Assert.Equal(Lexicon.Get("connect.network.already_automatic_report"), control.ResultText.Text);
+            Assert.False(control.HasDraft);
+        });
+    }
+
+    [Fact]
+    public void The_Apply_name_button_never_sends_a_name_typed_for_another_radio()
+    {
+        OnSta(() =>
+        {
+            var dlg = NameStep(Radio("1234-5678", connected: true));
+            Typed(dlg, "Shack");
+            HoldRadio(dlg, Radio("9999-0000", connected: true));   // held before any refresh ran
+            Call(dlg, "SetupApplyNameButton_Click", null, null);
+            Assert.False(NameEdited(dlg));
+            Assert.Equal("", NameBox(dlg).Text);                   // this radio's own name, not "Shack"
+
+            // Control: the same radio, the button tries the rename (it fails here: no vendor radio).
+            var same = NameStep(Radio("1234-5678", connected: true));
+            Typed(same, "Shack");
+            HoldRadio(same, Radio("1234-5678", connected: true));
+            Call(same, "SetupApplyNameButton_Click", null, null);
+            Assert.True(NameEdited(same));                          // tried and failed: still waiting
+            Assert.Equal("Shack", NameBox(same).Text);
+        });
+    }
+
+    [Fact]
+    public void A_network_test_s_result_is_shown_only_while_Settings_still_shows_its_radio()
+    {
+        NoiseReductionPerChannelTests.AssertWindowless();
+        var tested = Radio("1234-5678", connected: true);
+        Assert.True(SettingsDialog.NetworkTestResultShown(tested, "1234-5678", tested));
+        Assert.True(SettingsDialog.NetworkTestResultShown(tested, "1234-5678", Radio("1234-5678", connected: true)));   // reconnected
+        Assert.False(SettingsDialog.NetworkTestResultShown(tested, "1234-5678", Radio("9999-0000", connected: true))); // another radio
+        Assert.False(SettingsDialog.NetworkTestResultShown(tested, "1234-5678", null));
+        var dropped = Radio("1234-5678", connected: false);
+        Assert.False(SettingsDialog.NetworkTestResultShown(dropped, "1234-5678", dropped));                            // dropped
+
+        // Every word the test puts on a tab after its await goes through that check.
+        string main = Source("SettingsDialog.xaml.cs");
+        int start = main.IndexOf("RunNetworkTestFlow(\n            Action<string> show", StringComparison.Ordinal);
+        int end = main.IndexOf("internal static bool NetworkTestResultShown(", start, StringComparison.Ordinal);
+        string body = main.Substring(start, end - start);
+        int awaitAt = body.IndexOf("await rig.RunNetworkTestAsync(", StringComparison.Ordinal);
+        int catchAt = body.IndexOf("catch (Exception ex)", awaitAt, StringComparison.Ordinal);
+        int guardInCatch = body.IndexOf("if (NetworkTestResultShown(rig, serial, _rig))", catchAt, StringComparison.Ordinal);
+        int finallyAt = body.IndexOf("finally", awaitAt, StringComparison.Ordinal);
+        int guard = body.IndexOf("if (!NetworkTestResultShown(rig, serial, _rig))", finallyAt, StringComparison.Ordinal);
+        Assert.True(guardInCatch > catchAt && guardInCatch < finallyAt, "the failure is shown without the check");
+        Assert.True(guard > finallyAt, "the result is shown without the check");
+        Assert.True(body.IndexOf("show(", finallyAt, StringComparison.Ordinal) > guard);
+        Assert.DoesNotContain("await", body.Substring(guard));
+    }
+
+    private static List<int> Occurrences(string text, string needle)
+    {
+        var at = new List<int>();
+        for (int i = text.IndexOf(needle, StringComparison.Ordinal); i >= 0; i = text.IndexOf(needle, i + 1, StringComparison.Ordinal))
+            at.Add(i);
+        return at;
+    }
+
     private static void OnSta(Action body)
     {
         NoiseReductionPerChannelTests.AssertWindowless();
@@ -352,7 +743,7 @@ public sealed class SettingsConnectionFollowTests
         Assert.Contains("Dispatcher.BeginInvoke(new Action(FollowConnection))", follow);
         Assert.Contains("new DispatcherTimer(DispatcherPriority.Background, Dispatcher)", follow);
         Assert.Contains("busy: _portForwardCommitting || OwnedWindows.Count > 0", follow);
-        Assert.Contains("if (keepPorts) RefreshNetworkTabKeepingPortEdits(connected);", follow);
+        Assert.Contains("_portDraftFor = portOwner;\n                RefreshNetworkTabKeepingPortEdits(connected);", follow);
 
         // The version that keeps edits never touches the fields or the snapshot.
         int keep = follow.IndexOf("private void RefreshNetworkTabKeepingPortEdits(", StringComparison.Ordinal);
@@ -364,7 +755,7 @@ public sealed class SettingsConnectionFollowTests
         Assert.Contains("ShowPortFieldWords(_rig.PortForwardingTcpPort, _rig.PortForwardingUdpPort);", keepBody);
         Assert.Contains("else ShowPortFieldWordsWithNoRadio();", keepBody);
         // And a port edit made for another radio is not kept.
-        Assert.Contains("bool keepPorts = edited && sameRadio;", follow);
+        Assert.Contains("var (keepPorts, portOwner) = KeepPortDraft(", follow);
 
         // The commit, confirmation included, holds the follow off.
         int commit = main.IndexOf("private bool CommitPortForwardIfDirty(", StringComparison.Ordinal);

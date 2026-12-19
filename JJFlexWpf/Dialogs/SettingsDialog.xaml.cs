@@ -967,6 +967,7 @@ namespace JJFlexWpf.Dialogs
                 int.TryParse(PortForwardUdpBox.Text, out int u) ? u : -1);
             _portSeparateShown = PortForwardSeparatePortsCheck?.IsChecked == true;
             _portForwardShownFor = RadioIdentity(_rig);
+            _portDraftFor = null;   // freshly filled: no draft, so no owner (repair 4)
         }
 
         /// <summary>
@@ -1384,14 +1385,29 @@ namespace JJFlexWpf.Dialogs
             }
             catch (Exception ex)
             {
-                show(Lexicon.Get(words.FailedKey, ("message", ex.Message)));
-                ScreenReaderOutput.Speak(Lexicon.Get(words.FailedSpoken),
-                    VerbosityLevel.Terse, interrupt: true);
+                if (NetworkTestResultShown(rig, serial, _rig))
+                {
+                    show(Lexicon.Get(words.FailedKey, ("message", ex.Message)));
+                    ScreenReaderOutput.Speak(Lexicon.Get(words.FailedSpoken),
+                        VerbosityLevel.Terse, interrupt: true);
+                }
                 return null;
             }
             finally
             {
                 RefreshNetworkDiagnosticSections();
+            }
+
+            // The result is the tested radio's. Settings follows the connection,
+            // so by now it may show that radio dropped, or another radio: then
+            // the result is not put on its tab or spoken (repair 4, Codex's
+            // recheck), and only the trace has it. Nothing below waits, so the
+            // check holds to the last line.
+            if (!NetworkTestResultShown(rig, serial, _rig))
+            {
+                JJTrace.Tracing.TraceLine("Settings: a network test finished for a radio Settings no longer shows"
+                    + " connected; its result was not shown", System.Diagnostics.TraceLevel.Info);
+                return null;
             }
 
             var report = run.Report;
@@ -1426,6 +1442,18 @@ namespace JJFlexWpf.Dialogs
             ScreenReaderOutput.Speak(summary, VerbosityLevel.Terse, interrupt: true);
             return report;
         }
+
+        /// <summary>
+        /// Whether a network test's result may be shown: only while Settings
+        /// still holds the radio the test ran on, connected (the same radio
+        /// object, or a reconnect of it under the serial the test ran for).
+        /// Pure but for reading the radios' connection bits.
+        /// </summary>
+        internal static bool NetworkTestResultShown(FlexBase tested, string testedSerial, FlexBase? now) =>
+            now != null && now.IsConnected
+            && (ReferenceEquals(now, tested)
+                || (testedSerial.Length > 0
+                    && string.Equals(RadioIdentity(now), testedSerial, StringComparison.OrdinalIgnoreCase)));
 
         /// <summary>
         /// The tiers work, Track C: the diagnostic's three parts for the radio

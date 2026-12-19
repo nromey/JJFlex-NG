@@ -1218,6 +1218,8 @@
   "settings.radio.mode.upnp_allowed": {"text": "The account tier also permits the radio's UPnP ports.", "delivery": null},
   "settings.radio.name.rename_failed_note": "The radio could not be renamed. See the trace file for details.",
   "settings.radio.name.rename_failed_spoken": "The radio could not be renamed.",
+  "_note_name_not_sent_no_radio": "DRAFT (junk box batch 36 repair 4, 2026-12-19): settings.radio.name.not_sent_no_radio is said by Settings' OK or Apply when a radio name was typed in Radio Setup and the radio disconnected before OK or Apply. The name is stored in the radio itself, so nothing could be sent, and nothing keeps it for later: on Apply the typed name stays in the box to send once the radio is back; on OK it is gone with the window. It goes with Settings' other failure notes (the same place as settings.commit.ptt_not_saved), so the receipt then says only the other settings were saved. For Codex to word.",
+  "settings.radio.name.not_sent_no_radio": {"text": "The radio was not renamed, because renaming needs a connected radio.", "delivery": null},
   "settings.radio.name.renamed": "The radio is now named {newName}.",
   "settings.radio.name.renamed_spoken": "Radio renamed to {newName}.",
   "settings.radio.name.type_one_first": "Type a name first. The radio keeps its current name.",
