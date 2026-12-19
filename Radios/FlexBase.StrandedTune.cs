@@ -865,9 +865,19 @@ public partial class FlexBase
                 watch.OurKeySeenWhileAWriteWaited = true;
                 return;
             }
-            if (!watch.OurKeySeenWhileAWriteWaited) return;
-            ended = watch.EndedWhileAWriteWaited = "our key, reported keyed while a write of ours waited in its writer, was then reported "
-                + (keyed ? "keyed by another client (0x" + txClient.ToString("X8") + ")" : state.ToString());
+            // Another client positively keyed ends the old ON's watch, as the
+            // ordinary decision does, with or without a report of our key
+            // first (repair round 9, Codex's unasked recheck 8, new blocker 1):
+            // a foreign key and release while the writer waited collapsed to
+            // READY, and the old watch stood for a later, unrelated key of ours.
+            if (keyed)
+                ended = watch.EndedWhileAWriteWaited = (watch.OurKeySeenWhileAWriteWaited
+                        ? "our key, reported keyed while a write of ours waited in its writer, was then reported"
+                        : "while a write of ours waited in its writer, the radio reported")
+                    + " keyed by another client (0x" + txClient.ToString("X8") + ")";
+            else if (!watch.OurKeySeenWhileAWriteWaited) return;
+            else ended = watch.EndedWhileAWriteWaited = "our key, reported keyed while a write of ours waited in its writer, was then reported "
+                + state;
         }
         Tracing.TraceLine("StrandedTune: the early zero's tune ON (write " + watch.OnGen + ") - " + ended
             + "; its watch ends at its next decision", TraceLevel.Info);

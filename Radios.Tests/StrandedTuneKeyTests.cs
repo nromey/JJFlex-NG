@@ -1102,6 +1102,91 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>
+    /// Codex's replay (unasked recheck 8, new blocker 1): after the bound, a key
+    /// ON of ours is admitted and its writer fails; while it is in flight the
+    /// radio reports another client keying and letting go, with no report of
+    /// ours first. Round 8 noted a key that came and went only after a report of
+    /// OUR key, so the foreign history collapsed to READY (the state the zero
+    /// was held on), the old watch stood, and a later unrelated key of ours with
+    /// the tone down was unkeyed by itself. A positively foreign keyed report
+    /// ends the old watch as the ordinary decision does ("foreign-inside").
+    /// Codex's green controls: another client keyed inside and READY after;
+    /// our own whole key inside; our key still keyed after (stranded, one
+    /// automatic off); and READY restated before a real key of ours (stranded,
+    /// one automatic off).
+    /// </summary>
+    [Theory]
+    [InlineData("foreign-inside")]
+    [InlineData("foreign-then-ready-after")]
+    [InlineData("own-key-and-release-inside")]
+    [InlineData("own-still-keyed")]
+    [InlineData("ready-then-own-key")]
+    public void Review8_DeferredReportHistoryVariants(string history)
+    {
+        OurOnThenAnEarlyZero();
+        _bound!();
+        Assert.True(Rig.LateOwnKeyWatched, "control: watched after the bound");
+        var transport = _c.F.Vendor.Transport;
+        int calls = 0;
+        transport.AdmittedBeforeItsOutcome = command =>
+        {
+            if (command != "xmit 1") return;
+            calls++;
+            Assert.Equal(1, KeyOnsUnsettled);
+            switch (history)
+            {
+                case "foreign-inside":
+                    Interlock("PTT_REQUESTED", 0, "");
+                    Interlock("TRANSMITTING", Theirs);
+                    Interlock("UNKEY_REQUESTED", Theirs);
+                    Interlock("READY", 0, "");
+                    break;
+                case "foreign-then-ready-after":
+                    Interlock("TRANSMITTING", Theirs);
+                    break;
+                case "own-key-and-release-inside":
+                    Interlock("TRANSMITTING", Ours);
+                    Interlock("READY", Ours, "");
+                    break;
+                case "own-still-keyed":
+                    Interlock("TRANSMITTING", Ours);
+                    break;
+                case "ready-then-own-key":
+                    Interlock("READY", 0, "");
+                    Interlock("TRANSMITTING", Ours);
+                    break;
+            }
+            Assert.False(Rig.TuneKeyStranded, "control: deferred while the writer is in flight");
+        };
+        transport.FailNextWrite = true;
+        try
+        {
+            Rig.Transmit = true;
+            RunOne();                                         // the key ON's own item: its writer fails
+        }
+        finally { transport.AdmittedBeforeItsOutcome = null; transport.FailNextWrite = false; }
+        Assert.Equal(1, calls);                               // reached: the reports came while the writer was in flight
+        Assert.Equal(0, Sent("xmit 1"));                     // control: nothing went out
+        Assert.Equal(0, KeyOnsUnsettled);
+        if (history == "foreign-then-ready-after") Interlock("READY", 0, "");
+        Drain();
+        if (history is "own-still-keyed" or "ready-then-own-key")
+        {
+            Assert.True(Rig.TuneKeyStranded, "control: our key still keyed, its tone down: stranded");
+            Assert.Equal(1, Sent("transmit tune 0"));        // the automatic unkey, once
+            return;
+        }
+        Assert.False(Rig.LateOwnKeyWatched, "the old ON's watch is over");
+        Assert.False(Rig.TuneKeyStranded);
+        Assert.Equal(0, Sent("transmit tune 0"));
+
+        Interlock("TRANSMITTING", Ours);                      // a later key of ours, the tone down, no ON of ours since
+        Drain();
+        Assert.Equal(0, Sent("transmit tune 0"));            // never unkeyed on the ended ON's evidence
+        Assert.False(Rig.TuneKeyStranded);
+    }
+
+    /// <summary>
     /// Codex's synthetic two-writer probe (unasked recheck 7, B1): two key ONs
     /// of ours admitted, our key reported TRANSMITTING, source TUNE, the first
     /// writer settled as not written, then READY while the second is still
