@@ -10,7 +10,7 @@ namespace Radios
         // ── S13, ruled by Noel 2026-11-18 21:21: the faster capture rate tries
         // itself on each machine ──
         //
-        // "I'd pass it on mine, if Don's has problems then we can file that."
+        // "I'd pass it on mine; if another tester's machine has problems, we file that."
         // Until this, a machine earned 50 callbacks a second only after a run
         // started by hand on the bench. Now, once the helper's benchmark says the
         // slow engines fit and no verdict is held (or the one held is older than
