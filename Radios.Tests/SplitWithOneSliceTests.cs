@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Flex.Smoothlake.FlexLib;
+using Radios;
+using Xunit;
+
+namespace Radios.Tests
+{
+    /// <summary>
+    /// Split never leaves the transmit VFO at a position that names no slice.
+    /// Measured on an 8600 on 2026-12-18: with slice A the only slice, the
+    /// Split field's S key set transmit to position 1, which did not exist, so
+    /// no slice transmitted and the remote audio loop looked for that slice on
+    /// every pass; split off then saw "not split" and did nothing, so only
+    /// closing the app ended it. <see cref="FlexBase.SplitTransmitVFO(bool)"/>
+    /// decides where transmit goes, and the app's split setting writes only
+    /// what it says.
+    /// </summary>
+    public sealed class SplitWithOneSliceTests
+    {
+        private const int None = -1;   // FlexBase's noVFO
+
+        // ── On ───────────────────────────────────────────────────────────────
+
+        [Fact]
+        public void With_one_slice_split_on_is_refused()
+        {
+            Assert.Null(FlexBase.SplitTransmitVFO(on: true, rx: 0, tx: 0, slices: 1));
+        }
+
+        [Fact]
+        public void With_two_slices_split_on_moves_transmit_to_the_other_one()
+        {
+            Assert.Equal(1, FlexBase.SplitTransmitVFO(true, rx: 0, tx: 0, slices: 2));
+            Assert.Equal(0, FlexBase.SplitTransmitVFO(true, rx: 1, tx: 1, slices: 2));
+        }
+
+        [Fact]
+        public void Receive_on_a_third_slice_still_splits_onto_position_one()
+        {
+            Assert.Equal(1, FlexBase.SplitTransmitVFO(true, rx: 2, tx: 2, slices: 3));
+        }
+
+        [Fact]
+        public void Split_on_when_already_split_changes_nothing()
+        {
+            Assert.Null(FlexBase.SplitTransmitVFO(true, rx: 0, tx: 1, slices: 2));
+        }
+
+        // ── Off ──────────────────────────────────────────────────────────────
+
+        [Fact]
+        public void Split_off_brings_transmit_back_to_the_receive_slice()
+        {
+            Assert.Equal(0, FlexBase.SplitTransmitVFO(false, rx: 0, tx: 1, slices: 2));
+        }
+
+        /// <summary>The bench's stuck state: transmit at 1 with one slice. Split off repairs it.</summary>
+        [Fact]
+        public void Split_off_brings_transmit_back_from_a_position_that_names_no_slice()
+        {
+            Assert.Equal(0, FlexBase.SplitTransmitVFO(false, rx: 0, tx: 1, slices: 1));
+        }
+
+        [Fact]
+        public void Split_off_when_not_split_changes_nothing()
+        {
+            Assert.Null(FlexBase.SplitTransmitVFO(false, rx: 0, tx: 0, slices: 2));
+            Assert.Null(FlexBase.SplitTransmitVFO(false, rx: None, tx: None, slices: 0));
+        }
+
+        // ── On a radio object ────────────────────────────────────────────────
+
+        [Fact]
+        public void A_radio_object_with_one_slice_refuses_and_with_two_splits()
+        {
+            var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+            try
+            {
+                var roster = (List<Slice>)typeof(FlexBase).GetField("mySlices", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(rig)!;
+                lock (roster) roster.Add((Slice)RuntimeHelpers.GetUninitializedObject(typeof(Slice)));
+                typeof(FlexBase).GetField("_RXVFO", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(rig, 0);
+                typeof(FlexBase).GetField("_TXVFO", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(rig, 0);
+                Assert.Null(rig.SplitTransmitVFO(true));
+
+                lock (roster) roster.Add((Slice)RuntimeHelpers.GetUninitializedObject(typeof(Slice)));
+                Assert.Equal(1, rig.SplitTransmitVFO(true));
+            }
+            finally { try { rig.Dispose(); } catch { } }
+        }
+
+        // ── The app's split setting ──────────────────────────────────────────
+
+        /// <summary>
+        /// globals.vb's SplitVFOs writes only what SplitTransmitVFO answers. The
+        /// app's VB module cannot be driven from here (it needs the running
+        /// app's RigControl), so the setter's text is pinned instead: the
+        /// unconditional "TXVFO = 1" and the early return on "not split" are
+        /// what made the state reachable and then unrepairable.
+        /// </summary>
+        [Fact]
+        public void The_app_s_split_setting_writes_only_what_the_decision_answers()
+        {
+            string globals = File.ReadAllText(Path.Combine(CaptureMeterSetTests.RepoRoot(), "globals.vb"));
+            int start = globals.IndexOf("Friend Property SplitVFOs As Boolean", StringComparison.Ordinal);
+            Assert.True(start > 0, "globals.vb declares SplitVFOs");
+            int set = globals.IndexOf("Set(value As Boolean)", start, StringComparison.Ordinal);
+            int end = globals.IndexOf("End Property", set, StringComparison.Ordinal);
+            string setter = globals.Substring(set, end - set);
+
+            Assert.Contains("RigControl.SplitTransmitVFO(value)", setter, StringComparison.Ordinal);
+            Assert.Equal(1, Count(setter, "RigControl.TXVFO ="));
+            Assert.DoesNotContain("value = SplitVFOs", setter, StringComparison.Ordinal);
+        }
+
+        private static int Count(string text, string what)
+        {
+            int n = 0;
+            for (int i = text.IndexOf(what, StringComparison.Ordinal); i >= 0; i = text.IndexOf(what, i + what.Length, StringComparison.Ordinal)) n++;
+            return n;
+        }
+    }
+}

@@ -3873,6 +3873,9 @@ Module globals
     ''' If RXVFO is 1 (was VFOB), TXVFO = 0 (was VFOA).
     ''' Otherwise TXVFO = 1, (was VFOB).
     ''' Thus if RXVFO is A or B, it works like it used to, otherwise TXVFO is B.
+    ''' Only when that position names a slice (2026-12-18): with one slice,
+    ''' split on is refused, and split off brings transmit back from a
+    ''' position that names no slice. FlexBase.SplitTransmitVFO decides.
     ''' </remarks>
     Friend Property SplitVFOs As Boolean
         Get
@@ -3880,19 +3883,12 @@ Module globals
                 (RigControl.RXVFO <> RigControl.TXVFO)
         End Get
         Set(value As Boolean)
-            If (value = SplitVFOs) Or Not RigControl.CanTransmit Then
+            If Not RigControl.CanTransmit Then
                 Return
             End If
-            If value Then
-                If RigControl.RXVFO = 1 Then
-                    ' RX is 1, use 0
-                    RigControl.TXVFO = 0
-                Else
-                    ' use 1 regardless.
-                    RigControl.TXVFO = 1
-                End If
-            Else
-                RigControl.TXVFO = RigControl.RXVFO
+            Dim target As Integer? = RigControl.SplitTransmitVFO(value)
+            If target.HasValue Then
+                RigControl.TXVFO = target.Value
             End If
         End Set
     End Property
