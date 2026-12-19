@@ -90,9 +90,17 @@ namespace Radios.Tests
             string ks = ReadSource("Radios/TransmitKillSwitch.cs");
             string watch = SourceMember.CSharp(ks, "private static void WatchReflectedPower()");
             Assert.Contains("_pendingCut = new ReflectedCutNotice(cut, reading, antenna);", watch);
+            // Since #1470's repair round 3 the notice is set inside the cut's
+            // sentence callback, which Request runs after both offs and the
+            // disarm (the antenna it carries takes FlexLib's slice lock), and
+            // before Request reads it for the hold.
             Assert.True(watch.IndexOf("_pendingCut = new ReflectedCutNotice", StringComparison.Ordinal)
-                        < watch.IndexOf("Request(Source.ReflectedPower,", StringComparison.Ordinal));
+                        > watch.IndexOf("Request(Source.ReflectedPower,", StringComparison.Ordinal));
             string request = SourceMember.CSharp(ks, "public static void Request(Source source, string spokenOverride = null)");
+            Assert.True(request.IndexOf("spokenOverride = build(voxOn);", StringComparison.Ordinal) > 0
+                        && request.IndexOf("spokenOverride = build(voxOn);", StringComparison.Ordinal)
+                           < request.IndexOf("notice = _pendingCut ??", StringComparison.Ordinal),
+                "the cut's callback, which sets the notice, must run before the hold reads it");
             Assert.Contains("if (source == Source.ReflectedPower)", request);
             Assert.Contains("NotifyReflectedCut(notice);", request);
             Assert.True(request.IndexOf("NotifyReflectedCut(notice);", StringComparison.Ordinal)

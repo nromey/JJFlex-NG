@@ -204,7 +204,132 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
         Assert.Equal(2, queuedWhenLookedUp);     // ...and the tune's
     }
 
+    // ── Repair round 3 (#1470) ──────────────────────────────────────
+
+    /// <summary>
+    /// The health tick steps the watch on our key FIRST, then judges the
+    /// reflected-power cut. The watch's Keyed answer wrote its lines directly,
+    /// so a stalled listener held the cut behind it. With the listener blocked
+    /// for the tick's thread, the real tick, its watch answering Keyed, still
+    /// asks the key's off.
+    /// </summary>
+    [Fact]
+    public void The_health_tick_asks_the_cuts_unkey_while_the_trace_listener_is_blocked_after_the_watch_answers_keyed()
+    {
+        AssertTheDeskIsSafe();
+        _controller.ToggleLock();
+        Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);
+        // The watch on our key, answering Keyed: the radio reports this key
+        // transmitting, for this client.
+        var keyed = new TuneReading(Transmitting: true, Busy: false, TxAllowed: true, NotReady: false,
+            Reason: default, Source: default, AnotherClient: false);
+        var watch = new TransmitRefusalWatch(() => keyed, () => true, () => 0, () => true);
+        Assert.Equal(RefusalWatchStep.Keyed, new TransmitRefusalWatch(() => keyed, () => true, () => 0, () => true).Step());   // positive control: this watch answers Keyed
+        typeof(PttSafetyController).GetField("_radioRefusalWatch", Any)!.SetValue(_controller, watch);
+        typeof(PttSafetyController).GetField("_radioRefusalRig", Any)!.SetValue(_controller, _rig);
+        ReflectedCutReading();
+        MethodInfo tick = Private("AlcTimerTick");
+        Blocked(() => tick.Invoke(_controller, new object?[] { null, EventArgs.Empty }), false,
+            out _, out long released, out int queued, out _, offs: 1);
+        Assert.Equal(1, released);
+        Assert.Equal(1, queued);
+        // The watch was stepped on that tick and answered: consumed, and the
+        // key it confirmed recorded, as before.
+        Assert.Null(typeof(PttSafetyController).GetField("_radioRefusalWatch", Any)!.GetValue(_controller));
+        Assert.Equal(PttSafetyController.PttState.Idle, _controller.State);
+    }
+
+    /// <summary>
+    /// A safety stop asks its unkey before its trace line and earcon; its
+    /// GoIdle then asked the same unconditional off a second time, which reads
+    /// the rig again and could drop a new key or another station's carrier
+    /// that came up in between. Now one ask, and GoIdle's state afterwards is
+    /// the state it left when it asked twice.
+    /// </summary>
+    [Fact]
+    public void A_safety_stop_asks_its_unkey_once_and_goidle_leaves_the_same_state()
+    {
+        AssertTheDeskIsSafe();
+        _controller.ToggleLock();
+        Assert.Equal(PttSafetyController.PttState.Locked, _controller.State);
+        long releasesBefore = _rig.KeyReleasesAsked;
+        int queuedBefore = QueueCount();
+        Private("EnterHardKillFromTimeout").Invoke(_controller, null);
+        Assert.Equal(1, _rig.KeyReleasesAsked - releasesBefore);   // the key's off, asked once
+        Assert.Equal(1, QueueCount() - queuedBefore);
+
+        // The comparison: the same stop on its own radio, with GoIdle made to
+        // ask its unkey again, as it did before this round (the early ask, then
+        // the flag cleared, then GoIdle with the timeout's own arguments).
+        var rig = new FlexBase(new FlexBase.OpenParms { ProgramName = "JJFlexTests" });
+        var queue = typeof(FlexBase).GetField("q", Any)!.GetValue(rig)!;
+        queue.GetType().GetProperty("MainLoop")!.SetValue(queue, true);
+        var twice = new PttSafetyController(() => rig, () => true, new PttConfig { ChirpEnabled = false, SpeechEnabled = false });
+        try
+        {
+            twice.ToggleLock();
+            Assert.Equal(PttSafetyController.PttState.Locked, twice.State);
+            long twiceBefore = rig.KeyReleasesAsked;
+            Private("AskTheSafetyStopsUnkeyFirst").Invoke(twice, null);
+            typeof(PttSafetyController).GetField("_safetyUnkeyAsked", Any)!.SetValue(twice, false);
+            Private("GoIdle").Invoke(twice, new object?[]
+                { Lexicon.Get("audio.ptt.timed_out"), true, Radios.Speech.SpeechSubject.TransmitTimeLimit, false, false, true });
+            Assert.Equal(2, rig.KeyReleasesAsked - twiceBefore);   // positive control: this is the two-ask path
+
+            Assert.Equal(twice.State, _controller.State);
+            Assert.Equal(twice.IsTransmitting, _controller.IsTransmitting);
+            var differ = new System.Collections.Generic.List<string>();
+            foreach (FieldInfo f in typeof(PttSafetyController).GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public))
+            {
+                Type t = f.FieldType;
+                if (!(t.IsPrimitive || t.IsEnum || t == typeof(string))) continue;
+                object? a = f.GetValue(_controller), b = f.GetValue(twice);
+                if (!Equals(a, b)) differ.Add(f.Name + ": " + a + " against " + b);
+            }
+            Assert.True(differ.Count == 0, string.Join("; ", differ));
+            foreach (string timer in new[] { "_alcTimer", "_hardKillTimer", "_refusalWatchTimer" })
+            {
+                FieldInfo f = typeof(PttSafetyController).GetField(timer, Any)!;
+                var a = f.GetValue(_controller) as System.Windows.Threading.DispatcherTimer;
+                var b = f.GetValue(twice) as System.Windows.Threading.DispatcherTimer;
+                Assert.Equal(b?.IsEnabled, a?.IsEnabled);
+            }
+        }
+        finally
+        {
+            twice.Dispose();
+            queue.GetType().GetProperty("MainLoop")!.SetValue(queue, false);
+            rig.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The watchdog's sentence is looked up after the sources are disarmed,
+    /// as well as after both offs: a stalled lookup must not hold a voice file,
+    /// a test tone or a VOX send that might key again.
+    /// </summary>
+    [Fact]
+    public void The_watchdogs_sentence_is_looked_up_only_after_the_sources_are_disarmed()
+    {
+        AssertTheDeskIsSafe();
+        long before = TransmitKillSwitch.DisarmGeneration;
+        long atLookup = before;
+        _controller.KillTransmitNow("test", () => { atLookup = TransmitKillSwitch.DisarmGeneration; return "a test sentence"; }, null);
+        Assert.True(atLookup > before, "the sentence was looked up before the sources were disarmed");
+    }
+
     // ── machinery ───────────────────────────────────────────────────
+
+    /// <summary>100 W forward and 40 W back on one coherent pair, after the
+    /// warning: the share rung cuts (as the reflected-power cut test above).</summary>
+    private void ReflectedCutReading()
+    {
+        long now = Stopwatch.GetTimestamp();
+        foreach (var (field, value) in new (string, object)[]
+                 { ("_PowerDBM", 50f), ("_ReflectedPower", 46.02f), ("_forwardStamp", now), ("_reflectedStamp", now) })
+            typeof(FlexBase).GetField(field, Any)!.SetValue(_rig, value);
+        typeof(PttSafetyController).GetField("_healthReflectedWarned", Any)!.SetValue(_controller, true);
+    }
 
     private static MethodInfo Private(string name)
     {

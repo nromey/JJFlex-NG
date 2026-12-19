@@ -138,6 +138,47 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void The_watch_on_our_key_writes_no_line_directly()
+        {
+            // #1470, repair round 3: the health tick steps this watch before it
+            // judges the reflected-power cut, and its own timer runs on the same
+            // UI thread. Its behaviour is JJFlexWpf.Tests'
+            // ControllerDropBlockedTraceTests.
+            string ctl = Controller();
+            foreach (string member in new[]
+                     {
+                         "internal void StepRadioRefusalWatch()", "private void SayOwedKeyingLine()",
+                         "private bool StepLateKeyingLine()", "private void SayNotReportedTransmitting(TuneReading last)",
+                     })
+            {
+                string body = Code(MethodBody(ctl, member));
+                Assert.DoesNotContain("Tracing.TraceLine(", body, StringComparison.Ordinal);
+                Assert.Contains("Tracing.TraceLineDeferred(", body, StringComparison.Ordinal);   // positive control: it still traces
+            }
+            // The cut's warning and still-changing lines, on the same tick.
+            string check = Code(MethodBody(ctl, "private void CheckReflectedPower(FlexBase rig)"));
+            Assert.Contains("Tracing.TraceLineDeferred(\n                        $\"PTT: reflected power is high but still CHANGING".Replace("\n", NewlineOf(ctl)), check, StringComparison.Ordinal);
+            Assert.Contains("Tracing.TraceLineDeferred(\n                $\"PTT: Health warning".Replace("\n", NewlineOf(ctl)), check, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void A_safety_stops_goidle_does_not_ask_its_unkey_a_second_time()
+        {
+            // #1470, repair round 3: the stop asked it first; GoIdle records RF
+            // commanded off and asks nothing more.
+            string ctl = Controller();
+            string goIdle = Code(MethodBody(ctl, "private void GoIdle(string speechMessage"));
+            int skip = goIdle.IndexOf("if (safetyStop && _safetyUnkeyAsked)", StringComparison.Ordinal);
+            Assert.True(skip > 0, "GoIdle no longer knows a safety stop's unkey was asked; re-anchor this rule");
+            Assert.True(skip < goIdle.IndexOf("else SetTx(false, safetyStop);", StringComparison.Ordinal));
+            string setTx = Code(MethodBody(ctl, "private void SetTx(bool on, bool safetyStop)"));
+            Assert.Contains("_safetyUnkeyAsked = true;", setTx, StringComparison.Ordinal);
+            Assert.Contains("if (on) _safetyUnkeyAsked = false;", setTx, StringComparison.Ordinal);
+        }
+
+        private static string NewlineOf(string text) => text.Contains("\r\n") ? "\r\n" : "\n";
+
+        [Fact]
         public void The_watchdogs_sentences_are_looked_up_after_the_kill()
         {
             // A lookup in a lexicon not yet loaded reads files and can trace.
