@@ -55,8 +55,16 @@ namespace Radios.Tests
             string beforeTheDrops = body.Substring(0, tune);
             Assert.DoesNotContain("Tracing.TraceLine(", beforeTheDrops, StringComparison.Ordinal);
             Assert.Contains("Tracing.TraceLineDeferred(\"TransmitKillSwitch: KILL requested from \"", beforeTheDrops, StringComparison.Ordinal);
-            // The watcher's cut sentence is built after both offs.
-            Assert.True(body.IndexOf("_sentenceAfterTheOffs", StringComparison.Ordinal) > tune);
+            // The watcher's cut sentence is worked out after both offs: its VOX
+            // reading before the sources are disarmed (the disarm can give back
+            // a VOX pause), its antenna, notice and words after (#1470, repair
+            // round 3), so a slow lookup cannot hold a source that may key again.
+            int vox = body.IndexOf("voxOn = readVox();", StringComparison.Ordinal);
+            int disarm = body.IndexOf("DisarmSources(rig);", StringComparison.Ordinal);
+            int words = body.IndexOf("spokenOverride = build(voxOn);", StringComparison.Ordinal);
+            Assert.True(vox > tune, "the cut's VOX reading comes before both offs");
+            Assert.True(disarm > vox, "the sources are disarmed before the cut's VOX reading");
+            Assert.True(words > disarm, "the cut's words are looked up before the sources are disarmed");
         }
 
         [Fact]
@@ -66,13 +74,26 @@ namespace Radios.Tests
             string ks = Read("Radios", "TransmitKillSwitch.cs");
             string body = Code(MethodBody(ks, "private static void WatchReflectedPower()"));
             Assert.DoesNotContain("Tracing.TraceLine(", body, StringComparison.Ordinal);
-            Assert.Equal(5, Regex.Matches(body, @"Tracing\.TraceLineDeferred\(").Count);
-            // The cut's sentence reads the VOX setting, so it is built in
-            // Request after the offs, never as an argument before them.
+            Assert.Equal(4, Regex.Matches(body, @"Tracing\.TraceLineDeferred\(").Count);
+            // The antenna is not read before the verdict (#1470, repair round
+            // 3): it takes FlexLib's slice lock and is an input to the words.
+            Assert.DoesNotContain("TXAntennaName", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("AntennaOrEmpty(", body.Substring(0, body.IndexOf("Request(Source.ReflectedPower,", StringComparison.Ordinal)), StringComparison.Ordinal);
+            // The cut's sentence reads the VOX setting and the antenna, so
+            // Request works it out after the offs, never as an argument before them.
             int request = body.IndexOf("Request(Source.ReflectedPower,", StringComparison.Ordinal);
             Assert.True(request > 0, "the watch's cut no longer calls Request; re-anchor this rule");
-            Assert.Contains("() => TransmitSafety.ReflectedCutTextFor(", body.Substring(request), StringComparison.Ordinal);
-            Assert.Contains("private static void Request(Source source, Func<string> sentence)", ks, StringComparison.Ordinal);
+            Assert.Contains("() => rig.CurrentVoxSettingIfOn()", body.Substring(request), StringComparison.Ordinal);
+            Assert.Contains("private static void Request(Source source, Func<bool> voxBeforeTheDisarm, Func<bool?, string> sentenceAfterTheDisarm)", ks, StringComparison.Ordinal);
+            // The warning is said off the thread that polls Escape: no alarm,
+            // words or speech here, and its own line is deferred.
+            Assert.DoesNotContain("Alarm?.Invoke()", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("Say(", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("ReflectedWarningText(", body, StringComparison.Ordinal);
+            Assert.Contains("_ = Task.Run(() => SayReflectedWarning(", body, StringComparison.Ordinal);
+            string warning = Code(MethodBody(ks, "private static void SayReflectedWarning("));
+            Assert.DoesNotContain("Tracing.TraceLine(", warning, StringComparison.Ordinal);
+            Assert.Single(Regex.Matches(warning, @"Tracing\.TraceLineDeferred\("));
         }
 
         [Fact]
@@ -432,7 +453,7 @@ namespace Radios.Tests
                 while (DateTime.UtcNow < until
                        && !(_rig.KeyReleasesAsked - releasesBefore >= 1 && _rig.q.Count - queuedBefore >= 2))
                 {
-                    FeedPower(forwardDbm: 50f, reflectedDbm: 43f);
+                    FeedPower(_rig, forwardDbm: 50f, reflectedDbm: 43f);
                     Thread.Sleep(20);
                 }
                 long released = _rig.KeyReleasesAsked - releasesBefore;
@@ -452,6 +473,138 @@ namespace Radios.Tests
             {
                 listener.Release();
                 Trace.Listeners.Remove(listener);
+            }
+        }
+
+        /// <summary>
+        /// #1470, repair round 3: the watch read the transmit antenna before it
+        /// judged every sample, and that read takes FlexLib's slice lock, which
+        /// another thread (a slice report, a slice removal's callbacks) can
+        /// hold across a trace line. With that lock held on another thread, the
+        /// watch still cuts and both offs are asked; the antenna is read after
+        /// them, for the notice and the words.
+        /// </summary>
+        [Fact]
+        public void The_reflected_power_watchs_cut_asks_both_offs_while_another_thread_holds_flexlibs_slice_lock()
+        {
+            using var c = new ListenbackRoundTwoTests.RadioCase();
+            ReflectedCutNotice? notice = null;
+            TransmitKillSwitch.CutOnReflectedAlarm = () => true;
+            TransmitKillSwitch.ReflectedCutHappened = n => notice = n;
+            object slices = typeof(Flex.Smoothlake.FlexLib.Radio).GetField("_slices", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(c.F.Vendor.Radio)!;
+
+            using var holding = new ManualResetEventSlim(false);
+            using var letGo = new ManualResetEventSlim(false);
+            var holder = new Thread(() =>
+            {
+                lock (slices) { holding.Set(); letGo.Wait(TimeSpan.FromSeconds(15)); }
+            }) { IsBackground = true };
+            Thread? probe = null;
+            try
+            {
+                holder.Start();
+                Assert.True(holding.Wait(TimeSpan.FromSeconds(10)));
+                // Positive control: the antenna read the watch used to make
+                // first really waits on the lock the holder has.
+                probe = new Thread(() => _ = c.F.Rig.TXAntennaName) { IsBackground = true };
+                probe.Start();
+                Assert.False(probe.Join(200), "positive control: reading the transmit antenna waits on FlexLib's slice lock");
+
+                using var arm = TransmitKillSwitch.Arm(c.F.Rig, "a test transmit", escapeStops: false);
+                lock (typeof(TransmitKillSwitch).GetField("Gate", PrivateStatic)!.GetValue(null)!)
+                    typeof(TransmitKillSwitch).GetField("_carrierRaised", PrivateStatic)!.SetValue(null, true);
+
+                long releasesBefore = c.F.Rig.KeyReleasesAsked;
+                int queuedBefore = c.F.Rig.q.Count;
+                // 100 W out, 20 W back: the watts rung, on two coherent samples.
+                var until = DateTime.UtcNow.AddSeconds(5);
+                while (DateTime.UtcNow < until
+                       && !(c.F.Rig.KeyReleasesAsked - releasesBefore >= 1 && c.F.Rig.q.Count - queuedBefore >= 2))
+                {
+                    FeedPower(c.F.Rig, forwardDbm: 50f, reflectedDbm: 43f);
+                    Thread.Sleep(20);
+                }
+                long released = c.F.Rig.KeyReleasesAsked - releasesBefore;
+                int queued = c.F.Rig.q.Count - queuedBefore;
+                bool killed = TransmitKillSwitch.KillRequested;
+                bool stillHeld = holder.IsAlive && probe.IsAlive;
+                letGo.Set();
+
+                Assert.True(stillHeld, "the slice lock was let go before the cut was measured, so this proves nothing");
+                Assert.True(killed, "the watch never cut while another thread held the slice lock");
+                Assert.Equal(1, released);
+                Assert.Equal(2, queued);
+                // The notice, with the antenna read after the offs, reaches the hold once the lock is free.
+                var wait = DateTime.UtcNow.AddSeconds(10);
+                while (notice == null && DateTime.UtcNow < wait) Thread.Sleep(10);
+                Assert.True(notice.HasValue, "the cut's hold was never told");
+                Assert.Equal("ANT1", notice!.Value.Antenna);
+            }
+            finally
+            {
+                letGo.Set();
+                holder.Join(TimeSpan.FromSeconds(10));
+                probe?.Join(TimeSpan.FromSeconds(10));
+            }
+        }
+
+        /// <summary>
+        /// #1470, repair round 3: the watch's warning played its alarm, looked
+        /// up its words and spoke on the thread that polls Escape and takes the
+        /// next sample. With the warning's alarm held, the next sample still
+        /// cuts on the share rung (which needs that warning) and both offs are
+        /// asked.
+        /// </summary>
+        [Fact]
+        public void A_held_reflected_power_warning_does_not_hold_the_next_samples_cut()
+        {
+            TransmitKillSwitch.CutOnReflectedAlarm = () => true;
+            using var letGo = new ManualResetEventSlim(false);
+            using var alarmed = new ManualResetEventSlim(false);
+            string? firstAlarmThread = null;
+            TransmitKillSwitch.Alarm = () =>
+            {
+                if (firstAlarmThread == null) { firstAlarmThread = Thread.CurrentThread.Name ?? "(unnamed)"; alarmed.Set(); }
+                letGo.Wait(TimeSpan.FromSeconds(15));
+            };
+            try
+            {
+                using var arm = TransmitKillSwitch.Arm(_rig, "a test transmit", escapeStops: false);
+                lock (typeof(TransmitKillSwitch).GetField("Gate", PrivateStatic)!.GetValue(null)!)
+                    typeof(TransmitKillSwitch).GetField("_carrierRaised", PrivateStatic)!.SetValue(null, true);
+
+                long releasesBefore = _rig.KeyReleasesAsked;
+                int queuedBefore = _rig.q.Count;
+                // 20 W out and 8 W back, steady: a 40 percent share, above the
+                // warning's (SWR 4, 36 percent) and below the watts rung's ten
+                // watts. Sustained and settled it warns; the next such sample,
+                // with the warning latched, cuts on the share rung.
+                bool alarmHeldAtCut = false;
+                var until = DateTime.UtcNow.AddSeconds(10);
+                while (DateTime.UtcNow < until
+                       && !(_rig.KeyReleasesAsked - releasesBefore >= 1 && _rig.q.Count - queuedBefore >= 2))
+                {
+                    FeedPower(_rig, forwardDbm: 43.01f, reflectedDbm: 39.03f);
+                    Thread.Sleep(20);
+                }
+                long released = _rig.KeyReleasesAsked - releasesBefore;
+                int queued = _rig.q.Count - queuedBefore;
+                bool killed = TransmitKillSwitch.KillRequested;
+                alarmHeldAtCut = alarmed.IsSet && !letGo.IsSet;
+                letGo.Set();
+
+                Assert.True(alarmed.IsSet, "positive control: the warning was given and its alarm reached");
+                Assert.NotEqual(WatcherThread, firstAlarmThread);   // the warning's alarm is held off the watcher's thread
+                Assert.True(alarmHeldAtCut, "the warning's alarm was let go before the cut was measured, so this proves nothing");
+                Assert.True(killed, "the next sample never cut while the warning was held");
+                Assert.Equal(1, released);
+                Assert.Equal(2, queued);
+            }
+            finally
+            {
+                letGo.Set();
+                TransmitKillSwitch.Alarm = null;
             }
         }
 
@@ -487,18 +640,18 @@ namespace Radios.Tests
                 Thread.Sleep(2);
         }
 
-        private void FeedPower(float forwardDbm, float reflectedDbm)
+        private static void FeedPower(FlexBase rig, float forwardDbm, float reflectedDbm)
         {
             const BindingFlags Field = BindingFlags.NonPublic | BindingFlags.Instance;
             var t = typeof(FlexBase);
-            object gate = t.GetField("_powerPairLock", Field)!.GetValue(_rig)!;
+            object gate = t.GetField("_powerPairLock", Field)!.GetValue(rig)!;
             lock (gate)
             {
                 long now = Stopwatch.GetTimestamp();
-                t.GetField("_PowerDBM", Field)!.SetValue(_rig, forwardDbm);
-                t.GetField("_ReflectedPower", Field)!.SetValue(_rig, reflectedDbm);
-                t.GetField("_forwardStamp", Field)!.SetValue(_rig, now);
-                t.GetField("_reflectedStamp", Field)!.SetValue(_rig, now);
+                t.GetField("_PowerDBM", Field)!.SetValue(rig, forwardDbm);
+                t.GetField("_ReflectedPower", Field)!.SetValue(rig, reflectedDbm);
+                t.GetField("_forwardStamp", Field)!.SetValue(rig, now);
+                t.GetField("_reflectedStamp", Field)!.SetValue(rig, now);
             }
         }
 

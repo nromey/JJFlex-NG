@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using JJTrace;
 
 namespace Radios
@@ -741,14 +742,21 @@ namespace Radios
             DropCarrier(rig, Carrier.Mox);
             DropCarrier(rig, Carrier.Tune);
 
-            // The watcher's cut sentence, built now that both offs are asked
-            // and before the hold below pauses VOX, so it says what it said
-            // when it was built before them.
-            Func<string> build = _sentenceAfterTheOffs;
-            _sentenceAfterTheOffs = null;
-            if (build != null && spokenOverride == null)
+            // The watcher's cut: what its sentence says, worked out now that
+            // both offs are asked. Only the VOX reading comes before the
+            // disarm below, because the disarm can give back a VOX pause and
+            // the sentence must say what it said when it was built before the
+            // offs; the antenna, the notice and the words come after it, so a
+            // stalled lookup cannot hold a source that might key again (#699;
+            // #1470, repair round 3).
+            Func<bool> readVox = _voxBeforeTheDisarm;
+            Func<bool?, string> build = _sentenceAfterTheDisarm;
+            _voxBeforeTheDisarm = null;
+            _sentenceAfterTheDisarm = null;
+            bool? voxOn = null;
+            if (build != null && readVox != null && spokenOverride == null)
             {
-                try { spokenOverride = build(); }
+                try { voxOn = readVox(); }
                 catch (Exception ex)
                 {
                     Tracing.TraceLineDeferred("TransmitKillSwitch: the cut's sentence could not be built — "
@@ -760,6 +768,16 @@ namespace Radios
             //     check's own boundary stops its source in a finally, on its
             //     own thread; this does not wait for that thread to be alive.
             DisarmSources(rig);
+
+            if (build != null && spokenOverride == null)
+            {
+                try { spokenOverride = build(voxOn); }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLineDeferred("TransmitKillSwitch: the cut's sentence could not be built — "
+                                              + ex.Message, TraceLevel.Error);
+                }
+            }
 
             // 1c. A reflected-power cut starts the hold (#571), here, before
             //     the alarm and before the 1,500 ms confirm wait below: the
@@ -823,22 +841,34 @@ namespace Radios
         }
 
         /// <summary>
-        /// The sentence a <see cref="Request(Source, string)"/> on this thread builds once both
-        /// carrier-offs are asked, or null. Thread-static, so it is the calling
-        /// thread's own request's and no other's; Request clears it.
+        /// The watcher's cut, handed to a <see cref="Request(Source, string)"/>
+        /// on this thread: the VOX reading it takes once both carrier-offs are
+        /// asked and before the sources are disarmed, and the notice and
+        /// sentence it builds after the disarm from that reading (null when
+        /// the reading failed, which gives the plain sentence). Null when the
+        /// request is anyone else's. Thread-static, so they are the calling
+        /// thread's own request's and no other's; Request clears them.
         /// </summary>
-        [ThreadStatic] private static Func<string> _sentenceAfterTheOffs;
+        [ThreadStatic] private static Func<bool> _voxBeforeTheDisarm;
+        [ThreadStatic] private static Func<bool?, string> _sentenceAfterTheDisarm;
 
         /// <summary>
-        /// <see cref="Request(Source, string)"/> with the sentence built only after both
-        /// carrier-offs have been asked: the reflected-power watch's cut, whose
-        /// sentence reads the VOX setting. Nothing may wait before the offs.
+        /// <see cref="Request(Source, string)"/> for the reflected-power
+        /// watch's cut, with nothing of its sentence worked out before both
+        /// carrier-offs are asked: its VOX reading takes the slice list's lock
+        /// and can write a trace line, and its antenna reading takes FlexLib's
+        /// own slice lock. Nothing may wait before the offs (#1470).
         /// </summary>
-        private static void Request(Source source, Func<string> sentence)
+        private static void Request(Source source, Func<bool> voxBeforeTheDisarm, Func<bool?, string> sentenceAfterTheDisarm)
         {
-            _sentenceAfterTheOffs = sentence;
+            _voxBeforeTheDisarm = voxBeforeTheDisarm;
+            _sentenceAfterTheDisarm = sentenceAfterTheDisarm;
             try { Request(source); }
-            finally { _sentenceAfterTheOffs = null; }
+            finally
+            {
+                _voxBeforeTheDisarm = null;
+                _sentenceAfterTheDisarm = null;
+            }
         }
 
         /// <summary>After the cut's own sentence: the hold may give its queued note now (N4).</summary>
@@ -867,20 +897,23 @@ namespace Radios
         private static void Say(string message, string subject = null)
         {
             if (string.IsNullOrEmpty(message)) return;
-            try
+            lock (SpeechOrder)
             {
-                // Urgent — the flushing tier. The same one GoIdle uses for the
-                // transmit timeout, the hard kill and the ALC release, on the
-                // grounds that a safety outcome outranks whatever is mid-
-                // sentence. A kill that queues behind a meter readout is a kill
-                // the operator does not hear.
-                ScreenReaderOutput.Speak(message, Speech.SpeechIntent.Urgent,
-                                         VerbosityLevel.Critical, subject: subject);
-            }
-            catch (Exception ex)
-            {
-                Tracing.TraceLine("TransmitKillSwitch: could not speak — " + ex.Message,
-                                  TraceLevel.Warning);
+                try
+                {
+                    // Urgent — the flushing tier. The same one GoIdle uses for the
+                    // transmit timeout, the hard kill and the ALC release, on the
+                    // grounds that a safety outcome outranks whatever is mid-
+                    // sentence. A kill that queues behind a meter readout is a kill
+                    // the operator does not hear.
+                    ScreenReaderOutput.Speak(message, Speech.SpeechIntent.Urgent,
+                                             VerbosityLevel.Critical, subject: subject);
+                }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLine("TransmitKillSwitch: could not speak — " + ex.Message,
+                                      TraceLevel.Warning);
+                }
             }
         }
 
@@ -1034,7 +1067,6 @@ namespace Radios
 
             TransmitPowerReading reading;
             bool tuning;
-            string antenna;
             bool dummy;
             try
             {
@@ -1053,7 +1085,11 @@ namespace Radios
                 // in JudgeReflected covers a remote tuner hunting under a
                 // probe without any flag at all.
                 tuning = rig.ATUTuneInProgress;
-                antenna = rig.TXAntennaName ?? "";
+                // The antenna is NOT read here (#1470, repair round 3). It
+                // goes through FlexLib's slice lock and can write a trace
+                // line, it is an input to the words and not to the verdict,
+                // and this is the thread that polls Escape: the cut reads it
+                // after both offs, the warning on the thread that says it.
                 dummy = rig.DummyLoadMode;
             }
             catch { return; }   // a meter that cannot be read judges nothing
@@ -1107,9 +1143,6 @@ namespace Radios
             if (cut != TransmitSafety.ReflectedCut.None)
             {
                 float back = reading.ReflectedShare;
-                // What the hold will say (#571): the rung, the reading and the
-                // antenna, handed to Request through the pending notice.
-                lock (Gate) { _pendingCut = new ReflectedCutNotice(cut, reading, antenna); }
                 Tracing.TraceLineDeferred(
                     "TransmitKillSwitch: reflected-power CUT on the "
                     + cut.ToString().ToLowerInvariant() + " rung during " + WhatIsArmed + " — "
@@ -1119,11 +1152,20 @@ namespace Radios
                     + " W forward", TraceLevel.Warning);
                 // In the rung's own unit, never the other's (#237).
                 // Its sentence reads the VOX setting, which takes the slice
-                // list's lock and can write a trace line, so Request builds
-                // it once both offs are asked.
+                // list's lock and can write a trace line, and the antenna,
+                // which takes FlexLib's: Request reads the VOX once both offs
+                // are asked, then, after the sources are disarmed, the antenna.
+                // What the hold will say (#571), the rung, the reading and the
+                // antenna, goes to Request through the pending notice, set
+                // there before the hold reads it.
                 Request(Source.ReflectedPower,
-                        () => TransmitSafety.ReflectedCutTextFor(cut, reading, antenna,
-                            rig.CurrentVoxSettingIfOn() == FlexBase.VoxSetting.SimpleVox));
+                        () => rig.CurrentVoxSettingIfOn() == FlexBase.VoxSetting.SimpleVox,
+                        voxOn =>
+                        {
+                            string antenna = AntennaOrEmpty(rig);
+                            lock (Gate) { _pendingCut = new ReflectedCutNotice(cut, reading, antenna); }
+                            return voxOn is bool on ? TransmitSafety.ReflectedCutTextFor(cut, reading, antenna, on) : null;
+                        });
                 return;
             }
 
@@ -1155,19 +1197,57 @@ namespace Radios
             }
             if (verdict != TransmitSafety.ReflectedVerdict.Warn) return;
 
+            // The warning is said on a thread of its own (#1470, repair round
+            // 3): its alarm, its antenna reading, its words and its speech can
+            // each wait, and this thread polls Escape and takes the next
+            // sample the cut is judged on. The warning is already latched
+            // above, so the share rung's need for a prior warning is met
+            // whether or not it has finished being said.
             float share = reading.ReflectedShare;
-            try { Alarm?.Invoke(); } catch { }
-            // cutDisarmed: with the cutoff off — the operator's setting, or a
-            // hook nobody wired, which cuts nothing just the same — this
-            // warning is the moment the cut would have acted, so it says out
-            // loud that no cut is coming (#224).
-            Say(TransmitSafety.ReflectedWarningText(share, antenna, dummy,
-                cutDisarmed: !CutEnabled()));
+            string what = WhatIsArmed;
+            string run;
+            lock (Gate) { run = _run.ToString(); }
+            long killsAtWarning = Interlocked.Read(ref _killCount);
+            _ = Task.Run(() => SayReflectedWarning(rig, reading, share, dummy, what, run, killsAtWarning));
+        }
+
+        /// <summary>
+        /// The watch's reflected-power warning: the alarm, the sentence and its
+        /// line, off the watcher's thread. A kill asked since the warning was
+        /// judged has said its own words, so this one is not said after them;
+        /// <see cref="SpeechOrder"/> keeps the two from crossing.
+        /// </summary>
+        private static void SayReflectedWarning(FlexBase rig, TransmitPowerReading reading, float share, bool dummy,
+                                                string what, string run, long killsAtWarning)
+        {
+            string antenna = AntennaOrEmpty(rig);
+            if (Interlocked.Read(ref _killCount) == killsAtWarning)
+            {
+                try { Alarm?.Invoke(); } catch { }
+                // cutDisarmed: with the cutoff off — the operator's setting, or a
+                // hook nobody wired, which cuts nothing just the same — this
+                // warning is the moment the cut would have acted, so it says out
+                // loud that no cut is coming (#224). Looked up before the speech
+                // order is taken, so a slow lookup holds no kill's sentence.
+                string words = TransmitSafety.ReflectedWarningText(share, antenna, dummy,
+                    cutDisarmed: !CutEnabled());
+                lock (SpeechOrder)
+                {
+                    if (Interlocked.Read(ref _killCount) == killsAtWarning) Say(words);
+                }
+            }
             Tracing.TraceLineDeferred(
                 "TransmitKillSwitch: reflected power " + (share * 100f).ToString("F0")
-                + "% during " + WhatIsArmed + " (" + reading + ", " + _run + ", antenna "
+                + "% during " + what + " (" + reading + ", " + run + ", antenna "
                 + (antenna.Length == 0 ? "unknown" : antenna) + ")", TraceLevel.Info);
         }
+
+        /// <summary>
+        /// Held across every sentence this switch speaks, so the watch's
+        /// warning, said on a thread of its own, can never land after a kill's
+        /// sentence and cut it off: the warning checks for a kill inside it.
+        /// </summary>
+        private static readonly object SpeechOrder = new object();
 
         private static bool CutEnabled()
         {
