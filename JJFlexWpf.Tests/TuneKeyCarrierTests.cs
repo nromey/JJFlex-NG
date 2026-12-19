@@ -1734,6 +1734,59 @@ public sealed class TuneKeyCarrierTests : IDisposable
         Assert.True(askedAtEnd, "the newer Tune is still asked");
     }
 
+    /// <summary>
+    /// Repair round 9, repair 6 (Codex's stranded recheck 8): the automatic
+    /// off written, its deadline posts "did not take", and the radio lets go
+    /// before the window says it. "late": the window drops the failure (the key
+    /// has ended) and, until round 9, said nothing at all; now "it took" is
+    /// said, once. "said first": the failure is said while the key is
+    /// stranded, then the radio lets go, and nothing more is said. The rig's
+    /// outcome reaches the window's own SayStrandedUnkeyOutcome through the
+    /// real notice, as the window's handler passes it, minus the dispatcher.
+    /// </summary>
+    [Theory]
+    [InlineData("late")]
+    [InlineData("said first")]
+    public void Review8_LateReadyAfterTheDeadlineIsStillSaidByTheWindow(string order)
+    {
+        RadioFor();
+        var main = OwnedWindow(new List<string>());
+        var notice = new StrandedTuneNotice((_, _) => { }, () => { });
+        typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(main, notice);
+        var say = typeof(MainWindow).GetMethod("SayStrandedUnkeyOutcome", Any)!;
+        var posted = new List<(long Episode, bool Took)>();
+        Action<long, bool> onUnkeyed = (e, took) => notice.Unkeyed(e, took, said => posted.Add((e, said)));
+        _rig.TuneKeyStrandedUnkeyed += onUnkeyed;
+        string took = Lexicon.Get("audio.tune.key_stranded_unkeyed");
+        string failed = Lexicon.Get("audio.tune.key_stranded_unkey_failed");
+        try
+        {
+            Strand();
+            long episode = _rig.TuneKeyStrandedEpisode;
+            notice.Began(episode);
+            object stranded = typeof(FlexBase).GetField("_strandedTune", Any)!.GetValue(_rig)!;
+            stranded.GetType().GetMethod("NoteUnkeyWritten")!.Invoke(stranded, null);   // the automatic off was written
+            typeof(FlexBase).GetMethod("StrandedUnkeyDidNotTake", Any)!.Invoke(_rig, new[] { stranded, "its deadline (test)" });
+            Assert.Equal(new[] { (episode, false) }, posted);                          // reached: the failure is posted
+            var said = new List<string>();
+            if (order == "said first") said.AddRange(Said(() => say.Invoke(main, new object[] { episode, false })));
+            EndStrand("StrandedKeyEnded");                                              // the radio's late let-go
+            Assert.False(_rig.TuneKeyStranded, "control: the radio let go");
+            if (order == "late")
+            {
+                said.AddRange(Said(() => say.Invoke(main, new object[] { episode, false })));   // dropped: the key has ended
+                Assert.DoesNotContain(failed, said);
+                Assert.Equal(new[] { (episode, false), (episode, true) }, posted);
+                said.AddRange(Said(() => say.Invoke(main, new object[] { episode, true })));
+                Assert.Equal(new[] { took }, said.Where(s => s == took));               // said, once
+                return;
+            }
+            Assert.Contains(failed, said);                                              // said while stranded
+            Assert.Equal(new[] { (episode, false) }, posted);                          // no second outcome
+        }
+        finally { _rig.TuneKeyStrandedUnkeyed -= onUnkeyed; }
+    }
+
     /// <summary>The control: an ordinary Stop with no strand is unchanged, unchecked and "Tune off" at once.</summary>
     [Fact]
     public void An_ordinary_stop_with_no_strand_still_says_tune_off_at_once()

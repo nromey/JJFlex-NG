@@ -8352,6 +8352,12 @@ public partial class MainWindow : UserControl
         {
             Tracing.TraceLine("StrandedTune: episode " + episode + ": the automatic unkey's failure is not said - that key is no longer stranded",
                 TraceLevel.Info);
+            // Not said is not told (#1452 repair round 9): the outcome is open
+            // again, so the radio's late let-go after the deadline can still
+            // be said as the unkey taking. A failure that was said stays the
+            // only outcome.
+            _strandedTuneNotice?.OutcomeNotSaid(episode);   // null only in a test's uninitialized window
+            if (RigControl is FlexBase rigNow) rigNow.TuneKeyStrandedUnkeyFailureNotSaid(episode);
             return;
         }
         StrandedTuneNotice.SayUnkeyOutcome(took);

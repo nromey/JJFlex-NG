@@ -2194,6 +2194,51 @@ public sealed class StrandedTuneKeyTests : IDisposable
     }
 
     /// <summary>
+    /// Repair round 9, repair 6 (Codex's stranded recheck 8): the automatic
+    /// off written, its deadline reached with the key still stranded, so "did
+    /// not take" is posted, and the radio then lets go. "not said": the window
+    /// came to say the failure after the key had ended and dropped it; until
+    /// round 9 the operator then heard nothing at all. Not said is not told,
+    /// so the outcome opens again and "it took" is told, once. "said": the
+    /// failure was said while the key was stranded, and stays the only
+    /// outcome. "success": an unkey that took has no failure to reopen.
+    /// </summary>
+    [Theory]
+    [InlineData("not said")]
+    [InlineData("said")]
+    [InlineData("success")]
+    public void Review8_LateReadyAfterTheDeadlineIsStillSaid(string failure)
+    {
+        OurTuneUp();
+        AnotherClientsRefusedUnkey();
+        long episode = Rig.TuneKeyStrandedEpisode;
+        Drain();
+        Assert.Equal(1, Sent("transmit tune 0"));            // control: the automatic off was written
+        if (failure != "success")
+        {
+            _unkeyBounds.Single()();                         // its deadline, the key still stranded
+            Assert.Equal(new[] { (episode, false) }, _unkeyed);
+        }
+        TheRadioLetsGo();                                     // the radio's late let-go
+        Assert.False(Rig.TuneKeyStranded, "control: the radio let go");
+        if (failure == "success")
+        {
+            Assert.Equal(new[] { (episode, true) }, _unkeyed);
+            Rig.TuneKeyStrandedUnkeyFailureNotSaid(episode);
+            Assert.Equal(new[] { (episode, true) }, _unkeyed);   // no failure was posted: nothing more
+            return;
+        }
+        Assert.Equal(new[] { (episode, false) }, _unkeyed);   // no second outcome while the failure may be said
+        if (failure == "not said")
+        {
+            Rig.TuneKeyStrandedUnkeyFailureNotSaid(episode);  // the window dropped it: the key had ended
+            Assert.Equal(new[] { (episode, false), (episode, true) }, _unkeyed);
+            Rig.TuneKeyStrandedUnkeyFailureNotSaid(episode);  // once
+        }
+        Assert.Equal(failure == "not said" ? new[] { (episode, false), (episode, true) } : new[] { (episode, false) }, _unkeyed);
+    }
+
+    /// <summary>
     /// Codex's replay (unasked recheck 8, noted): our key stranded and its
     /// automatic off written, then the operator's Stop asked and still queued
     /// when the same radio reconnects; the rig forgets its tune writes, and the

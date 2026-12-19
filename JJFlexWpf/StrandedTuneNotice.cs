@@ -141,6 +141,15 @@ internal sealed class StrandedTuneNotice
         return true;
     }
 
+    /// <summary>
+    /// The outcome taken for stranded key <paramref name="episode"/> was a
+    /// failure that was not said, because the key had ended when its moment
+    /// came (#1452 repair round 9): its outcome is open again, so a later "it
+    /// took" is said. Only the newest outcome taken; true when it reopened.
+    /// </summary>
+    internal bool OutcomeNotSaid(long episode) =>
+        episode > 0 && System.Threading.Interlocked.CompareExchange(ref _outcomeTaken, episode - 1, episode) == episode;
+
     /// <summary>Raise <paramref name="field"/> to <paramref name="episode"/>; true when this call raised it.</summary>
     private static bool Raise(ref long field, long episode)
     {

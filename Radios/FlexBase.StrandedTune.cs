@@ -176,6 +176,23 @@ public partial class FlexBase
         /// <summary>Its unkey's outcome has been told.</summary>
         public bool UnkeyOutcomeTold => Volatile.Read(ref _unkeyOutcomeTold) != 0;
 
+        private int _failurePosted;
+
+        /// <summary>Its "did not take" was raised for the window to say (repair round 9): posted, not yet known to be said.</summary>
+        public void NoteFailurePosted() => Interlocked.Exchange(ref _failurePosted, 1);
+
+        /// <summary>
+        /// Its posted "did not take" was not said (repair round 9): the outcome
+        /// is open again, once, so a later "it took" can be told. True only for
+        /// the call that reopened it; false when no failure was posted.
+        /// </summary>
+        public bool ReopenAfterAFailureNotSaid()
+        {
+            if (Interlocked.CompareExchange(ref _failurePosted, 0, 1) != 1) return false;
+            Interlocked.Exchange(ref _unkeyOutcomeTold, 0);
+            return true;
+        }
+
         private long _unkeyTakenAt;
 
         /// <summary>When its automatic unkey was taken, for its retries' deadline (repair round 9).</summary>
@@ -1384,7 +1401,32 @@ public partial class FlexBase
         if (!stranded.TakeUnkeyOutcome()) return;
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + ": the automatic unkey did not take - " + why
             + "; the warning, the reminder and the Stop remain", TraceLevel.Warning);
+        // Posted, not yet said (repair round 9): the window says it only while
+        // the key is still stranded, and tells this rig when it did not.
+        stranded.NoteFailurePosted();
         RaiseTuneKeyStrandedUnkeyed(stranded.Episode, took: false);
+    }
+
+    /// <summary>The newest stranded key that has ended (repair round 9), for an outcome reopened after its end.</summary>
+    private StrandedTuneKey? _lastEndedStrand;
+
+    /// <summary>
+    /// The window did not say stranded key <paramref name="episode"/>'s posted
+    /// "did not take", because the key had already ended when it came to say
+    /// it (#1452 repair round 9, Codex's stranded recheck 8). "Failure told"
+    /// is not "failure posted": the rule of no second outcome holds only for a
+    /// failure actually said. So the outcome is opened again, once, and when
+    /// the off was written and the radio let that key go, "it took" is told
+    /// now. A failure that was said keeps the rule: nothing more is told.
+    /// </summary>
+    public void TuneKeyStrandedUnkeyFailureNotSaid(long episode)
+    {
+        var stranded = Volatile.Read(ref _strandedTune);
+        if (stranded?.Episode != episode) stranded = Volatile.Read(ref _lastEndedStrand);
+        if (stranded == null || stranded.Episode != episode || !stranded.ReopenAfterAFailureNotSaid()) return;
+        Tracing.TraceLine("StrandedTune: episode " + episode + ": the automatic unkey's failure was not said; its outcome is open again"
+            + (stranded.UnkeyWritten && stranded.LetGo ? ", and it took" : ""), TraceLevel.Info);
+        TellStrandedUnkeyTookIfBoth(stranded);
     }
 
     private void RaiseTuneKeyStrandedUnkeyed(long episode, bool took)
@@ -1673,6 +1715,7 @@ public partial class FlexBase
         Tracing.TraceLine("StrandedTune: episode " + stranded.Episode + " ended - " + why + "; the deferred fall of the tune flag completes now",
             TraceLevel.Info);
         stranded.UnkeyBound?.Dispose();
+        Volatile.Write(ref _lastEndedStrand, stranded);   // its outcome may be reopened after its end (repair round 9)
         // Its automatic unkey took (J1): written, and the interlock let go,
         // to READY or RECEIVE. Told before its end when the write was seen
         // first, so its sentence is the one the operator hears; when the
