@@ -279,6 +279,14 @@ namespace Radios.Speech
         public const string CheckHoldRefused = "check-hold-refused";
 
         /// <summary>
+        /// What a split key answered (#1468 repair 1): the split state read
+        /// back after the request, or why the request changed nothing (only
+        /// one slice, no transmit slice, transmit unavailable here). The newest
+        /// answer covers an unheard older one.
+        /// </summary>
+        public const string Split = "split";
+
+        /// <summary>
         /// Reflected power is high enough to warn about, whether or not a cut
         /// follows (#224, #571).
         ///

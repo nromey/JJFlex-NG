@@ -1987,12 +1987,65 @@ public class FreqOutHandlers
     /// for one idea is this project's dominant defect, and split's wording
     /// lives in settings.split.on / settings.split.off and nowhere else.
     /// </summary>
-    private void ToggleSplitAndAnnounce()
+    /// <remarks>
+    /// <b>Which way a toggle asks</b> (#1468 repair 1): the opposite of what
+    /// split reads now, EXCEPT when the transmit position names no slice of
+    /// ours. Split reads off then, so asking for on was refused and left the
+    /// broken position where it was; asking for off brings transmit back to
+    /// the receive slice, which is the repair. The deliberate No Transmit
+    /// Slice is not a broken position, and is left alone either way.
+    /// </remarks>
+    internal void ToggleSplitAndAnnounce()
     {
         if (GetSplitVFOs == null || SetSplitVFOs == null) return;
-        SetSplitVFOs(!GetSplitVFOs());
-        ToggleFeedback.Announce("Split", GetSplitVFOs());
+        bool requested = !GetSplitVFOs() && Rig?.TransmitPositionNamesNoSlice != true;
+        SetSplitAndAnnounce(requested);
     }
+
+    /// <summary>
+    /// Ask for split <paramref name="requested"/> and say what is TRUE
+    /// afterwards (#1468 repair 1): every split key comes here, the Split
+    /// field's S, Space, Up, Down and P, and P on the frequency field. The S
+    /// key said "Split on" whatever happened until then.
+    /// </summary>
+    /// <remarks>
+    /// <para>When the rig refused and said why itself (an Audio Check holds
+    /// the transmitter), nothing more is said.</para>
+    /// <para>Otherwise the state is read back. When it is what was asked, it
+    /// is said ("Split on", "Split off"). When it is not, the reason is said
+    /// with the tone of the state it is in: transmit is not available on this
+    /// connection, no transmit slice is set (the operator's own No Transmit
+    /// Slice, left alone), or only one slice is active (nothing to split
+    /// onto). Any other miss says the state read back.</para>
+    /// </remarks>
+    internal void SetSplitAndAnnounce(bool requested)
+    {
+        if (GetSplitVFOs == null || SetSplitVFOs == null) return;
+        var rig = Rig;
+        bool refusedAndSaid = rig != null
+            ? rig.OperatorWriteRefusedByCheck(() => SetSplitVFOs(requested))
+            : Do(() => SetSplitVFOs(requested));
+        if (refusedAndSaid) return;
+        bool now = GetSplitVFOs();
+        string? why = now == requested || rig == null ? null : SplitRefusalSentence(rig, requested);
+        ToggleFeedback.Announce("Split", now, speak: SpeakSplit,
+            sentence: why ?? Lexicon.Get(now ? "settings.split.on" : "settings.split.off"));
+
+        static bool Do(Action a) { a(); return false; }
+    }
+
+    /// <summary>Why a split request changed nothing, or null to say the state read back.</summary>
+    internal static string? SplitRefusalSentence(FlexBase rig, bool requested)
+    {
+        if (!rig.CanTransmit) return Lexicon.Get("settings.txslice.transmit_unavailable");
+        if (!requested) return null;
+        if (!rig.HasTransmitSlice && !rig.TransmitPositionNamesNoSlice) return Lexicon.Get("settings.slice.no_transmit_slice");
+        if (rig.MyNumSlices < 2) return Lexicon.Get("settings.slice.only_one_active");
+        return null;
+    }
+
+    private static void SpeakSplit(string said) =>
+        Radios.ScreenReaderOutput.Speak(said, VerbosityLevel.Terse, interrupt: true, subject: Radios.Speech.SpeechSubject.Split);
 
     /// <summary>
     /// Split field handler — toggle split mode.
@@ -2015,8 +2068,9 @@ public class FreqOutHandlers
             default:
                 if (ch == 'S')
                 {
-                    SetSplitVFOs?.Invoke(true);
-                    Radios.ScreenReaderOutput.Speak(Lexicon.Get("settings.split.on"), VerbosityLevel.Terse);
+                    // S asks for split on, and says what is true afterwards
+                    // (#1468 repair 1): it said "Split on" whatever happened.
+                    SetSplitAndAnnounce(true);
                     e.Handled = true;
                 }
                 else if (ch == 'T')
