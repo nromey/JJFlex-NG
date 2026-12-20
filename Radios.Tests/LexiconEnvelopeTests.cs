@@ -965,6 +965,38 @@ namespace Radios.Tests
                 "settings.network.port_name_udp_suggested",
                 "settings.network.port_help_suggested",
                 "settings.network.port_help_udp_copied",
+                // Junk box batch 35 repair rounds 2 and 3, #1065: the Network
+                // tab's sentence when a current SmartLink list left the radio
+                // out, and (round 3) when no list is current at all. Codex's
+                // words, approved by Noel 2026-12-19 (J4).
+                "settings.network.reachability.not_listed_now",
+                "settings.network.reachability.no_current_list",
+                // ...and the seven Network tab sentences Codex reworded for
+                // batch 35, approved by Noel 2026-12-19 (J4), classified and
+                // out of the legacy manifest.
+                "settings.network.reachability.forward_not_seen",
+                "settings.network.reachability.forward_seen",
+                "settings.network.reachability.last_hole_punch_port",
+                "settings.network.reachability.needs_hole_punch",
+                "settings.network.reachability.no_hole_punch_needed",
+                "settings.network.reachability.no_last_hole_punch",
+                "settings.network.reachability.public_ports",
+                // Junk box batch 36: the Audio tab's item for a saved alert or
+                // meter device that is not connected, and what Audio Devices
+                // opened from Settings says Settings still has to save. DRAFT,
+                // for Codex to word.
+                "settings.audio.saved_device_missing",
+                "audio.device.held_for_settings",
+                // Repair 2: Audio Devices from Settings with nothing saved and nothing held.
+                "settings.audio.picker_nothing_changed",
+                // Repair 4: a device chosen in Settings, not saved, and unplugged before the list is filled again.
+                "settings.audio.chosen_device_missing",
+                // Repair 4, Settings following the connection: a rename that had
+                // no radio to go to, and an address confirmation answered after
+                // its radio changed.
+                "settings.radio.name.not_sent_no_radio",
+                "connect.network.radio_changed_report",
+                "connect.network.radio_changed_speak",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",
@@ -1438,6 +1470,15 @@ namespace Radios.Tests
                 "audio.ptt.status_hold_unconfirmed",
                 "audio.ptt.status_locked_unconfirmed",
                 "audio.ptt.locked_not_reported_transmitting",
+                // Junk box #1452 (2026-12-17): the radio dropped its tune tone
+                // and kept our transmitter keyed; said once, and by the tune
+                // reminder while it lasts. DRAFT PROSE.
+                "audio.tune.key_stranded",
+                // Junk box #1452 repair round 6 (2026-12-18; J1): JJ Flexible
+                // unkeyed a stranded key of ours by itself, or could not; said
+                // once in place of the stranded warning. DRAFT PROSE.
+                "audio.tune.key_stranded_unkeyed",
+                "audio.tune.key_stranded_unkey_failed",
                 // Junk box 2026-11-11, batch 7 (#210): the test tone started on
                 // its own source in a session whose microphone could not be
                 // opened, said once per connection. A local start, not proof
@@ -3917,6 +3958,8 @@ namespace Radios.Tests
                 // Junk box batch 31 (2026-11-26), #1282: the band table's
                 // SSB-only division (28.3 to 28.5 MHz, Novice and Technician). DRAFT.
                 "settings.band.mode_ssb",
+                // ...and #1393: the Band Plans picker's one phone choice. Codex's words, approved by Noel 2026-12-13.
+                "settings.band.filter_phone",
                 // ...and #1309: Novice and Advanced offered, held but no longer issued. Words approved by Noel 2026-12-11.
                 "settings.license.class_advanced_held",
                 "settings.license.class_novice_held",
@@ -4829,7 +4872,15 @@ namespace Radios.Tests
             // restored_nothing reworded to Codex's set A and classified (3,079 to 3,077).
             // Sprint 49 merged into main (2026-12-19): main's change and Sprint 49's,
             // summed from the common base (3017, main -3, Sprint 49 -18).
-            Assert.Equal(2996, unclassified);
+            // Seven fewer (3014 to 3007): junk box batch 35 (#1065) reworded and
+            // classified seven settings.network.reachability sentences, in the
+            // words Noel approved 2026-12-19 (J4).
+            // Merged onto main with Sprint 49 (2026-12-19): 2996 less batch 35's seven.
+            // One fewer (3014 to 3013): junk box batch 36 removed
+            // settings.license.class_advanced, which nothing called since the
+            // held-class words.
+            // Merged onto the side branch with batch 35 (2026-12-19): 2989 less batch 36's one.
+            Assert.Equal(2988, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

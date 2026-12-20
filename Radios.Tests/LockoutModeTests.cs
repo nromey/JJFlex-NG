@@ -16,8 +16,9 @@ namespace Radios.Tests;
 /// Tests <see cref="TransmitBandLockout.AllowsReason"/> and
 /// <see cref="TransmitBandLockout.JudgeReason"/>, the pure judgement
 /// <c>FreqOutHandlers.JudgeTransmitHere</c> runs. The frequency-only
-/// <see cref="TransmitBandLockout.Allows"/> and <see cref="TransmitBandLockout.Judge"/>
-/// are unchanged, and still pinned by <see cref="TransmitBandLockoutTests"/>.
+/// <see cref="TransmitBandLockout.Allows"/> is unchanged, and still pinned by
+/// <see cref="TransmitBandLockoutTests"/>, which judges through JudgeReason as
+/// well since the yes-or-no judge no caller used was retired.
 /// </remarks>
 [Collection(RadioConfigStaticsCollection.Name)]
 public sealed class LockoutModeTests

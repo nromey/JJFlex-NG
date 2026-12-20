@@ -77,18 +77,82 @@ namespace Radios.Tests
         {
             string root = CaptureMeterSetTests.RepoRoot();
             string globals = File.ReadAllText(Path.Combine(root, "globals.vb"));
-            string startup = Member(globals, "Private Function TryAutoConnectOnStartup() As AutoConnectStartupResult", "End Function");
-            // Each plain close of a failed window retires its attempt at once.
-            string[] closes = startup.Split("_connectingForm?.CloseForm()\n").Skip(1).Concat(
-                startup.Split("_connectingForm?.CloseForm()\r\n").Skip(1)).ToArray();
-            Assert.Equal(3, closes.Length);
-            foreach (string after in closes)
+            // Read as CODE (#1453 repair 2, Codex's recheck): comments are
+            // dropped first and each assignment must be a statement of its own,
+            // in its own branch, so a commented-out retirement is no retirement.
+            string[] startup = CodeLines(Member(globals, "Private Function TryAutoConnectOnStartup() As AutoConnectStartupResult", "End Function"));
+
+            // The exception handler's plain close retires its attempt before it
+            // leaves or installs another rig.
+            int[] plainCloses = Enumerable.Range(0, startup.Length).Where(i => startup[i] == "_connectingForm?.CloseForm()").ToArray();
+            Assert.Single(plainCloses);
+            Assert.True(RetiredBefore(startup, plainCloses[0] + 1, "Return ", "NewRigControl("),
+                "the exception handler's close does not retire its attempt before it leaves");
+
+            // The two walk-end closes go through CloseStartupConnectingWindow
+            // (onto the shell for a cancel), and no new rig follows one without
+            // leaving the route first.
+            int[] routeCloses = Enumerable.Range(0, startup.Length).Where(i => startup[i].StartsWith("CloseStartupConnectingWindow(", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(2, routeCloses.Length);
+            foreach (int at in routeCloses)
             {
-                int retired = after.IndexOf("_connectAttempt = Nothing", StringComparison.Ordinal);
-                int next = after.IndexOf("NewRigControl(", StringComparison.Ordinal);
-                Assert.True(retired >= 0 && retired < 400, "a failed window's close does not retire its attempt");
-                Assert.True(next < 0 || next > retired);
+                int next = Array.FindIndex(startup, at + 1, l => l.StartsWith("NewRigControl(", StringComparison.Ordinal));
+                int leaves = Array.FindIndex(startup, at + 1, l => l.StartsWith("Return AutoConnectStartupResult.", StringComparison.Ordinal));
+                Assert.True(next < 0 || (leaves >= 0 && leaves < next), "a new rig is installed after the window's close without leaving the route");
             }
+
+            // The helper retires the attempt on EVERY branch before it leaves it:
+            // onto the shell (CloseConnectingWindowOntoTheShell's first
+            // statement), that branch's fallback, and the plain close.
+            string[] helper = CodeLines(Member(globals, "Private Sub CloseStartupConnectingWindow(endedByOperator As Boolean, why As String)", "End Sub"));
+            int shellBranch = Array.FindIndex(helper, l => l == "If Radios.ConnectingCancelClose.StartupSuccessor(endedByOperator) = Radios.StartupCloseSuccessor.TheShell Then");
+            Assert.True(shellBranch > 0, "positive control: the successor branch was found");
+            int onto = Array.FindIndex(helper, shellBranch, l => l.StartsWith("CloseConnectingWindowOntoTheShell(", StringComparison.Ordinal));
+            int fallback = Array.FindIndex(helper, shellBranch, l => l == "Catch ex As Exception");
+            int fallbackEnds = Array.FindIndex(helper, Math.Max(fallback, 0), l => l == "End Try");
+            int leave = Array.FindIndex(helper, Math.Max(fallbackEnds, 0), l => l == "Return");
+            int branchEnds = Array.FindIndex(helper, Math.Max(leave, 0), l => l == "End If");
+            Assert.True(onto > shellBranch && fallback > onto && fallbackEnds > fallback && leave > fallbackEnds && branchEnds > leave,
+                "the shell branch: onto the shell, a fallback, then it leaves");
+            Assert.True(helper.Skip(fallback + 1).Take(fallbackEnds - fallback - 1).Contains("_connectAttempt = Nothing"),
+                "the shell branch's fallback does not retire the attempt");
+            Assert.True(helper.Skip(branchEnds + 1).Contains("_connectAttempt = Nothing"),
+                "the plain close does not retire the attempt");
+            string[] ontoShell = CodeLines(Member(globals, "Private Sub CloseConnectingWindowOntoTheShell(why As String)", "End Sub"));
+            Assert.Equal("_connectAttempt = Nothing", ontoShell[1]);
+        }
+
+        /// <summary>True when a statement retiring the attempt comes, from
+        /// <paramref name="from"/>, before any line starting with one of
+        /// <paramref name="stops"/>.</summary>
+        private static bool RetiredBefore(string[] code, int from, params string[] stops)
+        {
+            for (int i = from; i < code.Length; i++)
+            {
+                if (code[i] == "_connectAttempt = Nothing") return true;
+                if (stops.Any(s => code[i].StartsWith(s, StringComparison.Ordinal))) return false;
+            }
+            return false;
+        }
+
+        /// <summary>VB as its statements, trimmed: comment lines and blank
+        /// lines dropped, and a trailing comment cut, outside string literals.</summary>
+        private static string[] CodeLines(string vb)
+        {
+            var lines = new System.Collections.Generic.List<string>();
+            foreach (string raw in vb.Replace("\r\n", "\n").Split('\n'))
+            {
+                bool inString = false;
+                int cut = raw.Length;
+                for (int c = 0; c < raw.Length; c++)
+                {
+                    if (raw[c] == '"') inString = !inString;
+                    else if (raw[c] == '\'' && !inString) { cut = c; break; }
+                }
+                string line = raw.Substring(0, cut).Trim();
+                if (line.Length > 0) lines.Add(line);
+            }
+            return lines.ToArray();
         }
 
         private static string Member(string source, string header, string end)

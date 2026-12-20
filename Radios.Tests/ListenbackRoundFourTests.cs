@@ -282,7 +282,8 @@ public sealed class ListenbackRoundFourTests : IDisposable
             }
         };
         string takesRoot = Path.Combine(RadioConfig.AppDataRoot,"Recordings","takes");
-        var beforeTakes = Directory.Exists(takesRoot) ? Directory.GetDirectories(takesRoot) : Array.Empty<string>();
+        // Take folders only, never the ".tests" registry beside them (#1441).
+        var beforeTakes = ListenbackRoundFiveTests.TakeFolders(takesRoot);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             c.Pump(c.F.Rig.StartListenbackAsync(new ListenbackOptions(SeparatePan:true,FullDuplex:true),default)));
         Assert.Equal(confirmationTimeout ? "listening-state-not-confirmed" : "non-finite-payload",error.Message);
@@ -298,7 +299,7 @@ public sealed class ListenbackRoundFourTests : IDisposable
         Assert.Single(commands.Where(c => c == "stream remove 0x20000000"));
         Assert.Single(commands.Where(c => c == "display pan remove 0x40000000"));
         for(int i=0;i<commands.Count;i++) _output.WriteLine($"{i+1}. {commands[i]}");
-        string directory = Directory.GetDirectories(takesRoot).Except(beforeTakes).Single();
+        string directory = ListenbackRoundFiveTests.TakeFolders(takesRoot).Except(beforeTakes).Single();
         string restore = File.ReadAllText(Directory.GetFiles(directory,"restore-*.txt").Single());
         Assert.Contains("full-duplex",restore); Assert.Contains("Sequence",restore); Assert.Contains("00000000",restore);
         Assert.Contains("reply-confirmed",restore);

@@ -126,7 +126,11 @@ public sealed class ListenbackRoundFiveTests : IDisposable
             }
         };
         string root = Path.Combine(RadioConfig.AppDataRoot, "Recordings", "takes");
-        var before = Directory.Exists(root) ? Directory.GetDirectories(root) : Array.Empty<string>();
+        // Take folders only (#1441): the takes root also holds the test
+        // registry, ".tests", which the first take of a process creates. Read
+        // as a take, it made this test pass after any earlier test that had
+        // made a take and fail when it ran first, which is every filtered run.
+        var before = TakeFolders(root);
         if (refuseSliceTune)
         {
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => c.Pump(c.F.Rig.StartListenbackAsync(
@@ -143,7 +147,7 @@ public sealed class ListenbackRoundFiveTests : IDisposable
             Assert.True(run.Restored);
         }
         Assert.Contains("slice tune 0 21.195000", c.F.Vendor.Transport.Commands);
-        string dir = Directory.GetDirectories(root).Except(before).Single();
+        string dir = TakeFolders(root).Except(before).Single();
         string header = File.ReadAllText(Path.Combine(dir, "take.txt"));
         Assert.Contains("listener-command-reply", header);
         Assert.Contains(refuseSliceTune ? "50000001" : "pan-frequency", header);
@@ -155,6 +159,29 @@ public sealed class ListenbackRoundFiveTests : IDisposable
         await Task.Delay(100); // the stopped run's mark lands off the test's thread
         var reservation = TakeSession.Test(root, member!.Value.Test.Id)!.Reservations.Single(r => dir.EndsWith(r.Folder, StringComparison.Ordinal));
         Assert.Equal(refuseSliceTune ? TakeReservation.Failed : TakeReservation.Made, reservation.State);
+    }
+
+    /// <summary>The take folders under the takes root, by the catalog's own rule (<see cref="TakeCatalog.IsTakeFolder"/>).</summary>
+    internal static string[] TakeFolders(string root) =>
+        Directory.Exists(root) ? Directory.GetDirectories(root).Where(TakeCatalog.IsTakeFolder).ToArray() : Array.Empty<string>();
+
+    [Fact]
+    public void The_first_take_in_a_takes_root_also_creates_the_test_registry_beside_it()
+    {
+        // The cause of #1441, pinned: one reserved take adds TWO folders to an
+        // empty root, the take and ".tests". A test diffing every folder under
+        // the root therefore depends on whether an earlier test made a take.
+        string root = Path.Combine(_scope.Directory, "takes-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string take = Path.Combine(root, "20261218-000000-take");
+        Directory.CreateDirectory(take);
+        var test = TakeSession.CreateTest(root);
+        TakeSession.Reserve(root, test.Id, take);
+
+        var all = Directory.GetDirectories(root);
+        Assert.Equal(2, all.Length);
+        Assert.Contains(all, d => Path.GetFileName(d) == TakeCatalog.TestsFolder);
+        Assert.Equal(new[] { take }, TakeFolders(root));
     }
 
     private static async Task<bool> Stop(ListenbackRun run)

@@ -142,15 +142,17 @@ public sealed class VerbositySaveBeforeLoadTests
                 new AudioOutputConfig { SpeechVerbosity = (int)VerbosityLevel.Chatty }.Save(dir);
                 ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;   // the press, announced
                 Press(dir);
+                long armed = ChoiceGen();
+                // The press's own 1.5 s timer is stopped and its save fired by
+                // hand below, as the class's other tests do: waiting for the real
+                // timer inside a time budget failed once under machine load.
+                PendingTimer()?.Dispose();
                 FirstApply(VerbosityLevel.Chatty);
                 KeyCommands.KeepVerbosityChosenBeforeLoad();               // PowerNowOn, right after Apply
                 Assert.Equal(VerbosityLevel.Terse, ScreenReaderOutput.CurrentVerbosity);
 
-                // The real timer, as it fires 1.5 s after the press.
-                Assert.True(SpinWait.SpinUntil(() =>
-                    AudioOutputConfig.Load(dir).SpeechVerbosity == (int)VerbosityLevel.Terse, 5000),
-                    "the save wrote the saved level back over the chosen one");
-                Thread.Sleep(300);
+                // The save the press armed, as its timer fires 1.5 s after the press.
+                ArmedSaveFires(dir, armed);
                 Assert.Equal((int)VerbosityLevel.Terse, AudioOutputConfig.Load(dir).SpeechVerbosity);
             });
         }

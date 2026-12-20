@@ -50,6 +50,13 @@ public sealed class TuneKeyCarrierTests : IDisposable
         MainWindow.TuneKeyClock = () => _now;
         _controller = new PttSafetyController(() => _rig, () => true,
             new PttConfig { ChirpEnabled = false, SpeechEnabled = false });
+        // The queue takes each tune write and holds it, as the main loop
+        // would before running it: a press here is QUEUED. Until #1455 repair
+        // round 4 this bare rig's queue refused every write and the refused ON
+        // still read as queued; a refused ON now ends its request and its
+        // queued flag, as it should.
+        object queue = typeof(FlexBase).GetField("q", Any)!.GetValue(_rig)!;
+        queue.GetType().GetProperty("MainLoop")!.SetValue(queue, true);
     }
 
     public void Dispose()
@@ -1474,5 +1481,322 @@ public sealed class TuneKeyCarrierTests : IDisposable
         Press_();
         Assert.False(_rig.FlexTunerOn);
         Assert.True(AtuStartGeneration() > start, "the stop revoked the start's writes not yet sent");
+    }
+
+    // ---- #1452 repair round 8 (Codex's unasked recheck 7, B2): a Stop on a still-stranded key tells the truth ----
+
+    /// <summary>Our key stranded, as recognition leaves it (the seam HomeButtonStrandedTuneNoticeTests uses).</summary>
+    private void Strand()
+    {
+        object radio = typeof(FlexBase).GetField("theRadio", Any)!.GetValue(_rig)!;
+        typeof(FlexBase).GetMethod("StrandTuneKey", Any)!.Invoke(_rig, new object?[] { radio, 1L, 1L, "a test strand", null, false });
+        Assert.True(_rig.TuneKeyStranded, "control: stranded");
+    }
+
+    /// <summary>The strand's end, with the outcome the rig gives it: the radio letting go, or the connection going.</summary>
+    private void EndStrand(string outcome) =>
+        typeof(FlexBase).GetMethod("EndStrandedTuneKey", Any)!.Invoke(_rig, new object[] { outcome, "a test end" });
+
+    /// <summary>What the stranded-key Stop left, and what the key's end then gave.</summary>
+    private sealed class StrandedStop
+    {
+        public bool Off;
+        public bool? CheckedAfterStop, CheckedAfterEnd;
+        public List<string> SaidAtStop = new(), SaidAtEnd = new();
+        public List<string> NoticeRetired = new(), ReminderRetired = new();
+        public bool StrandedAfterStop, AskedOrUpAfterStop, OffAsked, CarrierNotedAfterStop;
+        public List<string> NoticeRetiredAtStop = new(), ReminderRetiredAtStop = new();
+    }
+
+    /// <summary>
+    /// The real <see cref="MainWindow.TurnTuneCarrierOff"/> on a stranded key,
+    /// on a private STA thread with an unhosted, checked Tune carrier button
+    /// (no presentation source), then the strand's end through the rig, its
+    /// fall delivered to the window's own handler.
+    /// </summary>
+    private StrandedStop StopOnAStrandThenEnd(string? endOutcome, bool stranded = true)
+    {
+        var r = new StrandedStop();
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var button = new System.Windows.Controls.Primitives.ToggleButton { IsChecked = true };
+                Assert.Null(System.Windows.PresentationSource.FromVisual(button));
+                var main = OwnedWindow(new List<string>());
+                typeof(MainWindow).GetField("TuneToggleButton", Any)!.SetValue(main, button);
+                typeof(MainWindow).GetField("_tuneReminder", Any)!.SetValue(main,
+                    new TuneReminder(retire: (subject, _) => r.ReminderRetired.Add(subject), say: () => { }, tone: () => { }));
+                var notice = new StrandedTuneNotice((subject, _) => r.NoticeRetired.Add(subject), () => { });
+                typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(main, notice);
+                var fell = typeof(MainWindow).GetMethod("TuneCarrierFellHandler", Any)!;
+                Action<long> onFell = e => fell.Invoke(main, new object[] { e });
+                _rig.TuneCarrierFell += onFell;
+                try
+                {
+                    if (stranded)
+                    {
+                        Strand();
+                        notice.Began(_rig.TuneKeyStrandedEpisode);
+                    }
+                    else
+                    {
+                        Press(main);                  // an ordinary tune of ours, asked
+                        button.IsChecked = true;
+                        _now += FreshPressGate.SameChordWindowMs + 1;
+                        DebounceSpent(main);
+                    }
+                    Assert.True(_rig.TuneAskedOrUp, "control: the next press is a Stop");
+                    r.SaidAtStop = Said(() => r.Off = main.TurnTuneCarrierOff());
+                    r.CheckedAfterStop = button.IsChecked;
+                    r.StrandedAfterStop = _rig.TuneKeyStranded;
+                    r.AskedOrUpAfterStop = _rig.TuneAskedOrUp;
+                    r.OffAsked = !LastWriteWasOn();
+                    r.CarrierNotedAfterStop = TuneCarrierNoted();
+                    r.NoticeRetiredAtStop = new List<string>(r.NoticeRetired);
+                    r.ReminderRetiredAtStop = new List<string>(r.ReminderRetired);
+                    if (endOutcome != null)
+                    {
+                        r.SaidAtEnd = Said(() => EndStrand(endOutcome));
+                        r.CheckedAfterEnd = button.IsChecked;
+                    }
+                }
+                finally { _rig.TuneCarrierFell -= onFell; }
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the button test did not finish");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return r;
+    }
+
+    /// <summary>
+    /// Codex's replay (unasked recheck 7, B2): Stop pressed while our key is
+    /// still stranded (the automatic unkey did not take, or has not run). The
+    /// forced off is asked at once, but the radio still reports our key up:
+    /// the button stays checked, no off tone and no "Tune off", and the
+    /// stranded warning and the reminder stay. When the radio reports our key
+    /// down, the strand's ordinary end gives the Stop its feedback, once.
+    /// </summary>
+    [Fact]
+    public void Review7_StrandedStopMustKeepTruthUntilRadioLetsGo()
+    {
+        RadioFor();
+        var r = StopOnAStrandThenEnd("StrandedKeyEnded");
+        string tuneOff = Lexicon.Get("audio.tune.tune_off");
+
+        Assert.True(r.Off, "control: the Stop was taken");
+        Assert.True(r.OffAsked, "control: the forced off was asked at once");
+        Assert.False(r.CarrierNotedAfterStop, "control: the transmit episode is told the carrier was stopped");
+        Assert.True(r.StrandedAfterStop, "control: the rig still holds the strand");
+        Assert.True(r.AskedOrUpAfterStop, "control: the next press is still a Stop");
+        Assert.Equal(true, r.CheckedAfterStop);
+        Assert.DoesNotContain(tuneOff, r.SaidAtStop);
+        Assert.DoesNotContain(Radios.Speech.SpeechSubject.TuneKeyStranded, r.NoticeRetiredAtStop);   // the warning stands
+        Assert.Empty(r.ReminderRetiredAtStop);                                         // and the reminder
+
+        Assert.Equal(new[] { tuneOff }, r.SaidAtEnd.Where(s => s == tuneOff));         // once, at the radio's let-go
+        Assert.Equal(false, r.CheckedAfterEnd);
+        Assert.Contains(Radios.Speech.SpeechSubject.TuneKeyStranded, r.NoticeRetired);
+    }
+
+    /// <summary>
+    /// The strand ending without the radio reporting our key down (the
+    /// connection went) is not the Stop taking: no "Tune off" is said for it,
+    /// and the button follows the flag down.
+    /// </summary>
+    [Fact]
+    public void A_stranded_stop_whose_strand_ends_with_the_connection_is_not_told_as_tune_off()
+    {
+        RadioFor();
+        var r = StopOnAStrandThenEnd("StrandedKeyConnectionGone");
+        string tuneOff = Lexicon.Get("audio.tune.tune_off");
+        Assert.Equal(true, r.CheckedAfterStop);
+        Assert.DoesNotContain(tuneOff, r.SaidAtStop);
+        Assert.DoesNotContain(tuneOff, r.SaidAtEnd);
+        Assert.Equal(false, r.CheckedAfterEnd);
+    }
+
+    /// <summary>
+    /// Codex's note (stranded recheck 7): the automatic unkey's outcome is
+    /// checked again when it is submitted for speech, on the window's thread.
+    /// A failure says our transmitter is still keyed, so once the radio has let
+    /// that key go it is not said; a success is said after the key's end too,
+    /// when it is true. While the key is still stranded, both are said (the
+    /// control).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Review7_TheUnkeysOutcomeIsSaidAtItsSubmissionOnlyWhileItIsTrue(bool took)
+    {
+        RadioFor();
+        var main = OwnedWindow(new List<string>());
+        var say = typeof(MainWindow).GetMethod("SayStrandedUnkeyOutcome", Any);
+        Assert.NotNull(say);
+        string sentence = Lexicon.Get(took ? "audio.tune.key_stranded_unkeyed" : "audio.tune.key_stranded_unkey_failed");
+
+        Strand();
+        long episode = _rig.TuneKeyStrandedEpisode;
+        Assert.Contains(sentence, Said(() => say!.Invoke(main, new object[] { episode, took })));   // control: said while stranded
+
+        EndStrand("StrandedKeyEnded");
+        Assert.False(_rig.TuneKeyStranded, "control: the radio let go");
+        var afterTheEnd = Said(() => say!.Invoke(main, new object[] { episode, took }));
+        if (took) Assert.Contains(sentence, afterTheEnd);
+        else Assert.DoesNotContain(sentence, afterTheEnd);
+    }
+
+    /// <summary>
+    /// Codex's replay (unasked recheck 8, new blocker 2): Stop pressed on a
+    /// stranded key; the radio's let-go is read on another thread, so the
+    /// Stop's feedback is POSTED to the button's thread; before that thread
+    /// pumps, a new Tune is pressed and asked. Round 8 gave the old feedback
+    /// anyway: "Tune off" over the newer Tune, ending its answer and its
+    /// reminder while it was still asked. Now the feedback asks again where it
+    /// is given and says nothing once a newer Tune is asked. "no new start" is
+    /// the control: the posted feedback says "Tune off", once.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Review8_DelayedStopFeedbackMustNotEndLaterStart(bool newStart)
+    {
+        RadioFor();
+        ManualTypeWithNoAtu();
+        string tuneOff = Lexicon.Get("audio.tune.tune_off");
+        bool askedAfterPress = false, onAfterPress = false, posted = false, askedAtEnd = false;
+        List<string> saidAtPump = new(), saidAtEnd = new();
+        Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var button = new System.Windows.Controls.Primitives.ToggleButton { IsChecked = true };
+                Assert.Null(System.Windows.PresentationSource.FromVisual(button));
+                var main = OwnedWindow(new List<string>());
+                typeof(MainWindow).GetField("TuneToggleButton", Any)!.SetValue(main, button);
+                var notice = new StrandedTuneNotice((_, _) => { }, () => { });
+                typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(main, notice);
+                var fell = typeof(MainWindow).GetMethod("TuneCarrierFellHandler", Any)!;
+                Action<long> onFell = e => fell.Invoke(main, new object[] { e });
+                _rig.TuneCarrierFell += onFell;
+                try
+                {
+                    Strand();
+                    notice.Began(_rig.TuneKeyStrandedEpisode);
+                    Assert.True(main.TurnTuneCarrierOff(), "control: the Stop was taken");
+                    Assert.True(_rig.TuneKeyStranded, "control: still stranded at the Stop");
+                    var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                    var worker = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        Assert.False(dispatcher.CheckAccess());
+                        saidAtEnd = Said(() => EndStrand("StrandedKeyEnded"));   // the radio's let-go, read off the button's thread
+                    });
+                    Assert.True(worker.Wait(TimeSpan.FromSeconds(10)), "the let-go did not finish");
+                    if (worker.Exception != null) throw worker.Exception;
+                    Assert.False(_rig.TuneKeyStranded, "control: the strand is over");
+                    Assert.DoesNotContain(tuneOff, saidAtEnd);                    // posted, not yet given
+                    posted = true;
+                    if (newStart)
+                    {
+                        _now += 1000;
+                        DebounceSpent(main);
+                        Press(main);                                              // a new Tune, before the thread pumps
+                        askedAfterPress = _rig.TuneAskedOrUp;
+                        onAfterPress = LastWriteWasOn();
+                    }
+                    saidAtPump = Said(() => dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { })));
+                    askedAtEnd = _rig.TuneAskedOrUp;
+                }
+                finally { _rig.TuneCarrierFell -= onFell; }
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { System.Windows.Threading.Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "the button test did not finish");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        Assert.True(posted, "reached: the Stop's feedback was posted to the button's thread");
+        if (!newStart)
+        {
+            Assert.Equal(new[] { tuneOff }, saidAtPump.Where(s => s == tuneOff));   // control: given once, when pumped
+            return;
+        }
+        Assert.True(askedAfterPress, "control: the new Tune is asked");
+        Assert.True(onAfterPress, "control: its ON is the last write asked");
+        Assert.DoesNotContain(tuneOff, saidAtPump);                                  // never over the newer Tune
+        Assert.True(askedAtEnd, "the newer Tune is still asked");
+    }
+
+    /// <summary>
+    /// Repair round 9, repair 6 (Codex's stranded recheck 8): the automatic
+    /// off written, its deadline posts "did not take", and the radio lets go
+    /// before the window says it. "late": the window drops the failure (the key
+    /// has ended) and, until round 9, said nothing at all; now "it took" is
+    /// said, once. "said first": the failure is said while the key is
+    /// stranded, then the radio lets go, and nothing more is said. The rig's
+    /// outcome reaches the window's own SayStrandedUnkeyOutcome through the
+    /// real notice, as the window's handler passes it, minus the dispatcher.
+    /// </summary>
+    [Theory]
+    [InlineData("late")]
+    [InlineData("said first")]
+    public void Review8_LateReadyAfterTheDeadlineIsStillSaidByTheWindow(string order)
+    {
+        RadioFor();
+        var main = OwnedWindow(new List<string>());
+        var notice = new StrandedTuneNotice((_, _) => { }, () => { });
+        typeof(MainWindow).GetField("_strandedTuneNotice", Any)!.SetValue(main, notice);
+        var say = typeof(MainWindow).GetMethod("SayStrandedUnkeyOutcome", Any)!;
+        var posted = new List<(long Episode, bool Took)>();
+        Action<long, bool> onUnkeyed = (e, took) => notice.Unkeyed(e, took, said => posted.Add((e, said)));
+        _rig.TuneKeyStrandedUnkeyed += onUnkeyed;
+        string took = Lexicon.Get("audio.tune.key_stranded_unkeyed");
+        string failed = Lexicon.Get("audio.tune.key_stranded_unkey_failed");
+        try
+        {
+            Strand();
+            long episode = _rig.TuneKeyStrandedEpisode;
+            notice.Began(episode);
+            object stranded = typeof(FlexBase).GetField("_strandedTune", Any)!.GetValue(_rig)!;
+            stranded.GetType().GetMethod("NoteUnkeyWritten")!.Invoke(stranded, null);   // the automatic off was written
+            typeof(FlexBase).GetMethod("StrandedUnkeyDidNotTake", Any)!.Invoke(_rig, new[] { stranded, "its deadline (test)" });
+            Assert.Equal(new[] { (episode, false) }, posted);                          // reached: the failure is posted
+            var said = new List<string>();
+            if (order == "said first") said.AddRange(Said(() => say.Invoke(main, new object[] { episode, false })));
+            EndStrand("StrandedKeyEnded");                                              // the radio's late let-go
+            Assert.False(_rig.TuneKeyStranded, "control: the radio let go");
+            if (order == "late")
+            {
+                said.AddRange(Said(() => say.Invoke(main, new object[] { episode, false })));   // dropped: the key has ended
+                Assert.DoesNotContain(failed, said);
+                Assert.Equal(new[] { (episode, false), (episode, true) }, posted);
+                said.AddRange(Said(() => say.Invoke(main, new object[] { episode, true })));
+                Assert.Equal(new[] { took }, said.Where(s => s == took));               // said, once
+                return;
+            }
+            Assert.Contains(failed, said);                                              // said while stranded
+            Assert.Equal(new[] { (episode, false) }, posted);                          // no second outcome
+        }
+        finally { _rig.TuneKeyStrandedUnkeyed -= onUnkeyed; }
+    }
+
+    /// <summary>The control: an ordinary Stop with no strand is unchanged, unchecked and "Tune off" at once.</summary>
+    [Fact]
+    public void An_ordinary_stop_with_no_strand_still_says_tune_off_at_once()
+    {
+        RadioFor();
+        ManualTypeWithNoAtu();
+        var r = StopOnAStrandThenEnd(null, stranded: false);
+        Assert.True(r.Off);
+        Assert.False(r.StrandedAfterStop);
+        Assert.Equal(false, r.CheckedAfterStop);
+        Assert.Contains(Lexicon.Get("audio.tune.tune_off"), r.SaidAtStop);
     }
 }

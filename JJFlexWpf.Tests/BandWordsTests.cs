@@ -179,6 +179,122 @@ public sealed class BandWordsTests
         Assert.Equal(Lexicon.Get("settings.band.mode_data"), FreqOutHandlers.FormatMode(Bands.Modes.Data));
     }
 
+    // ---- #1393: one phone choice in the Band Plans picker ----
+
+    [Fact]
+    public void The_picker_offers_one_phone_choice_named_Phone_including_SSB()
+    {
+        AssertWindowless();
+        var choices = NativeMenuBar.BandPlanModeChoices;
+        Assert.Equal(Bands.Modes.none, choices[0]);
+        Assert.DoesNotContain(Bands.Modes.USB, choices);
+        Assert.DoesNotContain(Bands.Modes.SSB, choices);
+        Assert.Single(choices, m => m == Bands.Modes.PhoneCW);
+        Assert.Equal(choices.Length, choices.Distinct().Count());
+        // Every other filter is still offered.
+        foreach (Bands.Modes m in Enum.GetValues(typeof(Bands.Modes)))
+            if (m is not (Bands.Modes.USB or Bands.Modes.SSB)) Assert.Contains(m, choices);
+
+        var words = choices.Select(NativeMenuBar.BandPlanModeWord).ToArray();
+        Assert.Equal("Phone, including SSB", NativeMenuBar.BandPlanModeWord(Bands.Modes.PhoneCW));
+        Assert.Equal(words.Length, words.Distinct(StringComparer.Ordinal).Count());
+        Assert.DoesNotContain(Lexicon.Get("settings.band.mode_phone_cw"), words);
+    }
+
+    private static string? PlanOrNull(Bands.BandItem? band) => band == null ? null : Plan(band);
+
+    [Fact]
+    public void The_phone_choice_returns_what_each_of_the_three_old_choices_returned()
+    {
+        AssertWindowless();
+        // The left-out filters are exact duplicates of the phone choice, on
+        // every band and every class: that is why they can go.
+        foreach (var item in Bands.TheBands.Where(b => !b.Retired))
+        {
+            string? phone = PlanOrNull(Bands.Query(item.Band, Bands.Modes.PhoneCW));
+            Assert.Equal(phone, PlanOrNull(Bands.Query(item.Band, Bands.Modes.USB)));
+            Assert.Equal(phone, PlanOrNull(Bands.Query(item.Band, Bands.Modes.SSB)));
+            foreach (Bands.Licenses lic in Enum.GetValues(typeof(Bands.Licenses)))
+            {
+                if (lic == Bands.Licenses.none) continue;
+                var p = Bands.Query(item.Band, lic, Bands.Modes.PhoneCW);
+                var u = Bands.Query(item.Band, lic, Bands.Modes.USB);
+                var s = Bands.Query(item.Band, lic, Bands.Modes.SSB);
+                Assert.Equal(PlanOrNull(p), PlanOrNull(u));
+                Assert.Equal(PlanOrNull(p), PlanOrNull(s));
+            }
+        }
+        // And it is a phone filter, not "everything": 10 meters' CW-only
+        // division is not a match, while the SSB division is.
+        string ten = Plan(Bands.Query(Bands.BandNames.m10, Bands.Modes.PhoneCW)!);
+        Assert.Contains("28300 to 28500", ten, StringComparison.Ordinal);
+        Assert.DoesNotContain("28000 to 28300", ten, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("CW", Bands.Modes.CW)]
+    [InlineData("cwl", Bands.Modes.CW)]
+    [InlineData("USB", Bands.Modes.PhoneCW)]
+    [InlineData("LSB", Bands.Modes.PhoneCW)]
+    [InlineData("AM", Bands.Modes.PhoneCW)]
+    [InlineData("DIGU", Bands.Modes.PhoneCW)]
+    [InlineData("", Bands.Modes.PhoneCW)]
+    public void The_preselected_choice_is_found_by_its_place_in_the_list_not_its_enum_number(string sliceMode, Bands.Modes expected)
+    {
+        AssertWindowless();
+        int index = NativeMenuBar.BandPlanInitialModeIndex(sliceMode);
+        Assert.True(index > 0);
+        Assert.Equal(expected, NativeMenuBar.BandPlanModeChoices[index]);
+    }
+
+    [Fact]
+    public void The_picker_maps_a_position_through_its_own_list()
+    {
+        AssertWindowless();
+        string src = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "NativeMenuBar.cs")).Replace("\r\n", "\n");
+        int start = src.IndexOf("private void ShowBandPlansDialog()", StringComparison.Ordinal);
+        int end = src.IndexOf("private static string FormatBandPlan(", start, StringComparison.Ordinal);
+        Assert.True(start > 0 && end > start);
+        string body = src.Substring(start, end - start);
+        Assert.DoesNotContain("(Bands.Modes)modeIdx", body, StringComparison.Ordinal);
+        Assert.Contains("return BandPlanResult(band, licenseIdx, modeIdx);", body, StringComparison.Ordinal);
+        Assert.Contains("listedModes.Select(BandPlanModeWord)", body, StringComparison.Ordinal);
+        Assert.Contains("initialMode = BandPlanInitialModeIndex(mode);", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_picker_position_after_the_phone_choice_queries_the_filter_it_names()
+    {
+        AssertWindowless();
+        // Positions past the phone choice moved when USB left the list: the
+        // position named Image must query Image, not the USB the enum has there.
+        var choices = NativeMenuBar.BandPlanModeChoices;
+        int image = Array.IndexOf(choices, Bands.Modes.Image);
+        Assert.NotEqual((int)Bands.Modes.Image, image);   // positive control: the cast would be wrong here
+        for (int i = 1; i < choices.Length; i++)
+        {
+            Assert.Equal(PlanOrNull(Bands.Query(Bands.BandNames.m10, choices[i])) ?? "No band plan entry found.",
+                NativeMenuBar.BandPlanResult(Bands.BandNames.m10, 0, i));
+            Assert.Equal(PlanOrNull(Bands.Query(Bands.BandNames.m10, Bands.Licenses.general, choices[i])) ?? "No band plan entry found.",
+                NativeMenuBar.BandPlanResult(Bands.BandNames.m10, (int)Bands.Licenses.general, i));
+        }
+        Assert.NotEqual(NativeMenuBar.BandPlanResult(Bands.BandNames.m10, 0, Array.IndexOf(choices, Bands.Modes.PhoneCW)),
+            NativeMenuBar.BandPlanResult(Bands.BandNames.m10, 0, image));
+    }
+
+    [Fact]
+    public void The_SSB_only_division_says_SSB_voice_and_CW_in_the_result_and_the_notice()
+    {
+        AssertWindowless();
+        Assert.Equal("SSB voice and CW", FreqOutHandlers.FormatMode(Bands.Modes.SSB));
+        string ten = Plan(Bands.Query(Bands.BandNames.m10)!);
+        Assert.Contains("28300 to 28500: " + FreqOutHandlers.FormatLicense(Bands.Licenses.novice) + ", "
+            + FreqOutHandlers.FormatLicense(Bands.Licenses.technition) + " - SSB voice and CW", ten, StringComparison.Ordinal);
+        Assert.Equal(Label(Bands.Licenses.technition, "settings.band.mode_ssb"),
+            FreqOutHandlers.SubBandLabel(28_400_000, Bands.BandNames.m10, Bands.Licenses.technition));
+        Assert.Contains("SSB voice and CW", Label(Bands.Licenses.technition, "settings.band.mode_ssb"), StringComparison.Ordinal);
+    }
+
     private static string RepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -22,6 +22,35 @@ public readonly record struct PlacedPacket<T>(T Item, long MissingBefore, string
 public readonly record struct ContinuityWitness(long PeakPerSecond, int CompleteSeconds, int UnaccountedShortSeconds);
 
 /// <summary>
+/// The rule for one pair of neighbouring complete UTC seconds, pure: whether
+/// either second came up short of the nominal packet rate by a real loss
+/// rather than by a radio's second-to-second jitter. The take's witness
+/// (<see cref="AudioPacketContinuity{T}.Witness"/>) and the receive meter
+/// (<see cref="ReceiveContinuityMeter"/>, #885) both judge by it, so there is
+/// one rule, not two. The reasoning is on <see cref="AudioPacketContinuity{T}.Witness"/>.
+/// </summary>
+public static class SecondPairRule
+{
+    /// <summary>
+    /// What a pair must fall short of two seconds' worth by before it counts:
+    /// half the smallest loss the packet counter cannot see, which is 16 packets.
+    /// </summary>
+    public const int Shortfall = 8;
+
+    /// <summary>
+    /// Whether each second of a neighbouring pair counts as short: only when
+    /// the pair together falls at least <see cref="Shortfall"/> packets below
+    /// two seconds at <paramref name="packetsPerSecond"/>, and then each second
+    /// that itself holds fewer than the nominal rate.
+    /// </summary>
+    public static (bool FirstShort, bool SecondShort) Judge(long first, long second, int packetsPerSecond)
+    {
+        if (2L * packetsPerSecond - (first + second) < Shortfall) return (false, false);
+        return (first < packetsPerSecond, second < packetsPerSecond);
+    }
+}
+
+/// <summary>
 /// Where the gaps are in one stream of received Opus packets, worked out
 /// WITHOUT reading the fractional half of the radio's timestamp as time
 /// (Unified takes, round three).
@@ -190,7 +219,7 @@ public sealed class AudioPacketContinuity<T>
     /// nominal packet rate by before it counts as a loss: half the smallest loss
     /// the counter cannot see, which is 16 packets.
     /// </summary>
-    public const int WitnessShortfall = 8;
+    public const int WitnessShortfall = SecondPairRule.Shortfall;
 
     /// <summary>
     /// Count packets per complete UTC second, and look for a loss nothing could
@@ -241,9 +270,9 @@ public sealed class AudioPacketContinuity<T>
             var (a, ca) = judged[k];
             var (b, cb) = judged[k + 1];
             if (_gapTouched.Contains(a) || _gapTouched.Contains(b)) continue;
-            if (2 * _packetsPerSecond - (ca + cb) < WitnessShortfall) continue;
-            if (ca < _packetsPerSecond) shortSeconds.Add(a);
-            if (cb < _packetsPerSecond) shortSeconds.Add(b);
+            var (aShort, bShort) = SecondPairRule.Judge(ca, cb, _packetsPerSecond);
+            if (aShort) shortSeconds.Add(a);
+            if (bShort) shortSeconds.Add(b);
         }
         return new ContinuityWitness(peak, complete, shortSeconds.Count);
     }

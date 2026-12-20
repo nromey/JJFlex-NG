@@ -293,10 +293,18 @@ namespace Radios.Tests
             // Startup auto-connect: no Auto-Connect Failed box, on either pass.
             string startup = SourceMember.VisualBasic(globals, "Private Function TryAutoConnectOnStartup() As AutoConnectStartupResult");
             // Repair round 2 (#1436): Escape on the Connecting window lands there too.
-            int firstCancel = startup.IndexOf("If startupAttempt.Cancelled OrElse startupRig.SignInCancelledByOperator OrElse startupRig.CancelRequested OrElse startupRig.SmartLinkLegCancelled Then", StringComparison.Ordinal);
+            // Since #1453's repair 1 the four flags are read once, by
+            // ConnectingCancelClose.StartupConnectEndedByOperator, which also
+            // decides where the window closes onto; the rule's own test holds
+            // that any one of them means cancelled.
+            int firstDecision = startup.IndexOf("Dim endedByOperator = Radios.ConnectingCancelClose.StartupConnectEndedByOperator(\n" +
+                "                startupAttempt.Cancelled, startupRig.SignInCancelledByOperator, startupRig.CancelRequested, startupRig.SmartLinkLegCancelled)", StringComparison.Ordinal);
+            int firstCancel = startup.IndexOf("If endedByOperator Then", StringComparison.Ordinal);
             int box = startup.IndexOf("Radios.AutoConnectFailedDialog.ShowDialog(", StringComparison.Ordinal);
-            Assert.True(firstCancel > 0 && box > firstCancel, "the failure box must not follow a cancelled sign-in");
-            Assert.Contains("If tryAgainAttempt.Cancelled OrElse tryAgainRig.SignInCancelledByOperator OrElse tryAgainRig.CancelRequested OrElse tryAgainRig.SmartLinkLegCancelled Then", startup, StringComparison.Ordinal);
+            Assert.True(firstDecision > 0 && firstCancel > firstDecision && box > firstCancel, "the failure box must not follow a cancelled sign-in");
+            Assert.Contains("Dim tryAgainEndedByOperator = Radios.ConnectingCancelClose.StartupConnectEndedByOperator(\n" +
+                "                            tryAgainAttempt.Cancelled, tryAgainRig.SignInCancelledByOperator, tryAgainRig.CancelRequested, tryAgainRig.SmartLinkLegCancelled)", startup, StringComparison.Ordinal);
+            Assert.Contains("If tryAgainEndedByOperator Then", startup, StringComparison.Ordinal);
             // The box's own Cancel, plus these two.
             Assert.Equal(3, startup.Split("Return AutoConnectStartupResult.UserCancelled").Length - 1);
         }

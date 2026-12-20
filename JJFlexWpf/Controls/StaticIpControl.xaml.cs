@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using JJFlexWpf.Dialogs;
@@ -52,11 +53,104 @@ namespace JJFlexWpf.Controls
         /// </summary>
         private bool _suppressAnnouncements;
 
+        /// <summary>
+        /// The radio an unapplied address edit was made for (its serial; empty
+        /// when no radio was known), or null when the fields are not the
+        /// operator's draft. While it is set, <see cref="Refresh"/> keeps the
+        /// mode, address, gateway and mask as the operator left them and
+        /// updates only the live status and what can be pressed, so a drop and
+        /// a reconnect of the same radio no longer throw the draft away (#1355
+        /// repair 2, Codex's B1). A different radio does not get it: the
+        /// fields are refilled from that radio, silently. Cleared when the
+        /// radio accepts a change from this control. A draft begun with no
+        /// radio known (empty) is claimed by the first known radio it is shown
+        /// against, or edited for, so it can never travel on to a second radio
+        /// (#1355 repair 4).
+        /// </summary>
+        private string? _draftFor;
+
+        /// <summary>
+        /// Counts the operator's edits. A command remembers the count it was
+        /// sent with, and its acceptance ends the draft only when no edit has
+        /// been made since (<see cref="ReplySpendsDraft"/>), so a newer edit
+        /// made while the radio's answer was on its way is kept.
+        /// </summary>
+        private int _draftRevision;
+
+        /// <summary>
+        /// The confirmation before a fixed address or a return to automatic
+        /// addressing is sent: true when the operator accepted. By default an
+        /// owned <see cref="ConfirmActionDialog"/> (<see cref="ConfirmOwned"/>);
+        /// a test puts its own answer here, so no real modal is ever made.
+        /// </summary>
+        internal Func<StaticIpConfirmation, bool> Confirm { get; set; }
+
+        /// <summary>The command that sends a fixed address; a test records the call here instead.</summary>
+        internal Func<FlexBase, string, string, string, Action, Action, Radios.GuardedOutcome> SendFixed { get; set; }
+            = (rig, ip, gateway, netmask, ok, fail) => rig.ApplyStaticIp(ip, gateway, netmask, ok, fail);
+
+        /// <summary>The command that returns the radio to automatic addressing; a test records the call here instead.</summary>
+        internal Func<FlexBase, Action, Action, Radios.GuardedOutcome> SendDhcp { get; set; }
+            = (rig, ok, fail) => rig.RevertToDhcp(ok, fail);
+
+        /// <summary>What a confirmation asks, held so a test can answer it without a window.</summary>
+        internal sealed record StaticIpConfirmation(string Title, string Body, IReadOnlyList<string>? Warnings,
+            string Question, string YesLabel);
+
         public StaticIpControl()
         {
+            Confirm = ConfirmOwned;
             InitializeComponent();
+            IpBox.TextChanged += (_, _) => NoteOperatorEdit();
+            GatewayBox.TextChanged += (_, _) => NoteOperatorEdit();
+            NetmaskBox.TextChanged += (_, _) => NoteOperatorEdit();
             Refresh();
         }
+
+        /// <summary>True while the fields hold an address edit not yet applied.</summary>
+        internal bool HasDraft => _draftFor != null;
+
+        /// <summary>
+        /// An edit that did not come from <see cref="Refresh"/> (typing, the
+        /// mode buttons, Use current address) makes the fields a draft for the
+        /// radio now held.
+        /// </summary>
+        private void NoteOperatorEdit()
+        {
+            if (_suppressAnnouncements) return;
+            _draftRevision++;
+            // A new draft, or one begun with no radio known, is the radio's now held.
+            if (string.IsNullOrEmpty(_draftFor)) _draftFor = SettingsDialog.RadioIdentity(_rig);
+        }
+
+        /// <summary>
+        /// Whether a radio's acceptance of a command spends the draft now in the
+        /// fields: only the draft that command sent (the same radio, and no edit
+        /// since, <paramref name="sentRevision"/>), never a newer one. Pure.
+        /// </summary>
+        internal static bool ReplySpendsDraft(string? draftForNow, int revisionNow, string? sentFor, int sentRevision) =>
+            draftForNow != null && revisionNow == sentRevision
+            && string.Equals(draftForNow, sentFor ?? "", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The radio's acceptance of a command this control sent: its result,
+        /// then the draft it sent is spent (not a newer one), and the fields
+        /// follow the radio.
+        /// </summary>
+        private void AddressAccepted(string? sentFor, int sentRevision, string report, string speak)
+        {
+            Report(report, speak);
+            if (ReplySpendsDraft(_draftFor, _draftRevision, sentFor, sentRevision)) _draftFor = null;
+            AddressChanged?.Invoke(this, EventArgs.Empty);
+            Refresh();
+        }
+
+        /// <summary>
+        /// Whether the radio a confirmation was asked for is still the one this
+        /// control holds, connected: checked at the command, because the window
+        /// can follow a drop or another radio while the question is open.
+        /// </summary>
+        private bool StillHolding(FlexBase target) => ReferenceEquals(_rig, target) && target.IsConnected;
 
         /// <summary>
         /// Re-read the radio's current addressing and update the display. Safe to
@@ -69,11 +163,24 @@ namespace JJFlexWpf.Controls
             _suppressAnnouncements = true;
             try
             {
+                // A draft made for another radio is not offered to this one:
+                // its values go too, so choosing Fixed cannot bring them back.
+                string shownFor = SettingsDialog.RadioIdentity(_rig);
+                if (_draftFor != null && !SettingsDialog.DraftBelongsTo(_draftFor, shownFor))
+                {
+                    _draftFor = null;
+                    IpBox.Text = GatewayBox.Text = NetmaskBox.Text = string.Empty;
+                }
+                // A draft begun with no radio known is the first known radio's
+                // it is shown against, and so is never offered to a second.
+                if (_draftFor != null && _draftFor.Length == 0) _draftFor = shownFor;
+                bool keepDraft = _draftFor != null;
+
                 if (_rig == null || !_rig.IsConnected)
                 {
                     CurrentStateText.Text = Lexicon.Get("connect.network.no_radio_explain");
                     SetFieldsEnabled(false);
-                    DhcpRadio.IsChecked = true;
+                    if (!keepDraft) DhcpRadio.IsChecked = true;
                     return;
                 }
 
@@ -85,7 +192,12 @@ namespace JJFlexWpf.Controls
                     ? Lexicon.Get("connect.network.state_fixed", ("staticIp", staticIp), ("reachableAt", reachableAt))
                     : Lexicon.Get("connect.network.state_automatic", ("reachableAt", reachableAt));
 
-                if (isStatic)
+                if (keepDraft)
+                {
+                    // The operator's mode and values stay; only the line above,
+                    // and what can be pressed, follow the radio.
+                }
+                else if (isStatic)
                 {
                     IpBox.Text = staticIp!.ToString();
                     GatewayBox.Text = _rig.CurrentStaticGateway?.ToString() ?? string.Empty;
@@ -149,6 +261,7 @@ namespace JJFlexWpf.Controls
         {
             UpdateFieldEnablement();
             if (_suppressAnnouncements) return;
+            NoteOperatorEdit();
 
             ScreenReaderOutput.Speak(
                 StaticRadio.IsChecked == true
@@ -215,40 +328,62 @@ namespace JJFlexWpf.Controls
                 return;
             }
 
-            var check = _rig.PreflightStaticIp(IpBox.Text.Trim(), GatewayBox.Text.Trim(), NetmaskBox.Text.Trim());
+            // The radio and the values as the operator is asked about them,
+            // held from here to the command (#1355 repair 4).
+            FlexBase target = _rig;
+            string ip = IpBox.Text.Trim();
+            string gateway = GatewayBox.Text.Trim();
+            string netmask = NetmaskBox.Text.Trim();
+            var check = target.PreflightStaticIp(ip, gateway, netmask);
             if (!check.CanProceed)
             {
                 Report(check.BlockReason, speak: check.BlockReason);
                 FocusFieldForBlockReason(check.BlockReason);
                 return;
             }
+            ConfirmThenSendFixed(target, ip, gateway, netmask, check.Warnings);
+        }
 
-            var confirm = new ConfirmActionDialog(
-                Lexicon.Get("connect.network.confirm_fixed_title"),
-                Lexicon.Get("connect.network.confirm_fixed_body",
-                    ("ip", IpBox.Text.Trim()), ("gateway", GatewayBox.Text.Trim()), ("netmask", NetmaskBox.Text.Trim())),
-                check.Warnings,
-                question: Lexicon.Get("connect.network.confirm_fixed_question"),
-                yesLabel: Lexicon.Get("connect.network.confirm_apply_label"));
-
-            if (confirm.ShowDialog() != true)
+        /// <summary>
+        /// Ask, then send the fixed address that was asked about to the radio
+        /// it was asked for, and only if that radio is still the one held and
+        /// connected when the answer comes: the question is owned by the
+        /// Settings window, so the window's follow waits for it, and the check
+        /// here covers whatever else changed while it was open (#1355 repair 4,
+        /// Codex's recheck). A radio that changed gets nothing.
+        /// </summary>
+        private void ConfirmThenSendFixed(FlexBase target, string ip, string gateway, string netmask,
+            IReadOnlyList<string>? warnings)
+        {
+            if (!Confirm(new StaticIpConfirmation(
+                    Lexicon.Get("connect.network.confirm_fixed_title"),
+                    Lexicon.Get("connect.network.confirm_fixed_body",
+                        ("ip", ip), ("gateway", gateway), ("netmask", netmask)),
+                    warnings,
+                    Lexicon.Get("connect.network.confirm_fixed_question"),
+                    Lexicon.Get("connect.network.confirm_apply_label"))))
             {
                 Report(Lexicon.Get("connect.network.cancelled_report"),
                        speak: Lexicon.Get("connect.network.cancelled_speak"));
                 return;
             }
+            if (!StillHolding(target))
+            {
+                ReportRadioChangedWhileAsking();
+                return;
+            }
 
-            string ip = IpBox.Text.Trim();
-            var sent = _rig.ApplyStaticIp(
-                ip, GatewayBox.Text.Trim(), NetmaskBox.Text.Trim(),
-                onSuccess: () => Dispatcher.Invoke(() =>
-                {
-                    Report(Lexicon.Get("connect.network.fixed_accepted_report", ("ip", ip)),
-                           speak: Lexicon.Get("connect.network.fixed_accepted_speak"));
-                    AddressChanged?.Invoke(this, EventArgs.Empty);
-                    Refresh();
-                }),
-                onFailure: () => Dispatcher.Invoke(() =>
+            // What this command sends is the draft as it stands now; a later
+            // edit is a newer draft that its acceptance does not spend.
+            if (_draftFor != null && _draftFor.Length == 0) _draftFor = SettingsDialog.RadioIdentity(target);
+            string? sentFor = _draftFor;
+            int sentRevision = _draftRevision;
+            var sent = SendFixed(target,
+                ip, gateway, netmask,
+                () => Dispatcher.Invoke(() => AddressAccepted(sentFor, sentRevision,
+                    Lexicon.Get("connect.network.fixed_accepted_report", ("ip", ip)),
+                    Lexicon.Get("connect.network.fixed_accepted_speak"))),
+                () => Dispatcher.Invoke(() =>
                     Report(Lexicon.Get("connect.network.fixed_rejected_report"),
                            speak: Lexicon.Get("connect.network.fixed_rejected_speak"))));
 
@@ -282,35 +417,46 @@ namespace JJFlexWpf.Controls
             {
                 Report(Lexicon.Get("connect.network.already_automatic_report"),
                        speak: Lexicon.Get("connect.network.already_automatic_speak"));
+                // The answer to the draft that asked: the radio already holds
+                // it, so it is spent (#1355 repair 4, Codex's recheck).
+                _draftFor = null;
                 return;
             }
+            ConfirmThenSendDhcp(_rig);
+        }
 
-            var confirm = new ConfirmActionDialog(
-                Lexicon.Get("connect.network.confirm_dhcp_title"),
-                Lexicon.Get("connect.network.confirm_dhcp_body"),
-                new[]
-                {
-                    Lexicon.Get("connect.network.confirm_dhcp_warning_forwarding"),
-                },
-                question: Lexicon.Get("connect.network.confirm_dhcp_question"),
-                yesLabel: Lexicon.Get("connect.network.confirm_apply_label"));
-
-            if (confirm.ShowDialog() != true)
+        /// <summary>
+        /// Ask, then return the radio it was asked for to automatic addressing,
+        /// only if it is still the one held and connected when the answer
+        /// comes (as <see cref="ConfirmThenSendFixed"/>).
+        /// </summary>
+        private void ConfirmThenSendDhcp(FlexBase target)
+        {
+            if (!Confirm(new StaticIpConfirmation(
+                    Lexicon.Get("connect.network.confirm_dhcp_title"),
+                    Lexicon.Get("connect.network.confirm_dhcp_body"),
+                    new[] { Lexicon.Get("connect.network.confirm_dhcp_warning_forwarding") },
+                    Lexicon.Get("connect.network.confirm_dhcp_question"),
+                    Lexicon.Get("connect.network.confirm_apply_label"))))
             {
                 Report(Lexicon.Get("connect.network.cancelled_report"),
                        speak: Lexicon.Get("connect.network.cancelled_speak"));
                 return;
             }
+            if (!StillHolding(target))
+            {
+                ReportRadioChangedWhileAsking();
+                return;
+            }
 
-            var sent = _rig.RevertToDhcp(
-                onSuccess: () => Dispatcher.Invoke(() =>
-                {
-                    Report(Lexicon.Get("connect.network.dhcp_accepted_report"),
-                           speak: Lexicon.Get("connect.network.dhcp_accepted_speak"));
-                    AddressChanged?.Invoke(this, EventArgs.Empty);
-                    Refresh();
-                }),
-                onFailure: () => Dispatcher.Invoke(() =>
+            if (_draftFor != null && _draftFor.Length == 0) _draftFor = SettingsDialog.RadioIdentity(target);
+            string? sentFor = _draftFor;
+            int sentRevision = _draftRevision;
+            var sent = SendDhcp(target,
+                () => Dispatcher.Invoke(() => AddressAccepted(sentFor, sentRevision,
+                    Lexicon.Get("connect.network.dhcp_accepted_report"),
+                    Lexicon.Get("connect.network.dhcp_accepted_speak"))),
+                () => Dispatcher.Invoke(() =>
                     Report(Lexicon.Get("connect.network.dhcp_rejected_report"),
                            speak: Lexicon.Get("connect.network.dhcp_rejected_speak"))));
 
@@ -323,6 +469,30 @@ namespace JJFlexWpf.Controls
                 Report(Lexicon.Get("connect.network.sent_waiting_report"),
                        speak: Lexicon.Get("connect.network.sent_waiting_speak"));
         }
+
+        /// <summary>
+        /// The confirmation as the app shows it: owned by the window hosting
+        /// this control (Settings), so Settings' follow sees it open and waits
+        /// for it, as it waits for its own (#1355 repair 4). The dialog base's
+        /// owner is the main window, which Settings' busy check cannot see.
+        /// </summary>
+        private bool ConfirmOwned(StaticIpConfirmation ask)
+        {
+            var confirm = new ConfirmActionDialog(ask.Title, ask.Body, ask.Warnings,
+                question: ask.Question, yesLabel: ask.YesLabel);
+            var host = Window.GetWindow(this);
+            if (host != null) confirm.Owner = host;
+            return confirm.ShowDialog() == true;
+        }
+
+        /// <summary>
+        /// The radio a confirmation was answered for is no longer the one held
+        /// (dropped, or another radio while the question was open): nothing
+        /// was sent, and the result line says so.
+        /// </summary>
+        private void ReportRadioChangedWhileAsking() =>
+            Report(Lexicon.Get("connect.network.radio_changed_report"),
+                   speak: Lexicon.Get("connect.network.radio_changed_speak"));
 
         /// <summary>
         /// Put keyboard focus on whichever field the preflight complained about,

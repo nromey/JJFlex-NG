@@ -151,7 +151,7 @@ namespace JJFlexWpf.Dialogs
                 SetupRegisterStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
                 SetupAddressStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
                 SetupWayInStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
+                RefreshSetupCheckLine();
                 SetupRestartStatus.Text = Lexicon.Get("settings.radio.waiting_on_step_1");
                 SetupRegisterButton.IsEnabled = false;
                 SetupUnregisterButton.IsEnabled = false;
@@ -243,26 +243,41 @@ namespace JJFlexWpf.Dialogs
             // read the newest probe of any radio. The three parts below it come
             // from the Network tab's own code.
             RefreshNetworkDiagnosticSections();
-            var report = _rig.NetworkReportFor(_rig.DiagnosticRadioSerial);
-            if (report == null)
-            {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.not_run");
-            }
-            else if (!report.ProbeCompleted)
-            {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.last_did_not_finish",
-                    ("detail", report.ErrorDetail));
-            }
-            else
-            {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.last",
-                    ("summary", BuildNetworkDiagnosticSummary(report)));
-            }
+            RefreshSetupCheckLine();
 
             // Step 7 — restart.
             SetupRestartStatus.Text = staticIp != null
                 ? Lexicon.Get("settings.radio.restart.pending")
                 : Lexicon.Get("settings.radio.restart.nothing_waiting");
+        }
+
+        /// <summary>
+        /// Step 6's line as <see cref="RefreshSetupStatuses"/> writes it, in
+        /// both its branches, through the line's owner (#1355 repair 7): a
+        /// check still running whose result Settings would show, as on a
+        /// reconnect of the same radio, keeps its running words, as the
+        /// Network tab's line does; otherwise <see cref="SetupCheckLine"/>.
+        /// </summary>
+        private void RefreshSetupCheckLine() => SetupTestLine.Refresh(_rig);
+
+        /// <summary>
+        /// Step 6's line for the radio now shown, with no check running: the
+        /// step waits on step 1 with no connected radio; otherwise it reports
+        /// THIS radio's last check, or that none has run. What
+        /// <see cref="RefreshSetupCheckLine"/> writes, and what a check's
+        /// running words go back to when its result is withheld (#1355
+        /// repair 6).
+        /// </summary>
+        private string SetupCheckLine()
+        {
+            if (_rig == null || !_rig.IsConnected)
+                return Lexicon.Get("settings.radio.waiting_on_step_1");
+            var report = _rig.NetworkReportFor(_rig.DiagnosticRadioSerial);
+            if (report == null)
+                return Lexicon.Get("settings.radio.check.not_run");
+            if (!report.ProbeCompleted)
+                return Lexicon.Get("settings.radio.check.last_did_not_finish", ("detail", report.ErrorDetail));
+            return Lexicon.Get("settings.radio.check.last", ("summary", BuildNetworkDiagnosticSummary(report)));
         }
 
         /// <summary>
@@ -331,6 +346,54 @@ namespace JJFlexWpf.Dialogs
         private bool _setupNameEdited;
 
         /// <summary>
+        /// The radio a typed name was typed for (#1355 repair 2): a reconnect
+        /// of that radio keeps the name, a different radio is never offered
+        /// it. Empty when no radio was known, and then claimed by the first
+        /// known radio it is shown against (repair 4).
+        /// </summary>
+        private string _setupNameFor = "";
+
+        /// <summary>
+        /// The radio whose own name the box was last filled with, when the box
+        /// holds no typed name: a refill for a different radio replaces it
+        /// even with focus in the box (repair 4, Codex's recheck), where a
+        /// refill for the same radio leaves a focused box alone.
+        /// </summary>
+        private string? _setupNameShownFor;
+
+        /// <summary>True while the box is filled from the radio, so the fill is never taken for typing.</summary>
+        private bool _fillingSetupName;
+
+        /// <summary>The operator typed in the name box (focus inside it): the name is theirs until committed.</summary>
+        private void NoteSetupNameTyped()
+        {
+            if (_fillingSetupName) return;
+            if (!_setupNameEdited || _setupNameFor.Length == 0) _setupNameFor = RadioIdentity(_rig);
+            _setupNameEdited = true;
+        }
+
+        /// <summary>
+        /// Whether the typed name belongs to a different radio from the one now
+        /// held: never offered to it, by OK, Apply or the Apply name button
+        /// alike. A name typed with no radio known is claimed here by the
+        /// first known radio, so it can never travel on to a second (repair 4).
+        /// </summary>
+        private bool SetupNameTypedForAnotherRadio()
+        {
+            if (!_setupNameEdited) return false;
+            string now = RadioIdentity(_rig);
+            if (!DraftBelongsTo(_setupNameFor, now)) return true;
+            if (_setupNameFor.Length == 0) _setupNameFor = now;
+            return false;
+        }
+
+        private void ForgetSetupNameEdit()
+        {
+            _setupNameEdited = false;
+            _setupNameFor = "";
+        }
+
+        /// <summary>
         /// Fold a typed-but-not-yet-applied setup-tab name into the dialog's
         /// OK/Apply commit. The "Apply name" button remains for the checklist's
         /// do-it-now flow; this is the safety net under it. Runs AFTER the
@@ -341,34 +404,61 @@ namespace JJFlexWpf.Dialogs
         private void CommitSetupRadioNameIfDirty(System.Collections.Generic.List<string> applied,
             System.Collections.Generic.List<string> failed)
         {
-            if (!_setupNameEdited) return;
-            if (SetupRadioNameBox == null || _rig == null || !_rig.IsConnected) return;
+            if (!_setupNameEdited || SetupRadioNameBox == null) return;
+            bool connected = _rig != null && _rig.IsConnected;
+            // Typed for another radio: not offered to this one, and nothing said.
+            if (SetupNameTypedForAnotherRadio())
+            {
+                ForgetSetupNameEdit();
+                RefreshRadioNameField(connected);
+                return;
+            }
 
             string newName = SetupRadioNameBox.Text?.Trim() ?? string.Empty;
-            if (newName.Length == 0 || newName == _rig.RadioNickname)
+
+            // The radio dropped after the name was typed (repair 4, Codex's
+            // recheck). The name lives in the radio, and nothing in the app
+            // keeps a radio-side change for the radio's return once this
+            // window closes, so it is filed as not done: the receipt says so
+            // instead of "Settings saved.", and Apply leaves it in the box,
+            // still the operator's, to send when that radio is back.
+            if (!connected)
             {
-                _setupNameEdited = false;
+                if (newName.Length > 0)
+                    failed.Add(Lexicon.Get("settings.radio.name.not_sent_no_radio"));   // DRAFT
+                return;
+            }
+            if (newName.Length == 0 || newName == _rig!.RadioNickname)
+            {
+                ForgetSetupNameEdit();
                 if (newName.Length == 0) RefreshRadioNameField(connected: true);
                 return;
             }
 
-            if (_rig.RenameRadio(newName))
+            if (_rig!.RenameRadio(newName))
             {
                 applied.Add(Lexicon.Get("settings.radio.name.renamed", ("newName", newName)));
+                ForgetSetupNameEdit();
                 RefreshRadioNameField(connected: true);
             }
             else
             {
                 failed.Add(Lexicon.Get("settings.radio.name.rename_failed_note"));   // #1088: not done
             }
-            _setupNameEdited = false;
+            ForgetSetupNameEdit();
         }
 
         /// <summary>
         /// Keep the name box tracking the radio's actual name. Skipped while the
         /// user is typing in it — the status refresh runs on several triggers
         /// (address changes, registration completing) and clobbering a
-        /// half-typed name would be rude.
+        /// half-typed name would be rude — and while a typed name waits for OK
+        /// or Apply, focus elsewhere or not: Tab away, a drop and a reconnect
+        /// of the same radio keep it (#1355 repair 2, Codex's B2). A name typed
+        /// for a different radio is put back to this radio's name, silently;
+        /// and a box holding a different radio's name is refilled even with
+        /// focus inside it, so a clean box never shows the old radio's name
+        /// (repair 4).
         /// </summary>
         private void RefreshRadioNameField(bool connected)
         {
@@ -377,11 +467,18 @@ namespace JJFlexWpf.Dialogs
             SetupRadioNameBox.IsEnabled = connected;
             SetupApplyNameButton.IsEnabled = connected;
 
-            if (!SetupRadioNameBox.IsKeyboardFocusWithin)
-            {
-                SetupRadioNameBox.Text = connected ? _rig!.RadioNickname : string.Empty;
-                _setupNameEdited = false;
-            }
+            if (SetupNameTypedForAnotherRadio())
+                ForgetSetupNameEdit();
+            if (_setupNameEdited) return;
+
+            string shownFor = RadioIdentity(_rig);
+            bool anotherRadiosName = !string.Equals(_setupNameShownFor, shownFor, StringComparison.OrdinalIgnoreCase);
+            if (SetupRadioNameBox.IsKeyboardFocusWithin && !anotherRadiosName) return;
+
+            _fillingSetupName = true;
+            try { SetupRadioNameBox.Text = connected ? _rig!.RadioNickname : string.Empty; }
+            finally { _fillingSetupName = false; }
+            _setupNameShownFor = shownFor;
         }
 
         /// <summary>
@@ -396,6 +493,14 @@ namespace JJFlexWpf.Dialogs
             {
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.no_radio_connected"),
                     VerbosityLevel.Terse, interrupt: true);
+                return;
+            }
+            // The commit's own guard (repair 4): a name typed for another
+            // radio is never sent to this one; the box shows this radio's name.
+            if (SetupNameTypedForAnotherRadio())
+            {
+                ForgetSetupNameEdit();
+                RefreshRadioNameField(connected: true);
                 return;
             }
 
@@ -419,7 +524,7 @@ namespace JJFlexWpf.Dialogs
                 ScreenReaderOutput.Speak(
                     Lexicon.Get("settings.radio.name.renamed_spoken", ("newName", newName)),
                     VerbosityLevel.Critical, interrupt: true);
-                _setupNameEdited = false;
+                ForgetSetupNameEdit();
                 RefreshRadioNameField(connected: true);
             }
             else
@@ -1074,7 +1179,7 @@ namespace JJFlexWpf.Dialogs
         {
             if (_rig == null)
             {
-                SetupCheckStatus.Text = Lexicon.Get("settings.radio.check.no_radio_selected");
+                SetupTestLine.Show(Lexicon.Get("settings.radio.check.no_radio_selected"));
                 ScreenReaderOutput.Speak(Lexicon.Get("settings.radio.check.no_radio_selected_spoken"),
                     VerbosityLevel.Terse, interrupt: true);
                 return;
@@ -1090,7 +1195,7 @@ namespace JJFlexWpf.Dialogs
             // radio of ours connected nothing warns before a radio-wide probe
             // of a radio someone else may be on, so it now waits on the same
             // switched-off gate as the Network tab.
-            var report = await RunNetworkTestFlow(text => SetupCheckStatus.Text = text, SetupTestWords);
+            var report = await RunNetworkTestFlow(SetupTestLine, SetupTestWords);
             if (report != null) RefreshReachabilityStatus();
         }
 
@@ -1167,24 +1272,40 @@ namespace JJFlexWpf.Dialogs
                     : Lexicon.Get("settings.network.reachability.direct")
             };
 
-            if (_rig.RadioPortForwardActive)
+            // The forwarding and port sentences read ONE decision (#1065,
+            // repairs 2 and 3): the flag and both ports from one immutable
+            // record of a SmartLink list (never the connected radio object's
+            // fields), and what state that evidence is in. Only a current list
+            // is said as what SmartLink sees now. A current list that left the
+            // radio out, and no current list at all, are told apart and say
+            // only that; a radio no list ever described gets no SmartLink
+            // sentence at all.
+            var reachable = _rig.RadioReachablePorts;
+            switch (reachable.Evidence)
             {
-                parts.Add(Lexicon.Get("settings.network.reachability.forward_seen"));
-            }
-            else
-            {
-                parts.Add(Lexicon.Get("settings.network.reachability.forward_not_seen"));
-            }
-
-            int tls = _rig.RadioPublicTlsPort;
-            int udp = _rig.RadioPublicUdpPort;
-            if (tls > 0 || udp > 0)
-            {
-                parts.Add(Lexicon.Get("settings.network.reachability.public_ports",
-                    ("tls", tls > 0 ? tls.ToString()
-                        : Lexicon.Get("settings.network.reachability.port_none")),
-                    ("udp", udp > 0 ? udp.ToString()
-                        : Lexicon.Get("settings.network.reachability.port_none"))));
+                case ReachabilityEvidence.CurrentList:
+                    parts.Add(reachable.ForwardingOn
+                        ? Lexicon.Get("settings.network.reachability.forward_seen")
+                        : Lexicon.Get("settings.network.reachability.forward_not_seen"));
+                    int tls = reachable.TlsPort;
+                    int udp = reachable.UdpPort;
+                    if (tls > 0 || udp > 0)
+                    {
+                        parts.Add(Lexicon.Get("settings.network.reachability.public_ports",
+                            ("tls", tls > 0 ? tls.ToString()
+                                : Lexicon.Get("settings.network.reachability.port_none")),
+                            ("udp", udp > 0 ? udp.ToString()
+                                : Lexicon.Get("settings.network.reachability.port_none"))));
+                    }
+                    break;
+                case ReachabilityEvidence.OmittedFromCurrentList:
+                    parts.Add(Lexicon.Get("settings.network.reachability.not_listed_now"));
+                    break;
+                case ReachabilityEvidence.NoCurrentList:
+                    parts.Add(Lexicon.Get("settings.network.reachability.no_current_list"));
+                    break;
+                default:
+                    break;
             }
 
             if (_rig.ConnectedByHolePunch) // the method used, not the radio's flag (the tiers work)

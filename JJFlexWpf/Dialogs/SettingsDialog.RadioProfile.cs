@@ -426,7 +426,7 @@ namespace JJFlexWpf.Dialogs
 
                 // S-meter unit (#337). Index 1 is dBm; the stored default,
                 // false, is S-units and index 0. Loaded from the SAME per-radio
-                // field the leader chord and the Operations menu write, so this
+                // field the leader chord (Ctrl+J, Ctrl+S) writes, so this
                 // control can never show a unit the meter is not reading in.
                 RadioProfileSmeterUnitsCombo.SelectedIndex = shown.SmeterInDbm ? 1 : 0;
 
@@ -678,9 +678,9 @@ namespace JJFlexWpf.Dialogs
 
         /// <summary>
         /// The S-meter's unit for this radio (#337). Says which unit was
-        /// chosen, in the same words the leader chord and the Operations menu
-        /// use, so the three surfaces cannot teach three vocabularies for one
-        /// switch.
+        /// chosen, in the same words the leader chord (Ctrl+J, Ctrl+S) uses, so
+        /// the two surfaces cannot teach two vocabularies for one switch. (A
+        /// third, the Operations menu, is retired.)
         /// </summary>
         private void RadioProfileSmeterUnitsCombo_SelectionChanged(
             object sender, SelectionChangedEventArgs e)

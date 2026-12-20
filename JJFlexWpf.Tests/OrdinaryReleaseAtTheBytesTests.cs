@@ -289,7 +289,10 @@ public sealed class OrdinaryReleaseAtTheBytesTests : IDisposable
     {
         AssertTheDeskIsSafe();
         string text = System.IO.File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "JJFlexWpf", "PttSafetyController.cs"));
-        Assert.Equal(4, CountOf(text, "safetyStop: true"));
+        // The four stops, plus the one helper the time limits and the cut call to
+        // ask that same unkey before their trace line and earcon.
+        Assert.Equal(5, CountOf(text, "safetyStop: true"));
+        Assert.Contains("private void AskTheSafetyStopsUnkeyFirst() => SetTx(false, safetyStop: true);", text);
         foreach (string member in new[] { "EnterHardKillFromTimeout", "EndHoldAtLimit" })
         {
             int at = text.IndexOf("private void " + member + "()", StringComparison.Ordinal);

@@ -387,17 +387,32 @@ namespace Radios
     /// </summary>
     public sealed class SmartLinkAdvertised
     {
-        public SmartLinkAdvertised(int tlsPort, int udpPort, bool portForwardOn, bool requiresHolePunch)
+        public SmartLinkAdvertised(int tlsPort, int udpPort, bool portForwardOn, bool requiresHolePunch,
+            Flex.Smoothlake.FlexLib.AdvertisedPorts? ports = null)
         {
             TlsPort = tlsPort;
             UdpPort = udpPort;
             PortForwardOn = portForwardOn;
             RequiresHolePunch = requiresHolePunch;
+            Ports = ports;
         }
 
         public int TlsPort { get; }
         public int UdpPort { get; }
         public bool PortForwardOn { get; }
         public bool RequiresHolePunch { get; }
+
+        /// <summary>
+        /// Both of the radio's port pairs exactly as the list parsed them
+        /// (MIGRATION.md item 29), taken with the four values above from the
+        /// same radio object at the same moment, or null when that object
+        /// carried none. Kept because the four values above are the object's
+        /// KEPT fields, which a SmartLink attempt rewrites in place when it
+        /// dials a pair the parse did not keep (a UPnP pair beside a manual
+        /// one); the parsed record is never written after the parse. The
+        /// Settings Network tab reads its list claims from this record
+        /// (<see cref="FlexBase.ReachablePortsFor"/>, #1065).
+        /// </summary>
+        public Flex.Smoothlake.FlexLib.AdvertisedPorts? Ports { get; }
     }
 }

@@ -366,6 +366,8 @@ namespace JJFlexWpf
             if (_hookHandle != IntPtr.Zero)
                 return;
 
+            // Deferred lines only: this is the hook thread, which must get back
+            // to its message loop rather than wait on the trace listener.
             try
             {
                 _hookProc = HookCallback;
@@ -376,7 +378,7 @@ namespace JJFlexWpf
 
                 if (_hookHandle == IntPtr.Zero)
                 {
-                    Tracing.TraceLine(
+                    Tracing.TraceLineDeferred(
                         $"SystemWideKeys: SetWindowsHookEx failed, error {Marshal.GetLastWin32Error()} — " +
                         "the JJ key, push to talk and transmit lock will work only inside the window.",
                         TraceLevel.Error);
@@ -385,12 +387,12 @@ namespace JJFlexWpf
                 else
                 {
                     _everInstalled = true;
-                    Tracing.TraceLine("SystemWideKeys: hook installed on the dedicated hook thread", TraceLevel.Info);
+                    Tracing.TraceLineDeferred("SystemWideKeys: hook installed on the dedicated hook thread", TraceLevel.Info);
                 }
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine($"SystemWideKeys.Install: {ex.Message}", TraceLevel.Error);
+                Tracing.TraceLineDeferred($"SystemWideKeys.Install: {ex.Message}", TraceLevel.Error);
                 _hookProc = null;
             }
         }
@@ -513,33 +515,54 @@ namespace JJFlexWpf
 
                 if (d.HelpLetGo) Post(() => LeaderHelpLetGo?.Invoke());
 
+                // Every trace line in this callback is DEFERRED (#1438): queued
+                // with the hook's own time and written by another thread. A
+                // direct TraceLine takes the trace listener's lock and the
+                // disk, and a stall here past Windows' low-level hook timeout
+                // (at most 1000 ms) silently removes the hook. The foreground
+                // program is captured as a process id here; its name is looked
+                // up off this thread (NameTheForegroundLater).
                 switch (d.Action)
                 {
                     case SystemWideAction.PttDown:
-                        Tracing.TraceLine("SystemWideKeys: push to talk DOWN from " + ForegroundName(), TraceLevel.Info);
-                        Post(() => PttEdge?.Invoke(true));
+                        {
+                            uint pid = ForegroundProcessId();
+                            Tracing.TraceLineDeferred("SystemWideKeys: push to talk DOWN from " + DescribeForeground(pid), TraceLevel.Info);
+                            NameTheForegroundLater(pid);
+                            Post(() => PttEdge?.Invoke(true));
+                        }
                         break;
                     case SystemWideAction.PttUp:
-                        Tracing.TraceLine("SystemWideKeys: push to talk UP", TraceLevel.Info);
+                        Tracing.TraceLineDeferred("SystemWideKeys: push to talk UP", TraceLevel.Info);
                         Post(() => PttEdge?.Invoke(false));
                         break;
                     case SystemWideAction.LockToggle:
-                        Tracing.TraceLine("SystemWideKeys: transmit lock toggled from " + ForegroundName(), TraceLevel.Info);
-                        Post(() => ToggleLock?.Invoke());
+                        {
+                            uint pid = ForegroundProcessId();
+                            Tracing.TraceLineDeferred("SystemWideKeys: transmit lock toggled from " + DescribeForeground(pid), TraceLevel.Info);
+                            NameTheForegroundLater(pid);
+                            Post(() => ToggleLock?.Invoke());
+                        }
                         break;
                     case SystemWideAction.LeaderArmed:
-                        Tracing.TraceLine("SystemWideKeys: JJ key from " + ForegroundName(), TraceLevel.Info);
-                        Post(() => LeaderArmed?.Invoke());
+                        {
+                            uint pid = ForegroundProcessId();
+                            Tracing.TraceLineDeferred("SystemWideKeys: JJ key from " + DescribeForeground(pid), TraceLevel.Info);
+                            NameTheForegroundLater(pid);
+                            Post(() => LeaderArmed?.Invoke());
+                        }
                         break;
                     case SystemWideAction.LeaderCancelled:
                         Post(() => LeaderCancelled?.Invoke());
                         break;
                     case SystemWideAction.LeaderKey:
                         {
-                            bool fromOutside = !ForegroundIsOurs();
+                            uint pid = ForegroundProcessId();
+                            bool fromOutside = pid != (uint)_ownPid;
                             var key = d.Key;
-                            Tracing.TraceLine("SystemWideKeys: second key " + key
-                                + (fromOutside ? " from " + ForegroundName() : " with our own window focused"), TraceLevel.Info);
+                            Tracing.TraceLineDeferred("SystemWideKeys: second key " + key
+                                + (fromOutside ? " from " + DescribeForeground(pid) : " with our own window focused"), TraceLevel.Info);
+                            if (fromOutside) NameTheForegroundLater(pid);
                             Post(() => LeaderKey?.Invoke(key, fromOutside));
                         }
                         break;
@@ -596,7 +619,8 @@ namespace JJFlexWpf
                     StartWatchLocked();
                 }
             }
-            Tracing.TraceLine("SystemWideKeys: exception in the hook callback; passing every key through from now on and unhooking. "
+            // Deferred: this runs inside the hook callback (#1438).
+            Tracing.TraceLineDeferred("SystemWideKeys: exception in the hook callback; passing every key through from now on and unhooking. "
                 + ex, TraceLevel.Error);
             if (releasePtt)
             {
@@ -609,7 +633,7 @@ namespace JJFlexWpf
             }
             catch (Exception post)
             {
-                Tracing.TraceLine("SystemWideKeys: could not post the unhook: " + post.Message, TraceLevel.Error);
+                Tracing.TraceLineDeferred("SystemWideKeys: could not post the unhook: " + post.Message, TraceLevel.Error);
             }
         }
 
@@ -626,7 +650,8 @@ namespace JJFlexWpf
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine("SystemWideKeys: the direct carrier drop failed: " + ex.Message, TraceLevel.Error);
+                // Deferred: reached from Fault, inside the hook callback (#1438).
+                Tracing.TraceLineDeferred("SystemWideKeys: the direct carrier drop failed: " + ex.Message, TraceLevel.Error);
             }
         }
 
@@ -651,6 +676,9 @@ namespace JJFlexWpf
 
         private static void WatchTick(object? _)
         {
+            // Every line here is deferred, stamped when queued: two of this
+            // poll's verdicts drop the carrier, and a stalled trace listener
+            // or disk must never stand between the verdict and the carrier-off.
             try
             {
                 PttSafetyController? controller = null;
@@ -685,7 +713,7 @@ namespace JJFlexWpf
                     // Silent on purpose; see the class remarks. The in-window
                     // help-armed mirror is cleared the same way a let-go
                     // clears it, so it cannot linger and claim a key later.
-                    Tracing.TraceLine("SystemWideKeys: the JJ key layer waited "
+                    Tracing.TraceLineDeferred("SystemWideKeys: the JJ key layer waited "
                         + SystemWideLayerTimeout.TimeoutMs / 1000 + " s for a second key with nothing on screen; "
                         + "closing it quietly so the next key goes to the program that has the keyboard.",
                         TraceLevel.Info);
@@ -700,7 +728,7 @@ namespace JJFlexWpf
                     // the same road as any other. Nothing happened that they
                     // need to hear about; the trace line is the record.
                     case SystemWidePttWatch.Verdict.UnkeyMissedRelease:
-                        Tracing.TraceLine("SystemWideKeys: the push to talk key has read physically UP for "
+                        Tracing.TraceLineDeferred("SystemWideKeys: the push to talk key has read physically UP for "
                             + SystemWidePttWatch.MissedReleaseMs + " ms with no release seen by the hook — "
                             + "posting the release ourselves (a missed key-up fails to unkeyed).",
                             TraceLevel.Warning);
@@ -708,14 +736,15 @@ namespace JJFlexWpf
                         break;
 
                     case SystemWidePttWatch.Verdict.KillReleaseNotHonoured:
-                        Tracing.TraceLine("SystemWideKeys: a push to talk release was posted "
+                        Tracing.TraceLineDeferred("SystemWideKeys: a push to talk release was posted "
                             + SystemWidePttWatch.ReleaseGraceMs + " ms ago and the controller still reports a held transmit — "
                             + "the UI thread is not processing it. Dropping the carrier from the watch thread.",
                             TraceLevel.Error);
                         // Noel's sentence, verbatim (ruled 2026-10-07): the
                         // release WAS seen; the transmitter kept sending.
+                        // Looked up by the kill once both offs are asked.
                         controller?.KillTransmitNow("system-wide push to talk watchdog (release not honoured)",
-                            Lexicon.Get("audio.ptt.systemwide_release_not_honoured"),
+                            () => Lexicon.Get("audio.ptt.systemwide_release_not_honoured"),
                             Radios.Speech.SpeechSubject.SystemWidePttWatchdog);
                         break;
 
@@ -738,18 +767,19 @@ namespace JJFlexWpf
                     // said the release was not seen, which is false here: the
                     // key is still down.
                     case SystemWidePttWatch.Verdict.KillHoldTooLong:
-                        Tracing.TraceLine("SystemWideKeys: push to talk has been held for "
+                        Tracing.TraceLineDeferred("SystemWideKeys: push to talk has been held for "
                             + SystemWidePttWatch.MaxHoldMs / 1000 + " s. Dropping the carrier.", TraceLevel.Error);
                         Post(() => PttEdge?.Invoke(false));
+                        // Looked up by the kill once both offs are asked.
                         controller?.KillTransmitNow("system-wide push to talk watchdog (hold too long)",
-                            Lexicon.Get("audio.ptt.systemwide_held_too_long"),
+                            () => Lexicon.Get("audio.ptt.systemwide_held_too_long"),
                             Radios.Speech.SpeechSubject.SystemWidePttWatchdog);
                         break;
                 }
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine("SystemWideKeys: watch tick failed: " + ex.Message, TraceLevel.Error);
+                Tracing.TraceLineDeferred("SystemWideKeys: watch tick failed: " + ex.Message, TraceLevel.Error);
             }
         }
 
@@ -773,35 +803,65 @@ namespace JJFlexWpf
             }
             catch (Exception ex)
             {
-                Tracing.TraceLine("SystemWideKeys: could not post to the UI dispatcher: " + ex.Message, TraceLevel.Error);
+                // Deferred: Post is called from inside the hook callback (#1438).
+                Tracing.TraceLineDeferred("SystemWideKeys: could not post to the UI dispatcher: " + ex.Message, TraceLevel.Error);
             }
         }
 
-        private static bool ForegroundIsOurs()
+        /// <summary>
+        /// The foreground window's process id, or 0 for none. Two user32
+        /// reads, neither of which sends a message, so it is safe inside the
+        /// hook callback. Never throws.
+        /// </summary>
+        private static uint ForegroundProcessId()
         {
             try
             {
                 IntPtr fg = GetForegroundWindow();
-                if (fg == IntPtr.Zero) return false;
+                if (fg == IntPtr.Zero) return 0;
                 GetWindowThreadProcessId(fg, out uint pid);
-                return pid == (uint)_ownPid;
+                return pid;
             }
-            catch { return false; }
+            catch { return 0; }
         }
 
-        /// <summary>The focused process's name, for the trace. Cheap and never throws.</summary>
-        private static string ForegroundName()
+        /// <summary>
+        /// The foreground program as the hook's trace line names it, from the
+        /// id alone: no process lookup on the hook thread (#1438).
+        /// </summary>
+        private static string DescribeForeground(uint pid) =>
+            pid == 0 ? "no foreground window"
+            : pid == (uint)_ownPid ? "our own window"
+            : "process " + pid;
+
+        /// <summary>
+        /// The program's name for a process id the hook's line named, looked up
+        /// on the thread pool and traced as its own deferred line, so it reads
+        /// after the hook's line. Queuing is all that happens on the hook
+        /// thread; <see cref="Process.GetProcessById(int)"/>, the heavier
+        /// half, never runs there (#1438). Nothing for our own window or none.
+        /// </summary>
+        private static void NameTheForegroundLater(uint pid)
         {
+            if (pid == 0 || pid == (uint)_ownPid) return;
             try
             {
-                IntPtr fg = GetForegroundWindow();
-                if (fg == IntPtr.Zero) return "no foreground window";
-                GetWindowThreadProcessId(fg, out uint pid);
-                if (pid == (uint)_ownPid) return "our own window";
-                using var p = Process.GetProcessById((int)pid);
-                return p.ProcessName;
+                System.Threading.ThreadPool.UnsafeQueueUserWorkItem(_ =>
+                {
+                    string name;
+                    try
+                    {
+                        using var p = Process.GetProcessById((int)pid);
+                        name = p.ProcessName;
+                    }
+                    catch { name = "an unidentified program (it may have exited)"; }
+                    Tracing.TraceLineDeferred("SystemWideKeys: process " + pid + " is " + name, TraceLevel.Info);
+                }, null);
             }
-            catch { return "an unidentified program"; }
+            catch
+            {
+                // The name is a convenience; the hook's line already has the id.
+            }
         }
     }
 }

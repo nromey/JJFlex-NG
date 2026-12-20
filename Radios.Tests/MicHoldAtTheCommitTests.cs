@@ -50,6 +50,9 @@ namespace Radios.Tests
     {
         private readonly RadioConfigStaticsScope _scope = new(nameof(MicHoldAtTheCommitTests));
         private readonly CallsignCheckScope _check = new(on: true);
+        // An error box the store would show (a write failure that is not
+        // read-only goes to Tracing.ErrMessageTrace) is recorded, never shown.
+        private readonly IDisposable _errorBoxes = JJTrace.Tracing.HoldErrorBoxesForTests();
         private readonly string _base = Path.Combine(Path.GetTempPath(), "jjf-michold-" + Guid.NewGuid().ToString("N"));
         private string OpsDir => Path.Combine(_base, "Operators");
 
@@ -69,6 +72,7 @@ namespace Radios.Tests
             catch { }
             _check.Dispose();
             _scope.Dispose();
+            _errorBoxes.Dispose();
         }
 
         // ── An edit of the current operator, then the old default's read-only warning ──
@@ -243,9 +247,9 @@ namespace Radios.Tests
                 pd.GetField("OperatorFileNotDeletedNotice", statics)!.SetValue(null, new Action<string>(_ => notDeleted++));
                 pd.GetField("OperatorNotSavedNotice", statics)!.SetValue(null, new Action(() => notSaved++));
 
-                int noticesBefore = MicHoldStation.Notices;
+                long noticesBefore = MicHoldStation.ReadingsStarted;
                 object instance = pd.GetConstructor(new[] { typeof(string) })!.Invoke(new object[] { _base });
-                Assert.True(MicHoldStation.Notices > noticesBefore,
+                Assert.True(MicHoldStation.ReadingsStarted > noticesBefore,
                     "positive control: the built store's notice must reach this process's Radios");
                 globals.GetProperty("Operators", statics)!.SetValue(null, instance);
                 try

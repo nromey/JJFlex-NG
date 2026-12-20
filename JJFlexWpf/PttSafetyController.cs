@@ -944,7 +944,7 @@ namespace JJFlexWpf
         /// </para>
         /// </remarks>
         /// <param name="source">Who asked, for the trace.</param>
-        public void KillTransmitNow(string source) => KillTransmitNow(source, null, null);
+        public void KillTransmitNow(string source) => KillTransmitNow(source, (string?)null, null);
 
         /// <summary>
         /// The same kill, with the sentence the operator hears chosen by the
@@ -966,7 +966,11 @@ namespace JJFlexWpf
             FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
 
-            Tracing.TraceLine("PTT: HARD KILL requested by " + source
+            // Deferred, stamped when queued: a stalled trace listener or disk
+            // must not stand between a kill and the carrier-off below. The
+            // watchdog calls this from the thread pool when the UI thread is
+            // not answering, and that is exactly when nothing may wait.
+            Tracing.TraceLineDeferred("PTT: HARD KILL requested by " + source
                               + " (controller state " + State + ")", TraceLevel.Warning);
 
             // 1. RF off, here, now. Independently, so a throw on one carrier
@@ -982,6 +986,22 @@ namespace JJFlexWpf
             //     keys on. Same independence as the two drops above.
             TransmitKillSwitch.DisarmSources(rig);
 
+            // The watchdog's sentence, looked up now that both offs are asked
+            // and the sources disarmed: a lookup in a lexicon not yet loaded
+            // reads files and can trace, and a stalled one must not hold a
+            // source that might key again (#1470, repair round 3). A plain
+            // lexicon sentence, so it says the same whenever it is looked up.
+            Func<string>? outcomeAfterTheOffs = _outcomeAfterTheOffs;
+            _outcomeAfterTheOffs = null;
+            if (outcomeAfterTheOffs != null)
+            {
+                try { _pendingKillOutcome = outcomeAfterTheOffs(); }
+                catch (Exception ex)
+                {
+                    Tracing.TraceLineDeferred("PTT: the kill's sentence could not be looked up: " + ex.Message, TraceLevel.Error);
+                }
+            }
+
             // 2. If a transmit check is armed, it owns the confirmation and the
             //    words — it is the thing that knows whether a carrier was ever
             //    raised. A no-op when nothing is armed.
@@ -995,7 +1015,30 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The first step of <see cref="KillTransmitNow"/> and nothing else:
+        /// The same kill, with its sentence looked up only once both carriers
+        /// have been asked to drop: the system-wide watchdog's, whose sentence
+        /// comes from the lexicon, where a first lookup can read files and
+        /// write a trace line. Nothing may wait before the offs.
+        /// </summary>
+        /// <param name="source">Who asked, for the trace.</param>
+        /// <param name="spokenOutcomeAfterTheOffs">The sentence to say once the carrier is off, looked up after both offs.</param>
+        /// <param name="subject">The sentence's <c>SpeechSubject</c>, or null to declare none.</param>
+        public void KillTransmitNow(string source, Func<string> spokenOutcomeAfterTheOffs, string? subject)
+        {
+            _outcomeAfterTheOffs = spokenOutcomeAfterTheOffs;
+            try { KillTransmitNow(source, (string?)null, subject); }
+            finally { _outcomeAfterTheOffs = null; }
+        }
+
+        /// <summary>
+        /// The sentence a kill on this thread looks up once both offs are
+        /// asked, or null. Thread-static, so it is the calling thread's own
+        /// kill's and no other's; the kill clears it.
+        /// </summary>
+        [ThreadStatic] private static Func<string>? _outcomeAfterTheOffs;
+
+        /// <summary>
+        /// The first step of <see cref="KillTransmitNow(string, string?, string?)"/> and nothing else:
         /// both carriers off, each independently, with no confirmation, no
         /// speech and no bookkeeping. For a caller that must not wait — the
         /// keyboard hook thread, where every keystroke on the machine waits
@@ -1018,7 +1061,11 @@ namespace JJFlexWpf
         {
             FlexBase? rig = null;
             try { rig = _getRigControl(); } catch { }
-            Tracing.TraceLine("PTT: carrier dropped without waiting, by " + source
+            // Deferred, stamped when queued: this is the drop for a caller that
+            // must not wait, so it does not wait on the trace listener either.
+            // It says what is asked, not that the carrier dropped: whether it
+            // came down is the radio's report, and this line is stamped first.
+            Tracing.TraceLineDeferred("PTT: asking the radio to drop both carriers without waiting, by " + source
                               + " (controller state " + State + ")", TraceLevel.Warning);
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
             TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Tune);
@@ -1232,16 +1279,44 @@ namespace JJFlexWpf
             // round 2): a later one means the carrier fell because something
             // let go of our key, not because the radio ended it.
             if (on) { try { _releasesAtKey = rig.KeyReleasesAsked; } catch { _releasesAtKey = null; } }
+            // A key going out starts a transmission no safety stop has unkeyed.
+            if (on) _safetyUnkeyAsked = false;
             // A safety stop asks nothing (the named list in
             // OwnReleaseInventoryTests). A release at teardown or at a dropped
             // connection unkeys only this client's own carrier on the
             // connection it was asked on (#596 N1, #861 B2). Every other unkey
             // is the setter's, our own release on the current connection
             // (#1442, repair round 8).
-            if (!on && safetyStop) TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
+            if (!on && safetyStop)
+            {
+                TransmitKillSwitch.DropCarrier(rig, TransmitKillSwitch.Carrier.Mox);
+                _safetyUnkeyAsked = true;
+            }
             else if (!on && _unkeyOwnCarrierOnly) rig.UnkeyOwnCarrier("push to talk released at " + _releaseWhy);
             else rig.Transmit = on;
         }
+
+        /// <summary>
+        /// A safety stop's unkey, asked BEFORE its trace line, earcon and words:
+        /// the time limits and the reflected-power cut. Exactly the unkey
+        /// <see cref="GoIdle"/> asks for a safety stop, on the same radio and
+        /// thread, so what is unkeyed does not change; nothing that can wait on
+        /// the trace listener, the disk or an audio device comes before it.
+        /// GoIdle then does not ask it a second time (#1470, repair round 3):
+        /// <see cref="_safetyUnkeyAsked"/> tells it this stop's unkey is asked.
+        /// </summary>
+        private void AskTheSafetyStopsUnkeyFirst() => SetTx(false, safetyStop: true);
+
+        /// <summary>
+        /// A safety stop's unkey has been asked since our key last went out:
+        /// set where <see cref="SetTx(bool, bool)"/> asks it, cleared when a
+        /// key goes out and by every <see cref="GoIdle"/>. A safety stop's
+        /// GoIdle that finds it set does its bookkeeping without a second
+        /// unconditional off, which would read the rig again and could drop a
+        /// new key, or another station's carrier, that came up in between
+        /// (both of the round 2 rechecks).
+        /// </summary>
+        private bool _safetyUnkeyAsked;
 
         /// <summary>The rig's release count when our key last went out; null when it could not be read.</summary>
         private long? _releasesAtKey;
@@ -2407,7 +2482,16 @@ namespace JJFlexWpf
             EndReleaseWatch(null);
             _stuckRelease = null;
             State = PttState.Idle;
-            SetTx(false, safetyStop);
+            // A safety stop asks its unkey first (AskTheSafetyStopsUnkeyFirst),
+            // before its trace line and earcon; its GoIdle records RF commanded
+            // off, as SetTx would, and asks nothing more.
+            if (safetyStop && _safetyUnkeyAsked)
+            {
+                _rfCommandedOn = false;
+                NoteRf();
+            }
+            else SetTx(false, safetyStop);
+            _safetyUnkeyAsked = false;
             // Our transmission is over: a restart of the audio sample it made
             // and no rising edge claimed is retired (#651 follow-up).
             try { _getRigControl()?.RetireOwnAudioSampleClaim(); } catch { }
@@ -2939,7 +3023,7 @@ namespace JJFlexWpf
             if (owed == null || owed.Keying != Keyings || State == PttState.Idle) return;
             KeyingLinesConfirmed++;
             bool held = State == PttState.PttHold;
-            Tracing.TraceLine("PTT: the radio reports our key transmitting; the keying line is said now", TraceLevel.Info);
+            Tracing.TraceLineDeferred("PTT: the radio reports our key transmitting; the keying line is said now", TraceLevel.Info);
             _updateStatusDisplay?.Invoke(Lexicon.Get(held ? "audio.ptt.display_transmitting" : "audio.ptt.display_locked"));
             SpeakKeyDownFirstLine(held ? TransmittingWords() : LockedWords(), owed.Quiet);
             if (!CheckNarratesThisKeying) SpeakKeyDownExtra();
@@ -2948,7 +3032,7 @@ namespace JJFlexWpf
             try { said = owed.Then(); }
             catch (Exception ex)
             {
-                Tracing.TraceLine("PTT: the door's sentence on the radio's confirmation failed: " + ex.Message, TraceLevel.Warning);
+                Tracing.TraceLineDeferred("PTT: the door's sentence on the radio's confirmation failed: " + ex.Message, TraceLevel.Warning);
                 said = false;
             }
             // Quieted for a sentence that could not be said: the line after all.
@@ -3049,7 +3133,12 @@ namespace JJFlexWpf
             if (refused) rig.RefusalNotice.WatchClosed(saidRefusal: true);
             else if (step == RefusalWatchStep.Unanswered && State == PttState.Idle) heldBack = rig.RefusalNotice.WatchClosedUnanswered();
             else rig.RefusalNotice.WatchClosed(saidRefusal: false);
-            Tracing.TraceLine("PTT: the radio's answer to our key: " + step + ", it reads " + watch.Last
+            // Every line the watch on our key writes is deferred, stamped when
+            // queued (#1470, repair round 3): it runs first on the health tick,
+            // ahead of that tick's reflected-power cut, and on its own timer on
+            // the same UI thread, so a stalled trace listener here must hold
+            // neither. What it decides and says is unchanged.
+            Tracing.TraceLineDeferred("PTT: the radio's answer to our key: " + step + ", it reads " + watch.Last
                 + (heldBack != null ? "; its warning held back for this key is said now" : ""), TraceLevel.Info);
             if (step == RefusalWatchStep.Keyed)
             {
@@ -3084,7 +3173,7 @@ namespace JJFlexWpf
             {
                 bool held = State == PttState.PttHold;
                 RefusalReleases++;
-                Tracing.TraceLine("PTT: the radio refused our key; the key is released (" + (held ? "a held push to talk" : State.ToString()) + ")", TraceLevel.Info);
+                Tracing.TraceLineDeferred("PTT: the radio refused our key; the key is released (" + (held ? "a held push to talk" : State.ToString()) + ")", TraceLevel.Info);
                 GoIdle(sentence, forceSpeech: true, subject: Radios.Speech.SpeechSubject.TransmitRadioRefused);
                 _updateStatusDisplay?.Invoke(sentence);   // the refusal, not a blank, on the status line
                 if (held)
@@ -3092,7 +3181,7 @@ namespace JJFlexWpf
                     try { HoldEndedByApp?.Invoke("the radio refused the key"); }
                     catch (Exception ex)
                     {
-                        Tracing.TraceLine("PTT: latching the hold the refusal ended failed: " + ex.Message, TraceLevel.Error);
+                        Tracing.TraceLineDeferred("PTT: latching the hold the refusal ended failed: " + ex.Message, TraceLevel.Error);
                     }
                 }
                 return;
@@ -3169,7 +3258,7 @@ namespace JJFlexWpf
                 // Traced once per change of what stands in its way, not each poll.
                 string? why = !now.Transmitting ? null : now.AnotherClient ? "another station" : "a carrier not tied to this key";
                 if (why != null && why != _lateLineLastBlock)
-                    Tracing.TraceLine("PTT: an unanswered key's late line not said: the radio reports " + why + " transmitting",
+                    Tracing.TraceLineDeferred("PTT: an unanswered key's late line not said: the radio reports " + why + " transmitting",
                         TraceLevel.Info);
                 _lateLineLastBlock = why;
                 return true;
@@ -3180,7 +3269,7 @@ namespace JJFlexWpf
             _lateLineLastBlock = null;
             ConfirmedKeying = Keyings;
             LateKeyingLinesConfirmed++;
-            Tracing.TraceLine("PTT: the radio reports our key transmitting after its watch closed unanswered; the keying line is said now, once",
+            Tracing.TraceLineDeferred("PTT: the radio reports our key transmitting after its watch closed unanswered; the keying line is said now, once",
                 TraceLevel.Info);
             _keyingLineOwed = late;
             SayOwedKeyingLine();
@@ -3202,14 +3291,14 @@ namespace JJFlexWpf
         {
             if (last.AnotherStationTransmitting || last.Transmitting)
             {
-                Tracing.TraceLine("PTT: no answer to our key in the watch's window, but the radio reports "
+                Tracing.TraceLineDeferred("PTT: no answer to our key in the watch's window, but the radio reports "
                     + (last.AnotherStationTransmitting ? "another station" : "a carrier not tied to this key")
                     + " transmitting; nothing said", TraceLevel.Info);
                 return;
             }
             UnconfirmedKeysSaid++;
             string sentence = Lexicon.Get("audio.ptt.not_reported_transmitting");
-            Tracing.TraceLine("PTT: our key is still down and the radio has neither transmitted nor refused; said once, the key left as it is",
+            Tracing.TraceLineDeferred("PTT: our key is still down and the radio has neither transmitted nor refused; said once, the key left as it is",
                 TraceLevel.Info);
             _updateStatusDisplay?.Invoke(sentence);
             int keying = Keyings;
@@ -3489,6 +3578,7 @@ namespace JJFlexWpf
 
         private void EnterHardKillFromTimeout()
         {
+            AskTheSafetyStopsUnkeyFirst();
             Tracing.TraceLine("PTT: Timeout hard kill", TraceLevel.Warning);
             EarconPlayer.HardKillTone();
             // The same owner as the "about to end" warning above: this is that
@@ -3544,6 +3634,7 @@ namespace JJFlexWpf
                 _hardKillTimer?.Stop();
                 if (State != PttState.Idle)
                 {
+                    AskTheSafetyStopsUnkeyFirst();
                     Tracing.TraceLine("PTT: HARD KILL (15 min absolute)", TraceLevel.Warning);
                     EarconPlayer.HardKillTone();
                     GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true, safetyStop: true);
@@ -3719,6 +3810,7 @@ namespace JJFlexWpf
         /// </summary>
         private void EndHoldAtLimit()
         {
+            AskTheSafetyStopsUnkeyFirst();
             Tracing.TraceLine("PTT: HARD KILL (a held push to talk, " + PttConfig.HardKillSeconds
                 + " s from its first press)", TraceLevel.Warning);
             EarconPlayer.HardKillTone();
@@ -3745,20 +3837,42 @@ namespace JJFlexWpf
 
         private void AlcTimerTick(object? sender, EventArgs e)
         {
-            // First, in every state: a key released before its answer is
-            // abandoned here, on the tick that stops this timer (#1419).
-            StepRadioRefusalWatch();
-
             if (State == PttState.Idle && !ExternalTransmitWatch)
             {
+                // In every state the watch on our key is stepped on this tick:
+                // a key released before its answer is abandoned here, on the
+                // tick that stops this timer (#1419).
+                StepRadioRefusalWatch();
                 _alcTimer?.Stop();
                 return;
             }
 
             var rig = _getRigControl();
-            if (rig == null) return;
+            if (rig == null) { StepRadioRefusalWatch(); return; }
 
             _healthTxSeconds++;
+
+            // The reflected-power cut is judged, and when due its unkey asked,
+            // BEFORE the watch on our key (#1470, repair round 5). The watch's
+            // Keyed answer says the keying line, whose words read the app's
+            // slice roster under its lock and whose speech goes through the
+            // speech arbiter, which holds its own lock across trace lines; a
+            // stall in either, measured by both rechecks, held this cut with
+            // speech on and off. A cut ends the transmission: the watch then
+            // finds the controller Idle and the keying line it owed is not
+            // said, so no "Transmitting" follows the cut's own words. The
+            // warning's half stays after the watch, so the warning and the
+            // keying line keep their old order.
+            bool cutNow = CutOnReflectedPower(rig, out TransmitPowerReading reflectedReading, out bool reflectedTuning);
+            StepRadioRefusalWatch();
+            if (cutNow) return;   // Idle: nothing below applies
+            // The radio refused our key on this tick: released, as before, and
+            // nothing more is judged of a transmission that never went out.
+            if (State == PttState.Idle && !ExternalTransmitWatch)
+            {
+                _alcTimer?.Stop();
+                return;
+            }
 
             // Runs in EVERY transmit state, held PTT included. Everything below
             // this line is about an unattended LOCK — the auto-release exists
@@ -3777,7 +3891,10 @@ namespace JJFlexWpf
             // precisely a dummy load connected to the port that was not
             // selected — so the original gate would have silenced this warning
             // in the exact scenario it was written for.
-            CheckReflectedPower(rig);
+            //
+            // The cut's half ran above, before the watch on our key; this is
+            // the warning's half, on the same sample.
+            WarnOnReflectedPower(rig, reflectedReading, reflectedTuning);
 
             // An EXTERNAL transmit stops here: the watch exists for the live
             // reflected check alone. Everything below is the lock and hold
@@ -4021,8 +4138,36 @@ namespace JJFlexWpf
         /// Once per transmission, not once per second. A warning that repeats
         /// while the operator is trying to act on it is noise.
         /// </para>
+        /// <para>
+        /// Two halves, so the health tick can judge and ask the cut before
+        /// the watch on our key, and say the warning after it (#1470, repair
+        /// round 5): <see cref="CutOnReflectedPower"/>, then
+        /// <see cref="WarnOnReflectedPower"/>. Called whole, as here, they run
+        /// one after the other on the same sample, exactly as they always did.
+        /// </para>
         /// </remarks>
         private void CheckReflectedPower(FlexBase rig)
+        {
+            if (CutOnReflectedPower(rig, out TransmitPowerReading reading, out bool tuning)) return;
+            WarnOnReflectedPower(rig, reading, tuning);
+        }
+
+        /// <summary>
+        /// The reflected-power cut's half of <see cref="CheckReflectedPower"/>:
+        /// one sample read and observed, the cut judged, and when it is due,
+        /// its unkey asked before anything else, then its line, earcon, words
+        /// and hold. True when it cut. <paramref name="reading"/> and
+        /// <paramref name="tuning"/> are the sample the warning's half judges
+        /// when it did not.
+        /// </summary>
+        /// <remarks>
+        /// The health tick runs this BEFORE the watch on our key (#1470,
+        /// repair round 5): the watch's keying line builds its words from the
+        /// app's slice roster and speaks them through the speech arbiter, and a
+        /// stall in either held the cut behind it, with no held-key watchdog
+        /// behind a locked carrier.
+        /// </remarks>
+        private bool CutOnReflectedPower(FlexBase rig, out TransmitPowerReading reading, out bool tuning)
         {
             // ONE reading, not two property gets (#453). Forward and reflected
             // arrive as two separate meter callbacks into two separate fields,
@@ -4034,7 +4179,7 @@ namespace JJFlexWpf
             // on a correctly matched antenna, and only ever on voice, never on
             // a tune: a tune is a steady carrier, so there is no envelope and
             // no skew.
-            TransmitPowerReading reading = rig.ReadTransmitPower();
+            reading = rig.ReadTransmitPower();
 
             // Tuning, read FRESH from the radio every tick and remembered by
             // nobody (#453, the manual-tune half). Two things count:
@@ -4060,12 +4205,14 @@ namespace JJFlexWpf
             // safety alarm.
             bool tuneCarrierUp;
             try { tuneCarrierUp = rig.TxTune; } catch { tuneCarrierUp = false; }
-            bool tuning = rig.ATUTuneInProgress || (State != PttState.Idle && tuneCarrierUp);
+            tuning = rig.ATUTuneInProgress || (State != PttState.Idle && tuneCarrierUp);
 
             int inconsistentBefore = _reflectedRun.IncoherentSamples;
             _reflectedRun.Observe(reading, _healthTxSeconds);
+            // These two lines come before the cut is judged, so they are
+            // deferred, stamped when queued: nothing may wait before its unkey.
             if (_reflectedRun.IncoherentSamples == 1 && inconsistentBefore == 0)
-                Tracing.TraceLine(
+                Tracing.TraceLineDeferred(
                     "PTT: declining to judge reflected power — " + reading.WhyNotCoherent,
                     TraceLevel.Info);
 
@@ -4075,7 +4222,7 @@ namespace JJFlexWpf
             // Nothing is said; the trace is the corroboration a tester's "my
             // tuner said 1.7" never had (#453).
             if (_reflectedRun.JustRecovered)
-                Tracing.TraceLine(
+                Tracing.TraceLineDeferred(
                     "PTT: reflected power settled — " + _reflectedRun.LastRecovery
                     + " — nothing said; that is what a tuner finding its match looks like",
                     TraceLevel.Info);
@@ -4102,6 +4249,7 @@ namespace JJFlexWpf
                     reading, _reflectedRun, tuning);
             if (cut != TransmitSafety.ReflectedCut.None)
             {
+                AskTheSafetyStopsUnkeyFirst();
                 Tracing.TraceLine(
                     $"PTT: reflected-power CUT on the {cut.ToString().ToLowerInvariant()} rung — "
                     + $"{reading.ReflectedWatts:F1} W back"
@@ -4140,9 +4288,21 @@ namespace JJFlexWpf
                 // Only this cut starts a hold — the timeout, the ALC release
                 // and the hard kill do not (Noel, 2026-10-22 05:14).
                 BeginCutHold(rig, cut, reading, cutAntenna);
-                return;
+                return true;
             }
+            return false;
+        }
 
+        /// <summary>
+        /// The warning's half of <see cref="CheckReflectedPower"/>, on the
+        /// sample <see cref="CutOnReflectedPower"/> read and did not cut on:
+        /// the settling rule, then the once-per-transmission warning. The
+        /// health tick runs it after the watch on our key, where the whole
+        /// check used to run, so the warning and the keying line are said in
+        /// the order they always were (#1470, repair round 5).
+        /// </summary>
+        private void WarnOnReflectedPower(FlexBase rig, TransmitPowerReading reading, bool tuning)
+        {
             TransmitSafety.ReflectedVerdict verdict = TransmitSafety.JudgeReflected(
                 reading, _reflectedRun, _healthTxSeconds, tuning, _healthReflectedWarned);
 
@@ -4154,8 +4314,10 @@ namespace JJFlexWpf
             // asleep; the two look identical from the operator's chair.
             if (verdict == TransmitSafety.ReflectedVerdict.Deferred)
             {
+                // Deferred, as the warning's line below: this runs on the UI
+                // tick that judges the next sample's cut (#1470, repair round 3).
                 if (_reflectedRun.NoteDeferred() == 1)
-                    Tracing.TraceLine(
+                    Tracing.TraceLineDeferred(
                         $"PTT: reflected power is high but still CHANGING ({reading}, {_reflectedRun}) "
                         + "— alarm deferred while it settles, for up to "
                         + $"{TransmitSafety.ReflectedSettleBoundSeconds:F0} s; a tuner hunting looks "
@@ -4208,7 +4370,7 @@ namespace JJFlexWpf
                 VerbosityLevel.Critical,
                 subject: Radios.Speech.SpeechSubject.ReflectedPowerWarning,
                 stillValid: _transmitEpisode.StillThisTransmission());
-            Tracing.TraceLine(
+            Tracing.TraceLineDeferred(
                 $"PTT: Health warning — reflected power {back * 100f:F0}% "
                 + $"({reading}, {_reflectedRun}, "
                 + $"computed SWR {rig.ComputedSWR:F2}, meter said {rig.SWRValue:F3}, "
