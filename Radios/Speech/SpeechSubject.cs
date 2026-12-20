@@ -1167,5 +1167,22 @@ namespace Radios.Speech
         /// the other.
         /// </summary>
         public const string PcSpeakerStream = "pc-speaker-stream";
+
+        // ── Settings following the connection (#1355, batch 36 words) ──
+
+        /// <summary>
+        /// Radio Setup's Set name now button refused a name typed for a
+        /// different radio from the one Settings now holds, so nothing was
+        /// sent. True until the operator presses the button again; the newest
+        /// answer of the button covers an unheard older one.
+        /// </summary>
+        public const string RadioSetupNameNotSent = "radio-setup-name-not-sent";
+
+        /// <summary>
+        /// A network test ended while Settings no longer showed the radio it
+        /// tested as connected, so its result was withheld. Said only while
+        /// Settings is open; the newest such end covers an unheard older one.
+        /// </summary>
+        public const string NetworkTestResultNotShown = "network-test-result-not-shown";
     }
 }

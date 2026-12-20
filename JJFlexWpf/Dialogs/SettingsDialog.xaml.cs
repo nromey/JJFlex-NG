@@ -1527,7 +1527,11 @@ namespace JJFlexWpf.Dialogs
                     ScreenReaderOutput.Speak(Lexicon.Get(words.FailedSpoken),
                         VerbosityLevel.Terse, interrupt: true);
                 }
-                else line.Retire(op);
+                else
+                {
+                    line.Retire(op);
+                    SayNetworkTestResultNotShown();
+                }
                 return null;
             }
             finally
@@ -1547,6 +1551,7 @@ namespace JJFlexWpf.Dialogs
                 // Nor do its running words stay: the line goes back to what it
                 // says with no test running, unless a newer test owns it.
                 line.Retire(op);
+                SayNetworkTestResultNotShown();
                 return null;
             }
 
@@ -1594,6 +1599,28 @@ namespace JJFlexWpf.Dialogs
             && (ReferenceEquals(now, tested)
                 || (testedSerial.Length > 0
                     && string.Equals(RadioIdentity(now), testedSerial, StringComparison.OrdinalIgnoreCase)));
+
+        /// <summary>Set when this window closes; see <see cref="SayNetworkTestResultNotShown"/>.</summary>
+        private bool _settingsWindowClosed;
+
+        /// <summary>
+        /// A network test ended on the withheld-result path, finished or
+        /// failed (#1355, batch 36 words, J5): said once, and only then, never
+        /// at the connection change itself, because a reconnect of the same
+        /// radio can still show the result. Spoken and never shown: the line
+        /// stays its owner's (repairs 6 and 7), so a newer test's running
+        /// words and a Copy or Save receipt are left alone. Queued, so it
+        /// interrupts no newer test's own result; nothing once Settings has
+        /// closed, and a queued copy is not replayed after it closes.
+        /// </summary>
+        private void SayNetworkTestResultNotShown()
+        {
+            if (_settingsWindowClosed) return;
+            ScreenReaderOutput.Speak(Lexicon.Get("settings.network.test_result_not_shown"),
+                VerbosityLevel.Terse, interrupt: false,
+                subject: Radios.Speech.SpeechSubject.NetworkTestResultNotShown,
+                stillValid: () => !_settingsWindowClosed);
+        }
 
         /// <summary>
         /// The tiers work, Track C: the diagnostic's three parts for the radio

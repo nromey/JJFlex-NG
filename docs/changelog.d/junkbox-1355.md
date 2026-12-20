@@ -1,4 +1,4 @@
 ---
 tasks: [1355]
 ---
-- Settings now notices when your radio connects or disconnects while it is open. The Network tab and Radio Setup update to match, and port numbers you have typed but not yet applied stay as you typed them.
+- The Network and Radio Setup tabs in Settings now update when your connection to the radio changes. Your unapplied port numbers, address settings and radio name stay in the window through a disconnect and reconnect of the same radio.
