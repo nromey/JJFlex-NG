@@ -108,6 +108,43 @@ public sealed class CommandFinderWordsTests
         Assert.False(Matches(row, "jump 80"), "control: the 40 meter row was found by a word it does not carry");
     }
 
+    /// <summary>
+    /// The harness bench's own search (FAIL 3 at <c>c46ab06fd</c>), against the
+    /// REAL row now that the tuning build and #1469 are on one tree: the JJ key's
+    /// Home chord as <see cref="KeyInventory.CommandFinderItems"/> builds it, which
+    /// is the list <c>ApplicationEvents.vb</c> adds to the finder (pinned below).
+    /// The other tests here use a hand-built copy of the row, because the row did
+    /// not exist on main when #1469 was built.
+    /// </summary>
+    [Theory]
+    [InlineData("go home")]
+    [InlineData("home go")]
+    [InlineData("GO HOME")]
+    public void Go_home_finds_the_JJ_key_Home_row_in_the_finder_s_own_list(string query)
+    {
+        AssertTheDeskIsSafe();
+        var all = KeyInventory.CommandFinderItems();
+        var row = all.Single(r => r.Description.StartsWith("Go to Home's Frequency field", StringComparison.Ordinal));
+        Assert.Equal("Radio", row.Scope);   // shown in Radio mode without "show all"
+
+        var found = Ordered(all.Where(r => Matches(r, query)).ToList(), query);
+        Assert.Contains(row, found);
+        // Control: the matcher is not answering yes to everything.
+        Assert.True(found.Count < all.Count, "\"" + query + "\" matched every row");
+    }
+
+    [Fact]
+    public void The_finder_s_list_includes_the_inventory_rows()
+    {
+        AssertTheDeskIsSafe();
+        string vb = File.ReadAllText(Path.Combine(Repo(), "ApplicationEvents.vb"));
+        int at = vb.IndexOf("GetCommandFinderItemsCallback = Function()", StringComparison.Ordinal);
+        Assert.True(at > 0, "the Command Finder's row builder has moved");
+        int end = vb.IndexOf("End Function", at, StringComparison.Ordinal);
+        Assert.True(end > at);
+        Assert.Contains("result.AddRange(JJFlexWpf.KeyInventory.CommandFinderItems())", vb.Substring(at, end - at));
+    }
+
     [Fact]
     public void Rows_holding_the_whole_search_come_first_and_the_rest_keep_their_order()
     {
