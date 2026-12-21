@@ -740,6 +740,28 @@ Added 2026-08-06 after the index hit the warning threshold; rewritten
    the build machine's SDK decides what users get, and on 2026-11-22 that
    runtime was four security releases behind with this check green. NuGet
    advisories say nothing about the runtime or the hand-pinned native DLLs.
+
+3b-bis. **Is the weekly sweep due? Ask the date, not anyone's memory.** Ruled by
+   Noel 2026-12-21, *"every week after this without fail"*, because the weekly
+   rule of 2026-11-23 did not run once in four weeks: Python's default was
+   three releases behind and none of that month's package updates had gone in.
+   Run it on its own and read the exit code:
+
+   ```
+   & "C:\dev\JJFlex-NG\check-dependency-sweep-age.ps1"
+   ```
+
+   0 current; 1 due (the newest `dependency-sweep/YYYY-MM-DD.md` record is over
+   seven days old, or none exists); 2 not measured (the folder was not found,
+   which is never "current"). It reads the date in the record's NAME, never the
+   file's modification time, so editing an old record cannot make it look new.
+
+   **When it says due, the seal entry says so, and the sweep's READ half runs
+   next: an audit and a report for Noel, nothing applied.** Ruled the same
+   morning: *"it should probably produce a report for me to look at and then we
+   can apply the updates."* The report goes to `planning/for-noel/`, decisions
+   first; the update track launches only after he has read it. Procedure:
+   `WEEKLY-SWEEP.md`, as above.
 3c. **Memory drift check:** run `& "C:\dev\JJFlex-NG\check-memory-drift.ps1"`.
    Seconds, and it is the only automated defence against the project's dominant
    defect class. It walks every memory entry, extracts the file paths each one
