@@ -1513,7 +1513,8 @@ namespace JJFlexWpf.Dialogs
             ScreenReaderOutput.Speak(Lexicon.Get(words.ProbingSpoken),
                 VerbosityLevel.Terse, interrupt: true);
 
-            FlexBase.NetworkTestRun run;
+            FlexBase.NetworkTestRun run = null!;
+            Exception? failure = null;
             try
             {
                 var held = NetworkTestForTests?.Invoke(rig);
@@ -1521,9 +1522,30 @@ namespace JJFlexWpf.Dialogs
             }
             catch (Exception ex)
             {
+                failure = ex;
+            }
+
+            // Settings closed while the test ran (#1355, repair 1 of batch 36's
+            // words, Codex's check): on either ending nothing more is done. A
+            // closed window speaks no result, not even one for the radio it
+            // still held, writes no line, refreshes no box and starts no new
+            // diagnostic watcher that its own Closed could no longer stop.
+            // Only the trace has it. Checked once, here, before anything below.
+            if (_settingsWindowClosed)
+            {
+                JJTrace.Tracing.TraceLine("Settings: a network test ended after Settings closed; nothing was"
+                    + (failure != null ? " shown for its failure" : " shown for its result"),
+                    System.Diagnostics.TraceLevel.Info);
+                return null;
+            }
+
+            RefreshNetworkDiagnosticSections();
+
+            if (failure != null)
+            {
                 if (NetworkTestResultShown(rig, serial, _rig))
                 {
-                    show(Lexicon.Get(words.FailedKey, ("message", ex.Message)));
+                    show(Lexicon.Get(words.FailedKey, ("message", failure.Message)));
                     ScreenReaderOutput.Speak(Lexicon.Get(words.FailedSpoken),
                         VerbosityLevel.Terse, interrupt: true);
                 }
@@ -1533,10 +1555,6 @@ namespace JJFlexWpf.Dialogs
                     SayNetworkTestResultNotShown();
                 }
                 return null;
-            }
-            finally
-            {
-                RefreshNetworkDiagnosticSections();
             }
 
             // The result is the tested radio's. Settings follows the connection,
@@ -1600,8 +1618,45 @@ namespace JJFlexWpf.Dialogs
                 || (testedSerial.Length > 0
                     && string.Equals(RadioIdentity(now), testedSerial, StringComparison.OrdinalIgnoreCase)));
 
-        /// <summary>Set when this window closes; see <see cref="SayNetworkTestResultNotShown"/>.</summary>
+        /// <summary>Set when this window closes; see <see cref="SettingsWindowClosed"/>.</summary>
         private bool _settingsWindowClosed;
+
+        private static int s_settingsWindowsMade;
+
+        /// <summary>
+        /// This window's own subject for <see cref="SayNetworkTestResultNotShown"/>;
+        /// null until the window first says it, so a close with nothing said
+        /// has nothing to take back. Made on first use, as tests build this
+        /// window without its constructor.
+        /// </summary>
+        private string? _networkTestNoticeSubject;
+
+        private string NetworkTestNoticeSubject => _networkTestNoticeSubject ??=
+            Radios.Speech.SpeechSubject.NetworkTestResultNotShownIn(
+                System.Threading.Interlocked.Increment(ref s_settingsWindowsMade)
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        /// <summary>
+        /// The window's Closed (#1355, repair 1 of batch 36's words, Codex's
+        /// check). A network test that ends after this says nothing (see
+        /// <see cref="RunNetworkTestFlow"/>). A withheld-result notice this
+        /// window queued, still waiting for the reader behind other speech, is
+        /// taken back from the delivery queue through its own subject: before
+        /// this, the flag below only stopped a REPLAY, and the queued copy was
+        /// still said after the window had gone. Only this window's notice:
+        /// a newer test's result, being said or waiting, is not touched, and
+        /// nothing is cut. A notice the reader had already been handed before
+        /// the close is said to its end, because taking it back would mean
+        /// cutting the reader, and with it whatever is queued behind; it is
+        /// not said again if something then cuts it (the flag is its
+        /// stillValid answer, and the subject is marked superseded).
+        /// </summary>
+        private void SettingsWindowClosed()
+        {
+            _settingsWindowClosed = true;
+            if (_networkTestNoticeSubject != null)
+                ScreenReaderOutput.Supersede(_networkTestNoticeSubject, "Settings closing before it was said");
+        }
 
         /// <summary>
         /// A network test ended on the withheld-result path, finished or
@@ -1611,14 +1666,15 @@ namespace JJFlexWpf.Dialogs
         /// stays its owner's (repairs 6 and 7), so a newer test's running
         /// words and a Copy or Save receipt are left alone. Queued, so it
         /// interrupts no newer test's own result; nothing once Settings has
-        /// closed, and a queued copy is not replayed after it closes.
+        /// closed, a queued copy is taken back when it closes, and none is
+        /// replayed after it closes (<see cref="SettingsWindowClosed"/>).
         /// </summary>
         private void SayNetworkTestResultNotShown()
         {
             if (_settingsWindowClosed) return;
             ScreenReaderOutput.Speak(Lexicon.Get("settings.network.test_result_not_shown"),
                 VerbosityLevel.Terse, interrupt: false,
-                subject: Radios.Speech.SpeechSubject.NetworkTestResultNotShown,
+                subject: NetworkTestNoticeSubject,
                 stillValid: () => !_settingsWindowClosed);
         }
 

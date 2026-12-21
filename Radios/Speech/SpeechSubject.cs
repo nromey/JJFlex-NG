@@ -1184,5 +1184,13 @@ namespace Radios.Speech
         /// Settings is open; the newest such end covers an unheard older one.
         /// </summary>
         public const string NetworkTestResultNotShown = "network-test-result-not-shown";
+
+        /// <summary>
+        /// <see cref="NetworkTestResultNotShown"/> for one Settings window
+        /// (#1355, repair 1 of batch 36's words): that window's close takes
+        /// back its own notice still waiting for the reader, and nothing any
+        /// other window or speaker said.
+        /// </summary>
+        public static string NetworkTestResultNotShownIn(string window) => NetworkTestResultNotShown + ":" + window;
     }
 }
