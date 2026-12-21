@@ -31,6 +31,7 @@ namespace Radios.Tests
     /// SettingsConnectionFollowTests, which can reach the window but not the
     /// arbiter.
     /// </remarks>
+    [Collection(RadioConfigStaticsCollection.Name)]   // reads the Lexicon, a store under the settings root
     public sealed class WithheldNoticeCloseDeliveryTests
     {
         private static string Notice => Lexicon.Get("settings.network.test_result_not_shown");
