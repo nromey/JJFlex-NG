@@ -406,11 +406,18 @@ namespace JJFlexWpf.Dialogs
         {
             if (!_setupNameEdited || SetupRadioNameBox == null) return;
             bool connected = _rig != null && _rig.IsConnected;
-            // Typed for another radio: not offered to this one, and nothing said.
+            // Typed for another radio: not offered to this one. The receipt
+            // says so when a name was typed (batch 36 words, J5), as the Set
+            // name now button does: the guard is the same one, reached the
+            // same way, when the held radio's identity moved since the last
+            // refresh of the box. An emptied box was never a name to send, as
+            // for the radio it was typed for.
             if (SetupNameTypedForAnotherRadio())
             {
+                bool typed = (SetupRadioNameBox.Text?.Trim() ?? string.Empty).Length > 0;
                 ForgetSetupNameEdit();
                 RefreshRadioNameField(connected);
+                if (typed) failed.Add(Lexicon.Get("settings.radio.name.not_sent_other_radio"));
                 return;
             }
 
@@ -425,7 +432,7 @@ namespace JJFlexWpf.Dialogs
             if (!connected)
             {
                 if (newName.Length > 0)
-                    failed.Add(Lexicon.Get("settings.radio.name.not_sent_no_radio"));   // DRAFT
+                    failed.Add(Lexicon.Get("settings.radio.name.not_sent_no_radio"));
                 return;
             }
             if (newName.Length == 0 || newName == _rig!.RadioNickname)
@@ -497,10 +504,15 @@ namespace JJFlexWpf.Dialogs
             }
             // The commit's own guard (repair 4): a name typed for another
             // radio is never sent to this one; the box shows this radio's name.
+            // The press is answered, once, so the name's disappearance is
+            // explained (batch 36 words, J5).
             if (SetupNameTypedForAnotherRadio())
             {
                 ForgetSetupNameEdit();
                 RefreshRadioNameField(connected: true);
+                ScreenReaderOutput.Speak(Lexicon.Get("settings.radio.name.not_sent_other_radio"),
+                    VerbosityLevel.Terse, interrupt: true,
+                    subject: Radios.Speech.SpeechSubject.RadioSetupNameNotSent);
                 return;
             }
 

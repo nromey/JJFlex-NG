@@ -1,4 +1,4 @@
 ---
 tasks: [1382]
 ---
-- When you open Audio Devices from Settings and change the alert device, the meter device or the transmit audio quality, choosing OK there now tells you those are saved when you choose OK or Apply in Settings, instead of saying they are already saved.
+- The Audio Devices window, when opened from Settings, now tells you when changes to the alert device, meter tone device or transmit audio quality are waiting to be saved. Select OK or Apply in Settings to save those changes.

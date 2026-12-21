@@ -1,4 +1,4 @@
 ---
 tasks: [1437]
 ---
-- Turning Peak Watcher on or off before your radio first connects is now kept, even when it matches how the meters started up; the same goes for the meter speech timer and turning meters on when you tune.
+- Your Peak Watcher choice now survives the loading of your saved settings if you change it just after starting JJ Flexible Radio Access. The same applies to the choices to speak meter values periodically and automatically enable meter tones when tuning.

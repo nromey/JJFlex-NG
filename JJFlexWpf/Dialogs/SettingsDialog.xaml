@@ -1142,8 +1142,8 @@
                          retired); this is the surface that lets an operator
                          SEE which way it is set without pressing anything,
                          which is the half a toggle alone cannot give.
-                         The Ctrl+F1 text below is DRAFT PROSE (#1480), for
-                         Codex to word and Noel to approve. -->
+                         The Ctrl+F1 text below (#1480) is Codex's wording,
+                         approved by Noel 2026-12-20. -->
                     <GroupBox Header="Signal strength" Margin="0,4,0,8"
                               AutomationProperties.Name="Signal strength">
                         <StackPanel Margin="4">
@@ -1154,7 +1154,7 @@
                                 <ComboBox x:Name="RadioProfileSmeterUnitsCombo" MinWidth="220"
                                           Style="{StaticResource DialogComboBox}"
                                           AutomationProperties.Name="Signal strength unit"
-                   local:JJFlexHelp.Text="Saved for this radio and used every time you connect to it. Ctrl+J then Ctrl+S switches it from anywhere, and changes this same Signal strength unit setting on the Per-radio settings tab in Settings."
+                   local:JJFlexHelp.Text="Choose the S-meter unit for the radio selected on the Per-radio settings tab. Select OK or Apply to save the choice for future connections to that radio. Ctrl+J then Ctrl+S switches the unit for the connected radio."
                                           SelectionChanged="RadioProfileSmeterUnitsCombo_SelectionChanged">
                                     <ComboBoxItem Content="S-units"/>
                                     <ComboBoxItem Content="dBm"/>

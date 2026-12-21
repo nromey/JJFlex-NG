@@ -1,4 +1,4 @@
 ---
 tasks: [1480]
 ---
-- The help you hear with Ctrl+F1 on the Signal strength unit setting, in Settings on the Per-radio settings tab, no longer sends you to an Operations menu that is gone.
+- The Ctrl+F1 help for Signal strength unit on the Per-radio settings tab in Settings now explains which radio the shortcut Ctrl+J then Ctrl+S affects. The help no longer refers to the old Operations menu.
