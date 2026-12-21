@@ -136,6 +136,16 @@ public partial class MainWindow : UserControl
                 Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                     SayCarriedAtConfirmedLanding("once keyboard focus came back to Home")));
         };
+        // Repair 4: and when Home's window really gets the foreground back.
+        // Neither event above fires then if the shell was activated in the
+        // background while the operator was in another program (the bench at
+        // 6d284b3e4); see Radios.ForegroundReturnWatch. Listening only while a
+        // sentence is owed.
+        _foregroundReturn = new Radios.ForegroundReturnWatch(
+            Radios.ForegroundReturnWatch.InstallSystemForegroundHook,
+            IsShellWindow,
+            () => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                SayCarriedAtConfirmedLanding("once Home's window had the foreground back"))));
 
         // Sprint 42 Track D (#395): the frequency display asks before speaking
         // its focus-landing prefix. During a connect the activation churn
@@ -2441,22 +2451,28 @@ public partial class MainWindow : UserControl
 
     /// <summary>
     /// A landing wanted to say a cancelled connect's sentence and could not
-    /// yet. Focus coming back to Home, or Home's window coming back to the
-    /// front (<see cref="ShellCameToTheFront"/>), tries again (#1453).
+    /// yet. Focus coming back to Home, Home's window being activated
+    /// (<see cref="ShellCameToTheFront"/>), or its window really getting the
+    /// foreground back (<see cref="_foregroundReturn"/>) tries again (#1453).
     /// </summary>
     private bool _carriedLandingOwed;
 
     /// <summary>
     /// The shell's window has been activated (called by the WinForms shell
-    /// from its WM_ACTIVATE). If a cancelled connect's sentence is owed
-    /// because the operator was in another program, this is them coming back,
-    /// and the guarded landing is tried again (#1453, repair 3). Nothing
-    /// happens when nothing is owed.
+    /// from its WM_ACTIVATE). If a cancelled connect's sentence is owed, the
+    /// guarded landing is tried again (#1453, repair 3). Nothing happens when
+    /// nothing is owed.
     /// </summary>
     /// <remarks>
-    /// Keyboard focus coming back into Home is not enough on its own: while
-    /// the operator is in another program, WPF can still report focus within
-    /// Home, and then no focus change is raised on their return.
+    /// <b>Not enough for an operator coming back from another program</b>
+    /// (repair 4): the bench at 6d284b3e4 measured this message arriving while
+    /// the other program was still in front, an activation inside our own
+    /// thread, and not again when the foreground really returned. That return
+    /// is caught by <see cref="Radios.ForegroundReturnWatch"/>. This stays for
+    /// a return from another window of ours, where WM_ACTIVATE is the real
+    /// activation. Keyboard focus coming back into Home is not enough either:
+    /// focus can stay within Home while the operator is in another program,
+    /// and then no focus change is raised on their return.
     /// </remarks>
     public void ShellCameToTheFront()
     {
@@ -2515,7 +2531,23 @@ public partial class MainWindow : UserControl
             LandFocusInHomeForTheCarriedSentence,
             by);
         _carriedLandingOwed = result == Radios.CarriedLanding.Result.Waiting;
+        if (_carriedLandingOwed) _foregroundReturn?.Arm();
+        else _foregroundReturn?.Disarm();
         return result == Radios.CarriedLanding.Result.Said;
+    }
+
+    /// <summary>
+    /// Listens for Home's window getting the foreground back while a cancelled
+    /// connect's sentence is owed (#1453, repair 4). Null only on a MainWindow
+    /// a test built without its constructor.
+    /// </summary>
+    private Radios.ForegroundReturnWatch? _foregroundReturn;
+
+    /// <summary>True when <paramref name="window"/> is the shell's own top-level window.</summary>
+    private bool IsShellWindow(IntPtr window)
+    {
+        var shell = ShellHandle();
+        return shell != IntPtr.Zero && ForegroundProbe.GetAncestor(window, ForegroundProbe.GA_ROOT) == shell;
     }
 
     /// <summary>

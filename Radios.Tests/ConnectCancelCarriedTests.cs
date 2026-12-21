@@ -402,6 +402,123 @@ namespace Radios.Tests
             Assert.Equal(1, focusMoves);
         }
 
+        private sealed class Removal : IDisposable
+        {
+            private readonly Action _remove;
+            public Removal(Action remove) => _remove = remove;
+            public void Dispose() => _remove();
+        }
+
+        /// <summary>
+        /// The harness bench at the repair 3 merge (6d284b3e4), as it happened:
+        /// a startup cancel, the operator in Notepad; Home's welcome waits; the
+        /// shell is then activated inside its own thread while Notepad is still
+        /// in front, so its WM_ACTIVATE retry and its focus retry both run and
+        /// both wait; when the foreground really comes back, neither of those
+        /// fires again. Only the foreground watch sees the return, and the
+        /// sentence is said then, once. Repair 3 stopped at the third step and
+        /// the sentence stayed owed for good.
+        /// </summary>
+        [Fact]
+        public void Activated_in_the_background_first_then_the_foreground_arriving_later_says_it_once()
+        {
+            var b = New();
+            var front = CarriedLanding.Front.Elsewhere;
+            IntPtr shell = new(0x1609C0), notepad = new(0x2A0B1C), explorer = new(0x3C0D2E);
+            Action<IntPtr>? listener = null;
+            int installs = 0, removals = 0;
+            var results = new List<CarriedLanding.Result>();
+            ForegroundReturnWatch? watch = null;
+            void Landing(string by)
+            {
+                var r = CarriedLanding.TrySay(b, () => HomesFloor with { Foreground = front }, () => true, by);
+                results.Add(r);
+                if (r == CarriedLanding.Result.Waiting) watch!.Arm(); else watch!.Disarm();   // as SayCarriedAtConfirmedLanding does
+            }
+            watch = new ForegroundReturnWatch(
+                l => { installs++; listener = l; return new Removal(() => { removals++; listener = null; }); },
+                w => w == shell,
+                () => Landing("once Home's window had the foreground back"));
+
+            CancelledAndGone(b);
+            Landing("ahead of Home's arrival");                     // the welcome, operator in Notepad
+            Assert.True(watch.Armed);
+            Assert.Equal(1, installs);
+
+            // The shell becomes its thread's active window in the background.
+            Landing("once Home's window came back to the front");   // its WM_ACTIVATE
+            Landing("once keyboard focus came back to Home");       // its focus event
+            Assert.All(results, r => Assert.Equal(CarriedLanding.Result.Waiting, r));
+            Assert.Empty(_spoken);
+            Assert.Equal(1, installs);                              // listening once, not once per retry
+
+            listener!(explorer);                                    // Alt+Tab among other programs
+            listener!(notepad);
+            Assert.Equal(3, results.Count);
+
+            front = CarriedLanding.Front.Shell;                     // the foreground really returns
+            listener!(shell);
+            Assert.Equal(CarriedLanding.Result.Said, results[^1]);
+            Assert.Equal(new[] { Cancelled }, Texts);
+            Assert.False(watch.Armed);
+            Assert.Equal(1, removals);
+            Assert.Null(listener);
+        }
+
+        /// <summary>A sentence a door dropped while the watch listened: the next
+        /// return finds nothing, says nothing, and stops listening.</summary>
+        [Fact]
+        public void A_sentence_dropped_while_listening_stops_the_watch_at_the_next_return()
+        {
+            var b = New();
+            Action<IntPtr>? listener = null;
+            int removals = 0;
+            var shell = new IntPtr(0x1609C0);
+            ForegroundReturnWatch? watch = null;
+            void Landing()
+            {
+                var r = CarriedLanding.TrySay(b, () => HomesFloor, () => true, "once Home's window had the foreground back");
+                if (r == CarriedLanding.Result.Waiting) watch!.Arm(); else watch!.Disarm();
+            }
+            watch = new ForegroundReturnWatch(l => { listener = l; return new Removal(() => removals++); }, w => w == shell, Landing);
+            CancelledAndGone(b);
+            watch.Arm();
+            CarriedLanding.BeginConnectFlow(new ConnectQuietScope(), b, door: true);
+            listener!(shell);
+            Assert.Empty(_spoken);
+            Assert.False(watch.Armed);
+            Assert.Equal(1, removals);
+        }
+
+        [Fact]
+        public void Control_an_unarmed_watch_ignores_the_foreground()
+        {
+            int retries = 0;
+            Action<IntPtr>? listener = null;
+            var shell = new IntPtr(0x1609C0);
+            var watch = new ForegroundReturnWatch(l => { listener = l; return new Removal(() => { }); }, w => w == shell, () => retries++);
+            watch.ForegroundChanged(shell);
+            watch.Arm();
+            listener!(shell);
+            Assert.Equal(1, retries);
+            watch.Disarm();
+            listener(shell);
+            Assert.Equal(1, retries);
+        }
+
+        /// <summary>The real listener installs and removes: EVENT_SYSTEM_FOREGROUND,
+        /// out of context. No window is made and the foreground is not touched;
+        /// this thread pumps no messages, so no callback can arrive here.</summary>
+        [Fact]
+        public void The_system_foreground_listener_installs_and_removes()
+        {
+            Assert.Equal(System.Threading.ApartmentState.MTA, System.Threading.Thread.CurrentThread.GetApartmentState());
+            var hook = ForegroundReturnWatch.InstallSystemForegroundHook(_ => { });
+            Assert.NotNull(hook);
+            hook!.Dispose();
+            hook.Dispose();   // twice is harmless
+        }
+
         /// <summary>No window in front at all (a hand-over in progress) is not the
         /// shell's foreground either.</summary>
         [Fact]
@@ -649,6 +766,24 @@ namespace Radios.Tests
             int hook = wndProc.IndexOf("Me.BeginInvoke(Sub() WpfContent.ShellCameToTheFront())", route, StringComparison.Ordinal);
             int appMsg = wndProc.IndexOf("WM_ACTIVATEAPP", activate, StringComparison.Ordinal);
             Assert.True(activate > 0 && route > activate && hook > route && appMsg > hook, "the shell's activation retries an owed sentence");
+
+            // Repair 4: the foreground watch, built with the real listener, retrying the guarded landing.
+            int watchAt = ctor.IndexOf("_foregroundReturn = new Radios.ForegroundReturnWatch(", StringComparison.Ordinal);
+            int real = ctor.IndexOf("Radios.ForegroundReturnWatch.InstallSystemForegroundHook,", watchAt, StringComparison.Ordinal);
+            int isShell = ctor.IndexOf("IsShellWindow,", real, StringComparison.Ordinal);
+            int sayWatch = ctor.IndexOf("SayCarriedAtConfirmedLanding(\"once Home's window had the foreground back\")", isShell, StringComparison.Ordinal);
+            Assert.True(watchAt > 0 && real > watchAt && isShell > real && sayWatch > isShell);
+            string guardedLanding = Member(main, "private bool SayCarriedAtConfirmedLanding(string by)", "\n    }");
+            int owedSet = guardedLanding.IndexOf("_carriedLandingOwed = result == Radios.CarriedLanding.Result.Waiting;", StringComparison.Ordinal);
+            int arm = guardedLanding.IndexOf("if (_carriedLandingOwed) _foregroundReturn?.Arm();", owedSet, StringComparison.Ordinal);
+            int disarm = guardedLanding.IndexOf("else _foregroundReturn?.Disarm();", arm, StringComparison.Ordinal);
+            Assert.True(owedSet > 0 && arm > owedSet && disarm > arm, "listening exactly while a sentence is owed");
+            string shellWindow = Member(main, "private bool IsShellWindow(IntPtr window)", "\n    }");
+            Assert.Contains("ForegroundProbe.GetAncestor(window, ForegroundProbe.GA_ROOT) == shell", shellWindow, StringComparison.Ordinal);
+            string watchSrc = CsCode(Read(Path.Combine("Radios", "ForegroundReturnWatch.cs")));
+            Assert.Contains("private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;", watchSrc, StringComparison.Ordinal);
+            Assert.Contains("SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _proc, 0, 0, WINEVENT_OUTOFCONTEXT)", watchSrc, StringComparison.Ordinal);
+            Assert.DoesNotContain("SKIPOWNPROCESS", watchSrc, StringComparison.Ordinal);   // the return to OUR window is the event
 
             // The door: every begin goes through the one helper the behaviour tests drive.
             string begin = Member(main, "internal void BeginConnectFlowQuiet(string reason, bool door = false)", "\n    }");
