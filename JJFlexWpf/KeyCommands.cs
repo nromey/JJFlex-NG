@@ -3673,9 +3673,12 @@ public class KeyCommands
                     break;
 
                 case Radios.ValueLayerKeyResult.ClosedPassThrough:
-                    // Not returned by the engine since #778b (the only ways
-                    // out of a layer are Enter, Escape and the JJ key); kept
-                    // so the route stays whole for anything that ever does.
+                    // Not returned by the engine from #778b (the only ways
+                    // out of a layer are Enter, Escape and the JJ key) until
+                    // 2026-12-20; now only for a key a layer names in
+                    // ConfirmThenActKeys, which is the tuning layer's Ctrl+F
+                    // (Noel 2026-12-20 21:53): the box opens here, after the
+                    // layer has closed, never over it.
                     // The layer confirmed and closed; the key now means what
                     // it always means. From a dialog, returning false lets
                     // the dialog and then the bubble handler take it (Global
@@ -6586,6 +6589,14 @@ public class KeyCommands
             PickTargetHint = () => Radios.Lexicon.Get("settings.tuning_layer.pick_step"),
             WrongAxisHint = () => Radios.Lexicon.Get("settings.tuning_layer.up_down_only"),
             Snapshot = Restore,
+            // Ctrl+F, the frequency box, from inside this layer (Noel
+            // 2026-12-20 21:53: "ctrl+f can go into tuning for sure ... ctrl+f
+            // doesn't work the same way in any other layer"). The layer closes
+            // as Enter closes it, keeping the tuning so far with no put-back,
+            // and the key then opens the box from its registry row, so the box
+            // never opens over a live layer. Whatever chord the registry binds
+            // to the box today, so a remap is honoured.
+            ConfirmThenActKeys = k => Lookup(k)?.KeyDef.Id == CommandValues.SetFreq,
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
             HostKeys = TuningKeys,

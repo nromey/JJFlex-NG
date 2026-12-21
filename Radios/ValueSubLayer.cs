@@ -175,11 +175,12 @@ namespace Radios
         /// <summary>
         /// The layer confirmed and closed, and the key was NOT consumed: it
         /// keeps the value and travels on to mean what it always means.
-        /// <see cref="ValueSubLayer.HandleKey"/> NO LONGER RETURNS THIS since
-        /// #778b (the only ways out are Enter, Escape and the JJ key; Noel,
-        /// 2026-10-19 14:35). It is kept because the host's dispatcher still
-        /// routes it and removing an enum member is a shared-symbol change for
-        /// the merge to decide, not this track.
+        /// From #778b (the only ways out are Enter, Escape and the JJ key;
+        /// Noel, 2026-10-19 14:35) until 2026-12-20 the engine never returned
+        /// it. Since Noel's ruling of 2026-12-20 21:53 it is returned for one
+        /// thing only: a key the host names in
+        /// <see cref="ValueSubLayerDefinition.ConfirmThenActKeys"/>, which is
+        /// the tuning layer's Ctrl+F (the frequency box).
         /// </summary>
         ClosedPassThrough,
 
@@ -634,6 +635,31 @@ namespace Radios
         public Func<Keys, bool>? PassThroughKeys;
 
         /// <summary>
+        /// The keys that CONFIRM AND THEN ACT: the layer closes exactly as
+        /// Enter closes it (what it did is kept, nothing is put back, the
+        /// closed sentence and tone as Enter gives them), and the key then
+        /// travels on to mean what it always means
+        /// (<see cref="ValueLayerKeyResult.ClosedPassThrough"/>), so what it
+        /// opens never opens over a live layer. Null in every layer but the
+        /// tuning layer.
+        /// </summary>
+        /// <remarks>
+        /// Ruled by Noel 2026-12-20 21:53, narrowing #778's 2026-10-19 ruling
+        /// (the only ways out are Enter, Escape and the JJ key) for one key in
+        /// one layer: "if you hit ctrl+f and you're not in the right layer ...
+        /// ctrl+f can go into tuning for sure ... ctrl+f doesn't work the same
+        /// way in any other layer", and "it should not complain about step if
+        /// we're just asking for a frequency with ctrl+f though". The tuning
+        /// layer names the frequency box's chord here, looked up from the live
+        /// registry so a remap is honoured. Not over a live layer, because of
+        /// #778's 2026-10-21 20:50 ruling (a window opened with a layer still
+        /// waiting underneath). Asked after every key the layer binds itself
+        /// and before <see cref="PassThroughKeys"/>, and never on first refusal
+        /// (<see cref="ValueSubLayer.OfferFirst"/>).
+        /// </remarks>
+        public Func<Keys, bool>? ConfirmThenActKeys;
+
+        /// <summary>
         /// Does a key this layer did not take MEAN something outside it? The
         /// host answers from the live registry, so a remap is honoured.
         /// </summary>
@@ -793,12 +819,16 @@ namespace Radios
     /// chord. THOSE ARE THE ONLY WAYS OUT (#778, ruled by Noel 2026-10-19
     /// 14:35). Every other key the layer does not bind is refused and the
     /// layer stays: a stray letter, a digit, Tab, Space, and a real hotkey
-    /// such as Ctrl+F alike. Until #778b an unhandled key confirmed,
+    /// such as Ctrl+F alike (one exception since 2026-12-20: the tuning
+    /// layer's Ctrl+F confirms as Enter does and then opens the frequency
+    /// box, <see cref="ValueSubLayerDefinition.ConfirmThenActKeys"/>).
+    /// Until #778b an unhandled key confirmed,
     /// announced the close and travelled on, and the close was cut off by
     /// whatever the key said next, so from the chair the layer sounded open
     /// while the app had closed it. A near miss names its neighbour (#547,
     /// the leader's answer since #206); a key pressed before any target is
-    /// picked gets the layer's list of letters; a digit says the arrows
+    /// picked gets the layer's list of letters, unless it is a command
+    /// outside the layer (then the layer's own line); a digit says the arrows
     /// change the value; anything else gets the layer's own recovery line.
     /// Two kinds of key work with the layer still live: Alt chords and F1,
     /// kept by Noel's ruling of 2026-10-21 06:29, and the keys the host names
@@ -1357,6 +1387,17 @@ namespace Radios
             // tried, and what is left is the host's to act on (OfferFirst).
             if (firstRefusalOnly) return ValueLayerKeyResult.PassThrough;
 
+            // A key the host names as confirm-then-act (the tuning layer's
+            // Ctrl+F, Noel 2026-12-20 21:53): closed as Enter closes, then the
+            // key goes on and does its own job with no layer live.
+            if (_def.ConfirmThenActKeys != null && _def.ConfirmThenActKeys(k))
+            {
+                Tracing.TraceLine("ValueSubLayer(" + _def.Id + "): " + k
+                    + " confirms the layer and goes on", TraceLevel.Info);
+                Confirm(speak: true);
+                return ValueLayerKeyResult.ClosedPassThrough;
+            }
+
             if (_def.PassThroughKeys != null && _def.PassThroughKeys(k))
                 return ValueLayerKeyResult.PassThrough;
 
@@ -1456,7 +1497,9 @@ namespace Radios
         /// when the key is one modifier from a chord in here and means nothing
         /// out there (#547); the pick-a-target list when the layer selects by
         /// letter and nothing is picked yet, because that list is the recovery
-        /// and is the sentence Noel's "JJ key, A, Z" should have heard; the
+        /// and is the sentence Noel's "JJ key, A, Z" should have heard, but
+        /// never for a key that is a command outside the layer (Noel
+        /// 2026-12-20 21:53); the
         /// host's own line for the given reason otherwise. <see cref="Refuse"/>
         /// then applies #528: the tone alone below Chatty, the words at every
         /// level when the tone cannot sound.
@@ -1478,12 +1521,19 @@ namespace Radios
         /// </remarks>
         private void RefuseAndStay(Keys k, ValueLayerRefusal why)
         {
-            string? hint = why == ValueLayerRefusal.NowhereToGo
-                && !(_def.MeansSomethingOutside?.Invoke(k) ?? false)
+            // A key that is a command outside the layer (Ctrl+F, F2, Ctrl+/)
+            // was pressed on purpose for that command, so neither a near miss
+            // nor the pick-a-target list answers it: it gets the layer's own
+            // line, "Not a key in the X layer. Press H ...", whether or not a
+            // target is picked. Ruled by Noel 2026-12-20 21:53: "it should not
+            // complain about step if we're just asking for a frequency". The
+            // pick list stays for a key that means nothing out there.
+            bool commandOutside = _def.MeansSomethingOutside?.Invoke(k) ?? false;
+            string? hint = why == ValueLayerRefusal.NowhereToGo && !commandOutside
                 ? _def.DescribeNearMiss?.Invoke(k)
                 : null;
             string chosen = "near miss";
-            if (string.IsNullOrEmpty(hint) && _current == null)
+            if (string.IsNullOrEmpty(hint) && _current == null && !commandOutside)
             {
                 hint = _def.PickTargetHint?.Invoke();
                 chosen = "pick-a-target list";

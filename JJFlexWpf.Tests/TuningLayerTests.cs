@@ -38,6 +38,9 @@ public sealed class TuningLayerTests : IDisposable
     private readonly VerbosityLevel _verbosityBefore;
     private readonly IReadOnlyList<int> _coarseList = Radios.TuningSteps.HzOf(Radios.TuningSteps.Coarse);
     private ulong _hz = 14_225_000;
+    private int _boxOpened;
+    private bool _boxOpenedOverALayer;
+    private KeyCommands? _commands;
 
     public TuningLayerTests()
     {
@@ -75,8 +78,16 @@ public sealed class TuningLayerTests : IDisposable
             GetRigControl = () => _rig,
             GetPower = () => true,
             GetMainWindow = () => _main,
+            // The frequency box (Ctrl+F's registry row, SetFreq). A count and
+            // whether a layer was still live when it opened; no box is shown.
+            WriteFreq = () =>
+            {
+                _boxOpened++;
+                if (_commands?.LiveValueLayer != null) _boxOpenedOverALayer = true;
+            },
         };
         var commands = new KeyCommands(context, setDefault: true);
+        _commands = commands;
         commands.LayerWindowProbe = () => null;
         Assert.True(commands.DoCommand(Keys.J | Keys.Control, fromDialog: false));
         Assert.True(commands.DoCommand(Keys.T, fromDialog: false));
@@ -232,6 +243,79 @@ public sealed class TuningLayerTests : IDisposable
         Press(commands, Keys.Return);
         Assert.Null(commands.LiveValueLayer);
         Assert.Equal(14_226_000UL, _hz);
+    }
+
+    /// <summary>
+    /// Noel, 2026-12-20 21:53: "if you hit ctrl+f and you're not in the right
+    /// layer ... ctrl+f can go into tuning for sure ... ctrl+f doesn't work the
+    /// same way in any other layer", and "it should not complain about step if
+    /// we're just asking for a frequency with ctrl+f though". Ctrl+F inside
+    /// the tuning layer closes it exactly as Enter does (the tuning kept, no
+    /// put-back, Enter's sentence) and then opens the frequency box, never
+    /// over a live layer; picked step or not.
+    /// </summary>
+    [Theory]
+    [InlineData(Keys.None)]   // nothing picked: the bench's FAIL 4
+    [InlineData(Keys.C)]
+    [InlineData(Keys.F)]
+    public void Ctrl_f_closes_the_layer_as_enter_does_and_opens_the_frequency_box(Keys pick)
+    {
+        var commands = Open();
+        if (pick != Keys.None) Press(commands, pick);
+        Press(commands, Keys.Up | Keys.Control);
+        Assert.Equal(14_226_000UL, _hz);
+
+        string? said = SpokenAfter(() => Press(commands, Keys.F | Keys.Control));
+
+        Assert.Null(commands.LiveValueLayer);
+        Assert.Equal(1, _boxOpened);
+        Assert.False(_boxOpenedOverALayer, "the frequency box opened over a live layer");
+        Assert.Equal(14_226_000UL, _hz);   // kept, as Enter keeps it: no put-back
+        Assert.Equal(Lexicon.Get("settings.tuning_layer.closed"), said);
+        Assert.DoesNotContain(Lexicon.Get("settings.tuning_layer.pick_step"), ScreenReaderOutput.RecentMessages.Take(3));
+    }
+
+    [Fact]
+    public void Enter_says_what_ctrl_f_says_on_the_way_out()
+    {
+        // Positive control for the sentence above: Enter's own words.
+        var commands = Open();
+        Press(commands, Keys.Up | Keys.Control);
+        string? said = SpokenAfter(() => Press(commands, Keys.Return));
+        Assert.Equal(Lexicon.Get("settings.tuning_layer.closed"), said);
+        Assert.Equal(0, _boxOpened);
+    }
+
+    /// <summary>
+    /// Every other command from outside the layer is still refused, and with
+    /// nothing picked it gets the layer's own line, not the step reminder
+    /// (Noel, 2026-12-20 21:53). F2 is "Go to Home" and Ctrl+/ the Command
+    /// Finder, both registry rows.
+    /// </summary>
+    [Theory]
+    [InlineData(Keys.F2)]
+    [InlineData(Keys.Oem2 | Keys.Control)]
+    public void Another_command_from_outside_is_refused_with_the_layer_s_line_not_the_step_reminder(Keys k)
+    {
+        var commands = Open();
+        Assert.NotNull(commands.Lookup(k));   // it is a command out there
+        string? said = SpokenAfter(() => Press(commands, k));
+        Assert.NotNull(commands.LiveValueLayer);
+        Assert.True(commands.LiveValueLayer!.IsLive);
+        Assert.Equal(0, _boxOpened);
+        Assert.Equal(Lexicon.Get("audio.value_layer.unknown_key", ("layer", "Tuning layer")), said);
+    }
+
+    [Fact]
+    public void A_key_that_means_nothing_outside_still_gets_the_step_reminder()
+    {
+        // The pick-a-target list stays for a plain unknown key (Z is nothing
+        // here and nothing out there).
+        var commands = Open();
+        Assert.Null(commands.Lookup(Keys.Z));
+        string? said = SpokenAfter(() => Press(commands, Keys.Z));
+        Assert.True(commands.LiveValueLayer!.IsLive);
+        Assert.Equal(Lexicon.Get("settings.tuning_layer.pick_step"), said);
     }
 
     [Fact]

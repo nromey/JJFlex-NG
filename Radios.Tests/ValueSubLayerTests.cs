@@ -1453,6 +1453,106 @@ namespace Radios.Tests
             Assert.Equal(40, rig.Mic);
         }
 
+        [Theory]
+        [InlineData(Keys.F | Keys.Control)]   // enter a frequency, a registry row
+        [InlineData(Keys.M | Keys.Shift)]     // mute all slices, a registry row
+        public void Audio_a_command_outside_with_nothing_picked_gets_the_layer_s_line_not_the_pick_list(Keys k)
+        {
+            // Noel 2026-12-20 21:53, on the tuning layer's Ctrl+F saying "Pick a
+            // step first": "it should not complain about step if we're just
+            // asking for a frequency". A key that is a command out there was
+            // pressed for that command, so the list of letters is the wrong
+            // answer; the layer's own line is the right one, picked or not.
+            var (h, _) = OpenAudio(VerbosityLevel.Chatty);
+            Assert.Null(h.Layer.CurrentTarget);
+            Assert.Equal(ValueLayerKeyResult.Handled, h.Layer.HandleKey(k));
+            Assert.True(h.Layer.IsLive);
+            Assert.Equal(NotAKeyInAudio, h.LastSaid);
+
+            // Positive control, the same layer and state: a key that means
+            // nothing out there still gets the list of letters.
+            Assert.Equal(ValueLayerKeyResult.Handled, h.Layer.HandleKey(Keys.Z));
+            Assert.Equal("Pick a target first: V, Ctrl+H, O, M, L, C, S, X, D, or P.", h.LastSaid);
+        }
+
+        private static (Harness h, SingleRig rig) OpenSingleConfirmingOn(Keys? confirmThenAct)
+        {
+            var h = new Harness { Verbosity = VerbosityLevel.Chatty };
+            var rig = new SingleRig { Value = 40 };
+            h.Open(new ValueSubLayerDefinition
+            {
+                Id = "power",
+                Read = () => rig.Value,
+                Apply = v => { rig.Value = v; rig.Writes.Add(v); },
+                Min = 0,
+                Max = 100,
+                Step = 5,
+                FineStep = 1,
+                Axis = ValueLayerAxis.UpDown,
+                Number = v => "Power " + v,
+                DescribeEntry = (cur, entry) => "Power layer. Power " + cur + ".",
+                DescribeHelp = (cur, entry) => "Power layer.",
+                DescribeClosed = () => "Power layer closed",
+                DescribeRestored = v => "Back to power " + v + ". Power layer closed",
+                WrongAxisHint = () => "Power uses up and down",
+                MeansSomethingOutside = k => k == (Keys.F | Keys.Control),
+                DescribeUnknownKey = (k, why) => "Not a key in the Power layer.",
+                ConfirmThenActKeys = confirmThenAct is Keys named ? k => k == named : null,
+            });
+            return (h, rig);
+        }
+
+        [Fact]
+        public void A_confirm_then_act_key_closes_as_enter_does_and_travels_on()
+        {
+            // Noel 2026-12-20 21:53: Ctrl+F from the tuning layer opens the
+            // frequency box. The engine half: the layer closes exactly as Enter
+            // closes it (the value kept, nothing written back, Enter's own
+            // sentence) and hands the key on, so what it opens never opens over
+            // a live layer.
+            var (h, rig) = OpenSingleConfirmingOn(Keys.F | Keys.Control);
+            h.Layer.HandleKey(Keys.Up);
+            Assert.Equal(45, rig.Value);
+            int writes = rig.Writes.Count;
+
+            Assert.Equal(ValueLayerKeyResult.ClosedPassThrough, h.Layer.HandleKey(Keys.F | Keys.Control));
+            Assert.False(h.Layer.IsLive);
+            Assert.Equal(45, rig.Value);
+            Assert.Equal(writes, rig.Writes.Count);
+            Assert.Equal("Power layer closed", h.LastSaid);
+
+            // Enter says the same thing, which is the point.
+            var (enter, _) = OpenSingleConfirmingOn(null);
+            enter.Layer.HandleKey(Keys.Up);
+            Assert.Equal(ValueLayerKeyResult.Closed, enter.Layer.HandleKey(Keys.Return));
+            Assert.Equal(h.LastSaid, enter.LastSaid);
+        }
+
+        [Fact]
+        public void A_layer_that_names_no_confirm_then_act_key_still_refuses_it()
+        {
+            // The positive control for the test above: the same chord in the
+            // same layer without the host naming it is refused and stays (#778).
+            var (h, rig) = OpenSingleConfirmingOn(null);
+            h.Layer.HandleKey(Keys.Up);
+            Assert.Equal(ValueLayerKeyResult.Handled, h.Layer.HandleKey(Keys.F | Keys.Control));
+            Assert.True(h.Layer.IsLive);
+            Assert.Equal("Not a key in the Power layer.", h.LastSaid);
+        }
+
+        [Fact]
+        public void A_confirm_then_act_key_is_left_alone_on_first_refusal()
+        {
+            // OfferFirst asks only about the layer's OWN keys (Sprint 49 Track
+            // E, B2); a confirm-then-act key is the host's, so first refusal
+            // hands it straight back with the layer as it was.
+            var (h, _) = OpenSingleConfirmingOn(Keys.F | Keys.Control);
+            int said = h.Said.Count;
+            Assert.Equal(ValueLayerKeyResult.PassThrough, h.Layer.OfferFirst(Keys.F | Keys.Control));
+            Assert.True(h.Layer.IsLive);
+            Assert.Equal(said, h.Said.Count);
+        }
+
         [Fact]
         public void Audio_z_with_nothing_picked_stays_and_lists_the_letters()
         {

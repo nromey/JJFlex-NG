@@ -40,6 +40,7 @@ public sealed class BandLayerTests : IDisposable
 
     /// <summary>The receive slice's frequency, which every key here moves.</summary>
     private ulong _hz => _station.Rig.RXFrequency;
+    private int _boxOpened;
 
     public BandLayerTests()
     {
@@ -76,6 +77,7 @@ public sealed class BandLayerTests : IDisposable
             GetRigControl = () => _station.Rig,
             GetPower = () => true,
             GetMainWindow = () => _station.Main,
+            WriteFreq = () => _boxOpened++,   // the frequency box (Ctrl+F's row); none is shown
         };
         var commands = new KeyCommands(context, setDefault: true);
         commands.LayerWindowProbe = () => null;
@@ -96,6 +98,30 @@ public sealed class BandLayerTests : IDisposable
         press();
         string? first = ScreenReaderOutput.RecentMessages.FirstOrDefault();
         return first == marker ? null : first;
+    }
+
+    /// <summary>
+    /// Noel, 2026-12-20 21:53: "ctrl+f doesn't work the same way in any other
+    /// layer". Only the tuning layer lets Ctrl+F through to the frequency box;
+    /// here it is refused with the layer's own line and the layer stays.
+    /// </summary>
+    [Fact]
+    public void Ctrl_f_is_refused_here_and_the_layer_stays()
+    {
+        var commands = Open();
+        Assert.NotNull(commands.Lookup(Keys.F | Keys.Control));   // it is the frequency box out there
+        string? said = SpokenAfter(() => Press(commands, Keys.F | Keys.Control));
+        Assert.NotNull(commands.LiveValueLayer);
+        Assert.True(commands.LiveValueLayer!.IsLive);
+        Assert.Equal(0, _boxOpened);
+        Assert.Equal(Lexicon.Get("audio.value_layer.unknown_key", ("layer", "Band layer")), said);
+
+        // Positive control: with the layer closed by Enter, the same chord
+        // opens the box.
+        Press(commands, Keys.Return);
+        Assert.Null(commands.LiveValueLayer);
+        Press(commands, Keys.F | Keys.Control);
+        Assert.Equal(1, _boxOpened);
     }
 
     [Fact]
