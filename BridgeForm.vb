@@ -436,6 +436,9 @@ Public Class ShellForm
             Return
         End If
 
+        ' #1453 repair 6: the close is accepted; nothing more is said or watched
+        ' for on a cancelled connect's behalf (a no-op when RequestShutdown did it).
+        WpfContent.CloseCarriedLanding("the main window is closing")
         _nativeMenu?.Dispose()
         MyBase.OnFormClosing(e)
     End Sub

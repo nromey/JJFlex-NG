@@ -673,11 +673,43 @@ namespace Radios
             get { lock (_gate) return _carried != null; }
         }
 
+        /// <summary>
+        /// The one place a carried ending stops existing, whoever ends it: said
+        /// (<see cref="SayCarriedAtLanding"/>), dropped at a door
+        /// (<see cref="DropCarried"/>), replaced by a new attempt
+        /// (<see cref="BeginAttempt"/>) or outlived by a settled connect
+        /// (<see cref="Settle"/>). <see cref="CarriedEnded"/> is raised from
+        /// here, so a route added later cannot forget to (#1453, repair 6).
+        /// </summary>
         private CarriedEnding? TakeCarriedLocked()
         {
             var carried = _carried;
             _carried = null;
+            if (carried != null) RaiseCarriedEndedLocked();
             return carried;
+        }
+
+        /// <summary>
+        /// Raised when a carried ending stops existing, by any route: said,
+        /// dropped, replaced or outlived (#1453, repair 6). The shell's
+        /// foreground watch stops here, with no foreground change needed.
+        /// </summary>
+        /// <remarks>
+        /// <b>Raised on the ending thread while the briefing's lock is held</b>,
+        /// so that no route can clear the ending without raising it. The lock is
+        /// re-entrant, so a listener may read <see cref="CarriedState"/> on the
+        /// same thread; a listener must not block on another thread, and one
+        /// that needs its own thread posts there.
+        /// </remarks>
+        public event Action? CarriedEnded;
+
+        private void RaiseCarriedEndedLocked()
+        {
+            var ended = CarriedEnded;
+            if (ended == null) return;
+            foreach (Action listener in ended.GetInvocationList())
+                try { listener(); }
+                catch (Exception ex) { Tracing.TraceLine("ConnectBriefing: a CarriedEnded listener threw: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
         }
 
         /// <summary>

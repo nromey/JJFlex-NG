@@ -41,6 +41,19 @@ namespace Radios
     /// so it costs nothing when idle and almost nothing when not. It runs
     /// while the shell is in front too, because only a sample there can see
     /// the operator leave and so recognise the next return as a return.</para>
+    /// <para><b>Repair 6 (Codex's recheck of 259907a88): its life is the
+    /// sentence's.</b> It used to stop only when a landing ran, so a door, a
+    /// new attempt or a settled connect that ended the sentence while the
+    /// operator was away left the listener and the timer running with nothing
+    /// owed, possibly for the rest of the session. It now follows the
+    /// briefing (<see cref="Follow"/>): the moment the carried ending stops
+    /// existing, by any route (<see cref="ConnectBriefing.CarriedEnded"/>), it
+    /// stops, with no foreground change needed. On shutdown it is
+    /// <see cref="Close"/>d for good, so a retry already posted cannot start
+    /// it again. And its edge starts from "not in front", so a return in the
+    /// gap between the landing's foreground read and the watch's first sample
+    /// is seen by that first sample; a shell already in front costs one extra
+    /// guarded retry, then it is quiet.</para>
     /// <para>The hook, the timer and the foreground read are supplied by the
     /// caller, so the decision (armed, which window, the edge, once) is
     /// tested without any of them.</para>
@@ -59,6 +72,9 @@ namespace Radios
         private IDisposable? _hook;
         private IDisposable? _poll;
         private bool _shellWasInFront;
+        private bool _closed;
+        private ConnectBriefing? _followed;
+        private Action? _onEnded;
 
         /// <param name="install">Installs a foreground-change listener and returns what removes it; null when it could not.
         /// The fast path; the poll does not depend on it.</param>
@@ -82,16 +98,22 @@ namespace Radios
         /// <summary>Start watching, if not already. Call while the sentence is owed.</summary>
         public void Arm()
         {
-            if (_armed) return;
+            if (_armed || _closed) return;
             _armed = true;
-            _shellWasInFront = ShellInFront(SafeRead());
+            // Repair 6: the edge starts from "not in front", whatever is in
+            // front now. The landing that armed this read the foreground a
+            // moment ago and found it elsewhere (or waited for something else);
+            // a return in between, with no event, would otherwise be taken as
+            // the starting state and never seen as a return.
+            _shellWasInFront = false;
+            bool inFrontNow = ShellInFront(SafeRead());
             try { _hook = _install(ForegroundChanged); }
             catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: could not listen for the foreground: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
             try { _poll = _startPoll(Poll); }
             catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: could not start sampling the foreground: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
             Tracing.TraceLine(
                 "ForegroundReturnWatch: listening for Home's window to come back to the front"
-                + $" (event {(_hook != null ? "on" : "unavailable")}, sampling every {PollMs} ms {(_poll != null ? "on" : "unavailable")}; Home's window {(_shellWasInFront ? "is" : "is not")} in front now)",
+                + $" (event {(_hook != null ? "on" : "unavailable")}, sampling every {PollMs} ms {(_poll != null ? "on" : "unavailable")}; Home's window {(inFrontNow ? "is" : "is not")} in front now)",
                 System.Diagnostics.TraceLevel.Info);
         }
 
@@ -108,6 +130,70 @@ namespace Radios
             catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: stopping the sampling threw: " + ex.Message, System.Diagnostics.TraceLevel.Warning); }
             try { hook?.Dispose(); }
             catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: removing the listener threw: " + ex.Message, System.Diagnostics.TraceLevel.Warning); }
+        }
+
+        /// <summary>
+        /// Stop watching because the sentence it waited for is gone; traced so
+        /// a trace shows why it stopped. Nothing when it was not watching.
+        /// </summary>
+        public void Retire(string why)
+        {
+            if (!_armed) return;
+            Disarm();
+            Tracing.TraceLine($"ForegroundReturnWatch: stopped - {why}", System.Diagnostics.TraceLevel.Info);
+        }
+
+        /// <summary>
+        /// Stop the moment <paramref name="briefing"/>'s carried ending stops
+        /// existing, by any route (<see cref="ConnectBriefing.CarriedEnded"/>).
+        /// That event is raised on whatever thread ended it, so the stop is
+        /// handed to <paramref name="onOwnerThread"/>, which runs it on the
+        /// thread that installed the listener and the timer. When it runs, the
+        /// watch stops only if nothing is carried then: a newer attempt's
+        /// sentence carried in between keeps it.
+        /// </summary>
+        public void Follow(ConnectBriefing briefing, Action<Action> onOwnerThread)
+        {
+            if (briefing == null) throw new ArgumentNullException(nameof(briefing));
+            if (onOwnerThread == null) throw new ArgumentNullException(nameof(onOwnerThread));
+            Unfollow();
+            if (_closed) return;
+            _followed = briefing;
+            _onEnded = () => onOwnerThread(() =>
+            {
+                if (_closed || !_armed) return;
+                if (briefing.CarriedState == ConnectBriefing.CarriedEndingState.None)
+                    Retire("the sentence it waited for is gone (said, dropped at a door, replaced by a new attempt, or outlived by a connect)");
+            });
+            briefing.CarriedEnded += _onEnded;
+        }
+
+        private void Unfollow()
+        {
+            var followed = _followed;
+            var onEnded = _onEnded;
+            _followed = null;
+            _onEnded = null;
+            if (followed != null && onEnded != null) followed.CarriedEnded -= onEnded;
+        }
+
+        /// <summary>True once <see cref="Close"/> has run; it never watches again.</summary>
+        public bool Closed => _closed;
+
+        /// <summary>
+        /// The application is closing: stop, stop following the briefing, and
+        /// refuse every later <see cref="Arm"/>, so a retry already posted to
+        /// the shell's thread cannot start it again. Call on the owning thread.
+        /// </summary>
+        public void Close()
+        {
+            if (_closed) return;
+            _closed = true;
+            bool wasArmed = _armed;
+            Disarm();
+            Unfollow();
+            Tracing.TraceLine($"ForegroundReturnWatch: closed for shutdown{(wasArmed ? " while a sentence was still owed" : "")}",
+                System.Diagnostics.TraceLevel.Info);
         }
 
         /// <summary>The fast path: Windows reported the foreground window changed to <paramref name="window"/>.</summary>
@@ -153,7 +239,7 @@ namespace Radios
         }
 
         /// <inheritdoc/>
-        public void Dispose() => Disarm();
+        public void Dispose() => Close();
 
         /// <summary>
         /// The real listener: EVENT_SYSTEM_FOREGROUND, out of context, every
@@ -178,12 +264,14 @@ namespace Radios
             private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
                 WinEventProc proc, uint idProcess, uint idThread, uint flags);
 
-            [DllImport("user32.dll")]
+            [DllImport("user32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
             private static extern bool UnhookWinEvent(IntPtr hook);
 
             // Held in a field: the native side keeps only a function pointer,
             // and a collected delegate would crash the next callback.
             private readonly WinEventProc _proc;
+            private static readonly System.Collections.Generic.List<SystemForegroundHook> s_unremoved = new();
             private IntPtr _handle;
 
             internal SystemForegroundHook(Action<IntPtr> onForeground)
@@ -202,7 +290,14 @@ namespace Radios
             {
                 var handle = _handle;
                 _handle = IntPtr.Zero;
-                if (handle != IntPtr.Zero) UnhookWinEvent(handle);
+                if (handle == IntPtr.Zero) return;
+                if (UnhookWinEvent(handle)) return;
+                int error = Marshal.GetLastWin32Error();
+                // The system may still call the listener, so its delegate must
+                // outlive this object: kept for the life of the process.
+                lock (s_unremoved) s_unremoved.Add(this);
+                Tracing.TraceLine($"ForegroundReturnWatch: UnhookWinEvent failed (error {error}); the listener is kept alive for the rest of the session, so a late callback is safe and, with the watch stopped, does nothing",
+                    System.Diagnostics.TraceLevel.Error);
             }
         }
     }

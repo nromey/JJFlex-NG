@@ -424,6 +424,11 @@ namespace Radios.Tests
             public int Installs, Removals, PollStarts, PollStops;
             public readonly List<CarriedLanding.Result> Results = new();
             public readonly ForegroundReturnWatch Watch;
+            /// <summary>Retries posted to the shell's thread and not yet run, when <see cref="Post"/> is set.</summary>
+            public readonly Queue<Action> Posted = new();
+            public bool Post;
+            /// <summary>Runs between the landing's floor read and the watch's arming.</summary>
+            public Action? BetweenReadAndArm;
             private readonly ConnectBriefing _b;
 
             public WatchRig(ConnectBriefing b)
@@ -434,17 +439,36 @@ namespace Radios.Tests
                     t => { PollStarts++; Tick = t; return new Removal(() => { PollStops++; Tick = null; }); },
                     () => Foreground,
                     w => w == Shell,
-                    () => Landing("once Home's window had the foreground back"));
+                    () =>
+                    {
+                        if (Post) Posted.Enqueue(() => Landing("once Home's window had the foreground back"));
+                        else Landing("once Home's window had the foreground back");
+                    });
+                Watch.Follow(b, a => a());   // the owner thread is this one
             }
 
+            /// <summary>As MainWindow.SayCarriedAtConfirmedLanding does, closing gate first.</summary>
             public CarriedLanding.Result Landing(string by)
             {
+                if (Watch.Closed) { Results.Add(CarriedLanding.Result.Nothing); return CarriedLanding.Result.Nothing; }
                 var r = CarriedLanding.TrySay(_b,
                     () => HomesFloor with { Foreground = Foreground == Shell ? CarriedLanding.Front.Shell : CarriedLanding.Front.Elsewhere },
                     () => true, by);
                 Results.Add(r);
+                BetweenReadAndArm?.Invoke();
                 if (r == CarriedLanding.Result.Waiting) Watch.Arm(); else Watch.Disarm();
                 return r;
+            }
+
+            public void RunPosted() { while (Posted.Count > 0) Posted.Dequeue()(); }
+
+            public void AssertStopped()
+            {
+                Assert.False(Watch.Armed);
+                Assert.Equal(PollStarts, PollStops);
+                Assert.Equal(Installs, Removals);
+                Assert.Null(Tick);
+                Assert.Null(Listener);
             }
         }
 
@@ -526,34 +550,152 @@ namespace Radios.Tests
                 () => fg, w => w == WatchRig.Shell, () => retries++);
             watch.Arm();                                                // armed with Home already in front
             for (int i = 0; i < 10; i++) tick!();
-            Assert.Equal(0, retries);
+            Assert.Equal(1, retries);                                   // the first sample counts (repair 6), then quiet
             fg = WatchRig.Notepad; tick!(); tick!();
-            Assert.Equal(0, retries);
-            fg = WatchRig.Shell; tick!(); tick!(); tick!();
             Assert.Equal(1, retries);
+            fg = WatchRig.Shell; tick!(); tick!(); tick!();
+            Assert.Equal(2, retries);
             fg = IntPtr.Zero; tick!();                                  // a hand-over in progress
             fg = WatchRig.Shell; tick!();
-            Assert.Equal(2, retries);
+            Assert.Equal(3, retries);
             watch.Disarm();
             Assert.Null(tick);
         }
 
-        /// <summary>A sentence a door dropped while the watch listened: the next
-        /// return finds nothing, says nothing, and stops the watch.</summary>
+        /// <summary>A sentence a door dropped while the watch listened: the watch
+        /// stops at once (repair 6; it used to wait for the next return), and a
+        /// return afterwards says nothing.</summary>
         [Fact]
-        public void A_sentence_dropped_while_listening_stops_the_watch_at_the_next_return()
+        public void A_sentence_dropped_while_listening_stops_the_watch_at_once()
         {
             var b = New();
             var rig = new WatchRig(b);
             CancelledAndGone(b);
             rig.Landing("ahead of Home's arrival");
+            Assert.True(rig.Watch.Armed);
             CarriedLanding.BeginConnectFlow(new ConnectQuietScope(), b, door: true);
+            rig.AssertStopped();                                         // at once: no sample, no return needed (repair 6)
             rig.Foreground = WatchRig.Shell;
+            Assert.Null(rig.Tick);
+            Assert.Empty(_spoken);
+        }
+
+        /// <summary>
+        /// Codex's recheck of 259907a88: the watch outlived its sentence. Every
+        /// way the carried ending stops existing other than being said now stops
+        /// the listener and the timer at once, with the operator still in
+        /// Notepad and no foreground change at all: a door, a new attempt, a
+        /// settled connect, and a successful next connect (a new attempt, then
+        /// its settle).
+        /// </summary>
+        [Theory]
+        [InlineData("door")]
+        [InlineData("attempt")]
+        [InlineData("settle")]
+        [InlineData("next connect")]
+        public void Every_way_the_sentence_ends_stops_the_watch_at_once_with_no_return(string route)
+        {
+            var b = New();
+            var rig = new WatchRig(b);
+            CancelledAndGone(b);
+            rig.Landing("ahead of Home's arrival");                     // the operator is in Notepad
+            Assert.True(rig.Watch.Armed);
+            for (int i = 0; i < 5; i++) rig.Tick!();
+
+            switch (route)
+            {
+                case "door": CarriedLanding.BeginConnectFlow(new ConnectQuietScope(), b, door: true); break;
+                case "attempt": b.BeginAttempt(new object()); break;
+                case "settle": b.RadioChosen(); b.Settle("Connected to FLEX-8600, local network.", null); break;
+                case "next connect": b.BeginAttempt(new object()); b.RadioChosen(); b.Settle("Connected to FLEX-8600, local network.", null); break;
+            }
+
+            Assert.Equal(ConnectBriefing.CarriedEndingState.None, b.CarriedState);
+            rig.AssertStopped();
+            Assert.DoesNotContain(Cancelled, Texts);
+            rig.Foreground = WatchRig.Shell;                            // and a later return finds nothing armed
+            rig.Listener?.Invoke(WatchRig.Shell);
+            Assert.DoesNotContain(Cancelled, Texts);
+            Assert.Equal(1, rig.PollStarts);
+        }
+
+        /// <summary>A newer attempt's sentence carried before the stop runs on
+        /// the shell's thread keeps the watch: it stops only when nothing is
+        /// carried by then.</summary>
+        [Fact]
+        public void A_stop_that_runs_after_a_newer_sentence_was_carried_keeps_the_watch()
+        {
+            var b = New();
+            var stops = new Queue<Action>();
+            int retries = 0;
+            Action? tick = null;
+            var watch = new ForegroundReturnWatch(
+                l => null,
+                t => { tick = t; return new Removal(() => tick = null); },
+                () => WatchRig.Notepad, w => w == WatchRig.Shell, () => retries++);
+            watch.Follow(b, stops.Enqueue);                             // posted, as from another thread
+            CancelledAndGone(b);
+            watch.Arm();
+            var newer = new object();
+            b.BeginAttempt(newer);                                      // the old one ends; the stop is posted
+            Assert.True(Carry(b, newer));                               // and a newer sentence is carried first
+            while (stops.Count > 0) stops.Dequeue()();
+            Assert.True(watch.Armed);
+            Assert.NotNull(tick);
+        }
+
+        /// <summary>
+        /// Codex's recheck of 259907a88, the narrow one: the landing reads the
+        /// foreground (Notepad) and waits, and the operator is back in Home
+        /// before the watch's first sample, with no event at all. The first
+        /// sample counts, so the sentence is said, once.
+        /// </summary>
+        [Fact]
+        public void A_return_between_the_landings_read_and_the_arming_is_not_lost()
+        {
+            var b = New();
+            var rig = new WatchRig(b);
+            CancelledAndGone(b);
+            rig.BetweenReadAndArm = () => rig.Foreground = WatchRig.Shell;
+            Assert.Equal(CarriedLanding.Result.Waiting, rig.Landing("ahead of Home's arrival"));
+            rig.BetweenReadAndArm = null;
+            Assert.True(rig.Watch.Armed);
+            Assert.Empty(_spoken);
+
             rig.Tick!();
+            Assert.Equal(new[] { Cancelled }, Texts);
+            rig.AssertStopped();
+        }
+
+        /// <summary>
+        /// Shutdown with a retry already posted: the watch is closed, the posted
+        /// retry runs afterwards and neither says the sentence nor starts the
+        /// watch again, and nothing later can arm it.
+        /// </summary>
+        [Fact]
+        public void Shutdown_with_a_retry_already_posted_says_nothing_and_never_watches_again()
+        {
+            var b = New();
+            var rig = new WatchRig(b) { Post = true };
+            CancelledAndGone(b);
+            rig.Landing("ahead of Home's arrival");
+            Assert.True(rig.Watch.Armed);
+            rig.Foreground = WatchRig.Shell;
+            rig.Tick!();                                                 // the return is seen; the retry is posted
+            Assert.Single(rig.Posted);
+
+            rig.Watch.Close();                                           // the shutdown is accepted
+            rig.AssertStopped();
+            rig.RunPosted();                                             // the posted retry runs during teardown
             Assert.Empty(_spoken);
             Assert.False(rig.Watch.Armed);
-            Assert.Equal(1, rig.PollStops);
-            Assert.Equal(1, rig.Removals);
+            Assert.Equal(1, rig.PollStarts);
+
+            rig.Watch.Arm();                                             // and nothing can start it again
+            Assert.False(rig.Watch.Armed);
+            Assert.Equal(1, rig.PollStarts);
+            b.BeginAttempt(new object());                                // nor does it follow the briefing any more
+            Assert.True(rig.Watch.Closed);
         }
 
         [Fact]
@@ -844,12 +986,12 @@ namespace Radios.Tests
             Assert.True(landable > 0 && post > landable && say > post, "the window's going is handed to the shell's thread, to the guarded landing");
 
             int focus = ctor.IndexOf("IsKeyboardFocusWithinChanged += (s, e) =>", StringComparison.Ordinal);
-            int owed = ctor.IndexOf("if (e.NewValue is true && _carriedLandingOwed)", focus, StringComparison.Ordinal);
+            int owed = ctor.IndexOf("if (e.NewValue is true && CarriedLandingOwed)", focus, StringComparison.Ordinal);
             int sayF = ctor.IndexOf("SayCarriedAtConfirmedLanding(", owed, StringComparison.Ordinal);
             Assert.True(focus > 0 && owed > focus && sayF > owed);
 
             string came = Member(main, "public void ShellCameToTheFront()", "\n    }");
-            int owedFront = came.IndexOf("if (!_carriedLandingOwed) return;", StringComparison.Ordinal);
+            int owedFront = came.IndexOf("if (!CarriedLandingOwed) return;", StringComparison.Ordinal);
             int postFront = came.IndexOf("Dispatcher.BeginInvoke(DispatcherPriority.Background,", owedFront, StringComparison.Ordinal);
             int sayFront = came.IndexOf("SayCarriedAtConfirmedLanding(", postFront, StringComparison.Ordinal);
             Assert.True(owedFront > 0 && postFront > owedFront && sayFront > postFront);
@@ -876,16 +1018,49 @@ namespace Radios.Tests
             int sayWatch = ctor.IndexOf("SayCarriedAtConfirmedLanding(\"once Home's window had the foreground back\")", isShell, StringComparison.Ordinal);
             Assert.True(watchAt > 0 && real > watchAt && isShell > real && sayWatch > isShell);
             string guardedLanding = Member(main, "private bool SayCarriedAtConfirmedLanding(string by)", "\n    }");
-            int owedSet = guardedLanding.IndexOf("_carriedLandingOwed = result == Radios.CarriedLanding.Result.Waiting;", StringComparison.Ordinal);
-            int arm = guardedLanding.IndexOf("if (_carriedLandingOwed) _foregroundReturn?.Arm();", owedSet, StringComparison.Ordinal);
+            int closedGate = guardedLanding.IndexOf("if (_carriedLandingClosed) return false;", StringComparison.Ordinal);
+            int trySay = guardedLanding.IndexOf("Radios.CarriedLanding.TrySay(", StringComparison.Ordinal);
+            int arm = guardedLanding.IndexOf("if (result == Radios.CarriedLanding.Result.Waiting) _foregroundReturn?.Arm();", trySay, StringComparison.Ordinal);
             int disarm = guardedLanding.IndexOf("else _foregroundReturn?.Disarm();", arm, StringComparison.Ordinal);
-            Assert.True(owedSet > 0 && arm > owedSet && disarm > arm, "listening exactly while a sentence is owed");
+            Assert.True(closedGate >= 0 && trySay > closedGate, "a closing shell says and arms nothing, before any landing check (repair 6)");
+            Assert.True(trySay > 0 && arm > trySay && disarm > arm, "listening exactly while a sentence is owed");
+            Assert.Contains("private bool CarriedLandingOwed => _foregroundReturn?.Armed == true;", main, StringComparison.Ordinal);
+            Assert.DoesNotContain("private bool _carriedLandingOwed", main, StringComparison.Ordinal);   // one truth, not a copy
+
+            // Repair 6: the watch follows the briefing, on this thread, and closes with the application.
+            int follow = ctor.IndexOf("_foregroundReturn.Follow(Radios.ConnectBriefing.Current, RunOnThisThread);", watchAt, StringComparison.Ordinal);
+            Assert.True(follow > watchAt, "the watch stops when the sentence ends by any route");
+            string onThread = Member(main, "private void RunOnThisThread(Action action)", "\n    }");
+            Assert.Contains("if (Dispatcher.CheckAccess()) action();", onThread, StringComparison.Ordinal);
+            Assert.Contains("else Dispatcher.BeginInvoke(DispatcherPriority.Normal, action);", onThread, StringComparison.Ordinal);
+            string closeLanding = Member(main, "public void CloseCarriedLanding(string why)", "\n    }");
+            int once = closeLanding.IndexOf("if (_carriedLandingClosed) return;", StringComparison.Ordinal);
+            int mark = closeLanding.IndexOf("_carriedLandingClosed = true;", once, StringComparison.Ordinal);
+            int closeWatch = closeLanding.IndexOf("_foregroundReturn?.Close();", mark, StringComparison.Ordinal);
+            Assert.True(once >= 0 && mark > once && closeWatch > mark);
+            string shutdown = Member(main, "public bool RequestShutdown()", "\n    }");
+            int accepted = shutdown.IndexOf("_isClosing = true;", StringComparison.Ordinal);
+            int closeAtShutdown = shutdown.IndexOf("CloseCarriedLanding(", accepted, StringComparison.Ordinal);
+            Assert.True(accepted > 0 && closeAtShutdown > accepted, "closed once the shutdown is accepted, not before");
+            string formClosing = Member(bridge, "Protected Overrides Sub OnFormClosing(e As FormClosingEventArgs)", "\n    End Sub");
+            int refused = formClosing.IndexOf("e.Cancel = True", StringComparison.Ordinal);
+            int closeAtForm = formClosing.IndexOf("WpfContent.CloseCarriedLanding(", StringComparison.Ordinal);
+            Assert.True(refused > 0 && closeAtForm > refused, "the shell's accepted close also closes it");
             string shellWindow = Member(main, "private bool IsShellWindow(IntPtr window)", "\n    }");
             Assert.Contains("ForegroundProbe.GetAncestor(window, ForegroundProbe.GA_ROOT) == shell", shellWindow, StringComparison.Ordinal);
             string watchSrc = CsCode(Read(Path.Combine("Radios", "ForegroundReturnWatch.cs")));
             Assert.Contains("private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;", watchSrc, StringComparison.Ordinal);
             Assert.Contains("SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _proc, 0, 0, WINEVENT_OUTOFCONTEXT)", watchSrc, StringComparison.Ordinal);
             Assert.DoesNotContain("SKIPOWNPROCESS", watchSrc, StringComparison.Ordinal);   // the return to OUR window is the event
+            Assert.Contains("if (UnhookWinEvent(handle)) return;", watchSrc, StringComparison.Ordinal);   // a failed removal is traced, and its delegate kept alive
+            Assert.Contains("lock (s_unremoved) s_unremoved.Add(this);", watchSrc, StringComparison.Ordinal);
+
+            // The briefing raises the end of a carried ending from the one place it is cleared.
+            string briefingSrc = CsCode(Read(Path.Combine("Radios", "ConnectBriefing.cs")));
+            Assert.Equal(1, Count(briefingSrc, "_carried = null;"));
+            Assert.Equal(1, Count(briefingSrc, "RaiseCarriedEndedLocked();"));
+            string take = Member(briefingSrc, "private CarriedEnding? TakeCarriedLocked()", "\n        }");
+            Assert.Contains("if (carried != null) RaiseCarriedEndedLocked();", take, StringComparison.Ordinal);
 
             // The door: every begin goes through the one helper the behaviour tests drive.
             string begin = Member(main, "internal void BeginConnectFlowQuiet(string reason, bool door = false)", "\n    }");
@@ -895,6 +1070,13 @@ namespace Radios.Tests
         }
 
         // ------------------------------------------------------------------
+
+        private static int Count(string text, string what)
+        {
+            int n = 0;
+            for (int at = text.IndexOf(what, StringComparison.Ordinal); at >= 0; at = text.IndexOf(what, at + what.Length, StringComparison.Ordinal)) n++;
+            return n;
+        }
 
         private static string Read(string relative) =>
             File.ReadAllText(Path.Combine(CaptureMeterSetTests.RepoRoot(), relative)).Replace("\r\n", "\n");

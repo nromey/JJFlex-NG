@@ -132,7 +132,7 @@ public partial class MainWindow : UserControl
                 SayCarriedAtConfirmedLanding("once its Connecting window was gone")));
         IsKeyboardFocusWithinChanged += (s, e) =>
         {
-            if (e.NewValue is true && _carriedLandingOwed)
+            if (e.NewValue is true && CarriedLandingOwed)
                 Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                     SayCarriedAtConfirmedLanding("once keyboard focus came back to Home")));
         };
@@ -149,6 +149,9 @@ public partial class MainWindow : UserControl
             IsShellWindow,
             () => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                 SayCarriedAtConfirmedLanding("once Home's window had the foreground back"))));
+        // Repair 6: and it stops the moment the sentence stops existing, by any
+        // route, with no foreground change needed.
+        _foregroundReturn.Follow(Radios.ConnectBriefing.Current, RunOnThisThread);
 
         // Sprint 42 Track D (#395): the frequency display asks before speaking
         // its focus-landing prefix. During a connect the activation churn
@@ -877,6 +880,7 @@ public partial class MainWindow : UserControl
         }
 
         _isClosing = true;
+        CloseCarriedLanding("the application is shutting down");   // #1453 repair 6
 
         try
         {
@@ -2458,7 +2462,39 @@ public partial class MainWindow : UserControl
     /// (<see cref="ShellCameToTheFront"/>), or its window really getting the
     /// foreground back (<see cref="_foregroundReturn"/>) tries again (#1453).
     /// </summary>
-    private bool _carriedLandingOwed;
+    /// <remarks>
+    /// Repair 6: this IS the watch being armed, not a copy of it, so the watch
+    /// stopping when the sentence ends by another route
+    /// (<see cref="Radios.ForegroundReturnWatch.Follow"/>) also ends the owing.
+    /// </remarks>
+    private bool CarriedLandingOwed => _foregroundReturn?.Armed == true;
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on this window's thread: now when already
+    /// on it, otherwise posted (#1453, repair 6).
+    /// </summary>
+    private void RunOnThisThread(Action action)
+    {
+        if (Dispatcher.CheckAccess()) action();
+        else Dispatcher.BeginInvoke(DispatcherPriority.Normal, action);
+    }
+
+    /// <summary>
+    /// The application is closing (#1453, repair 6): the foreground watch is
+    /// stopped for good, and every later attempt to say the carried sentence,
+    /// including a retry already posted to this thread, is refused. Called
+    /// from an accepted <see cref="RequestShutdown"/> and from the shell's
+    /// accepted close; the second call does nothing.
+    /// </summary>
+    public void CloseCarriedLanding(string why)
+    {
+        if (_carriedLandingClosed) return;
+        _carriedLandingClosed = true;
+        Tracing.TraceLine($"CarriedLanding: closed - {why}; nothing more is said or watched for", TraceLevel.Info);
+        _foregroundReturn?.Close();
+    }
+
+    private bool _carriedLandingClosed;
 
     /// <summary>
     /// The shell's window has been activated (called by the WinForms shell
@@ -2479,7 +2515,7 @@ public partial class MainWindow : UserControl
     /// </remarks>
     public void ShellCameToTheFront()
     {
-        if (!_carriedLandingOwed) return;
+        if (!CarriedLandingOwed) return;
         Dispatcher.BeginInvoke(DispatcherPriority.Background,
             new Action(() => SayCarriedAtConfirmedLanding("once Home's window came back to the front")));
     }
@@ -2530,14 +2566,14 @@ public partial class MainWindow : UserControl
     /// </remarks>
     private bool SayCarriedAtConfirmedLanding(string by)
     {
+        if (_carriedLandingClosed) return false;   // repair 6: closing; a posted retry says nothing and arms nothing
         var result = Radios.CarriedLanding.TrySay(
             Radios.ConnectBriefing.Current,
             () => new Radios.CarriedLanding.Floor(_homeWelcomed, _connectQuiet.IsQuiet,
                 _advisorySequenceActive, ForegroundForTheCarriedSentence()),
             LandFocusInHomeForTheCarriedSentence,
             by);
-        _carriedLandingOwed = result == Radios.CarriedLanding.Result.Waiting;
-        if (_carriedLandingOwed) _foregroundReturn?.Arm();
+        if (result == Radios.CarriedLanding.Result.Waiting) _foregroundReturn?.Arm();
         else _foregroundReturn?.Disarm();
         return result == Radios.CarriedLanding.Result.Said;
     }
