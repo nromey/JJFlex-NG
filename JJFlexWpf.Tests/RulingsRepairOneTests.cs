@@ -71,7 +71,15 @@ public sealed class RulingsRepairOneTests
         }
         long Measure(int frames)
         {
-            Run(5); // first frames size the scratch buffers
+            // The first frames size the scratch buffers. Run past 400 ms too
+            // (40 frames of 10 ms): the room floor's first block ends there with
+            // an in-place Array.Sort of doubles, and the FIRST such sort in a
+            // process makes the runtime's sort helper once, 24 bytes. With 5
+            // frames this test passed only when an earlier test in the same
+            // process had sorted doubles, and failed alone (tuning merge, repair
+            // 1, 2026-12-20). Once per process is not per buffer, which is what
+            // #1149 forbids, and every later block sorts without allocating.
+            Run(45);
             long before = GC.GetAllocatedBytesForCurrentThread();
             Run(frames);
             return GC.GetAllocatedBytesForCurrentThread() - before;
