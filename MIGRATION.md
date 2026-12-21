@@ -31,6 +31,10 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     structural edit to vendor files for warning hygiene alone, and the trade
     wants a decision rather than a drive-by. The equivalent references in our
     own projects were removed on 2026-08-17.
+    **Superseded 2026-12-21 by item 36**, which deletes those four references
+    and also removes QRCoder, QRCoder.Xaml, RestSharp and Nito.AsyncEx with
+    their only users. Of this item's bumps only Newtonsoft.Json and
+    AsyncAwaitBestPractices remain to re-apply.
 
 11. **Public accessor for the meter list (applied 2026-08-19, Sprint 32 Track
     A)**: in `FlexLib_API/FlexLib/Radio.cs`, next to `FindMeterByName`, keep the
@@ -1213,6 +1217,41 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       three histories).
     - **When it could be removed.** If FlexLib offers a conditional write asked
       at the moment of writing, with its outcome told to the sender.
+
+36. **Redundant and dead-wood packages removed from the vendor tree
+    (2026-12-21, ruled by Noel 06:31 and 06:53: "Let's remove the redundant
+    packages in flexlib as a trackable patch")**. A fresh vendor drop brings all of
+    these back, so re-apply every part. Each project-file and source edit carries a
+    `JJFlex patch, MIGRATION.md item 36` marker.
+    - **Delete four references the shared framework already supplies** (the six
+      `NU1510` warnings): `System.Collections.Immutable` in `FlexLib/FlexLib.csproj`
+      and `UiWpfFramework/UiWpfFramework.csproj`; `System.ValueTuple` in
+      `UiWpfFramework.csproj` and `Util/Util.csproj`; `System.Text.Json` and
+      `System.Runtime.CompilerServices.Unsafe` in `Util.csproj`.
+    - **Exclude FlexRadio's store API client and drop its two packages.**
+      `Util/Util.csproj` gains `<Compile Remove="BigCommerce.cs" />` (beside the
+      existing `BindingProxy.cs` exclusion) and loses `RestSharp` and `Nito.AsyncEx`.
+      `BigCommerce.cs` was their only user, and nothing references it.
+    - **Exclude SmartSDR's push-notification renderer and drop QRCoder.**
+      `UiWpfFramework/UiWpfFramework.csproj` gains
+      `<Compile Remove="Utils\ContentBlocksToFlowDocument.cs" />` and loses
+      `QRCoder` and `QRCoder.Xaml`. In `UiWpfFramework/Utils/ValueConverters.cs`,
+      the two `using QRCoder` lines and the `UrlToQrConverter` class sit inside
+      `#if JJFLEX_KEEP_QR`, which nothing defines. The renderer was the converter's
+      only user, and nothing in JJ Flexible references the renderer.
+    - **How the absence was established**, 2026-12-21 on main `7c69f3e3a`: `git grep`
+      over `*.cs`, `*.vb`, `*.xaml` and project files finds `Nito.` and `RestSharp`
+      only in `BigCommerce.cs`, QRCoder only in `ValueConverters.cs`, and
+      `BigCommerce`, `ContentBlocksToFlowDocument` and `UrlToQr` nowhere outside
+      their own files and each other (control: `Netify`, kept, is found in
+      `SmartSDRNetwork.cs`).
+    - **On the next drop**, re-run that search before re-applying: if FlexRadio has
+      started calling any of these from code we build, keep that package and drop
+      that part of the patch.
+    - **What it removes from the shipped output:** eleven DLLs, about 630 KB
+      (QRCoder, QRCoder.Xaml, RestSharp and eight `Nito.*`), plus QRCoder's
+      transitive `System.Drawing.Common` 6.0.0 and `Microsoft.Win32.SystemEvents`
+      6.0.0 in Util and Vita.
 
 ## Other vendored trees — NOT FlexLib, but they carry patches too
 

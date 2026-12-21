@@ -20,8 +20,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+#if JJFLEX_KEEP_QR // JJFlex patch, MIGRATION.md item 36: the QR converter's only user is excluded from the build
 using QRCoder;
 using QRCoder.Xaml;
+#endif
 
 namespace Flex.UiWpfFramework.Utils
 {
@@ -441,6 +443,7 @@ namespace Flex.UiWpfFramework.Utils
         }
     }
     
+#if JJFLEX_KEEP_QR // JJFlex patch, MIGRATION.md item 36
     public class UrlToQrConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -464,6 +467,7 @@ namespace Flex.UiWpfFramework.Utils
         }
 
     }
+#endif // JJFlex patch, MIGRATION.md item 36
 
     public class MillisecondsToRoundedSecondsConverter : IValueConverter
     {

@@ -41,14 +41,12 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Netify" Version="1.1.1" />
-    <PackageReference Include="Nito.AsyncEx" Version="5.1.2" />
-    <PackageReference Include="RestSharp" Version="114.0.0" />
-    <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.0" />
-    <PackageReference Include="System.Text.Json" Version="9.0.0" />
-    <PackageReference Include="System.ValueTuple" Version="4.5.0" />
   </ItemGroup>
   <ItemGroup>
     <Compile Remove="BindingProxy.cs" />
+    <!-- JJFlex patch, MIGRATION.md item 36: FlexRadio's store API client is referenced by nothing, and it
+         is the only user of RestSharp and Nito.AsyncEx. -->
+    <Compile Remove="BigCommerce.cs" />
     <Compile Remove="obj\x86\Debug\.NETFramework,Version=v4.6.2.AssemblyAttributes.cs" />
     <Compile Remove="obj\x86\Debug\net462\.NETFramework,Version=v4.6.2.AssemblyAttributes.cs" />
     <Compile Remove="obj\x86\Debug\net462\Util.AssemblyInfo.cs" />
