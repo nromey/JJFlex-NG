@@ -2304,13 +2304,14 @@ public partial class MainWindow : UserControl
         // settled place the operator is, and neither of its
         // self-announcements may speak.
         Radios.ConnectBriefing.Current.FlowBegan();
-        var kind = _connectQuiet.Begin(door);
+        // #1453: at a door the operator has asked to connect again, so an
+        // earlier cancel's sentence is history, said or not, and its attempt is
+        // retired so a late one is refused. At EVERY door, not only a fresh
+        // scope (repair 3): see Radios.CarriedLanding.BeginConnectFlow.
+        var kind = Radios.CarriedLanding.BeginConnectFlow(_connectQuiet, Radios.ConnectBriefing.Current, door);
         if (kind == Radios.ConnectQuietScope.BeginKind.Fresh)
         {
             Tracing.TraceLine($"ConnectQuiet: begin ({reason})", TraceLevel.Info);
-            // #1453: the operator has asked to connect again, so an earlier
-            // cancel's sentence is history, whether or not it was said.
-            if (door) Radios.ConnectBriefing.Current.DropCarried("a new connect flow began at its door");
         }
         else
         {
@@ -2440,19 +2441,58 @@ public partial class MainWindow : UserControl
 
     /// <summary>
     /// A landing wanted to say a cancelled connect's sentence and could not
-    /// yet. Focus coming back to Home tries again (#1453).
+    /// yet. Focus coming back to Home, or Home's window coming back to the
+    /// front (<see cref="ShellCameToTheFront"/>), tries again (#1453).
     /// </summary>
     private bool _carriedLandingOwed;
+
+    /// <summary>
+    /// The shell's window has been activated (called by the WinForms shell
+    /// from its WM_ACTIVATE). If a cancelled connect's sentence is owed
+    /// because the operator was in another program, this is them coming back,
+    /// and the guarded landing is tried again (#1453, repair 3). Nothing
+    /// happens when nothing is owed.
+    /// </summary>
+    /// <remarks>
+    /// Keyboard focus coming back into Home is not enough on its own: while
+    /// the operator is in another program, WPF can still report focus within
+    /// Home, and then no focus change is raised on their return.
+    /// </remarks>
+    public void ShellCameToTheFront()
+    {
+        if (!_carriedLandingOwed) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background,
+            new Action(() => SayCarriedAtConfirmedLanding("once Home's window came back to the front")));
+    }
+
+    /// <summary>
+    /// Which window holds the foreground, POSITIVELY (#1453, repair 3): the
+    /// shell, another window of ours, or anything else. The carried sentence
+    /// is said only in the first; see <see cref="Radios.CarriedLanding"/>.
+    /// </summary>
+    private Radios.CarriedLanding.Front ForegroundForTheCarriedSentence()
+    {
+        var fg = ForegroundProbe.GetForegroundWindow();
+        var shell = ShellHandle();
+        if (fg == IntPtr.Zero || shell == IntPtr.Zero) return Radios.CarriedLanding.Front.Elsewhere;
+        if (fg == shell) return Radios.CarriedLanding.Front.Shell;
+        ForegroundProbe.GetWindowThreadProcessId(fg, out uint pid);
+        return pid == (uint)Environment.ProcessId
+            ? Radios.CarriedLanding.Front.AnotherOwnWindow
+            : Radios.CarriedLanding.Front.Elsewhere;
+    }
 
     /// <summary>
     /// Say a cancelled connect's carried sentence (#1453) if Home has really
     /// landed, through <see cref="Radios.CarriedLanding.TrySay"/>, which holds
     /// the checks and their order: the Connecting window that carried it is
-    /// gone, Home has been welcomed, no connect flow, startup notice or other
-    /// window of ours has the floor, and keyboard focus is in Home (repaired
-    /// here if it escaped, as the return-to-app landing does). Otherwise it
-    /// waits, and is tried again when the window is reported gone or focus
-    /// comes back to Home. True only when this call said it.
+    /// gone, Home has been welcomed, no connect flow or startup notice has the
+    /// floor, the shell itself holds the foreground (repair 3: positively, so
+    /// an operator who went to another program is left there), and keyboard
+    /// focus is in Home (moved there inside our own foreground window if it
+    /// escaped). Otherwise it waits, and is tried again when the window is
+    /// reported gone, focus comes back to Home, or Home's window comes back to
+    /// the front. True only when this call said it.
     /// </summary>
     /// <remarks>
     /// <para><b>The focus announcement (the 2026-12-20 bench at
@@ -2471,14 +2511,20 @@ public partial class MainWindow : UserControl
         var result = Radios.CarriedLanding.TrySay(
             Radios.ConnectBriefing.Current,
             () => new Radios.CarriedLanding.Floor(_homeWelcomed, _connectQuiet.IsQuiet,
-                _advisorySequenceActive, AnotherOwnWindowHasForeground()),
+                _advisorySequenceActive, ForegroundForTheCarriedSentence()),
             LandFocusInHomeForTheCarriedSentence,
             by);
         _carriedLandingOwed = result == Radios.CarriedLanding.Result.Waiting;
         return result == Radios.CarriedLanding.Result.Said;
     }
 
-    /// <summary>The return-to-app landing's focus repair, for the carried sentence: true when focus is in Home.</summary>
+    /// <summary>
+    /// Focus into Home for the carried sentence: true when focus is in Home.
+    /// Runs only once the shell already holds the foreground, so it moves
+    /// focus inside our own window and never asks for the foreground (repair
+    /// 3: the window-gone retry used to, and could take it from another
+    /// program the operator had chosen).
+    /// </summary>
     private bool LandFocusInHomeForTheCarriedSentence()
     {
         try
@@ -2487,7 +2533,6 @@ public partial class MainWindow : UserControl
             {
                 Radios.Speech.SpeechCancelWitness.Shared.Note(
                     Radios.Speech.SpeechCancelWitness.EventKind.OwnFocusReturn, "Home, for a cancelled connect's sentence");
-                Radios.WindowActivation.EnsureForeground(ShellHandle());
                 FocusHome();
             }
         }

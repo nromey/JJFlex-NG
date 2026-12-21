@@ -503,9 +503,11 @@ namespace Radios
         /// </summary>
         /// <returns>
         /// False, with nothing kept, when <paramref name="attempt"/> is not the
-        /// current attempt (<see cref="BeginAttempt"/>): its window's thread
-        /// ran late, and the ending describes an attempt the operator has
-        /// already left.
+        /// current attempt (<see cref="BeginAttempt"/>), or when no attempt is
+        /// current because a door or a settled connect retired it
+        /// (<see cref="DropCarried"/>, <see cref="Settle"/>): its window's
+        /// thread ran late, and the ending describes an attempt the operator
+        /// has already left.
         /// </returns>
         /// <remarks>
         /// <para><b>Measured 2026-12-20 at 18:41, with NVDA at IO level.</b>
@@ -642,14 +644,23 @@ namespace Radios
         /// <summary>
         /// A carried ending dropped, said or not: a new connect flow has begun
         /// at its door, so the ending it describes is history. One not yet
-        /// said is dropped; one already said is retired from the arbiter.
+        /// said is dropped; one already said is retired from the arbiter. The
+        /// current attempt is retired with it, so a late cancel published by an
+        /// earlier attempt's window after this is refused.
         /// </summary>
+        /// <remarks>
+        /// <b>Repair 3 (Codex's recheck of 6b6098303).</b> This dropped the
+        /// ending but kept the attempt, so the same attempt's window, publishing
+        /// late, was accepted after the door. Retiring the attempt here closes
+        /// that: nothing is current until the next window begins its own.
+        /// </remarks>
         public void DropCarried(string why)
         {
             CarriedEnding? unsaid;
             bool asserted;
             lock (_gate)
             {
+                _attempt = null;
                 unsaid = TakeCarriedLocked();
                 asserted = _asserted.Remove(SpeechSubject.ConnectCancelled);
             }
@@ -742,6 +753,7 @@ namespace Radios
                 // longer true, said or not (#1453).
                 staleCarried = TakeCarriedLocked();
                 cancelledAsserted = _asserted.Remove(SpeechSubject.ConnectCancelled);
+                _attempt = null;   // #1453 repair 3: a late cancel of any earlier attempt is refused from here
             }
             if (staleCarried != null || cancelledAsserted)
                 RetireCarried(staleCarried, "a radio has connected since");

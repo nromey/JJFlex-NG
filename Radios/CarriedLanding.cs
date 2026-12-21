@@ -25,6 +25,16 @@ namespace Radios
     /// has repaired it. Anything short of that is <see cref="Result.Waiting"/>,
     /// and the shell tries again on an event (the window reported gone, focus
     /// coming back to Home), never on a delay.</para>
+    /// <para><b>Repair 3: the shell must HOLD the foreground, positively.</b>
+    /// Codex's recheck of 6b6098303: the check was negative, "no other window
+    /// of ours is in front", and a foreign application in front passed it. A
+    /// late Escape during a slow Start, after the quiet scope's failsafe, lets
+    /// the operator Alt+Tab to another program while the attempt unwinds; the
+    /// Connecting window then rightly leaves that program in front
+    /// (<c>ConnectingForm.HandForegroundToOwner</c>), and the window-gone retry
+    /// would have pulled them back. Now anything but our shell in front is
+    /// <see cref="Result.Waiting"/>, the landing moves nothing, and the shell
+    /// tries again when its window comes back to the front.</para>
     /// <para>Lives in Radios, with the shell's facts passed in, so the decision
     /// and its order are tested without a window.</para>
     /// </remarks>
@@ -41,12 +51,23 @@ namespace Radios
             Said,
         }
 
+        /// <summary>Which window holds the foreground.</summary>
+        public enum Front
+        {
+            /// <summary>The shell, Home's own window: the only one the sentence may be said in.</summary>
+            Shell,
+            /// <summary>Another window of ours: a dialog, or the Connecting window still closing.</summary>
+            AnotherOwnWindow,
+            /// <summary>Another program, or no window at all: the operator is elsewhere, and is left there.</summary>
+            Elsewhere,
+        }
+
         /// <summary>The shell's state, read at the moment of the landing.</summary>
         /// <param name="HomeWelcomed">Home's welcome has run.</param>
         /// <param name="FlowOpen">A connect flow's quiet scope is open.</param>
         /// <param name="NoticeUp">A startup notice (an advisory, the callsign reminder) has the floor.</param>
-        /// <param name="AnotherOwnWindowForeground">A window of ours other than the shell holds the foreground.</param>
-        public readonly record struct Floor(bool HomeWelcomed, bool FlowOpen, bool NoticeUp, bool AnotherOwnWindowForeground);
+        /// <param name="Foreground">Which window holds the foreground; only <see cref="Front.Shell"/> lets it be said.</param>
+        public readonly record struct Floor(bool HomeWelcomed, bool FlowOpen, bool NoticeUp, Front Foreground);
 
         /// <summary>
         /// Why the carried sentence may not be said yet, in words for the trace;
@@ -59,8 +80,36 @@ namespace Radios
             : !floor.HomeWelcomed ? "Home has not been welcomed yet"
             : floor.FlowOpen ? "a connect flow is still open"
             : floor.NoticeUp ? "a startup notice has the floor"
-            : floor.AnotherOwnWindowForeground ? "another window of ours holds the foreground"
+            : floor.Foreground == Front.AnotherOwnWindow ? "another window of ours holds the foreground"
+            : floor.Foreground != Front.Shell ? "Home's window is not in front (another program, or none, is); said when the operator comes back"
             : null;
+
+        /// <summary>
+        /// A connect flow begins: the shell's whole begin, so the door's
+        /// retirement cannot be separated from it. At a DOOR (the menu's
+        /// connect command, the rescue page's Connect button) the operator has
+        /// asked to connect again, so a carried ending is dropped, one already
+        /// said is retired, and the attempt is retired so a late one is refused
+        /// (<see cref="ConnectBriefing.DropCarried"/>). Then the quiet scope
+        /// is entered.
+        /// </summary>
+        /// <remarks>
+        /// <b>At every door, fresh scope or not (repair 3).</b> Codex's recheck
+        /// of 6b6098303: a door's end only posts the scope's finish, at
+        /// Background priority, so a second door that arrives first finds the
+        /// scope still open and merely extends it, which also invalidates the
+        /// posted finish. Dropping only on a fresh scope missed exactly that
+        /// door, and the first attempt's ending stayed live for whatever landed
+        /// next. A begin that is not a door (a connect leg wiring its radio)
+        /// drops nothing.
+        /// </remarks>
+        public static ConnectQuietScope.BeginKind BeginConnectFlow(ConnectQuietScope scope, ConnectBriefing briefing, bool door)
+        {
+            if (scope == null) throw new ArgumentNullException(nameof(scope));
+            if (briefing == null) throw new ArgumentNullException(nameof(briefing));
+            if (door) briefing.DropCarried("a new connect flow began at its door");
+            return scope.Begin(door);
+        }
 
         /// <summary>
         /// Say the carried sentence if Home has really landed.
@@ -68,7 +117,8 @@ namespace Radios
         /// <param name="briefing">The briefing holding the sentence.</param>
         /// <param name="floor">Reads the shell's state; asked only when something is carried.</param>
         /// <param name="landFocus">Repairs keyboard focus into Home if it escaped, then answers whether it is there.
-        /// Called only once every other check has passed, so a landing that stands down moves nothing.</param>
+        /// Called only once every other check has passed, the shell holding the foreground among them, so a
+        /// landing that stands down moves nothing and no repair ever takes the foreground from another program.</param>
         /// <param name="by">Who is saying it, for the trace.</param>
         public static Result TrySay(ConnectBriefing briefing, Func<Floor> floor, Func<bool> landFocus, string by)
         {

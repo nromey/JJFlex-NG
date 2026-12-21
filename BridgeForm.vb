@@ -345,6 +345,14 @@ Public Class ShellForm
             ' #550 - BEFORE the base handler, which is where WinForms would
             ' otherwise hand the focus to the host. See RouteFocusStraightToWpf.
             RouteFocusStraightToWpf()
+
+            ' #1453 repair 3 - a cancelled connect's sentence that waited
+            ' because the operator was in another program is tried again now
+            ' that Home's window is back in front. Deferred, like the modal
+            ' hand-on above; it does nothing when no sentence is owed.
+            If WpfContent IsNot Nothing AndAlso Me.IsHandleCreated Then
+                Me.BeginInvoke(Sub() WpfContent.ShellCameToTheFront())
+            End If
         End If
 
         ' #693 repair round - FOCUS LEFT FOR ANOTHER PROGRAM. WM_ACTIVATEAPP goes

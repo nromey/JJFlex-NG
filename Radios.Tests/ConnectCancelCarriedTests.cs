@@ -33,6 +33,14 @@ namespace Radios.Tests
     /// that an ending already said could be salvaged into a newer attempt. The
     /// decisions are tested here as behaviour; the wiring is pinned in source
     /// below.</para>
+    ///
+    /// <para><b>Repair 3.</b> Codex's recheck of 6b6098303: the landing's
+    /// foreground check was negative, so a late cancel's window-gone retry
+    /// could pull an operator back from another program they had switched to;
+    /// and a quick second door, which only extends the quiet scope, skipped the
+    /// drop, while neither a door nor a settled connect retired the attempt.
+    /// Now only the shell in front lets it be said, the landing never asks for
+    /// the foreground, and every door retires the ending and the attempt.</para>
     /// </summary>
     public sealed class ConnectCancelCarriedTests
     {
@@ -57,7 +65,7 @@ namespace Radios.Tests
             return attempt;
         }
 
-        private static readonly CarriedLanding.Floor HomesFloor = new(HomeWelcomed: true, FlowOpen: false, NoticeUp: false, AnotherOwnWindowForeground: false);
+        private static readonly CarriedLanding.Floor HomesFloor = new(HomeWelcomed: true, FlowOpen: false, NoticeUp: false, Foreground: CarriedLanding.Front.Shell);
 
         // ------------------------------------------------------------------
         // The briefing: identity, the window's close, retirement
@@ -205,9 +213,94 @@ namespace Radios.Tests
             var b = New();
             CancelledAndGone(b);
             if (saidFirst) b.SayCarriedAtLanding("the landing");
-            b.DropCarried("a new connect flow began at its door");
+            CarriedLanding.BeginConnectFlow(new ConnectQuietScope(), b, door: true);
             Assert.Equal(ConnectBriefing.CarriedEndingState.None, b.CarriedState);
             Assert.Contains(SpeechSubject.ConnectCancelled, _retired);
+        }
+
+        /// <summary>Codex's first probe: a door retires the attempt, so its
+        /// window, publishing late, is refused; before repair 3 it was accepted.</summary>
+        [Fact]
+        public void A_late_publication_after_a_door_is_refused()
+        {
+            var b = New();
+            int raised = 0;
+            b.CarriedLandable += () => raised++;
+            var old = new object();
+            b.BeginAttempt(old);
+            CarriedLanding.BeginConnectFlow(new ConnectQuietScope(), b, door: true);
+
+            Assert.False(Carry(b, old));
+            b.ConnectingWindowGone(old);
+            Assert.Equal(ConnectBriefing.CarriedEndingState.None, b.CarriedState);
+            Assert.Equal(0, raised);
+            Assert.Empty(_spoken);
+        }
+
+        [Fact]
+        public void A_late_publication_after_a_settled_connect_is_refused()
+        {
+            var b = New();
+            var old = new object();
+            b.BeginAttempt(old);
+            b.FlowBegan();
+            b.RadioChosen();
+            b.Settle("Connected to FLEX-8600, local network.", null);
+            _spoken.Clear();
+
+            Assert.False(Carry(b, old));
+            Assert.Equal(ConnectBriefing.CarriedEndingState.None, b.CarriedState);
+        }
+
+        /// <summary>Codex's second probe: a door's end only POSTS the scope's
+        /// finish, so a second door arriving first finds the scope open and
+        /// merely extends it, and the posted finish (the flow's landing) no
+        /// longer runs. That door must still retire the first attempt's
+        /// ending; before repair 3 only a fresh scope did, and the ending stayed
+        /// live for whatever landed next.</summary>
+        [Fact]
+        public void A_quick_second_door_that_only_extends_the_scope_still_retires_the_first_ending()
+        {
+            var b = New();
+            var scope = new ConnectQuietScope();
+            Assert.Equal(ConnectQuietScope.BeginKind.Fresh, CarriedLanding.BeginConnectFlow(scope, b, door: true));
+            var first = new object();
+            b.BeginAttempt(first);
+            Assert.True(Carry(b, first));
+            b.ConnectingWindowGone(first);
+            Assert.Equal(ConnectQuietScope.EndDecision.FinishDue, scope.RequestEnd(door: true));
+            int postedAt = scope.Generation;
+            Assert.Equal(0, scope.DoorDepth);
+            Assert.True(scope.IsQuiet, "positive control: the finish is posted, not run");
+
+            // The second door, before the posted finish runs.
+            Assert.Equal(ConnectQuietScope.BeginKind.Extended, CarriedLanding.BeginConnectFlow(scope, b, door: true));
+            Assert.False(scope.ShouldRunPostedFinish(postedAt), "the first flow's finish no longer runs");
+
+            Assert.Equal(ConnectBriefing.CarriedEndingState.None, b.CarriedState);
+            Assert.Contains(SpeechSubject.ConnectCancelled, _retired);
+            Assert.False(Carry(b, first));
+            // The second picker is cancelled without a radio: its own finish has nothing to say.
+            scope.RequestEnd(door: true);
+            scope.Close();
+            Assert.Equal(CarriedLanding.Result.Nothing, CarriedLanding.TrySay(b, () => HomesFloor, () => true, "by the second flow's landing"));
+            Assert.Empty(_spoken);
+        }
+
+        /// <summary>Control: a begin that is not a door (a connect leg wiring its
+        /// radio) drops nothing and retires no attempt.</summary>
+        [Fact]
+        public void Control_a_begin_that_is_not_a_door_keeps_the_ending_and_the_attempt()
+        {
+            var b = New();
+            var scope = new ConnectQuietScope();
+            var attempt = new object();
+            b.BeginAttempt(attempt);
+            CarriedLanding.BeginConnectFlow(scope, b, door: false);
+            Assert.True(Carry(b, attempt));
+            CarriedLanding.BeginConnectFlow(scope, b, door: false);
+            Assert.Equal(ConnectBriefing.CarriedEndingState.WindowStillUp, b.CarriedState);
+            Assert.Empty(_retired);
         }
 
         /// <summary>A radio that connects makes "cancelled" untrue.</summary>
@@ -253,7 +346,7 @@ namespace Radios.Tests
             Carry(b, attempt);
             int focusMoves = 0;
             bool LandFocus() { focusMoves++; return true; }
-            var foreground = HomesFloor with { AnotherOwnWindowForeground = true };
+            var foreground = HomesFloor with { Foreground = CarriedLanding.Front.AnotherOwnWindow };
 
             // The window is still up and holds the foreground.
             Assert.Equal(CarriedLanding.Result.Waiting, CarriedLanding.TrySay(b, () => foreground, LandFocus, "by the flow's landing"));
@@ -275,8 +368,51 @@ namespace Radios.Tests
             new object[] { HomesFloor with { HomeWelcomed = false } },
             new object[] { HomesFloor with { FlowOpen = true } },
             new object[] { HomesFloor with { NoticeUp = true } },
-            new object[] { HomesFloor with { AnotherOwnWindowForeground = true } },
+            new object[] { HomesFloor with { Foreground = CarriedLanding.Front.AnotherOwnWindow } },
+            new object[] { HomesFloor with { Foreground = CarriedLanding.Front.Elsewhere } },
         };
+
+        /// <summary>Codex's recheck of 6b6098303: after a late Escape on a slow
+        /// Start, the operator Alt+Tabs to another program while the attempt
+        /// unwinds, and the Connecting window rightly leaves that program in
+        /// front. The window's going must then neither speak nor move focus
+        /// (whose repair asked for the foreground); the sentence waits for the
+        /// operator's return to Home's window, and is said once then.</summary>
+        [Fact]
+        public void An_operator_who_went_to_another_program_is_left_there_and_hears_it_on_return()
+        {
+            var b = New();
+            var front = CarriedLanding.Front.Elsewhere;
+            int focusMoves = 0;
+            bool LandFocus() { focusMoves++; return true; }
+            var results = new List<CarriedLanding.Result>();
+            b.CarriedLandable += () => results.Add(CarriedLanding.TrySay(b, () => HomesFloor with { Foreground = front }, LandFocus, "once its Connecting window was gone"));
+
+            CancelledAndGone(b);   // the window's going retries the landing
+            Assert.Equal(new[] { CarriedLanding.Result.Waiting }, results);
+            Assert.Equal(0, focusMoves);
+            Assert.Empty(_spoken);
+            // Focus events while the operator is elsewhere change nothing.
+            Assert.Equal(CarriedLanding.Result.Waiting, CarriedLanding.TrySay(b, () => HomesFloor with { Foreground = front }, LandFocus, "focus"));
+            Assert.Equal(0, focusMoves);
+
+            front = CarriedLanding.Front.Shell;   // the operator comes back to Home's window
+            Assert.Equal(CarriedLanding.Result.Said, CarriedLanding.TrySay(b, () => HomesFloor with { Foreground = front }, LandFocus, "once Home's window came back to the front"));
+            Assert.Equal(new[] { Cancelled }, Texts);
+            Assert.Equal(1, focusMoves);
+        }
+
+        /// <summary>No window in front at all (a hand-over in progress) is not the
+        /// shell's foreground either.</summary>
+        [Fact]
+        public void Only_the_shell_in_front_lets_it_be_said()
+        {
+            foreach (CarriedLanding.Front f in Enum.GetValues(typeof(CarriedLanding.Front)))
+            {
+                string? why = CarriedLanding.WhyNotYet(ConnectBriefing.CarriedEndingState.Sayable, HomesFloor with { Foreground = f });
+                Assert.Equal(f == CarriedLanding.Front.Shell, why == null);
+            }
+        }
 
         [Theory]
         [MemberData(nameof(NotHomesFloor))]
@@ -426,7 +562,7 @@ namespace Radios.Tests
             int trySay = guarded.IndexOf("Radios.CarriedLanding.TrySay(", StringComparison.Ordinal);
             int current = guarded.IndexOf("Radios.ConnectBriefing.Current,", trySay, StringComparison.Ordinal);
             int floor = guarded.IndexOf("new Radios.CarriedLanding.Floor(_homeWelcomed, _connectQuiet.IsQuiet,", current, StringComparison.Ordinal);
-            int fg = guarded.IndexOf("_advisorySequenceActive, AnotherOwnWindowHasForeground())", floor, StringComparison.Ordinal);
+            int fg = guarded.IndexOf("_advisorySequenceActive, ForegroundForTheCarriedSentence())", floor, StringComparison.Ordinal);
             int focus = guarded.IndexOf("LandFocusInHomeForTheCarriedSentence,", fg, StringComparison.Ordinal);
             Assert.True(trySay > 0 && current > trySay && floor > current && fg > floor && focus > fg);
 
@@ -434,7 +570,17 @@ namespace Radios.Tests
             int escaped = land.IndexOf("if (!IsKeyboardFocusWithin)", StringComparison.Ordinal);
             int home = land.IndexOf("FocusHome();", escaped, StringComparison.Ordinal);
             int answer = land.IndexOf("return IsKeyboardFocusWithin;", home, StringComparison.Ordinal);
-            Assert.True(escaped > 0 && home > escaped && answer > home, "focus is repaired as the return-to-app landing does, then checked");
+            Assert.True(escaped > 0 && home > escaped && answer > home, "focus is moved into Home, then checked");
+            Assert.DoesNotContain("EnsureForeground", land, StringComparison.Ordinal);   // repair 3: never asks for the foreground
+
+            // Positive: only the shell's own handle in front is Shell.
+            string front = Member(main, "private Radios.CarriedLanding.Front ForegroundForTheCarriedSentence()", "\n    }");
+            int zero = front.IndexOf("if (fg == IntPtr.Zero || shell == IntPtr.Zero) return Radios.CarriedLanding.Front.Elsewhere;", StringComparison.Ordinal);
+            int shellIs = front.IndexOf("if (fg == shell) return Radios.CarriedLanding.Front.Shell;", zero, StringComparison.Ordinal);
+            int own = front.IndexOf("? Radios.CarriedLanding.Front.AnotherOwnWindow", shellIs, StringComparison.Ordinal);
+            int other = front.IndexOf(": Radios.CarriedLanding.Front.Elsewhere;", own, StringComparison.Ordinal);
+            Assert.True(zero > 0 && shellIs > zero && own > shellIs && other > own);
+            Assert.Single(front.Split("Front.Shell").Skip(1));
 
             string end = Member(main, "internal void EndConnectFlowQuiet(string reason, bool door = false)", "\n    }");
             Assert.DoesNotContain("SayCarried", end, StringComparison.Ordinal);
@@ -473,10 +619,10 @@ namespace Radios.Tests
             Assert.True(replayGrab > 0 && replaySay > replayGrab && replayArrive > replaySay);
         }
 
-        /// <summary>The two events the shell waits on, and the door that makes an
-        /// old ending history.</summary>
+        /// <summary>The three events the shell waits on, and the door that makes
+        /// an old ending history.</summary>
         [Fact]
-        public void The_shell_waits_on_the_windows_going_and_on_focus_and_a_door_drops_it()
+        public void The_shell_waits_on_the_windows_going_focus_and_its_return_to_the_front_and_a_door_drops_it()
         {
             string main = CsCode(Read(Path.Combine("JJFlexWpf", "MainWindow.xaml.cs")));
             string ctor = Member(main, "public MainWindow()", "\n    }");
@@ -490,11 +636,25 @@ namespace Radios.Tests
             int sayF = ctor.IndexOf("SayCarriedAtConfirmedLanding(", owed, StringComparison.Ordinal);
             Assert.True(focus > 0 && owed > focus && sayF > owed);
 
+            string came = Member(main, "public void ShellCameToTheFront()", "\n    }");
+            int owedFront = came.IndexOf("if (!_carriedLandingOwed) return;", StringComparison.Ordinal);
+            int postFront = came.IndexOf("Dispatcher.BeginInvoke(DispatcherPriority.Background,", owedFront, StringComparison.Ordinal);
+            int sayFront = came.IndexOf("SayCarriedAtConfirmedLanding(", postFront, StringComparison.Ordinal);
+            Assert.True(owedFront > 0 && postFront > owedFront && sayFront > postFront);
+
+            string bridge = VbCode(Read("BridgeForm.vb"));
+            string wndProc = Member(bridge, "Protected Overrides Sub WndProc(ByRef m As Message)", "\n    End Sub");
+            int activate = wndProc.IndexOf("If m.Msg = WM_ACTIVATE AndAlso (m.WParam.ToInt64() And &HFFFF) <> WA_INACTIVE Then", StringComparison.Ordinal);
+            int route = wndProc.IndexOf("RouteFocusStraightToWpf()", activate, StringComparison.Ordinal);
+            int hook = wndProc.IndexOf("Me.BeginInvoke(Sub() WpfContent.ShellCameToTheFront())", route, StringComparison.Ordinal);
+            int appMsg = wndProc.IndexOf("WM_ACTIVATEAPP", activate, StringComparison.Ordinal);
+            Assert.True(activate > 0 && route > activate && hook > route && appMsg > hook, "the shell's activation retries an owed sentence");
+
+            // The door: every begin goes through the one helper the behaviour tests drive.
             string begin = Member(main, "internal void BeginConnectFlowQuiet(string reason, bool door = false)", "\n    }");
-            int fresh = begin.IndexOf("if (kind == Radios.ConnectQuietScope.BeginKind.Fresh)", StringComparison.Ordinal);
-            int drop = begin.IndexOf("if (door) Radios.ConnectBriefing.Current.DropCarried(", fresh, StringComparison.Ordinal);
-            int otherwise = begin.IndexOf("else", fresh, StringComparison.Ordinal);
-            Assert.True(fresh > 0 && drop > fresh && otherwise > drop, "only a fresh door drops it");
+            Assert.Contains("var kind = Radios.CarriedLanding.BeginConnectFlow(_connectQuiet, Radios.ConnectBriefing.Current, door);", begin, StringComparison.Ordinal);
+            Assert.DoesNotContain("DropCarried(", begin, StringComparison.Ordinal);
+            Assert.DoesNotContain("_connectQuiet.Begin(", main, StringComparison.Ordinal);
         }
 
         // ------------------------------------------------------------------
