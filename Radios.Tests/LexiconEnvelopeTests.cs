@@ -983,8 +983,8 @@ namespace Radios.Tests
                 "settings.network.reachability.public_ports",
                 // Junk box batch 36: the Audio tab's item for a saved alert or
                 // meter device that is not connected, and what Audio Devices
-                // opened from Settings says Settings still has to save. DRAFT,
-                // for Codex to word.
+                // opened from Settings says Settings still has to save. Codex's
+                // words, approved by Noel 2026-12-20 (J5), as are the six below.
                 "settings.audio.saved_device_missing",
                 "audio.device.held_for_settings",
                 // Repair 2: Audio Devices from Settings with nothing saved and nothing held.
@@ -997,6 +997,12 @@ namespace Radios.Tests
                 "settings.radio.name.not_sent_no_radio",
                 "connect.network.radio_changed_report",
                 "connect.network.radio_changed_speak",
+                // Batch 36 words (#1355, J5): the two paths that were silent, a
+                // name typed for another radio and a network test whose result
+                // was withheld. New keys, classified from the start; Codex's
+                // words, approved by Noel 2026-12-20.
+                "settings.radio.name.not_sent_other_radio",
+                "settings.network.test_result_not_shown",
                 // Junk box batch 30, #276: the on-demand read closes with one
                 // clause for the Routine things running. DRAFT, for Codex.
                 "logging.running.routine_clause",
@@ -4977,6 +4983,9 @@ namespace Radios.Tests
             // The tuning build merged onto main (2026-12-20): main's 2988 less
             // exactly the thirty-three the tuning side moved above (3016 to 2983),
             // summed from the common base 3016 (main -28, the tuning build -33).
+            // Batch 36's approved words (2026-12-20, J5) left the count unchanged:
+            // the reworded keys were already classified and the two new keys are
+            // classified from the start.
             Assert.Equal(2955, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)

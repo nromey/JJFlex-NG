@@ -671,14 +671,23 @@ public sealed class SettingsConnectionFollowTests
         int end = main.IndexOf("internal static bool NetworkTestResultShown(", start, StringComparison.Ordinal);
         string body = main.Substring(start, end - start);
         int awaitAt = body.IndexOf("await rig.RunNetworkTestAsync(", StringComparison.Ordinal);
-        int catchAt = body.IndexOf("catch (Exception ex)", awaitAt, StringComparison.Ordinal);
-        int guardInCatch = body.IndexOf("if (NetworkTestResultShown(rig, serial, _rig))", catchAt, StringComparison.Ordinal);
-        int finallyAt = body.IndexOf("finally", awaitAt, StringComparison.Ordinal);
-        int guard = body.IndexOf("if (!NetworkTestResultShown(rig, serial, _rig))", finallyAt, StringComparison.Ordinal);
-        Assert.True(guardInCatch > catchAt && guardInCatch < finallyAt, "the failure is shown without the check");
-        Assert.True(guard > finallyAt, "the result is shown without the check");
-        Assert.True(body.IndexOf("show(", finallyAt, StringComparison.Ordinal) > guard);
-        Assert.DoesNotContain("await", body.Substring(guard));
+        // Settings having closed is checked once, first, before anything after the await (repair 1 of batch 36's words).
+        int closedAt = body.IndexOf("if (_settingsWindowClosed)", awaitAt, StringComparison.Ordinal);
+        int failedAt = body.IndexOf("if (failure != null)", awaitAt, StringComparison.Ordinal);
+        int guardInFailure = body.IndexOf("if (NetworkTestResultShown(rig, serial, _rig))", failedAt, StringComparison.Ordinal);
+        int guard = body.IndexOf("if (!NetworkTestResultShown(rig, serial, _rig))", awaitAt, StringComparison.Ordinal);
+        Assert.True(closedAt > awaitAt, "the end does not check whether Settings closed");
+        Assert.True(body.IndexOf("RefreshNetworkDiagnosticSections();", awaitAt, StringComparison.Ordinal) > closedAt,
+            "the diagnostic is refreshed before the closed check");
+        Assert.True(body.IndexOf("show(", awaitAt, StringComparison.Ordinal) > closedAt
+            && body.IndexOf("ScreenReaderOutput.Speak(", awaitAt, StringComparison.Ordinal) > closedAt
+            && body.IndexOf("SayNetworkTestResultNotShown();", awaitAt, StringComparison.Ordinal) > closedAt,
+            "something is said or shown before the closed check");
+        Assert.True(failedAt > closedAt && guardInFailure > failedAt && guardInFailure < guard,
+            "the failure is shown without the check");
+        Assert.True(guard > failedAt, "the result is shown without the check");
+        Assert.True(body.IndexOf("show(", guard, StringComparison.Ordinal) > guard);
+        Assert.DoesNotContain("await", body.Substring(closedAt));
     }
 
     // ── repair 6: Codex's recheck of round 4, the network test's running words ──
@@ -1061,6 +1070,332 @@ public sealed class SettingsConnectionFollowTests
             Deliver(held, "incomplete", "1234-5678");
             flow.GetAwaiter().GetResult();
             Assert.Equal(Lexicon.Get("settings.radio.waiting_on_step_1"), setup.Text);
+        });
+    }
+
+    // ── batch 36 words (J5, 2026-12-20): the two paths that were silent ──
+
+    /// <summary>
+    /// What was spoken while <paramref name="act"/> ran, oldest first: the
+    /// speech history after a marker said first. Terse is admitted for the
+    /// duration, as the operator's default Chatty would admit it.
+    /// </summary>
+    private static List<string> Said(Action act)
+    {
+        var was = ScreenReaderOutput.CurrentVerbosity;
+        ScreenReaderOutput.CurrentVerbosity = VerbosityLevel.Terse;
+        try
+        {
+            string marker = "marker " + Guid.NewGuid().ToString("N");
+            ScreenReaderOutput.Speak(marker, VerbosityLevel.Critical, true);
+            act();
+            return ScreenReaderOutput.RecentMessages.TakeWhile(m => m != marker).Reverse().ToList();
+        }
+        finally { ScreenReaderOutput.CurrentVerbosity = was; }
+    }
+
+    private static string OtherRadioName => Lexicon.Get("settings.radio.name.not_sent_other_radio");
+    private static string NotShown => Lexicon.Get("settings.network.test_result_not_shown");
+
+    [Fact]
+    public void The_Set_name_now_button_says_once_that_a_name_typed_for_another_radio_was_not_sent()
+    {
+        OnSta(() =>
+        {
+            Assert.NotEqual("settings.radio.name.not_sent_other_radio", OtherRadioName);   // the key resolves
+
+            var dlg = NameStep(Radio("1234-5678", connected: true));
+            Typed(dlg, "Shack");
+            HoldRadio(dlg, Radio("9999-0000", connected: true));   // held before any refresh ran
+            var said = Said(() => Call(dlg, "SetupApplyNameButton_Click", null, null));
+            Assert.Equal(1, said.Count(m => m == OtherRadioName));
+            Assert.False(NameEdited(dlg));
+            Assert.Equal("", NameBox(dlg).Text);
+
+            // Control: the same radio, the button tries the rename and says that instead.
+            var same = NameStep(Radio("1234-5678", connected: true));
+            Typed(same, "Shack");
+            HoldRadio(same, Radio("1234-5678", connected: true));
+            var sameSaid = Said(() => Call(same, "SetupApplyNameButton_Click", null, null));
+            Assert.DoesNotContain(OtherRadioName, sameSaid);
+            Assert.Contains(Lexicon.Get("settings.radio.name.rename_failed_spoken"), sameSaid);
+        });
+    }
+
+    [Fact]
+    public void OK_and_Apply_file_a_name_typed_for_another_radio_as_not_sent()
+    {
+        OnSta(() =>
+        {
+            var dlg = NameStep(Radio("1234-5678", connected: true));
+            Typed(dlg, "Shack");
+            HoldRadio(dlg, Radio("9999-0000", connected: true));   // the same guard, reached the same way
+            var (applied, failed) = CommitName(dlg);
+            Assert.Empty(applied);
+            Assert.Equal(new[] { OtherRadioName }, failed);
+            Assert.False(NameEdited(dlg));
+            Assert.Equal("", NameBox(dlg).Text);
+
+            // The receipt: never "Settings saved." over it.
+            var receipt = SettingsDialog.CommitAnnouncement(true, false, Array.Empty<string>(),
+                Array.Empty<string>(), applied, failed);
+            Assert.StartsWith(OtherRadioName, receipt.Spoken);
+
+            // Control: an emptied box was never a name to send, so nothing is filed.
+            var emptied = NameStep(Radio("1234-5678", connected: true));
+            Typed(emptied, "");
+            HoldRadio(emptied, Radio("9999-0000", connected: true));
+            var (_, failedEmpty) = CommitName(emptied);
+            Assert.Empty(failedEmpty);
+            Assert.False(NameEdited(emptied));
+        });
+    }
+
+    public static IEnumerable<object[]> HostsAndEndings() =>
+        from host in new[] { "network", "setup" }
+        from ending in new[] { "success", "exception", "incomplete" }
+        select new object[] { host, ending };
+
+    [Theory]
+    [MemberData(nameof(HostsAndEndings))]
+    public void A_withheld_network_test_result_is_said_once_at_its_end_on_either_host(string host, string ending)
+    {
+        OnSta(() =>
+        {
+            Assert.NotEqual("settings.network.test_result_not_shown", NotShown);   // the key resolves
+            bool setupHost = host == "setup";
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, setup) = TestLines(rig, _ => held.Task);
+            var flow = StartTest(dlg, setupHost);
+            Assert.False(flow.IsCompleted);
+
+            Dropped(rig);
+            // Not at the connection change: a reconnect of the same radio could still show the result.
+            Assert.DoesNotContain(NotShown, Said(() => Call(dlg, "RetireNetworkTestsNoLongerShown")));
+
+            var said = Said(() =>
+            {
+                Deliver(held, ending, "1234-5678");
+                flow.GetAwaiter().GetResult();
+            });
+            Assert.Equal(1, said.Count(m => m == NotShown));
+            // Spoken, never shown: neither line carries it.
+            Assert.NotEqual(NotShown, network.Text);
+            Assert.NotEqual(NotShown, setup.Text);
+        });
+    }
+
+    [Theory]
+    [InlineData("exception")]
+    [InlineData("incomplete")]
+    public void Control_a_network_test_whose_result_is_shown_does_not_say_it_was_withheld(string ending)
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, _, _) = TestLines(rig, _ => held.Task);
+            var flow = StartTest(dlg);
+            var said = Said(() =>
+            {
+                Deliver(held, ending, "1234-5678");
+                flow.GetAwaiter().GetResult();
+            });
+            Assert.DoesNotContain(NotShown, said);
+            Assert.NotEmpty(said);   // its own result was said
+        });
+    }
+
+    [Fact]
+    public void A_withheld_end_after_Settings_closed_says_nothing()
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, _, _) = TestLines(rig, _ => held.Task);
+            var flow = StartTest(dlg);
+            Dropped(rig);
+            Call(dlg, "SettingsWindowClosed");   // what the window's Closed runs
+            Assert.True((bool)typeof(SettingsDialog).GetField("_settingsWindowClosed", Inst)!.GetValue(dlg)!);
+            var said = Said(() =>
+            {
+                Deliver(held, "exception", "1234-5678");
+                flow.GetAwaiter().GetResult();
+            });
+            Assert.DoesNotContain(NotShown, said);
+
+            // That is what the window's Closed runs.
+            Assert.Contains("Closed += (_, _) => SettingsWindowClosed();", Source("SettingsDialog.ConnectionFollow.cs"));
+        });
+    }
+
+    // ── repair 1 of batch 36's words (Codex's check): nothing after Settings closes ──
+
+    /// <summary>
+    /// Codex's inherited case: a test whose radio Settings still holds,
+    /// connected, ends after the window closed. Its result was admitted by the
+    /// radio check alone, so it was said and written to a closed window, and
+    /// the refresh after it started a diagnostic watcher the closed window
+    /// could no longer stop. Now, on every ending: nothing said, the line and
+    /// the diagnostic box untouched, no watcher.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Endings))]
+    public void An_admitted_result_after_Settings_closed_says_nothing_and_touches_nothing(string ending)
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, _) = TestLines(rig, _ => held.Task);
+            var sections = new TextBox { Text = "sections before" };
+            typeof(SettingsDialog).GetField("NetworkDiagnosticSectionsText", Inst)!.SetValue(dlg, sections);
+            var flow = StartTest(dlg);
+            Assert.Equal(Probing, network.Text);
+
+            Call(dlg, "SettingsWindowClosed");   // the radio is still held and connected
+            Assert.True(SettingsDialog.NetworkTestResultShown(rig, "1234-5678", rig));
+
+            var said = Said(() =>
+            {
+                Deliver(held, ending, "1234-5678");
+                flow.GetAwaiter().GetResult();
+            });
+            Assert.Empty(said);
+            Assert.Equal(Probing, network.Text);
+            Assert.Equal("sections before", sections.Text);
+            Assert.Null(typeof(SettingsDialog).GetField("_diagnosticFollower", Inst)!.GetValue(dlg));
+        });
+    }
+
+    /// <summary>
+    /// The control: the same test with Settings still open says its result,
+    /// writes the line, and refreshes the diagnostic box. A follower is put in
+    /// place first, as an open window would hold one, so the control starts
+    /// no watcher of its own.
+    /// </summary>
+    [Theory]
+    [InlineData("exception")]
+    [InlineData("incomplete")]
+    public void Control_an_admitted_result_with_Settings_open_is_said_and_shown(string ending)
+    {
+        OnSta(() =>
+        {
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, _) = TestLines(rig, _ => held.Task);
+            var sections = new TextBox { Text = "sections before" };
+            typeof(SettingsDialog).GetField("NetworkDiagnosticSectionsText", Inst)!.SetValue(dlg, sections);
+            using var follower = new Radios.SmartLink.ConnectRecordFollower(() => null, _ => { }, _ => { }, subscribe: false);
+            typeof(SettingsDialog).GetField("_diagnosticFollower", Inst)!.SetValue(dlg, follower);
+            var flow = StartTest(dlg);
+
+            var said = Said(() =>
+            {
+                Deliver(held, ending, "1234-5678");
+                flow.GetAwaiter().GetResult();
+            });
+            Assert.NotEmpty(said);
+            Assert.DoesNotContain(NotShown, said);
+            Assert.NotEqual(Probing, network.Text);
+            Assert.NotEqual("sections before", sections.Text);
+        });
+    }
+
+    /// <summary>
+    /// The window's close takes back its own notice still waiting for the
+    /// reader, by the subject the notice was said with, and a close with
+    /// nothing said takes back nothing. The delivery itself (a queued first
+    /// hand-over withdrawn while a newer result finishes) is measured over the
+    /// real arbiter and paced delivery in Radios.Tests'
+    /// WithheldNoticeCloseDeliveryTests, which this window cannot reach.
+    /// </summary>
+    [Fact]
+    public void Closing_takes_back_this_window_s_own_notice_by_its_own_subject()
+    {
+        OnSta(() =>
+        {
+            var quiet = (SettingsDialog)RuntimeHelpers.GetUninitializedObject(typeof(SettingsDialog));
+            Call(quiet, "SettingsWindowClosed");
+            Assert.Null(typeof(SettingsDialog).GetField("_networkTestNoticeSubject", Inst)!.GetValue(quiet));
+
+            // Two windows' notices carry two subjects, each the window's own.
+            var first = (SettingsDialog)RuntimeHelpers.GetUninitializedObject(typeof(SettingsDialog));
+            var second = (SettingsDialog)RuntimeHelpers.GetUninitializedObject(typeof(SettingsDialog));
+            Said(() => Call(first, "SayNetworkTestResultNotShown"));
+            Said(() => Call(second, "SayNetworkTestResultNotShown"));
+            string a = (string)typeof(SettingsDialog).GetField("_networkTestNoticeSubject", Inst)!.GetValue(first)!;
+            string b = (string)typeof(SettingsDialog).GetField("_networkTestNoticeSubject", Inst)!.GetValue(second)!;
+            Assert.StartsWith(Radios.Speech.SpeechSubject.NetworkTestResultNotShown + ":", a);
+            Assert.NotEqual(a, b);
+
+            string main = Source("SettingsDialog.xaml.cs");
+            int close = main.IndexOf("private void SettingsWindowClosed()", StringComparison.Ordinal);
+            Assert.True(close > 0);
+            string closeBody = main.Substring(close, main.IndexOf("\n        }\n", close, StringComparison.Ordinal) - close);
+            Assert.Contains("ScreenReaderOutput.Supersede(_networkTestNoticeSubject,", closeBody);
+            int say = main.IndexOf("private void SayNetworkTestResultNotShown()", StringComparison.Ordinal);
+            string sayBody = main.Substring(say, main.IndexOf("\n        }\n", say, StringComparison.Ordinal) - say);
+            Assert.Contains("subject: NetworkTestNoticeSubject,", sayBody);
+            Assert.Contains("stillValid: () => !_settingsWindowClosed", sayBody);
+        });
+    }
+
+    [Fact]
+    public void The_withheld_line_leaves_a_Copy_receipt_and_a_newer_test_s_running_words_alone()
+    {
+        OnSta(() =>
+        {
+            // A Copy report receipt written while the test runs, after its radio went.
+            var rig = Radio("1234-5678", connected: true);
+            var held = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (dlg, network, _) = TestLines(rig, _ => held.Task);
+            var flow = StartTest(dlg);
+            Dropped(rig);
+            HoldNoRadio(dlg);
+            Call(dlg, "CopyNetworkReportButton_Click", null, null);
+            string receipt = Lexicon.Get("settings.network.diag.test_no_radio");
+            Assert.Equal(receipt, network.Text);
+            var said = Said(() =>
+            {
+                Deliver(held, "exception", "1234-5678");
+                flow.GetAwaiter().GetResult();
+            });
+            Assert.Equal(1, said.Count(m => m == NotShown));
+            Assert.Equal(receipt, network.Text);
+
+            // A newer test on another radio, running while the older one ends withheld.
+            var first = Radio("1234-5678", connected: true);
+            var second = Radio("9999-0000", connected: true);
+            var heldFirst = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var heldSecond = new System.Threading.Tasks.TaskCompletionSource<FlexBase.NetworkTestRun>();
+            var (two, twoNetwork, _) = TestLines(first, r => ReferenceEquals(r, first) ? heldFirst.Task : heldSecond.Task);
+            var older = StartTest(two);
+            Dropped(first);
+            HoldRadio(two, second);
+            var newer = StartTest(two);
+            var olderSaid = Said(() =>
+            {
+                heldFirst.SetResult(Completed("1234-5678"));
+                older.GetAwaiter().GetResult();
+            });
+            Assert.Equal(1, olderSaid.Count(m => m == NotShown));
+            Assert.Equal(Probing, twoNetwork.Text);
+            Assert.NotNull(Owner(two, "NetworkTabTestLine"));
+
+            // And the newer test's own end is still shown and said.
+            heldSecond.SetResult(Incomplete("9999-0000"));
+            newer.GetAwaiter().GetResult();
+            Assert.Equal(Lexicon.Get("settings.network.probe_incomplete", ("detail", "no answer in the wait")), twoNetwork.Text);
+
+            // Queued, never an interrupt: a newer test's result being said is not cut off.
+            string main = Source("SettingsDialog.xaml.cs");
+            int say = main.IndexOf("private void SayNetworkTestResultNotShown()", StringComparison.Ordinal);
+            Assert.True(say > 0);
+            string body = main.Substring(say, main.IndexOf("\n        }\n", say, StringComparison.Ordinal) - say);
+            Assert.Contains("interrupt: false", body);
         });
     }
 

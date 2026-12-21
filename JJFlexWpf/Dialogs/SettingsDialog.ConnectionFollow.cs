@@ -149,6 +149,9 @@ namespace JJFlexWpf.Dialogs
         {
             Loaded += (_, _) => StartFollowingTheConnection();
             Closed += (_, _) => StopFollowingTheConnection();
+            // A network test ending after this says nothing (batch 36 words, J5),
+            // and a notice of one still waiting for the reader is taken back.
+            Closed += (_, _) => SettingsWindowClosed();
         }
 
         private void StartFollowingTheConnection()
