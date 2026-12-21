@@ -27,12 +27,24 @@ namespace Radios.Tests
         // The app's dotted grouping: megahertz, kilohertz, hertz.
         [InlineData("14.250.000", 14_250_000UL)]
         [InlineData("3.573.100", 3_573_100UL)]
-        [InlineData("14.25.0", 14_250_000UL)]
         // Bare digits are kilohertz. "14250" is 20 metres, not 14.25 kHz.
         [InlineData("14250", 14_250_000UL)]
         [InlineData("50313", 50_313_000UL)]
+        // A comma groups thousands of kilohertz (#1429 step 6, the one reader).
+        [InlineData("14,250", 14_250_000UL)]
         // Whitespace is the operator's, not a refusal.
         [InlineData("  14.250  ", 14_250_000UL)]
+        // The old short forms read again (Noel's J6, "B", 2026-12-18):
+        // "14.25.0" as this reader always had it, a leading point, a trailing
+        // point and leading zeros.
+        [InlineData("14.25.0", 14_250_000UL)]
+        [InlineData(".250", 250_000UL)]
+        [InlineData("14.", 14_000_000UL)]
+        [InlineData("00014.225", 14_225_000UL)]
+        // No ceiling, as this reader never had one (J6): the memory editor
+        // and the Fix tool take a transverter's frequency.
+        [InlineData("1296.1", 1_296_100_000UL)]
+        [InlineData("241000.000", 241_000_000_000UL)]
         public void A_frequency_an_operator_would_type_is_read(string typed, ulong hz)
         {
             Assert.True(StationConditions.TryParse(typed, out ulong got));
@@ -43,9 +55,16 @@ namespace Radios.Tests
         [InlineData("")]
         [InlineData("   ")]
         [InlineData("twenty metres")]
-        [InlineData("14,250")]        // a comma is not our separator
-        [InlineData("14.")]
-        [InlineData(".250")]
+        // "14,250" was here ("a comma is not our separator") until #1429
+        // step 6 gave every door one reader: a comma groups thousands of
+        // kilohertz, as Noel ruled for typed entry on 2026-10-25. It is read
+        // in A_frequency_an_operator_would_type_is_read below.
+        [InlineData("14,25")]         // a malformed group of thousands
+        // "14.25.0", "14." and ".250" were refused here from step 6 until
+        // Noel's J6 (2026-12-18) took them back; they are read above. A badly
+        // grouped number stays refused.
+        [InlineData("1,4225")]
+        [InlineData(".")]
         [InlineData("14.250.000.1")]  // four groups is not a frequency
         [InlineData("14.2500000")]    // more than six decimal places of MHz
         [InlineData("0")]
@@ -53,7 +72,7 @@ namespace Radios.Tests
         public void Anything_that_is_not_a_frequency_is_refused_rather_than_guessed(string typed)
         {
             // REFUSED, not approximated. This value goes to a transmitter: a
-            // parser that took its best guess at "14,250" would move the
+            // parser that took its best guess at "14,25" would move the
             // operator somewhere they did not ask to go, and they would find out
             // by keying there.
             Assert.False(StationConditions.TryParse(typed, out ulong got));

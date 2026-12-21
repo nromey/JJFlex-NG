@@ -142,18 +142,10 @@ public partial class FrequencyDisplay : UserControl
 
     #endregion
 
-    /// <summary>
-    /// Optional override for step name announcements in Modern mode.
-    /// When set, NavigateToField uses this instead of position-based step calculation.
-    /// Returns null to fall back to default position-based step name.
-    /// </summary>
-    public System.Func<DisplayField, string?>? StepNameOverride { get; set; }
-
-    /// <summary>
-    /// When true, indicates Modern tuning mode is active. In Modern mode, the Freq
-    /// field is NOT position-sensitive (tuning uses modifier keys, not cursor position).
-    /// </summary>
-    public bool IsModernMode { get; set; }
+    // StepNameOverride and IsModernMode stood here: Modern tuning's spoken
+    // step override and the switch that made the Frequency field a single
+    // stop. Both went with the tuning modes (#1430, 2026-12-16); the
+    // Frequency field is always position-sensitive now.
 
     #region Events
 
@@ -178,7 +170,125 @@ public partial class FrequencyDisplay : UserControl
     public FrequencyDisplay()
     {
         InitializeComponent();
+        DisplayBox.SelectionChanged += (_, _) =>
+        {
+            NoteCaretField();
+            NoteFrequencyPlace();
+        };
+        // Every key on its way to the row, taken earlier or not (#1429, repair
+        // round 1): the window's own hooks and the command registry handle a
+        // key on the main window, before the field's handler would see it.
+        AddHandler(PreviewKeyDownEvent, new KeyEventHandler(OnAnyKeyToRow), handledEventsToo: true);
     }
+
+    /// <summary>
+    /// Raised for every key that reaches the row while the keyboard is in it,
+    /// including keys a window hook or the command registry has already
+    /// taken. A key down only; the key is the real key, not Key.System.
+    /// </summary>
+    public event Action<Key>? KeyReachedRow;
+
+    private void OnAnyKeyToRow(object sender, KeyEventArgs e) =>
+        KeyReachedRow?.Invoke(e.Key == Key.System ? e.SystemKey : e.Key);
+
+    // The field the caret was last seen in, outside a rebuild of the row.
+    private DisplayField? _caretField;
+
+    // True while a key is being routed: the key's own before-and-after
+    // comparison raises FieldLeft for a move the key makes.
+    private bool _routingKey;
+
+    /// <summary>
+    /// A caret that leaves the Frequency field by any means other than a key
+    /// (a pointer, an automation client, code) has left it, exactly as a key
+    /// or a Tab does (#1429, Q8: "yes cancel"; repair round 1). The row's own
+    /// rebuilds move the caret and put it back, and are not a departure; a
+    /// key's move is raised once, by the key.
+    /// </summary>
+    private void NoteCaretField()
+    {
+        if (_composingRow) return;
+        var was = _caretField;
+        var now = PositionToField(DisplayBox.SelectionStart);
+        _caretField = now;
+        if (_routingKey) return;
+        if (was is { Key: "Freq" } && !ReferenceEquals(was, now))
+            FieldLeft?.Invoke(was, now);
+    }
+
+    #region The Frequency field's place last worked on
+
+    // The place the cursor last rested on in the Frequency field (#1429,
+    // design 4.1): one memory for the field, not one per slice. Set whenever
+    // the caret comes to rest on a Frequency place by ANY means, by watching
+    // the caret and not the keys, so an arrow, a jump, the return after an
+    // entry and a braille routing press, if one ever arrives, all count. A jump
+    // to the field (F2, the JJ key's Home chord) lands here. A connect puts it
+    // back to the 1 kHz place.
+    private int _frequencyPlace = Radios.FrequencyFieldPlaces.KilohertzPlace;
+
+    // True while Display() rebuilds the row: setting the text moves the caret
+    // and putting it back moves it again, and neither is the operator resting
+    // on a place.
+    private bool _composingRow;
+
+    /// <summary>The Frequency place last worked on, as an offset within the field.</summary>
+    public int RememberedFrequencyPlace => _frequencyPlace;
+
+    /// <summary>Back to the 1 kHz place: called each time a radio connects.</summary>
+    public void ResetFrequencyPlace() => _frequencyPlace = Radios.FrequencyFieldPlaces.KilohertzPlace;
+
+    private void NoteFrequencyPlace()
+    {
+        if (_composingRow) return;
+        int caret = DisplayBox.SelectionStart;
+        var field = PositionToField(caret);
+        if (field == null || field.Key != "Freq") return;
+        int offset = caret - (field.Position + field.LeftDelim.Length);
+        if (!Radios.FrequencyFieldPlaces.IsPlace(offset))
+        {
+            // The caret never rests off a digit place (#1429, design 4.1;
+            // repair round 1): a pointer, an automation client or a
+            // programmatic set that puts it on the unused first character or a
+            // separator is moved to the place it reads as, and that place is
+            // named, before any key can act on it. Unsnapped, a caret at the
+            // first character stepped 100 MHz on the next Up, unannounced.
+            SnapFrequencyCaret(field, offset, speak: true);
+            return;
+        }
+        _frequencyPlace = offset;
+        FrequencyPlaceRested?.Invoke(offset);
+    }
+
+    /// <summary>
+    /// Move a caret that sits in the Frequency field off a digit place onto
+    /// the place it reads as (<see cref="Radios.FrequencyFieldPlaces.Snap"/>),
+    /// unless the field is cleared for a whole frequency, where the caret
+    /// follows the typed text. Re-entering the selection watch records the
+    /// place as any rest does.
+    /// </summary>
+    private void SnapFrequencyCaret(DisplayField field, int offset, bool speak)
+    {
+        if (FrequencyTextIsFree?.Invoke() == true) return;
+        int place = Radios.FrequencyFieldPlaces.Snap(offset);
+        DisplayBox.SelectionStart = field.Position + field.LeftDelim.Length + place;
+        if (speak) SpeakDigitAndPlace(field, place);
+    }
+
+    /// <summary>
+    /// True while the Frequency field shows typed text (cleared for a whole
+    /// frequency): its caret follows the text and is not snapped to a place.
+    /// </summary>
+    public System.Func<bool>? FrequencyTextIsFree { get; set; }
+
+    /// <summary>
+    /// The caret came to rest on a Frequency place, by any means: the place,
+    /// as an offset within the field. A typed change follows its cursor with
+    /// it and restarts its pause (#1429).
+    /// </summary>
+    public event System.Action<int>? FrequencyPlaceRested;
+
+    #endregion
 
     #region Public API (matches RadioBoxes.MainBox)
 
@@ -359,13 +469,33 @@ public partial class FrequencyDisplay : UserControl
         int savedPos = DisplayBox.SelectionStart;
         int savedLen = DisplayBox.SelectionLength;
 
-        DisplayBox.Text = row;
-
-        // Restore cursor
-        if (savedPos <= DisplayBox.Text.Length)
+        _composingRow = true;
+        try
         {
-            DisplayBox.SelectionStart = savedPos;
-            DisplayBox.SelectionLength = savedLen;
+            DisplayBox.Text = row;
+
+            // Restore cursor
+            if (savedPos <= DisplayBox.Text.Length)
+            {
+                DisplayBox.SelectionStart = savedPos;
+                DisplayBox.SelectionLength = savedLen;
+            }
+        }
+        finally
+        {
+            _composingRow = false;
+        }
+
+        // A rebuild never leaves the caret off a Frequency place. Only the end
+        // of a cleared field can leave it there (its caret followed the typed
+        // text); the entry puts its own caret back where that matters, so this
+        // is silent rather than a second announcement.
+        int caret = DisplayBox.SelectionStart;
+        if (PositionToField(caret) is { Key: "Freq" } freq)
+        {
+            int offset = caret - (freq.Position + freq.LeftDelim.Length);
+            if (!Radios.FrequencyFieldPlaces.IsPlace(offset))
+                SnapFrequencyCaret(freq, offset, speak: false);
         }
     }
 
@@ -400,7 +530,8 @@ public partial class FrequencyDisplay : UserControl
     /// <summary>
     /// Route keyboard events to the field under the cursor.
     /// Left/Right move cursor one position at a time (character-by-character).
-    /// Home/End jump to first/last field. PgUp/PgDn go to the field, which says where pan went.
+    /// Home/End jump to first/last field (on Frequency, to the first or last digit place
+    /// first). PgUp/PgDn go to the field, which says where pan went.
     /// Other keys route to field-specific handlers.
     /// </summary>
     private void DisplayBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -409,12 +540,14 @@ public partial class FrequencyDisplay : UserControl
         // Home, End, Page Down, a field handler of its own) runs inside
         // RouteKey, so comparing the field before and after it sees them all.
         var before = PositionToField(DisplayBox.SelectionStart);
+        _routingKey = true;
         try
         {
             RouteKey(e);
         }
         finally
         {
+            _routingKey = false;
             var after = PositionToField(DisplayBox.SelectionStart);
             if (before != null && !ReferenceEquals(before, after))
                 FieldLeft?.Invoke(before, after);
@@ -435,10 +568,10 @@ public partial class FrequencyDisplay : UserControl
     {
         // Left/Right: character-by-character cursor movement.
         //
-        // Shift+Left / Shift+Right go to the field handler FIRST — Modern
-        // tuning sizes its fine step with them (#302) — and fall back to
-        // navigating when nothing claims the chord. Same shape as Home and
-        // Page Down below, and for the same reason.
+        // Shift+Left / Shift+Right go to the field handler FIRST — the
+        // Frequency field sizes its fine step with them (#302) — and fall back
+        // to navigating when nothing claims the chord. Same shape as Home and
+        // End below, and for the same reason.
         //
         // Until 2026-08-27 this branch tested the key and ignored modifiers
         // entirely, so Shift+Left and Shift+Right were not bound anywhere and
@@ -447,16 +580,18 @@ public partial class FrequencyDisplay : UserControl
         // indistinguishable from a modifier that is unsupported — an operator
         // cannot tell which they are in. Reading this handler is the only way
         // to tell "ignored" from "bound", because pressing them cannot.
+        //
+        // Plain Left and Right are offered to the Frequency field first too
+        // (#1429): a field cleared for entry has no cursor to move and refuses
+        // them. Unclaimed, they navigate as ever.
         if (e.Key == Key.Left || e.Key == Key.Right)
         {
-            if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+            var arrowField = PositionToField(DisplayBox.SelectionStart);
+            if (arrowField != null
+                && ((Keyboard.Modifiers & ModifierKeys.Shift) != 0 || arrowField.Key == "Freq"))
             {
-                var shiftField = PositionToField(DisplayBox.SelectionStart);
-                if (shiftField != null)
-                {
-                    FieldKeyDown?.Invoke(shiftField, e);
-                    if (e.Handled) return;
-                }
+                FieldKeyDown?.Invoke(arrowField, e);
+                if (e.Handled) return;
             }
 
             NavigateCharacter(e.Key == Key.Right ? 1 : -1);
@@ -464,30 +599,40 @@ public partial class FrequencyDisplay : UserControl
             return;
         }
 
-        // Home: let the field handler try first (the Slice field uses Home
-        // for pan center — QB Track H 2026-08-07: that binding was documented
-        // but dead because this navigation consumed Home unconditionally).
-        // If the handler doesn't claim it, jump to the first field — which
-        // is the Slice field anyway, so nothing is lost where Home is taken.
-        if (e.Key == Key.Home)
+        // Home and End: let the field handler try first (the Slice field uses
+        // Home for pan center — QB Track H 2026-08-07: that binding was
+        // documented but dead because this navigation consumed Home
+        // unconditionally). End is offered too since #1429: it never was,
+        // so no field could have claimed it.
+        //
+        // Unclaimed, on the Frequency field they go to the first or last
+        // digit place first (#1429, design 4.2), and only from there on to
+        // the first or last field. The second step depends on where the
+        // cursor is, not on timing, so it is the same under every screen
+        // reader. Elsewhere they jump straight to the first or last field.
+        if (e.Key == Key.Home || e.Key == Key.End)
         {
-            var homeField = PositionToField(DisplayBox.SelectionStart);
-            if (homeField != null)
+            bool toStart = e.Key == Key.Home;
+            var edgeField = PositionToField(DisplayBox.SelectionStart);
+            if (edgeField != null)
             {
-                FieldKeyDown?.Invoke(homeField, e);
+                FieldKeyDown?.Invoke(edgeField, e);
                 if (e.Handled) return;
             }
+            if (edgeField != null && edgeField.Key == "Freq")
+            {
+                int edge = toStart ? Radios.FrequencyFieldPlaces.FirstPlace : Radios.FrequencyFieldPlaces.LastPlace;
+                int fieldStart = edgeField.Position + edgeField.LeftDelim.Length;
+                if (DisplayBox.SelectionStart - fieldStart != edge)
+                {
+                    DisplayBox.SelectionStart = fieldStart + edge;
+                    SpeakDigitAndPlace(edgeField, edge);
+                    e.Handled = true;
+                    return;
+                }
+            }
             if (_fields.Length > 0)
-                NavigateToField(_fields[0]);
-            e.Handled = true;
-            return;
-        }
-
-        // End: jump to last field
-        if (e.Key == Key.End)
-        {
-            if (_fields.Length > 0)
-                NavigateToField(_fields[_fields.Length - 1]);
+                NavigateToField(toStart ? _fields[0] : _fields[_fields.Length - 1]);
             e.Handled = true;
             return;
         }
@@ -532,7 +677,7 @@ public partial class FrequencyDisplay : UserControl
     /// <summary>
     /// Position-sensitive fields where Left/Right navigates character-by-character
     /// with per-position step size announcements.
-    /// In Modern mode, Freq is NOT position-sensitive (tuning uses modifier keys).
+    /// The Frequency field always is: the cursor walks its digit places (#1430).
     /// RIT and XIT lose position-sensitivity when inactive ("off") — there's no
     /// value to step through, so arrow keys skip out to the adjacent field
     /// instead of moving the cursor silently within the off-field.
@@ -540,7 +685,7 @@ public partial class FrequencyDisplay : UserControl
     private bool IsPositionSensitive(DisplayField field)
         => field.Key switch
         {
-            "Freq" => !IsModernMode,
+            "Freq" => true,
             "RIT" or "XIT" => GetSpeechText(field) != Radios.Lexicon.Get("settings.home.value_off"),
             _ => false
         };
@@ -596,19 +741,18 @@ public partial class FrequencyDisplay : UserControl
                 continue;
             }
 
-            // Skip dots and leading spaces in Freq field
+            // In the Freq field the cursor rests only on the nine digit
+            // places, blank leading ones included (#1429, design 4.1): an
+            // operator gets from 7 MHz to 14 MHz by going to the 10 MHz place
+            // and typing. The separators and the unused first character are
+            // stepped over.
             if (fieldAtPos.Key == "Freq")
             {
                 int fs = fieldAtPos.Position + fieldAtPos.LeftDelim.Length;
-                int pif = newPos - fs;
-                if (pif >= 0 && pif < fieldAtPos.Text.Length)
+                if (!Radios.FrequencyFieldPlaces.IsPlace(newPos - fs))
                 {
-                    char c = fieldAtPos.Text[pif];
-                    if (c == '.' || c == ' ')
-                    {
-                        newPos += direction;
-                        continue;
-                    }
+                    newPos += direction;
+                    continue;
                 }
             }
 
@@ -719,16 +863,26 @@ public partial class FrequencyDisplay : UserControl
             if (valueForGate == Radios.Lexicon.Get("settings.home.value_off")) return;
 
             int fieldStart = newField.Position + newField.LeftDelim.Length;
-            int posInField = newPos - fieldStart;
-            string? stepName = GetStepName(newField.Key, posInField, newField.Length, newField.Text);
-            if (stepName != null)
-            {
-                char digit = posInField < newField.Text.Length ? newField.Text[posInField] : ' ';
-                Radios.ScreenReaderOutput.Speak(
-                    Radios.Lexicon.Get("settings.home.digit_and_step", ("digit", digit), ("step", stepName)),
-                    Radios.VerbosityLevel.Terse, true);
-            }
+            SpeakDigitAndPlace(newField, newPos - fieldStart);
         }
+    }
+
+    /// <summary>
+    /// Say the digit under the cursor and the place it stands for ("5, 10
+    /// kilohertz"). On the Frequency field a blank place holds zero and is
+    /// read as zero (#1429, ruled by ear on the build: Noel's question 19).
+    /// Silent where the field has no stepping at that position.
+    /// </summary>
+    private static void SpeakDigitAndPlace(DisplayField field, int posInField)
+    {
+        string? stepName = GetStepName(field.Key, posInField, field.Length, field.Text);
+        if (stepName == null) return;
+        char digit = field.Key == "Freq"
+            ? Radios.FrequencyFieldPlaces.DigitAt(field.Text, posInField)
+            : (posInField < field.Text.Length ? field.Text[posInField] : ' ');
+        Radios.ScreenReaderOutput.Speak(
+            Radios.Lexicon.Get("settings.home.digit_and_step", ("digit", digit), ("step", stepName)),
+            Radios.VerbosityLevel.Terse, true);
     }
 
     /// <summary>
@@ -738,7 +892,10 @@ public partial class FrequencyDisplay : UserControl
     private void NavigateToField(DisplayField field)
     {
         int fieldStart = field.Position + field.LeftDelim.Length;
-        int offset = System.Math.Min(field.DefaultCursorOffset, field.Length - 1);
+        // A jump to the Frequency field lands on the place last worked on (#1429).
+        int offset = field.Key == "Freq"
+            ? _frequencyPlace
+            : System.Math.Min(field.DefaultCursorOffset, field.Length - 1);
         DisplayBox.SelectionStart = fieldStart + offset;
 
         string value = GetSpeechText(field);
@@ -747,9 +904,7 @@ public partial class FrequencyDisplay : UserControl
         // Announce step size for position-sensitive fields, but not when RIT/XIT is "off"
         if (value != Radios.Lexicon.Get("settings.home.value_off"))
         {
-            // Modern mode provides its own step names (preset-based, not position-based)
-            string? stepName = StepNameOverride?.Invoke(field)
-                ?? GetStepName(field.Key, offset, field.Length, field.Text);
+            string? stepName = GetStepName(field.Key, offset, field.Length, field.Text);
             if (stepName != null)
                 speech += Radios.Lexicon.Get("settings.home.step_suffix", ("step", stepName));
         }
@@ -788,45 +943,13 @@ public partial class FrequencyDisplay : UserControl
     {
         if (fieldKey == "Freq")
         {
-            // Freq field text contains dots and leading spaces (e.g. "   3.828.750").
-            // Count actual digits to the right of the cursor position to determine step size.
-            if (fieldText != null)
-            {
-                int digitsToRight = 0;
-                for (int i = posInField + 1; i < fieldText.Length; i++)
-                {
-                    char c = fieldText[i];
-                    if (c != '.' && c != ' ')
-                        digitsToRight++;
-                }
-                return digitsToRight switch
-                {
-                    >= 7 => Radios.Lexicon.Get("settings.tuning.step_name_10_megahertz"),
-                    6 => Radios.Lexicon.Get("settings.tuning.step_name_1_megahertz"),
-                    5 => Radios.Lexicon.Get("settings.tuning.step_name_100_kilohertz"),
-                    4 => Radios.Lexicon.Get("settings.tuning.step_name_10_kilohertz"),
-                    3 => Radios.Lexicon.Get("settings.tuning.step_name_1_kilohertz"),
-                    2 => Radios.Lexicon.Get("settings.tuning.step_name_100_hertz"),
-                    1 => Radios.Lexicon.Get("settings.tuning.step_name_10_hertz"),
-                    0 => Radios.Lexicon.Get("settings.tuning.step_name_1_hertz"),
-                    _ => null
-                };
-            }
-
-            // Fallback when no field text available (shouldn't happen in practice)
-            int exponent = fieldLen - 1 - posInField;
-            return exponent switch
-            {
-                >= 7 => Radios.Lexicon.Get("settings.tuning.step_name_10_megahertz"),
-                6 => Radios.Lexicon.Get("settings.tuning.step_name_1_megahertz"),
-                5 => Radios.Lexicon.Get("settings.tuning.step_name_100_kilohertz"),
-                4 => Radios.Lexicon.Get("settings.tuning.step_name_10_kilohertz"),
-                3 => Radios.Lexicon.Get("settings.tuning.step_name_1_kilohertz"),
-                2 => Radios.Lexicon.Get("settings.tuning.step_name_100_hertz"),
-                1 => Radios.Lexicon.Get("settings.tuning.step_name_10_hertz"),
-                0 => Radios.Lexicon.Get("settings.tuning.step_name_1_hertz"),
-                _ => null
-            };
+            // By position, never by the digits shown (#1429): the field is
+            // right-aligned, so each offset is always the same place, and a
+            // blank leading place is named for what it is. The old count of
+            // the digits to the cursor's right called both blank places on
+            // 7.150.000 "10 megahertz". A caret off a place (a separator) is
+            // read as the place to its left, which is what the old count gave.
+            return Radios.FrequencyFieldPlaces.PlaceName(Radios.FrequencyFieldPlaces.Snap(posInField));
         }
 
         if (fieldKey == "RIT" || fieldKey == "XIT")
@@ -1085,23 +1208,16 @@ public partial class FrequencyDisplay : UserControl
         if (field == null) return;
 
         string fieldLabel = FieldKeyToLabel(field.Key);
-        var verbosity = Radios.ScreenReaderOutput.CurrentVerbosity;
+        bool chatty = Radios.ScreenReaderOutput.CurrentVerbosity == Radios.VerbosityLevel.Chatty;
+        string freq = _fieldDict.TryGetValue("Freq", out var freqField) ? freqField.Text.Trim() : "";
 
-        string announcement;
-        if (verbosity == Radios.VerbosityLevel.Chatty)
-        {
-            string freq = "";
-            if (_fieldDict.TryGetValue("Freq", out var freqField))
-                freq = freqField.Text.Trim();
-            announcement = string.IsNullOrEmpty(freq)
-                ? Radios.Lexicon.Get("settings.home.destination_chatty", ("field", fieldLabel))
-                : Radios.Lexicon.Get("settings.home.destination_chatty_with_freq",
-                    ("field", fieldLabel), ("freq", freq));
-        }
-        else
-        {
-            announcement = Radios.Lexicon.Get("settings.home.destination_terse", ("field", fieldLabel));
-        }
+        // On the Frequency field the place the cursor landed on is named at
+        // every verbosity, since it now varies (#1429, design 4.1).
+        string? placeName = null;
+        if (field.Key == "Freq")
+            placeName = GetStepName("Freq", DisplayBox.SelectionStart - (field.Position + field.LeftDelim.Length), field.Length, field.Text);
+
+        string announcement = DestinationAnnouncement(chatty, fieldLabel, freq, placeName);
 
         // Keyed as "where you are" (#511): an arrival or an earlier prefix
         // still unheard when this one speaks is covered by it, rather than
@@ -1109,6 +1225,24 @@ public partial class FrequencyDisplay : UserControl
         Radios.ScreenReaderOutput.Speak(
             announcement, Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Terse,
             subject: Radios.Speech.SpeechSubject.WhereYouAre);
+    }
+
+    /// <summary>
+    /// The arrival sentence for a field of the slice row: "Home, frequency"
+    /// (Chatty: "JJ Flexible Home, frequency, 14.195.000"), and on the
+    /// Frequency field the place the cursor is on after it ("…, 1 kilohertz").
+    /// Pure.
+    /// </summary>
+    internal static string DestinationAnnouncement(bool chatty, string fieldLabel, string? freq, string? placeName)
+    {
+        string announcement = !chatty
+            ? Radios.Lexicon.Get("settings.home.destination_terse", ("field", fieldLabel))
+            : string.IsNullOrEmpty(freq)
+                ? Radios.Lexicon.Get("settings.home.destination_chatty", ("field", fieldLabel))
+                : Radios.Lexicon.Get("settings.home.destination_chatty_with_freq", ("field", fieldLabel), ("freq", freq));
+        if (!string.IsNullOrEmpty(placeName))
+            announcement += Radios.Lexicon.Get("settings.home.step_suffix", ("step", placeName));
+        return announcement;
     }
 
     /// <summary>
@@ -1138,8 +1272,8 @@ public partial class FrequencyDisplay : UserControl
 
     /// <summary>
     /// Focus the display and navigate to the Frequency field specifically.
-    /// Positions cursor at the default offset (kHz in Classic, full field in Modern)
-    /// and speaks the field label, value, and step size.
+    /// Lands on the place last worked on (#1429; the 1 kHz place after a
+    /// connect) and speaks the field and that place.
     /// </summary>
     public void FocusFrequencyField()
     {
@@ -1151,12 +1285,10 @@ public partial class FrequencyDisplay : UserControl
         System.Windows.Input.Keyboard.Focus(DisplayBox);
         if (_fieldDict.TryGetValue("Freq", out var freqField))
         {
-            // Position cursor at the default offset within the Freq field (inlined
-            // from NavigateToField; we don't call NavigateToField here because its
-            // speech would duplicate the prefix announcement we're about to make).
+            // The place last worked on (#1429; inlined from NavigateToField,
+            // whose speech would duplicate the prefix announcement below).
             int fieldStart = freqField.Position + freqField.LeftDelim.Length;
-            int offset = System.Math.Min(freqField.DefaultCursorOffset, freqField.Length - 1);
-            DisplayBox.SelectionStart = fieldStart + offset;
+            DisplayBox.SelectionStart = fieldStart + _frequencyPlace;
 
             // Speak the destination prefix unconditionally — this is the F2
             // announcement the user expects ("JJ Flexible Home, frequency, 3.961.000"

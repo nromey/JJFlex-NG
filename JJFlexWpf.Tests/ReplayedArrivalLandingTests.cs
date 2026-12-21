@@ -102,8 +102,8 @@ public sealed class ReplayedArrivalLandingTests : IDisposable
     }
 
     /// <summary>Home's no-radio arrival sentence, composed as SpeakWelcome composes it.</summary>
-    private static string ArrivalText => Lexicon.Get("connect.home.arrival_no_radio",
-        ("modeName", Lexicon.Get("connect.home.mode_modern")));
+    /// It named the tuning mode until the modes went (#1430).
+    private static string ArrivalText => Lexicon.Get("connect.home.arrival_no_radio");
 
     /// <summary>
     /// The production arrival parked as SpeakWelcome parks it: MainWindow's own

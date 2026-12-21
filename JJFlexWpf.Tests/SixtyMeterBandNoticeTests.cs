@@ -83,12 +83,19 @@ public sealed class SixtyMeterBandNoticeTests
     {
         AssertWindowless();
         string text = Source("JJFlexWpf", "FreqOutHandlers.cs");
-        int tune = text.IndexOf("private void TuneFreq(ulong delta)", StringComparison.Ordinal);
+        int tune = text.IndexOf("private void TuneFreq(ulong delta, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)", StringComparison.Ordinal);
         Assert.True(tune > 0);
         int end = text.IndexOf("\n    }", tune, StringComparison.Ordinal);
         string body = text.Substring(tune, end - tune);
-        Assert.Contains("ulong current = GetRXFrequency();", body, StringComparison.Ordinal);
-        Assert.Contains("CheckBandBoundary(newFreq, fromHz: current);", body, StringComparison.Ordinal);
+        Assert.Contains("if (FrequencyOf(target) is not ulong current) return;", body, StringComparison.Ordinal);
+        // Since #1429 the step itself is TuneFreqTo, which a tuning key during
+        // a typed change also uses (one tune from where the slice was): the
+        // step hands TuneFreqTo its start, and TuneFreqTo hands it on.
+        Assert.Contains("TuneFreqTo(current, newFreq, target: target);", body, StringComparison.Ordinal);
+        int to = text.IndexOf("private void TuneFreqTo(ulong current, ulong newFreq", StringComparison.Ordinal);
+        Assert.True(to > 0);
+        string toBody = text.Substring(to, text.IndexOf("\n    }", to, StringComparison.Ordinal) - to);
+        Assert.Contains("CheckBandBoundary(newFreq, fromHz: current);", toBody, StringComparison.Ordinal);
 
         int check = text.IndexOf("public void CheckBandBoundary(ulong newFreq, ulong? fromHz = null)", StringComparison.Ordinal);
         Assert.True(check > 0);
@@ -104,7 +111,10 @@ public sealed class SixtyMeterBandNoticeTests
         string text = Source("JJFlexWpf", "MainWindow.xaml.cs");
         int nav = text.IndexOf("public void SixtyMeterChannelNavigate(int direction)", StringComparison.Ordinal);
         Assert.True(nav > 0);
-        string body = text.Substring(nav, 2500);
+        // The whole method, not a fixed width: a fixed width read more or less
+        // of it by the file's line endings, and failed on a CRLF checkout once
+        // the steps 6 to 8 repair round (repair 4) added a few lines.
+        string body = text.Substring(nav, text.IndexOf("#endregion", nav, StringComparison.Ordinal) - nav);
         int tune = body.IndexOf("RigControl.Frequency = stop.FrequencyHz;", StringComparison.Ordinal);
         int note = body.IndexOf("_freqOutHandlers?.FollowChannelStop(stop.FrequencyHz, RigControl.RXFrequency);", StringComparison.Ordinal);
         Assert.True(tune > 0 && note > tune, "a 60 m channel stop tunes without telling the band notices");

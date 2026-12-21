@@ -312,6 +312,7 @@ namespace Radios
         private bool RequestTune(Slice slice, ulong value, bool selectedTune, string what)
         {
             var answered = TakeTuneAnswer();   // J28: a typed tune's waiter, or null
+            t_lastRequest = null;              // set below only for an admitted request (repair round 2, repair 2)
             if (slice.Lock)
             {
                 Tracing.TraceLine(what + ": slice " + slice.Letter + " is locked, so its tune to " + value
@@ -337,6 +338,10 @@ namespace Radios
                 return false;
             }
             long id = EchoGuardFor(slice).Requested(value);
+            // The request as an object with a fate, outstanding until answered
+            // (#1429, the steps 6 to 8 repair round 2, repair 2): settled in
+            // AnswerTune, where every answer to this id already arrives.
+            var request = NoteRequestMade(slice, id, value);
             if (answered != null) answered.Hz = value;   // what the typed entry asked for (round five, T1)
             WaitForTuneAnswer(slice, id, answered);
             // The optimistic value is held WITH the slice it is written to, in
@@ -374,6 +379,7 @@ namespace Radios
             // not yet heard is retired so it is not salvaged after it (R3).
             RetireTuneCorrection("a newer tune");
             t_tuneRefusal = TuneRefusal.None;
+            t_lastRequest = request;
             return true;
         }
 
@@ -856,6 +862,10 @@ namespace Radios
         /// </summary>
         private void RetireTuneWaiters(Slice slice, string why)
         {
+            // Its requests' replies will not come either: each still
+            // outstanding is settled Unknown (#1429, the steps 6 to 8 repair
+            // round 3), even when the slice object outlives the connection.
+            ForgetOutstandingRequests(slice);
             int n;
             lock (_tuneWaiters)
             {
@@ -878,8 +888,30 @@ namespace Radios
         internal System.Func<int, System.Threading.Tasks.Task> TuneAnswerDelay = ms => System.Threading.Tasks.Task.Delay(ms);
 
         /// <summary>
-        /// Tune exactly as the typed entry always has (<see cref="VirtualRXFrequency"/>)
-        /// and be told the radio's answer to THAT tune (J28). <paramref name="answered"/>
+        /// Which slice a tune that waits for its answer goes to (#1429, the
+        /// steps 6 to 8 repair round, the entry check's blockers 1 and 2). The
+        /// door that tunes chooses it, at the press, and the answer machinery
+        /// only waits: sharing the waiting never changes the target.
+        /// </summary>
+        public enum TuneTarget
+        {
+            /// <summary>
+            /// The frequency shown (<see cref="VirtualRXFrequency"/>): the
+            /// receive slice, or the transmit slice while T shows the transmit
+            /// frequency. The Frequency field's own typed change.
+            /// </summary>
+            Shown,
+            /// <summary>
+            /// The receive slice (<see cref="Frequency"/>, refused while
+            /// transmitting), whatever is shown. The Ctrl+F box, the Logging
+            /// pane and Home's Band field.
+            /// </summary>
+            Receive,
+        }
+
+        /// <summary>
+        /// Tune <paramref name="target"/> and be told the radio's answer to THAT
+        /// tune (J28). <paramref name="answered"/>
         /// runs on whatever thread the answer arrives on, never under a lock of
         /// ours: marshal before touching a window. A tune refused before it is
         /// sent (transmitting, no slice, a locked slice) is answered at once.
@@ -887,11 +919,23 @@ namespace Radios
         /// <see cref="TypedTune.WhyNoLongerCurrent"/> when it is delivered, and act
         /// only on its <see cref="TypedTune.Rig"/> (round five, T1).
         /// </summary>
-        public void TuneAwaitingAnswer(ulong value, System.Action<TuneAnswer, TypedTune> answered)
+        /// <remarks>
+        /// The target is the caller's (#1429 repair round, entry check): until
+        /// it was a parameter this always tuned <see cref="VirtualRXFrequency"/>,
+        /// so the Ctrl+F box and the Logging pane, which had written the receive
+        /// slice, moved the transmit slice once they came this way with the
+        /// transmit frequency shown. Never toggle <see cref="ShowingXmitFrequency"/>
+        /// around a call to choose one: the write is asynchronous.
+        /// </remarks>
+        public void TuneAwaitingAnswer(ulong value, TuneTarget target, System.Action<TuneAnswer, TypedTune> answered)
         {
             if (answered == null) throw new System.ArgumentNullException(nameof(answered));
             t_tuneAnswer = new TypedTune(this, answered);
-            try { VirtualRXFrequency = value; }
+            try
+            {
+                if (target == TuneTarget.Receive) Frequency = value;
+                else VirtualRXFrequency = value;
+            }
             finally
             {
                 // Not taken by a request: nothing was asked of the radio.
@@ -899,11 +943,79 @@ namespace Radios
                 t_tuneAnswer = null;
                 if (untaken != null)
                 {
-                    Tracing.TraceLine("TuneAwaitingAnswer: the tune to " + value + " was not requested (transmitting, or no slice); refused",
+                    Tracing.TraceLine("TuneAwaitingAnswer: the tune of the " + target + " slice to " + value
+                        + " was not requested (transmitting, or no slice); refused",
                         System.Diagnostics.TraceLevel.Info);
                     TellTuneAnswer(untaken, TuneAnswer.Refused);
                 }
             }
+        }
+
+        /// <summary>
+        /// Be told the radio's answer to a request of ours ALREADY MADE, as
+        /// <see cref="TuneAwaitingAnswer"/> tells the answer to a new one, and
+        /// send nothing (#1429, the steps 6 to 8 repair round 4, repair 1). A
+        /// JJ key layer whose latest step went back to the frequency it opened
+        /// on, and is still unanswered when Escape is pressed, waits on that
+        /// step's own answer instead of claiming "no change" or writing the
+        /// same tune a second time.
+        /// </summary>
+        /// <remarks>
+        /// <para>The request must be this rig's latest on its slice (a newer one
+        /// would supersede the waiter anyway), and nobody else may already be
+        /// waiting on it. A request already answered is told at once, inside
+        /// the call, exactly once even when its reply races the call: the
+        /// waiter is put up first, the fate read after, and whichever of this
+        /// call and the reply takes the waiter down tells it.</para>
+        /// <para>The no-answer bound is the typed tune's
+        /// (<see cref="TypedTuneNoAnswerMs"/>), from this call; NoAnswerYet is
+        /// told once and the wait goes on, as for any waiter. The answer comes
+        /// with a <see cref="TypedTune"/> made now, so
+        /// <see cref="TypedTune.WhyNoLongerCurrent"/> checks the radio,
+        /// connection, slice, request and selection as of this call.</para>
+        /// </remarks>
+        /// <returns>False, and nothing is ever told, when the request is not
+        /// the slice's latest, another waiter already waits on it, or its fate
+        /// is <see cref="RequestFate.Unknown"/>: its answer can no longer be
+        /// matched. True when an answer has been or will be told.</returns>
+        public bool AwaitAnswerTo(TuneRequest request, System.Action<TuneAnswer, TypedTune> answered)
+        {
+            if (request == null) throw new System.ArgumentNullException(nameof(request));
+            if (answered == null) throw new System.ArgumentNullException(nameof(answered));
+            var slice = request.Slice;
+            if (request.Fate == RequestFate.Unknown || LatestTuneRequest(slice) != request.Id) return false;
+            var typed = new TypedTune(this, answered) { Slice = slice, RequestId = request.Id, Hz = request.Hz };
+            lock (_tuneWaiters)
+            {
+                if (_tuneWaiters.TryGetValue(slice, out var w) && w.Id == request.Id) return false;
+                _tuneWaiters[slice] = new TuneWaiter(request.Id, typed);
+            }
+            // Settled before the waiter stood, or racing it: AnswerTune settles
+            // the fate BEFORE it looks for a waiter, so a fate still Pending
+            // here means its answer will find this waiter.
+            var fate = request.Fate;
+            if (fate != RequestFate.Pending)
+            {
+                bool mine;
+                lock (_tuneWaiters)
+                {
+                    mine = _tuneWaiters.TryGetValue(slice, out var w) && ReferenceEquals(w.Typed, typed);
+                    if (mine) _tuneWaiters.Remove(slice);
+                }
+                if (fate == RequestFate.Unknown) return false;   // forgotten: nothing will answer it
+                if (mine)
+                {
+                    var answer = fate == RequestFate.Accepted ? TuneAnswer.Accepted : TuneAnswer.Refused;
+                    Tracing.TraceLine("AwaitAnswerTo: slice " + slice.Letter + ", request " + request.Id
+                        + " was already answered: " + answer, System.Diagnostics.TraceLevel.Info);
+                    TellTuneAnswer(typed, answer);
+                }
+                return true;
+            }
+            Tracing.TraceLine("AwaitAnswerTo: waiting on slice " + slice.Letter + "'s " + request
+                + "; nothing more is sent", System.Diagnostics.TraceLevel.Info);
+            NoAnswerAfter(slice, request.Id, TypedTuneNoAnswerMs);
+            return true;
         }
 
         /// <summary>RequestTune takes the typed tune this thread brought, if any: once.</summary>
@@ -960,6 +1072,10 @@ namespace Radios
         /// </summary>
         private bool AnswerTune(Slice slice, long id, TuneAnswer answer)
         {
+            // Every final answer to a request of ours comes through here,
+            // waiter or not: the request's fate (repair round 2, repair 2).
+            if (answer != TuneAnswer.NoAnswerYet)
+                SettleRequest(slice, id, answer == TuneAnswer.Accepted ? RequestFate.Accepted : RequestFate.Refused);
             TypedTune tell;
             lock (_tuneWaiters)
             {

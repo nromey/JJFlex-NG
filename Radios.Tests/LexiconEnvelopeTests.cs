@@ -3451,7 +3451,6 @@ namespace Radios.Tests
                 "connect.smartlink.account.delete_body",
                 "connect.smartlink.account.reset_body",
                 "connect.smartlink.setup_body",
-                "connect.ui_mode.prompt_body",
                 "connect.update.helper_handoff",
                 "connect.update.installer_running",
                 "connect.update.size_initial",
@@ -4789,6 +4788,81 @@ namespace Radios.Tests
                 "audio.clarity_suggest.can_keep_switches_on_without_playback",
                 "audio.clarity_suggest.details.brightness.tune_lowered_without_playback",
                 "audio.clarity_suggest.brightness.tune_lowered_without_playback",
+                // #1430 sweep (2026-12-17): the tuning modes went, so the
+                // arrival and the Logging-menu stub stop naming a mode, leaving
+                // Logging mode no longer names one, and Ctrl+F1 on the
+                // Frequency field says the cursor digit and both steps. DRAFT,
+                // awaiting Codex's words.
+                "connect.home.arrival",
+                "connect.home.arrival_no_radio",
+                "settings.menu.coming_soon",
+                "connect.home.leaving_logging",
+                "help.tuning.state_chatty",
+                "help.tuning.state_terse",
+                "help.tuning.steps_state_chatty",
+                "help.tuning.steps_state_terse",
+                // #1429 (2026-12-17): the Frequency field's cursor reaches
+                // the 100 megahertz place, blank or not, and names it. DRAFT.
+                "settings.tuning.step_name_100_megahertz",
+                // #1429 (2026-12-17): F's report of an open Frequency entry,
+                // and the apply pause's choices on the Settings Tuning page.
+                // DRAFT.
+                "settings.tuning.entry_pending_report",
+                "settings.tuning.apply_pause_half_second",
+                "settings.tuning.apply_pause_one_second",
+                "settings.tuning.apply_pause_seconds",
+                // #1429 step 4: Delete, Backspace and the cleared field. DRAFT.
+                "settings.tuning.entry_cleared",
+                "settings.tuning.entry_nothing_left",
+                "settings.tuning.entry_comma",
+                "settings.tuning.entry_so_far",
+                "settings.tuning.entry_cleared_report",
+                "settings.tuning.entry_cleared_report_empty",
+                // #1429 step 5: amounts. DRAFT.
+                "settings.tuning.amounts_adding",
+                "settings.tuning.amounts_subtracting",
+                "settings.tuning.amounts_off",
+                "settings.tuning.amount_first_plus",
+                "settings.tuning.amount_first_minus",
+                // #1429 step 6: the Logging pane's key hint. DRAFT.
+                "logging.radio_pane.keys",
+                // #1429 step 7: the JJ key's jump to Home, refused. DRAFT.
+                "leader.home.needs_window",
+                "leader.home.close_window_first",
+                "leader.home.not_in_logging",
+                // #1429 step 7: the tuning layer (JJ key T), the band layer
+                // (JJ key B) and Home's Band field. DRAFT.
+                "settings.tuning_layer.entered",
+                "settings.tuning_layer.closed",
+                "settings.tuning_layer.restored",
+                "settings.tuning_layer.restored_nothing",
+                "settings.tuning_layer.pick_step",
+                "settings.tuning_layer.up_down_only",
+                "settings.tuning_layer.speak",
+                "settings.band_layer.entered",
+                "settings.band_layer.closed",
+                "settings.band_layer.restored",
+                "settings.band_layer.restored_nothing",
+                "settings.band_layer.bands_picked",
+                "settings.band_layer.channels_picked",
+                "settings.band_layer.pick_hint",
+                "settings.band_layer.up_down_only",
+                "settings.band_layer.speak",
+                "settings.band_layer.speak_no_band",
+                "settings.band.field_label",
+                "settings.band.field_no_band",
+                "settings.band.field_help",
+                // #1429, the steps 6 to 8 repair round (repair 3): what a
+                // layer's Escape says when the frequency is not put back, and
+                // the tuning layer's steps put back without it. DRAFT.
+                "settings.layer_restore.target_changed",
+                "settings.layer_restore.moved_elsewhere",
+                "settings.layer_restore.refused",
+                "settings.layer_restore.no_answer",
+                // #1429, the steps 6 to 8 repair round 3 (repair 2): an earlier
+                // visit's late success, once its put-back said it had no answer. DRAFT.
+                "settings.layer_restore.back_after_no_answer",
+                "settings.tuning_layer.steps_restored",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -4880,7 +4954,30 @@ namespace Radios.Tests
             // settings.license.class_advanced, which nothing called since the
             // held-class words.
             // Merged onto the side branch with batch 35 (2026-12-19): 2989 less batch 36's one.
-            Assert.Equal(2988, unclassified);
+            // Twenty-three fewer (3016 to 2993): the #1430 sweep removed the
+            // twenty unclassified tuning-mode strings (the mode names, the four
+            // tuning hints, the step suffix Modern's F added, the Try Modern
+            // title, the Classic and Modern help-state and switch sentences,
+            // and the Logging-mode answer to Ctrl+Shift+M) and reworded and
+            // classified three (connect.home.arrival, arrival_no_radio and
+            // settings.menu.coming_soon), which stop naming a tuning mode.
+            // Two fewer (2993 to 2991): #1429 retired the quick-type entry's
+            // one-second prompt and its invalid-prompt sentence; a typed
+            // change applies after its pause, it does not ask.
+            // Four fewer (2991 to 2987): #1429 retired the step multiplier's
+            // four sentences (step entry, plus only, the multiplier, reset);
+            // amounts replace it.
+            // Three fewer (2987 to 2984): #1429 step 6 retired the Ctrl+F
+            // box's early "Tuned to" (connect.tune.tuned_to; the box waits for
+            // the radio's answer now) and the Logging pane's "Frequency set"
+            // and "Tune step" (its private step list and its own box went).
+            // One fewer (2984 to 2983): #1429 step 8 retired
+            // connect.home.returning_to_mode, which nothing read once the
+            // tuning modes went; for the words pass to confirm.
+            // The tuning build merged onto main (2026-12-20): main's 2988 less
+            // exactly the thirty-three the tuning side moved above (3016 to 2983),
+            // summed from the common base 3016 (main -28, the tuning build -33).
+            Assert.Equal(2955, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

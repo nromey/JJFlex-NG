@@ -387,6 +387,10 @@ public sealed class RepeaterOffsetTests : IDisposable
         int close = main.IndexOf("FieldsPanel.TryCloseExpandedGroups())", StringComparison.Ordinal);
         Assert.True(close > 0);
         string condition = main[main.LastIndexOf("if (rawKey == Key.Escape", close, StringComparison.Ordinal)..close];
-        Assert.Contains("_freqOutHandlers?.OffsetSizeBeingTyped == true", condition);
+        // One question since #1429: a number pending on the focused
+        // slice-row field, the Offset field's size or a Frequency entry.
+        Assert.Contains("_freqOutHandlers?.SliceRowEntryPending == true", condition);
+        string handlers = System.IO.File.ReadAllText(System.IO.Path.Combine(IntegrationPassTree.Root, "JJFlexWpf", "FreqOutHandlers.cs"));
+        Assert.Contains("internal bool SliceRowEntryPending => OffsetSizeBeingTyped || FrequencyEntryPending;", handlers);
     }
 }

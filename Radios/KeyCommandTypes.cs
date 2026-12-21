@@ -164,7 +164,10 @@ public enum CommandValues
     // QB Track H (2026-08-07) — former hard-wired MainWindow meta-commands,
     // promoted into the registry so the Keys surface / manifest can see them
     // and so their chords stop shadowing registry bindings invisibly.
-    ToggleTuningMode = 116,
+    // 116 was ToggleTuningMode (Ctrl+Shift+M, Classic or Modern tuning). The
+    // tuning modes are gone (#1430, ruled 2026-12-16: one tuning model, no way
+    // back), and so is the command. Never reuse 116: a stored KeyDefs.xml
+    // names commands by number, and an old file's 116 must find nothing.
     ToggleLoggingMode = 117,
     ToggleFreqReadout = 118,
     SpeakRXFilter = 119,
@@ -298,19 +301,20 @@ public class CWMessageItem
 //  KeyScope — determines when a hotkey binding is active
 // ────────────────────────────────────────────────────────────────
 /// <summary>
-/// 5-scope system (Sprint 8 Phase 8.6):
-///   Global  = all modes
-///   Radio   = Classic + Modern (both)
-///   Classic = Classic mode only
-///   Modern  = Modern mode only
+/// Three scopes:
+///   Global  = everywhere
+///   Radio   = the radio keys (everywhere but Logging Mode)
 ///   Logging = Logging Mode only
 /// </summary>
+/// <remarks>
+/// Classic (2) and Modern (3) went with the tuning modes (#1430, ruled
+/// 2026-12-16). No key was ever bound in either. The numbers that remain keep
+/// their values, and 2 and 3 are not reused.
+/// </remarks>
 public enum KeyScope
 {
-    Global = 0,     // Active in all modes
-    Radio = 1,      // Classic + Modern (both — shared)
-    Classic = 2,    // Classic mode only
-    Modern = 3,     // Modern mode only
+    Global = 0,     // Active everywhere
+    Radio = 1,      // The radio keys, everywhere but Logging Mode
     Logging = 4,    // Logging Mode only
 }
 
@@ -390,7 +394,44 @@ public class KeyDefType
     }
 
     public int i;
+
+    [XmlIgnore]
     public KeyScope Scope = KeyScope.Global;
+
+    /// <summary>
+    /// XML proxy for <see cref="Scope"/>, written exactly as the enum field was
+    /// (its name) so a file that needs nothing is read and written unchanged.
+    /// </summary>
+    /// <remarks>
+    /// The proxy exists for one reason: a file saved before the one tuning
+    /// model (#1430) can carry the retired scope names <c>Classic</c> and
+    /// <c>Modern</c>. Read straight into the enum they threw, the whole file was
+    /// abandoned for the defaults, and the next ordinary save wrote the defaults
+    /// over every key the operator had chosen. They are read as
+    /// <see cref="KeyScope.Radio"/> here, with the old name kept in
+    /// <see cref="RetiredScopeName"/> so the load can settle rows that the two
+    /// modes used to keep apart (<see cref="RetiredKeyScopes"/>). The tuning
+    /// modes do not come back: nothing at runtime ever sees the old names.
+    /// Any other unknown name still fails the read, as it always did.
+    /// </remarks>
+    [XmlElement("Scope")]
+    public string ScopeAsString
+    {
+        get => Scope.ToString();
+        set
+        {
+            Scope = RetiredKeyScopes.Read(value, out var retired);
+            RetiredScopeName = retired;
+        }
+    }
+
+    /// <summary>
+    /// The retired scope name this row was saved under (<c>Classic</c> or
+    /// <c>Modern</c>), or null for a row saved under a current scope.
+    /// Never written back.
+    /// </summary>
+    [XmlIgnore]
+    public string? RetiredScopeName;
 
     /// <summary>
     /// Command ID. Stored as integer in XML because Vista's XmlSerializer

@@ -670,6 +670,11 @@ namespace Radios.Speech
         /// from the same owner about the same condition. Sprint 48 Track D
         /// (#483, #591): the pane's ten hooks were never assigned, so these
         /// sentences had never been heard before.
+        /// <para><b>Nothing speaks under it since #1429 step 6.</b> The pane's
+        /// step list and its own box went: it tunes through the one Home
+        /// tuning path and its Ctrl+F opens the Ctrl+F box, which speak under
+        /// their own subjects. Kept, not deleted, because a subject is a shared
+        /// symbol; retiring it is the keyboard audit's call to report.</para>
         /// </summary>
         public const string LoggingRadioPane = "logging-radio-pane";
 
@@ -1175,5 +1180,47 @@ namespace Radios.Speech
         /// the other.
         /// </summary>
         public const string PcSpeakerStream = "pc-speaker-stream";
+
+        /// <summary>
+        /// Leaving Logging mode for the radio keys (#1430: there is one radio
+        /// state now, so the sentence no longer names a tuning mode). A newer
+        /// change of mode covers an unheard older one.
+        /// </summary>
+        public const string OperatingModeChange = "operating-mode-change";
+
+        /// <summary>
+        /// The echo of a key typed into a Frequency field entry (#1429): a
+        /// digit as it is typed. One subject, so a later echo covers an
+        /// unheard earlier one and every echo has one place to be switched off.
+        /// </summary>
+        public const string FrequencyEntryEcho = "frequency-entry-echo";
+
+        /// <summary>
+        /// What happened to a Frequency field entry (#1429): cancelled, refused
+        /// before it was sent, and what F reports while one is open. A newer
+        /// state covers an unheard older one.
+        /// </summary>
+        public const string FrequencyEntryState = "frequency-entry-state";
+
+        /// <summary>
+        /// The JJ key's jump to Home (#1429 step 7) was refused: Home is behind
+        /// another of our windows, or hidden in Logging mode. One sentence, true
+        /// until the next press; a newer one covers it.
+        /// </summary>
+        public const string HomeJumpRefusal = "home-jump-refusal";
+
+        /// <summary>
+        /// A tuning step at the end of its list (#1429 steps 7 and 8): the
+        /// tuning layer's Home and End on a picked step say the smallest or the
+        /// largest. True until the step next changes; a newer one covers it.
+        /// </summary>
+        public const string TuningStepEnd = "tuning-step-end";
+
+        /// <summary>
+        /// The band list's end (#1429 steps 7 and 8): Home or End in the band
+        /// layer or on the Band field, already on 160 or 6 meters, says so
+        /// instead of jumping. A newer one covers it.
+        /// </summary>
+        public const string BandListEnd = "band-list-end";
     }
 }

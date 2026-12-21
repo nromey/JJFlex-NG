@@ -64,10 +64,9 @@ public class FreqOutHandlers
     public Func<string, string>? FormatFreq { get; set; }
     public Func<string, ulong>? FreqInt64 { get; set; }
 
-    // Step multiplier for +N/-N step size override
-    private int _stepMultiplier = 1;
-    private string _stepBuffer = "";
-    private bool _inStepEntry;
+    // The step multiplier that stood here (plus then digits set a multiplier
+    // for Up and Down) went with #1429: plus and minus turn amounts on in
+    // Radios.FrequencyFieldEntry, and Up and Down always step by the place.
 
     // Frequency readout toggle — when off, tuning doesn't speak the new frequency
     private bool _freqReadout = true;
@@ -314,6 +313,28 @@ public class FreqOutHandlers
     }
 
     /// <summary>
+    /// The tuning layer's Home and End on a picked step (#1429 step 7, design
+    /// 9.3): the smallest or the largest step on the operator's own list, said
+    /// with the words and the coalescing <see cref="WalkStep"/> uses at an end.
+    /// </summary>
+    public void StepToEnd(bool coarse, bool largest)
+    {
+        var ladder = coarse ? Radios.TuningSteps.Coarse : Radios.TuningSteps.Fine;
+        if (ladder.Count == 0) return;
+        int hz = largest ? ladder.Max(c => c.Hz) : ladder.Min(c => c.Hz);
+        ApplyStepSizes(coarse ? hz : _coarseStep, coarse ? _fineStep : hz, speak: false);
+        string key = largest
+            ? (coarse ? "settings.tuning.coarse_step_largest" : "settings.tuning.fine_step_largest")
+            : (coarse ? "settings.tuning.coarse_step_smallest" : "settings.tuning.fine_step_smallest");
+        Radios.ScreenReaderOutput.Speak(
+            Lexicon.Get(key, ("step", FormatStepForSpeech(hz))),
+            Radios.Speech.SpeechIntent.Latest,
+            VerbosityLevel.Terse,
+            coalesceKey: coarse ? "tuning-step:coarse" : "tuning-step:fine",
+            subject: Radios.Speech.SpeechSubject.TuningStepEnd);
+    }
+
+    /// <summary>
     /// Tune the slice you are on by one coarse or fine step (#703, #877).
     /// </summary>
     /// <param name="coarse">True for the coarse step, false for the fine one.</param>
@@ -324,29 +345,30 @@ public class FreqOutHandlers
     /// the path the Frequency field's own arrows use. One tuning path: the
     /// readout, the debounce, the band-edge notices and the "a locked slice
     /// does not move" rule come with it rather than being copied.</para>
-    /// <para>Ends a Classic step-multiplier entry the way a plain Up or Down
-    /// on the Frequency field does: a tuning key means the entry is over.</para>
+    /// <para>During a typed change or a pending amount on the Frequency field
+    /// it sends ONE tune, to the pending value plus the step (Q10).</para>
     /// <para>A held key writes once per key repeat, exactly as a held plain Up
     /// does today; the write path is not this method's to change.</para>
+    /// <para><paramref name="target"/> is the door's (#1429 repair round, the
+    /// entry check's blocker 1): Home's fields tune what they show, the
+    /// Logging pane tunes the receive slice it shows. A typed change waiting on
+    /// the Frequency field belongs to what that field shows, so only a step of
+    /// the shown frequency can end it with one tune.</para>
     /// </remarks>
-    public void TuneByStep(bool coarse, int direction)
+    public void TuneByStep(bool coarse, int direction, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || direction == 0) return;
-        _inStepEntry = false;
         long step = coarse ? _coarseStep : _fineStep;
-        TuneFreq(direction > 0 ? (ulong)step : unchecked((ulong)(-step)));
+        // During a typed change on the Frequency field: one tune, to the typed
+        // value plus the step (Q10).
+        if (target == FlexBase.TuneTarget.Shown && _entry?.TuningKey(direction > 0 ? step : -step) == true) return;
+        TuneFreq(direction > 0 ? (ulong)step : unchecked((ulong)(-step)), target);
     }
 
     /// <summary>
     /// Filter presets for the current operator. Set by ApplicationEvents.vb during radio connect.
     /// </summary>
     public Radios.FilterPresets? FilterPresets { get; set; }
-
-    // Quick-type frequency entry — accumulate digits, confirm with Enter
-    private string _quickTypeBuffer = "";
-    private DateTime _lastDigitTime = DateTime.MinValue;
-    private CancellationTokenSource? _quickTypeTimeout;
-    private bool _inQuickType;
 
     public FreqOutHandlers(MainWindow window)
     {
@@ -471,10 +493,34 @@ public class FreqOutHandlers
     #region AdjustFreq
 
     /// <summary>
-    /// Frequency field handler — digit-by-digit tuning.
-    /// Up/Down tune by position (with optional step multiplier), digits enter frequency, K rounds to KHz.
-    /// +N/-N sets a step multiplier (e.g. +25 at 1kHz position → Up/Down tunes by 25kHz).
+    /// Frequency field handler — digit-by-digit tuning (#1429).
+    /// Up/Down tune by the place under the cursor (with optional step multiplier), a digit
+    /// overtypes that place in a typed change (Radios.FrequencyFieldEntry), K rounds to kHz.
+    /// Plus or minus turns amounts on: then +25 at the 1 kHz place tunes up 25 kHz.
     /// </summary>
+    /// <summary>
+    /// A key reached the slice row (<see cref="FrequencyDisplay.KeyReachedRow"/>),
+    /// whoever then takes it: the window, the command registry, the slice
+    /// row's own keys or the field. Whether it breaks a double Delete is
+    /// <see cref="BreaksDoubleDelete"/>'s to say.
+    /// </summary>
+    public void KeyReachedRow(Key key)
+    {
+        if (BreaksDoubleDelete(key)) _entry?.OtherKey();
+    }
+
+    /// <summary>
+    /// Whether a key, reaching the slice row or the Frequency field, is a key
+    /// between two Deletes (design 4.6, "no other key between"; #1429 repair
+    /// round 1). Anything but Delete is, except a modifier pressed on its own,
+    /// which is half of a chord. The row's notice and the field's handler both
+    /// ask this, so the two routes cannot disagree (repair round 2).
+    /// </summary>
+    internal static bool BreaksDoubleDelete(Key key) => key != Key.Delete && !IsModifierOnly(key);
+
+    internal static bool IsModifierOnly(Key key) => key is Key.LeftShift or Key.RightShift
+        or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
+
     public void AdjustFreq(FrequencyDisplay.DisplayField field, KeyEventArgs e)
     {
         if (TryHandleSliceRowKey(field, e)) return;
@@ -500,6 +546,12 @@ public class FreqOutHandlers
             return;
         }
 
+        // Two Deletes are a double press only with no other key between. The
+        // row's own notice (KeyReachedRow) says so for every key, this one
+        // included; kept here for a key routed to the field directly, and
+        // judged by the same rule.
+        if (BreaksDoubleDelete(key)) _entry?.OtherKey();
+
         // Position within frequency field (0 = leftmost digit = highest significance)
         int fieldStart = _window.FreqOut.GetFieldPosition("Freq");
         int posInField = _window.FreqOut.SelectionStart - fieldStart;
@@ -507,43 +559,91 @@ public class FreqOutHandlers
         if (posInField < 0) posInField = 0;
         if (posInField >= fieldLen) posInField = fieldLen - 1;
 
-        // Tune step: count actual digits to the right of cursor position.
-        // Freq field text has dots and leading spaces (e.g. "   3.828.750"),
-        // so we can't use fieldLen - skipping non-digit chars gives the correct exponent.
+        // Tune step: the value of the place under the cursor, by position
+        // (#1429). Every one of the nine places counts, blank leading ones
+        // included, so Up on the blank 10 MHz place of 7.150.000 goes to
+        // 17.150.000. The old count of the digits to the cursor's right gave
+        // the blank 100 MHz place 10 MHz.
         string fieldText = _window.FreqOut.Read("Freq");
-        int digitsToRight = 0;
-        for (int i = posInField + 1; i < fieldText.Length; i++)
-        {
-            char c = fieldText[i];
-            if (c != '.' && c != ' ')
-                digitsToRight++;
-        }
-        ulong baseStep = 1;
-        for (int i = 0; i < digitsToRight; i++)
-            baseStep *= 10;
-        ulong step = baseStep * (ulong)_stepMultiplier;
+        ulong baseStep = Radios.FrequencyFieldPlaces.PlaceValueHz(Radios.FrequencyFieldPlaces.Snap(posInField));
+        ulong step = baseStep;
 
-        // In step-entry mode, digits accumulate into the step buffer instead of entering frequency
-        if (_inStepEntry && ch >= '0' && ch <= '9')
+        // Delete and Backspace (#1429, design 4.5 and 4.6): Delete zeroes the
+        // digit under the cursor, Backspace the digit to its left, each
+        // starting or joining a typed change; Delete twice quickly clears the
+        // field for a whole frequency. The auto-repeat flag goes with Delete,
+        // because a held key is never the second press.
+        bool plain = Keyboard.Modifiers == ModifierKeys.None;
+        if (key == Key.Delete && plain)
         {
-            _stepBuffer += ch;
-            if (int.TryParse(_stepBuffer, out int mult) && mult > 0)
-            {
-                _stepMultiplier = mult;
-                string? stepUnit = Controls.FrequencyDisplay.GetStepNameForKey("Freq", posInField, fieldLen, fieldText);
-                // stepUnit is like "1 kilohertz", "10 kilohertz" — strip the leading number
-                // so "Step 5 1 kilohertz" becomes "Step 5 kilohertz"
-                string unit = StripLeadingNumber(stepUnit) ?? "";
-                Radios.ScreenReaderOutput.Speak(
-                    Lexicon.Get("settings.tuning.step_multiplier", ("mult", mult), ("unit", unit)).Trim(),
-                    VerbosityLevel.Terse);
-            }
+            Entry.Delete(posInField, e.IsRepeat);
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Back && plain)
+        {
+            Entry.Backspace(posInField);
+            e.Handled = true;
+            return;
+        }
+        // The cleared field has no cursor to move and no frequency to step:
+        // Left, Right, Home and End are refused there (the display offers them
+        // here first). Anywhere else they are not this handler's, and go back
+        // to the display.
+        if (plain && (key == Key.Left || key == Key.Right || key == Key.Home || key == Key.End))
+        {
+            if (Entry.NavigationKey()) e.Handled = true;
+            return;
+        }
+
+        // Amounts (#1429, design 4.7): plus turns them on adding, minus
+        // subtracting, underscore off. Underscore is Shift with the minus key,
+        // tested by the raw key because CharFor gives a shifted minus no
+        // character. All three are refused while a typed change or a cleared
+        // field is open.
+        if (ch == '+') { Entry.Plus(); e.Handled = true; return; }
+        if (ch == '-') { Entry.Minus(); e.Handled = true; return; }
+        if (key == Key.OemMinus && Keyboard.Modifiers == ModifierKeys.Shift)
+        {
+            Entry.Underscore();
             e.Handled = true;
             return;
         }
 
-        // Quick-type frequency entry: digits, dot, Enter, Escape
-        if (HandleQuickTypeKey(key, ch, e)) return;
+        // A typed change (#1429, design 4.3 and 4.4): a digit overtypes the
+        // place under the cursor and moves on; the change applies after the
+        // apply pause or on Enter, and Escape cancels it. Enter and Escape
+        // are claimed only while a change is pending, so at rest they go on
+        // to the window's own rules.
+        if (ch >= '0' && ch <= '9')
+        {
+            Entry.Digit(posInField, ch);
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && Entry.Enter())
+        {
+            e.Handled = true;
+            return;
+        }
+        if (key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None && Entry.Escape())
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // Period and comma do nothing on the Frequency field (ruled by Noel
+        // 2026-12-16 17:23, correcting the design's 4.9): they are not slice
+        // keys here and not number keys. They stay the slice keys on every
+        // other Home field. Taken here so they never reach the universal keys.
+        // The one exception is the cleared field, which reads its text as the
+        // Ctrl+F box does: there the period is the decimal point.
+        if (ch == '.' || ch == ',')
+        {
+            Entry.Punctuation(ch);
+            e.Handled = true;
+            return;
+        }
 
         // Reset tune debounce on non-tuning keys (Up/Down/U/D are tuning keys)
         if (key != Key.Up && key != Key.Down && ch != 'U' && ch != 'D')
@@ -551,54 +651,59 @@ public class FreqOutHandlers
 
         switch (key)
         {
+            // During a typed change a tuning key sends ONE tune, to the typed
+            // value plus the step (Q10); at rest it tunes from the radio.
             case Key.Up:
-                _inStepEntry = false;
-                TuneFreq(step);
+                if (!Entry.TuningKey((long)step)) TuneFreq(step);
                 e.Handled = true;
                 break;
 
             case Key.Down:
-                _inStepEntry = false;
-                TuneFreq(unchecked((ulong)(-(long)step)));
+                if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));
                 e.Handled = true;
                 break;
 
-            default:
-                if (ch == '+')
+            // Sizing the steps (#302): Alt+Left and Alt+Right make the coarse
+            // step smaller or larger, Shift+Left and Shift+Right the fine one.
+            // Modern tuning's keys, offered to everyone since the tuning modes
+            // went (#1430, design 4.2). Bare Left and Right never arrive here:
+            // FrequencyDisplay walks the digit places with them. Exact-modifier
+            // tests, so Ctrl+Left and Ctrl+Alt+Left fall through rather than
+            // quietly resizing a step the operator did not ask about.
+            case Key.Left:
+            case Key.Right:
+            {
+                int direction = key == Key.Right ? 1 : -1;
+                if (Keyboard.Modifiers == ModifierKeys.Alt)
                 {
-                    _inStepEntry = true;
-                    _stepBuffer = "";
-                    _stepMultiplier = 1;
-                    Radios.ScreenReaderOutput.Speak(Lexicon.Get("settings.tuning.step_entry"));
+                    WalkStep(coarse: true, direction);
                     e.Handled = true;
                 }
-                else if (ch == '-')
+                else if (Keyboard.Modifiers == ModifierKeys.Shift)
                 {
-                    Radios.ScreenReaderOutput.Speak(
-                        Lexicon.Get("settings.tuning.step_entry_plus_only"), VerbosityLevel.Terse);
+                    WalkStep(coarse: false, direction);
+                    e.Handled = true;
+                }
+                break;
+            }
+
+            default:
+                if (ch == 'S' && Keyboard.Modifiers == ModifierKeys.None)
+                {
+                    // S sets both steps from a list (#302), Modern's key, for
+                    // everyone now (#1430). Shift+S speaks them.
+                    _window.ShowTuningStepsDialog();
                     e.Handled = true;
                 }
                 else if (ch == 'K')
                 {
                     RoundToKHz();
-                    // Also reset step multiplier
-                    if (_stepMultiplier != 1)
-                    {
-                        _stepMultiplier = 1;
-                        _inStepEntry = false;
-                        _stepBuffer = "";
-                        Radios.ScreenReaderOutput.Speak(
-                            Lexicon.Get("settings.tuning.step_reset"), VerbosityLevel.Terse);
-                    }
                     e.Handled = true;
                 }
                 else if (ch == 'P' && Keyboard.Modifiers == ModifierKeys.None)
                 {
-                    // P toggles split — same letter in both tuning modes, and
-                    // a real toggle, not just "on" (#344). This was Jim-era S,
-                    // which only turned split ON and meant something entirely
-                    // different in Modern (the step picker), so one letter
-                    // taught two lessons across a mode boundary. Noel's
+                    // P toggles split — a real toggle, not just "on" (#344).
+                    // This was Jim-era S, which only turned split ON; Noel's
                     // ruling: steps keep S, split gets one letter that works
                     // the same everywhere, both directions.
                     ToggleSplitAndAnnounce();
@@ -610,42 +715,46 @@ public class FreqOutHandlers
                     if (GetShowXmitFrequency != null && SetShowXmitFrequency != null)
                     {
                         SetShowXmitFrequency(!GetShowXmitFrequency());
+                        // A typed change belongs to the frequency it was typed
+                        // over; showing the other one ends it now, not at the
+                        // next poll (repair round 1).
+                        _entry?.Watch();
                         e.Handled = true;
                     }
                 }
                 else if (ch == 'V')
                 {
-                    // Cycle to next slice (VFO) — matches AdjustFreqModern and
-                    // the universal-Home-key promise. Memory-mode access remains
-                    // available via the JJ key: Ctrl+J then Alt+M.
-                    // 2026-04-24: was delegating to AdjustVFO, which opened memory
-                    // mode — inconsistent with Modern tuning mode and the docs.
+                    // Cycle to next slice (VFO) — the universal-Home-key
+                    // promise. Memory-mode access remains available via the JJ
+                    // key: Ctrl+J then Alt+M. 2026-04-24: was delegating to
+                    // AdjustVFO, which opened memory mode.
                     CycleVFO(1, wrap: true);
                     e.Handled = true;
                 }
                 else if (ch == 'U')
                 {
-                    _inStepEntry = false;
-                    TuneFreq(step);
+                    if (!Entry.TuningKey((long)step)) TuneFreq(step);
                     e.Handled = true;
                 }
                 else if (ch == 'D')
                 {
-                    _inStepEntry = false;
-                    TuneFreq(unchecked((ulong)(-(long)step)));
+                    if (!Entry.TuningKey(-(long)step)) TuneFreq(unchecked((ulong)(-(long)step)));
                     e.Handled = true;
                 }
                 else if (ch == 'F' && Keyboard.Modifiers == ModifierKeys.None)
                 {
-                    // F: One-shot read current frequency
-                    _window.SpeakFrequency();
+                    // F: One-shot read current frequency. During a typed change
+                    // it says both what is typed and where the radio is: F is
+                    // never taken into the number (#1414's third blocker).
+                    if (_entry?.Report() is string report)
+                        Radios.ScreenReaderOutput.Speak(report, VerbosityLevel.Terse, true,
+                            subject: Radios.Speech.SpeechSubject.FrequencyEntryState);
+                    else
+                        _window.SpeakFrequency();
                     e.Handled = true;
                 }
-                // 2026-04-24: universal Home keys — same set as AdjustFreqModern,
-                // so M/R/X/Q/= work from the Frequency field regardless of tuning
-                // mode. Originally shipped only in AdjustFreqModern (Sprint 28
-                // Phase 3.9 and Phase 5); Classic tuning mode was missing them
-                // until Don found that F2 + M didn't mute in Classic.
+                // 2026-04-24: universal Home keys, so M/R/X/Q/= work from the
+                // Frequency field (a tester found F2 + M didn't mute here).
                 else if (ch == 'M')
                 {
                     // Mute / unmute the active slice
@@ -687,35 +796,55 @@ public class FreqOutHandlers
                 break;
         }
 
-        // Period and comma: create and release a slice, unless number entry
-        // owns them. Quick-type ran above and has already taken a period
-        // that is a decimal point; this passes it the same state so a comma
-        // typed mid-number releases nothing either (Noel, 2026-10-25 19:31).
-        if (!e.Handled) TryHandleUniversalHomeKey(e, numberEntryActive: _inQuickType);
+        // The universal Home keys. Period and comma never reach them from
+        // here: the Frequency field took both above (2026-12-16 17:23).
+        if (!e.Handled) TryHandleUniversalHomeKey(e);
         // A letter nothing above claimed must not vanish in silence (#338).
         if (!e.Handled) AnnounceDeadHomeKey(field, e);
     }
 
-    private void TuneFreq(ulong delta)
+    private void TuneFreq(ulong delta, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || GetRXFrequency == null || SetRXFrequency == null) return;
-        ulong current = GetRXFrequency();
+        if (FrequencyOf(target) is not ulong current) return;
         ulong newFreq = current + delta;
         if (newFreq > 0 && newFreq < 100_000_000_000UL) // sanity limit
+            TuneFreqTo(current, newFreq, target: target);
+    }
+
+    /// <summary>
+    /// One tuning step, from <paramref name="current"/> to
+    /// <paramref name="newFreq"/>: sent, said as a step is said, and judged
+    /// for a band boundary. Also the one tune a tuning key sends during a
+    /// typed change (Q10), whose step starts from the typed value.
+    /// </summary>
+    /// <param name="sayEveryRefusal">
+    /// True for the tune a tuning key sends for a typed change: a refusal is
+    /// said whatever its cause, the locked slice included. False for a plain
+    /// step, which keeps its own convention (a step refused on a locked slice
+    /// is silent; one refused while transmitting is said once per press).
+    /// </param>
+    private void TuneFreqTo(ulong current, ulong newFreq, bool sayEveryRefusal = false,
+        FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
+    {
+        if (Rig == null || SetRXFrequency == null) return;
+        // Spoken only when the rig admitted the tune (integration fix): a
+        // locked or gone slice did not move, so its number is not said.
+        if (!TuneTo(newFreq, target))
         {
-            // Spoken only when the rig admitted the tune (integration fix): a
-            // locked or gone slice did not move, so its number is not said.
-            if (!TuneTo(newFreq)) { SayStepRefusedWhileTransmitting(); return; }
-            if (_freqReadout)
-            {
-                SpeakTuningDebounced(FormatFreqForSpeech(newFreq));
-            }
-            // A step is judged from where it started, not from the band
-            // remembered at the last notice: a 60 m channel stop, a slice
-            // change or a band jump elsewhere can leave that memory on another
-            // band, and every step then said "Entering 60 meter band" again.
-            CheckBandBoundary(newFreq, fromHz: current);
+            if (sayEveryRefusal) SayTuneRefused("the tuning step that ended a typed change");
+            else SayStepRefusedWhileTransmitting();
+            return;
         }
+        if (_freqReadout)
+        {
+            SpeakTuningDebounced(FormatFreqForSpeech(newFreq), target);
+        }
+        // A step is judged from where it started, not from the band
+        // remembered at the last notice: a 60 m channel stop, a slice
+        // change or a band jump elsewhere can leave that memory on another
+        // band, and every step then said "Entering 60 meter band" again.
+        CheckBandBoundary(newFreq, fromHz: current);
     }
 
     /// <summary>
@@ -759,7 +888,7 @@ public class FreqOutHandlers
     /// the current frequency is spoken (not the value from when the timer started).
     /// Debounce can be disabled via AudioOutputConfig.TuneDebounceEnabled.
     /// </summary>
-    private void SpeakTuningDebounced(string message)
+    private void SpeakTuningDebounced(string message, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         // Set suppression window so ShowFrequency doesn't double-speak
         TuningSpeechUntil = DateTime.UtcNow.AddMilliseconds(500);
@@ -793,10 +922,9 @@ public class FreqOutHandlers
                 await Task.Delay(debounceMs, token);
                 if (!token.IsCancellationRequested)
                 {
-                    var freqGetter = GetRXFrequency;
-                    if (freqGetter != null)
+                    if (FrequencyOf(target) is ulong now)
                     {
-                        var currentFreq = FormatFreqForSpeech(freqGetter());
+                        var currentFreq = FormatFreqForSpeech(now);
                         Radios.ScreenReaderOutput.Speak(currentFreq, VerbosityLevel.Terse, interrupt: true);
                     }
                     _firstTuneStep = true;
@@ -818,61 +946,89 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// Strip leading number from step names like "1 kilohertz" → "kilohertz".
+    /// Ask the rig for <paramref name="hz"/> on <paramref name="target"/> and
+    /// say whether it was admitted (integration fix). A rig that reports
+    /// nothing about it (no answer on this thread) counts as admitted, as
+    /// before. The shown frequency goes through the window's own hook; the
+    /// receive slice is <see cref="FlexBase.Frequency"/>, which the Ctrl+F box
+    /// and the Logging pane always wrote (#1429 repair round, entry check).
     /// </summary>
-    private static string? StripLeadingNumber(string? s)
+    private bool TuneTo(ulong hz, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
-        if (string.IsNullOrEmpty(s)) return s;
-        int i = 0;
-        while (i < s.Length && (char.IsDigit(s[i]) || s[i] == ' '))
-            i++;
-        return i > 0 && i < s.Length ? s.Substring(i) : s;
-    }
-
-    private void EnterFreqDigit(char digit, int posInField, int fieldLen)
-    {
-        if (Rig == null || FreqInt64 == null || SetRXFrequency == null) return;
-        string fieldText = _window.FreqOut.Read("Freq");
-        // Convert posInField (raw position with dots/spaces) to digit-only index
-        int digitIndex = 0;
-        for (int i = 0; i < posInField && i < fieldText.Length; i++)
-        {
-            if (fieldText[i] != '.' && fieldText[i] != ' ')
-                digitIndex++;
-        }
-        // Strip formatting (spaces, dots)
-        string clean = fieldText.Trim().Replace(" ", "").Replace(".", "");
-        if (digitIndex >= 0 && digitIndex < clean.Length)
-        {
-            char[] chars = clean.ToCharArray();
-            chars[digitIndex] = digit;
-            string newText = new string(chars);
-            try
-            {
-                ulong newFreq = FreqInt64(newText);
-                if (newFreq > 0)
-                {
-                    if (!TuneTo(newFreq)) return;
-                    if (FormatFreq != null)
-                        Radios.ScreenReaderOutput.Speak(FormatFreq(newFreq.ToString()), VerbosityLevel.Terse);
-                }
-            }
-            catch { /* ignore parse errors */ }
-        }
-        // Advance cursor
-        if (posInField < fieldLen - 1)
-            _window.FreqOut.SelectionStart++;
+        if (target == FlexBase.TuneTarget.Receive) Rig!.Frequency = hz;
+        else SetRXFrequency!(hz);
+        bool admitted = Rig?.TuneAdmittedHere != false;
+        if (admitted) NoteOwnTune(hz);
+        return admitted;
     }
 
     /// <summary>
-    /// Ask the rig for <paramref name="hz"/> and say whether it was admitted
-    /// (integration fix). A rig that reports nothing about it (no answer on
-    /// this thread) counts as admitted, as before.
+    /// The frequency <paramref name="target"/> is on now, or null with no
+    /// radio: the shown one through the window's hook, or the receive slice's.
     /// </summary>
-    private bool TuneTo(ulong hz)
+    public ulong? FrequencyOf(FlexBase.TuneTarget target)
     {
-        SetRXFrequency!(hz);
-        return Rig?.TuneAdmittedHere != false;
+        var rig = Rig;
+        if (rig == null) return null;
+        if (target == FlexBase.TuneTarget.Receive) return rig.RXFrequency;
+        return GetRXFrequency?.Invoke();
+    }
+
+    /// <summary>
+    /// How many tunes this window's own keys have had admitted, and the last
+    /// one's frequency (#1429 repair round, the layers check): a JJ key
+    /// layer counts these around each of its keys, so its Escape knows which
+    /// moves were its own and puts back nothing it did not make.
+    /// </summary>
+    internal long OwnTunes { get; private set; }
+
+    /// <inheritdoc cref="OwnTunes"/>
+    internal ulong LastOwnTuneHz { get; private set; }
+
+    /// <summary>
+    /// An admitted tune of the window's own (<see cref="OwnTunes"/>): every
+    /// tune through <see cref="TuneTo"/>, and the 60 meter channel stop,
+    /// which writes the receive slice itself.
+    /// </summary>
+    internal void NoteOwnTune(ulong hz)
+    {
+        OwnTunes++;
+        LastOwnTuneHz = hz;
+        // The request itself, with its fate (#1429, the steps 6 to 8 repair
+        // round 2, repair 2): read right after the set that made it. Null when
+        // the rig said nothing about it.
+        var rig = Rig;
+        _ownRequests.Add(rig?.TuneAdmittedHere == true ? rig.LastTuneRequestHere : null);
+        if (_ownRequests.Count > OwnRequestsKept) _ownRequests.RemoveAt(0);
+    }
+
+    /// <summary>How many of the window's own requests <see cref="OwnTuneRequestsSince"/> can return.</summary>
+    internal const int OwnRequestsKept = 32;
+
+    private readonly List<FlexBase.TuneRequest?> _ownRequests = new();
+
+    /// <summary>
+    /// The requests behind the window's own tunes since <see cref="OwnTunes"/>
+    /// read <paramref name="ownTunes"/>, oldest first; an entry is null where
+    /// the rig named no request. A JJ key layer keeps these around each key,
+    /// so its Escape knows which requests were its own and what became of each.
+    /// </summary>
+    internal IReadOnlyList<FlexBase.TuneRequest?> OwnTuneRequestsSince(long ownTunes)
+    {
+        int n = (int)Math.Clamp(OwnTunes - ownTunes, 0, _ownRequests.Count);
+        return _ownRequests.GetRange(_ownRequests.Count - n, n);
+    }
+
+    /// <summary>
+    /// Run <paramref name="action"/> on the window's thread: at once when the
+    /// window has no dispatcher (a test's uninitialized window), else queued.
+    /// For a radio's answer, which arrives on whatever thread it arrives on.
+    /// </summary>
+    internal void OnWindowThread(Action action)
+    {
+        var dispatcher = _window.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess()) action();
+        else dispatcher.BeginInvoke(action);
     }
 
     /// <summary>
@@ -972,220 +1128,147 @@ public class FreqOutHandlers
 
     #endregion
 
-    #region QuickType
+    #region Typed changes on the Frequency field
+
+    // The quick-type entry that stood here (a buffer of typed characters, a
+    // one-second "Change frequency to ...?" prompt, a silent restart after a
+    // pause of a second and a half, and letters taken into the number) went
+    // with the tuning modes (#1430). A typed change is overtype from the
+    // cursor now, in Radios.FrequencyFieldEntry (#1429, design 4.3 to 4.8);
+    // the field's keys reach it from AdjustFreq. The calibration references it
+    // also read stay on the Ctrl+F box alone (design 8, Q17).
+
+    private Radios.FrequencyFieldEntry? _entry;
+
+    /// <summary>The Frequency field's typed change, built on first use with this handler's hooks.</summary>
+    private Radios.FrequencyFieldEntry Entry => _entry ??= new Radios.FrequencyFieldEntry(new Radios.FrequencyFieldEntry.Hooks
+    {
+        RadioHz = () => GetRXFrequency?.Invoke() ?? 0,
+        Connection = () => Rig is { IsConnected: true } rig ? rig : null,
+        Slice = () => Rig?.RXVFO ?? -1,
+        // The entry belongs to what it was typed for: receive or transmit, the
+        // slice objects, the connection (repair round 1). T, a transmit
+        // designation change, a slice change or a reconnect ends it.
+        Target = () => Rig?.TuningTargetToken(),
+        Show = ShowInFrequencyField,
+        PutCaret = place => _window.FreqOut.SelectionStart = _window.FreqOut.GetFieldPosition("Freq") + place,
+        // The field's typed change tunes what the field shows (#1429 repair
+        // round, entry check: the target is the door's, chosen here).
+        Apply = hz => SendTypedTune(hz, FlexBase.TuneTarget.Shown),
+        // The one tune a tuning key sends for a typed change (Q10). Refused, it
+        // says why, whatever the cause: the typed change has already ended,
+        // so a silent refusal would lose it (repair round 1).
+        StepTune = (from, to) => TuneFreqTo(from, to, sayEveryRefusal: true),
+        TypingSound = digit => EarconPlayer.PlayTypingSound(digit, TypingSound),
+        // The entry is taken: the typewriter bell in mechanical mode, the
+        // ding otherwise, as the Ctrl+F box plays (Q8). It claims nothing about
+        // the radio.
+        AcceptSound = () =>
+        {
+            if (TypingSound == TypingSoundMode.Mechanical) EarconPlayer.TypewriterBellTone();
+            else EarconPlayer.DingTone();
+        },
+        RefuseSound = EarconPlayer.LeaderInvalidTone,
+        Say = (text, interrupt, subject) =>
+            Radios.ScreenReaderOutput.Speak(text, VerbosityLevel.Terse, interrupt, subject: subject),
+        PauseMs = () => _window.CurrentAudioConfig?.FrequencyApplyPauseMs ?? Radios.FrequencyApplyPause.DefaultMs,
+        After = (ms, run) => Task.Delay(ms).ContinueWith(_ => _window.Dispatcher.BeginInvoke(run)),
+        Spoken = FormatFreqForSpeech,
+        ShowText = ShowTextInFrequencyField,
+        // One mechanical clunk in every typing mode, silent when the typing
+        // sound is Off: Off means no sound on keystrokes (design 4.11).
+        ClunkSound = () =>
+        {
+            if (TypingSound != TypingSoundMode.Off) EarconPlayer.FrequencyClunkTone();
+        },
+        ClearSound = () => EarconPlayer.FrequencyClearTone(),
+        NowMs = () => Environment.TickCount64,
+        // The cleared field reads its text as the Ctrl+F box does: through
+        // the one reader of a typed frequency (step 6, design 8, Q15).
+        ReadTyped = text => Radios.TypedFrequency.TryRead(text, out ulong hz) ? hz : null,
+    });
+
+    /// <summary>True while a typed change waits on the Frequency field.</summary>
+    internal bool FrequencyEntryPending => _entry?.Pending == true;
+
+    /// <summary>True while the Frequency field is cleared for a whole frequency and shows typed text.</summary>
+    internal bool FrequencyFieldCleared => _entry?.Cleared == true;
 
     /// <summary>
-    /// Accumulate a digit into the quick-type frequency entry buffer.
-    /// After a 1-second pause, prompts for confirmation.
+    /// True while a number is being typed on a slice-row field and not yet
+    /// set or dropped: the Offset field's size (#1288 repair 1, N5) or a
+    /// Frequency field entry (#1429). Escape must reach the field then, not
+    /// close an open Home field group first (#1414's second blocker).
     /// </summary>
-    private void QuickTypeDigit(char digit)
+    internal bool SliceRowEntryPending => OffsetSizeBeingTyped || FrequencyEntryPending;
+
+    /// <summary>The caret came to rest on a Frequency place (FrequencyDisplay watches it).</summary>
+    public void FrequencyPlaceRested(int place) => _entry?.CaretRested(place);
+
+    /// <summary>Every poll: ends a typed change the slice has moved out from under.</summary>
+    public void WatchFrequencyEntry() => _entry?.Watch();
+
+    /// <summary>A radio connected: amounts turn off (Q6), so the mode is never found still on later.</summary>
+    public void FrequencyEntryConnected()
     {
-        var now = DateTime.Now;
-        if (!_inQuickType || (now - _lastDigitTime).TotalMilliseconds > 1500)
-        {
-            // Start new quick-type session
-            _quickTypeBuffer = "";
-            _inQuickType = true;
-        }
-
-        _quickTypeBuffer += digit;
-        _lastDigitTime = now;
-
-        // Play typing sound
-        EarconPlayer.PlayTypingSound(digit, TypingSound);
-
-        // Speak the digit for feedback
-        Radios.ScreenReaderOutput.Speak(digit.ToString(), VerbosityLevel.Terse, true);
-
-        // Cancel any pending timeout
-        _quickTypeTimeout?.Cancel();
-        _quickTypeTimeout = new CancellationTokenSource();
-        var token = _quickTypeTimeout.Token;
-
-        // Prompt after 1 second of no input
-        Task.Delay(1000, token).ContinueWith(t =>
-        {
-            if (!t.IsCanceled)
-                _window.Dispatcher.BeginInvoke(new Action(PromptQuickType));
-        });
+        // A change typed before the radio went away was typed for that
+        // connection: it ends, "Cancelled", rather than surviving into this
+        // one (repair round 1).
+        _entry?.Watch();
+        _entry?.AmountsOff();
     }
 
     /// <summary>
-    /// Accept a decimal point during quick-type entry.
+    /// The cleared field's typed text, left-aligned, with the caret after it
+    /// (kept inside the field, so the caret never seems to leave it).
     /// </summary>
-    private void QuickTypeDot()
+    private void ShowTextInFrequencyField(string text)
     {
-        if (!_inQuickType) return;
-        if (_quickTypeBuffer.Contains('.')) return; // only one decimal allowed
+        int width = Radios.FrequencyFieldPlaces.FieldWidth;
+        _window.FreqOut.Write("Freq", text.PadRight(width));
+        _window.FreqOut.Display();
+        _window.FreqOut.SelectionStart = _window.FreqOut.GetFieldPosition("Freq") + Math.Min(text.Length, width - 1);
+    }
 
-        _quickTypeBuffer += '.';
-        _lastDigitTime = DateTime.Now;
-        Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.tuning.quick_type_point"), VerbosityLevel.Terse, true);
-
-        // Reset the timeout
-        _quickTypeTimeout?.Cancel();
-        _quickTypeTimeout = new CancellationTokenSource();
-        var token = _quickTypeTimeout.Token;
-        Task.Delay(1000, token).ContinueWith(t =>
-        {
-            if (!t.IsCanceled)
-                _window.Dispatcher.BeginInvoke(new Action(PromptQuickType));
-        });
+    private void ShowInFrequencyField(ulong hz)
+    {
+        if (FormatFreq == null) return;
+        _window.FreqOut.Write("Freq", FormatFreq(hz.ToString()));
+        _window.FreqOut.Display();
     }
 
     /// <summary>
-    /// A comma during quick-type entry: a thousands separator, accepted and
-    /// otherwise ignored (Noel, 2026-10-25 20:35: "if you're typing
-    /// frequencies, it could be a thousands separator"). It is kept in the
-    /// buffer only so the parse can see that the whole part was grouped, which
-    /// makes the number kilohertz: "14,225.000" is 14.225 megahertz. After the
-    /// decimal point a comma groups nothing and is dropped. Says nothing: it
-    /// changes no digit, and the digits already speak. A separator setting is
-    /// #825, not this.
+    /// Send a typed frequency through the path that waits for the radio's
+    /// answer, and say that answer when it comes (J28, ruled by Noel
+    /// 2026-11-06 16:52): nothing is said about the frequency until the radio
+    /// has answered THIS tune. The answer comes with the typed tune it belongs
+    /// to, and is said only if that tune is still what the radio is doing when
+    /// the window gets to it (round five, Codex's re-check T1).
     /// </summary>
-    private void QuickTypeSeparator()
-    {
-        if (!_inQuickType) return;
-        if (!_quickTypeBuffer.Contains('.')) _quickTypeBuffer += ',';
-        _lastDigitTime = DateTime.Now;
-
-        // Reset the timeout, as a digit or the point does, so the
-        // confirmation prompt does not land in the middle of the number.
-        _quickTypeTimeout?.Cancel();
-        _quickTypeTimeout = new CancellationTokenSource();
-        var token = _quickTypeTimeout.Token;
-        Task.Delay(1000, token).ContinueWith(t =>
-        {
-            if (!t.IsCanceled)
-                _window.Dispatcher.BeginInvoke(new Action(PromptQuickType));
-        });
-    }
-
     /// <summary>
-    /// Speak confirmation prompt after typing pause.
+    /// Tune to a frequency typed outside the field, in the Ctrl+F box or the
+    /// Logging pane's box (#1429 step 6, design 8, Q15): the same path a
+    /// frequency typed on the field takes, which waits for the radio's answer
+    /// and says only what the radio did. The band-edge check runs with the
+    /// answer, on the slice it was typed on.
     /// </summary>
-    private void PromptQuickType()
+    /// <remarks>
+    /// The box tunes the RECEIVE slice, as it always did (#1429 repair round,
+    /// the entry check's blocker 1): before step 6 it wrote
+    /// <see cref="FlexBase.Frequency"/>, and sharing the answer machinery must
+    /// not move it to the transmit slice while T shows the transmit frequency.
+    /// </remarks>
+    public void TuneTypedFrequency(ulong freqHz) => SendTypedTune(freqHz, FlexBase.TuneTarget.Receive);
+
+    private void SendTypedTune(ulong freqHz, FlexBase.TuneTarget target)
     {
-        if (!_inQuickType || string.IsNullOrEmpty(_quickTypeBuffer)) return;
-
-        double? freqMhz = ParseQuickTypeFreq(_quickTypeBuffer);
-        if (freqMhz == null)
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.tuning.quick_type_invalid_prompt"), VerbosityLevel.Critical, true);
-            return;
-        }
-
-        string display = FormatFreqForSpeech(freqMhz.Value);
-        Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.tuning.quick_type_confirm", ("freq", display)),
-            VerbosityLevel.Terse, true);
-    }
-
-    /// <summary>
-    /// Parse the quick-type buffer into a frequency in MHz.
-    /// Digits without decimal = kHz. With decimal = MHz. A thousands separator
-    /// in the whole part (a comma, see <see cref="QuickTypeSeparator"/>) means
-    /// the number was written in kHz, decimal or not: "14,225.000" and
-    /// "14,225" are both 14.225 MHz.
-    /// </summary>
-    internal static double? ParseQuickTypeFreq(string input)
-    {
-        if (string.IsNullOrWhiteSpace(input)) return null;
-
-        int point = input.IndexOf('.');
-        string whole = point < 0 ? input : input.Substring(0, point);
-        if (whole.Contains(','))
-        {
-            // Grouped thousands: kilohertz, with the decimal (if any) a
-            // fraction of a kilohertz.
-            if (double.TryParse(input.Replace(",", ""), System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double groupedKhz)
-                && groupedKhz > 100 && groupedKhz < 500000)
-                return groupedKhz / 1000.0;
-            return null;
-        }
-        input = input.Replace(",", "");
-
-        if (input.Contains('.'))
-        {
-            // Contains decimal — treat as MHz
-            if (double.TryParse(input, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double mhz)
-                && mhz > 0.1 && mhz < 500)
-                return mhz;
-        }
-        else
-        {
-            // No decimal — treat as kHz, convert to MHz
-            if (double.TryParse(input, out double khz) && khz > 100 && khz < 500000)
-                return khz / 1000.0;
-        }
-        return null;
-    }
-
-    /// <summary>
-    /// Format a frequency in MHz for spoken output.
-    /// </summary>
-    private static string FormatFreqForSpeech(double mhz)
-    {
-        if (mhz >= 1.0)
-            return Lexicon.Get("settings.tuning.freq_megahertz", ("mhz", mhz.ToString("F3")));
-        return Lexicon.Get("settings.tuning.freq_kilohertz", ("khz", (mhz * 1000).ToString("F0")));
-    }
-
-    /// <summary>
-    /// Commit the quick-type frequency entry.
-    /// </summary>
-    private void CommitQuickType()
-    {
-        if (!_inQuickType || string.IsNullOrEmpty(_quickTypeBuffer)) return;
-        _quickTypeTimeout?.Cancel();
-
-        // Check for calibration reference before frequency parsing
-        string? calibRef = CalibrationEngine.VerifyCalibration(_quickTypeBuffer);
-        if (calibRef != null)
-        {
-            HandleCalibrationUnlock(calibRef);
-            CancelQuickType();
-            return;
-        }
-
-        double? freqMhz = ParseQuickTypeFreq(_quickTypeBuffer);
-        if (freqMhz == null)
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.tuning.quick_type_invalid"), VerbosityLevel.Critical, true);
-            CancelQuickType();
-            return;
-        }
-
-        // Convert MHz to Hz (ulong, our internal format)
-        ulong freqHz = (ulong)(freqMhz.Value * 1_000_000);
-
-        // Typewriter bell in mechanical mode, regular ding otherwise: the
-        // entry is taken. It claims nothing about the radio.
-        if (TypingSound == TypingSoundMode.Mechanical)
-            EarconPlayer.TypewriterBellTone();
-        else
-            EarconPlayer.DingTone();
-        string display = FormatFreqForSpeech(freqMhz.Value);
-        // J28 (ruled by Noel 2026-11-06 16:52): nothing is said about the
-        // frequency until the radio has answered THIS tune. The second bench
-        // typed 60 MHz and heard "Frequency set to 60.000 megahertz", then the
-        // frequency the radio kept. The tune goes out exactly as before
-        // (VirtualRXFrequency), and the answer is said on the window's thread.
-        // The answer comes with the typed tune it belongs to, and is said only
-        // if that tune is still what the radio is doing when the window gets to
-        // it (round five, Codex's re-check T1).
+        string display = FormatFreqForSpeech(freqHz);
         var rig = Rig;
         if (rig == null)
             SayTypedTuneSpeech(TypedTuneSpeech(FlexBase.TuneAnswer.Refused, Radios.ScreenReaderOutput.CurrentVerbosity));
         else
-            rig.TuneAwaitingAnswer(freqHz, (answer, tune) =>
+            rig.TuneAwaitingAnswer(freqHz, target, (answer, tune) =>
                 _window.Dispatcher.BeginInvoke(new Action(() => SayTypedTuneAnswer(answer, tune, display))));
-        CancelQuickType();
     }
 
     /// <summary>
@@ -1201,6 +1284,15 @@ public class FreqOutHandlers
         if (!ReferenceEquals(windowRig, tune.Rig)) return "the window's radio is no longer the one the frequency was typed on";
         return tune.WhyNoLongerCurrent(answer);
     }
+
+    /// <summary>
+    /// <see cref="TypedTuneAnswerStale"/> against the window's radio NOW: for
+    /// a JJ key layer's put-back, checked on the window's thread as its answer
+    /// is delivered (#1429, the steps 6 to 8 repair round 2, repair 3), as the
+    /// typed entry checks its own.
+    /// </summary>
+    internal string? TuneAnswerStaleNow(FlexBase.TypedTune tune, FlexBase.TuneAnswer answer) =>
+        TypedTuneAnswerStale(Rig, tune, answer);
 
     /// <summary>
     /// What a typed frequency's answer is said as (J28). Pure, so it can be
@@ -1242,7 +1334,7 @@ public class FreqOutHandlers
         string? stale = TypedTuneAnswerStale(Rig, tune, answer);
         if (stale != null)
         {
-            Tracing.TraceLine("CommitQuickType: the radio's " + answer + " is not said - " + stale, TraceLevel.Info);
+            Tracing.TraceLine("Typed change: the radio's " + answer + " is not said - " + stale, TraceLevel.Info);
             return;
         }
         var said = TypedTuneSpeech(answer, Radios.ScreenReaderOutput.CurrentVerbosity);
@@ -1296,92 +1388,35 @@ public class FreqOutHandlers
     }
 
     /// <summary>
-    /// The caret left a Home field. Leaving the Frequency field cancels an
-    /// unfinished number (Noel, 2026-10-25 20:49), so that coming back later,
-    /// a period there is a slice create again and not the decimal point of a
-    /// number typed and abandoned minutes ago.
+    /// The caret left a Home field. Leaving the Frequency field cancels a
+    /// typed change still waiting to apply: nothing is sent, the field shows
+    /// the radio's frequency again, and "Cancelled" is said (Q8, ruled by Noel
+    /// 2026-12-16 17:30). A tune the operator did not finish is never sent
+    /// because a window opened.
     /// </summary>
     /// <param name="fromKey">The field left.</param>
     /// <param name="toKey">Where the caret went, or null when focus left the display.</param>
     public void FieldLeft(string fromKey, string? toKey)
     {
         OffsetFieldLeft(fromKey, toKey);
-        if (!LeavingEndsNumberEntry(fromKey, toKey) || !_inQuickType) return;
-        Tracing.TraceLine("FreqOutHandlers: left the Frequency field with an unfinished number ("
-            + _quickTypeBuffer + "); cancelled", TraceLevel.Info);
-        CancelQuickType();
+        if (!LeavingEndsNumberEntry(fromKey, toKey) || _entry == null) return;
+        // Leaving always ends amounts (Q6), whether or not a change is
+        // pending: an amount that already applied, or plus with no digit yet,
+        // leaves the mode on and the next digit after a round trip would add
+        // rather than overtype (repair round 1, the Codex check's blocker 1).
+        // The cancellation, and its words, only when a change was pending.
+        if (FrequencyEntryPending)
+            Tracing.TraceLine("FreqOutHandlers: left the Frequency field with a typed change pending; cancelled", TraceLevel.Info);
+        _entry.FieldLeft();
     }
 
     /// <summary>
     /// Whether moving from <paramref name="fromKey"/> to
     /// <paramref name="toKey"/> leaves the Frequency field, which is what
-    /// ends number entry. A move that stays on it does not.
+    /// ends a typed change. A move that stays on it does not.
     /// </summary>
     internal static bool LeavingEndsNumberEntry(string fromKey, string? toKey)
         => fromKey == "Freq" && toKey != "Freq";
-
-    /// <summary>
-    /// Cancel quick-type entry and restore previous state.
-    /// </summary>
-    private void CancelQuickType()
-    {
-        _inQuickType = false;
-        _quickTypeBuffer = "";
-        _quickTypeTimeout?.Cancel();
-    }
-
-    /// <summary>
-    /// Handle Enter/Escape/digit/dot keys during quick-type mode in a frequency field.
-    /// Returns true if the key was consumed by quick-type.
-    /// </summary>
-    private bool HandleQuickTypeKey(Key key, char ch, KeyEventArgs e)
-    {
-        if (key == Key.Escape && _inQuickType)
-        {
-            CancelQuickType();
-            Radios.ScreenReaderOutput.Speak(
-                Lexicon.Get("settings.tuning.quick_type_cancelled"), VerbosityLevel.Terse, true);
-            e.Handled = true;
-            return true;
-        }
-        if (key == Key.Enter && _inQuickType)
-        {
-            CommitQuickType();
-            e.Handled = true;
-            return true;
-        }
-        if (ch >= '0' && ch <= '9')
-        {
-            QuickTypeDigit(ch);
-            e.Handled = true;
-            return true;
-        }
-        if (ch == '.' && _inQuickType)
-        {
-            QuickTypeDot();
-            e.Handled = true;
-            return true;
-        }
-        // Once a digit is typed, number entry owns the comma too: a thousands
-        // separator (Noel, 2026-10-25 20:35). A bare comma, with no digit
-        // typed, never gets here and releases a slice instead.
-        if (ch == ',' && _inQuickType)
-        {
-            QuickTypeSeparator();
-            e.Handled = true;
-            return true;
-        }
-        // Letters: accumulate only when ALREADY in quick-type mode (for calibration references).
-        // Do NOT start quick-type with letters — that would eat C (coarse/fine), F (speak freq), etc.
-        if (_inQuickType && (ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'))
-        {
-            _quickTypeBuffer += ch;
-            _lastDigitTime = DateTime.Now;
-            e.Handled = true;
-            return true;
-        }
-        return false;
-    }
 
     #endregion
 
@@ -1649,21 +1684,15 @@ public class FreqOutHandlers
             default:
                 switch (key)
                 {
-                    // The bare arrows are the operator's choice (#517, ruled by
-                    // Noel 2026-11-09 21:01): "Tune with Up and Down on the Slice field"
-                    // in Settings, Accessibility, Slice list. Unchecked (the
-                    // default, AccessibilityConfig's initialiser) they switch
-                    // slices in the slice arrow order, as before the
-                    // 2026-11-09 batch; checked, they tune by the coarse step
-                    // through the same TuneByStep the tuning commands run. The
-                    // box is read in this one branch, so flipping the default
-                    // later is one line there.
+                    // The bare arrows switch slices in the slice arrow order.
+                    // They could tune by the coarse step instead, by a Settings
+                    // box (#517, 2026-11-09); the box retired with the tuning
+                    // modes (ruled by Noel 2026-12-16 17:22), since plain
+                    // arrows change the focused field's own value and Ctrl and
+                    // Shift with them tune from here (TryHandleSliceRowKey).
                     case Key.Up:
                     case Key.Down:
-                        if (Radios.AccessibilityConfig.Current.SliceFieldArrowsTune)
-                            TuneByStep(coarse: true, key == Key.Up ? 1 : -1);
-                        else
-                            CycleVFO(key == Key.Up ? SliceStepForUpArrow : SliceStepForDownArrow);
+                        CycleVFO(key == Key.Up ? SliceStepForUpArrow : SliceStepForDownArrow);
                         e.Handled = true;
                         break;
                     // Pan is back on this field whatever the box says (Noel,
@@ -1856,17 +1885,14 @@ public class FreqOutHandlers
 
         switch (key)
         {
-            // The bare arrows are the operator's choice (#517, ruled by Noel
-            // 2026-11-09 21:01): "Tune with Up and Down in Slice operations"
-            // in Settings, Accessibility, Slice list. Checked (the default,
-            // AccessibilityConfig's initialiser) they tune by the coarse step;
-            // unchecked they change this slice's volume, as before the
-            // 2026-11-09 batch. Read in this one branch.
+            // The bare arrows change this slice's volume. They tuned by the
+            // coarse step by default from the 2026-11-09 batch, by a Settings
+            // box (#517); the box retired with the tuning modes (ruled by Noel
+            // 2026-12-16 17:22): plain arrows change the focused field's own
+            // value, and Ctrl and Shift with them tune from here.
             case Key.Up:
             case Key.Down:
-                if (Radios.AccessibilityConfig.Current.SliceOpsFieldArrowsTune)
-                    TuneByStep(coarse: true, key == Key.Up ? 1 : -1);
-                else if (Rig.ValidVFO(vfo))
+                if (Rig.ValidVFO(vfo))
                     AdjustGain(vfo, key == Key.Up ? FlexBase.GainIncrement : -FlexBase.GainIncrement);
                 e.Handled = true;
                 break;
@@ -2637,14 +2663,7 @@ public class FreqOutHandlers
     /// audit (Split, VOX, Offset, Mute, Volume, RIT, XIT) so the doc claim
     /// "M/V/R/X/Q/= work from any Home field" matches reality.
     /// </summary>
-    /// <param name="numberEntryActive">
-    /// The Frequency field's own number-entry state, <c>_inQuickType</c>,
-    /// passed only by the two Frequency handlers: true from the first digit
-    /// typed until Enter commits the entry or Escape cancels it. While it
-    /// holds, period and comma belong to number entry. Every other field
-    /// passes nothing, because on them a period has never been a number.
-    /// </param>
-    private bool TryHandleUniversalHomeKey(KeyEventArgs e, bool numberEntryActive = false)
+    private bool TryHandleUniversalHomeKey(KeyEventArgs e)
     {
         if (e.Handled) return false;
         if (Rig == null) return false;
@@ -2666,14 +2685,12 @@ public class FreqOutHandlers
             e.Handled = true;
             return true;
         }
-        // Shift+S speaks both step sizes from any Home field, where it
-        // applies: in Modern tuning, which has coarse and fine steps (Noel,
+        // Shift+S speaks both step sizes from any Home field (Noel,
         // 2026-10-25 20:51: "I'd allow it to work anywhere if it applies").
-        // In Classic it is not claimed, so the caller's dead-key answer says
-        // "Shift S does nothing on" the field, as he ruled. Once only the
-        // Modern Frequency field had it; the menu's "Speak Current Step"
-        // promised it everywhere.
-        if (key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift && _window.FreqOut.IsModernMode)
+        // It applied only in Modern tuning until the tuning modes went
+        // (#1430, 2026-12-16); every operator has the two steps now, so it
+        // applies everywhere. The menu's "Speak Current Step" promised that.
+        if (key == Key.S && Keyboard.Modifiers == ModifierKeys.Shift)
         {
             SpeakCurrentStepFromMenu();
             e.Handled = true;
@@ -2735,19 +2752,16 @@ public class FreqOutHandlers
         }
 
         // Period creates a slice and comma releases the current one, from
-        // EVERY field on the slice row, Frequency included, decided by
-        // context (Noel, 2026-10-25 19:31). Once a digit has been typed on
-        // the Frequency field, number entry owns both keys and period is the
-        // decimal point; quick-type takes that period before this runs. A
-        // period with no digit before it is never a decimal: "you should
-        // always type a zero first."
-        if (ch == '.' && !numberEntryActive)
+        // every field on the slice row (Noel, 2026-10-25 19:31) but the
+        // Frequency field, where they do nothing (ruled 2026-12-16 17:23) and
+        // which takes them before this runs.
+        if (ch == '.')
         {
             CreateSliceAndAnnounce();
             e.Handled = true;
             return true;
         }
-        if (ch == ',' && !numberEntryActive)
+        if (ch == ',')
         {
             ReleaseActiveSliceAndAnnounce();
             e.Handled = true;
@@ -3389,7 +3403,7 @@ public class FreqOutHandlers
     /// <paramref name="repeat"/> is the key event's auto-repeat flag.
     /// <paramref name="e"/> is the key event, null from a test; it is passed so
     /// the field key map (Radios.Tests, FieldKeyMapScan) follows this call as
-    /// it follows <c>HandleQuickTypeKey(key, ch, e)</c>, and nothing here reads it.
+    /// it follows any helper handed the key event, and nothing here reads it.
     /// </summary>
     internal bool OffsetEntryKey(FlexBase rig, Key key, char ch, ModifierKeys mods, bool repeat, Func<bool> registryBound, KeyEventArgs? e)
     {
@@ -3568,207 +3582,62 @@ public class FreqOutHandlers
     //
     // See also the comment above CycleVFO: the two deletions are one finding.
 
-    #region Modern Mode Tuning — Sprint 13B
+    // AdjustFreqModern, Modern tuning's Frequency field handler, stood here.
+    // It went with the tuning modes (#1430, ruled 2026-12-16): AdjustFreq is
+    // the one Frequency handler, and took Modern's S, Alt+Left and Alt+Right,
+    // and Shift+Left and Shift+Right (design 4.2).
 
-    /// <summary>
-    /// Modern mode frequency handler — tuning unity (Sprint 29 Track F).
-    /// Up/Down tune by Coarse step (single value). Shift+Up/Down tune by Fine
-    /// step (single value). The pre-Sprint-29 silent-modal `C` toggle is gone
-    /// — there's no mode to switch any more, so there's nothing to toggle.
-    /// PageUp/PageDown is intentionally unbound here (was step cycling, which
-    /// became meaningless once the lists collapsed to single values).
-    /// F = one-shot read frequency. Shift+S = announce both step sizes.
-    /// P = toggle split, the same letter Classic uses (#344).
-    ///
-    /// <para><b>The step sizes are no longer Settings-only (#302).</b> One
-    /// rule covers the whole field: <b>vertical tunes, horizontal sizes;
-    /// plain is coarse, modified is fine.</b> Up/Down tune by the coarse step
-    /// and Shift+Up/Down by the fine one; Alt+Left/Right size the coarse step
-    /// and Shift+Left/Right size the fine one; S opens a picker that sets both
-    /// at once. Bare Left/Right stays cursor movement across the Home fields,
-    /// which is why the coarse pair carries Alt — the plain horizontal pair
-    /// was already spoken for in both tuning modes.</para>
-    /// </summary>
-    public void AdjustFreqModern(FrequencyDisplay.DisplayField field, KeyEventArgs e)
-    {
-        if (TryHandleSliceRowKey(field, e)) return;
-        if (Rig == null) { AnnounceDeadHomeKey(field, e); return; }
-        var key = RawKey(e);
-        char ch = KeyToChar(e);
-
-        // The two Shift chords every Home field owns, tested by KEY — see the
-        // same block in AdjustFreq. Kept inline for the same reason: this
-        // handler implements the universal keys itself.
-        if (key == Key.M && Keyboard.Modifiers == ModifierKeys.Shift)
-        {
-            ToggleMuteAllSlices();
-            e.Handled = true;
-            return;
-        }
-        if (key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Shift)
-        {
-            ReleaseAllExtraSlicesAndAnnounce();
-            e.Handled = true;
-            return;
-        }
-
-        // Quick-type frequency entry: digits, dot, Enter, Escape
-        if (HandleQuickTypeKey(key, ch, e)) return;
-
-        // Tuning unity: Up = +coarse, Down = -coarse. Shift with the arrows
-        // (the fine step) and Control with them (the coarse step) belong to
-        // every field on the slice row now, so TryHandleSliceRowKey takes
-        // them before this switch, through the same TuneByStep the four
-        // tuning commands run (#703). This field used to test only Shift, so
-        // Control+Up was the coarse step by accident and Control+Shift+Up
-        // the fine step; the first is now deliberate, and the second is the
-        // active slice's volume (#1377), which the registry runs before any
-        // field handler sees the key.
-        switch (key)
-        {
-            case Key.Up:
-                TuneByStep(coarse: true, 1);
-                e.Handled = true;
-                break;
-
-            case Key.Down:
-                TuneByStep(coarse: true, -1);
-                e.Handled = true;
-                break;
-
-            // Sizing the steps, the horizontal half of the rule (#302).
-            //
-            // BARE Left/Right never arrives here: FrequencyDisplay consumes it
-            // for cursor movement across the Home fields, in both tuning
-            // modes. Alt+Left/Right reaches us because WPF reports Alt chords
-            // as Key.System (RawKey unwraps them) and that navigation branch
-            // tests e.Key. Shift+Left/Right reaches us because
-            // FrequencyDisplay now OFFERS the shifted pair to the field first
-            // and falls back to navigating when nothing claims it — the same
-            // shape it already used for Home and Page Down.
-            //
-            // Exact-modifier tests, not bit checks: Ctrl+Left and
-            // Ctrl+Alt+Left must keep falling through rather than quietly
-            // resizing a step the operator did not ask about.
-            case Key.Left:
-            case Key.Right:
-            {
-                int direction = key == Key.Right ? 1 : -1;
-                if (Keyboard.Modifiers == ModifierKeys.Alt)
-                {
-                    WalkStep(coarse: true, direction);
-                    e.Handled = true;
-                }
-                else if (Keyboard.Modifiers == ModifierKeys.Shift)
-                {
-                    WalkStep(coarse: false, direction);
-                    e.Handled = true;
-                }
-                break;
-            }
-
-            default:
-                // Shift+S, both step sizes, is a universal Home key in Modern
-                // tuning now and reaches this field through the fall-through
-                // at the bottom (Noel, 2026-10-25 20:51).
-                if (ch == 'S' && Keyboard.Modifiers == ModifierKeys.None)
-                {
-                    // S — set both steps deliberately, instead of walking the
-                    // ladder to them (#302). Paired with Shift+S on purpose:
-                    // S sets your steps, Shift+S speaks them. Split, which was
-                    // Classic's S, now rides P in both tuning modes (#344).
-                    _window.ShowTuningStepsDialog();
-                    e.Handled = true;
-                }
-                else if (ch == 'P' && Keyboard.Modifiers == ModifierKeys.None)
-                {
-                    // P toggles split — the same letter, the same toggle, in
-                    // both tuning modes (#344). Split was never reachable
-                    // from the Modern frequency field at all; S was already
-                    // spoken for by the steps, so split gets its own letter
-                    // rather than a different meaning per mode.
-                    ToggleSplitAndAnnounce();
-                    e.Handled = true;
-                }
-                else if (ch == 'F' && Keyboard.Modifiers == ModifierKeys.None)
-                {
-                    // F: One-shot read current frequency
-                    _window.SpeakFrequency();
-                    e.Handled = true;
-                }
-                else if (ch == 'M')
-                {
-                    // Mute/unmute active slice
-                    ToggleSliceMuteAndAnnounce(interrupt: true);
-                    e.Handled = true;
-                }
-                else if (ch == 'V')
-                {
-                    // Cycle to next slice (VFO)
-                    CycleVFO(1, wrap: true);
-                    e.Handled = true;
-                }
-                else if (ch == 'R')
-                {
-                    // Toggle RIT
-                    if (Rig != null)
-                    {
-                        var rit = new FlexBase.RITData(Rig.RIT);
-                        rit.Active = !rit.Active;
-                        Rig.RIT = rit;
-                        ToggleFeedback.Announce("RIT", rit.Active, sentence: rit.Active
-                            ? Lexicon.Get("settings.rit.on") : Lexicon.Get("settings.rit.off"));
-                    }
-                    e.Handled = true;
-                }
-                else if (ch == 'X')
-                {
-                    // Toggle XIT
-                    if (Rig != null)
-                    {
-                        var xit = new FlexBase.RITData(Rig.XIT);
-                        xit.Active = !xit.Active;
-                        Rig.XIT = xit;
-                        ToggleFeedback.Announce("XIT", xit.Active, sentence: xit.Active
-                            ? Lexicon.Get("settings.xit.on") : Lexicon.Get("settings.xit.off"));
-                    }
-                    e.Handled = true;
-                }
-                else if (ch == 'Q')
-                {
-                    // Sprint 28 Phase 3.9 — Q toggles squelch from Home frequency
-                    // field. Universal pattern: M mutes, V cycles VFO, R toggles
-                    // RIT, X toggles XIT, Q toggles squelch. All reachable from
-                    // any home field without navigating to the specific toggle field.
-                    ToggleSquelch();
-                    e.Handled = true;
-                }
-                else if (ch == '=')
-                {
-                    // Universal transceive toggle with memory of prior split TX.
-                    ToggleTransceive();
-                    e.Handled = true;
-                }
-                break;
-        }
-
-        // Period and comma, by context — see the same line in AdjustFreq.
-        if (!e.Handled) TryHandleUniversalHomeKey(e, numberEntryActive: _inQuickType);
-        // A letter nothing above claimed must not vanish in silence (#338).
-        if (!e.Handled) AnnounceDeadHomeKey(field, e);
-    }
+    #region Tuning steps
 
     // Menu caller for "Speak Current Step" — announces both coarse and fine
-    // steps. Survives tuning unity because step values are still configurable
-    // and operators want a one-press way to hear what they're set to. Also
-    // Shift+S from any Home field in Modern tuning (TryHandleUniversalHomeKey),
-    // so the menu's hint and the key say one sentence from one place.
+    // steps. Also Shift+S from any Home field (TryHandleUniversalHomeKey), so
+    // the menu's hint and the key say one sentence from one place.
     public void SpeakCurrentStepFromMenu()
     {
-        Radios.ScreenReaderOutput.Speak(
-            Lexicon.Get("settings.tuning.steps_coarse_fine",
-                ("coarse", FormatStepForSpeech(_coarseStep)), ("fine", FormatStepForSpeech(_fineStep))),
-            VerbosityLevel.Terse, true);
+        Radios.ScreenReaderOutput.Speak(DescribeTuningSteps(), VerbosityLevel.Terse, true);
+    }
+
+    /// <summary>
+    /// The operator's two steps as one sentence ("Coarse 1 kilohertz, fine
+    /// 10 hertz"): the step key's sentence, and the Logging pane's read-only
+    /// steps box (#1429 step 6).
+    /// </summary>
+    public string DescribeTuningSteps() =>
+        Lexicon.Get("settings.tuning.steps_coarse_fine",
+            ("coarse", FormatStepForSpeech(_coarseStep)), ("fine", FormatStepForSpeech(_fineStep)));
+
+    // ── What the JJ key's tuning and band layers ask of the one tuning path
+    // (#1429 step 7, design 9.3 and 9.4). Each is a door onto code the field
+    // and the band keys already use, so the layers carry no tuning of their
+    // own. ──
+
+    /// <summary>The frequency the tuning keys move now (receive, or transmit when shown), or null with no radio.</summary>
+    public ulong? TuningFrequencyNow => Rig != null && GetRXFrequency != null ? GetRXFrequency() : null;
+
+    /// <summary>
+    /// The tuning layer's S: the frequency and both steps, changing nothing
+    /// (design 9.3). DRAFT words (#1429 step 7).
+    /// </summary>
+    public string DescribeFrequencyAndSteps()
+    {
+        ulong? hz = TuningFrequencyNow;
+        return hz is ulong f
+            ? Lexicon.Get("settings.tuning_layer.speak", ("frequency", FormatFreqForSpeech(f)), ("steps", DescribeTuningSteps()))
+            : DescribeTuningSteps();
+    }
+
+    /// <summary>
+    /// The tuning layer's K: round to the nearest kilohertz, the Frequency
+    /// field's own K, said as a tuning step is said (the layer has no field
+    /// to show it on).
+    /// </summary>
+    public void RoundToKilohertzAndSay()
+    {
+        if (Rig == null || GetRXFrequency == null || SetRXFrequency == null) return;
+        ulong current = GetRXFrequency();
+        ulong rounded = ((current + 500) / 1000) * 1000;
+        if (rounded == 0) return;
+        TuneFreqTo(current, rounded);
     }
 
     /// <summary>
@@ -4450,12 +4319,16 @@ public class FreqOutHandlers
     /// Jump to a specific band. Uses band memory to restore last frequency
     /// for the current mode on that band.
     /// </summary>
-    public void BandJump(Bands.BandNames targetBand)
+    /// <param name="targetBand">The band.</param>
+    /// <param name="target">Which slice moves (#1429 repair round): the shown
+    /// frequency for the window's band keys, the receive slice for Home's Band
+    /// field and the band layer, which show and put back the receive slice.</param>
+    public void BandJump(Bands.BandNames targetBand, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || SetRXFrequency == null || GetRXFrequency == null) return;
 
         // Save current frequency to band memory before jumping
-        if (BandMemoryEnabled) SaveCurrentToBandMemory();
+        if (BandMemoryEnabled) SaveCurrentToBandMemory(target);
 
         string mode = Rig.Mode ?? "USB";
         ulong targetFreq;
@@ -4501,7 +4374,7 @@ public class FreqOutHandlers
         // harness's R3-5 and Codex). Counted before TuneTo, so a refused jump
         // also retires a pending menu reply, which is harmless (merge note).
         _window.NoteModeChoice();
-        if (!TuneTo(targetFreq))
+        if (!TuneTo(targetFreq, target))
         {
             SayTuneRefused("band jump to " + targetBand);
             return;
@@ -4537,11 +4410,11 @@ public class FreqOutHandlers
     /// <summary>
     /// Navigate to the next (+1) or previous (-1) band in the FlexBands list.
     /// </summary>
-    public void BandNavigate(int direction)
+    public void BandNavigate(int direction, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (Rig == null || GetRXFrequency == null) return;
 
-        ulong currentFreq = GetRXFrequency();
+        if (FrequencyOf(target) is not ulong currentFreq) return;
         var currentBandInfo = Bands.Query(currentFreq);
 
         int currentIndex = -1;
@@ -4568,17 +4441,79 @@ public class FreqOutHandlers
             return;
         }
 
-        BandJump(FlexBands[nextIndex]);
+        BandJump(FlexBands[nextIndex], target);
+    }
+
+    /// <summary>
+    /// Home and End on a band (#1429 step 7: the band layer's, design 9.4, and
+    /// the Band field's, design 10): the lowest or the highest band in the
+    /// list, through <see cref="BandJump"/>. Already there, it says the end of
+    /// the list, as <see cref="BandNavigate"/> does, and does not jump: a jump
+    /// to the band you are on would recall its band memory and move you.
+    /// </summary>
+    public void BandToEnd(bool highest, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
+    {
+        if (Rig == null || GetRXFrequency == null) return;
+        var end = highest ? HighestBand : LowestBand;
+        if (FrequencyOf(target) is not ulong now) return;
+        if (Bands.Query(now)?.Band == end)
+        {
+            string edge = Lexicon.Get(highest ? "settings.band.list_top" : "settings.band.list_bottom");
+            Radios.ScreenReaderOutput.Speak(
+                Lexicon.Get("settings.band.list_edge", ("edge", edge)),
+                VerbosityLevel.Terse, interrupt: true,
+                subject: Radios.Speech.SpeechSubject.BandListEnd);
+            return;
+        }
+        BandJump(end, target);
+    }
+
+    /// <summary>The lowest and the highest band the band keys step through (160 m and 6 m).</summary>
+    public static Bands.BandNames LowestBand => FlexBands[0];
+
+    /// <inheritdoc cref="LowestBand"/>
+    public static Bands.BandNames HighestBand => FlexBands[FlexBands.Length - 1];
+
+    /// <summary>The bands the band keys step through, lowest first: the Band field's options (#1429 step 7, design 10).</summary>
+    public static IReadOnlyList<Bands.BandNames> SteppedBands => FlexBands;
+
+    /// <summary>
+    /// Where the band keys' list puts <paramref name="hz"/>: its index in
+    /// <see cref="SteppedBands"/>, or -1 when the frequency is on no band of
+    /// that list.
+    /// </summary>
+    public static int SteppedBandIndex(ulong hz)
+    {
+        var info = Bands.Query(hz);
+        return info == null ? -1 : Array.IndexOf(FlexBands, info.Band);
+    }
+
+    /// <summary>A band's spoken name, as the band keys say it.</summary>
+    public static string BandWords(Bands.BandNames band) => BandDisplayName(band);
+
+    /// <summary>
+    /// The band layer's S: the band and the frequency, changing nothing
+    /// (design 9.4). DRAFT words (#1429 step 7).
+    /// </summary>
+    public string DescribeBandAndFrequency(FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
+    {
+        ulong? hz = FrequencyOf(target);
+        if (hz is not ulong f) return Lexicon.Get("connect.command_needs_radio");
+        string freq = FormatFreqForSpeech(f);
+        var info = Bands.Query(f);
+        return info == null
+            ? Lexicon.Get("settings.band_layer.speak_no_band", ("frequency", freq))
+            : Lexicon.Get("settings.band_layer.speak", ("band", BandDisplayName(info.Band)), ("frequency", freq));
     }
 
     /// <summary>
     /// Save the current frequency to band memory for the current band+mode.
     /// </summary>
-    private void SaveCurrentToBandMemory()
+    private void SaveCurrentToBandMemory(FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)
     {
         if (BandMem == null || Rig == null || GetRXFrequency == null) return;
 
-        ulong freq = GetRXFrequency();
+        if (FrequencyOf(target) is not ulong freq) return;
         var bandInfo = Bands.Query(freq);
         if (bandInfo == null) return;
 

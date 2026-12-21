@@ -41,10 +41,10 @@ namespace JJFlexWpf.Dialogs
         public Action<string>? SpeakText { get; set; }
 
         /// <summary>
-        /// Current UI mode name ("Classic", "Modern", or "Logging").
+        /// Current UI mode name ("Radio" or "Logging").
         /// Used for scope filtering — only shows commands relevant to the current mode.
         /// </summary>
-        public string CurrentMode { get; set; } = "Modern";
+        public string CurrentMode { get; set; } = "Radio";
 
         private List<CommandFinderItem> _allCommands = new();
 
@@ -163,8 +163,7 @@ namespace JJFlexWpf.Dialogs
         {
             return CurrentMode switch
             {
-                "Classic" => scope is "Global" or "Radio" or "Classic",
-                "Modern" => scope is "Global" or "Radio" or "Modern",
+                "Radio" => scope is "Global" or "Radio",
                 "Logging" => scope is "Global" or "Logging",
                 _ => true
             };

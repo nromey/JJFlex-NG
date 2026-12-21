@@ -34,6 +34,19 @@ public partial class ScreenFieldsPanel : UserControl
     /// </summary>
     public RxAudioPipeline? AudioPipeline => _audioPipeline;
 
+    /// <summary>
+    /// The Band field's Up and Down (#1429 step 7, design 10): +1 the next
+    /// higher band, -1 the next lower, through the band keys' own navigation.
+    /// MainWindow wires it to <see cref="FreqOutHandlers.BandNavigate"/>.
+    /// </summary>
+    public Action<int>? BandStep { get; set; }
+
+    /// <summary>
+    /// The Band field's Home (false) and End (true): the lowest and the
+    /// highest band. MainWindow wires it to <see cref="FreqOutHandlers.BandToEnd"/>.
+    /// </summary>
+    public Action<bool>? BandToEnd { get; set; }
+
     /// <summary>Fired when user presses Escape — MainWindow wires this to FreqOut.FocusDisplay().</summary>
     public event EventHandler? EscapePressed;
 
@@ -102,6 +115,7 @@ public partial class ScreenFieldsPanel : UserControl
 
     #region Receiver Controls
 
+    private CycleFieldControl _bandControl = null!;
     private CycleFieldControl _agcModeControl = null!;
     private ValueFieldControl _agcThresholdControl = null!;
     // #888: the AGC field is the threshold while AGC is on and the off gain
@@ -802,6 +816,22 @@ public partial class ScreenFieldsPanel : UserControl
 
     private void BuildReceiverControls()
     {
+        // The Band field, first in the Receiver group (#1429 step 7, design 10;
+        // Q4, taken as recommended 2026-12-16 17:23). It shows the band the
+        // active slice is on and follows it; Up, Down, Home and End go through
+        // the band keys' own code, so band memory, the 60 meter snap, a
+        // refusal and the arrival sentence are theirs. The field never moves
+        // its own value: the next poll shows where the slice really is.
+        _bandControl = MakeCycle(Lexicon.Get("settings.band.field_label"), BandFieldOptions());
+        _bandControl.SelectedIndex = BandFieldOptions().Length - 1;
+        _bandControl.KeyFirst = key => BandFieldKey(key, BandStep, BandToEnd);
+        // The band shown is the radio's; only the band keys move it (the
+        // steps 6 to 8 repair round, repair 6).
+        _bandControl.ValueReadOnly = true;
+        // Ctrl+F1 (design 15). DRAFT PROSE (#1429 step 8): Codex writes the words.
+        JJFlexHelp.SetText(_bandControl, Lexicon.Get("settings.band.field_help"));
+        ReceiverContent.Children.Add(_bandControl);
+
         _agcModeControl = MakeCycle(Lexicon.Get("audio.fields.agc_mode"), new[] { Lexicon.Get("audio.fields.agc_off"), Lexicon.Get("audio.fields.agc_slow"), Lexicon.Get("audio.fields.agc_medium"), Lexicon.Get("audio.fields.agc_fast") });
         _agcModeControl.SelectionChanged += (s, idx) =>
         {
@@ -1244,6 +1274,39 @@ public partial class ScreenFieldsPanel : UserControl
         return ctl;
     }
 
+    /// <summary>
+    /// The Band field's options: the bands the band keys step through, by
+    /// their spoken names, lowest first, and a last one for a slice on no band.
+    /// </summary>
+    internal static string[] BandFieldOptions() =>
+        FreqOutHandlers.SteppedBands.Select(FreqOutHandlers.BandWords)
+            .Append(Lexicon.Get("settings.band.field_no_band"))
+            .ToArray();
+
+    /// <summary>Which of <see cref="BandFieldOptions"/> a frequency shows: its band, or the last for no band.</summary>
+    internal static int BandFieldIndex(ulong hz)
+    {
+        int i = FreqOutHandlers.SteppedBandIndex(hz);
+        return i < 0 ? FreqOutHandlers.SteppedBands.Count : i;
+    }
+
+    /// <summary>
+    /// The Band field's keys: Up and Down step a band, Home and End go to the
+    /// ends. Every one is the field's, so a key never moves the shown value by
+    /// itself; any other key is left to the field.
+    /// </summary>
+    internal static bool BandFieldKey(Key key, Action<int>? step, Action<bool>? toEnd)
+    {
+        switch (key)
+        {
+            case Key.Up: step?.Invoke(+1); return true;
+            case Key.Down: step?.Invoke(-1); return true;
+            case Key.Home: toEnd?.Invoke(false); return true;
+            case Key.End: toEnd?.Invoke(true); return true;
+        }
+        return false;
+    }
+
     private static CycleFieldControl MakeCycle(string label, string[] options)
     {
         var ctl = new CycleFieldControl();
@@ -1603,6 +1666,9 @@ public partial class ScreenFieldsPanel : UserControl
     private void PollReceiver()
     {
         if (_rig == null) return;
+
+        // The Band field follows the slice, whatever moved it (#1429 step 7).
+        _bandControl.SelectedIndex = BandFieldIndex(_rig.RXFrequency);
 
         var agcMode = _rig.AGCSpeed;
         int agcIndex = agcMode switch

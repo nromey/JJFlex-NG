@@ -35,6 +35,9 @@
     <EmbeddedResource Include="Resources\Sounds\mode-exit.wav" LogicalName="JJFlexWpf.Sounds.mode-exit.wav" />
     <EmbeddedResource Include="Resources\Sounds\slide03.wav" LogicalName="JJFlexWpf.Sounds.slide03.wav" />
     <EmbeddedResource Include="Resources\Sounds\zip01.wav" LogicalName="JJFlexWpf.Sounds.zip01.wav" />
+    <!-- #1429: the Frequency field's cleared-for-entry sound, the operator's
+         own licensed record scratch. -->
+    <EmbeddedResource Include="Resources\Sounds\clear-field.wav" LogicalName="JJFlexWpf.Sounds.clear-field.wav" />
     <EmbeddedResource Include="Resources\AboutGeneral.html" LogicalName="JJFlexWpf.Resources.AboutGeneral.html" />
     <EmbeddedResource Include="Resources\AboutRadio.html" LogicalName="JJFlexWpf.Resources.AboutRadio.html" />
     <EmbeddedResource Include="Resources\AboutSystem.html" LogicalName="JJFlexWpf.Resources.AboutSystem.html" />

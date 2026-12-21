@@ -18,10 +18,20 @@ public class KeyCommandContext
 
     // ── UI mode ──
     /// <summary>
-    /// Returns the current UI mode as an integer matching VB UIMode enum:
-    /// 0 = Classic, 1 = Modern, 2 = Logging.
+    /// Returns the current UI mode as an integer matching
+    /// <see cref="MainWindow.UIMode"/>: 0 = the radio keys, 2 = Logging.
+    /// (1 was Modern tuning, and 0 Classic, until #1430 removed the tuning
+    /// modes; 1 is not reused.)
     /// </summary>
     public Func<int> GetActiveUIMode { get; init; } = () => 0;
+
+    /// <summary>
+    /// The retired tuning mode ("Classic" or "Modern") the operator's own
+    /// settings last recorded, or null when it cannot be read. Asked only
+    /// while loading a key map that still carries rows saved under those
+    /// modes, to choose between two rows they used to keep apart (#1430).
+    /// </summary>
+    public Func<string?> GetRetiredTuningMode { get; init; } = () => null;
 
     // ── WPF MainWindow ──
     public Func<MainWindow?> GetMainWindow { get; init; } = () => null;

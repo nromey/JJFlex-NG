@@ -165,7 +165,7 @@ public static class KeyManifest
         sb.AppendLine();
 
         var commandRows = rows.Where(r => r.CommandId != null && r.Source != "Message").ToList();
-        foreach (var scope in new[] { "Global", "Radio", "Classic", "Modern", "Logging" })
+        foreach (var scope in new[] { "Global", "Radio", "Logging" })
         {
             var bound = commandRows
                 .Where(r => r.Scope == scope && r.KeyDisplay != "not bound")

@@ -90,12 +90,16 @@ namespace Radios.Tests
         /// (Round one's report said 60; that was a miscount.) The reader must
         /// find at least this many, so a reader that quietly stops seeing a
         /// shape of row cannot pass by finding fewer.
+        /// 55 since #1430 (2026-12-17): the two "Classic Tuning Mode, Ctrl+Shift+M"
+        /// items went with the tuning modes, counted consciously.
         /// </summary>
         // Sprint 49 Track E: 48 (it was 57). The noise rows' chords moved out
         // of literals: BuildNoiseItems reads each engine's chord from the noise
         // layer's own inventory row (NoiseChordText), so the menu and the layer
         // cannot disagree, and this reader has nothing literal to hold there.
-        private const int ShortcutFloor = 48;
+        // The tuning build merged onto main (2026-12-20): 46, Sprint 49's 48
+        // less the two Classic Tuning Mode items the #1430 sweep removed.
+        private const int ShortcutFloor = 46;
 
         /// <summary>
         /// Real disagreements whose right meaning is NOT ruled in the register,

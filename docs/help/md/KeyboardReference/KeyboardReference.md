@@ -81,6 +81,9 @@ The second key follows a grammar, and the grammar is the point: you work out a c
 - **Alt+P** — Enter the audio layer with pan already picked — Left and Right, or Up and Down, place the slice you're on in the stereo field, Shift moves by one, 0 centers, Home and End are hard left and hard right, Escape reverts changes, Enter accepts. Speaks the number every time, on a 0-to-100 scale. The one Alt chord that opens a layer rather than doing something; pan's home is `A` then `P`
 - **F** — Enter the filter layer — hold Left Shift for the low edge or Right Shift for the high edge, the arrows move it, Home and End send it straight to its limit, `T` and `R` switch between the transmit and receive filters, and `S` speaks it (see "The filter layer" below)
 - **N** — Opens the noise layer for engine switches and settings. It starts on receive; `T` switches between receive and transmit. The arrows adjust the last engine selected, `Space` reports the active settings, `Enter` keeps changes, and `Escape` restores the layer's engine settings, favourites and transmit gate and closes it. See “The noise layer” for the keys and cancellation limits.
+<!-- DRAFT (#1429) -->
+- **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
+- **B** — Enter the band layer: Up and Down step bands, Home and End go to 160 and 6 meters, F3 to F9 and Shift+F3 to Shift+F6 jump to a band, C picks the 60 meter channels, S speaks the band and frequency, Escape goes back to where you started
 
 Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it lands, pressing `M` tells you the memories moved to `Alt+M`.
 
@@ -123,9 +126,10 @@ Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it
 
 One switch is left here: tuning speech debounce wants `Ctrl+D`, which is the detailed capture, and its home is a tuning layer that does not exist yet. The noise family went into the noise layer (`N`); the compander and the speech processor went into the audio layer beside their levels (`A`, then `Ctrl+C` or `Ctrl+S`), and PC audio's switch with them (`A`, then `Ctrl+P`). Two Ctrl chords sit here too, because they are not switches: `Ctrl+C` copies because `Ctrl+C` copies everywhere in Windows, and `Ctrl+F` is waiting on a decision about the Alt tier.
 
-- **D** — Toggle tuning speech debounce
 - **Ctrl+C** — Copy what was just spoken to the clipboard — walk back with `Ctrl+F4` to the message you want first, then copy it (see "Copying what the app said" below)
 - **Ctrl+F** — Enter a frequency
+<!-- DRAFT (#1429) -->
+- **Home** — Go to Home's Frequency field, as F2 does
 
 ### Help
 
@@ -605,10 +609,17 @@ When focused on the Frequency field in Classic tuning mode:
 - `Ctrl+Up` and `Ctrl+Down` tune up or down by the coarse step, independently of the cursor position.
 - `Shift+Up` and `Shift+Down` tune up or down by the fine step, independently of the cursor position.
 - **U / D** — Same as Up and Down
-- **Digits** — Type a frequency, then Enter to apply
+<!-- DRAFT (#1429), awaiting Codex's words: the four lines below are the one tuning model's typed change, written as the minimum the key inventory's test needs. -->
+- **Digits** — Type over the digit under the cursor; the change applies after a pause or on Enter
+- **Enter** — Apply a typed change now
+- **Escape** — Cancel a typed change
+- **Period / Comma** — Do nothing on this field
+- **Delete** — Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency
+- **Backspace** — Set the digit to the left of the cursor to zero and move onto it
 - **K** — Round to the nearest kilohertz
-- **+ then digits** — Set a step multiplier (for example, + then 25 at the 1 kHz position tunes by 25 kHz)
-- **- (minus)** — Reminds you that step entry uses plus only (there is no minus step entry)
+<!-- DRAFT (#1429), awaiting Codex's words: amounts, the minimum the key inventory's test needs. -->
+- **Plus / Minus** — Turn amounts on, adding or subtracting: digits then tune by that many of the place under the cursor
+- **Shift+Minus** — Underscore: turn amounts off (so does 0 typed as an amount's first digit)
 - **F** — Speak the current frequency
 - **P** — Toggle split on or off
 - **T** — Toggle showing the transmit frequency

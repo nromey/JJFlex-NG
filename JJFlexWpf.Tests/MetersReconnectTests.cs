@@ -23,11 +23,11 @@ namespace JJFlexWpf.Tests;
 /// </summary>
 public sealed class MetersReconnectTests
 {
+    // Four cases, Classic and Modern by either route, until the tuning modes
+    // went (#1430); the radio keys are one state now.
     [Theory]
-    [InlineData(false, UIMode.Modern)]
-    [InlineData(true, UIMode.Modern)]
-    [InlineData(false, UIMode.Classic)]
-    [InlineData(true, UIMode.Classic)]
+    [InlineData(false, UIMode.Radio)]
+    [InlineData(true, UIMode.Radio)]
     public void Open_meters_return_silently_by_either_reconnect_route(bool rescue, UIMode mode)
         => Run(h =>
         {
@@ -86,7 +86,7 @@ public sealed class MetersReconnectTests
             if (rescue)
             {
                 h.Rescue();
-                h.Main.ApplyUIMode(UIMode.Classic);
+                h.Main.ApplyUIMode(UIMode.Radio);
             }
             h.Reconnect();
             h.AssertMeters(open: true);
@@ -98,7 +98,7 @@ public sealed class MetersReconnectTests
         {
             h.Toggle(open: true);
             h.Drop();
-            h.Main.ApplyUIMode(UIMode.Classic);
+            h.Main.ApplyUIMode(UIMode.Radio);
             Assert.Equal(Visibility.Collapsed, h.Meters.Visibility);
             h.Reconnect();
             h.AssertMeters(open: true);
@@ -133,7 +133,7 @@ public sealed class MetersReconnectTests
             h.Reconnect();
             h.AssertMeters(open: false);
             h.Rescue();
-            h.Main.ApplyUIMode(UIMode.Classic);
+            h.Main.ApplyUIMode(UIMode.Radio);
             h.Reconnect();
             h.AssertMeters(open: false);
         });
@@ -209,7 +209,7 @@ public sealed class MetersReconnectTests
             Put("SentTextBox", new TextBox());
             Main.RigControl = _fakeRig;
             Main.FieldsPanelUserVisible = true;
-            Main.ApplyUIMode(UIMode.Modern);
+            Main.ApplyUIMode(UIMode.Radio);
             Meters.ReturnFocusToFreqOut = () => _focusReturns++;
             Dispatcher.CurrentDispatcher.Hooks.OperationPosted += OnPosted;
             Assert.Null(PresentationSource.FromVisual(Meters));

@@ -86,9 +86,10 @@ namespace Radios.Tests
             // and W went to the Ctrl tier on their own initials, and E, K, L,
             // M, O and Q to the Alt tier. Sprint 48 Track F paid three more:
             // C into the audio layer beside its level, and P and S into the
-            // noise layer (#518). What is left is the one plain-letter toggle
-            // whose home — the tuning layer — has no letter yet (#518).
-            [Keys.D] = "tuning speech debounce toggle — Ctrl+D is the detailed capture, also a D toggle; home is the tuning layer",
+            // noise layer (#518). #1429 step 7 paid the last line: D, tuning
+            // speech debounce, is the tuning layer's Ctrl+D now (Q5, ruled
+            // 2026-12-16 17:32). EMPTY, and meant to stay so: a line
+            // reappearing here is a one-shot on a plain letter.
         };
 
         /// <summary>
@@ -148,6 +149,8 @@ namespace Radios.Tests
             [Keys.A] = "the audio layer (#514, #515)",
             [Keys.F] = "the filter layer (#512, #516)",
             [Keys.N] = "the noise layer (#518, ruled 2026-10-05)",
+            [Keys.T] = "the tuning layer (#518, ruled 2026-11-09 20:42; #1429 step 7)",
+            [Keys.B] = "the band layer (#1429 step 7, ruled 2026-12-16 17:32, Q5)",
         };
 
         /// <summary>
@@ -187,6 +190,9 @@ namespace Radios.Tests
             // (#183) — one physical key, two arrival forms, one meaning.
             [Keys.Oem2] = "help tier — the slash key opens the JJ key explorer",
             [Keys.Oem2 | Keys.Shift] = "help tier — the same key with Shift held, which is how ? arrives",
+            // #1429 step 7 (design 6; Q5, ruled 2026-12-16 17:32): the JJ key,
+            // then the Home key, goes Home. Named by the key, not by a tier.
+            [Keys.Home] = "navigation — the Home key goes Home, F2's Go to Home on the JJ key",
         };
 
         /// <summary>
@@ -895,7 +901,9 @@ namespace Radios.Tests
             // P, S, Shift+N, Shift+R and Shift+S into the noise layer (#518).
             // The Shift tier's debt is ZERO: the slice-jump rule holds at the
             // top level for the first time.
-            Assert.Equal(1, PlainTierDebt.Count);
+            // #1429 step 7 paid the last plain-letter line (D, into the tuning
+            // layer's Ctrl+D): the plain tier's debt is ZERO too.
+            Assert.Equal(0, PlainTierDebt.Count);
             Assert.Equal(0, ShiftTierDebt.Count);
             Assert.Equal(1, AltTierLayerDebt.Count);
             Assert.Equal(2, CtrlTierActionDebt.Count);

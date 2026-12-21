@@ -12,8 +12,9 @@
 
     <!-- WPF replacement for RadioPane.vb (WinForms UserControl).
          Shows frequency, mode, band, and tune step during Logging Mode.
-         Arrow keys: Up/Down tune, Left/Right change step size.
-         Sprint 8 Phase 8.8. -->
+         Ctrl+Up/Down tune by the coarse step, Shift+Up/Down by the fine
+         step, Ctrl+F opens the Ctrl+F box; plain arrows read the boxes
+         (#1429 step 6, design 11). Sprint 8 Phase 8.8. -->
 
     <StackPanel Margin="8">
         <!-- Frequency display — large, bold, read-only -->
@@ -51,14 +52,14 @@
                      IsTabStop="True" />
         </StackPanel>
 
-        <!-- Tune step — Left/Right to change -->
+        <!-- The operator's two tuning steps, read-only -->
         <TextBox x:Name="TuneStepBox"
                  IsReadOnly="True"
                  BorderThickness="0"
                  Background="Transparent"
                  FontSize="12"
-                 Text="Step: 10 Hz"
-                 AutomationProperties.Name="Tune step 10 hertz"
+                 Text="---"
+                 AutomationProperties.Name="Tuning steps: none"
                  IsTabStop="True"
                  Margin="0,0,0,8" />
 
@@ -67,7 +68,7 @@
                    Foreground="Gray"
                    FontSize="10"
                    TextWrapping="Wrap"
-                   Text="Up/Down tune&#10;Left/Right step size&#10;Shift+Up/Down coarse"
+                   Text=""
                    IsHitTestVisible="False" />
     </StackPanel>
 </UserControl>

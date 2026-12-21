@@ -301,6 +301,18 @@
                                  Style="{StaticResource DialogTextBox}"
                                  AutomationProperties.Name="Debounce delay in milliseconds, 50 to 1000"/>
                     </StackPanel>
+
+                    <!-- #1429 (design 7): how long a digit typed on the
+                         Frequency field waits before the change applies.
+                         Named choices, filled in code from
+                         Radios.FrequencyApplyPause. Label DRAFT, for Codex. -->
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <controls:DecorativeText Text="Apply a typed frequency after:" VerticalAlignment="Center"
+                                   Style="{StaticResource DialogLabel}" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="FrequencyApplyPauseCombo" Width="160"
+                                  Style="{StaticResource DialogComboBox}"
+                                  AutomationProperties.Name="Apply a typed frequency after"/>
+                    </StackPanel>
                 </StackPanel>
             </TabItem>
 
@@ -2079,22 +2091,12 @@
                     <GroupBox Header="Slice list" Margin="0,4,0,8"
                               AutomationProperties.Name="Slice list">
                         <StackPanel Margin="4">
+                            <!-- DRAFT wording, awaiting Codex. The two boxes that
+                                 let Up and Down tune on the Slice and Slice
+                                 operations fields (#517, 2026-11-09) retired
+                                 with the tuning modes (ruled 2026-12-16 17:22). -->
                             <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                                       Text="Choose whether Up and Down tune or switch slices on the Slice field, and whether they tune or adjust volume on the Slice operations field. The direction setting applies only when the arrows switch slices."/>
-
-                            <!-- #517, ruled by Noel 2026-11-09 21:01: one box per
-                                 field. Labels DRAFT for Codex. Unchecked, the
-                                 Slice field's arrows switch slices in the
-                                 direction below; the Slice operations field's
-                                 change the slice's volume. -->
-                            <CheckBox x:Name="SliceFieldArrowsTuneCheckbox" Margin="0,0,0,4"
-                                      AutomationProperties.Name="Tune with Up and Down on the Slice field">
-                                <TextBlock Text="Tune with Up and Down on the Slice field" TextWrapping="Wrap"/>
-                            </CheckBox>
-                            <CheckBox x:Name="SliceOpsFieldArrowsTuneCheckbox" Margin="0,0,0,8"
-                                      AutomationProperties.Name="Tune with Up and Down in Slice operations">
-                                <TextBlock Text="Tune with Up and Down in Slice operations" TextWrapping="Wrap"/>
-                            </CheckBox>
+                                       Text="Choose which way Up and Down walk the slices on the Slice field."/>
 
                             <GroupBox Header="Slice arrow direction" Margin="0,0,0,8"
                                       AutomationProperties.Name="Slice arrow direction">

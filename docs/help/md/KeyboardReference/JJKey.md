@@ -45,6 +45,10 @@ A plain letter after the JJ key opens a layer: a set of keys about one subject, 
 
 The noise layer also controls transmit cleanup: press `Ctrl+J`, then `N`, then `T`. The same computer engine keys and adjustment keys now act on microphone cleanup; press `T` again for receive. Radio engines and Captured noise remain receive only. A reply that says a change waits until unkey means the current transmission keeps its existing settings until then. Each new noise-layer session starts on receive.
 
+<!-- DRAFT (#1429) -->
+- **T** — Enter the tuning layer: C or F picks a step for the arrows, Control or Shift with the arrows tunes, S speaks, K rounds to the kilohertz, Control+D switches tuning speech debounce
+- **B** — Enter the band layer: Up and Down step bands, Home and End go to 160 and 6 meters, F3 to F9 and Shift+F3 to Shift+F6 jump to a band, C picks the 60 meter channels, S speaks the band and frequency, Escape goes back to where you started
+
 ## Slices — Shift plus the letter
 
 - **Shift+A through Shift+H** — Jump straight to that slice from anywhere, even from inside a layer — the letter is the slice, all eight of them
@@ -88,9 +92,10 @@ Alt plus a letter does something that is neither a layer nor a switch: speaks a 
 
 One switch is left here. Tuning speech debounce wants `Ctrl+D`, which is the detailed capture, and its home is a tuning layer that does not exist yet. Everything else that used to wait in this section has found its room — the noise family in the noise layer (`N`), the compander and the speech processor in the audio layer beside their levels (`A`, then `Ctrl+C` or `Ctrl+S`), and PC audio's switch with them (`A`, then `Ctrl+P`). Two Ctrl chords sit here on purpose, because they are not switches: `Ctrl+C` copies because `Ctrl+C` copies everywhere in Windows, and `Ctrl+F` is waiting on a decision about what the Alt tier should mean.
 
-- **D** — Toggle tuning speech debounce on or off
 - **Ctrl+C** — Copy the message the history walk is sitting on to the clipboard. Walk to the one you want first with `Ctrl+F4` (back) and `Ctrl+F5` (forward), or press it straight away to copy the most recent thing said. Works with no radio connected — the moment you most want to paste an error is usually just after the radio has gone away
 - **Ctrl+F** — Open the direct frequency-entry box
+<!-- DRAFT (#1429) -->
+- **Home** — Go to Home's Frequency field, as F2 does
 
 ## Help
 

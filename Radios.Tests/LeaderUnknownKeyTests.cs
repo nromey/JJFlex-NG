@@ -550,7 +550,7 @@ namespace Radios.Tests
             foreach (string signature in new[]
             {
                 "public static string LeaderHelpSpeech()",
-                "public static string SpeakTextFor(string fieldKey, string fieldLabel, bool modern)",
+                "public static string SpeakTextFor(string fieldKey, string fieldLabel)",
             })
             {
                 string body = SourceMember.CSharp(src, signature);

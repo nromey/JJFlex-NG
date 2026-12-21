@@ -266,8 +266,13 @@ public static class KeyInventory
                 + "`switch (field.Key)` shape in MainWindow has changed and this "
                 + "check is no longer reading the map it thinks it is");
 
-            Assert.Contains(result.Fields, f => f.Context.EndsWith(".Modern", StringComparison.Ordinal));
-            Assert.Contains(result.Fields, f => f.Context.EndsWith(".Classic", StringComparison.Ordinal));
+            // One tuning model since #1430: the dispatch has no mode block, so
+            // no field carries a mode suffix, and the Frequency field is one
+            // context. (The synthetic test above still proves the scan CAN
+            // derive mode contexts, should a guarded dispatch ever return.)
+            Assert.DoesNotContain(result.Fields, f => f.Context.EndsWith(".Modern", StringComparison.Ordinal));
+            Assert.DoesNotContain(result.Fields, f => f.Context.EndsWith(".Classic", StringComparison.Ordinal));
+            Assert.Single(result.Fields, f => f.Context == "Freq");
             Assert.All(result.Fields, f => Assert.NotEmpty(f.Claims));
             Assert.All(result.Fields, f => Assert.NotEmpty(f.FieldRows.Concat(f.UniversalRows)));
         }

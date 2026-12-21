@@ -353,9 +353,7 @@ namespace Radios.KeyOwnership
         public static bool ScopeMatchesMode(KeyScope scope, OperatingMode mode) => scope switch
         {
             KeyScope.Global => true,
-            KeyScope.Radio => mode == OperatingMode.Classic || mode == OperatingMode.Modern,
-            KeyScope.Classic => mode == OperatingMode.Classic,
-            KeyScope.Modern => mode == OperatingMode.Modern,
+            KeyScope.Radio => mode == OperatingMode.Radio,
             KeyScope.Logging => mode == OperatingMode.Logging,
             _ => false,
         };

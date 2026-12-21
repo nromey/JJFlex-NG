@@ -60,6 +60,10 @@ public class KeyCommands
     // Set and cleared with _leaderNearMissChord, everywhere it is.
     private Keys _leaderNearMissSecondChord;
 
+    // True only while a system-wide JJ key chord pressed with another program
+    // focused is being dispatched (#1429 step 7): the jump to Home refuses then.
+    private bool _leaderFromOutside;
+
     // ── Value sub-layer state (Sprint 37 Track C, #305 — pan was the first
     // consumer, #304; Sprint 44 Track I put the audio layer (#514) and the
     // filter layer (#516) on it too, and retired the hand-rolled volume
@@ -770,9 +774,6 @@ public class KeyCommands
             // (Ctrl+Shift+M ate MemoryScan; Ctrl+Shift+F ate SpeakFrequency
             // AND SearchLog-in-Logging). Registered here they are visible,
             // rebindable, and scope-checked like everything else.
-            new(CommandValues.ToggleTuningMode, KeyTypes.Command, ToggleTuningModeHandler,
-                "Switch between Classic and Modern tuning mode", "Tuning mode", false, FunctionGroups.General, KeyScope.Global)
-                { Keywords = new[] { "tuning", "mode", "classic", "modern", "switch", "toggle" }, ShortActionLabel = "switch tuning mode" },
             new(CommandValues.ToggleLoggingMode, KeyTypes.Command, ToggleLoggingModeHandler,
                 "Enter or exit Logging mode", "Logging mode", false, FunctionGroups.General, KeyScope.Global)
                 { Keywords = new[] { "logging", "log", "mode", "enter", "exit", "toggle" }, ShortActionLabel = "switch logging mode" },
@@ -889,6 +890,79 @@ public class KeyCommands
         if (_context.GetScanRunning())
             _context.StopScan();
         _context.DisplayFreq();
+    }
+
+    /// <summary>
+    /// The JJ key's Home (#1429 step 7, design 6): F2's "Go to Home", from the
+    /// JJ key. It refuses, out loud, where F2 does not reach: from another
+    /// program (nothing in the system-wide key code brings our window to the
+    /// front, and Windows often refuses a background program the foreground),
+    /// from another of our windows (Home is behind it), and in Logging mode
+    /// (Home's slice row is hidden there).
+    /// </summary>
+    /// <remarks>
+    /// "Another of our windows" is not only a WPF one (the steps 6 to 8 repair
+    /// round, repair 5): <see cref="LayerWindowProbe"/> sees only WPF windows,
+    /// so the WinForms log entry form (<c>LogEntry.vb</c>, whose own key table
+    /// subclasses this class) read as Home. <see cref="HostedAwayFromHome"/>
+    /// asks the host instead: a key table that is not the main window's own,
+    /// or any window of ours other than the main one holding the foreground.
+    /// </remarks>
+    private void LeaderGoHome()
+    {
+        string? refusal = null;
+        string subject = Radios.Speech.SpeechSubject.HomeJumpRefusal;
+        if (_leaderFromOutside)
+        {
+            refusal = "leader.home.needs_window";
+            subject = Radios.Speech.SpeechSubject.SystemWideLeaderRefusal;
+        }
+        else if (LayerWindowProbe() != null || HostedAwayFromHome())
+            refusal = "leader.home.close_window_first";
+        else if (_context.GetActiveUIMode() == 2)
+            refusal = "leader.home.not_in_logging";
+
+        if (refusal != null)
+        {
+            _context.Trace("Leader:Home refused (" + refusal + ")");
+            EarconPlayer.LeaderInvalidTone();
+            // DRAFT PROSE (#1429 step 7): awaiting Codex and Noel.
+            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get(refusal),
+                Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Critical,
+                subject: subject);
+            return;
+        }
+        DisplayFreqHandler();
+    }
+
+    /// <summary>
+    /// True when the key that reached this table came from a window other than
+    /// Home's own (repair 5 of the steps 6 to 8 repair round). A field so the
+    /// window-free tests can name a foreground window without one; the default
+    /// is <see cref="HostedAwayFromHomeNow"/>.
+    /// </summary>
+    internal Func<bool> HostedAwayFromHome { get; set; }
+
+    /// <summary>
+    /// The host's answer. A key table other than the main window's own (the log
+    /// entry form builds its own, from the main one's Log rows) is hosted in
+    /// another window by construction. Otherwise, any window of this process
+    /// other than the main window holding the foreground
+    /// (<see cref="MainWindow.AnotherOwnWindowHasForeground"/>, the same test
+    /// the focus-return callback uses). With no main window to ask, false: the
+    /// main window's own table is the only one built without one.
+    /// </summary>
+    private bool HostedAwayFromHomeNow()
+    {
+        var main = _context.GetMainWindow();
+        if (main == null) return false;
+        if (main.KeyCommandsRef is KeyCommands home && !ReferenceEquals(home, this)) return true;
+        try { return main.AnotherOwnWindowHasForeground(); }
+        catch (Exception ex)
+        {
+            _context.Trace("Leader:Home foreground probe failed: " + ex.Message);
+            return false;
+        }
     }
 
     private void ResumeScanHandler() => _context.ResumeScan();
@@ -1295,21 +1369,6 @@ public class KeyCommands
     private void ShowMenusHandler() => _context.ShowMenus();
 
     // ── Former hard-wired meta-command handlers (QB Track H) ──
-
-    private void ToggleTuningModeHandler()
-    {
-        // ToggleUIMode silently no-ops in Logging mode — speak instead
-        // (no-silent-keystrokes: the chord did press, tell the user why
-        // nothing changed and what gets them out).
-        if (_context.GetActiveUIMode() == 2)
-        {
-            Radios.ScreenReaderOutput.Speak(
-                Radios.Lexicon.Get("settings.tuning_mode.in_logging_mode"),
-                Radios.VerbosityLevel.Terse, true);
-            return;
-        }
-        _context.GetMainWindow()?.ToggleUIMode();
-    }
 
     private void ToggleLoggingModeHandler()
     {
@@ -2340,9 +2399,10 @@ public class KeyCommands
         // ── Shadowed: had a chord that never arrived. ──
         [CommandValues.MemoryScan] = new(UnboundReason.Shadowed,
             "Carried Ctrl+Shift+M for sprints and never once received it — the hard-wired "
-            + "ToggleUIMode meta-command consumed the chord at window level first (QB Track H "
-            + "shadow sweep, 2026-08-07). ToggleTuningMode owns Ctrl+Shift+M in the registry "
-            + "now, so this is honestly unbound instead of falsely bound."),
+            + "tuning-mode meta-command consumed the chord at window level first (QB Track H "
+            + "shadow sweep, 2026-08-07), and the tuning-mode switch then owned it in the "
+            + "registry. The tuning modes went on 2026-12-16, so Ctrl+Shift+M is free "
+            + "again; whether Memory Scan gets it back is not ruled."),
         [CommandValues.SpeakFrequency] = new(UnboundReason.Shadowed,
             "Claimed Ctrl+Shift+F by design intent from Sprint 15 and never received it — "
             + "ToggleFreqReadout consumed it at window level (same 2026-08-07 sweep). The F "
@@ -2550,7 +2610,6 @@ public class KeyCommands
 
         // Former hard-wired meta-commands (QB Track H, 2026-08-07) — same
         // chords they always had, now registry-owned and visible.
-        new(Keys.M | Keys.Control | Keys.Shift, CommandValues.ToggleTuningMode, KeyScope.Global),
         new(Keys.L | Keys.Control | Keys.Shift, CommandValues.ToggleLoggingMode, KeyScope.Global),
         new(Keys.F | Keys.Control | Keys.Shift, CommandValues.ToggleFreqReadout, KeyScope.Radio),
         new(Keys.F | Keys.Control | Keys.Alt, CommandValues.SpeakRXFilter, KeyScope.Radio),
@@ -2632,21 +2691,18 @@ public class KeyCommands
 
     /// <summary>
     /// Check if the given scope matches the current ActiveUIMode.
-    /// 5-scope matching:
-    ///   Classic mode (0) matches: Global, Radio, Classic
-    ///   Modern mode (1) matches:  Global, Radio, Modern
+    ///   The radio keys (0) match: Global, Radio
     ///   Logging mode (2) matches: Global, Logging
+    /// One radio state since the tuning modes went (#1430); Logging keeps 2.
     /// </summary>
     private bool ScopeMatchesMode(KeyScope scope)
     {
-        int mode = _context.GetActiveUIMode();
+        bool logging = _context.GetActiveUIMode() == 2;
         return scope switch
         {
             KeyScope.Global => true,
-            KeyScope.Radio => mode == 0 || mode == 1, // Classic or Modern
-            KeyScope.Classic => mode == 0,
-            KeyScope.Modern => mode == 1,
-            KeyScope.Logging => mode == 2,
+            KeyScope.Radio => !logging,
+            KeyScope.Logging => logging,
             _ => false
         };
     }
@@ -2747,6 +2803,7 @@ public class KeyCommands
     public KeyCommands(KeyCommandContext context)
     {
         _context = context;
+        HostedAwayFromHome = HostedAwayFromHomeNow;
         _context.Trace("KeyCommands new()");
         BuildKeyTable();
         SetupData();
@@ -2789,6 +2846,24 @@ public class KeyCommands
             // — it only acts when a default was REMOVED, and here every current
             // default is a real present key, so its branch never runs. See
             // Radios/KeyMapIntegrity.cs and task #209.
+            // A map saved before the one tuning model can carry the retired
+            // Classic and Modern scopes, read as Radio by KeyDefType. Settle
+            // the rows those two modes used to keep apart before anything
+            // else reads the map (#1430). A load that needed no settling is
+            // read and left as it was. One that chose between two rows writes
+            // the settled map once, below: the choice rests on the retired
+            // tuning mode in the default operator's file, which the next
+            // ordinary operator save drops, so left unwritten the same key
+            // could run a different command after a restart (repair round 2).
+            int writesBeforeLoad = _writeCount;
+            kData.Items = RetiredKeyScopes.Settle(kData.Items!,
+                () => _context.GetRetiredTuningMode(),
+                id => Lookup(id) != null,
+                id => GetDefaultKey(id)?.Key ?? Keys.None,
+                (a, b) => ScopesCollide(EffectiveScopeOf(a), EffectiveScopeOf(b)),
+                msg => Tracing.TraceLine(msg, System.Diagnostics.TraceLevel.Warning),
+                out bool settledOldModes);
+
             bool repairedCleanly = RepairSlippedKeyMap(kData.Items);
 
             // v5+: Load saved bindings, then smart-merge changed defaults.
@@ -2817,6 +2892,17 @@ public class KeyCommands
                     Tracing.TraceLine("KeyCommands: repaired key map persisted — the file on disk"
                         + " is healed and the repair will not need to run again.",
                         System.Diagnostics.TraceLevel.Error);
+            }
+
+            // The settled old-mode map, written once so the choice no longer
+            // depends on the operator file. Every write above already carries
+            // the settled rows, so only a load that wrote nothing writes here.
+            if (settledOldModes && _writeCount == writesBeforeLoad)
+            {
+                if (Write())
+                    Tracing.TraceLine("KeyCommands: the settled key map is saved under current scopes;"
+                        + " the same keys run the same commands from now on.",
+                        System.Diagnostics.TraceLevel.Warning);
             }
         }
         catch (Exception ex)
@@ -2865,6 +2951,7 @@ public class KeyCommands
     public KeyCommands(KeyCommandContext context, bool setDefault)
     {
         _context = context;
+        HostedAwayFromHome = HostedAwayFromHomeNow;
         _context.Trace("KeyCommands new(" + setDefault + ")");
         BuildKeyTable();
         SetupData();
@@ -2876,8 +2963,12 @@ public class KeyCommands
     //  Config persistence
     // ────────────────────────────────────────────────────────────────
 
+    /// <summary>How many times this map has been written; a load compares it.</summary>
+    private int _writeCount;
+
     private bool Write()
     {
+        _writeCount++;
         _context.Trace("KeyCommands write");
         Stream? cfgFile = null;
         try
@@ -2980,26 +3071,33 @@ public class KeyCommands
             var t = Lookup(def.Id);
             if (t != null)
             {
-                // Migrate legacy KeyDefs.xml: if a key was saved without scope info it
-                // deserializes as Global (the field default). When the command's built-in
-                // default scope is NOT Global, honour the built-in scope.
-                var effectiveScope = def.Scope;
+                var effectiveScope = EffectiveScopeOf(def);
                 var effectiveKey = def.Key;
                 var builtIn = GetDefaultKey(def.Id);
 
-                if (effectiveScope == KeyScope.Global)
-                {
-                    if (builtIn != null && builtIn.Scope != KeyScope.Global)
-                        effectiveScope = builtIn.Scope;
-                }
-
                 // BUG-014 contamination guard: if the file has Keys.None but the
                 // built-in default has a real binding, preserve the default.
+                // Not when another row live beside it already holds that key
+                // (#1430, repair round 2): putting the default back there makes
+                // the table advertise and save two commands on one key while
+                // the dispatch map, which refuses the second, runs only one.
+                // A key the operator gave to another command, a row a settled
+                // old key map left with no key, a key taken in the Keys editor:
+                // the holder keeps it and this command stays unbound.
                 if (effectiveKey == Keys.None && builtIn != null && builtIn.Key != Keys.None)
                 {
-                    effectiveKey = builtIn.Key;
-                    restoredDefaults = true;
-                    _context.Trace("SetValues:restored default key for " + def.Id + " = " + effectiveKey);
+                    var holder = HolderBeside(builtIn.Key, effectiveScope, def.Id, defs);
+                    if (holder != null)
+                    {
+                        _context.Trace("KeyCommands: " + def.Id + " has no key and its built-in key "
+                            + builtIn.Key + " is held by " + holder + "; it stays unbound.");
+                    }
+                    else
+                    {
+                        effectiveKey = builtIn.Key;
+                        restoredDefaults = true;
+                        _context.Trace("SetValues:restored default key for " + def.Id + " = " + effectiveKey);
+                    }
                 }
 
                 t.KeyDef.Key = effectiveKey;
@@ -3012,6 +3110,48 @@ public class KeyCommands
 
         if (wrt || restoredDefaults)
             Write();
+    }
+
+    /// <summary>
+    /// The scope a saved row loads under. Migrates legacy KeyDefs.xml: a key
+    /// saved without scope info deserializes as Global (the field default), so
+    /// when the command's built-in default scope is NOT Global, the built-in
+    /// scope is honoured.
+    /// </summary>
+    private KeyScope EffectiveScopeOf(KeyDefType def)
+    {
+        if (def.Scope == KeyScope.Global)
+        {
+            var builtIn = GetDefaultKey(def.Id);
+            if (builtIn != null && builtIn.Scope != KeyScope.Global)
+                return builtIn.Scope;
+        }
+        return def.Scope;
+    }
+
+    /// <summary>
+    /// The command already holding <paramref name="key"/> in a scope live
+    /// beside <paramref name="scope"/>: one in the dispatch map, or a row of
+    /// <paramref name="defs"/> that will load onto it. Null when it is free.
+    /// </summary>
+    private CommandValues? HolderBeside(Keys key, KeyScope scope, CommandValues forId, KeyDefType[] defs)
+    {
+        if (KeyDictionary.TryGetValue(key, out var entries))
+        {
+            foreach (var e in entries)
+            {
+                if (e.KeyDef.Id != forId && ScopesCollide(scope, e.Scope))
+                    return e.KeyDef.Id;
+            }
+        }
+        foreach (var other in defs)
+        {
+            if (other == null || other.Id == forId || other.Key != key) continue;
+            if (Lookup(other.Id) == null) continue;
+            if (ScopesCollide(scope, EffectiveScopeOf(other)))
+                return other.Id;
+        }
+        return null;
     }
 
     /// <summary>
@@ -3141,9 +3281,31 @@ public class KeyCommands
         bool needWrite = false;
         foreach (var item in _keydefDictionary.Values)
         {
-            if (!checkDict.ContainsKey(item.KeyDef.Id))
+            if (checkDict.ContainsKey(item.KeyDef.Id)) continue;
+
+            // SetValues leaves an empty row empty when its built-in key is
+            // held (#1430, repair round 2). SmartMergeDefaults may since have
+            // cleared that holder as a stale binding, precisely so this
+            // command can take its key over; give it the key now that it is
+            // free, so the key is never left running nothing.
+            if (item.KeyDef.Key == Keys.None)
             {
-                AddToKeyDictionary(item);
+                var builtIn = GetDefaultKey(item.KeyDef.Id);
+                if (builtIn != null && builtIn.Key != Keys.None
+                    && HolderBeside(builtIn.Key, item.Scope, item.KeyDef.Id, Array.Empty<KeyDefType>()) == null)
+                {
+                    item.KeyDef.Key = builtIn.Key;
+                    _context.Trace("KeyCommands: " + item.KeyDef.Id + " takes its built-in key "
+                        + builtIn.Key + ", free again.");
+                }
+            }
+
+            // Only a command that actually gains a key changes the map. An
+            // unbound command is never in KeyDictionary, so before #1430's
+            // repair round every unbound command read as "new" and every load
+            // of every saved map rewrote the file, needed or not.
+            if (AddToKeyDictionary(item))
+            {
                 needWrite = true;
                 _context.Trace("KeyCommands:merged new item:" + item.KeyDef.Id + " " + item.KeyDef.Key);
             }
@@ -3307,23 +3469,13 @@ public class KeyCommands
     /// <summary>
     /// True when two scopes can be active at the same time, i.e. a shared
     /// key would be ambiguous. Mirrors ValidateKeyBindings and the runtime
-    /// ScopeMatchesMode logic: Global collides with everything; Radio
-    /// collides with Classic and Modern (they run simultaneously); Radio or
-    /// Classic or Modern never collide with Logging; Classic never collides
-    /// with Modern.
+    /// ScopeMatchesMode logic: Global collides with everything; Radio never
+    /// collides with Logging.
     /// </summary>
     public static bool ScopesCollide(KeyScope a, KeyScope b)
     {
         if (a == b) return true;
-        if (a == KeyScope.Global || b == KeyScope.Global) return true;
-        bool aRadioish = a is KeyScope.Radio or KeyScope.Classic or KeyScope.Modern;
-        bool bRadioish = b is KeyScope.Radio or KeyScope.Classic or KeyScope.Modern;
-        if (a == KeyScope.Logging || b == KeyScope.Logging) return false;
-        // Both radio-ish here. Radio overlaps Classic and Modern;
-        // Classic and Modern are mutually exclusive.
-        if (aRadioish && bRadioish)
-            return a == KeyScope.Radio || b == KeyScope.Radio;
-        return false;
+        return a == KeyScope.Global || b == KeyScope.Global;
     }
 
     /// <summary>
@@ -3616,7 +3768,7 @@ public class KeyCommands
                 return false;
             }
 
-            // Radio/Classic/Modern-scope commands need a connected radio.
+            // Radio-scope commands need a connected radio.
             // Without one, announce "no radio connected" instead of letting
             // the handler go silent (or worse, open a dialog with no radio,
             // which was the C.4d test failure 2026-04-28). Global scope works
@@ -3632,9 +3784,7 @@ public class KeyCommands
             // behavior including any necessary speech.
             if (_context.GetRigControl() == null &&
                 !kt.RunsWithoutRadio &&
-                (kt.Scope == Radios.KeyScope.Radio ||
-                 kt.Scope == Radios.KeyScope.Classic ||
-                 kt.Scope == Radios.KeyScope.Modern))
+                kt.Scope == Radios.KeyScope.Radio)
             {
                 Radios.ScreenReaderOutput.SpeakNoRadioConnected(kt.ShortActionLabel);
                 return true; // consumed — don't leak to other handlers
@@ -4483,8 +4633,9 @@ public class KeyCommands
         // lists and both help pages walk) and the explorer tree, which sorts
         // by tier for you.
         //
-        //   plain letter  — OPENS A LAYER: A audio, F filter, N noise. M is
-        //                   ruled for the mode layer and is free, waiting for it.
+        //   plain letter  — OPENS A LAYER: A audio, F filter, N noise, T tuning,
+        //                   B band. M is ruled for the mode layer and is free,
+        //                   waiting for it.
         //   Shift+letter  — JUMPS TO THAT SLICE, A to H, from anywhere.
         //   Ctrl+letter   — TOGGLES the thing whose initial it is.
         //   Alt+letter    — an ACTION that is neither: speak, open, send,
@@ -4494,10 +4645,11 @@ public class KeyCommands
         //                   digits only, top level only. See
         //                   JjKeyGrammarTests for the rules it must keep.
         //
-        // Still outside the grammar, each with the reason at its arm: one
-        // plain-letter toggle whose Ctrl initial is spoken for (D, waiting
-        // on the tuning layer), the Ctrl chords that are not toggles (Ctrl+C
-        // copy, Ctrl+F frequency), and the Alt+P door into the audio layer.
+        // Still outside the grammar, each with the reason at its arm: the
+        // Ctrl chords that are not toggles (Ctrl+C copy, Ctrl+F frequency),
+        // and the Alt+P door into the audio layer. The last plain-letter
+        // toggle, D for tuning speech debounce, moved into the tuning layer
+        // as its Ctrl+D (#1429 step 7, Q5).
         // The Shift tier carries NO debt since Sprint 48 Track F — every
         // Shift+letter is a slice jump, here as inside every layer.
         // JjKeyGrammarTests holds that list in both directions, so it can
@@ -4727,14 +4879,27 @@ public class KeyCommands
                 EnterFilterLayer();
                 break;
 
-            // Plain D — tuning speech debounce. NOT YET IN THE GRAMMAR: a
-            // toggle, so Ctrl+D, and Ctrl+D is the detailed capture, also a
-            // toggle, also on its own initial, and the one of the two that
-            // has to work from inside a misbehaving dialog. Two toggles, one
-            // initial. Its natural home is the tuning layer, whose letter is
-            // not yet ruled (#518). Recorded in JjKeyGrammarTests.PlainTierDebt.
-            case Keys.D:
-                ToggleTuneDebounce();
+            // JJ key, then the Home key: go Home (#1429 step 7, design 6; ruled
+            // by Noel 2026-12-16 17:32, Q5). The JJ key route to F2's "Go to
+            // Home", derivable from the key's own name. Not a letter, so it is
+            // declared in JjKeyGrammarTests.NonLetterArms.
+            case Keys.Home:
+                LeaderGoHome();
+                break;
+
+            // JJ key T — the tuning layer (#518, the letter ruled 2026-11-09
+            // 20:42; the contents ruled 2026-12-16 17:32, Q5, #1429 step 7).
+            // Tuning speech debounce, which sat on plain D here because Ctrl+D
+            // is the detailed capture, is its Ctrl+D now.
+            case Keys.T:
+                EnterTuningLayer();
+                break;
+
+            // JJ key B — the band layer (#1429 step 7, design 9.4; ruled by
+            // Noel 2026-12-16 17:32, Q5). Shift+B is the jump to slice B and
+            // is not touched.
+            case Keys.B:
+                EnterBandLayer();
                 break;
 
             // Ctrl+D = Diagnostics: start or stop a detailed capture from
@@ -6236,6 +6401,525 @@ public class KeyCommands
     }
 
     // ────────────────────────────────────────────────────────────────
+    //  The tuning layer, JJ key T (#518; #1429 step 7, design 9.3; the
+    //  contents ruled by Noel 2026-12-16 17:32, Q5, and Escape's rule by
+    //  Q16, taken as recommended)
+    //
+    //  Ctrl and Shift with Up and Down tune by the coarse and fine step,
+    //  whatever is picked: the same chords as everywhere, through
+    //  FreqOutHandlers.TuneByStep, so they speak as tuning speaks in the
+    //  window. C picks the coarse step and F the fine one; plain Up and Down
+    //  then walk the picked step along the operator's own list (WalkStep, the
+    //  walk the Tuning Steps keys use), and Home and End go to its ends. S
+    //  speaks the frequency and both steps; K rounds to the nearest kilohertz,
+    //  the Frequency field's own K; Ctrl+D switches tuning speech debounce,
+    //  moved here from the top-level D.
+    //
+    //  THE ONE PATH, NOT A SECOND ONE. Every key here that changes something
+    //  calls the code the window's own keys call. The engine holds only which
+    //  step is picked and the debounce switch; the step pickers' plain arrows
+    //  and Home and End are host keys, so the step speech, the list's ends and
+    //  the coalescing stay WalkStep's.
+    //
+    //  ESCAPE PUTS BACK what the layer changed: the frequency the slice was on
+    //  when the layer opened (or when a Shift+letter jump reached it), both
+    //  steps and the debounce switch. Enter keeps them (Q16: no exception for
+    //  this layer). The keys inside are the design's proposals; #518 says the
+    //  letters are Noel's to walk.
+    // ────────────────────────────────────────────────────────────────
+
+    /// <summary>The tuning keys' handlers, from the main window.</summary>
+    private FreqOutHandlers? TuningHandlers => _context.GetMainWindow()?.FreqHandlers;
+
+    /// <summary>
+    /// Switch tuning speech debounce and keep the choice: the setting the
+    /// Tuning page shows, saved at once as the top-level D saved it.
+    /// </summary>
+    private void SetTuneDebounce(AudioOutputConfig config, bool on)
+    {
+        config.TuneDebounceEnabled = on;
+        var configDir = _context.GetConfigDirectory();
+        if (configDir != null)
+            config.Save(configDir);
+    }
+
+    /// <summary>
+    /// Enter the tuning layer. See the region comment for its keys and why
+    /// each is the window's own code.
+    /// </summary>
+    internal void EnterTuningLayer()
+    {
+        var rig = _context.GetRigControl();
+        var tuning = TuningHandlers;
+        if (rig == null || tuning == null) { LeaderNoRadio(); return; }
+        var config = _context.GetMainWindow()?.CurrentAudioConfig;
+
+        string StepNow(bool coarse) => Radios.Lexicon.Get(
+            coarse ? "settings.tuning.coarse_step_now" : "settings.tuning.fine_step_now",
+            ("step", FreqOutHandlers.FormatStepForSpeech(coarse ? tuning.CoarseTuneStep : tuning.FineTuneStep)));
+
+        // A picker: the engine holds that it is picked and says its step; the
+        // host keys below do the walking.
+        Radios.ValueTarget StepPicker(string id, Keys select, bool coarse) => new Radios.ValueTarget
+        {
+            Id = id,
+            Name = "",
+            SelectKey = select,
+            Read = () => 0,
+            Apply = _ => { },
+            Min = 0,
+            Max = 0,
+            Step = 1,
+            FineStep = 1,
+            Number = _ => StepNow(coarse),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.tuning_layer.up_down_only"),
+        };
+        var coarseStep = StepPicker("coarse-step", Keys.C, coarse: true);
+        var fineStep = StepPicker("fine-step", Keys.F, coarse: false);
+
+        // Today's words for the switch (the lexicon's own on and off), and the
+        // top-level D's refusal when no audio configuration is loaded.
+        string Debounce(bool on) => Radios.Lexicon.Get(on ? "settings.tune_debounce.on" : "settings.tune_debounce.off");
+        var debounce = SwitchTarget("debounce", Keys.D | Keys.Control,
+            () => config?.TuneDebounceEnabled == true,
+            on =>
+            {
+                if (config == null) return;
+                SetTuneDebounce(config, on);
+                ToggleFeedback.LayerTone(on);
+            },
+            Debounce,
+            describe: on =>
+            {
+                if (config != null) return Debounce(on);
+                EarconPlayer.LeaderInvalidTone();
+                return Radios.Lexicon.Get("settings.tune_debounce.no_audio_config");
+            });
+
+        // What Escape puts back (repair 3 of the steps 6 to 8 repair round):
+        // the layer's own tunes of the shown frequency, on the slice it opened
+        // on, answered by the radio; and both steps and the switch. A
+        // Shift+letter jump keeps what was done on the old slice (the audio
+        // layer's rule) and starts again on the new one.
+        var frequency = new LayerFrequencyUndo(rig, tuning, FlexBase.TuneTarget.Shown);
+        // This visit, once entered (repair round 2, repair 3): a late answer to
+        // its Escape never says the layer closed while a newer visit is open.
+        Radios.ValueSubLayer? visit = null;
+        int startCoarse = tuning.CoarseTuneStep, startFine = tuning.FineTuneStep;
+        bool? startDebounce = config?.TuneDebounceEnabled;
+        bool othersPutBack = false;
+        var back = LayerFrequencyUndo.Back.Unchanged;
+
+        string Escaped(LayerFrequencyUndo.Back what) => LayerEscapeWords(what,
+            "settings.tuning_layer.closed", "settings.tuning_layer.restored", "settings.tuning_layer.restored_nothing",
+            othersPutBack ? "settings.tuning_layer.steps_restored" : null);
+
+        Action Restore() => () =>
+        {
+            othersPutBack = false;
+            if (tuning.CoarseTuneStep != startCoarse || tuning.FineTuneStep != startFine)
+            {
+                tuning.ApplyStepSizes(startCoarse, startFine, speak: false);
+                othersPutBack = true;
+            }
+            if (config != null && startDebounce is bool d && config.TuneDebounceEnabled != d)
+            {
+                SetTuneDebounce(config, d);
+                othersPutBack = true;
+            }
+            var answers = new LayerEscapeAnswers();   // this put-back's own answers (repair round 3, repair 2)
+            back = frequency.PutBack(later => SayLayerEscapeLater("tuning", visit, answers, later, Escaped));
+        };
+
+        bool TuningKeys(Keys k) => frequency.Key(() => TuningKey(k));
+
+        bool TuningKey(Keys k)
+        {
+            if (LayerSliceJump(k))
+            {
+                frequency.AfterSliceJump();
+                return true;
+            }
+            switch (k)
+            {
+                case Keys.Up | Keys.Control: tuning.TuneByStep(true, +1); return true;
+                case Keys.Down | Keys.Control: tuning.TuneByStep(true, -1); return true;
+                case Keys.Up | Keys.Shift: tuning.TuneByStep(false, +1); return true;
+                case Keys.Down | Keys.Shift: tuning.TuneByStep(false, -1); return true;
+                case Keys.S:
+                    {
+                        string subject = Radios.Speech.SpeechSubject.ValueLayer("tuning", "speak");
+                        Radios.ScreenReaderOutput.Speak(tuning.DescribeFrequencyAndSteps(),
+                            Radios.Speech.SpeechIntent.Latest, Radios.VerbosityLevel.Terse,
+                            coalesceKey: subject, kind: Radios.Speech.SpeechCoalesceKind.Query,
+                            subject: subject);
+                        return true;
+                    }
+                case Keys.K: tuning.RoundToKilohertzAndSay(); return true;
+            }
+
+            var picked = _valueLayer?.CurrentTarget;
+            if (picked != coarseStep && picked != fineStep) return false;
+            bool coarse = picked == coarseStep;
+            switch (k)
+            {
+                case Keys.Up: tuning.WalkStep(coarse, +1); return true;
+                case Keys.Down: tuning.WalkStep(coarse, -1); return true;
+                case Keys.Home: tuning.StepToEnd(coarse, largest: false); return true;
+                case Keys.End: tuning.StepToEnd(coarse, largest: true); return true;
+            }
+            return false;
+        }
+
+        var def = new Radios.ValueSubLayerDefinition
+        {
+            Id = "tuning",
+            Selection = Radios.ValueLayerSelection.ByLetter,
+            Targets = new List<Radios.ValueTarget> { coarseStep, fineStep, debounce },
+            InitialTarget = -1,
+            // Entry says where you are and stops, as the noise layer does; H
+            // does the rest.
+            DescribeLayerEntry = layer => Radios.Lexicon.Get("settings.tuning_layer.entered"),
+            DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.TuningLayerContext),
+            DescribeClosed = () => Radios.Lexicon.Get("settings.tuning_layer.closed"),
+            DescribeLayerRestored = (layer, restored) => Escaped(back),
+            PickTargetHint = () => Radios.Lexicon.Get("settings.tuning_layer.pick_step"),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.tuning_layer.up_down_only"),
+            Snapshot = Restore,
+            PassThroughKeys = ActsInPlaceInsideALayer,
+            DescribeUnavailableHere = LayerKeyUnavailableHere,
+            HostKeys = TuningKeys,
+            MeansSomethingOutside = MeansSomethingOutsideTheLayer,
+            DescribeNearMiss = key => LayerNearMiss(KeyInventory.TuningLayerContext, key),
+            DescribeUnknownKey = (key, why) => LayerUnknownKey(KeyInventory.TuningLayerContext, key, why),
+            // No fine-step sentence after a typed number: Shift with the
+            // arrows TUNES in this layer, it is not the picked value's fine step.
+            ListCommands = () => TryShowLayerCommandList(KeyInventory.TuningLayerContext),
+            OpenExplorer = () => TryOpenLayerExplorer(KeyInventory.TuningLayerContext),
+            Cues = new Radios.ValueLayerCues
+            {
+                Entered = EarconPlayer.LeaderEnterTone,
+                Closed = EarconPlayer.LeaderCancelTone,
+                Invalid = EarconPlayer.LeaderInvalidTone,
+                Help = EarconPlayer.LeaderHelpTone,
+                Audible = () => EarconPlayer.IsOn(EarconPlayer.EarconCategory.CommandsAndConfirmations),
+            },
+        };
+
+        _valueLayer = Radios.ValueSubLayer.Enter(def);
+        visit = _valueLayer;
+        _layerVisits["tuning"] = visit;
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    //  The band layer, JJ key B (#1429 step 7, design 9.4; ruled by Noel
+    //  2026-12-16 17:32, Q5)
+    //
+    //  Opens with the bands picked: plain Up and Down go to the next higher
+    //  and lower band (BandNavigate, with band memory and the arrival
+    //  sentence), Home and End to 160 and 6 metres. The named bands are the
+    //  window's own keys: F3 to F9 for 160, 80, 40, 20, 15, 10 and 6 metres,
+    //  Shift+F3 to Shift+F6 for 60, 30, 17 and 12. C picks the 60 metre
+    //  channels, and plain Up and Down then step them as Alt+Shift+Up and
+    //  Down do in the window; B picks the bands again. S speaks the band and
+    //  the frequency. Escape goes back to the frequency the slice was on when
+    //  the layer opened (or when a Shift+letter jump reached it); Enter keeps.
+    //
+    //  Like the tuning layer, every key that moves anything calls the
+    //  window's own code, and the engine holds only what is picked. The keys
+    //  inside are the design's proposals; B for "the bands again" is this
+    //  build's, because C needs a way back.
+    // ────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The band the window's function keys name, inside the band layer: the
+    /// same chords the registry binds by default (F3 to F9, Shift+F3 to
+    /// Shift+F6). Null for any other key.
+    /// </summary>
+    internal static HamBands.Bands.BandNames? BandLayerFunctionKey(Keys k) => k switch
+    {
+        Keys.F3 => HamBands.Bands.BandNames.m160,
+        Keys.F4 => HamBands.Bands.BandNames.m80,
+        Keys.F5 => HamBands.Bands.BandNames.m40,
+        Keys.F6 => HamBands.Bands.BandNames.m20,
+        Keys.F7 => HamBands.Bands.BandNames.m15,
+        Keys.F8 => HamBands.Bands.BandNames.m10,
+        Keys.F9 => HamBands.Bands.BandNames.m6,
+        Keys.F3 | Keys.Shift => HamBands.Bands.BandNames.m60,
+        Keys.F4 | Keys.Shift => HamBands.Bands.BandNames.m30,
+        Keys.F5 | Keys.Shift => HamBands.Bands.BandNames.m17,
+        Keys.F6 | Keys.Shift => HamBands.Bands.BandNames.m12,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Enter the band layer. See the region comment for its keys.
+    /// </summary>
+    internal void EnterBandLayer()
+    {
+        var rig = _context.GetRigControl();
+        var win = _context.GetMainWindow();
+        var tuning = win?.FreqHandlers;
+        if (rig == null || win == null || tuning == null) { LeaderNoRadio(); return; }
+
+        // A picker: the engine holds which one is picked; the host keys below
+        // do the stepping.
+        Radios.ValueTarget BandPicker(string id, Keys select, string sayKey) => new Radios.ValueTarget
+        {
+            Id = id,
+            Name = "",
+            SelectKey = select,
+            Read = () => 0,
+            Apply = _ => { },
+            Min = 0,
+            Max = 0,
+            Step = 1,
+            FineStep = 1,
+            Number = _ => Radios.Lexicon.Get(sayKey),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.band_layer.up_down_only"),
+        };
+        var bands = BandPicker("bands", Keys.B, "settings.band_layer.bands_picked");
+        var channels = BandPicker("channels", Keys.C, "settings.band_layer.channels_picked");
+
+        // What Escape puts back (repair 3 of the steps 6 to 8 repair round):
+        // the layer's own moves, on the slice it opened on, answered by the
+        // radio. A Shift+letter jump keeps what was done on the old slice and
+        // starts again on the new one.
+        //
+        // Every key here moves the RECEIVE slice (repair 4): the 60 metre
+        // channel steps always have (SixtyMeterChannelNavigate writes the
+        // receive frequency, as Alt+Shift+Up and Down do in the window), and
+        // the Band field, which shows the receive band, tunes the receive
+        // slice since repair 1. So the band steps, the ends, the named bands,
+        // S and what Escape reads and writes back all name the receive slice
+        // too, and a split with the transmit frequency showing cannot step one
+        // slice and put back the other.
+        const FlexBase.TuneTarget onSlice = FlexBase.TuneTarget.Receive;
+        var frequency = new LayerFrequencyUndo(rig, tuning, onSlice);
+        Radios.ValueSubLayer? visit = null;   // this visit, once entered (repair round 2, repair 3)
+        var back = LayerFrequencyUndo.Back.Unchanged;
+
+        string Escaped(LayerFrequencyUndo.Back what) => LayerEscapeWords(what,
+            "settings.band_layer.closed", "settings.band_layer.restored", "settings.band_layer.restored_nothing", null);
+
+        Action Restore() => () =>
+        {
+            var answers = new LayerEscapeAnswers();   // this put-back's own answers (repair round 3, repair 2)
+            back = frequency.PutBack(later => SayLayerEscapeLater("band", visit, answers, later, Escaped));
+        };
+
+        bool BandKeys(Keys k) => frequency.Key(() => BandKey(k));
+
+        bool BandKey(Keys k)
+        {
+            if (LayerSliceJump(k))
+            {
+                frequency.AfterSliceJump();
+                return true;
+            }
+            if (BandLayerFunctionKey(k) is HamBands.Bands.BandNames named)
+            {
+                tuning.BandJump(named, onSlice);
+                return true;
+            }
+            if (k == Keys.S)
+            {
+                string subject = Radios.Speech.SpeechSubject.ValueLayer("band", "speak");
+                Radios.ScreenReaderOutput.Speak(tuning.DescribeBandAndFrequency(onSlice),
+                    Radios.Speech.SpeechIntent.Latest, Radios.VerbosityLevel.Terse,
+                    coalesceKey: subject, kind: Radios.Speech.SpeechCoalesceKind.Query,
+                    subject: subject);
+                return true;
+            }
+
+            var picked = _valueLayer?.CurrentTarget;
+            // Home and End are the band ends whatever is picked (the steps 6
+            // to 8 repair round, repair 6, a builder's choice): with the 60
+            // metre channels picked they pick the bands again, as B would,
+            // and jump, so Up and Down afterwards step bands from the end
+            // reached rather than a channel back on 60 metres.
+            if (k is Keys.Home or Keys.End)
+            {
+                if (picked != bands) _valueLayer?.Select(bands);
+                tuning.BandToEnd(highest: k == Keys.End, onSlice);
+                return true;
+            }
+            if (picked == bands)
+            {
+                switch (k)
+                {
+                    case Keys.Up: tuning.BandNavigate(+1, onSlice); return true;
+                    case Keys.Down: tuning.BandNavigate(-1, onSlice); return true;
+                }
+            }
+            else if (picked == channels)
+            {
+                switch (k)
+                {
+                    case Keys.Up: win.SixtyMeterChannelNavigate(+1); return true;
+                    case Keys.Down: win.SixtyMeterChannelNavigate(-1); return true;
+                }
+            }
+            return false;
+        }
+
+        var def = new Radios.ValueSubLayerDefinition
+        {
+            Id = "band",
+            Selection = Radios.ValueLayerSelection.ByLetter,
+            Targets = new List<Radios.ValueTarget> { bands, channels },
+            // Opens with the bands picked (design 9.4).
+            InitialTarget = 0,
+            DescribeLayerEntry = layer => Radios.Lexicon.Get("settings.band_layer.entered"),
+            DescribeLayerHelp = layer => KeyLayerHelp.SpokenList(KeyInventory.BandLayerContext),
+            DescribeClosed = () => Radios.Lexicon.Get("settings.band_layer.closed"),
+            DescribeLayerRestored = (layer, restored) => Escaped(back),
+            PickTargetHint = () => Radios.Lexicon.Get("settings.band_layer.pick_hint"),
+            WrongAxisHint = () => Radios.Lexicon.Get("settings.band_layer.up_down_only"),
+            Snapshot = Restore,
+            PassThroughKeys = ActsInPlaceInsideALayer,
+            DescribeUnavailableHere = LayerKeyUnavailableHere,
+            HostKeys = BandKeys,
+            MeansSomethingOutside = MeansSomethingOutsideTheLayer,
+            DescribeNearMiss = key => LayerNearMiss(KeyInventory.BandLayerContext, key),
+            DescribeUnknownKey = (key, why) => LayerUnknownKey(KeyInventory.BandLayerContext, key, why),
+            // No fine-step sentence after a typed number: nothing here has one.
+            ListCommands = () => TryShowLayerCommandList(KeyInventory.BandLayerContext),
+            OpenExplorer = () => TryOpenLayerExplorer(KeyInventory.BandLayerContext),
+            Cues = new Radios.ValueLayerCues
+            {
+                Entered = EarconPlayer.LeaderEnterTone,
+                Closed = EarconPlayer.LeaderCancelTone,
+                Invalid = EarconPlayer.LeaderInvalidTone,
+                Help = EarconPlayer.LeaderHelpTone,
+                Audible = () => EarconPlayer.IsOn(EarconPlayer.EarconCategory.CommandsAndConfirmations),
+            },
+        };
+
+        _valueLayer = Radios.ValueSubLayer.Enter(def);
+        visit = _valueLayer;
+        _layerVisits["band"] = visit;
+    }
+
+    /// <summary>
+    /// What a tuning or band layer's Escape says, by what became of the
+    /// frequency (#1429, the steps 6 to 8 repair round, repair 3). Restored
+    /// only on the radio's acknowledgement; nothing at all while the answer is
+    /// awaited (the close tone has sounded, and the answer says the rest); a
+    /// step or switch restore never stands in for the frequency's. DRAFT words
+    /// for the new outcomes.
+    /// </summary>
+    /// <param name="back">What became of the frequency.</param>
+    /// <param name="closedKey">The layer's "closed" sentence.</param>
+    /// <param name="restoredKey">Everything the layer changed is back.</param>
+    /// <param name="nothingKey">The layer changed nothing.</param>
+    /// <param name="othersKey">Said first when the layer put back something
+    /// besides the frequency (the tuning layer's steps and switch), or null.</param>
+    internal static string LayerEscapeWords(LayerFrequencyUndo.Back back, string closedKey,
+        string restoredKey, string nothingKey, string? othersKey)
+    {
+        string closed = Radios.Lexicon.Get(closedKey);
+        string WithOthers(string sentence) =>
+            othersKey == null ? sentence : Radios.Lexicon.Get(othersKey) + " " + sentence;
+        switch (back)
+        {
+            case LayerFrequencyUndo.Back.Unchanged:
+                return Radios.Lexicon.Get(othersKey == null ? nothingKey : restoredKey);
+            case LayerFrequencyUndo.Back.Accepted:
+                return Radios.Lexicon.Get(restoredKey);
+            case LayerFrequencyUndo.Back.Waiting:
+            case LayerFrequencyUndo.Back.Stale:
+                return "";
+            case LayerFrequencyUndo.Back.TargetChanged:
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.target_changed", ("closed", closed)));
+            case LayerFrequencyUndo.Back.MovedElsewhere:
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.moved_elsewhere", ("closed", closed)));
+            case LayerFrequencyUndo.Back.NoAnswerYet:
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.no_answer", ("closed", closed)));
+            default:
+                EarconPlayer.LeaderInvalidTone();
+                return WithOthers(Radios.Lexicon.Get("settings.layer_restore.refused", ("closed", closed)));
+        }
+    }
+
+    /// <summary>
+    /// What an earlier visit's late Escape answer says while a newer visit of
+    /// the same layer is open (#1429, the steps 6 to 8 repair round 2, repair
+    /// 3): what became of the frequency, never that the layer closed. An
+    /// acknowledgement says nothing when it is back as the Escape intended,
+    /// unless that put-back already said it had no answer: then the success
+    /// ends the uncertainty the operator heard (repair round 3, repair 2).
+    /// DRAFT: the existing refusal and no-answer sentences with the closing
+    /// part left empty, and settings.layer_restore.back_after_no_answer.
+    /// </summary>
+    /// <param name="back">What became of the frequency.</param>
+    /// <param name="noAnswerSaid">Whether this put-back already said "No answer from the radio yet".</param>
+    internal static string LayerEscapeWordsForAnEarlierVisit(LayerFrequencyUndo.Back back, bool noAnswerSaid)
+    {
+        switch (back)
+        {
+            case LayerFrequencyUndo.Back.Accepted:
+                return noAnswerSaid ? Radios.Lexicon.Get("settings.layer_restore.back_after_no_answer") : "";
+            case LayerFrequencyUndo.Back.Refused:
+                EarconPlayer.LeaderInvalidTone();
+                return Radios.Lexicon.Get("settings.layer_restore.refused", ("closed", "")).TrimEnd();
+            case LayerFrequencyUndo.Back.NoAnswerYet:
+                return Radios.Lexicon.Get("settings.layer_restore.no_answer", ("closed", "")).TrimEnd();
+            default:
+                return "";
+        }
+    }
+
+    /// <summary>
+    /// What one layer Escape's put-back has said so far (repair round 3,
+    /// repair 2). Read and written on the window's thread only.
+    /// </summary>
+    private sealed class LayerEscapeAnswers
+    {
+        /// <summary>"No answer from the radio yet" was said for this put-back.</summary>
+        public bool NoAnswerSaid;
+    }
+
+    /// <summary>
+    /// The visit of each JJ key layer entered last, by the layer's id (repair
+    /// round 2, repair 3): the tuning and band layers note theirs.
+    /// </summary>
+    private readonly Dictionary<string, Radios.ValueSubLayer> _layerVisits = new();
+
+    /// <summary>
+    /// Whether a visit of <paramref name="layerId"/> other than
+    /// <paramref name="visit"/> is the live layer now.
+    /// </summary>
+    internal bool NewerVisitOpen(string layerId, Radios.ValueSubLayer? visit)
+    {
+        var live = _valueLayer;
+        return live != null && live.IsLive && !ReferenceEquals(live, visit)
+            && _layerVisits.TryGetValue(layerId, out var latest) && ReferenceEquals(latest, live);
+    }
+
+    /// <summary>
+    /// A layer's Escape, answered by the radio after the layer closed: said
+    /// on the layer's status subject, as Escape itself is. On the window's
+    /// thread. While a newer visit of the same layer is open, the earlier
+    /// visit's answer never says the layer closed (repair round 2, repair 3),
+    /// and a success after this put-back said it had no answer is still said
+    /// (repair round 3, repair 2).
+    /// </summary>
+    private void SayLayerEscapeLater(string layerId, Radios.ValueSubLayer? visit, LayerEscapeAnswers answers,
+        LayerFrequencyUndo.Back back, Func<LayerFrequencyUndo.Back, string> escaped)
+    {
+        bool newer = NewerVisitOpen(layerId, visit);
+        string text = newer ? LayerEscapeWordsForAnEarlierVisit(back, answers.NoAnswerSaid) : escaped(back);
+        if (back == LayerFrequencyUndo.Back.NoAnswerYet && !string.IsNullOrEmpty(text)) answers.NoAnswerSaid = true;
+        if (newer)
+            JJTrace.Tracing.TraceLine("SayLayerEscapeLater(" + layerId + "): an earlier visit's " + back
+                + " while a newer visit is open; said without the closing", System.Diagnostics.TraceLevel.Info);
+        if (string.IsNullOrEmpty(text)) return;
+        Radios.ScreenReaderOutput.Speak(text, Radios.Speech.SpeechIntent.Interrupt, Radios.VerbosityLevel.Terse,
+            subject: Radios.Speech.SpeechSubject.ValueLayerStatus(layerId));
+    }
+
+    // ────────────────────────────────────────────────────────────────
     //  Hooks every layer shares
     // ────────────────────────────────────────────────────────────────
 
@@ -6839,26 +7523,6 @@ public class KeyCommands
         ToggleFeedback.Announce(label, newVal == FlexBase.OffOnValues.on);
     }
 
-    private void ToggleTuneDebounce()
-    {
-        var mainWindow = _context.GetMainWindow();
-        var config = mainWindow?.CurrentAudioConfig;
-        if (config == null)
-        {
-            EarconPlayer.LeaderInvalidTone();
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("settings.tune_debounce.no_audio_config"), Radios.VerbosityLevel.Critical);
-            return;
-        }
-
-        config.TuneDebounceEnabled = !config.TuneDebounceEnabled;
-        ToggleFeedback.Announce("Tune debounce", config.TuneDebounceEnabled);
-
-        // Persist immediately.
-        var configDir = _context.GetConfigDirectory();
-        if (configDir != null)
-            config.Save(configDir);
-    }
-
     private void SpeakRXFilterWidth()
     {
         var rig = _context.GetRigControl();
@@ -7268,8 +7932,17 @@ public class KeyCommands
     /// </param>
     internal static void SystemWideLeaderKey(Keys k, bool fromOutside)
     {
-        var kc = _globalRoutingOwner;
-        if (kc == null) return;
+        _globalRoutingOwner?.RunSystemWideLeaderKey(k, fromOutside);
+    }
+
+    /// <summary>
+    /// The body of <see cref="SystemWideLeaderKey"/>, on an instance, so the
+    /// window-free tests can drive it on a KeyCommands that installed no
+    /// global routing.
+    /// </summary>
+    internal void RunSystemWideLeaderKey(Keys k, bool fromOutside)
+    {
+        var kc = this;
         kc._context.Trace("SystemWideLeader:" + k + (fromOutside ? " (another program focused)" : ""));
 
         kc._leaderKeyActive = false;
@@ -7277,10 +7950,14 @@ public class KeyCommands
         bool layerBefore = kc._valueLayer != null;
         try
         {
+            // Told to the chord, for the one that refuses by itself rather than
+            // by opening a layer: the jump to Home (#1429 step 7).
+            kc._leaderFromOutside = fromOutside;
             kc.DoLeaderCommand(k);
         }
         finally
         {
+            kc._leaderFromOutside = false;
             // Whatever the chord did, the hook must know whether the layer is
             // now waiting for H, slash or Escape (#303) — it is the hook that
             // sees those keys next, not this window.

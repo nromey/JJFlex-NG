@@ -182,33 +182,35 @@ public static class KeyInventory
         new("Home", "Any Home field", "=", "Transceive: receive and transmit on the current slice",
             new[] { "transceive", "equals", "rx", "tx", "slice" }),
         // Period and comma left the Slice field for every field (Noel,
-        // 2026-10-25 19:31), decided by context: on Frequency, once a digit
-        // has been typed, number entry owns them and period is the decimal
-        // point. DRAFT PROSE: awaiting Noel.
-        // Shift+S left the Modern Frequency field for every field, in Modern
-        // tuning only (Noel, 2026-10-25 20:51). DRAFT PROSE: awaiting Noel.
-        new("Home", "Any Home field", "Shift+S", "Speak the coarse and fine step sizes (Modern tuning)",
+        // 2026-10-25 19:31). On the Frequency field they do nothing at all
+        // (ruled 2026-12-16 17:23, #1429), so these rows say so, and the
+        // Frequency field's own "Period / Comma" row replaces them in its
+        // lists (UniversalHomeFor). DRAFT PROSE (#1429 step 8): Codex writes
+        // the words.
+        // Shift+S left the Modern Frequency field for every field (Noel,
+        // 2026-10-25 20:51), and for everyone since the tuning modes went
+        // (#1430). DRAFT PROSE: awaiting Codex.
+        new("Home", "Any Home field", "Shift+S", "Speak the coarse and fine step sizes",
             new[] { "step", "speak", "coarse", "fine" }),
-        new("Home", "Any Home field", "Period", "Create a new slice; on Frequency, only before you type a digit",
+        new("Home", "Any Home field", "Period", "Create a new slice, on any Home field but Frequency",
             new[] { "slice", "create", "new", "add", "period" }),
-        new("Home", "Any Home field", "Comma", "Release the current slice; on Frequency, only before you type a digit",
+        new("Home", "Any Home field", "Comma", "Release the current slice, on any Home field but Frequency",
             new[] { "slice", "release", "remove", "close", "comma" }),
     };
 
     // Per-field tables. Context keys match FrequencyDisplay.DisplayField.Key.
-    // Freq differs between Classic and Modern tuning — two contexts.
+    // One Frequency context since the tuning modes went (#1430, 2026-12-16).
     private static readonly FixedKeyEntry[] FieldKeys =
     {
         // ── Slice field ──
         new("Slice", "Slice field", "Space", "Next slice (wraps around)",
             new[] { "slice", "next", "cycle" }),
-        // The bare arrows are a choice in Settings (#517, Noel 2026-11-09
-        // 21:01): by default they switch slices in the slice arrow order;
-        // with "Tune with Up and Down on the Slice field" checked they tune by the
-        // coarse step. Static wording naming both, so the default lives only
-        // in AccessibilityConfig. DRAFT PROSE.
-        new("Slice", "Slice field", "Up / Down", "Tunes by your coarse step when ‘Tune with Up and Down on the Slice field’ is checked in Settings, under Accessibility timing and input preferences; switches slices when it is unchecked",
-            new[] { "slice", "next", "previous", "cycle", "tune", "tuning", "coarse", "step" }),
+        // The bare arrows switch slices in the slice arrow order. They were a
+        // choice in Settings (#517, 2026-11-09) until the box retired with the
+        // tuning modes (ruled by Noel 2026-12-16 17:22). DRAFT PROSE, awaiting
+        // Codex.
+        new("Slice", "Slice field", "Up / Down", "Switch slices, in the direction set in Settings, under Accessibility timing and input preferences",
+            new[] { "slice", "next", "previous", "cycle", "switch" }),
         // 0-9, not 0-7: the handler answers every digit, and a digit past
         // your last slice says "no such slice" instead of going quiet (#358).
         // No supported radio has more than 8 slices, so 8 and 9 only ever
@@ -227,12 +229,12 @@ public static class KeyInventory
             new[] { "pan", "left", "stereo" }),
 
         // ── Slice operations field ──
-        // The bare arrows are a choice in Settings (#517, Noel 2026-11-09
-        // 21:01): by default they tune by the coarse step; with "Tune with Up
-        // and Down in Slice operations" unchecked they change the slice's
-        // volume. Static wording naming both. DRAFT PROSE.
-        new("SliceOps", "Slice operations field", "Up / Down", "Tunes by your coarse step when ‘Tune with Up and Down in Slice operations’ is checked in Settings, under Accessibility timing and input preferences; adjusts the slice's volume when it is unchecked",
-            new[] { "tune", "tuning", "coarse", "step", "frequency", "volume", "gain" }),
+        // The bare arrows change the slice's volume, as before the 2026-11-09
+        // batch; the Settings box that let them tune (#517) retired with the
+        // tuning modes (ruled by Noel 2026-12-16 17:22). DRAFT PROSE, awaiting
+        // Codex.
+        new("SliceOps", "Slice operations field", "Up / Down", "Adjust the slice's volume",
+            new[] { "volume", "gain", "louder", "quieter" }),
         // Pan is back on this field (#517, Noel 2026-11-09 20:51).
         new("SliceOps", "Slice operations field", "Page Up / Page Down", "Pan right or left",
             new[] { "pan", "stereo", "balance" }),
@@ -249,69 +251,67 @@ public static class KeyInventory
         new("SliceOps", "Slice operations field", "T", "Make this slice the transmit slice",
             new[] { "transmit", "tx", "slice" }),
 
-        // ── Frequency field, Classic tuning ──
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Up / Down", "Tune by the digit under the cursor",
+        // ── Frequency field ──
+        //
+        // One context since the tuning modes went (#1430). These rows are the
+        // keys the field has after the sweep: Classic's digit keys, with
+        // Modern's step keys (S, Shift+S, and the sizing chords) for everyone.
+        // Order matters — Ctrl+F1 reads them in sequence. DRAFT PROSE for the
+        // rows new to this context (S, Shift+S, the sizing pairs, which were
+        // Modern's wording): awaiting Codex.
+        new("Freq", "Frequency field", "Up / Down", "Tune by the digit under the cursor",
             new[] { "tune", "frequency", "cursor", "digit" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "U / D", "Tune up or down (same as Up and Down)",
+        new("Freq", "Frequency field", "U / D", "Tune up or down (same as Up and Down)",
             new[] { "tune", "frequency" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Digits", "Type a frequency, then Enter to apply",
-            new[] { "frequency", "enter", "type", "digits" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "K", "Round to the nearest kilohertz",
-            new[] { "round", "kilohertz", "khz" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Plus then digits", "Set a step multiplier for Up and Down",
-            new[] { "step", "multiplier", "plus" }),
-        // The key exists to answer, not to act: it speaks "Step entry uses
-        // plus only". Declared (#358) because the operator who reaches for
-        // Minus is exactly the one who needs to hear that sentence, and no
-        // surface mentioned the key at all.
-        new("Freq.Classic", "Frequency field (Classic tuning)", "Minus", "Reminds you that step entry uses Plus only",
-            new[] { "step", "minus", "plus", "multiplier" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "F", "Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads)",
-            new[] { "frequency", "speak", "read", "transmit", "split", "slice" }),
-        // P carries split in BOTH tuning modes (#344) — the Jim-era S only
-        // turned split on, and S means the step picker in Modern, so one
-        // letter taught two lessons across a mode boundary.
-        new("Freq.Classic", "Frequency field (Classic tuning)", "P", "Toggle split on or off",
-            new[] { "split", "toggle", "on", "off" }),
-        new("Freq.Classic", "Frequency field (Classic tuning)", "T", "Toggle showing the transmit frequency",
-            new[] { "transmit", "frequency", "show", "tx" }),
-
-        // ── Frequency field, Modern tuning ──
-        //
-        // One rule holds the four arrow rows together (#302): VERTICAL TUNES,
-        // HORIZONTAL SIZES; PLAIN IS COARSE, MODIFIED IS FINE. Learning either
-        // half teaches the other. The coarse SIZING pair carries Alt because
-        // bare Left / Right is the HomeNav cursor row and belongs to the whole
-        // Home surface in both tuning modes; the fine sizing pair keeps plain
-        // Shift so it mirrors Shift+Up / Shift+Down exactly.
-        //
-        // Order matters here — these rows are read out in sequence by Ctrl+F1.
-        // Tune first, then size, then the ways to type, hear and set.
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Up / Down", "Tune by your coarse step",
-            new[] { "tune", "coarse", "step" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Shift+Up / Shift+Down", "Tune by your fine step",
-            new[] { "tune", "fine", "step" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Alt+Left / Alt+Right", "Make your coarse step smaller or larger",
+        new("Freq", "Frequency field", "Alt+Left / Alt+Right", "Make your coarse step smaller or larger",
             new[] { "step", "coarse", "size", "smaller", "larger", "bigger", "change", "set",
                     "increment", "tuning", "alt" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Shift+Left / Shift+Right", "Make your fine step smaller or larger",
+        new("Freq", "Frequency field", "Shift+Left / Shift+Right", "Make your fine step smaller or larger",
             new[] { "step", "fine", "size", "smaller", "larger", "bigger", "change", "set",
                     "increment", "tuning", "shift" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Digits", "Type a frequency, then Enter to apply",
-            new[] { "frequency", "enter", "type", "digits" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "F", "Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads)",
+        // A typed change (#1429, design 4.3 and 4.4): overtype from the
+        // cursor, applied after the apply pause or on Enter, cancelled by
+        // Escape. Period and comma do nothing on this field (ruled 2026-12-16
+        // 17:23); the universal rows say what they do everywhere else. DRAFT
+        // PROSE, awaiting Codex.
+        new("Freq", "Frequency field", "Digits", "Type over the digit under the cursor; the change applies after a pause or on Enter",
+            new[] { "frequency", "enter", "type", "digits", "overtype", "change" }),
+        new("Freq", "Frequency field", "Enter", "Apply a typed change now",
+            new[] { "apply", "enter", "typed", "frequency" }),
+        new("Freq", "Frequency field", "Escape", "Cancel a typed change",
+            new[] { "cancel", "escape", "typed", "frequency" }),
+        new("Freq", "Frequency field", "Period / Comma", "Do nothing on this field",
+            new[] { "period", "comma", "slice" }),
+        // Delete, Backspace and the cleared field (#1429, design 4.5 and 4.6).
+        // DRAFT PROSE, awaiting Codex.
+        new("Freq", "Frequency field", "Delete", "Set the digit under the cursor to zero; press twice quickly to clear the field and type a whole frequency",
+            new[] { "delete", "zero", "clear", "erase", "type", "frequency" }),
+        new("Freq", "Frequency field", "Backspace", "Set the digit to the left of the cursor to zero and move onto it",
+            new[] { "backspace", "zero", "erase", "left" }),
+        new("Freq", "Frequency field", "K", "Round to the nearest kilohertz",
+            new[] { "round", "kilohertz", "khz" }),
+        // Amounts (#1429, design 4.7), replacing the step multiplier and
+        // minus's "plus only" answer. DRAFT PROSE, awaiting Codex.
+        new("Freq", "Frequency field", "Plus / Minus", "Turn amounts on, adding or subtracting: digits then tune by that many of the place under the cursor",
+            new[] { "amount", "plus", "minus", "add", "subtract", "up", "down", "by", "step", "multiplier" }),
+        new("Freq", "Frequency field", "Shift+Minus", "Underscore: turn amounts off (so does 0 typed as an amount's first digit)",
+            new[] { "amount", "underscore", "off", "zero" }),
+        new("Freq", "Frequency field", "F", "Speak the current frequency (with a split, choose which slice in Settings, Verbosity and notifications settings, F reads)",
             new[] { "frequency", "speak", "read", "transmit", "split", "slice" }),
-        new("Freq.Modern", "Frequency field (Modern tuning)", "S", "Choose both step sizes from a list",
+        new("Freq", "Frequency field", "S", "Choose both step sizes from a list",
             new[] { "step", "steps", "size", "sizes", "coarse", "fine", "choose", "pick", "set",
                     "list", "picker", "tuning" }),
-        // Kept on the Frequency field's own list too: the key still works there,
-        // and that field's help reads the step values beside it (TuningContextHelp).
-        new("Freq.Modern", "Frequency field (Modern tuning)", "Shift+S", "Speak the coarse and fine step sizes",
+        // Kept on the Frequency field's own list too: the field's help reads
+        // the step values beside it (TuningContextHelp). The universal row is
+        // left out of the Frequency field's lists (UniversalHomeFor), so it is
+        // said once there (#1429 step 8).
+        new("Freq", "Frequency field", "Shift+S", "Speak the coarse and fine step sizes",
             new[] { "step", "speak", "coarse", "fine" }),
-        // Same letter, same toggle, as Classic (#344) — split must not change
-        // meaning across a mode boundary that is only about how you tune.
-        new("Freq.Modern", "Frequency field (Modern tuning)", "P", "Toggle split on or off",
+        // P carries split (#344) — the Jim-era S only turned split on.
+        new("Freq", "Frequency field", "P", "Toggle split on or off",
             new[] { "split", "toggle", "on", "off" }),
+        new("Freq", "Frequency field", "T", "Toggle showing the transmit frequency",
+            new[] { "transmit", "frequency", "show", "tx" }),
 
         // ── S Meter field ──
         new("SMeter", "S Meter field", "Space", "Speak the current S meter reading, or forward power while transmitting",
@@ -411,11 +411,11 @@ public static class KeyInventory
         new("Mode", "Mode field", "Down", "Previous mode",
             new[] { "mode", "previous", "change", "cycle" }),
 
-        // ── Mute field (Classic and, since #753, Modern) ──
+        // ── Mute field (#753) ──
         new("Mute", "Mute field", "Space or M", "Toggle mute",
             new[] { "mute", "toggle" }),
 
-        // ── Volume field (Classic and, since the 2026-10-25 bench ruling, Modern) ──
+        // ── Volume field (the 2026-10-25 bench ruling) ──
         new("Volume", "Volume field", "Up / Down", "Adjust volume",
             new[] { "volume", "adjust", "gain" }),
     };
@@ -427,12 +427,15 @@ public static class KeyInventory
     {
         new("HomeNav", "JJ Flexible Home", "Left / Right", "Move one character at a time across the fields",
             new[] { "navigate", "cursor", "left", "right" }),
-        new("HomeNav", "JJ Flexible Home", "Home", "Jump to the first field (on the Slice field: pan center)",
-            new[] { "navigate", "first", "field", "home" }),
-        new("HomeNav", "JJ Flexible Home", "End", "Jump to the last field",
-            new[] { "navigate", "last", "field", "end" }),
-        new("HomeNav", "JJ Flexible Home", "Page Down", "Jump to the Frequency field (where the field itself doesn't use Page Down)",
-            new[] { "navigate", "frequency", "jump" }),
+        // Home and End on the Frequency field go to the first or last digit
+        // place first, and pressed there on to the first or last field (#1429,
+        // design 4.2). The Page Down row that stood after End described a jump
+        // to the Frequency field removed on 2026-09-21 (#517); it went with
+        // these. DRAFT PROSE, awaiting Codex.
+        new("HomeNav", "JJ Flexible Home", "Home", "Jump to the first field (on the Slice field: pan center; on the Frequency field: the first digit place, then the first field)",
+            new[] { "navigate", "first", "field", "home", "digit", "place" }),
+        new("HomeNav", "JJ Flexible Home", "End", "Jump to the last field (on the Frequency field: the last digit place, then the last field)",
+            new[] { "navigate", "last", "field", "end", "digit", "place" }),
         new("HomeNav", "JJ Flexible Home", "?", "Speak the keys for the field you're on",
             new[] { "help", "keys", "question", "shift slash", "field", "speak" })
             { KeySpoken = "Shift slash" },
@@ -462,7 +465,7 @@ public static class KeyInventory
     };
 
     // ────────────────────────────────────────────────────────────────
-    //  Filter bracket chords (active in Classic and Modern tuning modes).
+    //  Filter bracket chords (active wherever the radio keys are).
     // ────────────────────────────────────────────────────────────────
     private static readonly FixedKeyEntry[] FilterChords =
     {
@@ -556,6 +559,16 @@ public static class KeyInventory
             new[] { "noise", "layer", "nr", "nb", "reduction", "blanker", "notch", "neural", "spectral",
                     "peak", "apf", "filter", "wideband", "hiss", "static", "crackle", "birdie", "leader" }, "Radio", "DSP")
             { OpensLayer = NoiseLayerContext },
+        // JJ key T — the tuning layer (#518, the letter ruled 2026-11-09 20:42)
+        // and JJ key B — the band layer (#1429 step 7, design 9.3 and 9.4;
+        // both ruled 2026-12-16 17:32, Q5). DRAFT descriptions (#1429):
+        // Codex writes the words.
+        new("Leader", "JJ key", "Ctrl+J, T", "Enter the tuning layer: C or F picks a step for the arrows, Ctrl or Shift with the arrows tunes, S speaks, Ctrl+D tuning speech debounce",
+            new[] { "tuning", "tune", "layer", "step", "coarse", "fine", "debounce", "round", "kilohertz", "leader" }, "Radio", "General")
+            { OpensLayer = TuningLayerContext },
+        new("Leader", "JJ key", "Ctrl+J, B", "Enter the band layer: Up and Down step bands, F3 to F9 and Shift+F3 to Shift+F6 jump to one, C the 60 meter channels, S speaks",
+            new[] { "band", "bands", "layer", "jump", "meter", "sixty", "60", "channel", "channels", "leader" }, "Radio", "General")
+            { OpensLayer = BandLayerContext },
         // Plain M is RULED for the mode layer (#515: "JJ key M A for AM, JJ key
         // M S for SAM") and is free for it since Sprint 48 Track C moved the
         // memories dialog to Alt+M. No row here until the layer exists: a row
@@ -758,16 +771,11 @@ public static class KeyInventory
 
         // ── Not yet in the grammar — each with the reason, and a home ──
         // A toggle whose Ctrl initial is spoken for cannot derive a chord,
-        // and a plain letter cannot be a one-shot under #515. What stays here
-        // waits for the layer that owns it — the tuning layer, whose letter
-        // is Noel's (#518). JjKeyGrammarTests lists every one of these as
-        // debt and fails if one is missing or paid. Sprint 48 Track F paid
-        // nine lines of this list: the noise family (S, Shift+N, Shift+R,
-        // Shift+S, P) went into the noise layer, and the compander (plain C)
-        // and the speech processor (Shift+P) into the audio layer beside
-        // their levels, per #518.
-        new("Leader", "JJ key", "Ctrl+J, D", "Toggle tuning speech debounce",
-            new[] { "debounce", "tuning", "speech", "leader" }, "Global", "General"),
+        // and a plain letter cannot be a one-shot under #515. JjKeyGrammarTests
+        // lists every one of these as debt and fails if one is missing or
+        // paid. Sprint 48 Track F paid nine lines of this list into the noise
+        // and audio layers (#518); #1429 step 7 paid the last plain letter,
+        // D for tuning speech debounce, into the tuning layer as its Ctrl+D.
         // Two Ctrl chords that are not toggles, kept on purpose. Ctrl+C is
         // copy because it is copy everywhere in Windows (#433), and that rule
         // outranks ours. Ctrl+F stays where it is: Alt+F, where the grammar
@@ -779,6 +787,12 @@ public static class KeyInventory
                     "text", "share", "leader" }, "Global", "General"),
         new("Leader", "JJ key", "Ctrl+J, Ctrl+F", "Enter a frequency",
             new[] { "frequency", "enter", "leader" }, "Radio", "General"),
+        // The JJ key route to F2's "Go to Home" (#1429 step 7, design 6; Q5,
+        // ruled 2026-12-16 17:32): the Home key itself. Not a letter, so it
+        // sits on no tier; JjKeyGrammarTests.NonLetterArms declares it.
+        // DRAFT description (#1429): Codex writes the words.
+        new("Leader", "JJ key", "Ctrl+J, Home", "Go to Home's Frequency field, as F2 does",
+            new[] { "home", "go", "jump", "frequency", "field", "f2", "back", "return", "leader" }, "Radio", "General"),
 
         // ── Help, and the way out ───────────────────────────────────────
         // The two help doors every layer has (#514, #519). H lists this
@@ -1061,6 +1075,8 @@ public static class KeyInventory
     public const string AudioLayerContext = "AudioLayer";
     public const string FilterLayerContext = "FilterLayer";
     public const string NoiseLayerContext = "NoiseLayer";
+    public const string TuningLayerContext = "TuningLayer";
+    public const string BandLayerContext = "BandLayer";
 
     // Sprint 44 Track N (#524): V, Ctrl+M, Ctrl+A and Ctrl+B are PROVISIONAL
     // letters — Noel has not ruled the map. They sit on keys that were free
@@ -1292,6 +1308,77 @@ public static class KeyInventory
             { KeySpoken = "Shift slash" },
     };
 
+    // ────────────────────────────────────────────────────────────────
+    //  The tuning layer, JJ key T (#1429 step 7, design 9.3; ruled by Noel
+    //  2026-12-16 17:32, Q5). The keys inside are the design's proposals;
+    //  #518 says the letters are Noel's to walk. DRAFT descriptions (#1429):
+    //  Codex writes the words. See KeyCommands.EnterTuningLayer.
+    // ────────────────────────────────────────────────────────────────
+    private static readonly FixedKeyEntry[] TuningLayerCommands =
+    {
+        new(TuningLayerContext, "Tuning layer", "Ctrl+Up / Ctrl+Down", "Tune by the coarse step — the same chord as everywhere",
+            new[] { "tune", "coarse", "step", "up", "down" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Shift+Up / Shift+Down", "Tune by the fine step — the same chord as everywhere",
+            new[] { "tune", "fine", "step", "up", "down" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "C", "Coarse step size — Up and Down make it larger or smaller along your list, Home and End go to its ends",
+            new[] { "coarse", "step", "size", "pick" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "F", "Fine step size — Up and Down make it larger or smaller along your list, Home and End go to its ends",
+            new[] { "fine", "step", "size", "pick" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "S", "Speak the frequency and both step sizes — changes nothing",
+            new[] { "speak", "say", "frequency", "steps", "status" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "K", "Round to the nearest kilohertz — the Frequency field's own K",
+            new[] { "round", "kilohertz", "khz", "even" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Ctrl+D", "Tuning speech debounce on or off — it moved here from the JJ key's D",
+            new[] { "debounce", "tuning", "speech", "toggle", "switch" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer — tuning follows you to it",
+            new[] { "slice", "jump", "letter" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Enter", "Keep every change and leave the tuning layer",
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "Escape", "Put back the frequency, both steps and the debounce switch, and leave the tuning layer",
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General"),
+        new(TuningLayerContext, "Tuning layer", "H", "List the tuning layer's keys",
+            new[] { "help", "keys", "list", "what" }, "Radio", "help"),
+        new(TuningLayerContext, "Tuning layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
+            new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
+            { KeySpoken = "Shift slash" },
+    };
+
+    // ────────────────────────────────────────────────────────────────
+    //  The band layer, JJ key B (#1429 step 7, design 9.4; ruled by Noel
+    //  2026-12-16 17:32, Q5). The keys inside are the design's proposals; B
+    //  for "the bands again" is the build's, because C needs a way back.
+    //  DRAFT descriptions (#1429): Codex writes the words. See
+    //  KeyCommands.EnterBandLayer.
+    // ────────────────────────────────────────────────────────────────
+    private static readonly FixedKeyEntry[] BandLayerCommands =
+    {
+        new(BandLayerContext, "Band layer", "Up / Down", "Next higher or lower band — or, with C picked, the next 60 meter channel",
+            new[] { "band", "up", "down", "next", "previous", "channel" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Home / End", "The lowest or the highest band, 160 or 6 meters",
+            new[] { "band", "lowest", "highest", "160", "6", "first", "last" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "F3 through F9", "Jump to 160, 80, 40, 20, 15, 10 or 6 meters — the window's own band keys",
+            new[] { "band", "jump", "160", "80", "40", "20", "15", "10", "6", "function" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Shift+F3 through Shift+F6", "Jump to 60, 30, 17 or 12 meters — the window's own band keys",
+            new[] { "band", "jump", "60", "30", "17", "12", "function" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "C", "60 meter channels — Up and Down then step the channels",
+            new[] { "60", "sixty", "channel", "channels", "pick" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "B", "Bands — Up and Down step the bands again; picked when the layer opens",
+            new[] { "band", "bands", "pick" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "S", "Speak the band and the frequency — changes nothing",
+            new[] { "speak", "say", "band", "frequency", "status" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Shift+A through Shift+H", "Jump to that slice without leaving the layer",
+            new[] { "slice", "jump", "letter" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Enter", "Keep the band you are on and leave the band layer",
+            new[] { "enter", "keep", "accept", "confirm", "done", "leave" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "Escape", "Go back to the frequency you started on and leave the band layer",
+            new[] { "escape", "cancel", "revert", "undo", "restore", "back", "leave" }, "Radio", "General"),
+        new(BandLayerContext, "Band layer", "H", "List the band layer's keys",
+            new[] { "help", "keys", "list", "what" }, "Radio", "help"),
+        new(BandLayerContext, "Band layer", "?", "Open the JJ key explorer on this layer — the whole map as a tree, this branch open",
+            new[] { "help", "explorer", "explore", "tree", "map", "keys", "slash", "question", "shift slash" }, "Radio", "help")
+            { KeySpoken = "Shift slash" },
+    };
+
     /// <summary>
     /// The rows of one layer, in presentation order — what H lists and what
     /// the tree explorer describes. A layer whose context is unknown here is
@@ -1403,12 +1490,14 @@ public static class KeyInventory
         // Ctrl plus a digit is the convention the editor offers first.
         new("CWMessages", "Messages", "Ctrl+1 through Ctrl+9, and Ctrl+0", "Send the message on that key: its CW text in CW, its recording in a voice mode",
             new[] { "cw", "message", "send", "macro", "voice", "recording", "cq", "keyer", "contest" }, "Radio", "CwMessage"),
-        new("LoggingPane", "Logging radio pane", "Up / Down", "Tune by one step",
-            new[] { "tune", "logging", "step" }, "Logging", "Logging"),
-        new("LoggingPane", "Logging radio pane", "Shift+Up / Shift+Down", "Tune by ten steps",
-            new[] { "tune", "logging", "step" }, "Logging", "Logging"),
-        new("LoggingPane", "Logging radio pane", "Left / Right", "Change the tuning step size",
-            new[] { "tune", "step", "size", "logging" }, "Logging", "Logging"),
+        // The Logging pane's keys since #1429 step 6 (design 11; Q11): the
+        // two tuning chords, through TuneByStep, and Ctrl+F, through the
+        // shared box. Its plain arrows stop tuning and its private step list
+        // went. DRAFT PROSE (#1429 step 8): Codex writes the words.
+        new("LoggingPane", "Logging radio pane", "Ctrl+Up / Ctrl+Down", "Tune by your coarse step",
+            new[] { "tune", "tuning", "logging", "coarse", "step", "control" }, "Logging", "Logging"),
+        new("LoggingPane", "Logging radio pane", "Shift+Up / Shift+Down", "Tune by your fine step",
+            new[] { "tune", "tuning", "logging", "fine", "step", "shift" }, "Logging", "Logging"),
         new("LoggingPane", "Logging radio pane", "Ctrl+F", "Enter a frequency",
             new[] { "frequency", "enter", "logging" }, "Logging", "Logging"),
         // #774 (2026-11-02 junk box): Delete on a list presses that list's own
@@ -1653,6 +1742,8 @@ public static class KeyInventory
         foreach (var e in AudioLayerCommands) yield return e;
         foreach (var e in FilterLayerCommands) yield return e;
         foreach (var e in NoiseLayerCommands) yield return e;
+        foreach (var e in TuningLayerCommands) yield return e;
+        foreach (var e in BandLayerCommands) yield return e;
         foreach (var e in AudioWorkshopKeys) yield return e;
         foreach (var e in CheckYourAudioKeys) yield return e;
         foreach (var e in CategoryNavigationKeys) yield return e;
@@ -1692,18 +1783,12 @@ public static class KeyInventory
     // ────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Map a runtime field key + tuning mode to the inventory context.
-    /// </summary>
-    private static string ContextFor(string fieldKey, bool modern) =>
-        fieldKey == "Freq" ? (modern ? "Freq.Modern" : "Freq.Classic") : fieldKey;
-
-    /// <summary>
     /// Build the HelpItems list for a home field — field-specific keys first,
     /// then the universal Home keys. Feeds the ShowHelpDialog per-field help.
     /// </summary>
-    public static List<(string key, string description)> HelpItemsFor(string fieldKey, bool modern)
+    public static List<(string key, string description)> HelpItemsFor(string fieldKey)
     {
-        var context = ContextFor(fieldKey, modern);
+        var context = fieldKey;
         // SpokenKey throughout: ShowHelpDialog renders each row as ONE string
         // that is both drawn and read aloud, so whatever goes in the key column
         // has to survive a screen reader with punctuation set low (#303).
@@ -1713,7 +1798,7 @@ public static class KeyInventory
             .ToList();
         if (items.Count == 0)
             items.Add(("This field is read-only", "no field-specific keys"));
-        foreach (var u in UniversalHome)
+        foreach (var u in UniversalHomeFor(fieldKey))
             items.Add((u.SpokenKey, u.Description));
         // Pulled from the row rather than retyped, so the key this list ends
         // with and the key the inventory advertises cannot drift apart.
@@ -1723,28 +1808,24 @@ public static class KeyInventory
     }
 
     /// <summary>
-    /// The rows Ctrl+F1 reads on the Frequency field (#184): the live map for
-    /// the current tuning mode, verbatim from the same tables that drive
-    /// every other key surface. In Classic the cursor-movement row is
-    /// prepended, because in Classic the cursor position IS the tuning step
-    /// and the movement keys are the thing that sets it — a Classic map that
-    /// never mentions Left and Right teaches half the mode.
+    /// The rows Ctrl+F1 reads on the Frequency field (#184): the field's map,
+    /// verbatim from the same tables that drive every other key surface. The
+    /// cursor-movement row is prepended, because the cursor position IS the
+    /// tuning step and the movement keys are the thing that sets it — a map
+    /// that never mentions Left and Right teaches half the field.
     /// </summary>
-    public static List<(string key, string description)> FrequencyContextRows(bool modern)
+    public static List<(string key, string description)> FrequencyContextRows()
     {
         var rows = FieldKeys
-            .Where(e => e.Context == (modern ? "Freq.Modern" : "Freq.Classic"))
+            .Where(e => e.Context == "Freq")
             .Select(e => (e.KeyDisplay, e.Description))
             .ToList();
-        if (!modern)
-        {
-            // Pulled by key display rather than duplicated, so the wording has
-            // exactly one home. TuningContextHelpTests holds the positive
-            // control proving this lookup still finds its row.
-            var leftRight = HomeNavigation.FirstOrDefault(e => e.KeyDisplay == "Left / Right");
-            if (leftRight != null)
-                rows.Insert(0, (leftRight.KeyDisplay, leftRight.Description));
-        }
+        // Pulled by key display rather than duplicated, so the wording has
+        // exactly one home. TuningContextHelpTests holds the positive
+        // control proving this lookup still finds its row.
+        var leftRight = HomeNavigation.FirstOrDefault(e => e.KeyDisplay == "Left / Right");
+        if (leftRight != null)
+            rows.Insert(0, (leftRight.KeyDisplay, leftRight.Description));
         return rows;
     }
 
@@ -1757,9 +1838,9 @@ public static class KeyInventory
     /// universal keys. One string so a screen reader user hears it as a
     /// single utterance they can interrupt.
     /// </summary>
-    public static string SpeakTextFor(string fieldKey, string fieldLabel, bool modern)
+    public static string SpeakTextFor(string fieldKey, string fieldLabel)
     {
-        var context = ContextFor(fieldKey, modern);
+        var context = fieldKey;
         var sb = new StringBuilder();
         var specific = FieldKeys.Where(e => e.Context == context).ToList();
         sb.Append("Keys on ").Append(fieldLabel).Append(": ");
@@ -1772,9 +1853,48 @@ public static class KeyInventory
             sb.Append(string.Join(", ", specific.Select(e => $"{e.SpokenKey} {e.Description}")));
             sb.Append(". ");
         }
-        sb.Append(AnywhereInHomeText());
+        sb.Append(AnywhereInHomeText(fieldKey));
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The universal Home rows a field's list says after the field's own:
+    /// every one but a row whose every key the field's own rows already name
+    /// (#1429 step 8). The field's handler runs before the universal keys, so
+    /// its meaning is the one that happens there; listing the universal one
+    /// too said a key twice (Shift+S on Frequency) or said two meanings for it
+    /// (Period and Comma on Frequency, which do nothing there; = on RIT,
+    /// which copies RIT to XIT).
+    /// </summary>
+    /// <remarks>
+    /// Keys are compared one by one, exactly, after <see cref="SingleKeys"/>
+    /// takes a row's display apart (the steps 6 to 8 repair round, repair 6):
+    /// splitting on " / " alone left composite rows whole, so VOX's
+    /// "Space, Up, Down, or V", Squelch's "Space, Up, Down, or Q" and Mute's
+    /// "Space or M" never matched the universal V, Q and M, and each of those
+    /// fields' lists said its own key twice with two meanings.
+    /// </remarks>
+    internal static IEnumerable<FixedKeyEntry> UniversalHomeFor(string fieldKey)
+    {
+        var own = new HashSet<string>(
+            FieldKeys.Where(e => e.Context == fieldKey)
+                .SelectMany(e => SingleKeys(e.KeyDisplay)),
+            StringComparer.Ordinal);
+        return UniversalHome.Where(u => !SingleKeys(u.KeyDisplay).All(own.Contains));
+    }
+
+    /// <summary>
+    /// The single keys a row's display names, in order: "Up / Down" is Up and
+    /// Down, "Space, Up, Down, or V" is Space, Up, Down and V, "Up / Down or
+    /// U / D" is Up, Down, U and D. A range such as "0-9" stays one entry,
+    /// which matches no single key.
+    /// </summary>
+    internal static IEnumerable<string> SingleKeys(string keyDisplay) =>
+        keyDisplay.Split(new[] { " / ", ", " }, StringSplitOptions.RemoveEmptyEntries)
+            .SelectMany(part => part.Split(" or ", StringSplitOptions.RemoveEmptyEntries))
+            .Select(key => key.StartsWith("or ", StringComparison.Ordinal) ? key.Substring(3) : key)
+            .Select(key => key.Trim())
+            .Where(key => key.Length > 0);
 
     /// <summary>
     /// The universal Home keys as every Home help answer says them: the '?'
@@ -1785,8 +1905,18 @@ public static class KeyInventory
     /// three.
     /// </summary>
     public static string AnywhereInHomeText()
+        => AnywhereInHomeText(UniversalHome);
+
+    /// <summary>
+    /// <see cref="AnywhereInHomeText()"/> as one field says it: the universal
+    /// rows its own rows do not already name (<see cref="UniversalHomeFor"/>).
+    /// </summary>
+    public static string AnywhereInHomeText(string fieldKey)
+        => AnywhereInHomeText(UniversalHomeFor(fieldKey));
+
+    private static string AnywhereInHomeText(IEnumerable<FixedKeyEntry> rows)
         => "Anywhere in Home: "
-           + string.Join(", ", UniversalHome.Select(e => $"{e.SpokenKey} {e.Description}"))
+           + string.Join(", ", rows.Select(e => $"{e.SpokenKey} {e.Description}"))
            + ", Shift+M mute all slices, Shift+Comma release extra slices.";
 
     // ────────────────────────────────────────────────────────────────

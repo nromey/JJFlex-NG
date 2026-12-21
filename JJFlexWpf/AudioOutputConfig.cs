@@ -208,6 +208,15 @@ namespace JJFlexWpf
         /// <summary>Tuning speech debounce delay in milliseconds (50-1000, default 300).</summary>
         public int TuneDebounceMs { get; set; } = 300;
 
+        /// <summary>
+        /// How long a typed change on the Frequency field waits after the last
+        /// key before it applies, in milliseconds (#1429, design 7): one of
+        /// <see cref="Radios.FrequencyApplyPause.ChoicesMs"/>, default 2000.
+        /// A settings file without the value reads 2000; a stored value that
+        /// is not a choice is read as the nearest one.
+        /// </summary>
+        public int FrequencyApplyPauseMs { get; set; } = Radios.FrequencyApplyPause.DefaultMs;
+
         /// <summary>Whether JJ Neural NR (RNNoise) is enabled.</summary>
         public bool RNNoiseEnabled { get; set; }
         public int ReceiveDenoiseVersion { get; set; }
@@ -817,6 +826,7 @@ namespace JJFlexWpf
             SpeakConnectionProgress = from.SpeakConnectionProgress;
             TuneDebounceEnabled = from.TuneDebounceEnabled;
             TuneDebounceMs = from.TuneDebounceMs;
+            FrequencyApplyPauseMs = from.FrequencyApplyPauseMs;
             RecorderBeepsEnabled = from.RecorderBeepsEnabled;
             RecorderSpeechEnabled = from.RecorderSpeechEnabled;
             RecordingPlaybackRadioLevel = from.RecordingPlaybackRadioLevel;

@@ -155,18 +155,12 @@ Public Class PersonalData
         ''' </summary>
         Public KeepDailyTraceLogs As Boolean = False
 
-        ''' <summary>
-        ''' Persisted UI mode (0=Classic, 1=Modern, 2=Logging).
-        ''' Stored as Integer for forward-compatible XML serialization.
-        ''' Missing field in old XML files defaults to 0 (Classic).
-        ''' </summary>
-        Public UIModeSetting As Integer = 0
-
-        ''' <summary>
-        ''' True after the one-time "Try Modern UI?" upgrade prompt has been shown.
-        ''' Prevents the prompt from appearing on every launch.
-        ''' </summary>
-        Public UIModeDismissed As Boolean = False
+        ' UIModeSetting (Classic or Modern tuning) and UIModeDismissed (the
+        ' one-time "Try Modern" prompt) were here until the tuning modes went
+        ' (#1430, ruled 2026-12-16: one tuning model, no setting and no way
+        ' back). An operator file that still carries them loads cleanly: the
+        ' serializer ignores elements this class no longer has, and the file is
+        ' not rewritten just to drop them.
 
         ''' <summary>
         ''' When True, pressing Escape in Logging Mode clears the form without
@@ -268,22 +262,6 @@ Public Class PersonalData
         ''' The operator's own fine step list in Hz; see CoarseStepList.
         ''' </summary>
         Public FineStepList As Integer() = Nothing
-
-        ''' <summary>
-        ''' Validated UI mode. Returns Classic for unknown or not-yet-implemented values.
-        ''' </summary>
-        <XmlIgnore()> Friend Property CurrentUIMode As UIMode
-            Get
-                If UIModeSetting = CInt(UIMode.Modern) Then
-                    Return UIMode.Modern
-                End If
-                ' Unknown values (including stale Logging=2) fall back to Classic.
-                Return UIMode.Classic
-            End Get
-            Set(value As UIMode)
-                UIModeSetting = CInt(value)
-            End Set
-        End Property
 
         ''' <summary>
         ''' Encrypt a plaintext string using Windows DPAPI (CurrentUser scope).
@@ -391,8 +369,6 @@ Public Class PersonalData
             LogFiles = LogfileStack.ToArray
             BrailleDisplaySize = p.BrailleDisplaySize
             KeepDailyTraceLogs = p.KeepDailyTraceLogs
-            UIModeSetting = p.UIModeSetting
-            UIModeDismissed = p.UIModeDismissed
             SuppressClearConfirm = p.SuppressClearConfirm
             SuppressNoRadiosHint = p.SuppressNoRadiosHint
             RecentQsoCount = p.RecentQsoCount

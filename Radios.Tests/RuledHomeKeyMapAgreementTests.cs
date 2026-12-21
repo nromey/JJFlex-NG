@@ -79,45 +79,42 @@ namespace Radios.Tests
         }
 
         /// <summary>
-        /// One arm per handler for both arrows, which reads its box exactly
-        /// once (Noel, 2026-11-09 20:59: flipping it later must stay a
-        /// one-place change), and does the ruled thing each way: checked, tune
-        /// by the coarse step; unchecked, what the field did before the
-        /// 2026-11-09 batch (Slice: switch slices in the slice arrow order;
-        /// Slice operations: the slice's volume). The behaviour in the running
-        /// app is the harness's to confirm.
+        /// One arm per handler for both arrows, doing the field's own thing
+        /// with no setting: the Slice field switches slices in the slice arrow
+        /// order, the Slice operations field changes the slice's volume. Until
+        /// 2026-12-16 each read a Settings box and could tune by the coarse
+        /// step instead (#517, 2026-11-09 20:50 and 21:01); Noel retired both
+        /// boxes with the tuning modes (Q2, ruled 17:22), because plain arrows
+        /// change the focused field's own value and Ctrl and Shift with them
+        /// tune from both fields. The behaviour in the running app is the
+        /// harness's to confirm.
         /// </summary>
         [Theory]
-        [InlineData("AdjustSlice", "SliceFieldArrowsTune",
-            "CycleVFO(key == Key.Up ? SliceStepForUpArrow : SliceStepForDownArrow);")]
-        [InlineData("AdjustSliceOps", "SliceOpsFieldArrowsTune",
-            "AdjustGain(vfo, key == Key.Up ? FlexBase.GainIncrement : -FlexBase.GainIncrement);")]
-        public void Each_slice_fields_arrows_follow_their_box_both_ways(string handler, string box, string unchecked_)
+        [InlineData("AdjustSlice", "CycleVFO(key == Key.Up ? SliceStepForUpArrow : SliceStepForDownArrow);")]
+        [InlineData("AdjustSliceOps", "AdjustGain(vfo, key == Key.Up ? FlexBase.GainIncrement : -FlexBase.GainIncrement);")]
+        public void Each_slice_fields_plain_arrows_do_the_fields_own_thing_and_never_tune(string handler, string own)
         {
             string body = SliceRowTuningKeysTests.Body(Handlers,
                 "public void " + handler + "(FrequencyDisplay.DisplayField field, KeyEventArgs e)");
             var arm = Regex.Match(body, @"case Key\.Up:\s*case Key\.Down:(?<arm>.*?)break;", RegexOptions.Singleline);
             Assert.True(arm.Success, handler + " has no single arm for Up and Down");
             string code = Regex.Replace(arm.Groups["arm"].Value, @"//[^\n]*", "");
-            int ifAt = code.IndexOf("if (Radios.AccessibilityConfig.Current." + box + ")", StringComparison.Ordinal);
-            int tune = code.IndexOf("TuneByStep(coarse: true, key == Key.Up ? 1 : -1);", StringComparison.Ordinal);
-            int elseAt = code.IndexOf("else", StringComparison.Ordinal);
-            int other = code.IndexOf(unchecked_, StringComparison.Ordinal);
-            Assert.True(ifAt >= 0 && tune > ifAt && elseAt > tune && other > elseAt,
-                handler + ": checked must tune, unchecked must " + unchecked_);
-            // The box is read once in all the handlers, and its default is set
-            // only in the initialiser.
-            Assert.Single(Regex.Matches(Handlers, @"\b" + box + @"\b"));
-            string config = FieldKeyMapScan.ReadSource("Radios/AccessibilityConfig.cs");
-            Assert.Single(Regex.Matches(config, @"public bool " + box + @" \{ get; set; \} = (true|false);"));
+            Assert.Contains(own, code, StringComparison.Ordinal);
+            Assert.DoesNotContain("TuneByStep", code, StringComparison.Ordinal);
+            Assert.DoesNotContain("AccessibilityConfig", code, StringComparison.Ordinal);
         }
 
         [Fact]
-        public void The_defaults_are_Slice_switches_and_Slice_operations_tunes()
+        public void The_two_arrow_boxes_are_gone_from_the_settings_and_the_handlers()
         {
-            var config = new AccessibilityConfig();
-            Assert.False(config.SliceFieldArrowsTune);
-            Assert.True(config.SliceOpsFieldArrowsTune);
+            Assert.Null(typeof(AccessibilityConfig).GetProperty("SliceFieldArrowsTune"));
+            Assert.Null(typeof(AccessibilityConfig).GetProperty("SliceOpsFieldArrowsTune"));
+            Assert.DoesNotMatch(@"\bSlice(Ops)?FieldArrowsTune\b", Handlers);
+            string dialog = FieldKeyMapScan.ReadSource("JJFlexWpf/Dialogs/SettingsDialog.xaml")
+                + FieldKeyMapScan.ReadSource("JJFlexWpf/Dialogs/SettingsDialog.xaml.cs");
+            Assert.DoesNotMatch(@"Slice(Ops)?FieldArrowsTuneCheckbox", dialog);
+            // Positive control: the slice arrow direction, which stays, is still read.
+            Assert.Contains("SliceOrderTopToBottomRadio", dialog, StringComparison.Ordinal);
         }
 
         /// <summary>

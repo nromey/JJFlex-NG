@@ -7207,6 +7207,10 @@ namespace Radios
                 mySliceAdded = true;
                 slc.PropertyChanged += new PropertyChangedEventHandler(slicePropertyChangedHandler);
                 slc.PropertyChanged += TransmitHoldSliceChanged;
+                // Every status report of this slice's frequency, the equal ones
+                // included and never our own publication of a reply: where its
+                // frequency came from (#1429, the steps 6 to 8 repair round 3).
+                slc.FrequencyReported += NoteFrequencyReport;
                 // #1288, decision 8: the transmit offset follows the repeater
                 // direction and size the radio reports, from the moment a slice
                 // of ours arrives (a reconnect brings the direction and size

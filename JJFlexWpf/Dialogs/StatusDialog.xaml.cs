@@ -195,11 +195,10 @@ public partial class StatusDialog : JJFlexDialog
         // both of these on its own field list and shipped without them, and
         // nothing recorded the gap.
         //
-        // TUNING MODE is the one worth arguing for: Classic and Modern have
-        // different field sets and different key meanings, operators lose
-        // track of which one they are in, and until now the cheapest way to
-        // find out was to CHANGE mode and listen to the announcement — an
-        // answer that destroys the thing it was asked about.
+        // TUNING MODE was the one worth arguing for while there were two
+        // (Classic and Modern had different keys, and the cheapest way to
+        // find out which was live was to CHANGE it). The modes went with
+        // #1430; the line says the two step sizes in its place (design 13).
         string? tuning = TuningModeStatus?.Invoke();
         string? preset = FilterPresetStatus?.Invoke();
         if (tuning != null || FilterPresetStatus != null)

@@ -19,7 +19,7 @@ namespace JJFlexWpf.Tests;
 /// nothing more; a refusal speaks about the MODE only. Round one's sentences
 /// ("..., mode set to CW for digital segment", "..., and nothing was changed
 /// because you are transmitting") fail these assertions.</para>
-/// <para><b>What this cannot see:</b> that <c>CommitQuickType</c> and
+/// <para><b>What this cannot see:</b> that <c>SendTypedTune</c> (a typed change's apply, #1429) and
 /// <c>BandJump</c> hand these to <c>SixtyMeterModeDelivery.Deliver</c>; that is
 /// read in the source. Bench half: type 5.360 and Enter on the frequency field
 /// while on AM, jump to 60 meters on LSB, and listen. Rewritten for the 2026
@@ -103,16 +103,42 @@ public sealed class QuickTypeCommitTests
     [InlineData("0.5", 0.5)]
     public void A_comma_in_a_typed_frequency_is_a_thousands_separator(string typed, double mhz)
     {
-        var parsed = FreqOutHandlers.ParseQuickTypeFreq(typed);
-        Assert.NotNull(parsed);
-        Assert.Equal(mhz, parsed!.Value, 6);
+        // The one reader of a typed frequency since #1429 step 6.
+        Assert.True(Radios.TypedFrequency.TryRead(typed, out ulong hz), typed);
+        Assert.Equal(mhz, hz / 1_000_000.0, 6);
     }
 
     [Fact]
     public void Grouping_never_rescues_a_frequency_out_of_range()
     {
-        Assert.Null(FreqOutHandlers.ParseQuickTypeFreq("1,000,000"));   // a gigahertz
-        Assert.Null(FreqOutHandlers.ParseQuickTypeFreq("14225.000"));   // ungrouped, read as megahertz, as before
+        Assert.False(Radios.TypedFrequency.TryRead("1,000,000", out _));   // a gigahertz
+        Assert.False(Radios.TypedFrequency.TryRead("14225.000", out _));   // ungrouped, read as megahertz, as before
+    }
+
+    /// <summary>
+    /// The field's cleared field reads the old short forms again (Noel's J6,
+    /// "B", 2026-12-18), through the reader it is pinned to, and still refuses
+    /// a badly grouped number.
+    /// </summary>
+    [Theory]
+    [InlineData("14.25.0", 14_250_000UL)]
+    [InlineData(".250", 250_000UL)]
+    [InlineData("14.", 14_000_000UL)]
+    [InlineData("00014.225", 14_225_000UL)]
+    public void The_field_reads_the_old_short_forms(string typed, ulong hz)
+    {
+        Assert.True(Radios.TypedFrequency.TryRead(typed, out ulong got), typed);
+        Assert.Equal(hz, got);
+    }
+
+    [Theory]
+    [InlineData("1,4225")]
+    [InlineData("14,25")]
+    [InlineData(".")]
+    [InlineData("14.2250000")]
+    public void The_field_still_refuses_a_bad_group_and_extra_decimals(string typed)
+    {
+        Assert.False(Radios.TypedFrequency.TryRead(typed, out _), typed);
     }
 
     // ---------------- leaving the field (Noel, 2026-10-25 20:49) ----------------
@@ -176,9 +202,9 @@ public sealed class QuickTypeCommitTests
         while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
         Assert.NotNull(dir);
         string text = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!.FullName, "JJFlexWpf", "FreqOutHandlers.cs"));
-        int jump = text.IndexOf("public void BandJump(Bands.BandNames targetBand)", System.StringComparison.Ordinal);
+        int jump = text.IndexOf("public void BandJump(Bands.BandNames targetBand, FlexBase.TuneTarget target = FlexBase.TuneTarget.Shown)", System.StringComparison.Ordinal);
         Assert.True(jump > 0);
-        int tune = text.IndexOf("if (!TuneTo(targetFreq))", jump, System.StringComparison.Ordinal);
+        int tune = text.IndexOf("if (!TuneTo(targetFreq, target))", jump, System.StringComparison.Ordinal);
         Assert.True(tune > jump);
         string body = text.Substring(jump, tune - jump);
         Assert.Contains("SixtyMeterChannels.DefaultDialHz(", body, System.StringComparison.Ordinal);
@@ -232,13 +258,15 @@ public sealed class QuickTypeCommitTests
         while (dir != null && !System.IO.File.Exists(System.IO.Path.Combine(dir.FullName, "JJFlexRadio.sln"))) dir = dir.Parent;
         Assert.NotNull(dir);
         string text = System.IO.File.ReadAllText(System.IO.Path.Combine(dir!.FullName, "JJFlexWpf", "FreqOutHandlers.cs"));
-        int commit = text.IndexOf("private void CommitQuickType()", System.StringComparison.Ordinal);
+        // The commit is SendTypedTune since #1429 (CommitQuickType went with
+        // quick-type); the same rules hold for the one tune a typed change sends.
+        int commit = text.IndexOf("private void SendTypedTune(ulong freqHz, FlexBase.TuneTarget target)", System.StringComparison.Ordinal);
         int end = text.IndexOf("internal static (SixtyMeterChannels.ModeCorrection? Correction, string Arrival) QuickTypeCommitOutcome(", commit, System.StringComparison.Ordinal);
         Assert.True(commit > 0 && end > commit);
         string body = text.Substring(commit, end - commit);
-        Assert.Contains("TuneAwaitingAnswer(freqHz,", body, System.StringComparison.Ordinal);
+        Assert.Contains("TuneAwaitingAnswer(freqHz, target,", body, System.StringComparison.Ordinal);
         Assert.DoesNotContain("SetRXFrequency?.Invoke(freqHz)", body, System.StringComparison.Ordinal);
-        Assert.DoesNotContain("QuickTypeCommitOutcome(", body.Substring(0, body.IndexOf("TuneAwaitingAnswer(freqHz,", System.StringComparison.Ordinal)), System.StringComparison.Ordinal);
+        Assert.DoesNotContain("QuickTypeCommitOutcome(", body.Substring(0, body.IndexOf("TuneAwaitingAnswer(freqHz, target,", System.StringComparison.Ordinal)), System.StringComparison.Ordinal);
         int say = text.IndexOf("private void SayTypedTuneAnswer(", System.StringComparison.Ordinal);
         Assert.True(say > 0, "nothing says the radio's answer to a typed frequency");
         string sayBody = text.Substring(say, 2500);
@@ -268,7 +296,7 @@ public sealed class QuickTypeCommitTests
     {
         // A rig with no radio refuses at once, and hands back the tune it was for.
         FlexBase.TypedTune? got = null;
-        rig.TuneAwaitingAnswer(14_200_000, (answer, tune) => got = tune);
+        rig.TuneAwaitingAnswer(14_200_000, FlexBase.TuneTarget.Shown, (answer, tune) => got = tune);
         Assert.NotNull(got);
         return got!;
     }

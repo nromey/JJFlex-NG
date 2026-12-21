@@ -27,16 +27,9 @@ Imports Radios
 Module globals
     Public Const CopyRight As String = "Copyright 2013 by J.J. Shaffer"
 
-    ''' <summary>
-    ''' UI mode: Classic and Modern are operator preferences; Logging is a
-    ''' session-only overlay owned by MainWindow.
-    ''' Persisted as an integer in operator XML so adding values never breaks existing files.
-    ''' </summary>
-    Public Enum UIMode
-        Classic = 0
-        Modern = 1
-        Logging = 2
-    End Enum
+    ' The VB UIMode enum (Classic, Modern, Logging) stood here. It existed for
+    ' the stored tuning-mode preference, which went with the tuning modes
+    ' (#1430, 2026-12-16). The live mode is JJFlexWpf.MainWindow.UIMode.
     ' Lexicon-backed, so these are properties rather than Const — a Const must
     ' be a compile-time literal. Every consumer reads them by name and is
     ' unaffected.
@@ -2320,25 +2313,6 @@ Module globals
     End Function
 
     ''' <summary>
-    ''' Send a frequency string (in Hz) to the radio. Returns the parsed Hz
-    ''' so the caller can drive boundary/sub-band checks against the
-    ''' authoritative new value (RigControl.VirtualRXFrequency lags behind
-    ''' a FlexLib round-trip and gave stale-band reads on Ctrl+F jumps).
-    ''' Restored from pre-Sprint-24 KeyCommands.vb.
-    ''' </summary>
-    Friend Function WriteFreq(ByVal str As String) As Long
-        Dim hz As Long = CLng(str)
-        Tracing.TraceLine($"WriteFreq: input='{str}' parsed={hz} Hz", TraceLevel.Info)
-        RigControl.Frequency = hz
-        Dim display As String = RigControl.Callouts.FormatFreq(CULng(hz))
-        If display IsNot Nothing AndAlso display.Length > 0 Then
-            Radios.ScreenReaderOutput.Speak(Radios.Lexicon.Get("connect.tune.tuned_to", ("display", display)), True)
-        End If
-        JJFlexWpf.EarconPlayer.ConfirmTone()
-        Return hz
-    End Function
-
-    ''' <summary>
     ''' Show DX cluster. Placeholder — cluster UI requires reimplementation after key migration.
     ''' Until it is rebuilt (#828), the key says so rather than doing nothing in
     ''' silence (#829): a documented key that is silent makes the operator doubt
@@ -2549,6 +2523,7 @@ Module globals
             .GetRigControl = Function() RigControl,
             .GetPower = Function() Power,
             .GetActiveUIMode = Function() CInt(WpfMainWindow.ActiveUIMode),
+            .GetRetiredTuningMode = Function() Radios.RetiredKeyScopes.ModeRecordedByDefaultOperator(BaseConfigDir & "\Operators"),
             .GetMainWindow = Function() WpfMainWindow,
             .Trace = Sub(msg) Tracing.TraceLine(msg, TraceLevel.Info),
             .GetScanRunning = Function() ScanInProcess,
@@ -2712,17 +2687,19 @@ Module globals
                         WpfMainWindow.HandleCalibrationFromFreqInput(calibRef)
                         Return
                     End If
-                    If RigControl IsNot Nothing Then
-                        Dim newHz As Long = WriteFreq(input)
-                        ' Check band boundary against the value we just wrote.
-                        ' RigControl.VirtualRXFrequency lags behind a FlexLib
-                        ' round-trip so reading it back here saw the OLD freq
-                        ' and the boundary speech was deferred to the next
-                        ' tune step (BUG-054).
-                        Dim handlers = WpfMainWindow.FreqHandlers
-                        If handlers IsNot Nothing Then
-                            handlers.CheckBandBoundary(CULng(newHz))
-                        End If
+                    Dim handlers = If(RigControl IsNot Nothing, WpfMainWindow.FreqHandlers, Nothing)
+                    If handlers IsNot Nothing Then
+                        ' One truth about the answer (#1429 step 6, design 8,
+                        ' Q15): the box's tune goes through the path that waits
+                        ' for the radio, as a frequency typed on the field does,
+                        ' and nothing is said about where the slice is until the
+                        ' radio has answered this tune. The box already played
+                        ' its acceptance sound on OK. Until step 6 this wrote the
+                        ' frequency, said "Tuned to" and played the confirmation
+                        ' at once, before the radio had answered. The band-edge
+                        ' check (BUG-054) runs with the answer, on the value the
+                        ' radio took.
+                        handlers.TuneTypedFrequency(CULng(input))
                     Else
                         ' SetFreq opts in to RunsWithoutRadio so the dialog
                         ' opens with no radio (easter egg + calibration paths).
@@ -3618,71 +3595,19 @@ Module globals
         End Get
     End Property
     Friend Function FormatFreqForRadio(ByVal str As String) As String
-        ' Return 11-digit freq or nothing.
-        Dim s() As String
-        Dim st As String = ""
-        Dim i As Integer = 0
-        Dim err As Boolean = (str Is Nothing)
-        If Not err Then
-            Dim sep() As Char = {"."c}
-
-            s = str.Split(sep, 3, StringSplitOptions.None)
-            For Each st In s
-                If st = "" OrElse Not IsNumeric(st) Then
-                    err = True
-                End If
-                i += 1
-            Next
-            If (i = 3) AndAlso (s(2).IndexOf("."c) > -1) Then
-                err = True
-            End If
-            If Not err Then
-                ' They're all numeric.
-                Select Case i
-                    Case 1
-                        ' just khz
-                        st = s(0) & "000" ' hz = 0
-                        If st.Length > FREQSIZE Then
-                            err = True
-                        End If
-                    Case 2
-                        ' khz, s(1), must be 1 to KHZSIZE (6) digits.  Pad to 3 if less.
-                        st = s(1)
-                        For i = st.Length + 1 To KHZSIZE
-                            st &= "0"
-                        Next
-                        If st.Length > KHZSIZE OrElse s(0).Length > MHZSIZE Then
-                            err = True
-                        Else
-                            st = st.Insert(0, s(0))
-                        End If
-                    Case 3
-                        If s(0).Length > MHZSIZE OrElse s(1).Length <> 3 OrElse s(2).Length > 3 Then
-                            err = True
-                        Else
-                            st = s(1) & s(2)
-                            ' May need to expand this to KHZSIZE digits.
-                            For i = st.Length + 1 To KHZSIZE
-                                st &= "0"
-                            Next
-                            st = st.Insert(0, s(0))
-                        End If
-                End Select
-                If Not err Then
-                    ' pad with leading zeros.
-                    For i = 1 To FREQSIZE - st.Length
-                        st = st.Insert(0, "0")
-                    Next
-                End If
-            End If
-        End If
-        If err Then
+        ' Return 11-digit freq or nothing. One reader for every typed
+        ' frequency (#1429 step 6, design 8): the Ctrl+F box, the Frequency
+        ' field's cleared field and the Logging pane read alike. Up to the
+        ' eleven digits this always took (Noel's J6, 2026-12-18): the Ctrl+F
+        ' box, scans and log import and export keep everything they read,
+        ' a transverter's frequency above 1,000 MHz included.
+        Dim st As String = Radios.TypedFrequency.ForRadio(str, Radios.TypedFrequency.OldCtrlFCeilingHz)
+        If st Is Nothing Then
             Tracing.TraceLine($"FormatFreqForRadio: input='{str}' → error", TraceLevel.Info)
-            Return Nothing
         Else
             Tracing.TraceLine($"FormatFreqForRadio: input='{str}' → '{st}'", TraceLevel.Info)
-            Return st
         End If
+        Return st
     End Function
     ''' <summary>
     ''' convert a numeric frequency to a string for the radio
@@ -4177,27 +4102,6 @@ Module globals
     End Function
 
     ''' <summary>
-    ''' Show the one-time "Try Modern UI?" prompt for existing operators
-    ''' who predate the UIMode feature.
-    ''' </summary>
-    Friend Sub CheckUIModUpgradePrompt()
-        If CurrentOp Is Nothing Then Return
-        If CurrentOp.UIModeDismissed Then Return
-
-        CurrentOp.UIModeDismissed = True
-
-        Dim msg As String = Radios.Lexicon.Get("connect.ui_mode.prompt_body", ("newline", vbCrLf))
-        Dim result = MessageBox.Show(AppShellForm, msg, Radios.Lexicon.Get("connect.ui_mode.prompt_title"), MessageBoxButtons.YesNo, MessageBoxIcon.Information)
-        If result = DialogResult.Yes Then
-            CurrentOp.UIModeSetting = CInt(UIMode.Modern)
-        Else
-            CurrentOp.UIModeSetting = CInt(UIMode.Classic)
-        End If
-
-        Operators.UpdateCurrentOp()
-    End Sub
-
-    ''' <summary>
     ''' Operator change handler — wired to Operators.ConfigEvent, and the
     ''' ONLY handler of it (#1072). It announces the change through
     ''' Radios.OperatorChange, and every per-operator store follows from there,
@@ -4245,12 +4149,15 @@ Module globals
                 If RigControl IsNot Nothing Then RigControl.OperatorChangeHandler()
             End Sub)
 
-        ' Apply the new operator's UI mode preference via WPF.
+        ' A change of operator puts the window back on the radio keys. Until
+        ' #1430 (2026-12-16) this applied the new operator's Classic or Modern
+        ' tuning preference; the modes went, an operator carries no mode, and
+        ' what remains of it is the part that also brought the window out of
+        ' Logging mode, kept as it was.
         Radios.OperatorChange.Follow("UI mode",
             Sub(op)
                 If WpfMainWindow Is Nothing Then Return
-                Dim preferredMode = If(CurrentOp Is Nothing, UIMode.Classic, CurrentOp.CurrentUIMode)
-                WpfMainWindow.ApplyUIMode(CType(preferredMode, JJFlexWpf.MainWindow.UIMode))
+                WpfMainWindow.ApplyUIMode(JJFlexWpf.MainWindow.UIMode.Radio)
             End Sub)
     End Sub
 
@@ -6917,7 +6824,6 @@ RadioConnected:
         Tracing.TraceLine("InitializeApplication: starting", TraceLevel.Info)
 
         GetConfigInfo()
-        CheckUIModUpgradePrompt()
 
         StationName = getStationName()
         Tracing.TraceLine("StationName:" & StationName, TraceLevel.Info)
@@ -6957,9 +6863,11 @@ RadioConnected:
         ProgramDirectory = IO.Directory.GetCurrentDirectory()
         onExitScreenSaver = setScreenSaver(False)
 
-        ' Apply the correct UI mode now that operators are loaded
+        ' Lay out the radio keys now that operators are loaded. There is one
+        ' radio state since the tuning modes went (#1430); Logging is entered
+        ' from the session, never stored.
         If WpfMainWindow IsNot Nothing AndAlso CurrentOp IsNot Nothing Then
-            WpfMainWindow.ApplyUIMode(CType(CurrentOp.CurrentUIMode, JJFlexWpf.MainWindow.UIMode))
+            WpfMainWindow.ApplyUIMode(JJFlexWpf.MainWindow.UIMode.Radio)
         End If
 
         ' Migrate config files from legacy naming to callsign-based naming.

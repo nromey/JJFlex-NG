@@ -441,7 +441,6 @@ namespace Radios.KeyOwnership
             long? stepHz = d.Step switch
             {
                 StepSource.None => null,
-                _ when s.Mode == OperatingMode.Classic => d.Direction * s.Tuning.ClassicDigitHz,
                 StepSource.TuningFine => d.Direction * s.Tuning.FineStepHz,
                 _ => d.Direction * s.Tuning.CoarseStepHz,
             };

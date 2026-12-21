@@ -62,9 +62,11 @@ namespace Radios.Tests
         // exactly as #539 did. SwitchTarget(...) and the noise layer's
         // RadioSwitch(...) wrapper both pass the chord second (Sprint 48 Track
         // F); a switch chord and a select key in the same layer are the same
-        // key space, so both are read into one list.
+        // key space, so both are read into one list. The tuning and band
+        // layers' pickers (StepPicker, BandPicker; #1429 step 7) pass their
+        // letter second the same way, so they are read here too.
         private static readonly Regex SwitchCall = new Regex(
-            @"(?:SwitchTarget|RadioSwitch)\(\s*""(?<id>[a-z0-9-]+)""\s*,\s*(?<key>Keys\.[A-Za-z0-9_]+(?:\s*\|\s*Keys\.[A-Za-z0-9_]+)*)",
+            @"(?:SwitchTarget|RadioSwitch|StepPicker|BandPicker)\(\s*""(?<id>[a-z0-9-]+)""\s*,\s*(?<key>Keys\.[A-Za-z0-9_]+(?:\s*\|\s*Keys\.[A-Za-z0-9_]+)*)",
             RegexOptions.Compiled);
 
         [Fact]
@@ -96,6 +98,18 @@ namespace Radios.Tests
             int end = source.IndexOf("};", at, StringComparison.Ordinal);
             return EngineKeyEntry.Matches(source.Substring(at, end - at))
                 .Select(m => (m.Groups["id"].Value, Regex.Replace(m.Groups["key"].Value, @"\s+", ""))).ToList();
+        }
+
+        [Fact]
+        public void No_two_targets_in_the_tuning_layer_claim_the_same_letter()
+        {
+            AssertUniqueWithin("internal void EnterTuningLayer");
+        }
+
+        [Fact]
+        public void No_two_targets_in_the_band_layer_claim_the_same_letter()
+        {
+            AssertUniqueWithin("internal void EnterBandLayer");
         }
 
         [Fact]
