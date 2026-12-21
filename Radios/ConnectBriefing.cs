@@ -184,10 +184,31 @@ namespace Radios
         private BriefingUtterance? _heldArrival;
 
         /// <summary>
+        /// The connect attempt whose Connecting window opened last (#1453,
+        /// repair 2). See <see cref="BeginAttempt"/>. Compared by reference,
+        /// never dereferenced.
+        /// </summary>
+        private object? _attempt;
+
+        /// <summary>
         /// The sentence a cancelled connect hands on to the landing (#1453).
         /// See <see cref="CarryToLanding"/>.
         /// </summary>
-        private BriefingUtterance? _carried;
+        private CarriedEnding? _carried;
+
+        /// <summary>A carried ending, the attempt it belongs to, and whether that attempt's window is gone.</summary>
+        private sealed class CarriedEnding
+        {
+            public CarriedEnding(BriefingUtterance utterance, object attempt)
+            {
+                Utterance = utterance;
+                Attempt = attempt;
+            }
+
+            public BriefingUtterance Utterance { get; }
+            public object Attempt { get; }
+            public bool WindowGone { get; set; }
+        }
         private readonly List<ConnectFact> _facts = new();
         private readonly List<string> _reference = new();
 
@@ -346,7 +367,6 @@ namespace Radios
         public void FlowEndedWithoutRadio()
         {
             BriefingUtterance? arrival;
-            BriefingUtterance? carried = null;
             lock (_gate)
             {
                 if (!_inFlight) return;
@@ -361,12 +381,8 @@ namespace Radios
                 arrival = _heldArrival;
                 _heldArrival = null;
                 _facts.Clear();
-                // With the held arrival only: with none, the landing that ends
-                // the flow says it, after its own focus repair (#1453).
-                if (arrival != null) carried = TakeCarriedLocked();
             }
             Tracing.TraceLine("ConnectBriefing: flow ended with no radio — Home is settled", System.Diagnostics.TraceLevel.Info);
-            if (carried != null) EmitCarried(carried.Value, "ahead of Home's held arrival");
             if (arrival != null) EmitAsserting(arrival.Value);
         }
 
@@ -433,21 +449,16 @@ namespace Radios
         {
             if (string.IsNullOrEmpty(text)) return false;
             var u = new BriefingUtterance(text, level, SpeechSubject.WhereYouAre, originFile, originLine, originMember);
-            BriefingUtterance? carried;
             lock (_gate)
             {
                 if (_inFlight)
                 {
-                    // A carried sentence stays with the briefing and goes out
-                    // with this arrival when it is released (#1453).
                     _heldArrival = u;
                     Tracing.TraceLine("ConnectBriefing: Home arrival held until the connect settles",
                         System.Diagnostics.TraceLevel.Info);
                     return false;
                 }
-                carried = TakeCarriedLocked();
             }
-            if (carried != null) EmitCarried(carried.Value, "ahead of Home's arrival");
             bool admitted = _admits(level);
             EmitAsserting(u);
             return admitted;
@@ -456,36 +467,68 @@ namespace Radios
         // ── A sentence carried to the landing (#1453) ───────────────────
 
         /// <summary>
+        /// A Connecting window is opening for a new connect attempt. From now
+        /// on only that attempt may hand on an ending; an earlier attempt's
+        /// ending that no landing said is dropped, and one already handed to
+        /// speech is retired so no salvage can say it into this attempt.
+        /// </summary>
+        /// <remarks>
+        /// <para>Codex's check of 136035d11: the slot had no attempt identity.
+        /// The Connecting window runs on its own thread, so an old window's
+        /// cancel could publish its ending AFTER a newer attempt had cleared
+        /// the slot, and the newer attempt's landing would then say it. And an
+        /// ending already said and cut was still eligible for the arbiter's
+        /// salvage. Both are closed here: <see cref="CarryToLanding"/> refuses
+        /// any attempt but this one, and the subject is superseded.</para>
+        /// </remarks>
+        public void BeginAttempt(object attempt)
+        {
+            if (attempt == null) throw new ArgumentNullException(nameof(attempt));
+            CarriedEnding? unsaid;
+            bool asserted;
+            lock (_gate)
+            {
+                _attempt = attempt;
+                unsaid = TakeCarriedLocked();
+                asserted = _asserted.Remove(SpeechSubject.ConnectCancelled);
+            }
+            if (unsaid != null || asserted)
+                RetireCarried(unsaid, "a new connect attempt began");
+        }
+
+        /// <summary>
         /// A cancelled connect's ending, handed on instead of said. The
         /// Connecting window calls this where it used to speak "Connection
         /// attempt cancelled", and nothing is said now.
         /// </summary>
+        /// <returns>
+        /// False, with nothing kept, when <paramref name="attempt"/> is not the
+        /// current attempt (<see cref="BeginAttempt"/>): its window's thread
+        /// ran late, and the ending describes an attempt the operator has
+        /// already left.
+        /// </returns>
         /// <remarks>
         /// <para><b>Measured 2026-12-20 at 18:41, with NVDA at IO level.</b>
         /// Escape 53 ms after the startup auto-connect's Connecting window
         /// appeared: the sentence went to NVDA at 58.414; the main window's
-        /// title was announced as a window at 58.667, which flushed it; Home's
-        /// arrival followed at 58.838 and was heard. The operator heard Home
-        /// and nothing about the cancel. Said by the closing window, the
-        /// sentence is issued into the very window change that destroys it,
-        /// queued or interrupting alike (see globals.PendingDisconnectLead for
-        /// the same lesson the other way round).</para>
-        /// <para><b>So it belongs to the first where-you-are sentence after
-        /// the landing, and goes out immediately ahead of it.</b> Whichever
-        /// says that first takes it, once: Home's arrival
-        /// (<see cref="RequestHomeArrival"/>, at once or when its hold is
-        /// released by <see cref="FlowEndedWithoutRadio"/>), or the landing
-        /// that ends a connect flow on a shell already showing
-        /// (<see cref="SayCarriedAtLanding"/>). It has no clock of its own: it
-        /// can never be said earlier than the where-you-are sentence it rides,
-        /// and it does not depend on the window's own announcement at all, so
-        /// a landing the screen reader announces late, or never, changes
-        /// nothing about when it is said relative to what we say.</para>
-        /// <para>Nothing is said here. The newest carried sentence replaces an
-        /// older one still waiting; a new connect attempt drops it
-        /// (<see cref="DropCarried"/>), and so does a connect that settles.</para>
+        /// title was announced as a window at 58.667, which flushed it. Said
+        /// by the closing window, the sentence is issued into the very window
+        /// change that destroys it, queued or interrupting alike (see
+        /// globals.PendingDisconnectLead for the same lesson the other way
+        /// round).</para>
+        /// <para><b>So it is said by a landing, and only by a confirmed one
+        /// (repair 2).</b> It becomes sayable only when the window that
+        /// carried it is gone (<see cref="ConnectingWindowGone"/>, reported
+        /// from that window's own thread once its message loop has ended), and
+        /// then only the shell's guarded landing takes it
+        /// (<see cref="SayCarriedAtLanding"/>), after its own foreground check
+        /// and focus repair. This class never says it on its own
+        /// initiative.</para>
+        /// <para>The newest ending of the current attempt replaces an older
+        /// one still waiting.</para>
         /// </remarks>
-        public void CarryToLanding(
+        public bool CarryToLanding(
+            object attempt,
             string text,
             VerbosityLevel level,
             string subject,
@@ -493,46 +536,124 @@ namespace Radios
             [CallerLineNumber] int originLine = 0,
             [CallerMemberName] string originMember = "")
         {
+            if (attempt == null) throw new ArgumentNullException(nameof(attempt));
             if (string.IsNullOrEmpty(text)) throw new ArgumentException("A carried sentence needs its text.", nameof(text));
             if (string.IsNullOrEmpty(subject)) throw new ArgumentException("A carried sentence needs a SpeechSubject.", nameof(subject));
-            bool replaced;
+            bool current, replaced = false;
             lock (_gate)
             {
-                replaced = _carried != null;
-                _carried = new BriefingUtterance(text, level, subject, originFile, originLine, originMember);
+                current = ReferenceEquals(attempt, _attempt);
+                if (current)
+                {
+                    replaced = _carried != null;
+                    _carried = new CarriedEnding(
+                        new BriefingUtterance(text, level, subject, originFile, originLine, originMember), attempt);
+                }
             }
             Tracing.TraceLine(
-                $"ConnectBriefing: carrying '{text}' to the landing, said ahead of the first where-you-are sentence once the window has closed"
-                + (replaced ? " (replacing an earlier one never said)" : ""),
-                System.Diagnostics.TraceLevel.Info);
+                current
+                    ? $"ConnectBriefing: carrying '{text}' to the landing, said once its window is gone and Home has landed"
+                      + (replaced ? " (replacing an earlier one never said)" : "")
+                    : $"ConnectBriefing: not carrying '{text}' - its connect attempt is no longer the current one",
+                current ? System.Diagnostics.TraceLevel.Info : System.Diagnostics.TraceLevel.Warning);
+            return current;
         }
 
         /// <summary>
-        /// The landing that ends a connect flow says the carried sentence now,
-        /// ahead of its own where-you-are sentence, or the flow's end says it
-        /// when no landing did. Once: true only when this call said it.
+        /// The Connecting window of <paramref name="attempt"/> is gone: its
+        /// thread's message loop has ended, which happens only after the
+        /// window was destroyed and the foreground passed on. A carried ending
+        /// of that attempt becomes sayable, and <see cref="CarriedLandable"/>
+        /// is raised. Any thread; a call with nothing carried does nothing.
+        /// </summary>
+        public void ConnectingWindowGone(object attempt)
+        {
+            if (attempt == null) return;
+            string? text = null;
+            lock (_gate)
+            {
+                if (_carried != null && !_carried.WindowGone && ReferenceEquals(_carried.Attempt, attempt))
+                {
+                    _carried.WindowGone = true;
+                    text = _carried.Utterance.Text;
+                }
+            }
+            if (text == null) return;
+            Tracing.TraceLine($"ConnectBriefing: the Connecting window that carried '{text}' is gone; Home's landing may say it now",
+                System.Diagnostics.TraceLevel.Info);
+            var landable = CarriedLandable;
+            if (landable == null) return;
+            foreach (Action listener in landable.GetInvocationList())
+                try { listener(); }
+                catch (Exception ex) { Tracing.TraceLine("ConnectBriefing: a CarriedLandable listener threw: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
+        }
+
+        /// <summary>
+        /// Raised, outside the lock and on the Connecting window's thread,
+        /// when a carried ending becomes sayable. The shell posts its guarded
+        /// landing from here; nothing is said by raising it.
+        /// </summary>
+        public event Action? CarriedLandable;
+
+        /// <summary>Where a carried ending stands.</summary>
+        public enum CarriedEndingState
+        {
+            /// <summary>Nothing is carried.</summary>
+            None,
+            /// <summary>Carried, and the Connecting window that carried it has not yet been reported gone.</summary>
+            WindowStillUp,
+            /// <summary>Carried, its window gone: the guarded landing may say it.</summary>
+            Sayable,
+        }
+
+        /// <summary>Where a carried ending stands.</summary>
+        public CarriedEndingState CarriedState
+        {
+            get
+            {
+                lock (_gate)
+                    return _carried == null ? CarriedEndingState.None
+                        : _carried.WindowGone ? CarriedEndingState.Sayable
+                        : CarriedEndingState.WindowStillUp;
+            }
+        }
+
+        /// <summary>
+        /// The shell's landing says the carried ending now. Only when its
+        /// window is gone; once: true only when this call said it. The caller
+        /// is the guarded landing, which has already checked the foreground
+        /// and repaired focus.
         /// </summary>
         /// <param name="by">Who said it, for the trace.</param>
         public bool SayCarriedAtLanding(string by)
         {
-            BriefingUtterance? carried;
-            lock (_gate) carried = TakeCarriedLocked();
+            CarriedEnding? carried = null;
+            lock (_gate)
+            {
+                if (_carried != null && _carried.WindowGone) carried = TakeCarriedLocked();
+            }
             if (carried == null) return false;
-            EmitCarried(carried.Value, by);
+            Tracing.TraceLine($"ConnectBriefing: saying the carried '{carried.Utterance.Text}' {by}",
+                System.Diagnostics.TraceLevel.Info);
+            EmitAsserting(carried.Utterance);
             return true;
         }
 
         /// <summary>
-        /// A carried sentence that no landing said, dropped: a new connect
-        /// attempt has begun, so the ending it describes is history.
+        /// A carried ending dropped, said or not: a new connect flow has begun
+        /// at its door, so the ending it describes is history. One not yet
+        /// said is dropped; one already said is retired from the arbiter.
         /// </summary>
         public void DropCarried(string why)
         {
-            BriefingUtterance? carried;
-            lock (_gate) carried = TakeCarriedLocked();
-            if (carried == null) return;
-            Tracing.TraceLine($"ConnectBriefing: dropped the carried '{carried.Value.Text}', never said - {why}",
-                System.Diagnostics.TraceLevel.Warning);
+            CarriedEnding? unsaid;
+            bool asserted;
+            lock (_gate)
+            {
+                unsaid = TakeCarriedLocked();
+                asserted = _asserted.Remove(SpeechSubject.ConnectCancelled);
+            }
+            if (unsaid != null || asserted) RetireCarried(unsaid, why);
         }
 
         /// <summary>For tests: a sentence is waiting for the landing.</summary>
@@ -541,18 +662,26 @@ namespace Radios
             get { lock (_gate) return _carried != null; }
         }
 
-        private BriefingUtterance? TakeCarriedLocked()
+        private CarriedEnding? TakeCarriedLocked()
         {
             var carried = _carried;
             _carried = null;
             return carried;
         }
 
-        private void EmitCarried(BriefingUtterance carried, string by)
+        /// <summary>
+        /// Outside the lock. Traces an ending that was never said, and
+        /// supersedes the cancel subject, so an ending already handed to speech
+        /// and still owed is neither salvaged nor said later.
+        /// </summary>
+        private void RetireCarried(CarriedEnding? unsaid, string why)
         {
-            Tracing.TraceLine($"ConnectBriefing: saying the carried '{carried.Text}' {by}",
-                System.Diagnostics.TraceLevel.Info);
-            EmitAsserting(carried);
+            if (unsaid != null)
+                Tracing.TraceLine($"ConnectBriefing: dropped the carried '{unsaid.Utterance.Text}', never said - {why}",
+                    System.Diagnostics.TraceLevel.Warning);
+            _supersede(SpeechSubject.ConnectCancelled, why);
+            if (unsaid != null && unsaid.Utterance.Subject != SpeechSubject.ConnectCancelled)
+                _supersede(unsaid.Utterance.Subject, why);
         }
 
         // ── Settle ──────────────────────────────────────────────────────
@@ -584,7 +713,8 @@ namespace Radios
             var emitted = new List<BriefingUtterance>();
             bool alarm = false;
             BriefingUtterance? arrival;
-            BriefingUtterance? staleCarried;
+            CarriedEnding? staleCarried;
+            bool cancelledAsserted;
             lock (_gate)
             {
                 emitted.Add(new BriefingUtterance(lead, VerbosityLevel.Critical, SpeechSubject.ConnectLead,
@@ -608,13 +738,13 @@ namespace Radios
                 _facts.Clear();
                 _inFlight = false;
                 _radioChosen = false;
-                // A radio is connected: an ending of an earlier attempt that
-                // no landing said is no longer true (#1453).
+                // A radio is connected: an earlier attempt's ending is no
+                // longer true, said or not (#1453).
                 staleCarried = TakeCarriedLocked();
+                cancelledAsserted = _asserted.Remove(SpeechSubject.ConnectCancelled);
             }
-            if (staleCarried != null)
-                Tracing.TraceLine($"ConnectBriefing: dropped the carried '{staleCarried.Value.Text}', never said - a radio has connected since",
-                    System.Diagnostics.TraceLevel.Warning);
+            if (staleCarried != null || cancelledAsserted)
+                RetireCarried(staleCarried, "a radio has connected since");
 
             int chars = emitted.Sum(u => u.Text.Length) + (arrival?.Text.Length ?? 0);
             Tracing.TraceLine(

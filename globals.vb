@@ -4672,9 +4672,10 @@ Module globals
         ' still cancelled.
         Dim attempt As New ConnectAttempt()
         _connectAttempt = attempt
-        ' And an earlier attempt's cancel sentence that no landing said is
-        ' history now (#1453): it must not be said into this one.
-        Radios.ConnectBriefing.Current.DropCarried("a new connect attempt's Connecting window is opening")
+        ' And an earlier attempt's cancel sentence is history now (#1453): one
+        ' no landing said is dropped, one already said is retired, and a late
+        ' one from an older window is refused, so none is said into this one.
+        Radios.ConnectBriefing.Current.BeginAttempt(attempt)
         Dim cancelCallback As Func(Of Boolean) = Function() As Boolean
                                            ' Decided first (repair round 8): a cancel that
                                            ' loses to the open's commit cancels nothing and
@@ -4720,6 +4721,7 @@ Module globals
                 Dim form As ConnectingForm = Nothing
                 Try
                     form = New ConnectingForm(radioName, cancelCallback, profiler, lead, ownerHandle, routeClosesIt)
+                    form.SetLandingAttempt(attempt)   ' #1453: a won cancel's sentence belongs to this attempt
                     AddHandler form.Shown, Sub(sender, e) ready.Set()
                     _connectingForm = form
                     Application.Run(form)
@@ -4732,6 +4734,20 @@ Module globals
                     ' new window, must not erase the new one's reference, or that
                     ' window, cancelled, would wait with nobody left to close it.
                     If form IsNot Nothing Then Threading.Interlocked.CompareExchange(Of ConnectingForm)(_connectingForm, Nothing, form)
+                    ' The window is gone (#1453): Application.Run returns only after
+                    ' it was destroyed and the foreground passed on, so a cancel's
+                    ' sentence it carried may now be said by Home's landing. Not if
+                    ' the loop ended by throwing with the window still there: the
+                    ' sentence then waits, and the next attempt drops it.
+                    Try
+                        If form Is Nothing OrElse form.IsDisposed OrElse Not form.IsHandleCreated Then
+                            Radios.ConnectBriefing.Current.ConnectingWindowGone(attempt)
+                        Else
+                            Tracing.TraceLine("ConnectingForm thread: its loop ended with the window still there; a carried cancel sentence is not released", TraceLevel.Warning)
+                        End If
+                    Catch ex As Exception
+                        Tracing.TraceLine("ConnectingForm thread: " & ex.Message, TraceLevel.Error)
+                    End Try
                 End Try
             End Sub)
         _connectingFormThread.SetApartmentState(Threading.ApartmentState.STA)

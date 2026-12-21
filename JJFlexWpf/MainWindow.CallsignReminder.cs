@@ -300,6 +300,9 @@ public partial class MainWindow
             _welcomeFocusPending = false;
             try { FocusHome(); } catch { /* window may be closing */ }
         }
+        // #1453: a cancelled connect's sentence that waited behind the notice,
+        // ahead of Home's replayed arrival.
+        SayCarriedAtConfirmedLanding("ahead of Home's replayed arrival");
         if (_pendingArrival is { } arrive)
         {
             _pendingArrival = null;

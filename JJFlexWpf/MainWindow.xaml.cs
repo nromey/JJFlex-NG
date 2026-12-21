@@ -123,6 +123,20 @@ public partial class MainWindow : UserControl
             RunReturnToAppLanding();
         };
 
+        // #1453: a cancelled connect's sentence is said by Home's guarded
+        // landing once the Connecting window that carried it is gone, and,
+        // when a landing could not say it yet, when keyboard focus comes back
+        // to Home. Both are events; neither is a delay.
+        Radios.ConnectBriefing.Current.CarriedLandable += () =>
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                SayCarriedAtConfirmedLanding("once its Connecting window was gone")));
+        IsKeyboardFocusWithinChanged += (s, e) =>
+        {
+            if (e.NewValue is true && _carriedLandingOwed)
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    SayCarriedAtConfirmedLanding("once keyboard focus came back to Home")));
+        };
+
         // Sprint 42 Track D (#395): the frequency display asks before speaking
         // its focus-landing prefix. During a connect the activation churn
         // restores focus to it repeatedly, and each landing said "JJ Flexible
@@ -632,6 +646,8 @@ public partial class MainWindow : UserControl
     /// </summary>
     public void SpeakWelcome()
     {
+        _homeWelcomed = true;   // #1453: Home's landings may say a cancelled connect's sentence from here on
+
         // First moment the application owns a visible top-level window, which
         // is the precondition the UI Automation speech channel cannot do
         // without. Speech itself came up long before this, during startup, so
@@ -720,7 +736,12 @@ public partial class MainWindow : UserControl
         bool Arrive() => RequestWelcomeArrival(message, runningNotice);
         // #1306: behind the reminder when it has the floor, replayed when it closes.
         if (reminderFirst) _pendingArrival = Arrive;
-        else Arrive();
+        else
+        {
+            // #1453: a cancelled connect's sentence, after the focus above.
+            SayCarriedAtConfirmedLanding("ahead of Home's arrival");
+            Arrive();
+        }
     }
 
     /// <summary>
@@ -2287,6 +2308,9 @@ public partial class MainWindow : UserControl
         if (kind == Radios.ConnectQuietScope.BeginKind.Fresh)
         {
             Tracing.TraceLine($"ConnectQuiet: begin ({reason})", TraceLevel.Info);
+            // #1453: the operator has asked to connect again, so an earlier
+            // cancel's sentence is history, whether or not it was said.
+            if (door) Radios.ConnectBriefing.Current.DropCarried("a new connect flow began at its door");
         }
         else
         {
@@ -2328,10 +2352,6 @@ public partial class MainWindow : UserControl
         switch (_connectQuiet.RequestEnd(door))
         {
             case Radios.ConnectQuietScope.EndDecision.NotOpen:
-                // No finish to run, but a cancelled connect may still be
-                // carrying its sentence (#1453): the scope's failsafe can close
-                // it while the Connecting window is up, and then no landing runs.
-                SayCarriedOnceTheFlowHasEnded(reason);
                 return;
 
             case Radios.ConnectQuietScope.EndDecision.DeferredToDoor:
@@ -2350,34 +2370,6 @@ public partial class MainWindow : UserControl
         {
             if (!_connectQuiet.ShouldRunPostedFinish(gen)) return; // a newer leg owns the scope
             FinishConnectFlowQuiet();
-        }));
-        SayCarriedOnceTheFlowHasEnded(reason);
-    }
-
-    /// <summary>
-    /// Set by <see cref="FinishConnectFlowQuiet"/> just before it runs its
-    /// landing, and taken first by <see cref="RunReturnToAppLanding"/>: only
-    /// the landing that ends a connect flow says a cancelled connect's carried
-    /// sentence (#1453). A field rather than a parameter, so the landing's
-    /// signature, which other source pins read, stays as it was.
-    /// </summary>
-    private bool _landingEndsConnectFlow;
-
-    /// <summary>
-    /// The backstop for a cancelled connect's sentence (#1453): posted behind
-    /// the finish above at the same priority, so it runs after the landing has
-    /// had its turn. When the landing said the sentence this does nothing.
-    /// When there was no landing to say it - the scope was already closed,
-    /// most often by its own failsafe while the Connecting window was up, or
-    /// the landing stood down - it is said here, once the flow's end has run.
-    /// Never while a newer leg holds a scope open: that leg's end says it.
-    /// </summary>
-    private void SayCarriedOnceTheFlowHasEnded(string reason)
-    {
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-        {
-            if (_connectQuiet.IsQuiet) return;   // a newer leg's flow is open; its end says it
-            Radios.ConnectBriefing.Current.SayCarriedAtLanding($"at the connect flow's end, no landing having said it ({reason})");
         }));
     }
 
@@ -2427,14 +2419,83 @@ public partial class MainWindow : UserControl
         _connectQuiet.Close();
         Tracing.TraceLine("ConnectQuiet: finish - no power-on, running the return-to-app landing",
             TraceLevel.Info);
+        // #1453: a cancelled connect's sentence, through the guarded landing
+        // and ahead of the held arrival it releases.
+        SayCarriedAtConfirmedLanding("by the flow's landing");
         // #511 — a flow that ends with no radio settles Home here: the held
         // arrival, if any, is released. The briefing ignores this when a
         // chosen radio is still starting (the menu door closes as soon as
         // the Connecting window does, seconds before power-on), so the
         // arrival cannot be released mid-connect by an early door.
         Radios.ConnectBriefing.Current.FlowEndedWithoutRadio();
-        _landingEndsConnectFlow = true;   // #1453: this landing says a cancelled connect's sentence
         RunReturnToAppLanding(fromFailsafe ? QuietScopeRescueLead : null);
+    }
+
+    /// <summary>
+    /// True once <see cref="SpeakWelcome"/> has run: before that Home has not
+    /// landed, and a cancelled connect's sentence waits for the welcome to say
+    /// it (#1453).
+    /// </summary>
+    private bool _homeWelcomed;
+
+    /// <summary>
+    /// A landing wanted to say a cancelled connect's sentence and could not
+    /// yet. Focus coming back to Home tries again (#1453).
+    /// </summary>
+    private bool _carriedLandingOwed;
+
+    /// <summary>
+    /// Say a cancelled connect's carried sentence (#1453) if Home has really
+    /// landed, through <see cref="Radios.CarriedLanding.TrySay"/>, which holds
+    /// the checks and their order: the Connecting window that carried it is
+    /// gone, Home has been welcomed, no connect flow, startup notice or other
+    /// window of ours has the floor, and keyboard focus is in Home (repaired
+    /// here if it escaped, as the return-to-app landing does). Otherwise it
+    /// waits, and is tried again when the window is reported gone or focus
+    /// comes back to Home. True only when this call said it.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>The focus announcement (the 2026-12-20 bench at
+    /// 136035d11).</b> Said only once keyboard focus is really in Home, so
+    /// the landing's own focus move has been made and the screen reader's
+    /// announcement of it is on its way; when focus has not arrived, the
+    /// sentence waits for our own focus event rather than a delay. That
+    /// bench's trace shows the reader did not discard a sentence handed just
+    /// before its focus announcement: it started it after its own window and
+    /// focus speech and finished it. What this cannot do is see inside the
+    /// screen reader: a window change it has not yet processed still flushes,
+    /// which is why the window must be gone first.</para>
+    /// </remarks>
+    private bool SayCarriedAtConfirmedLanding(string by)
+    {
+        var result = Radios.CarriedLanding.TrySay(
+            Radios.ConnectBriefing.Current,
+            () => new Radios.CarriedLanding.Floor(_homeWelcomed, _connectQuiet.IsQuiet,
+                _advisorySequenceActive, AnotherOwnWindowHasForeground()),
+            LandFocusInHomeForTheCarriedSentence,
+            by);
+        _carriedLandingOwed = result == Radios.CarriedLanding.Result.Waiting;
+        return result == Radios.CarriedLanding.Result.Said;
+    }
+
+    /// <summary>The return-to-app landing's focus repair, for the carried sentence: true when focus is in Home.</summary>
+    private bool LandFocusInHomeForTheCarriedSentence()
+    {
+        try
+        {
+            if (!IsKeyboardFocusWithin)
+            {
+                Radios.Speech.SpeechCancelWitness.Shared.Note(
+                    Radios.Speech.SpeechCancelWitness.EventKind.OwnFocusReturn, "Home, for a cancelled connect's sentence");
+                Radios.WindowActivation.EnsureForeground(ShellHandle());
+                FocusHome();
+            }
+        }
+        catch (System.Exception ex)
+        {
+            Tracing.TraceLine($"CarriedLanding: focus repair failed: {ex.Message}", TraceLevel.Warning);
+        }
+        return IsKeyboardFocusWithin;
     }
 
     /// <summary>
@@ -2593,22 +2654,11 @@ public partial class MainWindow : UserControl
     /// when a flow ends without a radio: same guards, same speech, same #348
     /// and #349 reasoning.
     /// </summary>
-    /// <remarks>
-    /// <para>#1453: when <see cref="_landingEndsConnectFlow"/> marks this as
-    /// the landing that ends a connect flow, a cancelled connect's carried
-    /// sentence is said here, after the focus repair (a focus move flushes the
-    /// screen reader too) and ahead of every where-you-are branch, including
-    /// the ones that say nothing more. A dialog's close never says it: that
-    /// landing belongs to something else. Said once; Home's arrival may
-    /// already have said it.</para>
-    /// </remarks>
     private void RunReturnToAppLanding(string? rescueLead = null)
     {
         // Taken first, before any guard below can return, so a recall's values
         // are used by the landing it belongs to or by none (#1131).
         var asked = TakeRecallAskedFor();
-        bool endsConnectFlow = _landingEndsConnectFlow;   // #1453
-        _landingEndsConnectFlow = false;
         try
         {
             // A dialog can close in the MIDDLE of a flow that still owns
@@ -2669,10 +2719,6 @@ public partial class MainWindow : UserControl
                 $"FocusReturnCallback: restore failed: {ex.Message}",
                 System.Diagnostics.TraceLevel.Warning);
         }
-
-        // #1453: after the focus repair, before where-you-are.
-        if (endsConnectFlow)
-            Radios.ConnectBriefing.Current.SayCarriedAtLanding("by the flow's landing");
 
         // Taken on every landing that gets this far, whichever branch speaks:
         // the mark belongs to the one landing behind a replayed arrival

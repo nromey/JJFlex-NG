@@ -51,7 +51,7 @@ namespace Radios.Tests
             int speak = cancel.IndexOf("Radios.ScreenReaderOutput.Speak(announcement", StringComparison.Ordinal);
             // #1453: a connect's window hands the sentence to the landing rather
             // than saying it; an account pass's still says it. Both only once won.
-            int carry = cancel.IndexOf("Radios.ConnectBriefing.Current.CarryToLanding(announcement", StringComparison.Ordinal);
+            int carry = cancel.IndexOf("Radios.ConnectBriefing.Current.CarryToLanding(_landingAttempt, announcement", StringComparison.Ordinal);
             int status = cancel.IndexOf("connect.connecting.cancel_status", StringComparison.Ordinal);
             Assert.True(decide > 0 && lost > decide && speak > lost && carry > lost && status > lost,
                 "the Connecting window says or carries cancelled before its cancel is decided");
