@@ -638,10 +638,12 @@ namespace Radios
         /// The keys that CONFIRM AND THEN ACT: the layer closes exactly as
         /// Enter closes it (what it did is kept, nothing is put back, the
         /// closed sentence and tone as Enter gives them), and the key then
-        /// travels on to mean what it always means
+        /// goes back to the host to act on
         /// (<see cref="ValueLayerKeyResult.ClosedPassThrough"/>), so what it
-        /// opens never opens over a live layer. Null in every layer but the
-        /// tuning layer.
+        /// opens never opens over a live layer. The tuning layer's host opens
+        /// the frequency box itself, in whichever window the layer was in,
+        /// rather than sending the key on through its own scoped dispatch.
+        /// Null in every layer but the tuning layer.
         /// </summary>
         /// <remarks>
         /// Ruled by Noel 2026-12-20 21:53, narrowing #778's 2026-10-19 ruling

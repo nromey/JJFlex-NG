@@ -318,6 +318,150 @@ public sealed class TuningLayerTests : IDisposable
         Assert.Equal(Lexicon.Get("settings.tuning_layer.pick_step"), said);
     }
 
+    // ── Repair 3: the same Ctrl+F in every host the layer opens in ──────
+    // Codex's recheck of 2026-12-20 found the tuning layer's Ctrl+F worked on
+    // Home only. In a WPF dialog the layer closed and nothing opened (the key
+    // went back to the dialog, whose bubble path runs Global rows only); in
+    // Logging mode the Radio-scope SetFreq row is filtered out and in the log
+    // entry window's own table it is absent, so Ctrl+F was the near miss for
+    // F and the layer stayed. Each test below drives that host's real
+    // dispatch, with the JJ key's Ctrl+F from the same host as its positive
+    // control: that route already opened the box everywhere.
+
+    private KeyCommands NewCommands(int mode = 0, bool setDefault = true)
+    {
+        var context = new KeyCommandContext
+        {
+            GetRigControl = () => _rig,
+            GetPower = () => true,
+            GetMainWindow = () => _main,
+            GetActiveUIMode = () => mode,
+            WriteFreq = () =>
+            {
+                _boxOpened++;
+                if (_commands?.LiveValueLayer != null) _boxOpenedOverALayer = true;
+            },
+        };
+        var commands = new KeyCommands(context, setDefault);
+        commands.LayerWindowProbe = () => null;
+        return commands;
+    }
+
+    /// <summary>
+    /// Run <paramref name="body"/> with <paramref name="main"/> as the main
+    /// window's key table, as the application has it, and put back whatever
+    /// was there.
+    /// </summary>
+    private static void AsTheMainTable(KeyCommands main, Action body)
+    {
+        var owner = typeof(KeyCommands).GetField("_globalRoutingOwner", BindingFlags.NonPublic | BindingFlags.Static)!;
+        object? before = owner.GetValue(null);
+        owner.SetValue(null, main);
+        try { body(); }
+        finally { owner.SetValue(null, before); }
+    }
+
+    [Fact]
+    public void In_a_dialog_ctrl_f_closes_the_layer_and_opens_the_frequency_box()
+    {
+        var commands = NewCommands();
+        _commands = commands;
+        object dialog = new object();          // a dialog of ours holds the keyboard
+        commands.LayerWindowProbe = () => dialog;
+        AsTheMainTable(commands, () =>
+        {
+            // Ctrl+J reaches a dialog's bubble path; the leader's next key
+            // and every key while a layer is live come through its preview
+            // path, DoCommand with fromDialog.
+            Assert.True(commands.DispatchFromDialogWindow(Keys.J | Keys.Control));
+            Assert.True(commands.DoCommand(Keys.T, fromDialog: true));
+            Assert.NotNull(commands.LiveValueLayer);
+            commands.LetGoOfLayerOutsideItsWindow(dialog, windowIsHelpSurface: false, "test: a key in the dialog");
+            Assert.NotNull(commands.LiveValueLayer);   // it is this dialog's layer
+            Assert.True(commands.DoCommand(Keys.Up | Keys.Control, fromDialog: true));
+            Assert.Equal(14_226_000UL, _hz);
+
+            string? said = SpokenAfter(() => Assert.True(commands.DoCommand(Keys.F | Keys.Control, fromDialog: true)));
+
+            Assert.Null(commands.LiveValueLayer);
+            Assert.Equal(1, _boxOpened);
+            Assert.False(_boxOpenedOverALayer, "the frequency box opened over a live layer");
+            Assert.Equal(14_226_000UL, _hz);
+            Assert.Equal(Lexicon.Get("settings.tuning_layer.closed"), said);
+
+            // Positive control: the JJ key's Ctrl+F from the same dialog.
+            Assert.True(commands.DispatchFromDialogWindow(Keys.J | Keys.Control));
+            Assert.True(commands.DoCommand(Keys.F | Keys.Control, fromDialog: true));
+            Assert.Equal(2, _boxOpened);
+        });
+    }
+
+    [Fact]
+    public void In_logging_mode_ctrl_f_closes_the_layer_and_opens_the_frequency_box()
+    {
+        var commands = NewCommands(mode: 2);
+        _commands = commands;
+        AsTheMainTable(commands, () =>
+        {
+            Assert.Null(commands.Lookup(Keys.F | Keys.Control));   // the Radio row is filtered out here
+            Press(commands, Keys.J | Keys.Control);
+            Press(commands, Keys.T);
+            Assert.NotNull(commands.LiveValueLayer);
+            Press(commands, Keys.Up | Keys.Control);
+
+            string? said = SpokenAfter(() => Press(commands, Keys.F | Keys.Control));
+
+            Assert.Null(commands.LiveValueLayer);
+            Assert.Equal(1, _boxOpened);
+            Assert.False(_boxOpenedOverALayer, "the frequency box opened over a live layer");
+            Assert.Equal(14_226_000UL, _hz);
+            Assert.Equal(Lexicon.Get("settings.tuning_layer.closed"), said);
+
+            // Positive control: the JJ key's Ctrl+F in Logging mode.
+            Press(commands, Keys.J | Keys.Control);
+            Press(commands, Keys.F | Keys.Control);
+            Assert.Equal(2, _boxOpened);
+        });
+    }
+
+    [Fact]
+    public void In_the_log_entry_window_ctrl_f_closes_the_layer_and_opens_the_frequency_box()
+    {
+        var main = NewCommands();
+        // The log entry window's own table, built as LogEntry.vb's
+        // myKeyCommands builds it: no default keys, then only the log rows,
+        // the rows marked for use when logging, and three named commands.
+        var form = NewCommands(setDefault: false);
+        var named = new[] { CommandValues.NewLogEntry, CommandValues.LogFinalize, CommandValues.SearchLog };
+        foreach (var entries in main.KeyDictionary.Values)
+            foreach (var item in entries)
+                if (item.KeyType == KeyTypes.Log || item.UseWhenLogging || named.Contains(item.KeyDef.Id))
+                    form.AddToKeyDictionary(new KeyTableEntry(item));
+        Assert.False(form.KeyDictionary.ContainsKey(Keys.F | Keys.Control));   // no SetFreq row of its own
+        _commands = form;
+        AsTheMainTable(main, () =>
+        {
+            Press(form, Keys.J | Keys.Control);
+            Press(form, Keys.T);
+            Assert.NotNull(form.LiveValueLayer);
+            Press(form, Keys.Up | Keys.Control);
+
+            string? said = SpokenAfter(() => Press(form, Keys.F | Keys.Control));
+
+            Assert.Null(form.LiveValueLayer);
+            Assert.Equal(1, _boxOpened);
+            Assert.False(_boxOpenedOverALayer, "the frequency box opened over a live layer");
+            Assert.Equal(14_226_000UL, _hz);
+            Assert.Equal(Lexicon.Get("settings.tuning_layer.closed"), said);
+
+            // Positive control: the JJ key's Ctrl+F in the same window.
+            Press(form, Keys.J | Keys.Control);
+            Press(form, Keys.F | Keys.Control);
+            Assert.Equal(2, _boxOpened);
+        });
+        Assert.Null(main.LiveValueLayer);
+    }
+
     [Fact]
     public void With_no_radio_the_layer_does_not_open()
     {

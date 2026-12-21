@@ -970,6 +970,36 @@ public class KeyCommands
     private void GotoSendHandler() => _context.GotoSend();
     private void GotoSendDirectHandler() => _context.GotoSendDirect();
     private void WriteFreqHandler() => _context.WriteFreq();
+
+    /// <summary>
+    /// The frequency box, opened by the JJ key's Ctrl+F and by Ctrl+F from
+    /// inside the tuning layer: one route, so the two cannot drift. It opens
+    /// in whatever host the key came from, a dialog and Logging mode
+    /// included, and the box takes the active window as its owner.
+    /// </summary>
+    private void OpenFrequencyBox()
+    {
+        if (_context.GetRigControl() == null) LeaderNoRadio();
+        else _context.WriteFreq();
+    }
+
+    /// <summary>
+    /// Is this the chord the registry binds to the frequency box (SetFreq)?
+    /// Read from the rows themselves, NOT through <see cref="Lookup(Keys)"/>,
+    /// whose mode filter hides the Radio-scope row in Logging mode (repair 3).
+    /// A key table of the log entry window's kind copies only a few rows and
+    /// has no SetFreq of its own, so the main window's table, the operator's
+    /// own map, answers for it.
+    /// </summary>
+    private bool IsFrequencyBoxChord(Keys k) =>
+        BindsCommand(this, k, CommandValues.SetFreq) ||
+        (_globalRoutingOwner is { } main && !ReferenceEquals(main, this) &&
+         BindsCommand(main, k, CommandValues.SetFreq));
+
+    private static bool BindsCommand(KeyCommands table, Keys k, CommandValues id) =>
+        table.KeyDictionary != null &&
+        table.KeyDictionary.TryGetValue(k, out var entries) &&
+        entries.Exists(e => e.KeyDef.Id == id);
     private void DisplayMemoryHandler() => _context.DisplayMemory();
     private void CycleContinuousHandler() => _context.CycleContinuous();
     private void StartPanningHandler() => _context.StartPanning();
@@ -3679,9 +3709,28 @@ public class KeyCommands
                     // ConfirmThenActKeys, which is the tuning layer's Ctrl+F
                     // (Noel 2026-12-20 21:53): the box opens here, after the
                     // layer has closed, never over it.
-                    // The layer confirmed and closed; the key now means what
-                    // it always means. From a dialog, returning false lets
-                    // the dialog and then the bubble handler take it (Global
+                    //
+                    // The box is opened DIRECTLY, as the JJ key's Ctrl+F opens
+                    // it, and not by sending the key on through the registry
+                    // (repair 3). The registry route worked only on Home: in
+                    // a WPF dialog the key went back to the dialog, whose
+                    // bubble path runs Global rows only, and SetFreq is Radio;
+                    // in Logging mode the Radio row is filtered out; and the
+                    // log entry window's own table has no SetFreq row at all.
+                    // In all three the layer closed and nothing opened. This
+                    // opens the one box and nothing else, so Radio-scope
+                    // dispatch from dialogs is not widened. The box takes the
+                    // active window, the host the layer was in, as its owner,
+                    // as the JJ key's route does.
+                    if (IsFrequencyBoxChord(k))
+                    {
+                        _context.Trace("Layer: " + k + " confirmed the layer, opening the frequency box" + (fromDialog ? " from a dialog" : ""));
+                        OpenFrequencyBox();
+                        return true;
+                    }
+                    // Any other confirm-then-act key: it now means what it
+                    // always means. From a dialog, returning false lets the
+                    // dialog and then the bubble handler take it (Global
                     // scope discipline intact). On the main path, re-dispatch
                     // so a registry chord fires exactly as if the layer had
                     // already been closed.
@@ -4867,8 +4916,7 @@ public class KeyCommands
             // nothing toggleable has the initial F. Recorded in
             // JjKeyGrammarTests.CtrlTierActionDebt.
             case Keys.F | Keys.Control:
-                if (rig == null) LeaderNoRadio();
-                else _context.WriteFreq();
+                OpenFrequencyBox();
                 break;
 
             // JJ key F — the filter layer (#512, #516). Plain F spoke the TX
@@ -6593,10 +6641,12 @@ public class KeyCommands
             // 2026-12-20 21:53: "ctrl+f can go into tuning for sure ... ctrl+f
             // doesn't work the same way in any other layer"). The layer closes
             // as Enter closes it, keeping the tuning so far with no put-back,
-            // and the key then opens the box from its registry row, so the box
-            // never opens over a live layer. Whatever chord the registry binds
-            // to the box today, so a remap is honoured.
-            ConfirmThenActKeys = k => Lookup(k)?.KeyDef.Id == CommandValues.SetFreq,
+            // and DoCommand then opens the box itself, as the JJ key's Ctrl+F
+            // does, so the box never opens over a live layer. Whatever chord
+            // the registry binds to the box today, so a remap is honoured,
+            // read without the mode filter so it is the same key in every
+            // host the layer opens in (repair 3, below).
+            ConfirmThenActKeys = IsFrequencyBoxChord,
             PassThroughKeys = ActsInPlaceInsideALayer,
             DescribeUnavailableHere = LayerKeyUnavailableHere,
             HostKeys = TuningKeys,
