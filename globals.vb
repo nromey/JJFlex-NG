@@ -4672,6 +4672,9 @@ Module globals
         ' still cancelled.
         Dim attempt As New ConnectAttempt()
         _connectAttempt = attempt
+        ' And an earlier attempt's cancel sentence that no landing said is
+        ' history now (#1453): it must not be said into this one.
+        Radios.ConnectBriefing.Current.DropCarried("a new connect attempt's Connecting window is opening")
         Dim cancelCallback As Func(Of Boolean) = Function() As Boolean
                                            ' Decided first (repair round 8): a cancel that
                                            ' loses to the open's commit cancels nothing and

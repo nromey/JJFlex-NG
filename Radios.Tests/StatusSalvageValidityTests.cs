@@ -281,7 +281,7 @@ namespace Radios.Tests
             string main = Source("JJFlexWpf", "MainWindow.xaml.cs");
             int landing = main.IndexOf("private void RunReturnToAppLanding(", StringComparison.Ordinal);
             Assert.True(landing >= 0);
-            string land = main.Substring(landing, 7000);
+            string land = main.Substring(landing, 9000);   // as RecallLandingStatusTests: the landing grew (#1453's carried sentence, 2026-12-20)
             Assert.Contains("var status = Radios.RadioStatusBuilder.CaptureSpokenStatus(rig, asked);", land);
             // Queued under main's return-status subject, on main's three-valued road// since the trial merge of Sprint 49 into main (2026-12-12).
             Assert.Contains("Radios.ScreenReaderOutput.Speak(status.Text, Radios.VerbosityLevel.Chatty, subject: Radios.Speech.SpeechSubject.ReturnStatus,", land);

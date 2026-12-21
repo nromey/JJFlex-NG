@@ -409,6 +409,16 @@ namespace Radios.Speech
         public const string ConnectLead = "connect-lead";
 
         /// <summary>
+        /// How a connect attempt the operator stopped ended: "Connection
+        /// attempt cancelled", or the five-minute ceiling's own sentence. The
+        /// Connecting window does not say it; it hands it to
+        /// <see cref="ConnectBriefing.CarryToLanding"/>, and the first
+        /// where-you-are sentence after the window closes says it first
+        /// (#1453). Only the newest attempt's ending is worth hearing.
+        /// </summary>
+        public const string ConnectCancelled = "connect-cancelled";
+
+        /// <summary>
         /// "Login cancelled", said when the operator closes a SmartLink sign-in
         /// window (JJ Flexible's own form, or the browser page) without
         /// signing in (#1244). Only the newest close is worth hearing.
