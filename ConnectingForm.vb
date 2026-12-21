@@ -90,6 +90,19 @@ Public Class ConnectingForm
     ''' other close gesture before that (the X, Alt+F4) waits for it, so it
     ''' cannot destroy the window before the shell owns it.</summary>
     Private _cancelCloseDue As Boolean = False
+    ''' <summary>
+    ''' The connect attempt this window belongs to, set by the code that raises
+    ''' it before the window is shown (#1453, repair 2). A won cancel hands its
+    ''' sentence on under this attempt, so an ending published late, after a
+    ''' newer attempt has begun, is refused rather than said into it. Nothing
+    ''' for a window with no connect behind it.
+    ''' </summary>
+    Private _landingAttempt As Object
+
+    ''' <summary>Set the attempt this window belongs to (#1453); see <see cref="_landingAttempt"/>.</summary>
+    Friend Sub SetLandingAttempt(attempt As Object)
+        _landingAttempt = attempt
+    End Sub
 
     Private Const EscalationIntervalMs As Integer = 60_000      ' 60 s
     Private Const AutoCancelCeilingMs As Integer = 300_000       ' 5 min
@@ -805,8 +818,27 @@ Public Class ConnectingForm
         End If
         StopTimers()
 
+        ' A connect's window does NOT say it (#1453). Measured 2026-12-20 with
+        ' NVDA at IO level: "Connection attempt cancelled" reached the reader at
+        ' 58.414, the main window's title was announced 253 ms later as this
+        ' window closed onto it, and that window change flushed the sentence;
+        ' the operator heard Home and nothing about the cancel. So the sentence
+        ' is handed to the connect briefing under this window's attempt, and
+        ' said by Home's landing once this window is gone (its thread reports
+        ' that when its message loop ends) and Home holds the foreground and
+        ' keyboard focus. A late cancel of an attempt that is no longer current
+        ' is refused there, and nothing is said.
+        '
+        ' A SmartLink account pass's window (no cancel callback) still says it
+        ' itself, as before: it closes onto the picker, and no landing there
+        ' would carry it.
         Try
-            Radios.ScreenReaderOutput.Speak(announcement, VerbosityLevel.Critical, True)
+            If _cancelCallback IsNot Nothing AndAlso _landingAttempt IsNot Nothing Then
+                Radios.ConnectBriefing.Current.CarryToLanding(_landingAttempt, announcement, VerbosityLevel.Critical,
+                    Radios.Speech.SpeechSubject.ConnectCancelled)
+            Else
+                Radios.ScreenReaderOutput.Speak(announcement, VerbosityLevel.Critical, True)
+            End If
         Catch
         End Try
 

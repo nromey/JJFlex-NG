@@ -49,14 +49,18 @@ namespace Radios.Tests
             int decide = cancel.IndexOf("won = _cancelCallback.Invoke()", StringComparison.Ordinal);
             int lost = cancel.IndexOf("If Not won Then", StringComparison.Ordinal);
             int speak = cancel.IndexOf("Radios.ScreenReaderOutput.Speak(announcement", StringComparison.Ordinal);
+            // #1453: a connect's window hands the sentence to the landing rather
+            // than saying it; an account pass's still says it. Both only once won.
+            int carry = cancel.IndexOf("Radios.ConnectBriefing.Current.CarryToLanding(_landingAttempt, announcement", StringComparison.Ordinal);
             int status = cancel.IndexOf("connect.connecting.cancel_status", StringComparison.Ordinal);
-            Assert.True(decide > 0 && lost > decide && speak > lost && status > lost,
-                "the Connecting window says cancelled before its cancel is decided");
+            Assert.True(decide > 0 && lost > decide && speak > lost && carry > lost && status > lost,
+                "the Connecting window says or carries cancelled before its cancel is decided");
             // And a cancel that lost says nothing at all: not the sentence, not the status line.
             int won = cancel.IndexOf("StopTimers()", lost, StringComparison.Ordinal);
             Assert.True(won > lost, "the winning branch no longer stops the timers");
             string lostBranch = cancel.Substring(lost, won - lost);
             Assert.DoesNotContain("Speak(", lostBranch, StringComparison.Ordinal);
+            Assert.DoesNotContain("CarryToLanding(", lostBranch, StringComparison.Ordinal);
             Assert.DoesNotContain("UpdateStatus(", lostBranch, StringComparison.Ordinal);
             Assert.Contains("Return", lostBranch, StringComparison.Ordinal);
             // Every route comes through it: Escape, the X and Alt+F4, the slow prompt's No, the ceiling.
