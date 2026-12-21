@@ -806,9 +806,9 @@ Public Class ConnectingForm
         StopTimers()
 
         ' A connect's window does NOT say it (#1453). Measured 2026-12-20 with
-        ' NVDA at IO level: "Connection attempt cancelled" reached the reader
-        ' 24 ms after Escape, the main window's title was announced 253 ms
-        ' later as this window closed onto it, and that window change flushed
+        ' NVDA at IO level: "Connection attempt cancelled" reached the reader at
+        ' 58.414, the main window's title was announced 253 ms later as this
+        ' window closed onto it, and that window change flushed
         ' the sentence; the operator heard Home and nothing about the cancel.
         ' This window always closes onto the shell after a won cancel, so the
         ' sentence is handed to the connect briefing, which says it ahead of
