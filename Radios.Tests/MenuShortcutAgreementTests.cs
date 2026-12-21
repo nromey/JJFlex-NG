@@ -99,7 +99,13 @@ namespace Radios.Tests
         // cannot disagree, and this reader has nothing literal to hold there.
         // The tuning build merged onto main (2026-12-20): 46, Sprint 49's 48
         // less the two Classic Tuning Mode items the #1430 sweep removed.
-        private const int ShortcutFloor = 46;
+        // 47 since the merge's repair 1 (2026-12-20): the reader finds 47 on
+        // the merged menu, because the floor carried one item of slack from
+        // 2026-10-25 (57 against 58 read). Codex's check of the merge read the
+        // item lists of base, main, tuning and the merge (58, 49, 56, 47) and
+        // found no row lost; with 46, removing one shortcut stayed green. The
+        // floor is the real count now, so a lost row goes red.
+        private const int ShortcutFloor = 47;
 
         /// <summary>
         /// Real disagreements whose right meaning is NOT ruled in the register,
