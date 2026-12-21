@@ -115,7 +115,8 @@ namespace Radios
         /// Say the carried sentence if Home has really landed.
         /// </summary>
         /// <param name="briefing">The briefing holding the sentence.</param>
-        /// <param name="floor">Reads the shell's state; asked only when something is carried.</param>
+        /// <param name="floor">Reads the shell's state; asked only when something is carried, and asked again
+        /// after the focus repair, immediately before the sentence is taken.</param>
         /// <param name="landFocus">Repairs keyboard focus into Home if it escaped, then answers whether it is there.
         /// Called only once every other check has passed, the shell holding the foreground among them, so a
         /// landing that stands down moves nothing and no repair ever takes the foreground from another program.</param>
@@ -131,6 +132,10 @@ namespace Radios
 
             string? wait = WhyNotYet(state, floor());
             if (wait == null && !landFocus()) wait = "keyboard focus has not reached Home";
+            // Read again just before the take (repair 4, from Codex's recheck of
+            // 70de5510d): the first read came before the focus repair, and the
+            // operator may have switched away in between.
+            if (wait == null) wait = WhyNotYet(state, floor());
             if (wait == null && briefing.SayCarriedAtLanding(by)) return Result.Said;
 
             wait ??= "it was taken or dropped meanwhile";

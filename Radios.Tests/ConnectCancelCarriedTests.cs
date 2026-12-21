@@ -519,6 +519,26 @@ namespace Radios.Tests
             hook.Dispose();   // twice is harmless
         }
 
+        /// <summary>Codex's recheck of 70de5510d: the floor was read once, before
+        /// the focus repair. An operator who switches away in that sliver must
+        /// not hear it in the other program: the floor is read again just
+        /// before the take.</summary>
+        [Fact]
+        public void A_switch_away_between_the_focus_repair_and_the_take_is_caught()
+        {
+            var b = New();
+            CancelledAndGone(b);
+            var front = CarriedLanding.Front.Shell;
+            int reads = 0;
+            CarriedLanding.Floor Floor() { reads++; return HomesFloor with { Foreground = front }; }
+            bool LandFocus() { front = CarriedLanding.Front.Elsewhere; return true; }   // the switch lands here
+
+            Assert.Equal(CarriedLanding.Result.Waiting, CarriedLanding.TrySay(b, Floor, LandFocus, "test"));
+            Assert.Equal(2, reads);
+            Assert.Empty(_spoken);
+            Assert.True(b.IsCarrying);
+        }
+
         /// <summary>No window in front at all (a hand-over in progress) is not the
         /// shell's foreground either.</summary>
         [Fact]

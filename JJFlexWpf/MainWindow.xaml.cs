@@ -2517,10 +2517,13 @@ public partial class MainWindow : UserControl
     /// announcement of it is on its way; when focus has not arrived, the
     /// sentence waits for our own focus event rather than a delay. That
     /// bench's trace shows the reader did not discard a sentence handed just
-    /// before its focus announcement: it started it after its own window and
-    /// focus speech and finished it. What this cannot do is see inside the
-    /// screen reader: a window change it has not yet processed still flushes,
-    /// which is why the window must be gone first.</para>
+    /// before its focus announcement at once: it reported the sentence's first
+    /// word (a real speech mark) about five seconds later, after its own
+    /// window and focus speech. The trace does not show the sentence finished
+    /// or heard; only the ear or a loopback capture can. What this cannot do
+    /// is see inside the screen reader: a window change it has not yet
+    /// processed still flushes, which is why the window must be gone
+    /// first.</para>
     /// </remarks>
     private bool SayCarriedAtConfirmedLanding(string by)
     {
