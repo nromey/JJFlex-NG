@@ -44,14 +44,13 @@
     <Resource Include="Mvvm\blankicon.ico" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="QRCoder" Version="1.8.0" />
-    <PackageReference Include="QRCoder.Xaml" Version="1.8.0" />
-    <PackageReference Include="System.ValueTuple" Version="4.5.0" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="System.Collections.Immutable" Version="9.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- JJFlex patch, MIGRATION.md item 36: SmartSDR's push-notification renderer is reached by nothing
+         in JJ Flexible, and it is the only user of the QR converter. -->
+    <Compile Remove="Utils\ContentBlocksToFlowDocument.cs" />
     <Compile Remove="obj\x86\Debug\.NETFramework,Version=v4.6.2.AssemblyAttributes.cs" />
     <Compile Remove="obj\x86\Release\.NETFramework,Version=v4.0,Profile=Client.AssemblyAttributes.cs" />
     <Compile Remove="obj\x86\Release\.NETFramework,Version=v4.6.2.AssemblyAttributes.cs" />
