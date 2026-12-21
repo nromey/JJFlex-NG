@@ -136,13 +136,16 @@ public partial class MainWindow : UserControl
                 Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                     SayCarriedAtConfirmedLanding("once keyboard focus came back to Home")));
         };
-        // Repair 4: and when Home's window really gets the foreground back.
-        // Neither event above fires then if the shell was activated in the
-        // background while the operator was in another program (the bench at
-        // 6d284b3e4); see Radios.ForegroundReturnWatch. Listening only while a
-        // sentence is owed.
+        // Repairs 4 and 5: and when Home's window really gets the foreground
+        // back. Neither event above fires then if the shell was activated in
+        // the background while the operator was in another program (the bench
+        // at 6d284b3e4), and the system's foreground event did not either (the
+        // bench at 6b26e2bab), so the watch also samples the foreground; see
+        // Radios.ForegroundReturnWatch. Only while a sentence is owed.
         _foregroundReturn = new Radios.ForegroundReturnWatch(
             Radios.ForegroundReturnWatch.InstallSystemForegroundHook,
+            StartForegroundSampling,
+            ForegroundProbe.GetForegroundWindow,
             IsShellWindow,
             () => Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                 SayCarriedAtConfirmedLanding("once Home's window had the foreground back"))));
@@ -2545,6 +2548,21 @@ public partial class MainWindow : UserControl
     /// a test built without its constructor.
     /// </summary>
     private Radios.ForegroundReturnWatch? _foregroundReturn;
+
+    /// <summary>
+    /// Calls <paramref name="sample"/> every <see cref="Radios.ForegroundReturnWatch.PollMs"/>
+    /// on this thread until the returned stopper is disposed (#1453, repair 5).
+    /// </summary>
+    private IDisposable StartForegroundSampling(Action sample)
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(Radios.ForegroundReturnWatch.PollMs)
+        };
+        timer.Tick += (s, e) => sample();
+        timer.Start();
+        return Radios.ForegroundReturnWatch.OnDispose(timer.Stop);
+    }
 
     /// <summary>True when <paramref name="window"/> is the shell's own top-level window.</summary>
     private bool IsShellWindow(IntPtr window)

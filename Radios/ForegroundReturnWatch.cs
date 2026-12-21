@@ -29,54 +29,127 @@ namespace Radios
     /// (the documented definition). It is an out-of-context hook, so the
     /// callback arrives through the installing thread's message loop: the
     /// shell's UI thread.</para>
-    /// <para>The hook is installed through a function the caller supplies, so
-    /// the decision (armed, which window, once) is tested without one.</para>
+    /// <para><b>Repair 5: the event is not enough either, so it also POLLS.</b>
+    /// The bench at the repair 4 merge (6b26e2bab): the watch armed at 0.96 s,
+    /// and the foreground event fired for the shell at about 1.24 s while a
+    /// 5 ms poll of the foreground still showed Notepad; on the real return at
+    /// about 8.7 s no foreground event came at all, and NVDA, which follows the
+    /// same event, said nothing either. So while armed, the watch also samples
+    /// the foreground every <see cref="PollMs"/> and retries on the EDGE where
+    /// the shell's own window becomes the one in front. The timer exists only
+    /// while a sentence is owed, and a sample is one GetForegroundWindow call,
+    /// so it costs nothing when idle and almost nothing when not. It runs
+    /// while the shell is in front too, because only a sample there can see
+    /// the operator leave and so recognise the next return as a return.</para>
+    /// <para>The hook, the timer and the foreground read are supplied by the
+    /// caller, so the decision (armed, which window, the edge, once) is
+    /// tested without any of them.</para>
     /// </remarks>
     public sealed class ForegroundReturnWatch : IDisposable
     {
+        /// <summary>How often the foreground is sampled while armed.</summary>
+        public const int PollMs = 250;
+
         private readonly Func<Action<IntPtr>, IDisposable?> _install;
+        private readonly Func<Action, IDisposable> _startPoll;
+        private readonly Func<IntPtr> _readForeground;
         private readonly Func<IntPtr, bool> _isShell;
         private readonly Action _retry;
+        private bool _armed;
         private IDisposable? _hook;
+        private IDisposable? _poll;
+        private bool _shellWasInFront;
 
-        /// <param name="install">Installs a foreground-change listener and returns what removes it; null when it could not.</param>
+        /// <param name="install">Installs a foreground-change listener and returns what removes it; null when it could not.
+        /// The fast path; the poll does not depend on it.</param>
+        /// <param name="startPoll">Starts calling the action every <see cref="PollMs"/> on the shell's thread and returns what stops it.</param>
+        /// <param name="readForeground">The window in front now (GetForegroundWindow).</param>
         /// <param name="isShell">True when the window now in front is the shell's own.</param>
         /// <param name="retry">The shell's guarded landing, tried again.</param>
-        public ForegroundReturnWatch(Func<Action<IntPtr>, IDisposable?> install, Func<IntPtr, bool> isShell, Action retry)
+        public ForegroundReturnWatch(Func<Action<IntPtr>, IDisposable?> install, Func<Action, IDisposable> startPoll,
+            Func<IntPtr> readForeground, Func<IntPtr, bool> isShell, Action retry)
         {
             _install = install ?? throw new ArgumentNullException(nameof(install));
+            _startPoll = startPoll ?? throw new ArgumentNullException(nameof(startPoll));
+            _readForeground = readForeground ?? throw new ArgumentNullException(nameof(readForeground));
             _isShell = isShell ?? throw new ArgumentNullException(nameof(isShell));
             _retry = retry ?? throw new ArgumentNullException(nameof(retry));
         }
 
-        /// <summary>True while it is listening.</summary>
-        public bool Armed => _hook != null;
+        /// <summary>True while it is watching.</summary>
+        public bool Armed => _armed;
 
-        /// <summary>Start listening, if not already. Call while the sentence is owed.</summary>
+        /// <summary>Start watching, if not already. Call while the sentence is owed.</summary>
         public void Arm()
         {
-            if (_hook != null) return;
+            if (_armed) return;
+            _armed = true;
+            _shellWasInFront = ShellInFront(SafeRead());
             try { _hook = _install(ForegroundChanged); }
             catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: could not listen for the foreground: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
-            if (_hook != null)
-                Tracing.TraceLine("ForegroundReturnWatch: listening for Home's window to come back to the front", System.Diagnostics.TraceLevel.Info);
+            try { _poll = _startPoll(Poll); }
+            catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: could not start sampling the foreground: " + ex.Message, System.Diagnostics.TraceLevel.Error); }
+            Tracing.TraceLine(
+                "ForegroundReturnWatch: listening for Home's window to come back to the front"
+                + $" (event {(_hook != null ? "on" : "unavailable")}, sampling every {PollMs} ms {(_poll != null ? "on" : "unavailable")}; Home's window {(_shellWasInFront ? "is" : "is not")} in front now)",
+                System.Diagnostics.TraceLevel.Info);
         }
 
-        /// <summary>Stop listening. Call once nothing is owed.</summary>
+        /// <summary>Stop watching. Call once nothing is owed.</summary>
         public void Disarm()
         {
+            if (!_armed) return;
+            _armed = false;
             var hook = _hook;
+            var poll = _poll;
             _hook = null;
-            if (hook == null) return;
-            try { hook.Dispose(); }
+            _poll = null;
+            try { poll?.Dispose(); }
+            catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: stopping the sampling threw: " + ex.Message, System.Diagnostics.TraceLevel.Warning); }
+            try { hook?.Dispose(); }
             catch (Exception ex) { Tracing.TraceLine("ForegroundReturnWatch: removing the listener threw: " + ex.Message, System.Diagnostics.TraceLevel.Warning); }
         }
 
-        /// <summary>The foreground window changed to <paramref name="window"/>.</summary>
+        /// <summary>The fast path: Windows reported the foreground window changed to <paramref name="window"/>.</summary>
         public void ForegroundChanged(IntPtr window)
         {
-            if (_hook == null || window == IntPtr.Zero || !_isShell(window)) return;
+            if (!_armed || window == IntPtr.Zero || !_isShell(window)) return;
             _retry();
+        }
+
+        /// <summary>
+        /// One sample of the foreground: retry on the edge where Home's window
+        /// comes to the front, and only then, so a shell that stays in front
+        /// while the sentence waits for something else is not retried four
+        /// times a second.
+        /// </summary>
+        public void Poll()
+        {
+            if (!_armed) return;
+            bool now = ShellInFront(SafeRead());
+            bool arrived = now && !_shellWasInFront;
+            _shellWasInFront = now;
+            if (!arrived) return;
+            Tracing.TraceLine("ForegroundReturnWatch: Home's window is in front again (seen by sampling the foreground)", System.Diagnostics.TraceLevel.Info);
+            _retry();
+        }
+
+        private bool ShellInFront(IntPtr window) => window != IntPtr.Zero && _isShell(window);
+
+        private IntPtr SafeRead()
+        {
+            try { return _readForeground(); }
+            catch { return IntPtr.Zero; }
+        }
+
+        /// <summary>A stop action as an <see cref="IDisposable"/>, for the poll's timer.</summary>
+        public static IDisposable OnDispose(Action stop) => new Stopper(stop ?? throw new ArgumentNullException(nameof(stop)));
+
+        private sealed class Stopper : IDisposable
+        {
+            private Action? _stop;
+            public Stopper(Action stop) => _stop = stop;
+            public void Dispose() { var s = _stop; _stop = null; s?.Invoke(); }
         }
 
         /// <inheritdoc/>
