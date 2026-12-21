@@ -1809,10 +1809,14 @@ public sealed class NoiseControllerTests
         Assert.True(shellNote > cmd && shellNote < claim, "the shell must note the key before a command can claim it");
 
         string freq = File.ReadAllText(Path.Combine(root, "JJFlexWpf", "FreqOutHandlers.cs")).Replace("\r\n", "\n");
-        int jump = freq.IndexOf("public void BandJump(Bands.BandNames targetBand)", StringComparison.Ordinal);
+        // Since the tuning build merged onto main (2026-12-20, #1429): BandJump
+        // takes the slice it tunes (the band layer and Band field pass the
+        // receive slice), and its refusing tune names that target.
+        int jump = freq.IndexOf("public void BandJump(Bands.BandNames targetBand, FlexBase.TuneTarget target", StringComparison.Ordinal);
+        Assert.True(jump >= 0, "BandJump's signature moved: re-read this pin");
         int counted = freq.IndexOf("_window.NoteModeChoice();", jump, StringComparison.Ordinal);
-        int written = freq.IndexOf("if (!TuneTo(targetFreq))", jump, StringComparison.Ordinal);   // main's refusing tune   // since the trial merge of Sprint 49 into main (2026-12-12)
-        Assert.True(jump >= 0 && counted > jump && written > counted, "the band jump must count a mode choice before its frequency write");
+        int written = freq.IndexOf("if (!TuneTo(targetFreq, target))", jump, StringComparison.Ordinal);   // main's refusing tune   // since the trial merge of Sprint 49 into main (2026-12-12)
+        Assert.True(counted > jump && written > counted, "the band jump must count a mode choice before its frequency write");
     }
 
     // Codex's other round-3 probes, kept as guards (they passed at 7413a6ea).
