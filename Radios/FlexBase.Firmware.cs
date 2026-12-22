@@ -304,17 +304,29 @@ namespace Radios
         ///
         /// Returns as soon as the transfer has been handed to FlexLib — the vendor
         /// provides no completion callback (4.1.x ran it on its own thread; 4.2.x
-        /// returns a Task, but it resolves ~5 seconds after the bytes are sent, not
-        /// when the radio has applied anything). Track real progress with
+        /// and later return a Task, but it resolves ~5 seconds after the bytes are
+        /// sent, not when the radio has applied anything). Track real progress with
         /// <see cref="WatchFirmwareUpdateAsync"/>, which watches discovery across
         /// the reboot.
+        ///
+        /// <para>Sent through FlexLib's <c>SendUpdateFileOrThrow</c>, the
+        /// reporting entry point FlexLib 4.3.19 added. Its older
+        /// <c>SendUpdateFile</c> now wraps that one and swallows every failure,
+        /// including the radio refusing <c>file filename</c> or
+        /// <c>file upload</c>, which 4.2.20 still let fault the task; on it a
+        /// refused update was never announced (4.3 step 2 repair 1). A task that
+        /// completes is still not evidence the radio installed anything:
+        /// discovery remains the completion check.</para>
         /// </summary>
         /// <param name="path">Firmware image to send.</param>
         /// <param name="onTransferFault">
-        /// Called (on a worker thread) if the transfer task faults — e.g. the radio
-        /// resets the socket mid-upload while entering update mode. The argument is
-        /// the low-level exception message. The announcement is spoken here either
-        /// way; the callback is for UI text.
+        /// Called (on a worker thread) if the transfer task faults: the image is
+        /// missing, the radio refuses <c>file filename</c> or <c>file upload</c>,
+        /// the command never leaves this machine, the radio's upload port will not
+        /// parse, or the transfer itself fails (e.g. the radio resets the socket
+        /// mid-upload while entering update mode). The argument is the low-level
+        /// exception message. The announcement is spoken here either way; the
+        /// callback is for UI text.
         /// </param>
         /// <returns>
         /// <see cref="GuardedOutcome.Done"/> if the transfer was started;
@@ -363,10 +375,15 @@ namespace Radios
                 // (live run 2026-08-05: radio RST the upload socket 1.4s in and
                 // the flow sailed on to "waiting for restart").
                 //
-                // One continuation for EVERY outcome now, not only a fault: a
-                // task that completes successfully is not evidence an image was
-                // sent, and each completion has to settle the exemption flag.
-                _firmwareTransferSettled = sending.SendUpdateFile(path).ContinueWith(
+                // SendUpdateFileOrThrow, never SendUpdateFile: from 4.3.19 the
+                // latter catches EVERYTHING its strict twin throws, so a radio
+                // refusing the file commands completed the task successfully and
+                // nothing was said. Pinned by FirmwareSendFailureTests.
+                //
+                // One continuation for EVERY outcome, not only a fault: a task
+                // that completes successfully is not evidence the radio installed
+                // anything, and each completion has to settle the exemption flag.
+                _firmwareTransferSettled = sending.SendUpdateFileOrThrow(path).ContinueWith(
                     t =>
                     {
                         if (t.IsFaulted)
@@ -399,11 +416,15 @@ namespace Radios
         /// otherwise nothing is restarting and a later fall of this connection
         /// is a drop (Sol's review of H3, finding 6).
         ///
-        /// <para>FlexLib's task completes SUCCESSFULLY on a missing file, on an
-        /// upgrade port it cannot parse, and after catching a failed transfer —
-        /// in the last case clearing its own updating flag first. Only a real
-        /// transfer leaves that flag set, and then the restart that follows
-        /// spends the exemption in <see cref="archiveIfOurConnectionDropped"/>.</para>
+        /// <para>Through <c>SendUpdateFileOrThrow</c> (FlexLib 4.3.19) a missing
+        /// file, a refused file command, an upgrade port it cannot parse and a
+        /// failed transfer all FAULT the task — the last after FlexLib clears
+        /// its own updating flag. Until 4.3.19 the app called
+        /// <c>SendUpdateFile</c>, whose task completed SUCCESSFULLY on most of
+        /// those, which is why the success branch still checks FlexLib's flag
+        /// rather than trusting the completion. Only a real transfer leaves that
+        /// flag set, and then the restart that follows spends the exemption in
+        /// <see cref="archiveIfOurConnectionDropped"/>.</para>
         /// </summary>
         private void settleFirmwareExemption(Radio sending, bool faulted)
         {
@@ -418,7 +439,7 @@ namespace Radios
             _firmwareUpdateSent = false;
             Tracing.TraceLine(
                 "BeginFirmwareUpdate: the transfer ended without an update in progress ("
-                + (faulted ? "it faulted" : "FlexLib returned without sending, or caught a failed send")
+                + (faulted ? "it faulted" : "FlexLib returned without an update in progress")
                 + ") — a later loss of this connection is a drop again",
                 TraceLevel.Warning);
         }

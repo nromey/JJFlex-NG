@@ -1467,11 +1467,12 @@ namespace Radios
         ///
         /// <para><b>On its own it proves nothing, and it no longer exempts
         /// anything on its own</b> (Sprint 45 Track H6, Sol's review finding
-        /// 6). It is set before <c>SendUpdateFile</c>, and FlexLib's
-        /// <c>SendUpdateFile</c> returns WITHOUT THROWING when the file is
-        /// missing or the upgrade port will not parse, and catches a failed
-        /// transfer itself — so a completed task is not evidence an image went
-        /// anywhere. Kept only until the next <see cref="Connect"/>, the flag
+        /// 6). It is set before the send, and until FlexLib 4.3.19 the send was
+        /// <c>SendUpdateFile</c>, which returns WITHOUT THROWING when the file
+        /// is missing or the upgrade port will not parse, and catches a failed
+        /// transfer itself. The app now calls <c>SendUpdateFileOrThrow</c>,
+        /// which faults on all of those, but a completed task is still not
+        /// evidence the radio is updating, so the rule below stands. Kept only until the next <see cref="Connect"/>, the flag
         /// used to misfile a genuine later drop on the same connection as a
         /// firmware restart and archive nothing. So the exemption now needs BOTH
         /// this and FlexLib's own confirmation that an update is in progress
