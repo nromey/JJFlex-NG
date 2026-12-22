@@ -344,6 +344,8 @@ namespace JJFlexWpf
                     ClaritySuggestRefusal.NoTransmitFilter => Lexicon.Get("audio.clarity_suggest.refused.no_transmit_filter"),
                     _ => Lexicon.Get("audio.clarity_suggest.refused.too_little_speech"),
                 });
+                if (r.Refusal == ClaritySuggestRefusal.PassbandHoldsNoBand)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.filter_new_take"));
                 parts.Add(Lexicon.Get("audio.clarity_suggest.changes_nothing"));
                 return parts;
             }
@@ -369,6 +371,8 @@ namespace JJFlexWpf
                 int lastPeak = -1;
                 parts.Add(MainBand(high: true, final.Brightness, final.Proposed.High, r.Prediction, guarded));
                 if (PeakRefusal(true, final.Brightness, r.Prediction)) lastPeak = parts.Count - 1;
+                else if (final.Brightness is ClarityJudgement.AtTheRulesMost or ClarityJudgement.CannotLiftItMeasurably)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.eq_alternative"));
                 if (final.Brightness == ClarityJudgement.Proposed && guarded)
                 {
                     // A lower starting frequency is announced, its value in More details (S7; round four).
@@ -378,6 +382,10 @@ namespace JJFlexWpf
                 }
                 parts.Add(MainBand(high: false, final.Fullness, final.Proposed.Low, null, guarded));
                 if (PeakRefusal(false, final.Fullness, null)) lastPeak = parts.Count - 1;
+                else if (final.Fullness == ClarityJudgement.AtTheRulesMost)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.fullness.eq_alternative"));
+                if (final.Brightness == ClarityJudgement.RegionOutsidePassband || final.Fullness == ClarityJudgement.RegionOutsidePassband)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.filter_new_take"));
                 // Turning the compressor's makeup gain down is the one direct way to give the peaks room,
                 // so it is said only when the preview ran the compressor with makeup gain to take away;
                 // once, after the last peak refusal (round four; S2).

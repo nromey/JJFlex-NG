@@ -3152,7 +3152,6 @@ namespace Radios.Tests
                 // End of Sprint 49 Track E.
                 // Sprint 49 Track S (#1019): the noise floor and the RNNoise model.
                 // Placeholders for Codex to word, each carrying its marker.
-                "audio.cleanup.tx_noise_floor",
                 "audio.denoise.rnnoise.model",
                 "audio.denoise.rnnoise.model.main_70f1d256",
                 "audio.denoise.rnnoise.model.tag_v02",
@@ -4033,7 +4032,7 @@ namespace Radios.Tests
                 // Words approved by Noel 2026-12-11.
                 "audio.fixer.rules_question_declined",
                 // ...and #1161 (junk box batch 34 lane B): what the transmit
-                // power hold says. WORDING PLACEHOLDER: DRAFT.
+                // power hold says.
                 "audio.transmit_hold.lowered",
                 "audio.transmit_hold.lowered_rule",
                 "audio.transmit_hold.lowered_floor",
@@ -4159,7 +4158,7 @@ namespace Radios.Tests
                 "connect.selector.switch_landed_many",
                 "connect.smartlink.account.cancel_back_to_connect_name",
                 // ...and #1387 (junk box batch 33 lane D): a SmartLink pass
-                // whose radio list never came. WORDING PLACEHOLDER: DRAFT.
+                // whose radio list never came.
                 "connect.selector.remote_list_not_arrived",
                 // Junk box batch 32 (2026-12-11), #1288: Home's Offset field
                 // sets the transmit offset; it says the direction and the size.
@@ -4208,7 +4207,6 @@ namespace Radios.Tests
                 "audio.audition.recording_now",
                 // Track Q3 repair 1: "Recording" not heard in full, so nothing opened. DRAFT PROSE, for Codex.
                 "audio.audition.recording_not_heard",
-                "audio.audition.recording_purpose",
                 "audio.audition.another_recording",
                 // Sprint 49 Track Q2 repair 2: a radio playback that would not stop keeps the take shut.
                 "audio.audition.not_quiet",
@@ -4723,6 +4721,9 @@ namespace Radios.Tests
                 // classified with their words: the plain main report's new rows, More details, the expander's
                 // reading without a loudness figure and the no-playback rows. fullness.cannot_lift is retired.
                 "audio.clarity_suggest.peak_retry_compressor",
+                "audio.clarity_suggest.brightness.eq_alternative",
+                "audio.clarity_suggest.fullness.eq_alternative",
+                "audio.clarity_suggest.filter_new_take",
                 "audio.clarity_suggest.brightness.unchecked",
                 "audio.clarity_suggest.fullness.unchecked",
                 "audio.clarity_suggest.other_live_rate",
@@ -4788,6 +4789,7 @@ namespace Radios.Tests
                 "audio.clarity_suggest.details.failed",
                 "audio.clarity_suggest.more_details",
                 "audio.clarity_help.suggest.more_details",
+                "audio.clarity_help.suggest.details",
                 "audio.clarity_suggest.details_label",
                 "audio.audition.verdict.threshold_from_take_no_loudness",
                 "audio.clarity_suggest.can_keep_without_playback",

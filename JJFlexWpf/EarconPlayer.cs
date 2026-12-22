@@ -2083,8 +2083,8 @@ namespace JJFlexWpf
         /// Noel's ear (<see cref="NoiseSwitchBeepHz"/>, <see cref="NoiseSwitchBeepMs"/>);
         /// its volume trim is its own, keyed by this method's name like every earcon's.
         /// </summary>
-        [Earcon("WORDING PLACEHOLDER: noise engine changed", EarconCategory.CommandsAndConfirmations, Order = 40,
-            Description = "WORDING PLACEHOLDER: a receive computer noise reduction engine has taken over from another (Settings, Audio, the Beep switch).")]
+        [Earcon("Receive audio processing changed.", EarconCategory.CommandsAndConfirmations, Order = 40,
+            Description = "A short beep when one computer noise reduction engine takes over from another on receive, when stepping through favourites changes the model, or when you switch the receive parametric equaliser or load one of its presets. You can turn this beep on in Settings, Audio.")]
         public static void NoiseSwitchBeep()
         {
             if (!Gate(EarconCategory.CommandsAndConfirmations)) return;

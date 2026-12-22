@@ -440,6 +440,7 @@ public sealed class ClarityMoreDetailsTests
             Assert.Equal(label, d.Button.Content);
             Assert.Equal(label, AutomationProperties.GetName(d.Button));
             Assert.Equal(Lexicon.Get("audio.clarity_help.suggest.more_details"), JJFlexHelp.GetText(d.Button));
+            Assert.Equal(Lexicon.Get("audio.clarity_help.suggest.details"), JJFlexHelp.GetText(d.Text));
             // Next after the report (TabIndex 0), the text after the button.
             Assert.Equal(1, d.Button.TabIndex);
             Assert.Equal(1, System.Windows.Input.KeyboardNavigation.GetTabIndex(d.Panel));

@@ -363,7 +363,7 @@ public partial class CheckYourAudioDialog
         AudioCheckListenMethods.RecordPlayback => Lexicon.Get("audio.check.method.record"),
         AudioCheckListenMethods.OffAir => Lexicon.Get("audio.check.method.off_air"),
         AudioCheckListenMethods.Loopback => Lexicon.Get("audio.check.method.loopback"),
-        // #262, X7 ruled 2026-11-19 07:03. WORDING PLACEHOLDER for Codex.
+        // #262, X7 ruled 2026-11-19 07:03.
         AudioCheckListenMethods.Audition => Lexicon.Get("audio.check.method.audition"),
         _ => method.ToString()
     };

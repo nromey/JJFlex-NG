@@ -157,7 +157,7 @@ public partial class CheckYourAudioDialog
     /// with a take to play. Also sweeps the working folder, in case the app
     /// ended last time without this window closing.
     /// </summary>
-    // WORDING PLACEHOLDERS (#262): every label, name and Ctrl+F1 text here is a lexicon key for Codex.
+    // Labels, names and Ctrl+F1 help come from the lexicon.
     private void BuildAuditionResults()
     {
         ChainAuditionFolder.Clear(ChainAuditionFolder.DefaultPath);
@@ -460,7 +460,7 @@ public partial class CheckYourAudioDialog
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    // WORDING PLACEHOLDER (Track Q phase B, DRAFT PROSE): the processing line, with its percentage.
+    // The processing line includes the whole percentage.
     private static string AuditionProcessingLine(int percent) => Lexicon.Get("audio.audition.processing", ("percent", percent));
 
     /// <summary>

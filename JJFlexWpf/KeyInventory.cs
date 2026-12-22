@@ -758,7 +758,7 @@ public static class KeyInventory
         // is an action. It opens Check your audio and never starts the check
         // (13:57). Keywords are the words an operator hunting "how do I sound"
         // would try, including the method names' own words.
-        new("Leader", "JJ key", "Ctrl+J, Alt+C", "Check your audio: test your microphone, hear yourself, or record and play back. Opening it never keys the radio",
+        new("Leader", "JJ key", "Ctrl+J, Alt+C", "Open the Check Your Audio tool — test your microphone, hear yourself, or record and play back. Opening it never keys the radio",
             new[] { "check", "audio", "hear", "myself", "yourself", "sound", "microphone", "mic", "test",
                     "monitor", "record", "playback", "loopback", "off-air", "verdict", "level", "leader" },
             "Global", "Audio"),
@@ -1555,7 +1555,7 @@ public static class KeyInventory
         // it is.
         new FixedKeyEntry
         {
-            Description = "WORDING PLACEHOLDER: DRAFT PROSE: JJ Clarity on or off - the computer's exciter on transmit; it adds brightness and fullness to your voice; not the radio's Enhanced Signal Clarity",
+            Description = "Switches JJ Clarity on or off for transmit. JJ Clarity can add brightness and fullness to your voice.",
             Scope = "Radio", Group = "Transmit",
             MenuText = "Transmit menu, JJ Clarity (also Home, Transmission)",
             Keywords = new[] { "jj", "clarity", "exciter", "brightness", "bright", "fullness", "full", "presence", "harmonics",
@@ -1563,7 +1563,7 @@ public static class KeyInventory
         },
         new FixedKeyEntry
         {
-            Description = "WORDING PLACEHOLDER: DRAFT PROSE: JJ Clarity, listen to my voice and suggest - measures your newest off-air take and proposes JJ Clarity settings; you hear before and after; nothing changes unless you keep it; it never transmits",
+            Description = "Checks your newest off-air take and looks for JJ Clarity settings that could help your voice. When a preview is available, you can hear your current settings and the suggestion. Opening the check never transmits.",
             Scope = "Radio", Group = "Transmit",
             MenuText = "Transmit menu, JJ Clarity (also Home, Transmission)",
             Keywords = new[] { "jj", "clarity", "suggest", "suggestion", "listen", "voice", "measure", "propose", "before", "after",
@@ -1571,7 +1571,7 @@ public static class KeyInventory
         },
         new FixedKeyEntry
         {
-            Description = "WORDING PLACEHOLDER: DRAFT PROSE: JJ Clarity settings - presets, each band's switch, how much is added, where it starts, how hard it is made and its harmonics, in one editor",
+            Description = "Opens JJ Clarity settings. Choose a preset or adjust the brightness and fullness bands. Each band has its own switch, amount, frequency, drive and harmonics.",
             Scope = "Radio", Group = "Transmit",
             MenuText = "Transmit menu, JJ Clarity (also Home, Transmission)",
             Keywords = new[] { "jj", "clarity", "edit", "editor", "settings", "preset", "presets", "mix", "tune", "drive", "harmonics",
@@ -1579,14 +1579,14 @@ public static class KeyInventory
         },
         new FixedKeyEntry
         {
-            Description = "WORDING PLACEHOLDER: DRAFT PROSE: Say what JJ Clarity is adding now - how much it is adding to your transmit audio, and whether a band's tune is held inside your transmit filter",
+            Description = "Reports how much JJ Clarity is adding to your transmit audio. It also says when your transmit filter limits either band's frequency.",
             Scope = "Radio", Group = "Transmit",
             MenuText = "Transmit menu, JJ Clarity (also Home, Transmission)",
             Keywords = new[] { "jj", "clarity", "say", "now", "adding", "reading", "status", "transmit" },
         },
         new FixedKeyEntry
         {
-            Description = "WORDING PLACEHOLDER: DRAFT PROSE: Enhanced Signal Clarity - the radio's own receive feature that combines its two receivers; not JJ Clarity, which is the computer's on transmit",
+            Description = "Opens the radio's Enhanced Signal Clarity controls. When diversity is active, you can adjust the phase and gain used to combine its two receive signals.",
             Scope = "Radio", Group = "Antenna",
             MenuText = "Slice menu, Antenna, Enhanced Signal Clarity",
             Keywords = new[] { "enhanced", "signal", "clarity", "esc", "diversity", "receive", "two", "receivers", "phase", "radio" },

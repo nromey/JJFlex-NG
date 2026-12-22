@@ -1826,7 +1826,7 @@ public sealed class TxClaritySurfaceTests
                 Assert.False(o.CanKeep);
                 Assert.Null(o.Result.Prediction?.RefusedLowerTuneHz);
                 return new(f, o, noSummary, () => Build(o,
-                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.brightness.eq_alternative"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
                     Array.Empty<string>()));
             }
             case "at the rule's most, a useful lower tune refused by the guard (mix 100)":
@@ -1877,6 +1877,7 @@ public sealed class TxClaritySurfaceTests
                     new[]
                     {
                         Said("audio.clarity_suggest.brightness.cannot_lift_lower", ("shortfall", Fig(Ps(o))), ("most", ClaritySuggestFlow.Decibels(e.MostLiftDb)), ("lowest", "1600")),
+                        Said("audio.clarity_suggest.brightness.eq_alternative"),
                         Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))),
                     },
                     Array.Empty<string>()));
@@ -1952,7 +1953,7 @@ public sealed class TxClaritySurfaceTests
                 Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Proposal.Fullness);
                 Assert.False(o.CanKeep);
                 return new(f, o, noSummary, () => Build(o,
-                    new[] { Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))) },
+                    new[] { Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))), Said("audio.clarity_suggest.fullness.eq_alternative") },
                     Array.Empty<string>()));
             }
             case "fullness withdrawn by the guard, brightness enough":
@@ -1992,7 +1993,7 @@ public sealed class TxClaritySurfaceTests
                 Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Solved.Fullness);
                 Assert.False(o.CanKeep);
                 return new(f, o, noSummary, () => Build(o,
-                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))) },
+                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.brightness.eq_alternative"), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))), Said("audio.clarity_suggest.fullness.eq_alternative") },
                     Array.Empty<string>()));
             }
             case "brightness offered, fullness at the rule's most":
@@ -2006,7 +2007,7 @@ public sealed class TxClaritySurfaceTests
                 Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Offer.Fullness);
                 Assert.Null(o.Result.Prediction!.LoweredFromTuneHz);
                 return new(f, o, new[] { nothingNeeded, recordingNeeded }, () => Build(o,
-                    new[] { ProposedLine(true, o.Offer.Proposed.High, Ps(o)), ClaritySuggestFlow.ExpectSentence(o.Result.Prediction!), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))) },
+                    new[] { ProposedLine(true, o.Offer.Proposed.High, Ps(o)), ClaritySuggestFlow.ExpectSentence(o.Result.Prediction!), Said("audio.clarity_suggest.fullness.at_most", ("shortfall", Fig(Fs(o)))), Said("audio.clarity_suggest.fullness.eq_alternative") },
                     KeepLines(o)));
             }
             case "no recording of the voice, the rule proposes":
@@ -2022,7 +2023,9 @@ public sealed class TxClaritySurfaceTests
                 var p = o.Result.Proposal!;
                 Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, p.Brightness);
                 return new(f, o, fromMost ? noSummary : new[] { nothingNeeded, canKeep, canKeepOn }, () => Build(o,
-                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : Said("audio.clarity_suggest.brightness.unchecked"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    fromMost
+                        ? new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.brightness.eq_alternative"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) }
+                        : new[] { Said("audio.clarity_suggest.brightness.unchecked"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
                     fromMost ? Array.Empty<string>() : new[] { recordingNeeded }));
             }
             case "not rendered, the rule proposes":
@@ -2039,7 +2042,9 @@ public sealed class TxClaritySurfaceTests
                 var p = o.Result.Proposal!;
                 Assert.Equal(fromMost ? ClarityJudgement.AtTheRulesMost : ClarityJudgement.Proposed, p.Brightness);
                 return new(f, o, fromMost ? noSummary : new[] { nothingNeeded, canKeep, canKeepOn, recordingNeeded }, () => Build(o,
-                    new[] { fromMost ? Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))) : Said("audio.clarity_suggest.brightness.unchecked"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    fromMost
+                        ? new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.brightness.eq_alternative"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) }
+                        : new[] { Said("audio.clarity_suggest.brightness.unchecked"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
                     fromMost ? Array.Empty<string>()
                         : new[] { Said("audio.clarity_suggest.cannot_render", ("reason", Lexicon.Get(o.RenderRefusal!.UnavailableKey, o.RenderRefusal.UnavailableArgs.ToArray()))) }));
             }
@@ -2054,7 +2059,7 @@ public sealed class TxClaritySurfaceTests
                 Assert.Equal(ClarityJudgement.AtTheRulesMost, o.Result.Solved!.Brightness);
                 Assert.False(o.CanKeep);
                 return new(f, o, noSummary, () => Build(o,
-                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
+                    new[] { Said("audio.clarity_suggest.brightness.at_most", ("shortfall", Fig(Ps(o)))), Said("audio.clarity_suggest.brightness.eq_alternative"), Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) },
                     Array.Empty<string>()));
             }
             case "both regions outside the transmit filter":
@@ -2075,6 +2080,7 @@ public sealed class TxClaritySurfaceTests
                     {
                         p.Brightness == ClarityJudgement.AlreadyEnough ? Said("audio.clarity_suggest.brightness.already_enough", ("shortfall", Fig(Ps(o)))) : Said("audio.clarity_suggest.brightness.outside_passband"),
                         p.Fullness == ClarityJudgement.AlreadyEnough ? Said("audio.clarity_suggest.fullness.already_enough", ("shortfall", Fig(Fs(o)))) : Said("audio.clarity_suggest.fullness.outside_passband"),
+                        Said("audio.clarity_suggest.filter_new_take"),
                     },
                     both ? Array.Empty<string>() : new[] { nothingNeeded }));
             }
@@ -2245,11 +2251,18 @@ public sealed class TxClaritySurfaceTests
         var esc = rows.Where(r => r.Keywords!.Contains("enhanced")).ToList();
         Assert.Equal(4, jj.Count);
         Assert.Single(esc);
-        Assert.All(rows, r => Assert.StartsWith("WORDING PLACEHOLDER: DRAFT PROSE:", r.Description));   // never real English here
+        Assert.Equal(new[]
+        {
+            "Switches JJ Clarity on or off for transmit. JJ Clarity can add brightness and fullness to your voice.",
+            "Checks your newest off-air take and looks for JJ Clarity settings that could help your voice. When a preview is available, you can hear your current settings and the suggestion. Opening the check never transmits.",
+            "Opens JJ Clarity settings. Choose a preset or adjust the brightness and fullness bands. Each band has its own switch, amount, frequency, drive and harmonics.",
+            "Reports how much JJ Clarity is adding to your transmit audio. It also says when your transmit filter limits either band's frequency.",
+            "Opens the radio's Enhanced Signal Clarity controls. When diversity is active, you can adjust the phase and gain used to combine its two receive signals.",
+        }, rows.Select(r => r.Description));
         Assert.All(jj, r => Assert.Contains("JJ Clarity", r.Description));
         Assert.All(jj, r => Assert.Equal("Transmit menu, JJ Clarity (also Home, Transmission)", r.MenuText));
         Assert.Contains("Enhanced Signal Clarity", esc[0].Description);
-        Assert.Contains("not JJ Clarity", esc[0].Description);
+        Assert.Contains("the radio's Enhanced Signal Clarity controls", esc[0].Description);
         // Doors, not keys: no chord is bound for JJ Clarity (the chords are proposed, and wait for a ruling).
         Assert.All(rows, r => Assert.True(string.IsNullOrEmpty(r.KeyDisplay)));
         Assert.DoesNotContain(KeyInventory.LayerCommands(KeyInventory.NoiseLayerContext),

@@ -1398,7 +1398,7 @@
   "settings.ptt.transmit_elsewhere_speak_and_tone": {"text": "Say where, and play tones (default)", "delivery": null},
   "settings.ptt.transmit_elsewhere_tone_only": {"text": "Play tones only", "delivery": null},
   "settings.ptt.transmit_elsewhere_off": {"text": "Off", "delivery": null},
-  "settings.ptt.transmit_elsewhere_help": {"text": "When a send or push to talk in a window transmits on a slice other than the active one, JJ Flexible says the transmit slice and its frequency the first time, and again only when that changes, and plays a three-note tone each time it keys and unkeys. Choose tones only, or off. Check your audio always says where it will transmit.", "delivery": null},
+  "settings.ptt.transmit_elsewhere_help": {"text": "When a send or push to talk in a window transmits on a slice other than the active one, JJ Flexible says the transmit slice and its frequency the first time, and again only when that changes, and plays a three-note tone each time it keys and unkeys. Choose tones only, or off. The Check Your Audio tool always says where it will transmit.", "delivery": null},
   "settings.speech.frequency_key_both": {"text": "Transmit slice, then selected slice (default)", "delivery": null},
   "settings.speech.frequency_key_help": {"text": "Which slice's frequency F speaks when your transmit slice is not the selected one. The default speaks the transmit slice first, then the selected slice. When they are the same slice you hear one frequency whichever you choose, and your speech verbosity never shortens it.", "delivery": null},
   "settings.speech.frequency_key_label": {"text": "F reads", "delivery": null},

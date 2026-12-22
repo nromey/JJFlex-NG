@@ -9,7 +9,7 @@ keywords:
 
 # Audio Workshop
 
-The Audio Workshop is where you shape how you sound on the air. Hearing how you sound has a window of its own, **Check your audio**, described further down this page. We're not saying that an old fashioned radio check won't ever be useful, but Check your audio lets you hear yourself as you adjust settings, and the button at the end of the workshop's toolbar opens it.
+The Audio Workshop is where you shape how you sound on the air. Hearing how you sound has a window of its own, the Check Your Audio tool, described further down this page. We're not saying that an old fashioned radio check won't ever be useful, but the Check Your Audio tool lets you hear yourself as you adjust settings, and the button at the end of the workshop's toolbar opens it.
 
 Audio workshop can help you adjust and monitor the radio's transmit audio chain, edit, monitor, and adjust live meters, and functions which allow you to check your audio settings and diagnose any problems, and hear how you sound to others.
 
@@ -19,7 +19,7 @@ Press `Ctrl+Shift+W` from anywhere in the application to open the audio workshop
 
 ### No radio? Still useful
 
-The Workshop opens happily with no radio connected — it is on the no-radio Home page's own short menu for exactly that reason. Everything in the This Computer section works fully offline, and so does Check your audio's first method, checking this computer's microphone, so you can prove a headset before you ever connect. The radio-side controls — mic gain, boost, bias, the compander, processor, filters, and monitor — disable themselves and step out of the tab order until a radio arrives, so nothing in here will claim to have changed a rig that was not listening.
+The Workshop opens happily with no radio connected — it is on the no-radio Home page's own short menu for exactly that reason. Everything in the This Computer section works fully offline, and so does the Check Your Audio tool's first method, checking this computer's microphone, so you can prove a headset before you ever connect. The radio-side controls — mic gain, boost, bias, the compander, processor, filters, and monitor — disable themselves and step out of the tab order until a radio arrives, so nothing in here will claim to have changed a rig that was not listening.
 
 When the workshop opens, you land on the list of categories down the left, which tells you where you are.
 
@@ -29,11 +29,11 @@ These work anywhere inside the workshop window, and only there:
 
 - `Ctrl+S` — save a preset. `Ctrl+O` — load one. The universal document keys, doing the universal document things.
 - `Alt+E` — export a preset to a file. `Alt+I` — import one from a file. `Alt+R` — reset the transmit chain to defaults.
-- `Alt+C` — open Check your audio, the same as `Ctrl+J`, then `Alt+C` from anywhere.
+- `Alt+C` — open the Check Your Audio tool, the same as `Ctrl+J`, then `Alt+C` from anywhere.
 
-The **Close** button at the bottom closes the workshop the way its title bar does: a check running in Check your audio carries on.
+The **Close** button at the bottom closes the workshop the way its title bar does: a check running in the Check Your Audio tool carries on.
 
-The check's own keys, `Ctrl+Enter` and the two-press Escape, live in Check your audio now.
+The check's own keys, `Ctrl+Enter` and the two-press Escape, live in the Check Your Audio tool now.
 
 ## Transmit audio: two categories, and a window of its own
 
@@ -43,7 +43,7 @@ Your transmit audio used to live on a single category called TX Audio, ten secti
 
 **Transmit Settings** is what the radio does with it after that — which input it's listening to, how it shapes and band-limits you, and how you hear yourself.
 
-**Check your audio**, which was the Hear Yourself category, is putting a signal through all of it and listening to the result: a known tone, a known recording, or your own voice played back. It is its own window because checking is a different moment from adjusting. Your mic gain is in both places, because setting a gain without hearing the result isn't really setting it; it is the same setting in each, so a change in one shows in the other.
+The Check Your Audio tool, which was the Hear Yourself category, is putting a signal through all of it and listening to the result: a known tone, a known recording, or your own voice played back. It is its own window because checking is a different moment from adjusting. Your mic gain is in both places, because setting a gain without hearing the result isn't really setting it; it is the same setting in each, so a change in one shows in the other.
 
 If something is *broken* rather than needing adjustment, that's JJ Flexible Fix, not here. This is the bench; that's the diagnosis.
 
@@ -80,7 +80,7 @@ A line under the level names the exact Windows device being adjusted. If JJ Flex
 
 ### Moving around
 
-The two transmit categories are a walk-through, running outward from your computer to the radio. This Computer holds the audio devices, your microphone setups, and PC cleanup. Transmit Settings holds the microphone the radio listens to and its gain, processing, the TX filter, and the TX monitor. Check your audio takes it from there to the air.
+The two transmit categories are a walk-through, running outward from your computer to the radio. This Computer holds the audio devices, your microphone setups, and PC cleanup. Transmit Settings holds the microphone the radio listens to and its gain, processing, the TX filter, and the TX monitor. The Check Your Audio tool takes it from there to the air.
 
 Press **F6** to jump to the next section and **Shift+F6** to go back. Each jump
 names the section you arrived in, wraps around at the ends, and skips any
@@ -96,17 +96,17 @@ The Workshop is divided into categories, listed down the left-hand side of the w
 
 Mic gain, mic boost, mic bias, the compander and its level, the speech processor and its mode, and the TX filter edges with a live width readout. The TX Monitor section holds the monitor toggle, level, and pan; in phone modes its header names the mode you're in so you know which monitor family you're adjusting.
 
-## Check your audio
+## Check Your Audio tool
 
-Check your audio is every way of checking how you sound, in one window. Open it with `Ctrl+J`, then `Alt+C`, from anywhere; from the Audio menu; with the **Check your audio** button in the Audio Workshop (or `Alt+C` there); or with the **Check your audio** button in Home's Audio and Slice group, right after your microphone's verdict. Opening it never keys the radio. Focus lands on the method, `Shift+Tab` from there reaches **Start Audio Check**, and `Ctrl+Enter` starts or stops a check from anywhere in the window. `F6` and `Shift+F6` move between its sections.
+The Check Your Audio tool is every way of checking how you sound, in one window. Open it with `Ctrl+J`, then `Alt+C`, from anywhere; from the Audio menu; with the **Check your audio** button in the Audio Workshop (or `Alt+C` there); or with the **Check your audio** button in Home's Audio and Slice group, right after your microphone's verdict. Opening it never keys the radio. Focus lands on the method, `Shift+Tab` from there reaches **Start Audio Check**, and `Ctrl+Enter` starts or stops a check from anywhere in the window. `F6` and `Shift+F6` move between its sections.
 
-The Check your audio tool follows the current radio connection, even when opened from a Play takes window left open during a reconnect. Disconnecting makes the tool's radio controls unavailable without needing to reopen the window. Reconnecting makes those controls available for the current radio.
+The Check Your Audio tool follows the current radio connection, even when opened from a Play takes window left open during a reconnect. Disconnecting makes the tool's radio controls unavailable without needing to reopen the window. Reconnecting makes those controls available for the current radio.
 
 The **Close** button at the end of the window closes it the way its title bar does, which stops a running check and puts back what it changed.
 
 The first method listens to the computer microphone. The methods that key the radio use the transmit timeout warnings, hard kill and any enabled TX band lockout or 60 meter rule. When a check that keys starts, focus moves to your gain, and the live reading is the very next `Tab`.
 
-The **Start Audio Check** button checks for an operator callsign when **Require a callsign to transmit** is checked and the method keys the radio. This includes the Test your microphone audio check method at zero power. Enter the callsign under **Operators** in the **Radio** menu. The Check your audio tool gives the reason before starting if the callsign check refuses the method or another station is transmitting. The computer microphone audio check method, **Is Windows hearing my microphone? No radio involved**, works independently of the callsign check and the radio's transmit state.
+The **Start Audio Check** button checks for an operator callsign when **Require a callsign to transmit** is checked and the method keys the radio. This includes the Test your microphone audio check method at zero power. Enter the callsign under **Operators** in the **Radio** menu. The Check Your Audio tool gives the reason before starting if the callsign check refuses the method or another station is transmitting. The computer microphone audio check method, **Is Windows hearing my microphone? No radio involved**, works independently of the callsign check and the radio's transmit state.
 
 ### The countdown before it keys
 
@@ -209,7 +209,7 @@ One honest warning worth knowing: if your hand mic keys the radio through a hard
 
 ### Command Finder
 
-"Check my transmit audio" in the Command Finder (`Ctrl+/`) opens Check your audio and starts a check with the method shown, in one step. Search for "audio", "check", "hear", or "myself".
+"Check my transmit audio" in the Command Finder (`Ctrl+/`) opens the Check Your Audio tool and starts a check with the method shown, in one step. Search for "audio", "check", "hear", or "myself".
 
 ### While we're talking transmit
 
