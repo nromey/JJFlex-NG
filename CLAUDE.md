@@ -369,7 +369,7 @@ Self-contained publishing leaves the `runtimes/` tree intact.
 ### Security Notes
 - TLS 1.2/1.3 enforced via `SslClientTls12.cs` wrapper
 - WebView2 replaces legacy IE WebBrowser for Auth0
-- DotNetZip being replaced with `System.IO.Compression` (Zip Slip CVE)
+- DotNetZip is gone: no project references it, and `BannedSymbols.txt` keeps its types commented out as a record. Archives are read and written with `System.IO.Compression` (Zip Slip CVE). The `NU1903` suppression that covered its advisory left the root `Directory.Build.props` in 4.3, so a package with a published high-severity advisory now WARNS instead of being silenced (#1271)
 
 ## Radio Support
 
