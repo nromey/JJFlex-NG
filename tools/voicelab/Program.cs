@@ -240,7 +240,7 @@ static RenderResult RenderScenario(double seconds, SimMeter[] meters)
             double value = Math.Clamp(meters[m].Motion(t), 0, 1);
             providers[m].Frequency =
                 meters[m].PitchLow + (meters[m].PitchHigh - meters[m].PitchLow) * (float)value;
-            providers[m].Read(block, 0, frames * 2);
+            providers[m].Read(block.AsSpan(0, frames * 2));
             for (int i = 0; i < frames * 2; i++)
             {
                 float s = block[i];
@@ -272,7 +272,7 @@ static float[] MixSpeech(float[] toneStereo, string speechPath)
     var speech = new List<float>();
     var buf = new float[SampleRate];
     int read;
-    while ((read = sp.Read(buf, 0, buf.Length)) > 0)
+    while ((read = sp.Read(buf.AsSpan())) > 0)
         for (int i = 0; i < read; i++) speech.Add(buf[i]);
 
     float speechPeak = speech.Count > 0 ? speech.Max(Math.Abs) : 0f;
