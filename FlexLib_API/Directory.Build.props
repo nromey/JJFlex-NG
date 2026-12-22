@@ -13,7 +13,7 @@
     <NuGetAuditMode>all</NuGetAuditMode>
 
     <!-- Use default (not recommended) analysis to reduce noise on vendor code -->
-    <AnalysisLevel>8.0-default</AnalysisLevel>
+    <AnalysisLevel>11.0-default</AnalysisLevel>
 
     <!-- Suppress known-harmless noisy warnings in vendor code:
          NU1903: DotNetZip vulnerability advisory

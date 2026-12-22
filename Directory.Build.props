@@ -6,8 +6,8 @@
   -->
 
   <PropertyGroup>
-    <!-- .NET 8 analysis level with recommended rules enabled -->
-    <AnalysisLevel>8.0-recommended</AnalysisLevel>
+    <!-- .NET 11 analysis level with recommended rules enabled (8.0 until 4.3, #1271) -->
+    <AnalysisLevel>11.0-recommended</AnalysisLevel>
 
     <!-- NuGet dependency auditing at build time -->
     <NuGetAudit>true</NuGetAudit>
