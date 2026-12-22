@@ -15,7 +15,7 @@
     {
       "label": "MSBuild: Build Release",
       "type": "shell",
-      "command": "msbuild JJFlexRadio.sln /p:Configuration=Release /p:Platform=x86 /m /nologo /clp:Summary /fileLoggerParameters:LogFile=msbuild.log",
+      "command": "msbuild JJFlexRadio.sln /p:Configuration=Release /p:Platform=x64 /m /nologo /clp:Summary /fileLoggerParameters:LogFile=msbuild.log",
       "group": {
         "kind": "build",
         "isDefault": true

@@ -139,7 +139,7 @@ def test_update_app_manifest_keeps_separate_platform_entries():
         file_manifest_url="...",
     )
     m = update_app_manifest(
-        m, channel="nightly", version="4.2.0.42", platform="win-x86",
+        m, channel="nightly", version="4.2.0.42", platform="win-arm64",
         file_manifest_url="...",
     )
     assert len(m["channels"]["nightly"]["versions"]) == 2

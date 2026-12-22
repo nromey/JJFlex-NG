@@ -6,11 +6,9 @@
     <EnableDefaultPageItems>false</EnableDefaultPageItems>
     <EnableDefaultApplicationDefinitionItems>false</EnableDefaultApplicationDefinitionItems>
     <OutputType>WinExe</OutputType>
-    <Platforms>x64;x86</Platforms>
+    <Platforms>x64</Platforms>
     <PlatformTarget Condition="'$(Platform)'=='x64'">x64</PlatformTarget>
-    <PlatformTarget Condition="'$(Platform)'=='x86'">x86</PlatformTarget>
     <RuntimeIdentifier Condition="'$(Platform)'=='x64'">win-x64</RuntimeIdentifier>
-    <RuntimeIdentifier Condition="'$(Platform)'=='x86'">win-x86</RuntimeIdentifier>
     <!-- Sprint 29 Track J: ship self-contained .NET 10 from 4.2.0 onward. The
          install bundle carries its own runtime so the JJF installer "just works"
          on a clean Windows machine with no .NET 10 install dance. SelfContained
@@ -570,66 +568,6 @@
       <Link>runtimes\win-x64\native\LICENSE-libspecbleach-pffft.txt</Link>
     </Content>
   </ItemGroup>
-  <ItemGroup Condition="'$(Platform)'=='x86'">
-    <Content Include="runtimes\win-x86\native\portaudio.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\portaudio.dll</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\libopus.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\libopus.dll</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\libFLAC.dll" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\libFLAC.dll" />
-    <Content Include="runtimes\win-x86\native\libFLAC.COPYING.Xiph.txt" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\libFLAC.COPYING.Xiph.txt" />
-    <Content Include="runtimes\win-x86\native\prism.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\prism.dll</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\nvdaControllerClient.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\nvdaControllerClient.dll</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\nvdaControllerClient.LICENSE.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\nvdaControllerClient.LICENSE.txt</Link>
-    </Content>
-    <!-- DeepFilterNet3: the x86 build of the same pin. See the x64 group. -->
-    <Content Include="runtimes\win-x86\native\rnnoise.dll" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\rnnoise.dll" />
-    <Content Include="runtimes\win-x86\native\rnnoise.COPYING.txt" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\rnnoise.COPYING.txt" />
-    <Content Include="runtimes\win-x86\native\rnnoise_vad011.dll" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\rnnoise_vad011.dll" />
-    <Content Include="runtimes\win-x86\native\rnnoise_vad011.COPYING.txt" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\rnnoise_vad011.COPYING.txt" />
-    <Content Include="runtimes\win-x86\native\rnnoise_v02.dll" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\rnnoise_v02.dll" />
-    <Content Include="runtimes\win-x86\native\rnnoise_v02.COPYING.txt" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x86\native\rnnoise_v02.COPYING.txt" />
-    <Content Include="runtimes\win-x86\native\deepfilter.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\deepfilter.dll</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\DeepFilterNet3_onnx.tar.gz">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\DeepFilterNet3_onnx.tar.gz</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\deepfilter.LICENSE-MIT.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\deepfilter.LICENSE-MIT.txt</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\deepfilter.LICENSE-APACHE.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\deepfilter.LICENSE-APACHE.txt</Link>
-    </Content>
-    <!-- libspecbleach: the x86 build of the same pin. See the x64 group. -->
-    <Content Include="runtimes\win-x86\native\specbleach.dll">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\specbleach.dll</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\LICENSE-libspecbleach.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\LICENSE-libspecbleach.txt</Link>
-    </Content>
-    <Content Include="runtimes\win-x86\native\LICENSE-libspecbleach-pffft.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <Link>runtimes\win-x86\native\LICENSE-libspecbleach-pffft.txt</Link>
-    </Content>
-  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="adif\adif.csproj" />
@@ -660,7 +598,7 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <PostBuildEvent Condition="'$(Configuration)'=='Release' and ('$(Platform)'=='x64' or '$(Platform)'=='x86') and '$(TargetFramework)'=='net10.0-windows'">if not defined JJFLEX_SKIP_POSTBUILD_INSTALLER call "$(MSBuildProjectDirectory)\install.bat" "$(MSBuildProjectDirectory)" "$(ConfigurationName)" "$(TargetName)"</PostBuildEvent>
+    <PostBuildEvent Condition="'$(Configuration)'=='Release' and '$(Platform)'=='x64'">if not defined JJFLEX_SKIP_POSTBUILD_INSTALLER call "$(MSBuildProjectDirectory)\install.bat" "$(MSBuildProjectDirectory)" "$(ConfigurationName)" "$(TargetName)"</PostBuildEvent>
   </PropertyGroup>
 
   <!-- Sprint 46 Track E (#556): the CHM is generated and untracked, so its
@@ -688,7 +626,7 @@
        including the self-contained runtime) and BEFORE PostBuildEvent (so the
        manifest is packaged by the installer and picked up by the uninstaller's
        deleteList). A plain AfterTargets="Build" would run too late for the
-       installer. Runs for Debug and Release, x64 and x86 alike — the debug
+       installer. Runs for Debug and Release alike — the debug
        bundle verifies dev trees too. -->
   <Target Name="GenerateInstallManifest"
           AfterTargets="CopyFilesToOutputDirectory"

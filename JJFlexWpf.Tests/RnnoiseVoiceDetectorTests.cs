@@ -45,8 +45,8 @@ public sealed class RnnoiseVoiceDetectorTests
 
     public RnnoiseVoiceDetectorTests() => NoiseReductionPerChannelTests.AssertWindowless();
 
-    private static string RepoLibrary(bool otherArchitecture = false) => Path.Combine(RepoPaths.RequireRoot(), "runtimes",
-        Environment.Is64BitProcess ^ otherArchitecture ? "win-x64" : "win-x86", "native", RnnoiseVoiceDetector.LibraryFileName);
+    private static string RepoLibrary() => Path.Combine(RepoPaths.RequireRoot(), "runtimes",
+        "win-x64", "native", RnnoiseVoiceDetector.LibraryFileName);
 
     /// <summary>20 s of the reference voice from 12 s, with seeded white noise about 10 dB under its active level.</summary>
     internal static float[] NoisySpeech()
@@ -96,7 +96,7 @@ public sealed class RnnoiseVoiceDetectorTests
         Assert.Equal(RnnoiseVoiceDetector.LibraryFileName, Path.GetFileName(path));
         using (var stream = File.OpenRead(path))
         using (var pe = new PEReader(stream))
-            Assert.Equal(Environment.Is64BitProcess ? Machine.Amd64 : Machine.I386, pe.PEHeaders.CoffHeader.Machine);
+            Assert.Equal(Machine.Amd64, pe.PEHeaders.CoffHeader.Machine);
         Assert.Equal(SHA256.HashData(File.ReadAllBytes(RepoLibrary())), SHA256.HashData(File.ReadAllBytes(path)));
         using var detector = new RnnoiseVoiceDetector();
         Assert.True(detector.IsAvailable, detector.UnavailabilityDetail);
@@ -216,10 +216,11 @@ public sealed class RnnoiseVoiceDetectorTests
     [Fact]
     public void Wrong_architecture_gives_InitFailed_and_explains_the_load_failure()
     {
-        string path = RepoLibrary(otherArchitecture: true);
+        using var wrong = new WrongArchitectureDll(RepoLibrary());
+        string path = wrong.Path;
         using (var stream = File.OpenRead(path))
         using (var pe = new PEReader(stream))
-            Assert.Equal(Environment.Is64BitProcess ? Machine.I386 : Machine.Amd64, pe.PEHeaders.CoffHeader.Machine);
+            Assert.Equal(Machine.I386, pe.PEHeaders.CoffHeader.Machine);
         using var detector = new RnnoiseVoiceDetector(path);
         Assert.False(detector.IsAvailable);
         Assert.Equal(Unavailability.InitFailed, detector.Unavailability);

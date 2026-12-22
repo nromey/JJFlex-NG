@@ -25,14 +25,11 @@ You are a pair coder, not a human contractor. Do NOT constrain decisions by huma
 |------|-------|
 | Solution | `JJFlexRadio.sln` |
 | Build x64 (Release) | `dotnet build JJFlexRadio.sln -c Release -p:Platform=x64` |
-| Build x86 (Release) | `dotnet build JJFlexRadio.sln -c Release -p:Platform=x86` |
 | Build (Debug) | `dotnet build JJFlexRadio.sln -c Debug -p:Platform=x64` |
 | Rebuild (Release) | `dotnet clean JJFlexRadio.sln -c Release -p:Platform=x64 && dotnet build JJFlexRadio.sln -c Release -p:Platform=x64` |
 | Installer | Runs automatically after Release build |
 | Output x64 | `bin\x64\Release\net10.0-windows\win-x64\jjflexible.exe` |
-| Output x86 | `bin\x86\Release\net10.0-windows\win-x86\jjflexible.exe` |
 | Installer x64 | `Setup JJFlex_[version]_x64.exe` |
-| Installer x86 | `Setup JJFlex_[version]_x86.exe` |
 
 **Note**: Use `dotnet build` (preferred) or `msbuild` if in VS Developer shell. Add `--verbosity minimal` to reduce output noise.
 
@@ -42,10 +39,10 @@ You are a pair coder, not a human contractor. Do NOT constrain decisions by huma
 
 - **Languages**: VB.NET (main app) + C# (libraries)
 - **Framework**: `net10.0-windows` (.NET 10)
-- **Platforms**: x64 (primary), x86 (legacy support)
+- **Platforms**: x64 only. **32-bit (x86) was retired in 4.3** (#1260): no x86 build, no `runtimes/win-x86/`, and the installer refuses 32-bit Windows. The last x86 builds stay in the NAS history
 - **UI**: WinForms (primary), WPF (UiWpfFramework)
 - **Auth**: WebView2 (Edge/Chromium) for SmartLink Auth0
-- **Native deps**: **Opus 1.6.1**, **PortAudio master pinned at `a880212` (2026-08-07)**, **Prism v0.18.1 pinned at `d2998e9281806fe1efd3394971c6e44ac11b9e75` (the tag commit; built 2026-08-21 from a clean tree exactly at the tag)**, **RNNoise v0.1.1 pinned at `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6`** (Sprint 49 Track D, built here with clang-cl and a static C runtime for x64 and x86; it has no version string, so identify a copy by the README pin, the PE machine field and the hashes — exports alone do not tell the package's mislabelled 64-bit "x86" DLL from a real one) — architecture-specific in `runtimes/`. **Prism's `prism_version_string()` has the PortAudio trap in a different coat:** it reports CMake's PROJECT_VERSION, stamped at configure time, so a build made past the tag still reports the tag — the DLL shipped until 2026-08-21 said `0.17.3` while being 46 commits newer (`v0.17.3-46-g9ae0ece`) and exporting functions a genuine 0.17.3 could not have. The string is honest ONLY under the build policy in `runtimes/win-x64/native/README.md` (build exactly at the pinned tag, clean tree); **the pinned SHA here is the record, the string is a convenience.** After the 2026-08-21 swap the string reads `0.18.1` on both arches, consistent with the pin. Prism appears in NO project file — it is P/Invoked from `Radios/Speech/PrismNative.cs` and resolved by `NativeLoader.vb`; grepping `*.csproj` for it proves nothing. **PortAudio has no release newer than 19.7.0 (March 2021)**, so we build from master; the pinned SHA is recorded in `build-native/portaudio-pinned-commit.txt` and stamped into the DLLs themselves via `-DPA_GIT_REVISION`, so `Pa_GetVersionText()` reports `"PortAudio V19.7.0-devel, revision a880212"`. **Do not trust the 19.7.0 in that string — upstream never bumped it, and a five-year-old build reports the identical text.** The revision suffix is the only honest identifier; always stamp it when rebuilding (`cmake -DCMAKE_C_FLAGS=/DPA_GIT_REVISION=<sha>`). **Provenance of the old build, confirmed by Noel 2026-08-12:** the DLL we shipped until then was **his own compile**, made after he inherited Jim's code in early 2026 — which is why it read `-devel` (built from a working tree rather than a packaged release) with `revision unknown` (nobody injected the SHA). **The source he compiled sits at commit `147dd72`, whose own date is 2021-04-01 — essentially the 19.7.0 stable release point.** Note the two dates are different things: he compiled it recently, from source that was already five years stale. **That is not a mistake, it is the trap** — PortAudio's newest *release* is 19.7.0 from March 2021, so anyone doing the conventional right thing and taking the latest stable download lands exactly there, while every Windows backend fix since lives unreleased on master. Hence the current policy above: build from a pinned master commit and stamp the revision. This line claimed Opus 1.5.2 until 2026-08-11 and was wrong — the shipped DLLs are 1.6.1 on **both** x64 and x86. **Verify, do not trust this line:** the DLLs carry no Win32 version resource, but both embed a readable version string, so `opus_get_version_string()` / `Pa_GetVersionText()` — or simply searching the binary for `libopus 1.` / `PortAudio V` — gives the truth in seconds. PortAudio reports "revision unknown", meaning it was built without git revision info; if it is ever rebuilt from a master snapshot, record the snapshot date here the way FlexLib's version is pinned above.
+- **Native deps**: **Opus 1.6.1**, **PortAudio master pinned at `a880212` (2026-08-07)**, **Prism v0.18.1 pinned at `d2998e9281806fe1efd3394971c6e44ac11b9e75` (the tag commit; built 2026-08-21 from a clean tree exactly at the tag)**, **RNNoise v0.1.1 pinned at `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6`** (Sprint 49 Track D, built here with clang-cl and a static C runtime; it has no version string, so identify a copy by the README pin, the PE machine field and the hashes) — under `runtimes/win-x64/native/`. **Prism's `prism_version_string()` has the PortAudio trap in a different coat:** it reports CMake's PROJECT_VERSION, stamped at configure time, so a build made past the tag still reports the tag — the DLL shipped until 2026-08-21 said `0.17.3` while being 46 commits newer (`v0.17.3-46-g9ae0ece`) and exporting functions a genuine 0.17.3 could not have. The string is honest ONLY under the build policy in `runtimes/win-x64/native/README.md` (build exactly at the pinned tag, clean tree); **the pinned SHA here is the record, the string is a convenience.** After the 2026-08-21 swap the string reads `0.18.1` on both arches, consistent with the pin. Prism appears in NO project file — it is P/Invoked from `Radios/Speech/PrismNative.cs` and resolved by `NativeLoader.vb`; grepping `*.csproj` for it proves nothing. **PortAudio has no release newer than 19.7.0 (March 2021)**, so we build from master; the pinned SHA is recorded in `build-native/portaudio-pinned-commit.txt` and stamped into the DLLs themselves via `-DPA_GIT_REVISION`, so `Pa_GetVersionText()` reports `"PortAudio V19.7.0-devel, revision a880212"`. **Do not trust the 19.7.0 in that string — upstream never bumped it, and a five-year-old build reports the identical text.** The revision suffix is the only honest identifier; always stamp it when rebuilding (`cmake -DCMAKE_C_FLAGS=/DPA_GIT_REVISION=<sha>`). **Provenance of the old build, confirmed by Noel 2026-08-12:** the DLL we shipped until then was **his own compile**, made after he inherited Jim's code in early 2026 — which is why it read `-devel` (built from a working tree rather than a packaged release) with `revision unknown` (nobody injected the SHA). **The source he compiled sits at commit `147dd72`, whose own date is 2021-04-01 — essentially the 19.7.0 stable release point.** Note the two dates are different things: he compiled it recently, from source that was already five years stale. **That is not a mistake, it is the trap** — PortAudio's newest *release* is 19.7.0 from March 2021, so anyone doing the conventional right thing and taking the latest stable download lands exactly there, while every Windows backend fix since lives unreleased on master. Hence the current policy above: build from a pinned master commit and stamp the revision. This line claimed Opus 1.5.2 until 2026-08-11 and was wrong — the shipped DLLs are 1.6.1 on **both** x64 and x86. **Verify, do not trust this line:** the DLLs carry no Win32 version resource, but both embed a readable version string, so `opus_get_version_string()` / `Pa_GetVersionText()` — or simply searching the binary for `libopus 1.` / `PortAudio V` — gives the truth in seconds. PortAudio reports "revision unknown", meaning it was built without git revision info; if it is ever rebuilt from a master snapshot, record the snapshot date here the way FlexLib's version is pinned above.
 - **Installer**: NSIS via `install.bat` + `install template.nsi`
 
 ## Project Structure
@@ -154,9 +151,6 @@ The changelog (`docs/CHANGELOG.md`) is **user-facing** — it's read by hams, no
 ```batch
 # Build x64 Release (recommended)
 dotnet build JJFlexRadio.sln -c Release -p:Platform=x64
-
-# Build x86 Release (for older 32-bit systems)
-dotnet build JJFlexRadio.sln -c Release -p:Platform=x86
 
 # Minimal output (recommended for CI/automation)
 dotnet build JJFlexRadio.sln -c Release -p:Platform=x64 --verbosity minimal
@@ -305,23 +299,24 @@ are rendered from one identity block stamped with the exe's own last-write
 time. The zip filename's 4-part version identifies the build exactly.
 
 ### Platforms
-- Primary: x64 (64-bit, recommended)
-- Legacy: x86 (32-bit, for older systems)
+- x64 only. 32-bit (x86) was retired in 4.3 (#1260); every project, solution
+  and script builds x64 alone, and `Radios.Tests` refuses an x86 run outright
 - Framework: `net10.0-windows` only
 
 ### Installer Generation
 Installer runs automatically as post-build step for Release builds. Creates:
 - `Setup JJFlex_[version]_x64.exe` (64-bit installer)
-- `Setup JJFlex_[version]_x86.exe` (32-bit installer)
 
 **Note the name is `JJFlex`, not `JJFlexRadio`.** This doc said `JJFlexRadio_` until
 2026-08-03; a release script globbing the old pattern finds nothing and silently
 ships nothing.
 
 The installer:
-- Auto-detects architecture from build output
-- Installs to correct Program Files folder (64-bit vs 32-bit)
-- Includes architecture suffix in filename
+- Packages the folder MSBuild names as the project's `OutputPath`
+  (`install.bat` asks it; nothing types the framework folder)
+- Installs to the 64-bit Program Files folder
+- Refuses to run on 32-bit Windows, in its first moment, before the welcome
+- Includes the architecture suffix in its filename
 
 ### Self-contained .NET 10 (Sprint 29 Track J onward — 4.2.0+)
 
@@ -330,7 +325,7 @@ The installer:
 `dotnet publish`) drops the .NET runtime alongside the app. This is the
 firm ship shape from 4.2.0 onward — no separate .NET install for users.
 
-Expected output shape per Release build (per arch):
+Expected output shape per Release build:
 - **Raw publish dir:** ~180-190 MB, 364 files
 - **Compressed installer (LZMA solid):** ~50-55 MB
 - Top-level runtime DLLs you should see: `coreclr.dll`, `clrjit.dll`,
@@ -342,7 +337,7 @@ Expected output shape per Release build (per arch):
 
 If the runtime DLLs are missing from publish output, the build is NOT
 self-contained — re-check that the vbproj `<SelfContained>` block is
-intact and that no per-arch override is suppressing it.
+intact and that no per-configuration override is suppressing it.
 
 `generate-deletelist.ps1` (called by `install.bat`) walks the publish
 output to build the NSIS uninstaller's deleteList — every file gets a
@@ -355,13 +350,16 @@ display Home without prompting for a runtime install. The first user
 install is the load-bearing accessibility test.
 
 ### Native DLLs
-Architecture-specific native libraries are in:
-- `runtimes/win-x64/native/` - 64-bit portaudio.dll, libopus.dll
-- `runtimes/win-x86/native/` - 32-bit portaudio.dll, libopus.dll
+The native libraries are in `runtimes/win-x64/native/` (portaudio.dll,
+libopus.dll, prism.dll and the noise engines); there is no 32-bit tree
+since 4.3 (#1260).
 
-`NativeLoader.vb` resolves the correct DLLs at runtime. Self-contained
-publishing leaves the `runtimes/` tree intact, so the per-arch probe
-order works unchanged.
+`NativeLoader.vb` resolves them at runtime, and every engine's default path
+composes from `Radios.NativeRuntimeFolder`, the one place the folder is
+spelled. In a 32-bit process `NativeRuntimeFolder.ProcessCanLoad` traces one
+plain ERROR line and the loader wires nothing, so each engine reports its
+library missing instead of failing with a bare BadImageFormatException.
+Self-contained publishing leaves the `runtimes/` tree intact.
 
 ### Known Warnings (safe to ignore)
 - CA1416 platform compatibility warnings (Windows-only APIs)
@@ -436,7 +434,6 @@ build-installers.bat
 
 # Option 2: Manual clean build
 dotnet clean JJFlexRadio.vbproj -c Release -p:Platform=x64 && dotnet build JJFlexRadio.vbproj -c Release -p:Platform=x64
-dotnet clean JJFlexRadio.vbproj -c Release -p:Platform=x86 && dotnet build JJFlexRadio.vbproj -c Release -p:Platform=x86
 ```
 
 **Verify the version before distributing:**
@@ -468,25 +465,24 @@ powershell -Command "(Get-Item 'bin\x64\Release\net10.0-windows\win-x64\jjflexib
 5. **Create GitHub Release and upload**:
    - Go to GitHub → Releases → "Create a new release"
    - Select your tag, add release notes
-   - Upload the x64 and x86 installer .exe files
+   - Upload the x64 installer .exe file
    - Or use gh CLI:
    ```batch
-   gh release create v4.1.X --repo nromey/JJFlex-NG --title "JJFlexRadio 4.1.X" --notes "Release notes here" "Setup JJFlex_4.1.X_x64.exe" "Setup JJFlex_4.1.X_x86.exe"
+   gh release create v4.1.X --repo nromey/JJFlex-NG --title "JJFlexRadio 4.1.X" --notes "Release notes here" "Setup JJFlex_4.1.X_x64.exe"
    ```
 
    **IMPORTANT gh CLI gotchas:**
    - MUST use `--repo nromey/JJFlex-NG` — gh defaults to `upstream` (KevinSShaffer/JJFlexRadio) otherwise
    - MUST use `--notes` not `--body` (this version of gh)
-   - Upload BOTH x64 and x86 installers in the same command
+   - There is one installer since 4.3 (x64); no x86 installer exists to upload
    - Always push tags to `origin` (nromey), not `upstream` (KevinSShaffer)
 
 ### Local Build Scripts
 
 | Script | Purpose |
 |--------|---------|
-| `build-installers.bat` | Clean build + create both x64/x86 installers |
-| `build-installers.bat x64` | Build x64 installer only |
-| `build-installers.bat x86` | Build x86 installer only |
+| `build-installers.bat` | Clean build + create the x64 installer |
+| `build-installers.bat x64` | The same (`both` is accepted and means x64; `x86` is refused) |
 | `install.bat` | Low-level installer script (called by build-installers.bat) |
 
 ### Nightly Debug Builds (end-of-dev-day to private testers)
@@ -507,7 +503,7 @@ Content flows forward: nightly → stable → public. Nothing skips tiers. See `
    - Confirm exe timestamp is current: `powershell -Command "(Get-Item 'bin\x64\Debug\net10.0-windows\win-x64\jjflexible.exe').LastWriteTime"`
 
 2. Zip the build folder and archive to the NAS historical tree:
-   - **Invariant:** a nightly build IS a Debug build, stamped with the full 4-part version. Release installers go through `build-installers.bat` and land in the same per-version historical tree, just under `installers\` / `x64\` / `x86\` instead of `x64-debug\` — do not conflate Debug and Release subfolders.
+   - **Invariant:** a nightly build IS a Debug build, stamped with the full 4-part version. Release installers go through `build-installers.bat` and land in the same per-version historical tree, just under `installers\` / `x64\` instead of `x64-debug\` (the `x86\` folders of versions before 4.3 stay as history) — do not conflate Debug and Release subfolders.
    - Filename pattern: `JJFlex_<version>_<arch>_debug.zip` (e.g. `JJFlex_4.1.16.1_x64_debug.zip`), mirroring the Release installer naming.
    - Version comes from the exe's `FileVersion`. `build-debug.bat` computes it automatically from `<Version>` in `JJFlexRadio.vbproj` + `git rev-list --count HEAD` + `BUILDNUM_OFFSET`, and passes it to `dotnet build -p:Version=...`. (For manual builds, use the same formula — see `build-installers.bat`.)
    - **NAS (always, every build — history layer):** `build-debug.bat` copies the zip, NOTES, exe, and pdb to `\\nas.macaw-jazz.ts.net\jjflex\historical\<version>\x64-debug\`. Zip + NOTES are timestamped and never overwrite; exe + pdb refresh per version. Full bisectable build history lives here.
@@ -1542,7 +1538,7 @@ As tracks complete, Claude Desktop handles merges and keeps the user informed:
    v0.1.1. The per-channel RNNoise tests, odd-buffer test and measured-latency test now pass on both
    architectures. The obsolete old-provider parity test was retired because it asserted the double
    scaling and undelayed blend; the new real-speech level and Strength-1 tests replace it. **The
-   filtered set can now run on x86 as well as x64.**
+   filtered set can now run on x86 as well as x64.** (History since 4.3: x86 is retired, #1260, and the filter runs on x64 only.)
 
    **`HomeLayoutRestoreTests`, `QuickTypeCommitTests`, `ValueLayerRoutingTests` and `DialogTransmitKeysTests`
    were added 2026-10-21** with the junkbox merge (#410, #520, #778). The iterator lane ran all four on a
@@ -1708,7 +1704,7 @@ As tracks complete, Claude Desktop handles merges and keeps the user informed:
    Keep the briefs, or copy them to `JJFlex-private/planning/agile/` if a
    worktree is being removed.
 4. **Final cleanup phase** (sprint-specific: delete dead code, update docs, etc.)
-5. **Clean build** both x64 and x86, verify installers
+5. **Clean build** x64, verify the installer
 6. **Update Agent.md** with sprint completion status
 7. **Archive sprint plan** to `C:/dev/jjf-private/planning/agile/archive/`
 8. **Create test matrix** at `C:/dev/jjf-private/planning/agile/sprintN-test-matrix.md`

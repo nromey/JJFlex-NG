@@ -53,10 +53,11 @@ public static class UpdaterHttpClient
 }
 
 /// <summary>
-/// Resolves the running platform string ("win-x64" / "win-x86") for use
-/// in manifest entry filtering and the User-Agent header.
+/// The platform string, for manifest entry filtering and the User-Agent
+/// header. JJ Flexible ships win-x64 only since 4.3 (#1260), so there is
+/// no other answer to look up.
 /// </summary>
 public static class UpdaterPlatform
 {
-    public static string Current { get; } = Environment.Is64BitProcess ? "win-x64" : "win-x86";
+    public static string Current { get; } = "win-x64";
 }

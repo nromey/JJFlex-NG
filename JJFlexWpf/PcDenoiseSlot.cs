@@ -1051,7 +1051,7 @@ namespace JJFlexWpf
             _warmSamples = 0; _wasActive = false;
             // Never speak a result for a slot nobody used (Sprint 49 Track E,
             // E5). The constructor's default engine (generation 0) can fail to
-            // build on a machine that cannot run it (every x86 launch until
+            // build on a machine that cannot run it (every 32-bit launch until
             // #739, an install missing rnnoise.dll), and this runs on the first
             // receive buffer whether or not the slot was ever enabled. Held at
             // the source: the failure is NOT marked reported, so if the

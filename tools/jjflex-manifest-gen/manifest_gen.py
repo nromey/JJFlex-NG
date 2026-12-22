@@ -504,7 +504,7 @@ def cli() -> None:
     help="Path to the published JJF release directory.",
 )
 @click.option("--version", required=True, help="Full 4-part version, e.g. 4.2.0.42")
-@click.option("--platform", required=True, help="Target platform, e.g. win-x64 / win-x86")
+@click.option("--platform", required=True, help="Target platform: win-x64 (the only one shipped since 4.3)")
 @click.option(
     "--channel",
     required=True,

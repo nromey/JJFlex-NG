@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Platforms>AnyCPU;x86;x64</Platforms>
+    <Platforms>AnyCPU;x64</Platforms>
     <RootNamespace>HamQTHLookup</RootNamespace>
     <AssemblyName>HamQTHLookup</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>

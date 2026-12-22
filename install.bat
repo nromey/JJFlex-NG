@@ -1,8 +1,12 @@
 @echo off
 REM Robust install.bat
-REM Usage: install.bat <solution_or_project_dir> <Configuration> <TargetName> [x64|x86]
-REM Creates architecture-specific installers with _x64 or _x86 suffix
-REM Optional 4th arg forces architecture (skips auto-detection)
+REM Usage: install.bat <solution_or_project_dir> <Configuration> <TargetName> [x64]
+REM Creates the installer, named with the _x64 suffix. JJ Flexible ships
+REM 64-bit only since 4.3 (#1260); the optional 4th arg is kept so existing
+REM callers still work, and anything other than x64 is refused.
+REM
+REM OUTPUT FOLDER: asked of MSBuild (OutputPath for Release^|x64 or Debug^|x64),
+REM never typed here, so a framework move changes nothing in this file.
 REM
 REM EXIT CODE 11 — the compiled help (JJFlexRadio.chm) is missing or stale, so
 REM   no installer was built. See the HELP GUARD block below; the fix is
@@ -53,28 +57,25 @@ if not exist "install template.nsi" (
 
 echo Generating install.nsi by replacing MYPGM...
 
-REM Detect architecture — use forced arch if provided, otherwise auto-detect
-if /i "%FORCE_ARCH%"=="x86" goto detect_x86
-if /i "%FORCE_ARCH%"=="x64" goto detect_x64
-
-:detect_x64
+REM 64-bit only (#1260): refuse any other architecture outright, rather than
+REM package something nobody built.
 set "ARCH=x64"
-set "OUTDIR=%~1\bin\x64\%cfg%\net10.0-windows\win-x64"
-if not exist "%OUTDIR%\*" set "OUTDIR=%~1\bin\x64\%cfg%\net10.0-windows"
-if not exist "%OUTDIR%\*" set "OUTDIR=%~1\bin\%cfg%\net10.0-windows\win-x64"
-if not exist "%OUTDIR%\*" set "OUTDIR=%~1\bin\%cfg%\net10.0-windows"
-if exist "%OUTDIR%\*" goto detect_done
+if not "%FORCE_ARCH%"=="" if /i not "%FORCE_ARCH%"=="x64" (
+    echo ERROR: JJ Flexible is 64-bit only. install.bat was asked for "%FORCE_ARCH%".
+    exit /b 6
+)
 
-REM If forced to x64 but not found, fail
-if /i "%FORCE_ARCH%"=="x64" goto detect_done
-
-:detect_x86
-set "ARCH=x86"
-set "OUTDIR=%~1\bin\x86\%cfg%\net10.0-windows\win-x86"
-if not exist "%OUTDIR%\*" set "OUTDIR=%~1\bin\x86\%cfg%\net10.0-windows"
-if not exist "%OUTDIR%\*" set "OUTDIR=%~1\bin\%cfg%"
-
-:detect_done
+REM The output folder comes from the project itself. `dotnet msbuild
+REM -getProperty` evaluates the project (about a second) and prints the one
+REM property, e.g. bin\x64\Release\net11.0-windows\win-x64\ .
+set "OUTREL="
+for /f "usebackq delims=" %%o in (`dotnet msbuild "JJFlexRadio.vbproj" -getProperty:OutputPath -p:Configuration^=%cfg% -p:Platform^=x64 -nodeReuse:false 2^>nul`) do set "OUTREL=%%o"
+if "%OUTREL%"=="" (
+    echo ERROR: could not ask MSBuild for JJFlexRadio.vbproj's OutputPath ^(Configuration=%cfg%, Platform=x64^).
+    exit /b 6
+)
+if "%OUTREL:~-1%"=="\" set "OUTREL=%OUTREL:~0,-1%"
+set "OUTDIR=%CD%\%OUTREL%"
 
 echo Using output folder: "%OUTDIR%"
 echo Detected architecture: %ARCH%
@@ -122,13 +123,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0docs\help\help-stamp.p
     exit /b 11
 )
 
-REM Determine Program Files path based on architecture
-if "%ARCH%"=="x64" (
-    set "PROGFILES=$PROGRAMFILES64"
-) else (
-    set "PROGFILES=$PROGRAMFILES"
-)
-
 REM Always package the executable we just built. Infer version for naming installers.
 set "PGM_EXE=%OUTDIR%\%exe%.exe"
 if not exist "%PGM_EXE%" (
@@ -146,10 +140,10 @@ for /f "tokens=1-4 delims=." %%a in ("%VIAPPVER%") do set "VIAPPVER=%%a.%%b.%%c.
 
 REM Generate install.nsi with the resolved names and architecture-specific Program Files
 REM Always use PowerShell for reliable path handling (avoids sed backslash issues)
-powershell -NoProfile -Command "$c = Get-Content 'install template.nsi' -Raw; $c = $c.Replace('MYPGM','%PKG%').Replace('MYEXE','%exe%').Replace('MYVER','%VIAPPVER%').Replace('MYOUTDIR','%OUTDIR%').Replace('MYPROGFILES','%PROGFILES%'); Set-Content -Encoding ASCII 'install.nsi' $c" || (echo PowerShell replace failed & exit /b 5)
+powershell -NoProfile -Command "$c = Get-Content 'install template.nsi' -Raw; $c = $c.Replace('MYPGM','%PKG%').Replace('MYEXE','%exe%').Replace('MYVER','%VIAPPVER%').Replace('MYOUTDIR','%OUTDIR%'); Set-Content -Encoding ASCII 'install.nsi' $c" || (echo PowerShell replace failed & exit /b 5)
 
 REM Sprint 29 Track J: build the deleteList.txt via generate-deletelist.ps1.
-REM Self-contained .NET 10 brings 13 satellite-resource subdirs (cs/, de/, es/,
+REM Self-contained .NET brings 13 satellite-resource subdirs (cs/, de/, es/,
 REM ...) plus runtimes/, help/, Resources/. The legacy approach (top-level
 REM `dir /b` + sed wrap into Delete lines) left every subdirectory dangling at
 REM uninstall time because NSIS Delete silently no-ops on directories. The PS1

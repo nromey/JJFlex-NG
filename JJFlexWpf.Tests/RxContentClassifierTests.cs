@@ -184,7 +184,7 @@ public sealed class RxContentClassifierTests
         Assert.True(allocated >= 0, "no window was held free of collections in three tries");
         double perBlock = sw.Elapsed.TotalMilliseconds * 1000 / (blocks - 20);
         double detector = detectorInWindow.TotalMilliseconds * 1000 / (blocks - 20);
-        _out.WriteLine($"{Environment.Is64BitProcess switch { true => "x64", false => "x86" }}: {perBlock:0.0} µs per 10 ms block in all ({detector:0.0} µs in the detector), {perBlock / 100:0.00} percent of one core, one detector on the mix of both ears");
+        _out.WriteLine($"x64: {perBlock:0.0} µs per 10 ms block in all ({detector:0.0} µs in the detector), {perBlock / 100:0.00} percent of one core, one detector on the mix of both ears");
         Assert.Equal(0, allocated);
         Assert.True(perBlock < 500, $"{perBlock:0} µs per block");
     }

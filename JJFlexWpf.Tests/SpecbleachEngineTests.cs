@@ -18,10 +18,11 @@ namespace JJFlexWpf.Tests;
 
 /// <summary>
 /// NR4 (Sprint 49 Track C): libspecbleach behind <see cref="IDenoiseEngine"/>,
-/// against the DLL actually committed under <c>runtimes\</c> for the RUNNING
-/// process's architecture. Run on x64 and on x86: the parameter block's
-/// layout differs between them, and a wrong layout is a native fault, not a
-/// test failure, once an operator can select the engine.
+/// against the DLL actually committed under <c>runtimes\win-x64\</c>. The
+/// parameter block's layout is pinned field by field, because a wrong layout
+/// is a native fault, not a test failure, once an operator can select the
+/// engine. (Until 4.3 this also ran on x86, whose layout differed; JJ Flexible
+/// is 64-bit only since then, #1260.)
 /// </summary>
 /// <remarks>
 /// <b>Windowless and silent.</b> Frames in, frames out, on an MTA thread
@@ -43,7 +44,7 @@ public sealed class SpecbleachEngineTests
 
     internal static string LibraryPath()
     {
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         return Path.Combine(RepoPaths.RequireRoot(), "runtimes", $"win-{arch}", "native", SpecbleachEngine.LibraryFileName);
     }
 
@@ -73,30 +74,30 @@ public sealed class SpecbleachEngineTests
         // The first load_parameters ran in the constructor and returned true:
         // a refused block leaves the engine unavailable.
         Assert.Equal(1, e.ParameterLoads);
-        _output.WriteLine($"{(Environment.Is64BitProcess ? "x64" : "x86")}: {e.LibraryVersion}, frame {e.LibraryFrameSize}, FFT {e.LibraryFftSize}, latency {e.LatencySamples}, block {SpecbleachEngine.ParametersSize} bytes.");
+        _output.WriteLine($"x64: {e.LibraryVersion}, frame {e.LibraryFrameSize}, FFT {e.LibraryFftSize}, latency {e.LatencySamples}, block {SpecbleachEngine.ParametersSize} bytes.");
     }
 
     [Fact]
     public void TheParameterBlockHasTheHeadersLayoutOnThisArchitecture()
     {
-        bool x64 = Environment.Is64BitProcess;
+        Assert.True(Environment.Is64BitProcess, "JJ Flexible is 64-bit only (#1260)");
         // Hand-counted from include/specbleach_denoiser.h at v0.4.1: four-byte
         // enums and floats, one-byte bools padded to the next four, a pointer
         // padded to its own size.
-        var expected = new (string Field, int X64, int X86)[] {
-            ("LearnNoise", 0, 0), ("ResidualListen", 4, 4), ("ReductionGain", 8, 8),
-            ("SmoothingFactor", 12, 12), ("SmoothingMode", 16, 16), ("DfttStrength", 20, 20),
-            ("WhiteningFactor", 24, 24), ("AdaptiveNoise", 28, 28), ("NoiseEstimationMethod", 32, 32),
-            ("MaskingDepth", 36, 36), ("SuppressionStrength", 40, 40), ("Aggressiveness", 44, 44),
-            ("TonalReductionGain", 48, 48), ("TransientProtectionEnable", 52, 52), ("NoiseProfileScale", 56, 56),
-            ("ReductionCurveBias", 64, 60), ("ReductionCurveEnabled", 72, 64), ("ReductionCurveSize", 76, 68),
-            ("TonalNoiseProfileScale", 80, 72),
+        var expected = new (string Field, int Offset)[] {
+            ("LearnNoise", 0), ("ResidualListen", 4), ("ReductionGain", 8),
+            ("SmoothingFactor", 12), ("SmoothingMode", 16), ("DfttStrength", 20),
+            ("WhiteningFactor", 24), ("AdaptiveNoise", 28), ("NoiseEstimationMethod", 32),
+            ("MaskingDepth", 36), ("SuppressionStrength", 40), ("Aggressiveness", 44),
+            ("TonalReductionGain", 48), ("TransientProtectionEnable", 52), ("NoiseProfileScale", 56),
+            ("ReductionCurveBias", 64), ("ReductionCurveEnabled", 72), ("ReductionCurveSize", 76),
+            ("TonalNoiseProfileScale", 80),
         };
-        foreach (var (field, o64, o86) in expected)
-            Assert.True((x64 ? o64 : o86) == (int)Marshal.OffsetOf<SpecbleachDenoiserParameters>(field),
-                $"{field} sits at {Marshal.OffsetOf<SpecbleachDenoiserParameters>(field)}, expected {(x64 ? o64 : o86)}");
+        foreach (var (field, offset) in expected)
+            Assert.True(offset == (int)Marshal.OffsetOf<SpecbleachDenoiserParameters>(field),
+                $"{field} sits at {Marshal.OffsetOf<SpecbleachDenoiserParameters>(field)}, expected {offset}");
         Assert.Equal(expected.Length, typeof(SpecbleachDenoiserParameters).GetFields().Length);
-        Assert.Equal(x64 ? 88u : 76u, SpecbleachEngine.ParametersSize);
+        Assert.Equal(88u, SpecbleachEngine.ParametersSize);
     }
 
     [Fact]
@@ -340,7 +341,7 @@ public sealed class SpecbleachEngineTests
         for (int pos = 0; pos + Block <= noise.Length; pos += Block, frames++) e.ProcessFrame(noise.AsSpan(pos, Block), output);
         watch.Stop();
         double usPerFrame = watch.Elapsed.TotalMilliseconds * 1000 / frames;
-        _output.WriteLine($"NR4 CPU: {usPerFrame:F1} microseconds per 10 ms frame, {(Environment.Is64BitProcess ? "x64" : "x86")}, one channel ({usPerFrame / 100:F2} percent of real time).");
+        _output.WriteLine($"NR4 CPU: {usPerFrame:F1} microseconds per 10 ms frame, x64, one channel ({usPerFrame / 100:F2} percent of real time).");
         Assert.True(usPerFrame < 10_000, "NR4 is slower than real time on this machine");
     }
 

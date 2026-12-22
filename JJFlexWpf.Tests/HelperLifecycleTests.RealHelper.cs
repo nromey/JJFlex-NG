@@ -59,7 +59,7 @@ public sealed partial class HelperLifecycleTests
     }
 
     private static string DefaultRealHelper() =>
-        Path.Combine(@"C:\dev\jjflex-wdsp-helper\build", (Environment.Is64BitProcess ? "x64" : "x86") + "-Release", "jjflex-wdsp-helper.exe");
+        Path.Combine(@"C:\dev\jjflex-wdsp-helper\build", "x64-Release", "jjflex-wdsp-helper.exe");
 
     private bool NoRealHelper()
     {

@@ -494,7 +494,7 @@ public sealed class PcDenoiseSlotTests
     [Fact]
     public void Real_deepfilter_steady_state_allocation_is_reported()
     {
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         string lib = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-" + arch, "native", DeepFilterNet3Engine.LibraryFileName);
         var made = new ConcurrentBag<DeepFilterNet3Engine>();
         var row = Row("deepfilternet3", DenoiseFamily.Neural, _ => {
@@ -537,7 +537,7 @@ public sealed class PcDenoiseSlotTests
     {
         int builds = 0;
         var made = new ConcurrentBag<DeepFilterNet3Engine>();
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         string lib = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-" + arch, "native", DeepFilterNet3Engine.LibraryFileName);
         var row = Row("deepfilternet3", DenoiseFamily.Neural, _ => {
             Interlocked.Increment(ref builds);
@@ -672,7 +672,7 @@ public sealed class PcDenoiseSlotTests
     [Fact]
     public void Real_native_engines_survive_repeated_background_swaps_and_disconnect()
     {
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         string lib = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-" + arch, "native", DeepFilterNet3Engine.LibraryFileName);
         var made = new ConcurrentBag<DeepFilterNet3Engine>();
         using var buildEntered = new ManualResetEventSlim(); using var buildRelease = new ManualResetEventSlim();

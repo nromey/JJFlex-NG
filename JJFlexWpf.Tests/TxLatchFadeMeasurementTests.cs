@@ -170,14 +170,6 @@ public sealed class TxLatchFadeMeasurementTests
         bool available = rnn.IsAvailable;
         string detail = rnn.UnavailabilityDetail ?? "";
         rnn.Dispose();
-        if (!available && !Environment.Is64BitProcess)
-        {
-            // #739: the RNNoise package ships a 64-bit DLL as its 32-bit one, so
-            // no 32-bit run can render RNNoise. The fade is the same arithmetic on
-            // both architectures; the measurement is the x64 run's.
-            _output.WriteLine("Not measured on x86: RNNoise cannot load here (#739). " + detail);
-            return;
-        }
         Assert.True(available, detail);
         var shortestPerStretch = new List<int>();
         foreach (int start in StretchStarts)

@@ -22,7 +22,7 @@ treats it as one.
 Run from anywhere; it finds the repo root from its own location, or takes
 `-RepoRoot`. Useful arguments:
 
-- `-Config Debug|Release`, `-Platform x64|x86` — which build to test.
+- `-Config Debug|Release`, `-Platform x64` — which build to test.
   Default Debug x64.
 - `-ExePath PATH` — test a specific binary (an installed copy, a staged
   nightly). Pointing it at a missing file is the documented way to prove

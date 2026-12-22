@@ -14,8 +14,7 @@ public sealed class SharedLoaderMoveTests
 {
     public SharedLoaderMoveTests() => NoiseReductionPerChannelTests.AssertWindowless();
 
-    private static string Native(bool other = false) => Path.Combine(RepoPaths.RequireRoot(), "runtimes",
-        Environment.Is64BitProcess ^ other ? "win-x64" : "win-x86", "native");
+    private static string Native() => Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-x64", "native");
 
     /// <summary>A real DLL of this architecture that exports none of the engine's names: our own tag RNNoise build.</summary>
     private static string ForeignDll()
@@ -28,7 +27,8 @@ public sealed class SharedLoaderMoveTests
     [Fact]
     public void DeepFilterNet3_says_a_wrong_architecture_library_would_not_load()
     {
-        string lib = Path.Combine(Native(other: true), DeepFilterNet3Engine.LibraryFileName);
+        using var wrong = new WrongArchitectureDll(Path.Combine(Native(), DeepFilterNet3Engine.LibraryFileName));
+        string lib = wrong.Path;
         using var e = new DeepFilterNet3Engine(libraryPath: lib, modelPath: Path.Combine(Native(), DeepFilterNet3Engine.ModelFileName));
         Assert.False(e.IsAvailable);
         Assert.Equal(Unavailability.InitFailed, e.Unavailability);
@@ -56,7 +56,8 @@ public sealed class SharedLoaderMoveTests
     [Fact]
     public void Specbleach_says_a_wrong_architecture_library_would_not_load()
     {
-        string lib = Path.Combine(Native(other: true), SpecbleachEngine.LibraryFileName);
+        using var wrong = new WrongArchitectureDll(Path.Combine(Native(), SpecbleachEngine.LibraryFileName));
+        string lib = wrong.Path;
         using var e = new SpecbleachEngine(libraryPath: lib);
         Assert.False(e.IsAvailable);
         Assert.Equal(Unavailability.InitFailed, e.Unavailability);
@@ -93,7 +94,8 @@ public sealed class SharedLoaderMoveTests
     {
         // Its C API ends the process on a bad model path, so the model check must
         // come first; a wrong-architecture library proves the load never ran.
-        string lib = Path.Combine(Native(other: true), DeepFilterNet3Engine.LibraryFileName);
+        using var wrong = new WrongArchitectureDll(Path.Combine(Native(), DeepFilterNet3Engine.LibraryFileName));
+        string lib = wrong.Path;
         string missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".tar.gz");
         using var e = new DeepFilterNet3Engine(libraryPath: lib, modelPath: missing);
         Assert.Equal(Unavailability.ModelMissing, e.Unavailability);

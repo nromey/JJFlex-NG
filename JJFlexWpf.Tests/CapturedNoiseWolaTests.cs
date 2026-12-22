@@ -339,7 +339,7 @@ public sealed class CapturedNoiseWolaTests
         for (int pos = 0; pos + Block <= noise.Length; pos += Block, frames++) e.ProcessFrame(noise.AsSpan(pos, Block), output);
         watch.Stop();
         double us = watch.Elapsed.TotalMilliseconds * 1000 / frames;
-        _output.WriteLine($"New captured-noise engine CPU: {us:F1} microseconds per 10 ms frame, {(Environment.Is64BitProcess ? "x64" : "x86")}, one channel.");
+        _output.WriteLine($"New captured-noise engine CPU: {us:F1} microseconds per 10 ms frame, x64, one channel.");
         Assert.True(us < 10_000);
     }
 

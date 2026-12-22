@@ -349,7 +349,7 @@ public sealed class EngineLatencyTests
     public void DeepFilterNet3ReportsTheDelayItHas()
     {
         NoiseReductionPerChannelTests.AssertWindowless();
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         string lib = Path.Combine(RepoPaths.RequireRoot(), "runtimes", $"win-{arch}", "native", DeepFilterNet3Engine.LibraryFileName);
         using var e = new DeepFilterNet3Engine(libraryPath: lib);
         Assert.True(e.IsAvailable, e.UnavailabilityDetail);

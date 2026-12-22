@@ -4,7 +4,7 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>JJFlexWpf</RootNamespace>
     <AssemblyName>JJFlexWpf</AssemblyName>
-    <Platforms>AnyCPU;x64;x86</Platforms>
+    <Platforms>AnyCPU;x64</Platforms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>2.3.0</Version>

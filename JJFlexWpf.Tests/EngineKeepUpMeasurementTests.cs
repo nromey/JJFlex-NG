@@ -54,7 +54,7 @@ public sealed class EngineKeepUpMeasurementTests
             _out.WriteLine("NOT RUN: set JJFLEX_KEEPUP_MEASURE=1 to measure (about three minutes), or to local or helper for half.");
             return;
         }
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         string native = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-" + arch, "native");
         string? helperPath = HelperLifecycleTests.RealHelper();
         _out.WriteLine($"Machine: {Environment.ProcessorCount} logical processors, {arch}. Helper: {helperPath ?? "not built here"}.");

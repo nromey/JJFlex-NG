@@ -150,7 +150,7 @@ public sealed class RecordedQsoTransportTests : IDisposable
             NativeLibrary.SetDllImportResolver(typeof(RecordedQsoFlacDecoder).Assembly, (name, _, _) =>
             {
                 if (!name.Equals("libFLAC.dll", StringComparison.OrdinalIgnoreCase)) return IntPtr.Zero;
-                string arch = Environment.Is64BitProcess ? "win-x64" : "win-x86";
+                string arch = "win-x64";
                 string path = Path.Combine(AppContext.BaseDirectory, "runtimes", arch, "native", "libFLAC.dll");
                 if (!File.Exists(path))
                     path = Path.GetFullPath(Path.Combine(RepoPaths.RequireRoot(), "runtimes", arch, "native", "libFLAC.dll"));
@@ -345,7 +345,7 @@ public sealed class RecordedQsoTransportTests : IDisposable
             NativeLibrary.SetDllImportResolver(typeof(POpusCodec.OpusDecoder).Assembly, (name, _, _) =>
             {
                 if (!name.Contains("opus", StringComparison.OrdinalIgnoreCase)) return IntPtr.Zero;
-                string arch = Environment.Is64BitProcess ? "win-x64" : "win-x86";
+                string arch = "win-x64";
                 string path = Path.Combine(AppContext.BaseDirectory, "runtimes", arch, "native", "libopus.dll");
                 if (!File.Exists(path))
                     path = Path.GetFullPath(Path.Combine(RepoPaths.RequireRoot(), "runtimes", arch, "native", "libopus.dll"));

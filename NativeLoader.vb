@@ -3,8 +3,9 @@ Imports System.Reflection
 Imports System.Runtime.InteropServices
 
 ''' <summary>
-''' Resolves native library paths based on processor architecture.
-''' Loads native DLLs from runtimes\win-x86 or win-x64\native folder.
+''' Resolves native library paths. Loads native DLLs from the
+''' runtimes\win-x64\native folder: JJ Flexible ships 64-bit only since 4.3
+''' (#1260), so there is one folder, spelled once in Radios.NativeRuntimeFolder.
 ''' </summary>
 Public Module NativeLoader
     Private _initialized As Boolean = False
@@ -17,6 +18,15 @@ Public Module NativeLoader
         If _initialized Then Return
 
         Try
+            ' 64-bit only (#1260). A 32-bit process cannot load one library in
+            ' runtimes\win-x64\native, so say so once, plainly, in the trace,
+            ' and wire nothing: every engine then reports its library missing
+            ' rather than each failing with a bare BadImageFormatException.
+            If Not Radios.NativeRuntimeFolder.ProcessCanLoad("NativeLoader") Then
+                _initialized = True
+                Return
+            End If
+
             ' Set resolver for PortAudioSharp assembly
             NativeLibrary.SetDllImportResolver(
                 GetType(PortAudioSharp.PortAudio).Assembly,
@@ -29,7 +39,7 @@ Public Module NativeLoader
 
             ' Set resolver for the Radios assembly, which is where PrismNative's
             ' DllImports live. SetDllImportResolver is PER ASSEMBLY: without
-            ' this, prism.dll is never looked for in runtimes\win-{arch}\native
+            ' this, prism.dll is never looked for in runtimes\win-x64\native
             ' at all, the default probe fails, and speech silently does not come
             ' up. Registering the two audio assemblies and forgetting this one
             ' is exactly the kind of gap that reads as "Prism does not work".
@@ -90,9 +100,7 @@ Public Module NativeLoader
     ''' (v0.1.1, shared with its voice detector). #1019, Sprint 49 Track S.
     ''' </summary>
     Private Function LocateRnnoise(fileName As String) As String
-        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
-        Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
-                                       MappedFileName(fileName))
+        Dim p As String = Radios.NativeRuntimeFolder.AppFile(MappedFileName(fileName))
         Return If(File.Exists(p), p, Nothing)
     End Function
 
@@ -116,13 +124,12 @@ Public Module NativeLoader
             assembly As Assembly,
             searchPath As DllImportSearchPath?) As IntPtr
 
-        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
         Dim basePath As String = AppContext.BaseDirectory
 
         Dim mappedName As String = MappedFileName(libraryName)
 
-        ' Try architecture-specific runtimes folder first
-        Dim runtimePath As String = Path.Combine(basePath, "runtimes", $"win-{arch}", "native", mappedName)
+        ' Try the runtimes folder first
+        Dim runtimePath As String = Radios.NativeRuntimeFolder.AppFile(mappedName)
         If File.Exists(runtimePath) Then
             Dim handle As IntPtr
             If NativeLibrary.TryLoad(runtimePath, handle) Then
@@ -147,8 +154,8 @@ Public Module NativeLoader
             If NativeLibrary.TryLoad(legacyPath, legacyHandle) Then
                 JJTrace.Tracing.TraceLine(
                     "NativeLoader: WARNING — loaded " & mappedName &
-                    " from the app directory, NOT runtimes\win-" & arch &
-                    "\native. The expected library is missing or failed to " &
+                    " from the app directory, NOT " & Radios.NativeRuntimeFolder.App &
+                    ". The expected library is missing or failed to " &
                     "load, so the version in use is unverified.",
                     TraceLevel.Error)
                 Return legacyHandle
@@ -196,41 +203,35 @@ Public Module NativeLoader
     End Function
 
     ''' <summary>
-    ''' Absolute path of this architecture's deepfilter.dll, or Nothing when it
+    ''' Absolute path of the shipped deepfilter.dll, or Nothing when it
     ''' is not there. No app-directory fallback: the library is new, so there
     ''' is no legacy location to honour, and a stray copy elsewhere is exactly
     ''' what must not be loaded.
     ''' </summary>
     Private Function LocateDeepFilter() As String
-        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
-        Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
-                                       MappedFileName("deepfilter.dll"))
+        Dim p As String = Radios.NativeRuntimeFolder.AppFile(MappedFileName("deepfilter.dll"))
         Return If(File.Exists(p), p, Nothing)
     End Function
 
     ''' <summary>
-    ''' Absolute path of this architecture's specbleach.dll, or Nothing when it
+    ''' Absolute path of the shipped specbleach.dll, or Nothing when it
     ''' is not there. No app-directory fallback, for the reason on
     ''' <see cref="LocateDeepFilter"/>: the library is new, and a stray copy
     ''' elsewhere (an older build linking a GPL FFT, say) is exactly what must
     ''' not be loaded.
     ''' </summary>
     Private Function LocateSpecbleach() As String
-        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
-        Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
-                                       MappedFileName("specbleach.dll"))
+        Dim p As String = Radios.NativeRuntimeFolder.AppFile(MappedFileName("specbleach.dll"))
         Return If(File.Exists(p), p, Nothing)
     End Function
 
     ''' <summary>
-    ''' Absolute path of this architecture's WDSP helper, or Nothing when it is
+    ''' Absolute path of the shipped WDSP helper, or Nothing when it is
     ''' not there. No app-directory fallback, for the same reason as
     ''' LocateDeepFilter: a stray copy elsewhere is exactly what must not run.
     ''' </summary>
     Private Function LocateWdspHelper() As String
-        Dim arch As String = If(Environment.Is64BitProcess, "x64", "x86")
-        Dim p As String = Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
-                                       JJFlexWpf.WdspHelperEngine.HelperFileName)
+        Dim p As String = Radios.NativeRuntimeFolder.AppFile(JJFlexWpf.WdspHelperEngine.HelperFileName)
         Return If(File.Exists(p), p, Nothing)
     End Function
 End Module

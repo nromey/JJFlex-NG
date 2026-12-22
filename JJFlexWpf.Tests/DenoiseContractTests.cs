@@ -81,7 +81,7 @@ public sealed class DenoiseContractTests
     [Fact]
     public void Dfn_settings_are_pending_until_the_audio_frame_boundary()
     {
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         string lib = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-" + arch, "native", DeepFilterNet3Engine.LibraryFileName);
         using var engine = new DeepFilterNet3Engine(9, lib);
         Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);

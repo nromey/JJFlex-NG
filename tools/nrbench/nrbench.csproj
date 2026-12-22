@@ -37,6 +37,8 @@
     <Compile Include="..\..\Radios\NoiseFloor.cs" Link="src\NoiseFloor.cs" />
     <Compile Include="..\..\JJFlexWpf\IDenoiseEngine.cs" Link="src\IDenoiseEngine.cs" />
     <Compile Include="..\..\JJFlexWpf\RnnoiseEngine.cs" Link="src\RnnoiseEngine.cs" />
+    <!-- 4.3 (#1260): the engines' default paths compose from the one native folder. -->
+    <Compile Include="..\..\Radios\NativeRuntimeFolder.cs" Link="src\NativeRuntimeFolder.cs" />
     <!-- #1019: every RNNoise model loads through the one shared loader. -->
     <Compile Include="..\..\JJFlexWpf\NativeEngineLibrary.cs" Link="src\NativeEngineLibrary.cs" />
     <Compile Include="..\..\JJFlexWpf\DeepFilterNet3Engine.cs" Link="src\DeepFilterNet3Engine.cs" />
@@ -58,6 +60,5 @@
   <ItemGroup>
     <!-- #1019: every RNNoise model's library, so the bench can run all three. -->
     <Content Include="..\..\runtimes\win-x64\native\rnnoise.dll;..\..\runtimes\win-x64\native\rnnoise.COPYING.txt;..\..\runtimes\win-x64\native\rnnoise_v02.dll;..\..\runtimes\win-x64\native\rnnoise_v02.COPYING.txt;..\..\runtimes\win-x64\native\rnnoise_vad011.dll;..\..\runtimes\win-x64\native\rnnoise_vad011.COPYING.txt" Link="runtimes\win-x64\native\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\..\runtimes\win-x86\native\rnnoise.dll;..\..\runtimes\win-x86\native\rnnoise.COPYING.txt;..\..\runtimes\win-x86\native\rnnoise_v02.dll;..\..\runtimes\win-x86\native\rnnoise_v02.COPYING.txt;..\..\runtimes\win-x86\native\rnnoise_vad011.dll;..\..\runtimes\win-x86\native\rnnoise_vad011.COPYING.txt" Link="runtimes\win-x86\native\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
