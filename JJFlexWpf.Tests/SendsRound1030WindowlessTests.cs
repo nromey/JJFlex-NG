@@ -405,7 +405,7 @@ public sealed class SendsRound1030WindowlessTests : IDisposable
     private static void HeldFor(PttSafetyController ctl, int seconds)
     {
         var clock = (LockTimeoutClock)typeof(PttSafetyController).GetField("_lockClock", Private)!.GetValue(ctl)!;
-        clock.Start(Environment.TickCount64 - seconds * 1000L);
+        clock.Start(ctl.TransmitClockMs() - seconds * 1000L);   // the lock reads this clock (#1271)
     }
 
     private static void Tick(PttSafetyController ctl) =>

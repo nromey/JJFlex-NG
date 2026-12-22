@@ -6688,6 +6688,12 @@ public partial class MainWindow : UserControl
             // nothing again until the hold filter confirms a real release.
             _pttController.HoldEndedByApp = LatchAppEndedHold;
 
+            // Every transmit limit is checked the moment Windows wakes from
+            // sleep (#1271, repair round 1): on .NET 11 the limits' timers do
+            // not count time asleep. Idempotent, so a controller kept live
+            // across a power-on is not subscribed twice.
+            _pttController.WatchSystemResume();
+
             // Wire license-aware TX lockout (Sprint 17 Track C)
             _pttController.CanTransmitHereCheck = () =>
                 _freqOutHandlers?.CanTransmitHere() ?? true;
