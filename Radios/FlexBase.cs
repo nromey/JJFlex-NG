@@ -12405,12 +12405,10 @@ namespace Radios
                 }
             }
         }
-        // Sprint 49 Track E: public and gated like its switch (see SpectralNoiseReductionLevel).
-        public int NoiseReductionFilterLevel
-        {
-            get { return theRadio?.ActiveSlice?.NRFLevel ?? 0; }
-            set { if (RefuseCapabilityWrite(RadioCapability.NoiseReductionFilter)) return; if (HasActiveSlice) { NoteOperatorChangedRadioSetting("NoiseReductionFilterLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRFLevel = value; }), "NRFLevel"); } }
-        }
+        // FlexLib 4.3.19 removed Slice.NRFLevel: NR Filter has an on switch and a
+        // window length (nrf_wlen) only, so the NoiseReductionFilterLevel property
+        // that read and wrote it is gone with it. Whether nrf_wlen becomes a
+        // control is Noel's to decide; nothing here offers it.
 
         // Neural noise reduction (RNN) - toggle only
         public OffOnValues NeuralNoiseReduction
@@ -12496,9 +12494,19 @@ namespace Radios
         public const int AGCThresholdIncrement = 5;
         public int AGCThreshold
         {
-            get { return theRadio?.ActiveSlice?.AGCThreshold ?? 0; }
-            set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("AGCThreshold"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.AGCThreshold = value; })); } }
+            get { return (int)(theRadio?.ActiveSlice?.AGCThreshold ?? 0u); }
+            set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("AGCThreshold"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.AGCThreshold = AgcThresholdForFlexLib(value); })); } }
         }
+
+        /// <summary>
+        /// FlexLib 4.3.19 made <c>Slice.AGCThreshold</c> a uint and clamps it only
+        /// above (to 100); 4.2.20's int setter also clamped below at 0. Clamp to the
+        /// field's range BEFORE the cast, so a value under 0 cannot wrap to a huge
+        /// uint and land on 100. FlexLib's getter and status parse keep it 0 to 100,
+        /// so the reverse cast to int cannot wrap.
+        /// </summary>
+        internal static uint AgcThresholdForFlexLib(int value) =>
+            (uint)Math.Clamp(value, AGCThresholdMin, AGCThresholdMax);
 
         /// <summary>
         /// The fixed receive gain the radio applies while AGC is OFF (FlexLib
@@ -12560,7 +12568,7 @@ namespace Radios
             bool offNow = AgcFieldIsOffLevel(slice.AGCMode);
             if (offNow != offLevel)
             {
-                string sentence = AgcFieldSentence(offNow, offNow ? slice.AGCOffLevel : slice.AGCThreshold);
+                string sentence = AgcFieldSentence(offNow, offNow ? slice.AGCOffLevel : (int)slice.AGCThreshold);
                 Tracing.TraceLine(
                     $"WriteAgcField: refused {(offLevel ? "off gain" : "threshold")} {value}, AGC is now {slice.AGCMode}; said \"{sentence}\"",
                     TraceLevel.Info);
@@ -12570,7 +12578,7 @@ namespace Radios
                 return;
             }
             if (offLevel) slice.AGCOffLevel = value;
-            else slice.AGCThreshold = value;
+            else slice.AGCThreshold = AgcThresholdForFlexLib(value);
         }
 
         /// <summary>The AGC field's current label and value, as the field itself says them: "AGC Threshold 65".</summary>

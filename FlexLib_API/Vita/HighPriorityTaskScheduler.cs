@@ -11,6 +11,7 @@
 // */
 // ****************************************************************************
 
+using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -28,14 +29,24 @@ public sealed class HighPriorityTaskScheduler : TaskScheduler
     [DllImport("avrt.dll", SetLastError = true)]
     private static extern bool AvRevertMmThreadCharacteristics(nint avrtHandle);
 
+#if NET462
+    private const bool IsWindowsPlatform = true;
+#else
+    private static readonly bool IsWindowsPlatform = OperatingSystem.IsWindows();
+#endif
+
     protected override IEnumerable<Task>? GetScheduledTasks() => null;
 
     protected override void QueueTask(Task task)
     {
         var thread = new Thread(() =>
         {
-            uint taskIndex = 0;
-            var handle = AvSetMmThreadCharacteristicsW("Pro Audio", ref taskIndex);
+            nint handle = 0;
+            if (IsWindowsPlatform)
+            {
+                uint taskIndex = 0;
+                handle = AvSetMmThreadCharacteristicsW("Pro Audio", ref taskIndex);
+            }
             try
             {
                 TryExecuteTask(task);

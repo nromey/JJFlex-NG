@@ -75,12 +75,12 @@ public class API
                 
             _initialized = true;
 
-            var logEnableFile = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) +
-                                @"\FlexRadio Systems\log_discovery.txt";
+            var logEnableFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                                "FlexRadio Systems", "log_discovery.txt");
             _logDiscovery = File.Exists(logEnableFile);
 
-            logEnableFile = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) +
-                            @"\FlexRadio Systems\log_disconnect.txt";
+            logEnableFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                            "FlexRadio Systems", "log_disconnect.txt");
             _logDisconnect = File.Exists(logEnableFile);
 
             LogDiscovery("API::Init()");
@@ -125,7 +125,8 @@ public class API
 
     private static ImmutableList<string> ProcessFilterFile()
     {
-        var devFile = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + @"\FlexRadio Systems\filter.txt";
+        var devFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "FlexRadio Systems", "filter.txt");
         if (!File.Exists(devFile)) 
             return ImmutableList<string>.Empty;
 
@@ -272,7 +273,28 @@ public class API
     private static void OnRadioAddedEventHandler(Radio radio)
     {
         LogDiscovery($"7 API::OnRadioAddedEventHandler({radio})");
-        RadioAdded?.Invoke(radio);
+
+        // Local copy, so a subscriber leaving on another thread can't null it under us.
+        RadioAddedEventHandler radioAdded = RadioAdded;
+        if (radioAdded == null)
+            return;
+
+        // Each subscriber gets its own catch: a multicast invoke stops at the first subscriber
+        // that throws and hides the radio from the rest. A subscriber that throws does not get
+        // this radio until it goes quiet for RADIOLIST_TIMEOUT_SECONDS or the app restarts, so
+        // the log line is the record of it.
+        foreach (RadioAddedEventHandler handler in radioAdded.GetInvocationList())
+        {
+            try
+            {
+                handler(radio);
+            }
+            catch (Exception ex)
+            {
+                Trace.WriteLine($"API: RadioAdded subscriber {handler.Method.DeclaringType}.{handler.Method.Name} " +
+                    $"failed for {radio}: {ex}");
+            }
+        }
     }
 
     public delegate void RadioRemovedEventHandler(Radio radio);
@@ -310,15 +332,19 @@ public class API
             radio.Disconnect();
     }
         
-    private static readonly string DisconnectLogPathName = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
-                                                           + @"\FlexRadio Systems\LogFiles\SSDR_Disconnect.log";
-    private static readonly string DiscoveryLogPathName = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
-                                                          + @"\FlexRadio Systems\LogFiles\SSDR_Discovery.log";
+    private static readonly string DisconnectLogPathName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                                                           "FlexRadio Systems", "LogFiles", "SSDR_Disconnect.log");
+    private static readonly string DiscoveryLogPathName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                                                          "FlexRadio Systems", "LogFiles", "SSDR_Discovery.log");
 
     private static void LogToFile(string pathName, string msg)
     {
         try
         {
+            var logDirectory = Path.GetDirectoryName(pathName);
+            if (!string.IsNullOrEmpty(logDirectory))
+                Directory.CreateDirectory(logDirectory);
+
             using var writer = new StreamWriter(pathName, true);
             var line = $"{DateTime.Now.ToShortDateString()} {DateTime.Now:HH:mm:ss} {AppDomain.CurrentDomain.FriendlyName} {msg}";
             writer.WriteLine(line);

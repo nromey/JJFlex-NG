@@ -7,8 +7,10 @@ using Xunit;
 namespace Radios.Tests;
 
 /// <summary>
-/// Sprint 49 Track E follow-up, item A (#1012, ruled S5 and S12): the carried
-/// FlexLib patch in <c>Slice.StatusUpdate</c> (MIGRATION.md item 34). The radio
+/// Sprint 49 Track E follow-up, item A (#1012, ruled S5 and S12): the levels
+/// once parsed by the carried FlexLib patch in <c>Slice.StatusUpdate</c>
+/// (MIGRATION.md item 34), parsed by FlexLib itself from 4.3.19, which retired
+/// the patch; these behaviour tests now pin the vendor's own cases. The radio
 /// reports Legacy NR's, Legacy Auto-Notch's and Spectral NR's levels as
 /// <c>nrl_level</c>, <c>anfl_level</c> and <c>nrs_level</c>; stock FlexLib
 /// dropped all three, so the app spoke a held intent ("Legacy NR, level 1")
@@ -50,8 +52,9 @@ public sealed class SliceNoiseLevelStatusTests : IDisposable
         Assert.Contains(property, raised);
         Assert.Equal(before, c.F.Vendor.Transport.Commands.Count);
 
-        // Out of FlexLib's 0 to 100 range, or not a number: ignored, as the neighbouring nr_level case does.
-        c.F.Vendor.Status($"slice {slice.Index} {key}=101");
+        // Not a number: ignored. (Item 34's own cases also ignored a value
+        // outside 0 to 100; FlexLib 4.3.19's accept any whole number, and the
+        // noise surfaces clamp what they read to the level's range.)
         c.F.Vendor.Status($"slice {slice.Index} {key}=loud");
         Assert.Equal(37, Level(slice, property));
         Assert.Equal(before, c.F.Vendor.Transport.Commands.Count);
@@ -74,13 +77,16 @@ public sealed class SliceNoiseLevelStatusTests : IDisposable
     }
 
     [Fact]
-    public void NR_Filters_level_is_still_not_parsed_because_the_radio_does_not_report_it()
+    public void NR_Filter_has_no_level_in_FlexLib_and_a_stray_report_of_one_sends_nothing()
     {
-        // Positive control for the scope of the ruling: only the three cases.
-        // A FLEX-8600 answers nrf_level "Bad field"; a stray one stays unparsed.
+        // FlexLib 4.3.19 removed Slice.NRFLevel (NR Filter has an on switch and
+        // a window length only). A FLEX-8600 on 4.2.x answered nrf_level "Bad
+        // field"; a stray report of one is ignored and writes nothing back.
+        Assert.Null(typeof(Slice).GetProperty("NRFLevel"));
         using var c = new ListenbackRoundTwoTests.RadioCase();
+        int before = c.F.Vendor.Transport.Commands.Count;
         c.F.Vendor.Status($"slice {c.Tx.Index} nrf_level=60");
-        Assert.Equal(0, c.Tx.NRFLevel);
+        Assert.Equal(before, c.F.Vendor.Transport.Commands.Count);
     }
 
     private static int Level(Slice slice, string property) => property switch

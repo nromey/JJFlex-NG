@@ -16,16 +16,15 @@ namespace Radios
     /// patch in <c>Slice.StatusUpdate</c> (MIGRATION.md item 34, ruled S5) does,
     /// so the noise catalog now reads those three from the radio like any
     /// other level (ruled S12, 2026-11-11: on connect they follow the radio).
-    /// Only <see cref="NoiseReductionFilter"/> is still held: the radio does not
-    /// report <c>nrf_level</c> at all. The other three members stay because the
-    /// write path below is general and its tests pin FlexLib's setters for all
-    /// four.
+    /// NR Filter's level (<c>nrf_level</c>), the one the radio never reported,
+    /// was the last held level; FlexLib 4.3.19 removed it (<c>Slice.NRFLevel</c>),
+    /// so its member is gone. The other three members stay because the write
+    /// path below is general and its tests pin FlexLib's setters for all three.
     /// </summary>
     public enum HeldNoiseLevel
     {
         LegacyNoiseReduction,
         SpectralNoiseReduction,
-        NoiseReductionFilter,
         LegacyAutoNotch,
     }
 
@@ -65,7 +64,6 @@ namespace Radios
         {
             HeldNoiseLevel.LegacyNoiseReduction => "lms_nr_level",
             HeldNoiseLevel.SpectralNoiseReduction => "speex_nr_level",
-            HeldNoiseLevel.NoiseReductionFilter => "nrf_level",
             HeldNoiseLevel.LegacyAutoNotch => "lms_anf_level",
             _ => throw new ArgumentOutOfRangeException(nameof(which)),
         };
@@ -86,7 +84,6 @@ namespace Radios
         {
             HeldNoiseLevel.LegacyNoiseReduction => slice.NRL_Level,
             HeldNoiseLevel.SpectralNoiseReduction => slice.NRSLevel,
-            HeldNoiseLevel.NoiseReductionFilter => slice.NRFLevel,
             _ => slice.ANFL_Level,
         };
 
@@ -96,7 +93,6 @@ namespace Radios
             {
                 case HeldNoiseLevel.LegacyNoiseReduction: slice.NRL_Level = value; break;
                 case HeldNoiseLevel.SpectralNoiseReduction: slice.NRSLevel = value; break;
-                case HeldNoiseLevel.NoiseReductionFilter: slice.NRFLevel = value; break;
                 default: slice.ANFL_Level = value; break;
             }
         }
@@ -104,20 +100,18 @@ namespace Radios
         /// <summary>
         /// Write a held noise level to the active slice so that it reaches the
         /// radio whatever FlexLib's cache says. Gated as the ordinary setter is
-        /// (Spectral NR and NR Filter on the model and licence; Legacy NR and
+        /// (Spectral NR on the model and licence; Legacy NR and
         /// Legacy Auto-Notch were measured ungated, #746). Queued like every
         /// other slice write; the trace names the command that went out.
         /// </summary>
         public void WriteHeldNoiseLevel(HeldNoiseLevel which, int value)
         {
             if (which == HeldNoiseLevel.SpectralNoiseReduction && RefuseCapabilityWrite(RadioCapability.NoiseReductionSpectral)) return;
-            if (which == HeldNoiseLevel.NoiseReductionFilter && RefuseCapabilityWrite(RadioCapability.NoiseReductionFilter)) return;
             if (!HasActiveSlice) return;
             NoteOperatorChangedRadioSetting(which switch
             {
                 HeldNoiseLevel.LegacyNoiseReduction => "NoiseReductionLegacyLevel",
                 HeldNoiseLevel.SpectralNoiseReduction => "SpectralNoiseReductionLevel",
-                HeldNoiseLevel.NoiseReductionFilter => "NoiseReductionFilterLevel",
                 _ => "AutoNotchLegacyLevel",
             });
             q.Enqueue((FunctionDel)(() =>

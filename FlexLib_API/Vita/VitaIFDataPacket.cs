@@ -66,7 +66,10 @@ namespace Flex.Smoothlake.Vita
             {
                 // swap endianess on the bytes
                 // for each sample if we are dealing with DAX audio.
+                // Rate variants are payload-identical; only the class rate bits differ.
                 case VitaFlex.SL_VITA_IF_NARROW_CLASS:
+                case VitaFlex.SL_VITA_IF_NARROW_CLASS_48kHz:
+                case VitaFlex.SL_VITA_IF_NARROW_CLASS_96kHz:
                 {
                     var floatCount = payloadBytes / sizeof(float);
                     payload = EnsurePayloadSize(reusablePayload, floatCount);
@@ -85,6 +88,8 @@ namespace Flex.Smoothlake.Vita
                     break;
                 }
                 case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS:
+                case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_48kHz:
+                case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_96kHz:
                 {
                     // Int16 Mono Samples — merge network-to-host, int16-to-float, and mono-to-stereo in one pass
                     var sampleCount = payloadBytes / sizeof(short);

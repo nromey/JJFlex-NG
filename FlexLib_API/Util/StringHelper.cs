@@ -135,11 +135,15 @@ public class StringHelper
 
         // ^ matches characters that are NOT in the set
         // alphanumeric, periods, commas, forwards shashes, dash
+        if (input == null) return string.Empty;
+
         return Regex.Replace(input, @"[^a-zA-Z0-9\.,/-]", string.Empty);
     }
 
     public static string SanitizeInvalidRadioChars(string input)
     {
+        if (input == null) return string.Empty;
+
         return Regex.Replace(input, "[\\*#@!%^&.,;:?\")(+=`'~<>|\\[{}]+", string.Empty);
     }
 

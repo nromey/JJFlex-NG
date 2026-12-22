@@ -25,8 +25,12 @@ namespace Flex.Smoothlake.Vita
         public const ushort SL_VITA_FFT_CLASS = 0x8003;
         public const ushort SL_VITA_WATERFALL_CLASS = 0x8004;
         public const ushort SL_VITA_OPUS_CLASS = 0x8005;
-        public const ushort SL_VITA_IF_NARROW_CLASS = 0x03E3;
-        public const ushort SL_VITA_IF_NARROW_REDUCED_BW_CLASS = 0x0123;
+        public const ushort SL_VITA_IF_NARROW_CLASS = 0x03E3;            // float, 24 kHz, 32-bit (alias: SL_VITA_IF_NARROW_CLASS_24kHz)
+        public const ushort SL_VITA_IF_NARROW_CLASS_48kHz = 0x03E4;      // float, 48 kHz, 32-bit
+        public const ushort SL_VITA_IF_NARROW_CLASS_96kHz = 0x03E5;      // float, 96 kHz, 32-bit
+        public const ushort SL_VITA_IF_NARROW_REDUCED_BW_CLASS = 0x0123;       // int16, 24 kHz (alias: SL_VITA_IF_NARROW_REDUCED_BW_CLASS_24kHz)
+        public const ushort SL_VITA_IF_NARROW_REDUCED_BW_CLASS_48kHz = 0x0124; // int16, 48 kHz
+        public const ushort SL_VITA_IF_NARROW_REDUCED_BW_CLASS_96kHz = 0x0125; // int16, 96 kHz
         public const ushort SL_VITA_IF_WIDE_CLASS_24kHz = 0x02E3;
         public const ushort SL_VITA_IF_WIDE_CLASS_48kHz = 0x02E4;
         public const ushort SL_VITA_IF_WIDE_CLASS_96kHz = 0x02E5;

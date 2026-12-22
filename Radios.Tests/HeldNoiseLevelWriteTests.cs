@@ -25,7 +25,6 @@ namespace Radios.Tests
         [Theory]
         [InlineData(HeldNoiseLevel.LegacyNoiseReduction, "lms_nr_level")]
         [InlineData(HeldNoiseLevel.SpectralNoiseReduction, "speex_nr_level")]
-        [InlineData(HeldNoiseLevel.NoiseReductionFilter, "nrf_level")]
         [InlineData(HeldNoiseLevel.LegacyAutoNotch, "lms_anf_level")]
         public void A_held_level_equal_to_FlexLibs_cache_is_sent_directly_and_any_other_goes_through_its_setter(HeldNoiseLevel which, string key)
         {
@@ -41,7 +40,6 @@ namespace Radios.Tests
         [Theory]
         [InlineData(HeldNoiseLevel.LegacyNoiseReduction, "public int NRL_Level", "_nrl_level")]
         [InlineData(HeldNoiseLevel.SpectralNoiseReduction, "public int NRSLevel", "_nrs_level")]
-        [InlineData(HeldNoiseLevel.NoiseReductionFilter, "public int NRFLevel", "_nrf_level")]
         [InlineData(HeldNoiseLevel.LegacyAutoNotch, "public int ANFL_Level", "_anfl_level")]
         public void The_direct_command_is_the_one_FlexLibs_own_setter_sends_and_its_setter_drops_an_equal_value(
             HeldNoiseLevel which, string property, string field)

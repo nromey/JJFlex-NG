@@ -182,6 +182,24 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        private bool _isTuneTxSuppressEnabled;
+        /// <summary>
+        /// When true, the radio turns off the TX1, TX2 and TX3 RCA outputs on this band
+        /// while TUNE is active and restores them when TUNE ends.
+        /// </summary>
+        public bool IsTuneTxSuppressEnabled
+        {
+            get { return _isTuneTxSuppressEnabled; }
+            set
+            {
+                if (_isTuneTxSuppressEnabled == value) return;
+
+                _isTuneTxSuppressEnabled = value;
+                _radio.SendCommand($"interlock bandset {BandId} tune_tx_suppress={Convert.ToByte(_isTuneTxSuppressEnabled)}");
+                RaisePropertyChanged(() => IsTuneTxSuppressEnabled);
+            }
+        }
+
         public void ParseStatusKeyValuePairs(List<string> keyValuePairs)
         {
 
@@ -358,6 +376,21 @@ namespace Flex.Smoothlake.FlexLib
 
                             _isRcaTx3Enabled = Convert.ToBoolean(temp);
                             RaisePropertyChanged(() => IsRcaTx3Enabled);
+                        }
+                        break;
+
+                    case "tune_tx_suppress":
+                        {
+                            byte temp;
+                            bool b = byte.TryParse(value, out temp);
+                            if (!b || temp > 1)
+                            {
+                                Debug.WriteLine("ParseInterlockStatus - tune_tx_suppress: Invalid value (" + value + ")");
+                                continue;
+                            }
+
+                            _isTuneTxSuppressEnabled = Convert.ToBoolean(temp);
+                            RaisePropertyChanged(() => IsTuneTxSuppressEnabled);
                         }
                         break;
                 }

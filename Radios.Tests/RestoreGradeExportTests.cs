@@ -425,7 +425,7 @@ namespace Radios.Tests
                 string[] sliceToggledLevels =
                 {
                     "noise reduction", "spectral noise reduction", "legacy noise reduction",
-                    "noise reduction filter", "noise blanker", "wideband noise blanker",
+                    "noise blanker", "wideband noise blanker",
                     "legacy auto notch", "audio peaking filter",
                 };
 
@@ -439,6 +439,11 @@ namespace Radios.Tests
                 foreach (string k in quantities) Check(k, Quantity);
                 foreach (string k in sliceQuantities) Check(sl + k, Quantity);
                 foreach (string k in sliceToggledLevels) Check(sl + k, ToggledLevel);
+                // NR Filter has no level since FlexLib 4.3.19 (Slice.NRFLevel
+                // removed): its line is the switch alone, so there is no scale.
+                Assert.True(values.TryGetValue(sl + "noise reduction filter", out var nrf), "the capture has no line for NR Filter");
+                Assert.True(nrf.Readable, "NR Filter was not readable from the vendor radio: " + nrf.Problem);
+                Assert.Contains(nrf.Value, new[] { "on", "off" });
                 Check(sl + "rit", ToggledOffset);
                 Check(sl + "xit", ToggledOffset);
 

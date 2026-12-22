@@ -41,12 +41,15 @@ namespace Flex.Smoothlake.FlexLib
         /// </summary>
         public static FilterPresetModeGroup GetModeGroupFromSliceMode(string slice_mode)
         {
+            if (slice_mode == null)
+                throw new ArgumentException("Slice mode is null");
+
             return slice_mode.Trim().ToLowerInvariant() switch
             {
                 "usb" or "lsb" => FilterPresetModeGroup.SSB,
                 "cw" => FilterPresetModeGroup.CW,
                 "am" or "ame" or "dfm" or "dsb" or "dstr" or "sam" => FilterPresetModeGroup.AM,
-                "digl" or "digu" or "fdv" => FilterPresetModeGroup.Digital,
+                "digl" or "digu" or "fdvl" or "fdvu" => FilterPresetModeGroup.Digital,
                 "rtty"  => FilterPresetModeGroup.RTTY,
                 // Other slice modes (such as FM) have fixed filter widths.
                 _ => throw new ArgumentException($"Invalid Slice mode: {slice_mode}")

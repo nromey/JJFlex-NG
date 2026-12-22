@@ -36,10 +36,10 @@ public sealed class NoiseCatalogTests
     [Theory]
     [InlineData("radio_nr", 0, 100, true, null)]
     // Legacy NR, Spectral NR and Legacy Auto-Notch are reported since the
-    // Track E follow-up (#1012, S5): only NR Filter's level is still held.
+    // Track E follow-up (#1012, S5). NR Filter's level, the one that was held,
+    // went with FlexLib 4.3.19 (Slice.NRFLevel removed): see the switch-only test.
     [InlineData("radio_nrl", 1, 100, true, null)]
     [InlineData("radio_nrs", 0, 100, true, RadioCapability.NoiseReductionSpectral)]
-    [InlineData("radio_nrf", 0, 100, false, RadioCapability.NoiseReductionFilter)]
     [InlineData("radio_nb", 0, 100, true, null)]
     [InlineData("radio_wnb", 0, 100, true, null)]
     [InlineData("radio_anf", 0, 100, true, null)]
@@ -63,12 +63,27 @@ public sealed class NoiseCatalogTests
     [Theory]
     [InlineData("radio_rnn", RadioCapability.NoiseReductionNeural)]
     [InlineData("radio_anft", RadioCapability.AutoNotchFft)]
+    [InlineData("radio_nrf", RadioCapability.NoiseReductionFilter)]
     public void The_switch_only_radio_engines_have_no_level_and_keep_their_gate(string id, RadioCapability gate)
     {
         var row = Catalog.Find(id)!;
         Assert.True(row.IsSwitchOnly);
         Assert.Null(row.Level);
         Assert.Equal(gate, row.Capability);
+        Assert.NotNull(row.ReadRadio);
+        Assert.NotNull(row.WriteRadio);
+    }
+
+    /// <summary>
+    /// FlexLib 4.3.19 removed NR Filter's level (Slice.NRFLevel). Its switch
+    /// stays, and where its level was reached the row names its own sentence;
+    /// every other engine keeps the general one.
+    /// </summary>
+    [Fact]
+    public void Only_NR_Filter_says_its_level_is_gone_from_the_radio_library()
+    {
+        Assert.Equal("audio.noise_surface.no_level_in_library", Catalog.Find("radio_nrf")!.NoLevelKey);
+        Assert.All(Catalog.Entries.Where(e => e.Id != "radio_nrf"), e => Assert.Null(e.NoLevelKey));
     }
 
     [Fact]

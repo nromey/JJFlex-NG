@@ -546,6 +546,22 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        private double _noiseFloorRange;
+        public double NoiseFloorRange
+        {
+            get => _noiseFloorRange;
+            set
+            {
+                if (Math.Abs(_noiseFloorRange - value) < 0.05)
+                    return;
+                _noiseFloorRange = value;
+                // Culture-safe float formatting; the radio parses with strtof and needs a '.' decimal.
+                _radio.SendCommand("display pan set 0x" + _streamID.ToString("X") +
+                                   " noise_floor_range=" + StringHelper.DoubleToString(_noiseFloorRange, "f1"));
+                RaisePropertyChanged(nameof(NoiseFloorRange));
+            }
+        }
+
 
         private int _average;
         public int Average
@@ -1034,6 +1050,22 @@ namespace Flex.Smoothlake.FlexLib
 
                             NoiseFloorPositionEnable = Convert.ToBoolean(temp);
                             RaisePropertyChanged(nameof(NoiseFloorPositionEnable));
+                        }
+                        break;
+
+                    case "noise_floor_range":
+                        {
+                            if (!StringHelper.TryParseDouble(value, out double temp))
+                            {
+                                Debug.WriteLine($"Panadapter::StatusUpdate: Invalid value ({kv})");
+                                continue;
+                            }
+
+                            if (Math.Abs(_noiseFloorRange - temp) < 0.05)
+                                continue;
+
+                            _noiseFloorRange = temp;
+                            RaisePropertyChanged(nameof(NoiseFloorRange));
                         }
                         break;
 

@@ -370,7 +370,7 @@ public sealed class MeterCategoryPickerTests
             object meter = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(meterType);
             Set(meter, "_index", index++);
             Set(meter, "_source", m.Source);
-            Set(meter, "_source_index", m.Index);
+            Set(meter, "_source_index", (uint)m.Index);   // uint since FlexLib 4.3.19
             Set(meter, "_name", m.Name);
             Set(meter, "_description", m.Description);
             Set(meter, "_low", 0.0);

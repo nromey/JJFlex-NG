@@ -12,20 +12,63 @@ namespace Flex.Smoothlake.FlexLib
 
     public record Feature(string FeatureName, bool FeatureEnabled, FeatureStatusReason FeatureStatusReason)
     {
+        // The radio's name for the alpha-program entitlement.
+        private const string ALPHA_FEATURE_NAME = "alpha";
+
+        // Owning license, used to resolve the generic gate message from the current subscription
+        // state. Read live (not captured) so the message stays correct as subscription status changes.
+        // As a declared field it IS compared by the record's synthesized Equals/GetHashCode, but that's
+        // benign here: all of a radio's features share that radio's single FeatureLicense instance, so
+        // two same-radio features with equal positional values still compare equal.
+        private readonly FeatureLicense _license;
+
+        public Feature(string featureName, bool featureEnabled, FeatureStatusReason featureStatusReason, FeatureLicense license)
+            : this(featureName, featureEnabled, featureStatusReason)
+        {
+            _license = license;
+        }
+
         // Tooltip generated upon feature instantiation. If disabled, a tooltip is set based on the reason
         public string FeatureGatedMessage => FeatureEnabled ? null :
             FeatureStatusReason switch
             {
-                FeatureStatusReason.LicenseFile => FeatureName == "alpha" ? "This feature is not available" : "Purchase this feature!",
+                FeatureStatusReason.LicenseFile => IsAlphaProgram ? "This feature is not available" : "Purchase this feature!",
 
-                FeatureStatusReason.Plus => "Subscribe to SmartSDR+ to use this feature!",
+                FeatureStatusReason.Plus => "Get SmartSDR+ to use this feature!",
 
-                FeatureStatusReason.Ea => "Subscribe to SmartSDR+ Early Access to use this feature!",
+                FeatureStatusReason.Ea => "Get SmartSDR+ Early Access to use this feature!",
 
-                FeatureStatusReason.BuiltIn => "Subscribe to use this feature!",
-
-                _ => "Subscribe to use this feature!"
+                // BuiltIn / Unknown: the radio didn't name a specific tier, so point the user at their
+                // next upgrade step based on what they already hold.
+                _ => UpgradePathGatedMessage
             };
+
+        // Already on a paid tier (SmartSDR+ or Early Access) -> next step is Early Access;
+        // otherwise the entry point is SmartSDR+.
+        private string UpgradePathGatedMessage =>
+            (_license != null && (_license.IsSmartSDRPlus || _license.IsSmartSDRPlusEA))
+                ? "Get SmartSDR+ Early Access to use this feature!"
+                : "Get SmartSDR+ to use this feature!";
+
+        /// <summary>
+        /// True when this feature is enabled by an entitlement the radio keeps regardless of
+        /// subscription status: purchased outright (license file) or earned through a SmartSDR+ /
+        /// Early Access subscription, which the radio retains after the subscription lapses.
+        /// False for version-entitled features (BuiltIn), which come with the radio's licensed
+        /// SmartSDR version rather than being individually unlocked.
+        /// </summary>
+        public bool IsPermanent => FeatureEnabled &&
+            (FeatureStatusReason == FeatureStatusReason.LicenseFile ||
+             FeatureStatusReason == FeatureStatusReason.Plus ||
+             FeatureStatusReason == FeatureStatusReason.Ea);
+
+        /// <summary>
+        /// True for the alpha-program entitlement. The radio grants it through the license file,
+        /// the same mechanism as a purchased feature, so it is indistinguishable from one by reason
+        /// alone and reads as permanent. Alpha access is temporary and can be withdrawn, so callers
+        /// presenting features as owned or included must exclude it.
+        /// </summary>
+        public bool IsAlphaProgram => FeatureName == ALPHA_FEATURE_NAME;
     }
 
     public enum FeatureStatusReason
@@ -41,9 +84,32 @@ namespace Flex.Smoothlake.FlexLib
     {
         private Radio _radio;
 
+        // Feature status messages arrive on the radio's status-parse thread while consumers read
+        // from the UI thread, so the map is only touched under this lock and Features hands out
+        // a snapshot copy.
+        private readonly object _featuresLock = new object();
+        private readonly Dictionary<string, Feature> _featuresByName = new Dictionary<string, Feature>();
+
         public FeatureLicense(Radio radio)
         {
             _radio = radio;
+        }
+
+        /// <summary>
+        /// Snapshot of every feature the radio has reported, enabled or not, keyed off the
+        /// radio's own feature names (lowercase snake_case, e.g. "noise_reduction"). Includes
+        /// feature names this client version does not recognize, so newer firmware's features
+        /// still appear. Raises PropertyChanged as feature status messages are parsed.
+        /// </summary>
+        public List<Feature> Features
+        {
+            get
+            {
+                lock (_featuresLock)
+                {
+                    return _featuresByName.Values.ToList();
+                }
+            }
         }
 
         private FeatureStatusReason FeatureStatusStrToEnum(string featureStatus)
@@ -88,96 +154,148 @@ namespace Flex.Smoothlake.FlexLib
                 return;
             }
 
+            Feature parsed = new Feature(featureName, enabled == 1, FeatureStatusStrToEnum(featureReason), this);
+
+            // Every reported feature goes in the collection, including names this client version
+            // doesn't recognize — newer firmware may report features added after this client
+            // shipped, and dropping them would make the unlocked-features list under-report.
+            lock (_featuresLock)
+            {
+                _featuresByName[featureName] = parsed;
+            }
+            RaisePropertyChanged(nameof(Features));
+
             switch (featureName)
             {
                 case "alpha":
                     {
-                        _licenseFeatAlpha = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
-                        RaisePropertyChanged(nameof(LicenseFeatAlpha)); 
+                        _licenseFeatAlpha = parsed;
+                        RaisePropertyChanged(nameof(LicenseFeatAlpha));
                         break;
                     }
 
                 case "auto_tune":
                     {
-                        _licenseFeatAutotune = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatAutotune = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatAutotune));
                         break;
                     }
 
                 case "digital_voice_keyer":
                     {
-                        _licenseFeatDVK = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatDVK = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatDVK));
                         break;
                     }
 
                 case "div_esc":
                     {
-                        _licenseFeatDivEsc = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatDivEsc = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatDivEsc));
                         break;
                     }
 
                 case "multiflex":
                     {
-                        _licenseFeatMultiflex = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatMultiflex = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatMultiflex));
                         break;
                     }
 
                 case "navtex_wf":
                     {
-                        _licenseFeatNAVTEX = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatNAVTEX = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatNAVTEX));
                         break;
                     }
 
                 case "noise_floor":
                     {
-                        _licenseFeatNoiseFloor = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatNoiseFloor = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatNoiseFloor));
                         break;
                     }
 
                 case "noise_reduction":
                     {
-                        _licenseFeatNoiseReduction = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatNoiseReduction = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatNoiseReduction));
                         break;
                     }
 
                 case "smartlink":
                     {
-                        _licenseFeatSmartlink = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatSmartlink = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatSmartlink));
                         break;
                     }
 
                 case "wfp":
                     {
-                        _licenseFeatWfp = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatWfp = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatWFP));
                         break;
                     }
 
                 case "rapidm_logging":
                     {
-                        _licenseFeatRapidmLogging = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatRapidmLogging = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatRapidmLogging));
+                        break;
+                    }
+
+                case "rapidm_modem_option":
+                    {
+                        _licenseFeatRapidmModemOption = parsed;
+                        RaisePropertyChanged(nameof(LicenseFeatRapidmModemOption));
+                        break;
+                    }
+
+                case "rapidm_single":
+                    {
+                        _licenseFeatRapidmSingle = parsed;
+                        RaisePropertyChanged(nameof(LicenseFeatRapidmSingle));
+                        break;
+                    }
+
+                case "rapidm_dual":
+                    {
+                        _licenseFeatRapidmDual = parsed;
+                        RaisePropertyChanged(nameof(LicenseFeatRapidmDual));
                         break;
                     }
 
                 case "panadapter_visuals":
                     {
-                        _licenseFeatPanadapterVisuals = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatPanadapterVisuals = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatPanadapterVisuals));
                         break;
                     }
 
                 case "filter_preset_conf":
                     {
-                        _licenseFeatFilterPresetConf = new Feature(featureName, Convert.ToBoolean(uint.Parse(featureEnabled)), FeatureStatusStrToEnum(featureReason));
+                        _licenseFeatFilterPresetConf = parsed;
                         RaisePropertyChanged(nameof(LicenseFeatFilterPresetConf));
+                        break;
+                    }
+
+                case "auto_agc_t":
+                    {
+                        _licenseFeatAutoAgcT = parsed;
+                        RaisePropertyChanged(nameof(LicenseFeatAutoAgcT));
+                        break;
+                    }
+
+                case "autodx":
+                    {
+                        _licenseFeatAutoDX = parsed;
+                        RaisePropertyChanged(nameof(LicenseFeatAutoDX));
+                        break;
+                    }
+
+                default:
+                    {
+                        Debug.WriteLine($"FeatureLicense::ParseLicenseFeature: Unrecognized feature name ({featureName}) — carried in Features only");
                         break;
                     }
             }
@@ -534,6 +652,44 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        private Feature _licenseFeatRapidmModemOption;
+        public Feature LicenseFeatRapidmModemOption
+        {
+            get => _licenseFeatRapidmModemOption;
+            set
+            {
+                if (_licenseFeatRapidmModemOption == value) return;
+                _licenseFeatRapidmModemOption = value;
+                RaisePropertyChanged(nameof(LicenseFeatRapidmModemOption));
+            }
+        }
+
+        private Feature _licenseFeatRapidmSingle;
+        /// <summary>Entitlement status of the RapidM single-modem feature.</summary>
+        public Feature LicenseFeatRapidmSingle
+        {
+            get => _licenseFeatRapidmSingle;
+            set
+            {
+                if (_licenseFeatRapidmSingle == value) return;
+                _licenseFeatRapidmSingle = value;
+                RaisePropertyChanged(nameof(LicenseFeatRapidmSingle));
+            }
+        }
+
+        private Feature _licenseFeatRapidmDual;
+        /// <summary>Entitlement status of the RapidM dual-modem feature.</summary>
+        public Feature LicenseFeatRapidmDual
+        {
+            get => _licenseFeatRapidmDual;
+            set
+            {
+                if (_licenseFeatRapidmDual == value) return;
+                _licenseFeatRapidmDual = value;
+                RaisePropertyChanged(nameof(LicenseFeatRapidmDual));
+            }
+        }
+
         private Feature _licenseFeatPanadapterVisuals;
         public Feature LicenseFeatPanadapterVisuals
         {
@@ -555,6 +711,31 @@ namespace Flex.Smoothlake.FlexLib
                 if (_licenseFeatFilterPresetConf == value) return;
                 _licenseFeatFilterPresetConf = value;
                 RaisePropertyChanged(nameof(LicenseFeatFilterPresetConf));
+            }
+        }
+
+        private Feature _licenseFeatAutoAgcT;
+        public Feature LicenseFeatAutoAgcT
+        {
+            get => _licenseFeatAutoAgcT;
+            set
+            {
+                if (_licenseFeatAutoAgcT == value) return;
+                _licenseFeatAutoAgcT = value;
+                RaisePropertyChanged(nameof(LicenseFeatAutoAgcT));
+            }
+        }
+
+        private Feature _licenseFeatAutoDX;
+        /// <summary>Entitlement status of the AutoDX CW QSO controller feature.</summary>
+        public Feature LicenseFeatAutoDX
+        {
+            get => _licenseFeatAutoDX;
+            set
+            {
+                if (_licenseFeatAutoDX == value) return;
+                _licenseFeatAutoDX = value;
+                RaisePropertyChanged(nameof(LicenseFeatAutoDX));
             }
         }
 

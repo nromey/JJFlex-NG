@@ -2871,6 +2871,9 @@ namespace Radios.Tests
                 "audio.noise_surface.lever_refused",
                 "audio.noise_surface.lever_named",
                 "audio.noise_surface.no_levers",
+                // 4.3 step 2 track B (FlexLib 4.3.19 removed NR Filter's level):
+                // what the noise layer says where that level was. WORDING PLACEHOLDER: DRAFT.
+                "audio.noise_surface.no_level_in_library",
                 "audio.noise_surface.no_engine_yet",
                 "audio.noise_surface.listen_on",
                 "audio.noise_surface.listen_off",

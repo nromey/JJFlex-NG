@@ -15,15 +15,17 @@
     <!-- Use default (not recommended) analysis to reduce noise on vendor code -->
     <AnalysisLevel>8.0-default</AnalysisLevel>
 
-    <!-- Suppress known-harmless noisy warnings in vendor code:
-         NU1903: DotNetZip vulnerability advisory
-         MSB3277: System.Drawing.Common 6.0 vs 8.0 version conflict -->
-    <NoWarn>$(NoWarn);NU1903;MSB3277</NoWarn>
+    <!-- No suppressions. NU1903 (a DotNetZip advisory) went with DotNetZip,
+         which neither this tree nor FlexLib 4.3.19 references any more, and
+         MSB3277 (a System.Drawing.Common 6.0 against 8.0 conflict) with
+         MIGRATION.md item 36, which removed the package that brought the old
+         System.Drawing.Common in: at the 4.3.19 upgrade a full FlexLib build
+         with the suppression lifted showed no MSB3277. -->
   </PropertyGroup>
 
   <!-- Only BannedApiAnalyzers on vendor code (to catch DotNetZip etc.) -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4">
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>

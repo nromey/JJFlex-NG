@@ -130,9 +130,32 @@ namespace Flex.Smoothlake.FlexLib
                     break;
 
                 case "system":
+                    ParseSystemStatus(status.Substring("system ".Length));
                     break;
             }
 
+        }
+
+        private void ParseSystemStatus(string status)
+        {
+            foreach (string kv in status.Split(' '))
+            {
+                string[] parts = kv.Split('=');
+                if (parts.Length != 2) continue;
+
+                switch (parts[0].ToLower())
+                {
+                    case "version":
+                        if (string.IsNullOrEmpty(parts[1]))
+                        {
+                            Debug.WriteLine("HAAPI::ParseSystemStatus: Empty software version");
+                            continue;
+                        }
+
+                        AmpSoftwareVersion = parts[1];
+                        break;
+                }
+            }
         }
 
         private void ParseAmplifierStatus(string status)
@@ -366,12 +389,22 @@ namespace Flex.Smoothlake.FlexLib
                 return _meterList.FirstOrDefault(m => m.Index == index);
         }
 
+        /// <summary>
+        /// Gets one of this amplifier's Meters by its name.  When more than one Meter
+        /// carries that name, the most recently created one is returned.
+        /// </summary>
+        /// <param name="s">The meter name</param>
+        /// <returns>The found Meter object, or null when no Meter carries that name</returns>
         public Meter FindMeterByName(string s)
         {
             lock (_meterList)
-                return _meterList.FirstOrDefault(m => m.Name == s);
+                return Meter.FindNewestByName(_meterList, s);
         }
 
+        // Unlike a Tuner or an Amplifier, this amplifier's readouts are fed by the
+        // DataReady subscriptions made here rather than by looking a meter up by name, so
+        // a meter superseded by a second registration of the same name is inert -- it is
+        // left in the list rather than dropped the way the other two drop theirs.
         internal void AddMeter(Meter m)
         {
             lock (_meterList)
@@ -648,6 +681,22 @@ namespace Flex.Smoothlake.FlexLib
                 if (value == _ampMode) return;
                 _ampMode = value;
                 RaisePropertyChanged(nameof(AmpMode));
+            }
+        }
+
+        private string _ampSoftwareVersion;
+        /// <summary>
+        /// The amplifier's software version as reported by the amplifier (e.g. "1.2.3.4"),
+        /// or null if the radio has not reported one
+        /// </summary>
+        public string AmpSoftwareVersion
+        {
+            get => _ampSoftwareVersion;
+            private set
+            {
+                if (value == _ampSoftwareVersion) return;
+                _ampSoftwareVersion = value;
+                RaisePropertyChanged(nameof(AmpSoftwareVersion));
             }
         }
 

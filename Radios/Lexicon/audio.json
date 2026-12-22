@@ -2161,6 +2161,7 @@
   "audio.noise_surface.lever_refused": {"text": {"critical": "Not allowed.", "terse": "Not allowed.", "chatty": "That value is not allowed for {lever}."}, "delivery": null},
   "audio.noise_surface.lever_named": {"text": "{lever}, {value}.", "delivery": null},
   "audio.noise_surface.no_levers": {"text": {"critical": "No levers.", "terse": "No levers.", "chatty": "{engine} is a switch, with nothing to adjust."}, "delivery": null},
+  "audio.noise_surface.no_level_in_library": {"text": "WORDING PLACEHOLDER: {engine} has no level with this version of the radio library, only on and off", "delivery": null},
   "audio.noise_surface.no_engine_yet": {"text": {"critical": "No engine chosen.", "terse": "No engine chosen.", "chatty": "Choose an engine first: a letter for the radio, Control and a letter for this computer."}, "delivery": null},
   "audio.noise_surface.tx.no_engine_yet": {"text": {"critical": "No transmit engine chosen.", "terse": "No transmit engine chosen.", "chatty": "Choose a transmit engine first: Control and its key. H lists the keys."}, "delivery": null},
   "audio.noise_surface.listen_on": {"text": {"critical": "Hearing what was removed.", "terse": "Hearing what was removed.", "chatty": "You are now hearing what {engine} removed, not the station. Turn it off to hear the station again."}, "delivery": null},

@@ -27,9 +27,9 @@ namespace JJFlexWpf
     /// give one level three ranges.
     /// </summary>
     /// <param name="ReportedBack">
-    /// False only for NR Filter's level, which the radio does not report: the
-    /// value a surface shows for it is JJ Flexible's held intent, never a
-    /// reading. Legacy NR, Spectral NR and Legacy Auto-Notch were held the
+    /// False only for a level the radio does not report: the value a surface
+    /// shows for it is JJ Flexible's held intent, never a reading. NR Filter's
+    /// was the one such level until FlexLib 4.3.19 removed it. Legacy NR, Spectral NR and Legacy Auto-Notch were held the
     /// same way until the Track E follow-up: the radio reports them as
     /// <c>nrl_level</c>, <c>nrs_level</c> and <c>anfl_level</c>, and the carried
     /// FlexLib patch (MIGRATION.md item 34, #1012, ruled S5) now parses them,
@@ -45,7 +45,7 @@ namespace JJFlexWpf
     public sealed record RadioLevelSpec(int Min, int Max, bool ReportedBack,
         Func<FlexBase, int> Read, Action<FlexBase, int> Write, HeldNoiseLevel? Held = null)
     {
-        /// <summary>A level the radio never reports back (today only NR Filter's): held as an intent, written through the held path.</summary>
+        /// <summary>A level the radio never reports back (NR Filter's was the last, until FlexLib 4.3.19): held as an intent, written through the held path.</summary>
         public static RadioLevelSpec HeldBy(HeldNoiseLevel held, int min, int max, Func<FlexBase, int> read) =>
             new(min, max, false, read, (r, v) => r.WriteHeldNoiseLevel(held, v), held);
 
@@ -78,8 +78,13 @@ namespace JJFlexWpf
         Func<FlexBase, OffOnValues>? ReadRadio = null, Action<FlexBase, OffOnValues>? WriteRadio = null,
         IReadOnlyList<EngineSettingDescriptor>? SettingDescriptors = null,
         DenoiseGroup Group = DenoiseGroup.NoiseReduction, RadioLevelSpec? Level = null, bool CwOnly = false,
-        string? ReductionSetting = null)
+        string? ReductionSetting = null, string? NoLevelKey = null)
     {
+        // NoLevelKey (FlexLib 4.3.19): for a radio switch that HAD a level which
+        // the radio library no longer offers (NR Filter's, Slice.NRFLevel removed),
+        // the sentence a surface says where that level used to be reached, in
+        // place of the general "a switch, nothing to adjust". Null for every
+        // other engine.
         // ReductionSetting (#1019, S2 confirmed by Noel 2026-11-09 16:43): the
         // name of the computer engine's OWN reduction setting, when it has one
         // (DeepFilterNet3's limit, NR4's reduction, NNR's Depth, Captured noise's
@@ -315,11 +320,13 @@ namespace JJFlexWpf
                 ReadRadio: r => r.SpectralNoiseReduction, WriteRadio: (r, v) => r.SpectralNoiseReduction = v,
                 Level: new RadioLevelSpec(FlexBase.SpectralNoiseReductionValueMin, FlexBase.SpectralNoiseReductionValueMax, true,
                     r => r.SpectralNoiseReductionLevel, (r, v) => r.SpectralNoiseReductionLevel = v));
+            // FlexLib 4.3.19 removed NR Filter's level (Slice.NRFLevel): the
+            // switch stays, and where the level was reached the row says it has
+            // none (NoLevelKey). Whether nrf_wlen becomes a control is Noel's call.
             yield return new("radio_nrf", DenoiseSide.Radio, null, "audio.denoise.radio_nrf", Receive,
                 Capability: RadioCapability.NoiseReductionFilter,
                 ReadRadio: r => r.NoiseReductionFilter, WriteRadio: (r, v) => r.NoiseReductionFilter = v,
-                Level: RadioLevelSpec.HeldBy(HeldNoiseLevel.NoiseReductionFilter, FlexBase.NoiseReductionFilterValueMin, FlexBase.NoiseReductionFilterValueMax,
-                    r => r.NoiseReductionFilterLevel));
+                NoLevelKey: "audio.noise_surface.no_level_in_library");
 
             // ── Noise Reduction: the computer's, spectral first, then neural ──
             yield return new("nr2", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.nr2", Both,

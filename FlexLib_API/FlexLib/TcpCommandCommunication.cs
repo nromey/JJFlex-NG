@@ -42,6 +42,12 @@ public class TcpCommandCommunication : CommandCommunicationBase
     private Attempt? _attempt;
     public override IPAddress LocalIp { get; set; } = IPAddress.Any;
 
+    // Line-assembly buffer for the StreamReader. Deliberately not tied to the socket's
+    // SO_RCVBUF, which is left at the OS default: clamping that (this used to set 1024) pins
+    // the TCP receive window below one MSS, and the radio answers the subscription inrush on
+    // such a socket with a connection reset a couple of seconds in.
+    private const int READ_BUFFER_SIZE = 16384;
+
     public override bool Connect(IPAddress radioIp, int radioPort, int srcPort, out CommandConnection? connection)
     {
         Attempt attempt;
@@ -72,7 +78,6 @@ public class TcpCommandCommunication : CommandCommunicationBase
         try
         {
             using var client = new TcpClient(new IPEndPoint(IPAddress.Any, attempt.SourcePort));
-            client.ReceiveBufferSize = 1024;
             for (int retries = 0; retries < 20 && !attempt.Cancellation.IsCancellationRequested; ++retries)
             {
                 try
@@ -87,7 +92,7 @@ public class TcpCommandCommunication : CommandCommunicationBase
             }
             if (!client.Connected || attempt.Cancellation.IsCancellationRequested) return;
             using var stream = client.GetStream();
-            using var reader = new StreamReader(stream, Encoding.UTF8, true, client.ReceiveBufferSize);
+            using var reader = new StreamReader(stream, Encoding.UTF8, true, READ_BUFFER_SIZE);
             using var writer = new StreamWriter(stream) { AutoFlush = true };
             lock (ConnectionSync)
             {

@@ -339,7 +339,7 @@ namespace Flex.Smoothlake.FlexLib
                             }
 
                             _order = (int)temp;
-                            RaisePropertyChanged("MaxPower");
+                            RaisePropertyChanged("Order");
                         }
                         break;
 

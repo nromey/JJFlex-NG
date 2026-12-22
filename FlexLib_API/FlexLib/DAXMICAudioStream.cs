@@ -37,6 +37,56 @@ namespace Flex.Smoothlake.FlexLib
             _shouldApplyRxGainScalar = true;
         }
 
+        // Written on the packet-processing thread, read from the VM; volatile keeps
+        // that read off a stale cache.
+        private volatile int _sampleRate;
+        /// <summary>
+        /// The rate the radio is sending MIC audio at, in Hz, or 0 before the first
+        /// packet. MIC audio follows the TX chain rate and has no bound slice, so the
+        /// rate is taken from each packet's VITA class code. Consumers must resample
+        /// from this rather than assume 24 kHz.
+        /// </summary>
+        public int SampleRate
+        {
+            get { return _sampleRate; }
+            private set
+            {
+                if (_sampleRate == value)
+                    return;
+
+                _sampleRate = value;
+                RaisePropertyChanged(nameof(SampleRate));
+            }
+        }
+
+        // Called per packet before the payload is handed to the base class.
+        internal void UpdateSampleRateFromClass(ushort packetClassCode)
+        {
+            int rate = RateFromAudioClassCode(packetClassCode);
+            if (rate > 0)
+                SampleRate = rate;
+        }
+
+        // Matched on the whole class code rather than just its rate bits, so a
+        // non-audio class can never be read as an audio rate.
+        private static int RateFromAudioClassCode(ushort packetClassCode)
+        {
+            switch (packetClassCode)
+            {
+                case VitaFlex.SL_VITA_IF_NARROW_CLASS:
+                case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS:
+                    return 24000;
+                case VitaFlex.SL_VITA_IF_NARROW_CLASS_48kHz:
+                case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_48kHz:
+                    return 48000;
+                case VitaFlex.SL_VITA_IF_NARROW_CLASS_96kHz:
+                case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_96kHz:
+                    return 96000;
+                default:
+                    return 0;
+            }
+        }
+
         private int _rxGain = 50;
         public int RXGain
         {
