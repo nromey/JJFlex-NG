@@ -8337,6 +8337,16 @@ public partial class MainWindow : UserControl
     private TuneReminder _tuneReminder = new();
 
     /// <summary>
+    /// The tune reminder's clock (#1271, repair round 2). The reminder is how
+    /// the operator learns a tune carrier is still up, so the time it counts
+    /// is time on the air, asleep included, as on .NET 10: a carrier the
+    /// computer slept through is reminded of at the first one-second tick
+    /// after the wake. Every stamp the reminder is given comes from here.
+    /// Replaced by tests.
+    /// </summary>
+    internal static Func<long> TuneReminderClock { get; set; } = Radios.SleepInclusiveClock.NowMs;
+
+    /// <summary>
     /// Tell the operator a tune carrier is still up (#860). Its own timer, not
     /// the status poll: that one stops with the connection, which is one of the
     /// moments this has to notice. Speech and a tone only; nothing here touches
@@ -8517,7 +8527,7 @@ public partial class MainWindow : UserControl
             bool same = ReferenceEquals(RigControl, rig);
             // Said: the reminder's next one is a whole length from now (#1452 repair round 2).
             if (_strandedTuneNotice.SayIfStillStranded(same && rig.TuneKeyStranded, rig.TuneKeyStrandedEpisode, episode))
-                _tuneReminder.Restart(Environment.TickCount64);
+                _tuneReminder.Restart(TuneReminderClock());
         };
         _strandedTuneSay = timer;
         timer.Start();
@@ -8588,7 +8598,7 @@ public partial class MainWindow : UserControl
             return;
         }
         StrandedTuneNotice.SayUnkeyOutcome(took);
-        if (!took) _tuneReminder.Restart(Environment.TickCount64);
+        if (!took) _tuneReminder.Restart(TuneReminderClock());
     }
 
     /// <summary>A teardown or our own stop: the stranded key's sentence waiting on its timer is not said, and one unheard is withdrawn (repair round 2).</summary>
@@ -8755,7 +8765,7 @@ public partial class MainWindow : UserControl
         catch (Exception ex) { Tracing.TraceLine("TuneReminder: " + ex.Message, TraceLevel.Warning); }
 
         int seconds = CurrentPttConfig?.TuneReminderSeconds ?? new PttConfig().TuneReminderSeconds;
-        _tuneReminder.Tick(up, Radios.TransmitKillSwitch.HoldsTuneCarrier(rig!), Environment.TickCount64, seconds);
+        _tuneReminder.Tick(up, Radios.TransmitKillSwitch.HoldsTuneCarrier(rig!), TuneReminderClock(), seconds);
     }
 
     /// <summary>

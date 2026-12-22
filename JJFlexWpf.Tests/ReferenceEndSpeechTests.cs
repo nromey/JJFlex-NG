@@ -401,6 +401,14 @@ public sealed class ReferenceEndSpeechTests : IDisposable
         typeof(CheckYourAudioDialog).GetNestedType("AudioCheckSession", BindingFlags.NonPublic)
         ?? throw new InvalidOperationException("production type CheckYourAudioDialog.AudioCheckSession is missing");
 
+    /// <summary>The check's keyed clock now, read through the production seam (#1271, repair round 2).</summary>
+    private static long KeyedClockNow()
+    {
+        var p = SessionType.GetProperty("KeyedClockMs", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        Assert.True(p != null, "production clock AudioCheckSession.KeyedClockMs is missing");
+        return ((Func<long>)p!.GetValue(null)!)();
+    }
+
     private static FieldInfo SessionField(string name)
     {
         var f = SessionType.GetField(name, Any);
@@ -426,7 +434,7 @@ public sealed class ReferenceEndSpeechTests : IDisposable
         SessionField("_method").SetValue(session, method);
         SessionField("_recorderTarget").SetValue(session, SliceRecorderTarget.TransmitSlice);
         SessionField("_restores").SetValue(session, Activator.CreateInstance(SessionField("_restores").FieldType));
-        SessionField("_keyedAt").SetValue(session, DateTime.UtcNow.AddSeconds(-keyedSecondsAgo));
+        SessionField("_keyedAtMs").SetValue(session, KeyedClockNow() - (long)(keyedSecondsAgo * 1000));   // the check's own clock (#1271)
         Field("_checkStarts").SetValue(_dialog, new AudioCheckStartGate());
         // Its watcher, built and never started: End stops it (part 7j's close and end paths).
         SessionField("_watcher").SetValue(session, Activator.CreateInstance(SessionField("_watcher").FieldType));

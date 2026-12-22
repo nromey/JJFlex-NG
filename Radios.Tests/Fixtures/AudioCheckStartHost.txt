@@ -274,7 +274,8 @@ public class Host
         private int _lowPowerWatts, _dummySavedPower, _savedPower;
         private bool _loopback, _dummyEngaged, _powerTouched, _monitorTouched;
         private SliceRecorderTarget _recorderTarget = SliceRecorderTarget.ActiveSlice;
-        private DateTime _keyedAt;
+        private long _keyedAtMs;   // the check's own clock (#1271, repair round 2)
+        private static Func<long> KeyedClockMs { get; } = SleepInclusiveClock.NowMs;
         // Round five repair 2 (7i-2): StartAsync takes the check's own keying
         // the moment it keys. Nothing here asks it.
         private ReferenceKeying _ownKeying;
