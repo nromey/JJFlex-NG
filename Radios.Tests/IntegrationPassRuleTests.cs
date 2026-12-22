@@ -663,7 +663,14 @@ namespace Radios.Tests
 
                 foreach (Type t in types)
                 {
-                    string ns = t.Namespace ?? "";
+                    // A nested type's Namespace is its declaring type's, and
+                    // asking throws when that one cannot load. WebView2's WPF
+                    // assembly has such a type (its composition control needs
+                    // the Windows SDK projection, which we do not ship), and
+                    // from 1.0.4402.50 a nested one survives the scan above.
+                    string ns;
+                    try { ns = t.Namespace ?? ""; }
+                    catch (Exception e) when (e is FileNotFoundException or TypeLoadException) { continue; }
                     if (ns.StartsWith("System.", StringComparison.Ordinal))
                         names.Add(ns.Substring("System.".Length).Split('.')[0]);
                     else if (ns == "System" || ns == "Microsoft.VisualBasic")
