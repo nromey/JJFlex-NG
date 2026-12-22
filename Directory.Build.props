@@ -47,7 +47,7 @@
 
   <!-- SonarAnalyzer for VB.NET projects -->
   <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.vbproj'">
-    <PackageReference Include="SonarAnalyzer.VisualBasic" Version="10.32.0.713">
+    <PackageReference Include="SonarAnalyzer.VisualBasic" Version="10.38.0.16364">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
@@ -55,7 +55,7 @@
 
   <!-- SonarAnalyzer + Roslynator + Meziantou for C# projects -->
   <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
-    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.32.0.713">
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
