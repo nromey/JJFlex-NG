@@ -24,7 +24,8 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
 - **RNNoise v0.1.1's voice detector and old model, `rnnoise_vad011.dll`**, from tag `v0.1.1` at `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6` plus our `native/rnvad011/rnvad011.c` (both architectures built here)
 - **Opus 1.6.1**
 - **PortAudio: master pinned at `a880212` (commit date 2026-08-07)**
-- **Prism v0.18.1, pinned at tag commit `d2998e9281806fe1efd3394971c6e44ac11b9e75`**
+- **Prism v1.0.0-rc1, pinned at master commit `4f5d359a887c7e67ac730685585450b37baf95c9`**
+  (exactly the tag `v1.0.0-rc1`, a GitHub prerelease; x64 built here 2026-12-21)
 - **NVDA controller client 2.0, from the NVDA 2026.2 release archive** (not
   built here — downloaded; see its section below for the hashes)
 - **DeepFilterNet v0.5.6, pinned at tag commit `978576aa8400552a4ce9730838c635aa30db5e61`**,
@@ -116,11 +117,57 @@ CMake ships with Visual Studio if it is not on PATH — look under
 ```bash
 git clone https://github.com/ethindp/prism.git
 cd prism
-git checkout v0.18.1          # <-- the pinned tag; update this line AND the SHA above when you bump it
-cmake -S . -B build-x64 -A x64
-cmake --build build-x64 --config Release
-# Copy build-x64/Release/prism.dll here (no rename needed)
+git checkout 4f5d359a887c7e67ac730685585450b37baf95c9   # <-- = v1.0.0-rc1; update this line AND the SHA above when you bump it
+git status --short --ignored  # must print nothing
+cmake --fresh -S . -B ../build/prism-x64 -G "Visual Studio 18 2026" -A x64
+cmake --build ../build/prism-x64 --config Release
+# Copy ../build/prism-x64/Release/prism.dll here (no rename needed)
 ```
+
+**As built 2026-12-21** (4.3 step 2), from a fresh clone at
+`C:\dev\fourthree-native\prism`, building OUT of the clone so the tree stayed
+clean before and after: the CMake inside Visual Studio (4.3.1-msvc1), the
+"Visual Studio 18 2026" generator, MSVC 19.52.37032 (toolset 14.52.37025),
+Windows SDK 10.0.26100.0, Prism's own defaults and nothing else on the command
+line. Prism fetches its third-party sources with CPM at configure time, into
+the build folder. **The C runtime:** since `fbfc4aa5` Prism chooses it in its
+own scope (`cmake/PrismOptions.cmake`): built as the top-level project it sets
+`MultiThreaded` (the static runtime) for Release, which the generated project
+confirms. **So no flag is needed, but the imports must be read after every
+rebuild**, because a parent project or a cache entry that defines
+`CMAKE_MSVC_RUNTIME_LIBRARY` overrides it. `NativeRuntimeImportsTests` checks it.
+
+Record of what is shipped (x64):
+
+- `prism.dll`: SHA-256 `ACADB578E7C72F2186ACF9D68CA9A4D3E7CA86F80946C3DBFE084FA0CE895A32`,
+  1,371,136 bytes, machine `0x8664`.
+- `prism_version_string()` reports `1.0.0-rc1` (read through `PrismNative` by
+  `PrismConfigLayoutTests`). From this pin the text comes from the repository's
+  `VERSION` file (full SemVer, prerelease included), still read at configure
+  time, so the clean-tree rule below still applies.
+- Imports (`dumpbin /dependents`): `ole32`, `KERNEL32`, `ADVAPI32`, `RPCRT4`,
+  `USER32`, `OLEAUT32`, `SHLWAPI`, `XmlLite`, `UIAutomationCore`, and the
+  `api-ms-win-power-base`, `api-ms-win-core-synch`, `api-ms-win-core-winrt` and
+  `winrt-error` sets. No C runtime DLL. **The delay-load table is gone**: the
+  v0.18.1 DLL delay-loaded `ZDSRAPI_x64.dll`, `byctrl-x64.dll` and
+  `PCTKUSR.dll`; this pin loads optional Windows DLLs at run time instead,
+  explicit locations first (`d0153e43`, `8f19365f`).
+- One build path is embedded, as in the v0.18.1 DLL: highway's
+  `third_party\highway\hwy\targets.cc` under the clone
+  (`C:\dev\fourthree-native\prism\...`). No user-profile path and no `.pdb`
+  reference.
+- The x86 DLL in `runtimes/win-x86/native/` was NOT rebuilt (4.3 drops x86,
+  #1260) and is still v0.18.1.
+
+**`PrismConfig` changed at this pin, and the app crashes at launch without
+the matching edit.** `PRISM_CONFIG_VERSION` went from 3 to 4 and the struct
+gained a trailing `availability_baseline_callback` pointer: 48 bytes became 56
+on x64. `prism_config_init` returns the struct by value with `version = 4`.
+`Radios/Speech/PrismNative.cs` carries the field, and `PrismConfigLayoutTests`
+pins every offset and the size, then calls `prism_config_init` and `prism_init`
+on this DLL through `PrismNative` (a context and no backend, so nothing speaks
+and no window is made). Against the v0.18.1 DLL three of its four tests fail,
+which is the check that they can.
 
 **Build EXACTLY at the tag, from a clean tree — this is Prism's version of the
 PortAudio trap.** `prism_version_string()` returns CMake's `PROJECT_VERSION`,
@@ -133,7 +180,17 @@ recorded in the shipped-versions list above and in CLAUDE.md: **the SHA is the
 record, the string is a convenience.** Verify the tree is clean
 (`git status --short` prints nothing) before building.
 
-**Why v0.18.1 specifically:** commit `b1446f4` (in v0.18.0) fixes the NVDA
+**Why v1.0.0-rc1, a release candidate:** ruled by Noel 2026-12-21 (*"we need
+to take all new versions, also 1.0 prism"*), under the policy that libraries
+we build from source take the current repository build. Master's HEAD was
+exactly the tag on the day. Move to `v1.0.0` final when upstream tags it. What
+an operator could notice: on the tier 3 voice (no screen reader running) SAPI
+now plays through XAudio2 and OneCore through AudioGraph, on the default audio
+device rather than the communications device; and the UIA backend now shows
+its own zero-size window (`SWP_SHOWWINDOW | SWP_NOACTIVATE`, `4f5d359a`). Both
+are for a harness check and a listen, not for this file to judge.
+
+**Why v0.18.1 was taken before it:** commit `b1446f4` (in v0.18.0) fixes the NVDA
 backend leaking its RPC binding, which made every `initialize()` after the
 first FAIL — the bug that made screen-reader recovery (#167) impossible on the
 old DLL. An operator whose NVDA started late or restarted could never be

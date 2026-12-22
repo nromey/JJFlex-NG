@@ -140,7 +140,7 @@ namespace Radios
         public string OpusVersion { get; private set; }
 
         /// <summary>
-        /// prism_version_string() from the loaded prism.dll, e.g. "0.18.1".
+        /// prism_version_string() from the loaded prism.dll, e.g. "1.0.0-rc1".
         /// Null when prism.dll did not load, or when render is off — the #171
         /// silent channel promises Prism is never loaded then, and a version
         /// probe would load it.
@@ -790,7 +790,7 @@ namespace Radios
 
                 // Pair the library's SELF-REPORTED version with its identity,
                 // so the Speech line answers both "what library" and "what
-                // engine" in one read: "Prism 0.18.1, using NVDA directly".
+                // engine" in one read: "Prism 1.0.0-rc1, using NVDA directly".
                 // Until 2026-08-21 the DLL exported this string and nothing
                 // ever asked — #9 wants every component version honest and
                 // present, and this one was silently absent.

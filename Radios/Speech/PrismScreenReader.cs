@@ -632,16 +632,19 @@ namespace Radios.Speech
         // WHAT PRISM ACTUALLY RETURNS, established at the pinned source before
         // any of this was written rather than assumed — the task's own warning
         // is that a fix which reports failure on healthy utterances would be
-        // worse than the silence it replaces. Read at
-        // d2998e9 (v0.18.1, the shipped pin), source/prism.cpp:356:
+        // worse than the silence it replaces. Read in prism_backend_speak, first
+        // at d2998e9 (v0.18.1), source/prism.cpp:356, and again at the current
+        // pin 4f5d359a (v1.0.0-rc1), source/prism.cpp:395-396, unchanged:
         //
         //     const auto r = backend->impl->speak(text, interrupt);
         //     return r ? PRISM_OK : to_prism_error(r.error());
         //
         // So PRISM_OK (0) is the ONLY success value, from every backend, on
         // every successful call; there is no second healthy code to
-        // accommodate. And to_prism_error is a raw static_cast from
-        // BackendError, whose enum in source/backend.h matches
+        // accommodate. (At 4f5d359a the body also runs inside guard(), which
+        // turns an escaping C++ exception into MemoryFailure or Internal;
+        // both are failures, so that changes nothing below.)
+        // And to_prism_error is a raw static_cast from BackendError, whose enum in source/backend.h matches
         // PrismError in include/prism.h index for index — checked, all 24
         // values — so PrismNative's enum names the right error and not a
         // neighbour.
