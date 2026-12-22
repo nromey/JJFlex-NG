@@ -3767,7 +3767,8 @@ namespace JJFlexWpf
         internal void OnSystemResumed()
         {
             if (_disposed || State == PttState.Idle) return;
-            Tracing.TraceLine("PTT: the computer resumed from sleep while " + State + "; checking the transmit limits now",
+            // Deferred: a stalled trace listener must not hold the cuts below.
+            Tracing.TraceLineDeferred("PTT: the computer resumed from sleep while " + State + "; checking the transmit limits now",
                 TraceLevel.Info);
             if (CutIfHardKillOverdue("the resume check")) return;
             if (State == PttState.PttHold)

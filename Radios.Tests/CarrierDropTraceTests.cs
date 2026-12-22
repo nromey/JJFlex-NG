@@ -137,6 +137,17 @@ namespace Radios.Tests
         }
 
         [Fact]
+        public void The_resume_check_writes_no_line_directly_before_the_limits_are_cut()
+        {
+            // #1271, repair round 3: waking from sleep is a new way into the
+            // same cuts, so a stalled trace listener must not hold them here.
+            string body = Code(MethodBody(Controller(), "internal void OnSystemResumed()"));
+            Assert.DoesNotContain("Tracing.TraceLine(", body, StringComparison.Ordinal);
+            Assert.Contains("Tracing.TraceLineDeferred(\"PTT: the computer resumed from sleep while \"", body, StringComparison.Ordinal);
+            Assert.Contains("CutIfHardKillOverdue(", body, StringComparison.Ordinal);   // positive control: it is the way into the cuts
+        }
+
+        [Fact]
         public void The_controllers_reflected_power_cut_asks_its_unkey_before_its_line_and_its_earcon()
         {
             // The cut's half of CheckReflectedPower (#1470, repair round 5).
