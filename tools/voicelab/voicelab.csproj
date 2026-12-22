@@ -14,16 +14,17 @@
     <RootNamespace>VoiceLab</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="NAudio" Version="3.0.0" />
-    <!-- NAudio 3.0's metapackage puts the Windows assemblies (Wasapi, WinMM,
-         Asio, Dmo, WinForms) behind a net9.0-windows10.0.19041 dependency
-         group. We target net11.0-windows, which defaults to platform version
-         7.0, so NuGet selects the cross-platform group and we get only Core
-         and Midi. The sub-packages themselves target plain net9.0 and guard
-         Windows APIs with [SupportedOSPlatform], so referencing them directly
-         is correct and does NOT raise our minimum Windows version. -->
-    <PackageReference Include="NAudio.Wasapi" Version="3.0.0" />
-    <PackageReference Include="NAudio.WinMM" Version="3.0.0" />
+    <PackageReference Include="NAudio" Version="3.4.0" />
+    <!-- Since 3.3.0 the NAudio metapackage is one net9.0 package that brings
+         Core, Midi, WinMM and Wasapi to every target framework, so these two
+         are named because our code calls them, not because the metapackage
+         leaves them out (3.0 did). It no longer brings Asio, Dmo or WinForms,
+         and we use none of them; NAudio.Asio can be added on its own if ASIO
+         is ever wanted. The sub-packages guard Windows APIs with
+         [SupportedOSPlatform] and do NOT raise our minimum Windows version.
+         Keep every NAudio package here at one version. -->
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
+    <PackageReference Include="NAudio.WinMM" Version="3.4.0" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\JJFlexWpf\MeterVoice.cs" Link="src\MeterVoice.cs" />
