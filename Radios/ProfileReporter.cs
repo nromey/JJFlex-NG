@@ -2669,7 +2669,7 @@ namespace Radios
                 Key(p + "tune step", () => s.TuneStep + " hertz");
                 Key(p + "locked", () => OnOff(s.Lock));
                 Key(p + "agc mode", () => s.AGCMode.ToString());
-                Key(p + "agc threshold", () => OfHundred(s.AGCThreshold));
+                Key(p + "agc threshold", () => OfHundred((int)s.AGCThreshold));
                 Key(p + "audio gain", () => OfHundred(s.AudioGain));
                 Key(p + "audio pan", () => OfHundred(s.AudioPan));
                 Key(p + "muted", () => s.Mute ? "yes" : "no");
@@ -2698,7 +2698,7 @@ namespace Radios
                 Key(p + "noise reduction", () => s.NROn ? "on, level " + OfHundred(s.NRLevel) : "off");
                 Key(p + "spectral noise reduction", () => s.NRSOn ? "on, level " + OfHundred(s.NRSLevel) : "off");
                 Key(p + "legacy noise reduction", () => s.NRLOn ? "on, level " + OfHundred(s.NRL_Level) : "off");
-                Key(p + "noise reduction filter", () => s.NRFOn ? "on, level " + OfHundred(s.NRFLevel) : "off");
+                Key(p + "noise reduction filter", () => OnOff(s.NRFOn));   // FlexLib 4.3.19 has no NR Filter level (Slice.NRFLevel removed)
                 Key(p + "neural noise reduction", () => OnOff(s.RNNOn));
                 Key(p + "noise blanker", () => s.NBOn ? "on, level " + OfHundred(s.NBLevel) : "off");
                 Key(p + "wideband noise blanker", () => s.WNBOn ? "on, level " + OfHundred(s.WNBLevel) : "off");

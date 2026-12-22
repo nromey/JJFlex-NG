@@ -2,9 +2,13 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
+using JJFlexUpdater.Firmware;
 using Flex.Smoothlake.FlexLib;
 using JJTrace;
+using Radios.Speech;
 
 namespace Radios
 {
@@ -52,9 +56,13 @@ namespace Radios
         ///
         /// The integrity check has to live here rather than in FlexLib: the vendor's
         /// upload path carries a "TODO: verify file integrity" that was never
-        /// implemented, and it swallows every failure with a Debug.WriteLine. Once
-        /// bytes start moving there is no completion signal, so everything we can
-        /// check has to be checked first.
+        /// implemented. Its send reports a failed transfer (through
+        /// <c>SendUpdateFileOrThrow</c>, 4.3.19) but nothing says whether the radio
+        /// INSTALLED the image, so everything we can check has to be checked first.
+        ///
+        /// <para>It also refuses while another firmware attempt on this radio is
+        /// still live (4.3 step 2 repair 3): see
+        /// <see cref="FirmwareUpdateInProgress"/>.</para>
         /// </summary>
         /// <param name="path">Full path to the .ssdr image.</param>
         /// <param name="expectedSha256">
@@ -103,9 +111,21 @@ namespace Radios
                 return check;
             }
 
+            if (FirmwareUpdateInProgress)
+            {
+                check.BlockReason = Lexicon.Get("settings.firmware.already_in_progress");
+                return check;
+            }
+
             if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
             {
                 check.BlockReason = "The firmware file could not be found.";
+                return check;
+            }
+
+            if (WrongFirmwareFamily(path) is string wrongFamily)
+            {
+                check.BlockReason = wrongFamily;
                 return check;
             }
 
@@ -184,6 +204,21 @@ namespace Radios
 
             check.CanProceed = true;
             return check;
+        }
+
+        /// <summary>
+        /// The refusal for an image whose file name says it is for another family
+        /// of radio than the connected one; null when it matches, or names no
+        /// family we know (4.3 step 2 repair 5). FlexLib checks neither, and what a
+        /// radio does with the other family's image has not been measured.
+        /// </summary>
+        private string WrongFirmwareFamily(string path)
+        {
+            string image = FirmwareCatalog.FamilyOfImage(Path.GetFileName(path));
+            string radio = FirmwareCatalog.FamilyForModel(RadioModel, RadioIsBigBend);
+            return image.Length == 0 || image == radio
+                ? null
+                : Lexicon.Get("settings.firmware.wrong_family", ("imageFamily", image), ("radioFamily", radio));
         }
 
         /// <summary>The firmware version the radio is currently running.</summary>
@@ -304,27 +339,58 @@ namespace Radios
         ///
         /// Returns as soon as the transfer has been handed to FlexLib — the vendor
         /// provides no completion callback (4.1.x ran it on its own thread; 4.2.x
-        /// returns a Task, but it resolves ~5 seconds after the bytes are sent, not
-        /// when the radio has applied anything). Track real progress with
+        /// and later return a Task, but it resolves ~5 seconds after the bytes are
+        /// sent, not when the radio has applied anything). Track real progress with
         /// <see cref="WatchFirmwareUpdateAsync"/>, which watches discovery across
         /// the reboot.
+        ///
+        /// <para>Sent through FlexLib's <c>SendUpdateFileOrThrow</c>, the
+        /// reporting entry point FlexLib 4.3.19 added. Its older
+        /// <c>SendUpdateFile</c> now wraps that one and swallows every failure,
+        /// including the radio refusing <c>file filename</c> or
+        /// <c>file upload</c>, which 4.2.20 still let fault the task; on it a
+        /// refused update was never announced (4.3 step 2 repair 1). A task that
+        /// completes is still not evidence the radio installed anything:
+        /// discovery remains the completion check.</para>
+        ///
+        /// <para><b>One attempt per radio at a time</b> (repairs 3 and 4). An
+        /// attempt holds its radio from here until FlexLib's send has settled AND
+        /// its watch has ended or never started; see <see cref="FirmwareAttempt"/>.
+        /// While one does, a second call is refused, said, and changes nothing of
+        /// the first. The caller hands <paramref name="attempt"/> to
+        /// <see cref="WatchFirmwareUpdateAsync"/>.</para>
         /// </summary>
         /// <param name="path">Firmware image to send.</param>
+        /// <param name="attempt">The attempt this call started; null unless it returns Done.</param>
         /// <param name="onTransferFault">
-        /// Called (on a worker thread) if the transfer task faults — e.g. the radio
-        /// resets the socket mid-upload while entering update mode. The argument is
-        /// the low-level exception message. The announcement is spoken here either
-        /// way; the callback is for UI text.
+        /// Called if the transfer fails once the image may have started to move
+        /// (on a worker thread; or on the calling thread, before this returns, if
+        /// FlexLib's task had already failed when it came back): the upload connection or the copy itself fails
+        /// (e.g. the radio resets the socket mid-upload while entering update
+        /// mode), so whether the radio installed anything is uncertain and
+        /// discovery keeps watching. The argument is the low-level exception
+        /// message. The announcement is spoken here either way; the callback is
+        /// for UI text.
+        /// <para>NOT called for a send that failed before any of the image could
+        /// reach the radio (4.3 step 2 repair 2): the image is missing, the radio
+        /// refuses <c>file filename</c> or <c>file upload</c>, the command never
+        /// leaves this machine, or the radio's upload port will not parse. That is
+        /// said here in its own words, and reported as
+        /// <see cref="FirmwareSendResult.NotSent"/> through
+        /// <see cref="FirmwareAttempt.Outcome"/> and the watcher, which ends at once.</para>
         /// </param>
         /// <returns>
         /// <see cref="GuardedOutcome.Done"/> if the transfer was started;
         /// <see cref="GuardedOutcome.Refused"/> when the change-nothing hold
         /// declined it and has already said so, so the caller says nothing
         /// more (#486); <see cref="GuardedOutcome.Failed"/> otherwise,
-        /// including the SmartLink refusal below, which speaks its own reason.
+        /// including the SmartLink, wrong-family and attempt-in-progress refusals
+        /// below, which speak their own reason (the last two are kept in
+        /// <see cref="LastFirmwareStartRefusal"/> for the caller's text).
         /// </returns>
-        public GuardedOutcome BeginFirmwareUpdate(string path, Action<string> onTransferFault = null)
+        public GuardedOutcome BeginFirmwareUpdate(string path, out FirmwareAttempt attempt, Action<string> onTransferFault = null)
         {
+            attempt = null; LastFirmwareStartRefusal = null;
             if (theRadio == null || !IsConnected)
             {
                 Tracing.TraceLine("BeginFirmwareUpdate: no radio connected", TraceLevel.Error);
@@ -348,48 +414,300 @@ namespace Radios
                 return GuardedOutcome.Failed;
             }
 
+            // Asked again at the write: the radio can have changed since the
+            // preflight, which this public method does not depend on (repair 5).
+            if (WrongFirmwareFamily(path) is string wrongFamily)
+            {
+                Tracing.TraceLine($"BeginFirmwareUpdate: refused, {Path.GetFileName(path)} is for another family of radio than {RadioModel}",
+                    TraceLevel.Error);
+                LastFirmwareStartRefusal = wrongFamily;
+                ScreenReaderOutput.Speak(wrongFamily, VerbosityLevel.Critical, interrupt: true,
+                    subject: SpeechSubject.FirmwareSendWrongFamily);
+                return GuardedOutcome.Failed;
+            }
+
+            Radio sending = theRadio;
+            if (!TryAdmitFirmwareAttempt(sending, out FirmwareAttempt admitted))
+            {
+                string busy = Lexicon.Get("settings.firmware.already_in_progress");
+                Tracing.TraceLine("BeginFirmwareUpdate: refused, a firmware attempt still holds this radio",
+                    TraceLevel.Error);
+                LastFirmwareStartRefusal = busy;
+                ScreenReaderOutput.Speak(busy, VerbosityLevel.Critical, interrupt: true,
+                    subject: SpeechSubject.FirmwareSendAlreadyInProgress);
+                return GuardedOutcome.Failed;
+            }
+
+            Tracing.TraceLine($"BeginFirmwareUpdate: attempt {admitted.Id} sending {path}", TraceLevel.Info);
+            // Before the send, so the restart it causes is never read as a
+            // drop. It exempts nothing on its own: FlexLib must ALSO report
+            // the radio updating. See _firmwareUpdateSent. Owned by this
+            // attempt: only its own settle may clear it (repair 3).
+            lock (s_firmwareAttemptGate)
+            {
+                _firmwareUpdateSentFor = admitted.Id;
+                _firmwareUpdateSent = true;
+            }
+            // FlexLib 4.2.x made this async Task where 4.1.x was fire-and-forget
+            // void. Completion is still watched via discovery, not this task —
+            // but a faulted transfer must be said out loud instead of letting
+            // the UI sit on "sending" (live run 2026-08-05: radio RST the
+            // upload socket 1.4s in and the flow sailed on to "waiting for
+            // restart"). A fault does not by itself prove the image never
+            // arrived: one during the transfer leaves that uncertain, which is
+            // why discovery keeps watching (repair 2).
+            //
+            // SendUpdateFileOrThrow, never SendUpdateFile: from 4.3.19 the
+            // latter catches EVERYTHING its strict twin throws, so a radio
+            // refusing the file commands completed the task successfully and
+            // nothing was said. Pinned by FirmwareSendFailureTests. It is async,
+            // so whatever it throws is in the task, never thrown here.
+            //
+            // One settle for EVERY outcome, not only a fault: a task that
+            // completes successfully is not evidence the radio installed
+            // anything, and each completion has to settle the exemption flag.
+            //
+            // A task that has ALREADY failed when it comes back (a missing
+            // image, a command refused on this machine) is settled here,
+            // before this returns, so the caller can see the send was refused
+            // before it says "sending" over the refusal (repair 2, Codex's
+            // finding 3). Anything still running is settled on the pool, never
+            // inline on whichever thread completes it (a radio reply arrives
+            // on the command reader).
+            Task transfer = sending.SendUpdateFileOrThrow(path);
+            admitted.Outcome = transfer.IsCompleted
+                ? Task.FromResult(settleFirmwareSend(sending, admitted, transfer, onTransferFault))
+                : transfer.ContinueWith(t => settleFirmwareSend(sending, admitted, t, onTransferFault), TaskScheduler.Default);
+            attempt = admitted;
+            return GuardedOutcome.Done;
+        }
+
+        /// <summary>
+        /// One firmware attempt on one radio, from <see cref="BeginFirmwareUpdate"/>
+        /// until it lets the radio go (repairs 3 and 4).
+        /// </summary>
+        /// <remarks>
+        /// <para>It holds the radio until FlexLib's send task has settled AND its
+        /// watch has ended or never started. Letting go is the LAST thing either
+        /// half does, after everything it says and every state it changes, so an
+        /// attempt can only speak, write a line or touch the restart exemption
+        /// while no other can be admitted on that radio: there is never an older
+        /// attempt to tell from a newer one.</para>
+        ///
+        /// <para><b>No clock frees it.</b> FlexLib's send takes no cancellation
+        /// and its two replies have no timeout, so an unsettled task can still
+        /// send, however old it is (Codex saw a twenty-one minute old one issue
+        /// <c>file upload</c> beside its replacement). A disconnect does not
+        /// prove otherwise either. It clears FlexLib's reply table, and a reply
+        /// that had not arrived then never will; but <c>ParseReply</c> takes the
+        /// handler out of that table before calling it, and the send resumes
+        /// through the caller's synchronization context, so a reply already taken
+        /// may still be waiting its turn. Resumed after <c>file filename</c>, it
+        /// writes <c>file upload</c> to whatever connection the Radio has by
+        /// then; resumed after <c>file upload</c>, it opens its own upload
+        /// connection and never looks at the command one. Nothing FlexLib shows
+        /// tells that from a send stranded for good, so both stay held, and the
+        /// refusal says that restarting the app clears it.</para>
+        /// </remarks>
+        public sealed class FirmwareAttempt
+        {
+            private static long s_next;
+
+            internal FirmwareAttempt(string radioSerial)
+            {
+                Id = Interlocked.Increment(ref s_next);
+                RadioSerial = radioSerial ?? string.Empty;
+            }
+
+            /// <summary>Unique for the process.</summary>
+            public long Id { get; }
+            /// <summary>The radio it was sent to.</summary>
+            public string RadioSerial { get; }
+            /// <summary>
+            /// The send's outcome. Completes once the send is settled and has said
+            /// what it had to; never faults. Already complete, when
+            /// <see cref="BeginFirmwareUpdate"/> returns, for a send refused on the spot.
+            /// </summary>
+            public Task<FirmwareSendOutcome> Outcome { get; internal set; }
+
+            // Both under s_firmwareAttemptGate.
+            internal bool Settled, Watched;
+        }
+
+        private static readonly object s_firmwareAttemptGate = new object();
+        /// <summary>The attempt holding each radio, by serial. A radio not in it is free.</summary>
+        private static readonly Dictionary<string, FirmwareAttempt> s_firmwareAttempts =
+            new Dictionary<string, FirmwareAttempt>(StringComparer.OrdinalIgnoreCase);
+
+        private static string FirmwareRadioKey(Radio radio)
+        {
+            try { return radio?.Serial ?? string.Empty; } catch { return string.Empty; }
+        }
+
+        /// <summary>
+        /// Admit a new attempt on <paramref name="radio"/>, or refuse while one
+        /// holds it. By serial, so it holds across a reconnect, and per radio, so
+        /// other radios are not held up.
+        /// </summary>
+        internal static bool TryAdmitFirmwareAttempt(Radio radio, out FirmwareAttempt attempt)
+        {
+            attempt = new FirmwareAttempt(FirmwareRadioKey(radio));
+            lock (s_firmwareAttemptGate)
+                if (s_firmwareAttempts.TryAdd(attempt.RadioSerial, attempt)) return true;
+            attempt = null;
+            return false;
+        }
+
+        /// <summary>
+        /// A watch starts on <paramref name="attempt"/>, which holds its radio
+        /// (again, if its send settled before the watch began) until the watch ends. False if it is
+        /// already watched or another attempt has the radio by now.
+        /// </summary>
+        private static bool TryWatchFirmwareAttempt(FirmwareAttempt attempt)
+        {
+            lock (s_firmwareAttemptGate)
+            {
+                if (attempt.Watched) return false;
+                if (s_firmwareAttempts.TryGetValue(attempt.RadioSerial, out var holder) && holder != attempt) return false;
+                s_firmwareAttempts[attempt.RadioSerial] = attempt;
+                return attempt.Watched = true;
+            }
+        }
+
+        /// <summary>
+        /// One half of <paramref name="attempt"/> is over: its send, or its watch.
+        /// The radio is free once both are. The last thing that half does.
+        /// </summary>
+        private static void EndFirmwareAttemptHalf(FirmwareAttempt attempt, bool send)
+        {
+            lock (s_firmwareAttemptGate)
+            {
+                if (send) attempt.Settled = true; else attempt.Watched = false;
+                if (attempt.Settled && !attempt.Watched) s_firmwareAttempts.Remove(attempt.RadioSerial);
+            }
+        }
+
+        /// <summary>True while a firmware attempt holds the connected radio; Send stays disabled.</summary>
+        public bool FirmwareUpdateInProgress
+        {
+            get
+            {
+                Radio radio = theRadio;
+                if (radio == null) return false;
+                lock (s_firmwareAttemptGate) return s_firmwareAttempts.ContainsKey(FirmwareRadioKey(radio));
+            }
+        }
+
+        /// <summary>
+        /// The sentence said when the last <see cref="BeginFirmwareUpdate"/> was
+        /// refused because an attempt still held the radio, or the image is for
+        /// another family of radio; null otherwise.
+        /// </summary>
+        public string LastFirmwareStartRefusal { get; private set; }
+
+        /// <summary>How a firmware send ended, as far as this machine can know.</summary>
+        public enum FirmwareSendResult
+        {
+            /// <summary>FlexLib finished the transfer. Discovery says whether the radio installed it.</summary>
+            Transferred,
+            /// <summary>Failed before any of the image could reach the radio: nothing changed on it.</summary>
+            NotSent,
+            /// <summary>Failed once the image may have started to move: what the radio did is uncertain.</summary>
+            TransferFailed,
+        }
+
+        /// <summary>The outcome of one firmware send.</summary>
+        public sealed class FirmwareSendOutcome
+        {
+            public FirmwareSendOutcome(FirmwareSendResult result, string detail, string sentence)
+            {
+                Result = result;
+                Detail = detail ?? string.Empty;
+                Sentence = sentence ?? string.Empty;
+            }
+            public FirmwareSendResult Result { get; }
+            /// <summary>The low-level reason, empty when nothing failed.</summary>
+            public string Detail { get; }
+            /// <summary>What was said for it, empty when nothing was.</summary>
+            public string Sentence { get; }
+        }
+
+        /// <summary>
+        /// The sentence already said for <paramref name="send"/> if it is known
+        /// to have failed before any of the image could reach the radio; null
+        /// while it is running or for any other outcome.
+        /// </summary>
+        public static string NotSentSentence(Task<FirmwareSendOutcome> send) =>
+            send != null && send.Status == TaskStatus.RanToCompletion
+                && send.Result?.Result == FirmwareSendResult.NotSent
+                ? send.Result.Sentence
+                : null;
+
+        /// <summary>FlexLib's own message for a radio that names no usable upload port, thrown before the transfer.</summary>
+        internal const string FlexLibNoUploadPortMessage = "Radio did not return a usable upload port";
+
+        /// <summary>
+        /// True when <paramref name="thrown"/> is one FlexLib's
+        /// <c>SendUpdateFileOrThrow</c> raises BEFORE it sets its updating flag
+        /// and opens the upload connection, so none of the image can have
+        /// reached the radio. Anything not recognised counts as uncertain: a
+        /// wrong "nothing changed" is worse than a cautious "watching".
+        /// </summary>
+        internal static bool NothingCouldHaveReachedTheRadio(Exception thrown) => thrown switch
+        {
+            FileNotFoundException => true,
+            SmartSdrCommandErrorException => true,
+            CommandNotSentException => true,
+            // The transfer's own failure is an IOException WITH the cause
+            // inside; the unusable port is one without, in FlexLib's words.
+            IOException io => io.InnerException == null
+                && io.Message.StartsWith(FlexLibNoUploadPortMessage, StringComparison.Ordinal),
+            _ => false,
+        };
+
+        /// <summary>
+        /// Settle one firmware send: say how it ended, tell the caller of an
+        /// uncertain transfer fault, settle the restart exemption, and only then
+        /// let go of the radio.
+        /// </summary>
+        internal FirmwareSendOutcome settleFirmwareSend(Radio sending, FirmwareAttempt attempt, Task transfer, Action<string> onTransferFault)
+        {
+            bool failed = !transfer.IsCompletedSuccessfully;
             try
             {
-                Tracing.TraceLine($"BeginFirmwareUpdate: sending {path}", TraceLevel.Info);
-                // Before the send, so the restart it causes is never read as a
-                // drop. It exempts nothing on its own: FlexLib must ALSO report
-                // the radio updating. See _firmwareUpdateSent.
-                _firmwareUpdateSent = true;
-                Radio sending = theRadio;
-                // FlexLib 4.2.x made this async Task where 4.1.x was fire-and-forget
-                // void. Completion is still watched via discovery, not this task —
-                // but a faulted transfer means the image never arrived, and that
-                // must be said out loud instead of letting the UI sit on "sending"
-                // (live run 2026-08-05: radio RST the upload socket 1.4s in and
-                // the flow sailed on to "waiting for restart").
-                //
-                // One continuation for EVERY outcome now, not only a fault: a
-                // task that completes successfully is not evidence an image was
-                // sent, and each completion has to settle the exemption flag.
-                _firmwareTransferSettled = sending.SendUpdateFile(path).ContinueWith(
-                    t =>
-                    {
-                        if (t.IsFaulted)
-                        {
-                            string detail = t.Exception?.GetBaseException().Message ?? Lexicon.Get("settings.firmware.unknown_error");
-                            Tracing.TraceLine($"BeginFirmwareUpdate: transfer task faulted: {detail}", TraceLevel.Error);
-                            ScreenReaderOutput.Speak(
-                                Lexicon.Get("settings.firmware.transfer_fault"),
-                                VerbosityLevel.Critical, true);
-                            try { onTransferFault?.Invoke(detail); }
-                            catch (Exception cbEx) { Tracing.TraceLine($"BeginFirmwareUpdate: fault callback threw: {cbEx.Message}", TraceLevel.Error); }
-                        }
-                        settleFirmwareExemption(sending, t.IsFaulted);
-                    },
-                    TaskScheduler.Default);
-                return GuardedOutcome.Done;
+                if (!failed) return new FirmwareSendOutcome(FirmwareSendResult.Transferred, null, null);
+
+                Exception thrown = transfer.Exception?.InnerExceptions.Count == 1
+                    ? transfer.Exception.InnerException
+                    : transfer.Exception;
+                string detail = transfer.Exception?.GetBaseException().Message ?? Lexicon.Get("settings.firmware.unknown_error");
+
+                if (NothingCouldHaveReachedTheRadio(thrown))
+                {
+                    Tracing.TraceLine($"BeginFirmwareUpdate: not sent, failed before the transfer ({thrown?.GetType().Name}): {detail}", TraceLevel.Error);
+                    string sentence = Lexicon.Get("settings.firmware.not_sent", ("detail", detail));
+                    ScreenReaderOutput.Speak(sentence, VerbosityLevel.Critical, interrupt: true,
+                        subject: SpeechSubject.FirmwareSendNotSent);
+                    return new FirmwareSendOutcome(FirmwareSendResult.NotSent, detail, sentence);
+                }
+
+                Tracing.TraceLine($"BeginFirmwareUpdate: transfer task faulted: {detail}", TraceLevel.Error);
+                string spoken = Lexicon.Get("settings.firmware.transfer_fault");
+                ScreenReaderOutput.Speak(spoken, VerbosityLevel.Critical, true);
+                try { onTransferFault?.Invoke(detail); }
+                catch (Exception cbEx) { Tracing.TraceLine($"BeginFirmwareUpdate: fault callback threw: {cbEx.Message}", TraceLevel.Error); }
+                return new FirmwareSendOutcome(FirmwareSendResult.TransferFailed, detail, spoken);
             }
             catch (Exception ex)
             {
-                // Nothing was sent, so nothing is restarting.
-                _firmwareUpdateSent = false;
-                Tracing.TraceLine($"BeginFirmwareUpdate: {ex.Message}", TraceLevel.Error);
-                return GuardedOutcome.Failed;
+                // Never leave the outcome faulted: the watcher reads it.
+                Tracing.TraceLine($"BeginFirmwareUpdate: settling the send threw: {ex.Message}", TraceLevel.Error);
+                return new FirmwareSendOutcome(FirmwareSendResult.TransferFailed, ex.Message, null);
+            }
+            finally
+            {
+                try { settleFirmwareExemption(sending, attempt, failed); }
+                finally { EndFirmwareAttemptHalf(attempt, send: true); }
             }
         }
 
@@ -399,13 +717,17 @@ namespace Radios
         /// otherwise nothing is restarting and a later fall of this connection
         /// is a drop (Sol's review of H3, finding 6).
         ///
-        /// <para>FlexLib's task completes SUCCESSFULLY on a missing file, on an
-        /// upgrade port it cannot parse, and after catching a failed transfer —
-        /// in the last case clearing its own updating flag first. Only a real
-        /// transfer leaves that flag set, and then the restart that follows
-        /// spends the exemption in <see cref="archiveIfOurConnectionDropped"/>.</para>
+        /// <para>Through <c>SendUpdateFileOrThrow</c> (FlexLib 4.3.19) a missing
+        /// file, a refused file command, an upgrade port it cannot parse and a
+        /// failed transfer all FAULT the task — the last after FlexLib clears
+        /// its own updating flag. Until 4.3.19 the app called
+        /// <c>SendUpdateFile</c>, whose task completed SUCCESSFULLY on most of
+        /// those, which is why the success branch still checks FlexLib's flag
+        /// rather than trusting the completion. Only a real transfer leaves that
+        /// flag set, and then the restart that follows spends the exemption in
+        /// <see cref="archiveIfOurConnectionDropped"/>.</para>
         /// </summary>
-        private void settleFirmwareExemption(Radio sending, bool faulted)
+        private void settleFirmwareExemption(Radio sending, FirmwareAttempt attempt, bool faulted)
         {
             if (!faulted && RadioReportsUpdating(sending))
             {
@@ -414,11 +736,16 @@ namespace Radios
                     TraceLevel.Info);
                 return;
             }
-            if (!_firmwareUpdateSent) return;
-            _firmwareUpdateSent = false;
+            // Only the attempt that set the exemption may clear it (repair 3): one
+            // sent to another radio since, on this same rig, keeps its own.
+            lock (s_firmwareAttemptGate)
+            {
+                if (!_firmwareUpdateSent || _firmwareUpdateSentFor != attempt.Id) return;
+                _firmwareUpdateSent = false;
+            }
             Tracing.TraceLine(
                 "BeginFirmwareUpdate: the transfer ended without an update in progress ("
-                + (faulted ? "it faulted" : "FlexLib returned without sending, or caught a failed send")
+                + (faulted ? "it faulted" : "FlexLib returned without an update in progress")
                 + ") — a later loss of this connection is a drop again",
                 TraceLevel.Warning);
         }
@@ -450,6 +777,11 @@ namespace Radios
             VersionUnchanged,
             /// <summary>Never left, or never came back, inside the time allowed.</summary>
             TimedOut,
+            /// <summary>
+            /// The send failed before any of the image could reach the radio, so
+            /// nothing will restart. Terminal, and already said by the send.
+            /// </summary>
+            NotSent,
         }
 
         public sealed class FirmwareUpdateProgress
@@ -466,10 +798,27 @@ namespace Radios
         /// <summary>
         /// Watch a firmware update through to a verified answer.
         ///
-        /// This exists because FlexLib's <c>SendUpdateFile</c> gives nothing back:
-        /// no completion event, no error, every failure path is a Debug.WriteLine
-        /// and a return. Without this the honest thing the UI could say was "sent,
-        /// good luck".
+        /// This exists because FlexLib's send cannot say whether the radio
+        /// INSTALLED anything. Its task resolves about five seconds after the
+        /// bytes go, and through <c>SendUpdateFileOrThrow</c> (4.3.19) it faults
+        /// when the send fails, but a completed task only means the bytes left.
+        /// (Until 4.3.19 the app called <c>SendUpdateFile</c>: in 4.2.20 a refused
+        /// <c>file filename</c> or <c>file upload</c> faulted it, while a missing
+        /// file, an unusable upload port and a failed transfer were swallowed.)
+        /// Without this the honest thing the UI could say was "sent, good luck".
+        ///
+        /// <para>It follows <paramref name="attempt"/>, which holds its radio
+        /// until this watch ends. If that send fails before any of the image could
+        /// reach the radio, nothing will restart: the watch ends at once, in
+        /// whichever phase it is, with a terminal
+        /// <see cref="FirmwareUpdatePhase.NotSent"/> carrying the sentence the send
+        /// already said, and says nothing more (repairs 2 to 4). A send that failed
+        /// during the transfer is uncertain, so discovery keeps watching, over the
+        /// fault text the caller already has. Until the send's replies are in, the
+        /// first line says the firmware is being sent, never that it was sent;
+        /// "sent" follows only a finished transfer. A watch that ends with the send
+        /// still pending (it timed out) leaves the radio held: see
+        /// <see cref="FirmwareAttempt"/>.</para>
         ///
         /// So instead of waiting to be told, watch the radio. Discovery packets
         /// carry the firmware version and arrive with no connection at all, which
@@ -479,35 +828,80 @@ namespace Radios
         /// The shape of a healthy update is: radio answers, radio disappears
         /// (this is the good sign, not a fault), radio reappears on a different
         /// version. Two failures are distinguishable and worth distinguishing:
-        /// never disappearing means the upload silently did nothing, and coming
-        /// back on the same version means it was rejected. Both are far more
+        /// never disappearing after a finished send means the radio did not take
+        /// it, and coming back on the same version means it was rejected. Both are far more
         /// useful than a timeout.
         ///
         /// Runs on a background task and survives the dialog that started it, so
         /// the result still gets announced if the user closes Settings and goes to
         /// make coffee.
         /// </summary>
-        /// <param name="serial">Radio serial to watch. Survives the connection dropping.</param>
+        /// <param name="attempt">What <see cref="BeginFirmwareUpdate"/> started. It names the radio, and survives the connection dropping.</param>
         /// <param name="previousVersion">Version before the update, for comparison.</param>
         /// <param name="onProgress">Called on every phase change. May be null.</param>
         /// <param name="speakResult">Announce the terminal result at Critical verbosity.</param>
         public Task WatchFirmwareUpdateAsync(
-            string serial,
+            FirmwareAttempt attempt,
             string previousVersion,
             Action<FirmwareUpdateProgress> onProgress = null,
             bool speakResult = true,
             System.Threading.CancellationToken cancellationToken = default)
         {
+            ArgumentNullException.ThrowIfNull(attempt);
             // Generous ceilings. A normal update is a few minutes; being wrong in
             // the impatient direction means announcing failure on a radio that was
             // going to come back fine.
-            TimeSpan maxWaitToLeave = TimeSpan.FromMinutes(5);
+            TimeSpan maxWaitToLeave = FirmwareWatchMaxWaitToLeave;
             TimeSpan maxWaitToReturn = TimeSpan.FromMinutes(15);
-            TimeSpan pollInterval = TimeSpan.FromSeconds(5);
+            TimeSpan pollInterval = FirmwareWatchPollInterval;
+            string serial = attempt.RadioSerial;
+            if (!TryWatchFirmwareAttempt(attempt))
+            {
+                Tracing.TraceLine($"WatchFirmwareUpdate: attempt {attempt.Id} is already watched, or no longer has its radio; not watching", TraceLevel.Warning);
+                return Task.CompletedTask;
+            }
 
+            // The token is not handed to Task.Run, so a watch cancelled before it
+            // starts still reaches the finally and lets go of the radio.
             return Task.Run(async () =>
             {
-                void Report(FirmwareUpdatePhase phase, string message, string current = "", bool terminal = false)
+                // The send, until its outcome has been taken; then null.
+                Task<FirmwareSendOutcome> send = attempt.Outcome;
+                bool waitingToLeave = true;
+                bool transferred = false;   // the send finished: every byte went
+
+                // The ONE place the send's outcome is taken (repair 4). True when
+                // it was proven not sent, and so the watch is over.
+                bool SendEndedTheWatch()
+                {
+                    if (send == null || !send.IsCompleted) return false;
+                    Task<FirmwareSendOutcome> done = send;
+                    send = null;
+                    string refused = NotSentSentence(done);
+                    if (refused != null)
+                    {
+                        // The send already said it; the watch only ends, with its words.
+                        Tell(FirmwareUpdatePhase.NotSent, refused, previousVersion, terminal: true, speak: false);
+                        return true;
+                    }
+                    // "Sent" only now the bytes have gone, and only while that
+                    // is still news (before the radio has left).
+                    transferred = done.Result.Result == FirmwareSendResult.Transferred;
+                    if (transferred && waitingToLeave)
+                        Tell(FirmwareUpdatePhase.Sending, Lexicon.Get("settings.firmware.sending"));
+                    return false;
+                }
+
+                // Nothing about the radio is said before the send has been asked.
+                // True when the watch is over.
+                bool Report(FirmwareUpdatePhase phase, string message, string current = "", bool terminal = false)
+                {
+                    if (SendEndedTheWatch()) return true;
+                    Tell(phase, message, current, terminal);
+                    return terminal;
+                }
+
+                void Tell(FirmwareUpdatePhase phase, string message, string current = "", bool terminal = false, bool speak = true)
                 {
                     var p = new FirmwareUpdateProgress
                     {
@@ -520,42 +914,60 @@ namespace Radios
                     Tracing.TraceLine($"WatchFirmwareUpdate: {phase} — {message}", TraceLevel.Info);
                     try { onProgress?.Invoke(p); } catch (Exception ex) { Tracing.TraceLine($"WatchFirmwareUpdate: progress callback threw: {ex.Message}", TraceLevel.Error); }
 
-                    if (terminal && speakResult)
+                    if (terminal && speakResult && speak)
                         ScreenReaderOutput.Speak(message, VerbosityLevel.Critical, true);
+                }
+
+                // One poll's wait, cut short if the send proves not sent: true then.
+                async Task<bool> WaitOnePoll()
+                {
+                    Task delay = Task.Delay(pollInterval, cancellationToken);
+                    if (send != null)
+                    {
+                        await Task.WhenAny(send, delay).ConfigureAwait(false);
+                        if (SendEndedTheWatch()) return true;
+                    }
+                    await delay.ConfigureAwait(false);
+                    return false;
                 }
 
                 try
                 {
-                    Report(FirmwareUpdatePhase.Sending,
-                        Lexicon.Get("settings.firmware.sending"));
+                    // Until the send's replies are in, it is being sent, not sent.
+                    if (SendEndedTheWatch()) return;
+                    if (send != null) Tell(FirmwareUpdatePhase.Sending, Lexicon.Get("settings.firmware.being_sent"));
 
-                    // Phase 1 — wait for the radio to drop off the network.
+                    // Phase 1 — wait for the radio to drop off the network, or for
+                    // the send to fail before anything reached it.
                     var start = DateTime.UtcNow;
-                    bool left = false;
-                    while (DateTime.UtcNow - start < maxWaitToLeave)
+                    while (waitingToLeave && DateTime.UtcNow - start < maxWaitToLeave)
                     {
-                        if (cancellationToken.IsCancellationRequested) return;
-                        await Task.Delay(pollInterval, cancellationToken).ConfigureAwait(false);
-                        if (FindDiscoveredRadio(serial) == null) { left = true; break; }
+                        if (await WaitOnePoll().ConfigureAwait(false)) return;
+                        waitingToLeave = FindDiscoveredRadio(serial) != null;
                     }
 
-                    if (!left)
+                    if (waitingToLeave)
                     {
+                        // With the send still pending, or broken off partway,
+                        // nothing here knows what reached the radio (repair 5).
+                        if (SendEndedTheWatch()) return;
                         Report(FirmwareUpdatePhase.TimedOut,
-                            Lexicon.Get("settings.firmware.never_restarted", ("previousVersion", previousVersion)),
+                            transferred
+                                ? Lexicon.Get("settings.firmware.never_restarted", ("previousVersion", previousVersion))
+                                : Lexicon.Get("settings.firmware.never_restarted_unknown"),
                             previousVersion, terminal: true);
                         return;
                     }
 
-                    Report(FirmwareUpdatePhase.RadioRestarting,
-                        Lexicon.Get("settings.firmware.restarting"));
+                    if (Report(FirmwareUpdatePhase.RadioRestarting,
+                        Lexicon.Get("settings.firmware.restarting"))) return;
 
-                    // Phase 2 — wait for it to come back and tell us its version.
+                    // Phase 2 — wait for it to come back and tell us its version,
+                    // still ending at once if the send proves refused (repair 3).
                     start = DateTime.UtcNow;
                     while (DateTime.UtcNow - start < maxWaitToReturn)
                     {
-                        if (cancellationToken.IsCancellationRequested) return;
-                        await Task.Delay(pollInterval, cancellationToken).ConfigureAwait(false);
+                        if (await WaitOnePoll().ConfigureAwait(false)) return;
 
                         var found = FindDiscoveredRadio(serial);
                         if (found == null) continue;
@@ -598,8 +1010,18 @@ namespace Radios
                 {
                     Tracing.TraceLine($"WatchFirmwareUpdate: {ex.Message}", TraceLevel.Error);
                 }
-            }, cancellationToken);
+                finally
+                {
+                    EndFirmwareAttemptHalf(attempt, send: false);
+                }
+            });
         }
+
+        /// <summary>How often the watch looks at discovery. Tests shorten it.</summary>
+        internal static TimeSpan FirmwareWatchPollInterval = TimeSpan.FromSeconds(5);
+
+        /// <summary>How long the watch waits for the radio to leave the network. Tests shorten it.</summary>
+        internal static TimeSpan FirmwareWatchMaxWaitToLeave = TimeSpan.FromMinutes(5);
 
         /// <summary>
         /// Look for a radio by serial in FlexLib's discovery list. Works with no

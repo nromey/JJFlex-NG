@@ -11,12 +11,14 @@
 using Flex.UiWpfFramework.Mvvm;
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Threading;
 using System.Threading.Tasks;
 using AsyncAwaitBestPractices;
 
@@ -31,25 +33,94 @@ public enum APDSamplerPorts
     XVTB
 }
 
-public record EqualizerStatus(bool enable, string ant, double freq, int rfpower);
-
-public class APD(Radio radio) : ObservableObject
+// Names match the `apd ... state=` wire vocabulary so Enum.TryParse converts directly.
+public enum APDLifecycleState
 {
-    private Radio _radio = radio;
-    private static readonly Queue _statusQueue = new();
-    private static System.Threading.Timer _statusApplyTimer = null;
+    OFF,
+    IDLE,
+    TRAINING,
+    ACTIVE,
+    HOLD,
+    FAULT
+}
+
+// expectedPower is captured at queue time so the comparison reflects the radio state when
+// the firmware sent the status; TXTune may flip before the apply timer fires.
+public record EqualizerStatus(bool enable, string ant, double freq, int rfpower, int expectedPower);
+
+public class APD : ObservableObject
+{
+    private Radio _radio;
+    private readonly ConcurrentQueue<EqualizerStatus> _statusQueue = new();
+    private Timer _statusApplyTimer = null;
+    private readonly object _lockStatusApplyTimer = new();
+
+    // Set once the radio publishes state=; until then equalizer_active is all we have.
+    private bool _lifecycleStateReported;
+
+    private APDLifecycleState _lifecycleState = APDLifecycleState.OFF;
+
+    /// <summary>
+    /// The radio's APD lifecycle state. Stays OFF on radios that never publish state=.
+    /// </summary>
+    public APDLifecycleState LifecycleState => _lifecycleState;
+
+    // ACTIVE and HOLD are the states with a learned correction on air; HOLD is the converged
+    // steady state, which the radio treats as an ACTIVE variant.
+    private static bool IsCorrectionOnAir(APDLifecycleState state) =>
+        state is APDLifecycleState.ACTIVE or APDLifecycleState.HOLD;
+
+    // Matched explicitly rather than with Enum.TryParse, which accepts integer strings and
+    // ORs comma-separated names together even without [Flags] - "IDLE,TRAINING" parses to 3,
+    // the value of ACTIVE, and would report a correction on air. Add a case per state if the
+    // radio's vocabulary grows.
+    private static bool TryParseLifecycleState(string value, out APDLifecycleState state)
+    {
+        switch (value.ToUpperInvariant())
+        {
+            case "OFF":      state = APDLifecycleState.OFF;      return true;
+            case "IDLE":     state = APDLifecycleState.IDLE;     return true;
+            case "TRAINING": state = APDLifecycleState.TRAINING; return true;
+            case "ACTIVE":   state = APDLifecycleState.ACTIVE;   return true;
+            case "HOLD":     state = APDLifecycleState.HOLD;     return true;
+            case "FAULT":    state = APDLifecycleState.FAULT;    return true;
+            default:         state = APDLifecycleState.OFF;      return false;
+        }
+    }
+
+    public APD(Radio radio)
+    {
+        _radio = radio;
+        _statusApplyTimer = new Timer(EqualizerActiveStatusApplyTimerTaskFunction, null, Timeout.Infinite, Timeout.Infinite);
+    }
 
     public void Exit()
     {
-        // Clean up the timer so that it does not fire again. This can cause stale Radio references to persist and lead
-        // to the model not updating correctly in response to new equalizer statuses.
-        _statusApplyTimer?.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
-        _statusApplyTimer = null;
+        lock (_lockStatusApplyTimer)
+        {
+            _statusApplyTimer?.Dispose();
+            _statusApplyTimer = null;
+        }
+
+        // Radio reuses this instance across an in-place reconnect (firmware update), so drop
+        // what we learned about the old firmware - a downgrade to one without state= would
+        // otherwise keep restating a frozen lifecycle value forever.
+        _lifecycleStateReported = false;
+        if (_lifecycleState != APDLifecycleState.OFF)
+        {
+            _lifecycleState = APDLifecycleState.OFF;
+            RaisePropertyChanged(nameof(LifecycleState));
+        }
+
+        // Records queued before the disconnect describe the old session; don't let them apply
+        // to the next one.
+        while (_statusQueue.TryDequeue(out _)) { }
     }
 
     public void ParseStatus(string s)
     {
         bool? activeSet = null;
+        APDLifecycleState? stateSet = null;
         double freq = double.NaN;
         int rfpower = 0;
         string ant = null;
@@ -151,7 +222,35 @@ public class APD(Radio radio) : ObservableObject
                         DownloadApdLog(index).SafeFireAndForget();
                     }
                     break;
+
+                case "state":
+                    if (!TryParseLifecycleState(value, out var lifecycle))
+                    {
+                        Debug.WriteLine($"APD::ParseStatus - state: unrecognized value ({kv})");
+                        continue;
+                    }
+                    stateSet = lifecycle;
+                    break;
             }
+        }
+
+        if (stateSet is not null)
+        {
+            _lifecycleStateReported = true;
+            if (_lifecycleState != stateSet.Value)
+            {
+                _lifecycleState = stateSet.Value;
+                RaisePropertyChanged(nameof(LifecycleState));
+            }
+        }
+
+        if (_lifecycleStateReported)
+        {
+            // equalizer_active is set by any deployed LUT, so it can't be trusted for the
+            // indicator. On a status carrying only that flag, restate rather than drop it: the
+            // EqualizerActive write is a no-op when unchanged, but the queued record still fires
+            // the heartbeat the pulse animation rides on.
+            activeSet = IsCorrectionOnAir(_lifecycleState);
         }
 
         // If we have a change to the active status of an equalizer for a given frequency + antenna, see if it applies to one of our slices.
@@ -179,8 +278,8 @@ public class APD(Radio radio) : ObservableObject
         }
     }
     
-    private readonly string _apdLogDirectory =
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + @"\FlexRadio Systems\APD Logs\";
+    private readonly string _apdLogDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FlexRadio Systems", "APD Logs");
     private async Task DownloadApdLog(int index)
     {
         if (!_radio.IsAlphaLicensed)
@@ -220,7 +319,7 @@ public class APD(Radio radio) : ObservableObject
 
         Debug.WriteLine($"Downloading APD index {index}");
         Directory.CreateDirectory(_apdLogDirectory);
-        var apdLogFile = $@"{_apdLogDirectory}\apd_log-{index}.zip";
+        var apdLogFile = Path.Combine(_apdLogDirectory, $"apd_log-{index}.zip");
         using FileStream outputFile = File.Open(apdLogFile, FileMode.Create);
         await stream.CopyToAsync(outputFile);
 
@@ -231,15 +330,14 @@ public class APD(Radio radio) : ObservableObject
 
     public void EqualizerActiveStatusApplyTimerTaskFunction(object state)
     {
-        while (_statusQueue.Count != 0)
+        while (_statusQueue.TryDequeue(out EqualizerStatus temp))
         {
-            EqualizerStatus temp = (EqualizerStatus)_statusQueue.Dequeue();
             Debug.WriteLine($"Parsing queued eq status - enable={temp.enable}, ant={temp.ant}, freq={temp.freq}.");
-            ApplyEqualizerActiveStatus(temp.enable, temp.ant, temp.freq, temp.rfpower);
+            ApplyEqualizerActiveStatus(temp.enable, temp.ant, temp.freq, temp.rfpower, temp.expectedPower);
         }
     }
 
-    private void ApplyEqualizerActiveStatus(bool enable, string ant, double freq, int rfpower)
+    private void ApplyEqualizerActiveStatus(bool enable, string ant, double freq, int rfpower, int expectedPower)
     {
         if (ant == null || _radio == null || _radio.SliceList == null)
         {
@@ -259,9 +357,9 @@ public class APD(Radio radio) : ObservableObject
         // The max precision of the APD frequency given is in Hz, but the slice frequency may be sub-Hz.
         // Round the slice frequency for this comparison.
         double roundedFreq = Math.Round(temp.Freq, 6);
-        if (ant.Equals(temp.TXAnt, StringComparison.OrdinalIgnoreCase) && freq == roundedFreq && rfpower == _radio.RFPower)
+        if (ant.Equals(temp.TXAnt, StringComparison.OrdinalIgnoreCase) && freq == roundedFreq && rfpower == expectedPower)
         {
-            Debug.WriteLine($"APD::ApplyEqualizerActiveStatus: Updating APD status for slice {temp.Index}, freq={freq}, ant={ant}, rfpower={rfpower}.");
+            Debug.WriteLine($"APD::ApplyEqualizerActiveStatus: Updating APD status for slice {temp.Index}, freq={freq}, ant={ant}, rfpower={rfpower}, expectedPower={expectedPower}.");
             if (enable)
             {
                 OnEqualizerActiveHeartbeat();
@@ -274,18 +372,31 @@ public class APD(Radio radio) : ObservableObject
         }
         else
         {
-            Debug.WriteLine($"APD::ApplyEqualizerActiveStatus: No matching slice with freq={freq}, ant={ant}, rfpower={rfpower}. Current freq={temp.Freq}.");
+            Debug.WriteLine($"APD::ApplyEqualizerActiveStatus: No match. status(freq={freq}, ant={ant}, rfpower={rfpower}, expectedPower@queue={expectedPower}) vs slice {temp.Index}(freq={temp.Freq}, ant={temp.TXAnt}) radio@apply(TXTune={_radio.TXTune}, RFPower={_radio.RFPower}, TunePower={_radio.TunePower}).");
         }
     }
 
     private void QueueEqualizerActiveStatus(bool enable, string ant, double freq, int rfpower)
     {
-        if (null == _statusApplyTimer)
+        // Assumes firmware emits the final equalizer_active status before flipping tune=0;
+        // if that ordering ever inverts, _radio.TXTune will already be false here and the
+        // snapshot will pick RFPower instead of TunePower, re-introducing the SMART-12625 mismatch.
+        int expectedPower = _radio.TXTune ? _radio.TunePower : _radio.RFPower;
+        _statusQueue.Enqueue(new EqualizerStatus(enable, ant, freq, rfpower, expectedPower));
+        lock (_lockStatusApplyTimer)
         {
-            _statusApplyTimer = new System.Threading.Timer(EqualizerActiveStatusApplyTimerTaskFunction, null, 100, 150);
+            // Exit() disposes the timer on disconnect, but Radio reuses this instance on
+            // reconnect - rebuild it here or the queue would grow with nothing draining it.
+            // Gate on Connected so a status still in the receive pipeline at disconnect
+            // can't arm a periodic timer on a radio that is being torn down, which nothing
+            // would then dispose.
+            if (_statusApplyTimer is null && _radio?.Connected == true)
+            {
+                _statusApplyTimer = new Timer(EqualizerActiveStatusApplyTimerTaskFunction, null,
+                                              Timeout.Infinite, Timeout.Infinite);
+            }
+            _statusApplyTimer?.Change(100, 150);
         }
-        EqualizerStatus temp = new(enable, ant, freq, rfpower);
-        _statusQueue.Enqueue(temp);
     }
 
     private bool _enabled;

@@ -14,11 +14,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 
 using System.Diagnostics;
 using Flex.UiWpfFramework.Mvvm;
 using System.Globalization;
 using Flex.Util;
+using Util;
 
 
 namespace Flex.Smoothlake.FlexLib
@@ -49,6 +51,12 @@ namespace Flex.Smoothlake.FlexLib
         TransmitAntenna = 4,
         /// <summary>The owning client (<c>client_handle</c>).</summary>
         Owner = 8,
+    }
+
+    public enum AGCThresholdMode
+    {
+        Manual,
+        Auto
     }
 
     public class Slice : ObservableObject
@@ -99,6 +107,184 @@ namespace Flex.Smoothlake.FlexLib
         {
             get { return new List<string>(_mode_list); }
             set { _mode_list = value; }
+        }
+
+        /// <summary>
+        /// The AutoDX controller bound to this slice (BigBend CW slices). Never null:
+        /// the controller is created on first access and configured write-through, so a
+        /// caller can arm it before any status has arrived.
+        /// </summary>
+        public AutoDX AutoDX
+        {
+            get { return _radio.FindAutoDXBySliceIndex(_index); }
+        }
+
+        // --- CW decoder status ------------------------------------------------
+        // Streamed on the shared cw status object and routed here by Radio.ParseStatus.
+        // Read-only to consumers; set only in ParseCwDecodeStatus.
+
+        private bool _cwDecodeActive;
+        /// <summary>Whether a CW decoder is running on this slice.</summary>
+        public bool CwDecodeActive
+        {
+            get { return _cwDecodeActive; }
+        }
+
+        private string _cwDecodeText = "";
+        /// <summary>The most recently decoded CW text.</summary>
+        public string CwDecodeText
+        {
+            get { return _cwDecodeText; }
+        }
+
+        private double _cwDecodeWpm;
+        /// <summary>The decoder's estimated sending speed, in words per minute.</summary>
+        public double CwDecodeWpm
+        {
+            get { return _cwDecodeWpm; }
+        }
+
+        private double _cwDecodeSnrDb;
+        /// <summary>The decoder's estimated signal-to-noise ratio, in dB.</summary>
+        public double CwDecodeSnrDb
+        {
+            get { return _cwDecodeSnrDb; }
+        }
+
+        private bool _cwDecodeLocked;
+        /// <summary>Whether the decoder's timing is currently locked to the signal.</summary>
+        public bool CwDecodeLocked
+        {
+            get { return _cwDecodeLocked; }
+        }
+
+        private int _cwDecodePitchHz;
+        /// <summary>The decoder's effective tone pitch, in Hz.</summary>
+        public int CwDecodePitchHz
+        {
+            get { return _cwDecodePitchHz; }
+        }
+
+        private bool _cwDecodeLowerSideband;
+        /// <summary>Whether the decoder is copying on the lower sideband (CWL).</summary>
+        public bool CwDecodeLowerSideband
+        {
+            get { return _cwDecodeLowerSideband; }
+        }
+
+        /// <summary>
+        /// Parse a cw decoder status payload (the leading "cw " already removed). The
+        /// decoded text is quoted and may contain spaces, so in-quote spaces are
+        /// protected before splitting -- same convention as CWX / AutoDX.
+        /// </summary>
+        internal void ParseCwDecodeStatus(string s)
+        {
+            StringBuilder sb = new StringBuilder();
+            bool quotes = false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"')
+                    quotes = !quotes;
+                else if (c == ' ' && quotes)
+                    sb.Append('\u007f');
+                else
+                    sb.Append(c);
+            }
+
+            string[] words = sb.ToString().Split(' ');
+            foreach (string kv in words)
+            {
+                if (kv.Length == 0) continue;
+                int eq = kv.IndexOf('=');
+                if (eq < 0) continue;
+
+                string key = kv.Substring(0, eq);
+                string value = kv.Substring(eq + 1);
+
+                switch (key.ToLower())
+                {
+                    case "slice":
+                        break; // routed by index already
+
+                    case "active":
+                        {
+                            uint temp;
+                            if (uint.TryParse(value, out temp))
+                            {
+                                _cwDecodeActive = temp != 0;
+                                RaisePropertyChanged("CwDecodeActive");
+                            }
+                        }
+                        break;
+
+                    case "wpm":
+                        {
+                            double temp;
+                            if (StringHelper.TryParseDouble(value, out temp))
+                            {
+                                _cwDecodeWpm = temp;
+                                RaisePropertyChanged("CwDecodeWpm");
+                            }
+                        }
+                        break;
+
+                    case "snr":
+                        {
+                            double temp;
+                            if (StringHelper.TryParseDouble(value, out temp))
+                            {
+                                _cwDecodeSnrDb = temp;
+                                RaisePropertyChanged("CwDecodeSnrDb");
+                            }
+                        }
+                        break;
+
+                    case "lock":
+                        {
+                            uint temp;
+                            if (uint.TryParse(value, out temp))
+                            {
+                                _cwDecodeLocked = temp != 0;
+                                RaisePropertyChanged("CwDecodeLocked");
+                            }
+                        }
+                        break;
+
+                    case "pitch":
+                        {
+                            int temp;
+                            if (StringHelper.TryParseInteger(value, out temp))
+                            {
+                                _cwDecodePitchHz = temp;
+                                RaisePropertyChanged("CwDecodePitchHz");
+                            }
+                        }
+                        break;
+
+                    case "cwl":
+                        {
+                            uint temp;
+                            if (uint.TryParse(value, out temp))
+                            {
+                                _cwDecodeLowerSideband = temp != 0;
+                                RaisePropertyChanged("CwDecodeLowerSideband");
+                            }
+                        }
+                        break;
+
+                    case "text":
+                        // A copied double-quote arrives as its stand-in: it cannot travel
+                        // literally through a quoted field whose parser toggles on quotes.
+                        _cwDecodeText = value.Replace('\u007f', ' ').Replace(CWX.QUOTE_SUBST, '"');
+                        RaisePropertyChanged("CwDecodeText");
+                        break;
+
+                    default:
+                        Debug.WriteLine("Slice::ParseCwDecodeStatus: Key not parsed (" + kv + ")");
+                        break;
+                }
+            }
         }
 
         private void UpdateIndex(int seq, uint resp_val, string s)
@@ -303,6 +489,25 @@ namespace Flex.Smoothlake.FlexLib
         /// "USB", "DIGU", "LSB", "DIGL", "CW", "DSB", "AM", "SAM", "FM"
         /// </summary>
         private string _demodMode = "USB";
+
+        private string _chainMode = "";
+        /// <summary>
+        /// The signal chain the radio is actually running for this slice, read-only.
+        /// </summary>
+        /// <remarks>
+        /// Not the same as <see cref="DemodMode"/> for a waveform slice: a waveform declares an
+        /// underlying chain, so its mode is the waveform's name while its chain is (for example)
+        /// CW. The radio gates its CW features on the chain rather than the mode, so a client
+        /// deciding whether a slice can decode CW has to read this instead of DemodMode.
+        ///
+        /// Empty until the radio reports it: firmware predating the key never sends it, so treat
+        /// empty as "unknown" rather than as "not CW".
+        /// </remarks>
+        public string ChainMode
+        {
+            get { return _chainMode; }
+        }
+
         public string DemodMode
         {
             get { return _demodMode; }
@@ -315,6 +520,59 @@ namespace Flex.Smoothlake.FlexLib
                     RaisePropertyChanged("DemodMode");
                 }
             }
+        }
+
+        /// <summary>
+        /// Sets the demodulation mode and reports whether the radio accepted it.
+        /// </summary>
+        /// <remarks>
+        /// Behaves like the <see cref="DemodMode"/> setter -- the new mode is applied locally right
+        /// away, so a client may display it immediately -- but the command carries a reply handler.
+        /// When the radio refuses the mode, the previous value is restored and PropertyChanged is
+        /// raised again, so a client is never left showing a mode the radio never entered.
+        /// </remarks>
+        /// <param name="mode">
+        /// Mode to set, in the same string form as <see cref="DemodMode"/> ("USB", "3ALE", "DALE", ...).
+        /// </param>
+        /// <param name="onResult">
+        /// Optional callback invoked with the radio's verdict -- true when the mode was accepted, false
+        /// when it was refused -- along with the radio's response text, when it supplied any. Invoked on
+        /// the network reply thread.
+        /// </param>
+        public void SetDemodMode(string mode, Action<bool, string> onResult = null)
+        {
+            if (string.IsNullOrEmpty(mode)) return;
+
+            string target = mode.ToUpper();
+            string previous = _demodMode;
+
+            if (previous == target)
+            {
+                onResult?.Invoke(true, null);
+                return;
+            }
+
+            _demodMode = target;
+            RaisePropertyChanged("DemodMode");
+
+            _radio.SendReplyCommand((seq, resp_val, s) =>
+            {
+                if (resp_val == 0)
+                {
+                    onResult?.Invoke(true, s);
+                    return;
+                }
+
+                // Roll back only when nothing has moved the mode since this command went out; a newer
+                // write or an inbound status supersedes it, and reverting would discard that.
+                if (_demodMode == target)
+                {
+                    _demodMode = previous;
+                    RaisePropertyChanged("DemodMode");
+                }
+
+                onResult?.Invoke(false, s);
+            }, "slice set " + _index + " mode=" + target);
         }
 
         private bool _lock = true;
@@ -367,6 +625,25 @@ namespace Flex.Smoothlake.FlexLib
                     _radio.SendCommand("slice set " + _index + " dax=" + _daxChannel);
                     RaisePropertyChanged("DAXChannel");
                 }
+            }
+        }
+
+        private int _sampleRate;
+        /// <summary>
+        /// The DSP sample rate of the Slice in Hz, as published by the radio
+        /// (e.g. 24000, 48000, 96000). Read-only on the client; the radio owns
+        /// this value and DAX TX follows it for outbound packet rate.
+        /// </summary>
+        public int SampleRate
+        {
+            get { return _sampleRate; }
+            private set
+            {
+                if (_sampleRate == value)
+                    return;
+
+                _sampleRate = value;
+                RaisePropertyChanged(nameof(SampleRate));
             }
         }
 
@@ -579,7 +856,7 @@ namespace Flex.Smoothlake.FlexLib
 
         private int _diguOffset;
         /// <summary>
-        /// Gets or sets the Slice DIGL offset
+        /// Gets or sets the Slice DIGU offset
         /// </summary>
         public int DIGUOffset
         {
@@ -618,10 +895,11 @@ namespace Flex.Smoothlake.FlexLib
                 {
                     case "LSB":
                     case "DIGL":
+                    case "FDVL":
                         if (new_cut < -12000) new_cut = -12000;
                         break;
                     case "CW":
-                        if (new_cut < -12000 - _radio.CWPitch) 
+                        if (new_cut < -12000 - _radio.CWPitch)
                             new_cut = -12000 - _radio.CWPitch;
                         break;
                     case "RTTY":
@@ -643,7 +921,7 @@ namespace Flex.Smoothlake.FlexLib
                         break;
                     case "USB":
                     case "DIGU":
-                    case "FDV":
+                    case "FDVU":
                     default:
                         if (new_cut < 0) new_cut = 0;
                         break;
@@ -683,6 +961,7 @@ namespace Flex.Smoothlake.FlexLib
                 {
                     case "LSB":
                     case "DIGL":
+                    case "FDVL":
                         if (new_cut > 0) new_cut = 0;
                         break;
                     case "CW":
@@ -699,7 +978,7 @@ namespace Flex.Smoothlake.FlexLib
                     case "DSB":
                     case "AM":
                     case "SAM":
-                    case "FM":  
+                    case "FM":
                     case "NFM":
                     case "DFM":
                     case "DSTR":
@@ -709,7 +988,7 @@ namespace Flex.Smoothlake.FlexLib
                         break;
                     case "USB":
                     case "DIGU":
-                    case "FDV":
+                    case "FDVU":
                     default:
                         if (new_cut > 12000) new_cut = 12000;
                         break;
@@ -747,6 +1026,7 @@ namespace Flex.Smoothlake.FlexLib
             {
                 case "LSB":
                 case "DIGL":
+                case "FDVL":
                     if (low < -12000) low = -12000;
                     if (high > 0) high = 0;
                     if (high - low < 50) low = high - 50;
@@ -782,7 +1062,7 @@ namespace Flex.Smoothlake.FlexLib
                     break;
                 case "USB":
                 case "DIGU":
-                case "FDV":
+                case "FDVU":
                 default:
                     if (low < 0) low = 0;
                     if (high > 12000) high = 12000;
@@ -1065,7 +1345,7 @@ namespace Flex.Smoothlake.FlexLib
             _radio.SendCommand($"slice auto_tune {Index} int={Convert.ToByte(isIntermittent)}");
         }
 
-        private bool _wnb_on = false;
+        private bool _wnb_on;
         /// <summary>
         /// Enables or disables the Wideband Noise Blanker (WNB) for the Slice.
         /// </summary>
@@ -1083,7 +1363,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _nb_on = false;
+        private bool _nb_on;
         /// <summary>
         /// Enables or disables the Noise Blanker (NB) for the Slice.
         /// </summary>
@@ -1155,7 +1435,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _nr_on = false;
+        private bool _nr_on;
         /// <summary>
         /// Enables or disables the Noise Reduction (NR) for the Slice.
         /// </summary>
@@ -1198,7 +1478,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _nrl_on = false;
+        private bool _nrl_on;
         /// <summary>
         /// Enables or disables the lms legacy noise reduction (NRL) for the slice.
         /// </summary>
@@ -1242,7 +1522,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _anfl_on = false;
+        private bool _anfl_on;
         /// <summary>
         /// Enables or disables the lms legacy auto-notch filter (ANFL) for the slice.
         /// </summary>
@@ -1286,7 +1566,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _nrs_on = false;
+        private bool _nrs_on;
         /// <summary>
         /// Enables or disables spectral subtraction noise reduction (NRS) for the slice.
         /// </summary>
@@ -1305,19 +1585,19 @@ namespace Flex.Smoothlake.FlexLib
 
         private int _nrs_level;
         /// <summary>
-        /// Gets or sets spectral subtraction noise reduction (NRS) level from 0 to 100 of the slice.
+        /// Gets or sets spectral subtraction noise reduction (NRS) level from 0 to 50 of the slice.
         /// </summary>
         public int NRSLevel
         {
             get => _nrs_level;
-            set 
+            set
             {
                 if (value == _nrs_level) return;
 
                 int new_val = value;
                 // check the limits
                 if (new_val < 0) new_val = 0;
-                if (new_val > 100) new_val = 100;
+                if (new_val > 50) new_val = 50;
 
                 if (_nrs_level != new_val)
                 {
@@ -1331,7 +1611,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _rnn_on = false;
+        private bool _rnn_on;
         /// <summary>
         /// Enables or disables AI noise reduction (RNN) for the slice.
         /// </summary>
@@ -1348,7 +1628,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _anft_on = false;
+        private bool _anft_on;
         /// <summary>
         /// Enables or disables FFT-based automatic notch filter (ANFT) for the slice.
         /// </summary>
@@ -1365,7 +1645,7 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private bool _nrf_on = false;
+        private bool _nrf_on;
         /// <summary>
         /// Enables or disables Noise Reduction w/ Filter (NRF, better NR) for the slice.
         /// </summary>
@@ -1382,32 +1662,412 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private int _nrf_level;
-        /// <summary>
-        /// Gets or sets Noise Reduction w/ filter (NRF) level from 0 to 100 for the slice.
-        /// </summary>
-        public int NRFLevel
+        private int _nrDelay;
+        /// <summary>Gets or sets the NR delay.</summary>
+        public int NrDelay
         {
-            get => _nrf_level;
+            get => _nrDelay;
             set
             {
-                if (value == _nrf_level) return;
+                if (_nrDelay == value) return;
 
                 int new_val = value;
-                // check the limits
-                if (new_val < 0) new_val = 0;
-                if (new_val > 100) new_val = 100;
+                if (new_val > 512) new_val = 512;
+                if (new_val < 1) new_val = 1;
 
-                if (_nrf_level != new_val)
+                if (_nrDelay != new_val)
                 {
-                    _nrf_level = new_val;
-                    _radio.SendCommand($"slice set {_index} nrf_level={_nrf_level}");
-                    RaisePropertyChanged(nameof(NRFLevel));
+                    _nrDelay = new_val;
+                    _radio.SendCommand($"slice set {_index} nr_delay={_nrDelay}");
+                    RaisePropertyChanged(nameof(NrDelay));
                 }
                 else if (new_val != value)
-                    RaisePropertyChanged(nameof(NRFLevel));
-
+                {
+                    RaisePropertyChanged(nameof(NrDelay));
+                }
             }
+        }
+
+        private int _nrWlen;
+        /// <summary>Gets or sets the NR window length.</summary>
+        public int NrWlen
+        {
+            get => _nrWlen;
+            set
+            {
+                // Window length must be a power of 2
+                if (!MathHelper.IsPowerOf2(value) || _nrWlen == value) return;
+
+                int new_val = value;
+                if (new_val < 32) new_val = 32;
+                if (new_val > 512) new_val = 512;
+
+                if (_nrWlen != new_val)
+                {
+                    _nrWlen = new_val;
+                    _radio.SendCommand($"slice set {_index} nr_wlen={_nrWlen}");
+                    RaisePropertyChanged(nameof(NrWlen));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(NrWlen));
+                }
+            }
+        }
+
+        private string _nrIsdft;
+        /// <summary>
+        /// Gets or sets which time index to use during NR's inverse SDFT. Can be "one", "half", or "zero" (not recommended)
+        /// </summary>
+        public string NrIsdft
+        {
+            get => _nrIsdft;
+            set
+            {
+                if (_nrIsdft == value) return;
+                if (value != "one" && value != "half" && value != "zero")
+                {
+                    RaisePropertyChanged(nameof(NrIsdft));
+                    return;
+                }
+
+                _nrIsdft = value;
+                _radio.SendCommand($"slice set {_index} nr_isdft_mode={_nrIsdft}");
+                RaisePropertyChanged(nameof(NrIsdft));
+            }
+        }
+
+        private string _nrAdaptMode;
+        /// <summary>Gets or sets the NR adapt mode.</summary>
+        public string NrAdaptMode
+        {
+            get => _nrAdaptMode;
+            set
+            {
+                if (_nrAdaptMode == value) return;
+                if (value != "auto" && value != "fast" && value != "slow")
+                {
+                    RaisePropertyChanged(nameof(NrAdaptMode));
+                    return;
+                }
+
+                _nrAdaptMode = value;
+                _radio.SendCommand($"slice set {_index} nr_adapt_mode={_nrAdaptMode}");
+                RaisePropertyChanged(nameof(NrAdaptMode));
+            }
+        }
+
+        private int _anfDelay;
+        /// <summary>Gets or sets the ANF delay.</summary>
+        public int AnfDelay
+        {
+            get => _anfDelay;
+            set
+            {
+                if (_anfDelay == value) return;
+
+                int new_val = value;
+                if (new_val > 512) new_val = 512;
+                if (new_val < 1) new_val = 1;
+
+                if (_anfDelay != new_val)
+                {
+                    _anfDelay = new_val;
+                    _radio.SendCommand($"slice set {_index} anf_delay={_anfDelay}");
+                    RaisePropertyChanged(nameof(AnfDelay));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(AnfDelay));
+                }
+            }
+        }
+
+        private int _anfWlen;
+        /// <summary>Gets or sets the ANF window length.</summary>
+        public int AnfWlen
+        {
+            get => _anfWlen;
+            set
+            {
+                // Window length must be a power of 2
+                if (!MathHelper.IsPowerOf2(value) || _anfWlen == value) return;
+
+                int new_val = value;
+                if (new_val < 32) new_val = 32;
+                if (new_val > 512) new_val = 512;
+
+                if (_anfWlen != new_val)
+                {
+                    _anfWlen = new_val;
+                    _radio.SendCommand($"slice set {_index} anf_wlen={_anfWlen}");
+                    RaisePropertyChanged(nameof(AnfWlen));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(AnfWlen));
+                }
+            }
+        }
+
+        private string _anfIsdft;
+        /// <summary>
+        /// Gets or sets which time index to use during ANF's inverse SDFT. Can be "one", "half", or "zero" (not recommended)
+        /// </summary>
+        public string AnfIsdft
+        {
+            get => _anfIsdft;
+            set
+            {
+                if (_anfIsdft == value) return;
+                if (value != "one" && value != "half" && value != "zero")
+                {
+                    RaisePropertyChanged(nameof(AnfIsdft));
+                    return;
+                }
+
+                _anfIsdft = value;
+                _radio.SendCommand($"slice set {_index} anf_isdft_mode={_anfIsdft}");
+                RaisePropertyChanged(nameof(AnfIsdft));
+            }
+        }
+
+        private string _anfAdaptMode;
+        /// <summary>Gets or sets the ANF adapt mode.</summary>
+        public string AnfAdaptMode
+        {
+            get => _anfAdaptMode;
+            set
+            {
+                if (_anfAdaptMode == value) return;
+                if (value != "auto" && value != "fast" && value != "slow")
+                {
+                    RaisePropertyChanged(nameof(AnfAdaptMode));
+                    return;
+                }
+
+                _anfAdaptMode = value;
+                _radio.SendCommand($"slice set {_index} anf_adapt_mode={_anfAdaptMode}");
+                RaisePropertyChanged(nameof(AnfAdaptMode));
+            }
+        }
+
+        private int _nrlDelay;
+        /// <summary>Gets or sets the NRL (LMS NR) delay.</summary>
+        public int NrlDelay
+        {
+            get => _nrlDelay;
+            set
+            {
+                if (_nrlDelay == value) return;
+
+                int new_val = value;
+                if (new_val > 512) new_val = 512;
+                if (new_val < 1) new_val = 1;
+
+                if (_nrlDelay != new_val)
+                {
+                    _nrlDelay = new_val;
+                    _radio.SendCommand($"slice set {_index} lms_nr_delay={_nrlDelay}");
+                    RaisePropertyChanged(nameof(NrlDelay));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(NrlDelay));
+                }
+            }
+        }
+
+        private int _nrlTaps;
+        /// <summary>Gets or sets the NRL (LMS NR) tap count.</summary>
+        public int NrlTaps
+        {
+            get => _nrlTaps;
+            set
+            {
+                if (_nrlTaps == value) return;
+
+                int new_val = value;
+                if (new_val > 512) new_val = 512;
+                if (new_val < 1) new_val = 1;
+
+                if (_nrlTaps != new_val)
+                {
+                    _nrlTaps = new_val;
+                    _radio.SendCommand($"slice set {_index} lms_nr_taps={_nrlTaps}");
+                    RaisePropertyChanged(nameof(NrlTaps));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(NrlTaps));
+                }
+            }
+        }
+
+        private uint _nrlLeakageLevel;
+        /// <summary>Gets or sets the NRL (LMS NR) leakage level.</summary>
+        public uint NrlLeakageLevel
+        {
+            get => _nrlLeakageLevel;
+            set
+            {
+                if (_nrlLeakageLevel == value) return;
+
+                uint new_val = value;
+                if (new_val > 100) new_val = 100;
+
+                if (_nrlLeakageLevel != new_val)
+                {
+                    _nrlLeakageLevel = new_val;
+                    _radio.SendCommand($"slice set {_index} lms_nr_leakage_level={_nrlLeakageLevel}");
+                    RaisePropertyChanged(nameof(NrlLeakageLevel));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(NrlLeakageLevel));
+                }
+            }
+        }
+
+        private int _anflDelay;
+        /// <summary>Gets or sets the ANFL (LMS ANF) delay.</summary>
+        public int AnflDelay
+        {
+            get => _anflDelay;
+            set
+            {
+                if (_anflDelay == value) return;
+
+                int new_val = value;
+                if (new_val > 512) new_val = 512;
+                if (new_val < 1) new_val = 1;
+
+                if (_anflDelay != new_val)
+                {
+                    _anflDelay = new_val;
+                    _radio.SendCommand($"slice set {_index} lms_anf_delay={_anflDelay}");
+                    RaisePropertyChanged(nameof(AnflDelay));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(AnflDelay));
+                }
+            }
+        }
+
+        private int _anflTaps;
+        /// <summary>Gets or sets the ANFL (LMS ANF) tap count.</summary>
+        public int AnflTaps
+        {
+            get => _anflTaps;
+            set
+            {
+                if (_anflTaps == value) return;
+
+                int new_val = value;
+                if (new_val > 512) new_val = 512;
+                if (new_val < 1) new_val = 1;
+
+                if (_anflTaps != new_val)
+                {
+                    _anflTaps = new_val;
+                    _radio.SendCommand($"slice set {_index} lms_anf_taps={_anflTaps}");
+                    RaisePropertyChanged(nameof(AnflTaps));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(AnflTaps));
+                }
+            }
+        }
+
+        private uint _anflLeakageLevel;
+        /// <summary>Gets or sets the ANFL (LMS ANF) leakage level.</summary>
+        public uint AnflLeakageLevel
+        {
+            get => _anflLeakageLevel;
+            set
+            {
+                if (_anflLeakageLevel == value) return;
+
+                uint new_val = value;
+                if (new_val > 100) new_val = 100;
+
+                if (_anflLeakageLevel != new_val)
+                {
+                    _anflLeakageLevel = new_val;
+                    _radio.SendCommand($"slice set {_index} lms_anf_leakage_level={_anflLeakageLevel}");
+                    RaisePropertyChanged(nameof(AnflLeakageLevel));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(AnflLeakageLevel));
+                }
+            }
+        }
+
+        private int _anftMinDb;
+        /// <summary>Gets or sets the ANFT minimum dB threshold.</summary>
+        public int AnftMinDb
+        {
+            get => _anftMinDb;
+            set
+            {
+                if (_anftMinDb == value) return;
+                _anftMinDb = value;
+                _radio.SendCommand($"slice set {_index} anft_min_db={_anftMinDb}");
+                RaisePropertyChanged(nameof(AnftMinDb));
+            }
+        }
+
+        private int _anftToneDbDiff;
+        /// <summary>Gets or sets the ANFT tone dB differential.</summary>
+        public int AnftToneDbDiff
+        {
+            get => _anftToneDbDiff;
+            set
+            {
+                if (_anftToneDbDiff == value) return;
+                _anftToneDbDiff = value;
+                _radio.SendCommand($"slice set {_index} anft_tone_db_diff={_anftToneDbDiff}");
+                RaisePropertyChanged(nameof(AnftToneDbDiff));
+            }
+        }
+
+        private int _nrfWlen;
+        /// <summary>Gets or sets the NRF window length.</summary>
+        public int NrfWlen
+        {
+            get => _nrfWlen;
+            set
+            {
+                // Window length must be a power of 2
+                if (!MathHelper.IsPowerOf2(value) || _nrfWlen == value) return;
+
+                int new_val = value;
+                if (new_val < 512) new_val = 512;
+                if (new_val > 8192) new_val = 8192;
+
+                if (_nrfWlen != new_val)
+                {
+                    _nrfWlen = new_val;
+                    _radio.SendCommand($"slice set {_index} nrf_wlen={_nrfWlen}");
+                    RaisePropertyChanged(nameof(NrfWlen));
+                }
+                else if (new_val != value)
+                {
+                    RaisePropertyChanged(nameof(NrfWlen));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Asks the radio to restore this slice's DSP parameters to the firmware defaults.
+        /// </summary>
+        /// <param name="dsp_algorithm">Which DSP algorithm to reset: (all|nr|anf|lms_nr|lms_anf|nrf|speex_nr|anft).</param>
+        public void SendDspControlsResetCommand(string dsp_algorithm)
+        {
+            if (dsp_algorithm is not null) _radio.SendCommand($"slice reset {_index} dsp_param={dsp_algorithm}");
         }
 
         private AGCMode StringToAGCMode(string s)
@@ -1456,25 +2116,53 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private int _agc_threshold;
-        public int AGCThreshold
+        private uint _agc_threshold;
+        public uint AGCThreshold
         {
-            get { return _agc_threshold; }
+            get => _agc_threshold;
             set
             {
-
-                int new_value = value;
-                if (new_value > 100) new_value = 100;
-                if (new_value < 0) new_value = 0;
+                uint new_value = value > 100 ? 100u : value;
 
                 if (_agc_threshold != new_value)
                 {
                     _agc_threshold = new_value;
-                    _radio.SendCommand("slice set " + _index + " agc_threshold=" + _agc_threshold);
-                    RaisePropertyChanged("AGCThreshold");
+                    _radio.SendCommand($"slice set {_index} agc_threshold={_agc_threshold}");
+                    RaisePropertyChanged(nameof(AGCThreshold));
                 }
                 else if (new_value != value)
-                    RaisePropertyChanged("AGCThreshold");
+                    RaisePropertyChanged(nameof(AGCThreshold));
+            }
+        }
+
+        private AGCThresholdMode _agc_threshold_mode = AGCThresholdMode.Manual;
+        public AGCThresholdMode AGCThresholdMode
+        {
+            get => _agc_threshold_mode;
+            set
+            {
+                if (_agc_threshold_mode != value)
+                {
+                    _agc_threshold_mode = value;
+                    _radio.SendCommand($"slice set {_index} agc_threshold_mode={AGCThresholdModeToString(_agc_threshold_mode)}");
+                    RaisePropertyChanged(nameof(AGCThresholdMode));
+                }
+            }
+        }
+
+        private static string AGCThresholdModeToString(AGCThresholdMode mode) => mode switch
+        {
+            AGCThresholdMode.Auto => "auto",
+            _ => "manual"
+        };
+
+        private static bool TryParseAGCThresholdMode(string s, out AGCThresholdMode mode)
+        {
+            switch (s)
+            {
+                case "auto": mode = AGCThresholdMode.Auto; return true;
+                case "manual": mode = AGCThresholdMode.Manual; return true;
+                default: mode = default; return false;
             }
         }
 
@@ -2025,17 +2713,19 @@ namespace Flex.Smoothlake.FlexLib
 
         internal void AddMeter(Meter m)
         {
-            if (!_meters.Contains(m))
+            lock (_meters)
             {
+                if (_meters.Contains(m)) return;
+
                 _meters.Add(m);
 
                 if (m.Name == "LEVEL")
                 {
                     m.DataReady += new Meter.DataReadyEventHandler(meterLEVEL_DataReady);
                 }
-
-                OnMeterAdded(m);
             }
+
+            OnMeterAdded(m);
         }
 
         private void meterLEVEL_DataReady(Meter meter, float data)
@@ -2045,15 +2735,15 @@ namespace Flex.Smoothlake.FlexLib
 
         internal void RemoveMeter(Meter m)
         {
-            if (_meters.Contains(m))
+            lock (_meters)
             {
-                _meters.Remove(m);
+                if (!_meters.Remove(m)) return;
 
                 if (m.Name == "LEVEL")
                     m.DataReady -= meterLEVEL_DataReady;
-
-                OnMeterRemoved(m);
             }
+
+            OnMeterRemoved(m);
         }
 
         public delegate void MeterAddedEventHandler(Slice slc, Meter m);
@@ -2074,24 +2764,28 @@ namespace Flex.Smoothlake.FlexLib
 
         public Meter FindMeterByIndex(int index)
         {
-            foreach (Meter m in _meters)
+            lock (_meters)
             {
-                if (m.Index == index)
-                    return m;
+                foreach (Meter m in _meters)
+                {
+                    if (m.Index == index)
+                        return m;
+                }
             }
 
             return null;
         }
 
+        /// <summary>
+        /// Gets one of this Slice's Meters by its name.  When more than one Meter
+        /// carries that name, the most recently created one is returned.
+        /// </summary>
+        /// <param name="s">The meter name</param>
+        /// <returns>The found Meter object, or null when no Meter carries that name</returns>
         public Meter FindMeterByName(string s)
         {
-            foreach (Meter m in _meters)
-            {
-                if (m.Name == s)
-                    return m;
-            }
-
-            return null;
+            lock (_meters)
+                return Meter.FindNewestByName(_meters, s);
         }
 
         #endregion
@@ -2303,19 +2997,33 @@ namespace Flex.Smoothlake.FlexLib
 
                         case "agc_threshold":
                             {
-                                uint temp;
-                                bool b = uint.TryParse(value, out temp);
-                                if (!b || temp > 100)
+                                if (!uint.TryParse(value, out uint temp) || temp > 100)
                                 {
-                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    Debug.WriteLine($"Slice::StatusUpdate: Invalid value ({kv})");
                                     continue;
                                 }
 
-                                if (_agc_threshold == (int)temp)
+                                if (_agc_threshold == temp)
                                     continue;
 
-                                _agc_threshold = (int)temp;
-                                RaisePropertyChanged("AGCThreshold");
+                                _agc_threshold = temp;
+                                RaisePropertyChanged(nameof(AGCThreshold));
+                            }
+                            break;
+
+                        case "agc_threshold_mode":
+                            {
+                                if (!TryParseAGCThresholdMode(value, out AGCThresholdMode mode))
+                                {
+                                    Debug.WriteLine($"Slice::StatusUpdate: Invalid value ({kv})");
+                                    continue;
+                                }
+
+                                if (_agc_threshold_mode == mode)
+                                    continue;
+
+                                _agc_threshold_mode = mode;
+                                RaisePropertyChanged(nameof(AGCThresholdMode));
                             }
                             break;
 
@@ -2355,6 +3063,58 @@ namespace Flex.Smoothlake.FlexLib
                             }
                             break;
 
+                        case "anf_adapt_mode":
+                            {
+                                if (value != "auto" && value != "fast" && value != "slow")
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_anfAdaptMode == value) continue;
+                                _anfAdaptMode = value;
+                                RaisePropertyChanged(nameof(AnfAdaptMode));
+                            }
+                            break;
+
+                        case "anf_delay":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_anfDelay == temp) continue;
+                                _anfDelay = temp;
+                                RaisePropertyChanged(nameof(AnfDelay));
+                            }
+                            break;
+
+                        case "anf_isdft_mode":
+                            {
+                                if (value != "one" && value != "half" && value != "zero")
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_anfIsdft == value) continue;
+                                _anfIsdft = value;
+                                RaisePropertyChanged(nameof(AnfIsdft));
+                            }
+                            break;
+
+                        case "anf_wlen":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_anfWlen == temp) continue;
+                                _anfWlen = temp;
+                                RaisePropertyChanged(nameof(AnfWlen));
+                            }
+                            break;
+
                         case "anfl":
                             {
                                 if (!uint.TryParse(value, out uint temp) || temp > 1)
@@ -2371,22 +3131,55 @@ namespace Flex.Smoothlake.FlexLib
                             }
                             break;
 
-                        // JJFlex carried patch (MIGRATION.md, "Slice noise levels in status"):
-                        // the radio reports lms_anf_level back as anfl_level. Set the field only;
-                        // the public setter would send "slice set" back to the radio.
                         case "anfl_level":
                             {
-                                if (!uint.TryParse(value, out uint temp) || temp > 100)
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine($"Slice::StatusUpdate: Invalid value ({kv})");
+                                    continue;
+                                }
+                                if (_anfl_level == temp) continue;
+                                _anfl_level = temp;
+                                RaisePropertyChanged(nameof(ANFL_Level));
+                            }
+                            break;
+
+                        case "anfl_delay":
+                            {
+                                if (!int.TryParse(value, out int temp))
                                 {
                                     Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
                                     continue;
                                 }
+                                if (_anflDelay == temp) continue;
+                                _anflDelay = temp;
+                                RaisePropertyChanged(nameof(AnflDelay));
+                            }
+                            break;
 
-                                if (_anfl_level == (int)temp)
+                        case "anfl_leakage_level":
+                            {
+                                if (!uint.TryParse(value, out uint temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
                                     continue;
+                                }
+                                if (_anflLeakageLevel == temp) continue;
+                                _anflLeakageLevel = temp;
+                                RaisePropertyChanged(nameof(AnflLeakageLevel));
+                            }
+                            break;
 
-                                _anfl_level = (int)temp;
-                                RaisePropertyChanged(nameof(ANFL_Level));
+                        case "anfl_filter_size":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_anflTaps == temp) continue;
+                                _anflTaps = temp;
+                                RaisePropertyChanged(nameof(AnflTaps));
                             }
                             break;
 
@@ -2403,6 +3196,32 @@ namespace Flex.Smoothlake.FlexLib
 
                                 _anft_on = Convert.ToBoolean(temp);
                                 RaisePropertyChanged(nameof(ANFTOn));
+                            }
+                            break;
+
+                        case "anft_min_db":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_anftMinDb == temp) continue;
+                                _anftMinDb = temp;
+                                RaisePropertyChanged(nameof(AnftMinDb));
+                            }
+                            break;
+
+                        case "anft_tone_db_diff":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_anftToneDbDiff == temp) continue;
+                                _anftToneDbDiff = temp;
+                                RaisePropertyChanged(nameof(AnftToneDbDiff));
                             }
                             break;
 
@@ -2925,6 +3744,16 @@ namespace Flex.Smoothlake.FlexLib
                             }
                             break;
 
+                        case "chain_mode":
+                            {
+                                if (_chainMode == value)
+                                    continue;
+
+                                _chainMode = value;
+                                RaisePropertyChanged("ChainMode");
+                            }
+                            break;
+
                         case "mode_list":
                             {
                                 // Uncommenting this causes the slice mode list to become blank.
@@ -3008,6 +3837,58 @@ namespace Flex.Smoothlake.FlexLib
                             }
                             break;
 
+                        case "nr_adapt_mode":
+                            {
+                                if (value != "auto" && value != "fast" && value != "slow")
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_nrAdaptMode == value) continue;
+                                _nrAdaptMode = value;
+                                RaisePropertyChanged(nameof(NrAdaptMode));
+                            }
+                            break;
+
+                        case "nr_delay":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_nrDelay == temp) continue;
+                                _nrDelay = temp;
+                                RaisePropertyChanged(nameof(NrDelay));
+                            }
+                            break;
+
+                        case "nr_isdft_mode":
+                            {
+                                if (value != "one" && value != "half" && value != "zero")
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_nrIsdft == value) continue;
+                                _nrIsdft = value;
+                                RaisePropertyChanged(nameof(NrIsdft));
+                            }
+                            break;
+
+                        case "nr_wlen":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_nrWlen == temp) continue;
+                                _nrWlen = temp;
+                                RaisePropertyChanged(nameof(NrWlen));
+                            }
+                            break;
+
                         case "nrl":
                             {
                                 if (!uint.TryParse(value, out uint temp) || temp > 1)
@@ -3024,22 +3905,55 @@ namespace Flex.Smoothlake.FlexLib
                             }
                             break;
 
-                        // JJFlex carried patch (MIGRATION.md, "Slice noise levels in status"):
-                        // the radio reports lms_nr_level back as nrl_level. Set the field only;
-                        // the public setter would send "slice set" back to the radio.
                         case "nrl_level":
                             {
-                                if (!uint.TryParse(value, out uint temp) || temp > 100)
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine($"Slice::StatusUpdate: Invalid value ({kv})");
+                                    continue;
+                                }
+                                if (_nrl_level == temp) continue;
+                                _nrl_level = temp;
+                                RaisePropertyChanged(nameof(NRL_Level));
+                            }
+                            break;
+
+                        case "nrl_delay":
+                            {
+                                if (!int.TryParse(value, out int temp))
                                 {
                                     Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
                                     continue;
                                 }
+                                if (_nrlDelay == temp) continue;
+                                _nrlDelay = temp;
+                                RaisePropertyChanged(nameof(NrlDelay));
+                            }
+                            break;
 
-                                if (_nrl_level == (int)temp)
+                        case "nrl_leakage_level":
+                            {
+                                if (!uint.TryParse(value, out uint temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
                                     continue;
+                                }
+                                if (_nrlLeakageLevel == temp) continue;
+                                _nrlLeakageLevel = temp;
+                                RaisePropertyChanged(nameof(NrlLeakageLevel));
+                            }
+                            break;
 
-                                _nrl_level = (int)temp;
-                                RaisePropertyChanged(nameof(NRL_Level));
+                        case "nrl_filter_size":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_nrlTaps == temp) continue;
+                                _nrlTaps = temp;
+                                RaisePropertyChanged(nameof(NrlTaps));
                             }
                             break;
 
@@ -3056,6 +3970,19 @@ namespace Flex.Smoothlake.FlexLib
 
                                 _nrf_on = Convert.ToBoolean(temp);
                                 RaisePropertyChanged(nameof(NRFOn));
+                            }
+                            break;
+
+                        case "nrf_wlen":
+                            {
+                                if (!int.TryParse(value, out int temp))
+                                {
+                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    continue;
+                                }
+                                if (_nrfWlen == temp) continue;
+                                _nrfWlen = temp;
+                                RaisePropertyChanged(nameof(NrfWlen));
                             }
                             break;
 
@@ -3091,25 +4018,18 @@ namespace Flex.Smoothlake.FlexLib
                             }
                             break;
 
-                        // JJFlex carried patch (MIGRATION.md, "Slice noise levels in status"):
-                        // the radio reports speex_nr_level back as nrs_level. Set the field only;
-                        // the public setter would send "slice set" back to the radio.
                         case "nrs_level":
-                            {
-                                if (!uint.TryParse(value, out uint temp) || temp > 100)
+                            { 
+                                if (!int.TryParse(value, out int temp))
                                 {
-                                    Debug.WriteLine("Slice::StatusUpdate: Invalid value (" + kv + ")");
+                                    Debug.WriteLine($"Slice::StatusUpdate: Invalid value ({kv})");
                                     continue;
                                 }
-
-                                if (_nrs_level == (int)temp)
-                                    continue;
-
-                                _nrs_level = (int)temp;
+                                if (_nrs_level == temp) continue;
+                                _nrs_level = temp;
                                 RaisePropertyChanged(nameof(NRSLevel));
                             }
                             break;
-
                         case "owner":
                             {
                                 if (_owner == value)
@@ -3360,6 +4280,18 @@ namespace Flex.Smoothlake.FlexLib
 
                                 _rxant = value;
                                 RaisePropertyChanged("RXAnt");
+                            }
+                            break;
+
+                        case "sample_rate":
+                            {
+                                if (!int.TryParse(value, out int temp) || temp <= 0)
+                                {
+                                    Debug.WriteLine($"Slice::StatusUpdate: Invalid value ({kv})");
+                                    continue;
+                                }
+
+                                SampleRate = temp;
                             }
                             break;
 

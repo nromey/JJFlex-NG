@@ -56,6 +56,30 @@ namespace Flex.Smoothlake.FlexLib
                 volt_denom = 1024.0f;
         }
 
+        /// <summary>
+        /// Selects the most recently created Meter carrying the given name.  The radio
+        /// numbers every new meter above each meter it coexists with, so the highest
+        /// Index is the newest.  A source may register a second meter under a name it
+        /// already used; the radio streams only the newest, so that is the one to bind.
+        /// </summary>
+        /// <param name="meters">The list to search.  The caller synchronizes access to it.</param>
+        /// <param name="name">The meter name to match</param>
+        /// <returns>The newest matching Meter, or null when none match</returns>
+        internal static Meter FindNewestByName(List<Meter> meters, string name)
+        {
+            Meter newest = null;
+
+            foreach (Meter m in meters)
+            {
+                if (m.Name != name) continue;
+
+                if (newest == null || m.Index > newest.Index)
+                    newest = m;
+            }
+
+            return newest;
+        }
+
         private float volt_denom = 256.0f;
         private Radio _radio;
 
@@ -76,14 +100,27 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
-        private int _source_index = -1;
-        public int SourceIndex
+        private uint _source_index;
+        private bool _source_index_set;
+
+        /// <summary>
+        /// Identifies what the meter is measuring, interpreted according to
+        /// <see cref="Source"/> -- a Slice index for SOURCE_SLICE, or the
+        /// client handle of the amplifier or tuner for SOURCE_AMPLIFIER.
+        /// Write once; a later assignment is ignored.
+        /// </summary>
+        public uint SourceIndex
         {
             get { return _source_index; }
-            set
+            internal set
             {
-                if (_source_index == -1)
-                    _source_index = value;
+                // an amplifier handle uses the full 32 bits and 0 is a valid
+                // Slice index, so "not yet set" is tracked separately rather
+                // than reserving a value for it
+                if (_source_index_set) return;
+
+                _source_index = value;
+                _source_index_set = true;
             }
         }
 

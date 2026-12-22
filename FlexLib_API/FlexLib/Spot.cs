@@ -16,7 +16,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
-using System.Windows.Media;
 using Flex.UiWpfFramework.Mvvm;
 using Flex.Util;
 

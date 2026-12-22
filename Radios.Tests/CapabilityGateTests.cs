@@ -155,7 +155,9 @@ namespace Radios.Tests
 
                 Assert.Equal("Diversity: disabled - diversity ready", diversity);
                 Assert.DoesNotContain("unsubscribed", diversity, StringComparison.OrdinalIgnoreCase);
-                Assert.Equal("ESC: unsubscribed - Subscribe to SmartSDR+ to use this feature!", esc);
+                // FlexLib's own wording (Feature.FeatureGatedMessage); 4.3.19 changed
+                // it from "Subscribe to SmartSDR+ to use this feature!".
+                Assert.Equal("ESC: unsubscribed - Get SmartSDR+ to use this feature!", esc);
             }
             finally
             {
@@ -230,13 +232,21 @@ namespace Radios.Tests
                 ["LicenseFeatRapidmLogging"] = "RapidM logging; no road in this application",
                 ["LicenseFeatPanadapterVisuals"] = "panadapter display markers; no road in this application",
                 ["LicenseFeatFilterPresetConf"] = "radio-side filter preset configuration; no road in this application",
+                // New in FlexLib 4.3.19. Listed as absent because nothing in this
+                // application reaches them today; a road to either of the last two
+                // is a design decision, not this list's.
+                ["LicenseFeatRapidmModemOption"] = "RapidM modem option; no road in this application",
+                ["LicenseFeatRapidmSingle"] = "RapidM single modem; no road in this application",
+                ["LicenseFeatRapidmDual"] = "RapidM dual modem; no road in this application",
+                ["LicenseFeatAutoAgcT"] = "the radio's Auto AGC-T (4.3); no road in this application yet",
+                ["LicenseFeatAutoDX"] = "the radio's AutoDX CW QSO controller (4.3); no road in this application",
             };
 
             var items = typeof(FeatureLicense).GetProperties(BindingFlags.Instance | BindingFlags.Public)
                 .Where(p => p.PropertyType == typeof(Feature)
                             && p.Name.StartsWith("LicenseFeat", StringComparison.Ordinal))
                 .ToList();
-            Assert.Equal(13, items.Count);
+            Assert.Equal(18, items.Count);   // 13 in FlexLib 4.2.20; five more in 4.3.19
 
             FlexBase rig = OfflineDiversityRig(sliceCount: 1);
             try

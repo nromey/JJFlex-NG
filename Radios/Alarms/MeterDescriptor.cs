@@ -42,7 +42,7 @@ namespace Radios.Alarms
         /// <summary>The radio's descriptor for a FlexLib meter, as delivered with a reading.</summary>
         public static MeterDescriptor Of(Meter m) => new MeterDescriptor(
             m.Index, m.Name ?? "", m.Description ?? "", (m.Source ?? "").ToUpperInvariant(),
-            m.SourceIndex, m.Units, m.Low, m.High);
+            unchecked((int)m.SourceIndex), m.Units, m.Low, m.High);   // FlexLib 4.3.19: uint, read as 4.2.20's int (see MeterReading)
 
         /// <summary>Source and source index the way the trace prints them, e.g. "TX-:4".</summary>
         public string SourceLabel =>

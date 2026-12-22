@@ -165,26 +165,71 @@ public class Amplifier : ObservableObject
 
     internal void AddMeter(Meter m)
     {
+        List<Meter> superseded = new List<Meter>();
+        Meter supersedes_m = null;
+
         lock (_meters)
         {
-            if (!_meters.Contains(m))
+            if (_meters.Contains(m)) return;
+
+            // Older radio firmware did not dedupe meter registrations, so an accessory that
+            // re-runs its meter handshake registers a second meter under a name it already
+            // used and then streams only on the new one.  Meter numbers never go backwards,
+            // so the higher index is the newer meter -- keep that one and drop the others
+            // whichever order they reach us in, rather than leave a meter that will never
+            // carry data again where something can bind to it.  A meter can arrive before
+            // its name has been parsed, so only match once there is a name.
+            if (!string.IsNullOrEmpty(m.Name))
             {
+                foreach (Meter existing in _meters)
+                {
+                    if (existing.Name != m.Name) continue;
+
+                    if (existing.Index > m.Index)
+                    {
+                        supersedes_m = existing;
+                        break;
+                    }
+
+                    superseded.Add(existing);
+                }
+            }
+
+            if (supersedes_m == null)
+            {
+                foreach (Meter old in superseded)
+                    _meters.Remove(old);
+
                 _meters.Add(m);
-                OnMeterAdded(m);
             }
         }
+
+        // raise outside the lock -- handlers come back through FindMeterByName
+        if (supersedes_m != null)
+        {
+            Trace.WriteLine($"Amplifier::AddMeter: Amplifier {_handle} registered a second \"{m.Name}\" meter; " +
+                $"keeping newer meter index {supersedes_m.Index} and dropping index {m.Index}");
+            return;
+        }
+
+        foreach (Meter old in superseded)
+        {
+            Trace.WriteLine($"Amplifier::AddMeter: Amplifier {_handle} registered a second \"{m.Name}\" meter " +
+                $"(index {m.Index}); dropping superseded meter index {old.Index}");
+            OnMeterRemoved(old);
+        }
+
+        OnMeterAdded(m);
     }
 
     internal void RemoveMeter(Meter m)
     {
         lock (_meters)
         {
-            if (_meters.Contains(m))
-            {
-                _meters.Remove(m);
-                OnMeterRemoved(m);
-            }
+            if (!_meters.Remove(m)) return;
         }
+
+        OnMeterRemoved(m);
     }
 
     public delegate void MeterAddedEventHandler(Amplifier amp, Meter m);
@@ -217,18 +262,16 @@ public class Amplifier : ObservableObject
         return null;
     }
 
+    /// <summary>
+    /// Gets one of this Amplifier's Meters by its name.  When more than one Meter
+    /// carries that name, the most recently created one is returned.
+    /// </summary>
+    /// <param name="s">The meter name</param>
+    /// <returns>The found Meter object, or null when no Meter carries that name</returns>
     public Meter FindMeterByName(string s)
     {
         lock (_meters)
-        {
-            foreach (Meter m in _meters)
-            {
-                if (m.Name == s)
-                    return m;
-            }
-        }
-
-        return null;
+            return Meter.FindNewestByName(_meters, s);
     }
 
     #endregion

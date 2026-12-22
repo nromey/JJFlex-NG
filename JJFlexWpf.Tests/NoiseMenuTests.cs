@@ -419,10 +419,12 @@ public sealed class NoiseMenuTests
     }
 
     [Fact]
-    public void Return_to_defaults_is_offered_on_every_engine_but_the_switch_only_two()
+    public void Return_to_defaults_is_offered_on_every_engine_but_the_switch_only_three()
     {
+        // NR Filter joined the switch-only engines with FlexLib 4.3.19, which
+        // removed its level (Slice.NRFLevel).
         using var f = new NoiseFixture();
         var without = f.Noise.Engines().Where(e => !f.Noise.OffersDefaults(e.Id)).Select(e => e.Id).ToArray();
-        Assert.Equal(new[] { "radio_rnn", "radio_anft" }, without);
+        Assert.Equal(new[] { "radio_rnn", "radio_nrf", "radio_anft" }, without);
     }
 }

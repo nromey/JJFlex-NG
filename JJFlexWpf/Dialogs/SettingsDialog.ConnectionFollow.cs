@@ -188,6 +188,7 @@ namespace JJFlexWpf.Dialogs
         private void FollowConnection()
         {
             if (_connectionWatch == null) return;   // closed
+            UpdateSendFirmwareButton();             // a firmware attempt ends on no connection change
             var source = CheckYourAudioDialog.RigSource;
             FlexBase? current = source != null ? source() : _rig;
             bool connected = current?.IsConnected == true;

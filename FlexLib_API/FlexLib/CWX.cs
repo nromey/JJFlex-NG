@@ -25,6 +25,9 @@ namespace Flex.Smoothlake.FlexLib
     {
         private Radio _radio;
         private const int MAX_NUM_MACROS = 12;
+        // Stands in for a double-quote in CW text, which travels inside a quoted command
+        // argument and returns in a quoted status field. The radio maps this byte back.
+        internal const char QUOTE_SUBST = '\u001e';
         private const int MAX_CWX_DELAY_MS = 2000;
         private const int MIN_CWX_SPEED = 5;
         private const int MAX_CWX_SPEED = 100;
@@ -42,7 +45,7 @@ namespace Flex.Smoothlake.FlexLib
         /// <param name="msg">The string to save in the macro</param>
         private void SaveMacro(int index, string msg)
         {
-            _radio.SendCommand("cwx macro save " + (index + 1) + " \"" + msg + "\"");
+            _radio.SendCommand("cwx macro save " + (index + 1) + " \"" + msg.Replace('"', QUOTE_SUBST) + "\"");
         }
 
         // send a macro
@@ -85,7 +88,7 @@ namespace Flex.Smoothlake.FlexLib
         public int Send(string s)
         {
             //Debug.WriteLine("CWX.Send(" + s + ")");
-            string msg = s.Replace(' ', '\u007f');
+            string msg = s.Replace(' ', '\u007f').Replace('"', QUOTE_SUBST);
             return _radio.SendCommand("cwx send \"" + msg + "\"");
         }
 
@@ -94,7 +97,7 @@ namespace Flex.Smoothlake.FlexLib
             //Debug.WriteLine("CWX.Send(" + s + ", " + block + ")");
             
             // handle spaces carefully
-            string msg = s.Replace(' ', '\u007f');
+            string msg = s.Replace(' ', '\u007f').Replace('"', QUOTE_SUBST);
             return _radio.SendReplyCommand(new ReplyHandler(QueueMessageReply), "cwx send \"" + msg + "\" " + block);
         }
 
@@ -147,7 +150,7 @@ namespace Flex.Smoothlake.FlexLib
         public void Insert(int radio_index, string s, int block)
         {
             Debug.WriteLine("CWX.Insert(" + radio_index + ", " + s + ", " + block + ")");
-            string msg = s.Replace(' ', '\u007f');
+            string msg = s.Replace(' ', '\u007f').Replace('"', QUOTE_SUBST);
             _radio.SendReplyCommand(new ReplyHandler(InsertReply), "cwx insert " + radio_index + " \"" + msg + "\" " + block);
         }
 
@@ -521,6 +524,8 @@ namespace Flex.Smoothlake.FlexLib
                                     sbv.Append(' ');
                                 else if (c == "*")
                                     sbv.Append('=');
+                                else if (c[0] == QUOTE_SUBST)
+                                    sbv.Append('"');
                                 else
                                     sbv.Append(c);
                             }

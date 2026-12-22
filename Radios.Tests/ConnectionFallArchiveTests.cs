@@ -464,8 +464,10 @@ namespace Radios.Tests
         /// connection was misfiled as a firmware restart and archived nothing.
         ///
         /// <para>Driven through the real <c>BeginFirmwareUpdate</c> and the real
-        /// FlexLib <c>SendUpdateFile</c>, with an image that does not exist:
-        /// FlexLib returns a completed task and reports nothing wrong. Then the
+        /// FlexLib send, with an image that does not exist. Until 4.3.19 FlexLib
+        /// returned a completed task and reported nothing wrong; through
+        /// <c>SendUpdateFileOrThrow</c> the task now faults (4.3 step 2 repair 1).
+        /// Either way nothing is updating, which is what this pins. Then the
         /// link genuinely drops, entering where a real loss does.</para>
         ///
         /// <para>Positive control, run by hand at H6: with the exemption keyed
@@ -490,12 +492,9 @@ namespace Radios.Tests
                     "jjflex-h6-no-such-image-" + Guid.NewGuid().ToString("N") + ".ssdr");
                 Assert.False(File.Exists(missing));
 
-                // FlexLib says nothing is wrong...
-                Assert.Equal(GuardedOutcome.Done, rig.BeginFirmwareUpdate(missing));
-                Task settled = (Task)typeof(FlexBase)
-                    .GetField("_firmwareTransferSettled", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(rig)!;
-                Assert.True(settled.Wait(TimeSpan.FromSeconds(10)), "the transfer never settled");
+                // The send is handed over (its task faults on the missing file)...
+                Assert.Equal(GuardedOutcome.Done, rig.BeginFirmwareUpdate(missing, out var attempt));
+                Assert.True(attempt.Outcome.Wait(TimeSpan.FromSeconds(10)), "the transfer never settled");
                 // ...but it is not updating, so the exemption is gone.
                 Assert.False(FlexBase.RadioReportsUpdating(radio));
                 Assert.False((bool)FirmwareSentField.GetValue(rig)!);

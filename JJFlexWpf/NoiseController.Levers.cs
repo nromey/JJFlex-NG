@@ -770,7 +770,7 @@ namespace JJFlexWpf
         {
             if (CurrentInLayerDirection is not string at) { Say(L(NoEngineYetKey), LayerSubject(SpeechSubject.NoiseLevel)); return; }
             var levers = Levers(at, includeAdvanced: true, LayerDirection);
-            if (levers.Count == 0) { Say(L("audio.noise_surface.no_levers", ("engine", NameOf(at))), LayerSubject(SpeechSubject.NoiseLevel)); return; }
+            if (levers.Count == 0) { Say(NoLeversSentence(at), LayerSubject(SpeechSubject.NoiseLevel)); return; }
             CurrentLeverIndex = ((CurrentLeverIndex + direction) % levers.Count + levers.Count) % levers.Count;
             SpeakLeverName(levers[CurrentLeverIndex]);
         }
@@ -779,15 +779,24 @@ namespace JJFlexWpf
         public void AdjustCurrent(int direction, string source)
         {
             if (CurrentLever is { } lever) { Adjust(lever, direction, source); return; }
-            Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : L("audio.noise_surface.no_levers", ("engine", NameOf(at))), LayerSubject(SpeechSubject.NoiseLevel));
+            Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : NoLeversSentence(at), LayerSubject(SpeechSubject.NoiseLevel));
         }
 
         /// <summary>Home and End on the current lever.</summary>
         public void PlaceCurrent(int edge, string source)
         {
             if (CurrentLever is { } lever) { Place(lever, edge, source); return; }
-            Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : L("audio.noise_surface.no_levers", ("engine", NameOf(at))), LayerSubject(SpeechSubject.NoiseLevel));
+            Say(CurrentInLayerDirection is not string at ? L(NoEngineYetKey) : NoLeversSentence(at), LayerSubject(SpeechSubject.NoiseLevel));
         }
+
+        /// <summary>
+        /// What the layer says for an engine with no lever: the general "a switch,
+        /// nothing to adjust", or, for a switch whose level the radio library no
+        /// longer offers (NR Filter since FlexLib 4.3.19), that engine's own
+        /// sentence (<see cref="DenoiseEngineEntry.NoLevelKey"/>).
+        /// </summary>
+        private string NoLeversSentence(string id) =>
+            L(_catalog.Find(id)?.NoLevelKey ?? "audio.noise_surface.no_levers", ("engine", NameOf(id)));
 
         /// <summary>Clear every slot's Listen to what was removed (the layer or expander was left; a connect). Never saved on.</summary>
         public void ClearListening()
@@ -820,7 +829,7 @@ namespace JJFlexWpf
             string name = Lexicon.Get(e.LabelKey);
             if (e.Side == DenoiseSide.Radio)
             {
-                Say(L(e.IsSwitchOnly ? "audio.noise_surface.defaults_switch" : "audio.noise_surface.defaults_radio", ("engine", name)), SpeechSubject.NoiseDefaults);
+                Say(L(e.NoLevelKey ?? (e.IsSwitchOnly ? "audio.noise_surface.defaults_switch" : "audio.noise_surface.defaults_radio"), ("engine", name)), SpeechSubject.NoiseDefaults);
                 return;
             }
             var slot = SlotFor(e);

@@ -21,6 +21,8 @@ namespace Flex.Smoothlake.FlexLib;
 
 public class ALE2G : ObservableObject
 {
+    public enum ALE2GLinkMode { Data, Audio }
+
     private Radio _radio;
     private const int SOUND_START_MAX = 86399;
     private const int SOUND_INTERVAL_MAX = 3600;
@@ -95,19 +97,94 @@ public class ALE2G : ObservableObject
         }
     }
 
-    public void SetLink(ALE2GStation station)
+    /// <summary>
+    /// The modem-reported raw address of the current link partner ("addr=").
+    /// Useful when LinkedStation can't resolve a name for an ad-hoc/unconfigured peer.
+    /// </summary>
+    private string _stationAddress = null;
+    public string StationAddress
+    {
+        get { return _stationAddress; }
+        set
+        {
+            if (_stationAddress != value)
+            {
+                _stationAddress = value;
+                RaisePropertyChanged("StationAddress");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Initiate an ALE 2G link to the specified station using the data link mode (legacy default)
+    /// </summary>
+    /// <param name="station">The remote ALE 2G station to link to. No-op if null.</param>
+    public void SetLink(ALE2GStation station) => SetLink(station, ALE2GLinkMode.Data);
+
+    /// <summary>
+    /// Initiate an ALE 2G link to the specified station using the requested link mode.
+    /// </summary>
+    /// <param name="station">The remote ALE 2G station to link to. No-op if null.</param>
+    /// <param name="mode">The link mode — Data data link, Audio for audio/voice over link.</param>
+    public void SetLink(ALE2GStation station, ALE2GLinkMode mode)
     {
         if (station == null) return;
+        SendLinkCommand(station.Name, mode);
+    }
+
+    /// <summary>
+    /// Initiate an ALE 2G Net call to the specified network using the requested link mode.
+    /// Net members respond in assigned slots (ALEAPI: "ale link station=[network name]").
+    /// </summary>
+    /// <param name="network">The ALE 2G network to call. No-op if null.</param>
+    /// <param name="mode">The link mode — Data data link, Audio for audio/voice over link.</param>
+    public void SetNetLink(ALE2GNetwork network, ALE2GLinkMode mode)
+    {
+        if (network == null) return;
+        SendLinkCommand(network.Name, mode);
+    }
+
+    /// <summary>
+    /// Initiate a 2G Group call to a set of 'other' stations (ALE-FUNC-006):
+    /// "ale link station=A,B,C ...". The caller is responsible for the firmware limit of five
+    /// stations. No-op if the list is null or empty.
+    /// </summary>
+    /// <param name="stations">The remote stations to group-call.</param>
+    /// <param name="mode">The link mode — Data data link, Audio for audio/voice over link.</param>
+    public void SetGroupLink(IReadOnlyList<ALE2GStation> stations, ALE2GLinkMode mode)
+    {
+        if (stations == null || stations.Count == 0) return;
+        SendLinkCommand(string.Join(",", stations.Select(s => s.Name)), mode);
+    }
+
+    /// <summary>
+    /// Initiate an ALE 2G link to a raw address rather than a known station — covers
+    /// ad-hoc, AnyCall, and wildcard addressing (ALE-FUNC-008/009).
+    /// </summary>
+    /// <param name="address">The raw OTA address to link to, e.g. an ad-hoc name or a wildcard pattern.</param>
+    /// <param name="mode">The link mode — Data data link, Audio for audio/voice over link.</param>
+    public void SetRawLink(string address, ALE2GLinkMode mode)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return;
+        SendLinkCommand(address, mode);
+    }
+
+    // Stations and networks are both addressed by name via the `station=` parameter (ALEAPI).
+    private void SendLinkCommand(string calleeName, ALE2GLinkMode mode)
+    {
         if (Link || Linking)
         {
             return;
         }
-        _radio.SendCommand($"ale link station={station.Name} data");
+        if (mode == ALE2GLinkMode.Audio)
+            _radio.SendCommand($"ale link station={calleeName} audio");
+        else if (mode == ALE2GLinkMode.Data)
+            _radio.SendCommand($"ale link station={calleeName} data");
     }
 
     public void Unlink()
     {
-        if (_link == false) return;
+        if (!_link && !_linking) return;
 
         _radio.SendCommand("ale unlink");
     }
@@ -125,6 +202,16 @@ public class ALE2G : ObservableObject
                 RaisePropertyChanged("Sound");
             }
         }
+    }
+
+    /// <summary>
+    /// Initiate a 2G LQA exchange ("ale 2g lqa poll=&lt;station&gt;") with the specified station.
+    /// </summary>
+    /// <param name="station">The remote station to poll, no-op if null.</param>
+    public void SoundExchange(ALE2GStation station)
+    {
+        if (station == null) return;
+        _radio.SendCommand($"ale 2g lqa poll={station.Name}");
     }
 
     public void SendAmd(ALE2GStation station, string msg, bool link)
@@ -472,15 +559,21 @@ public class ALE2G : ObservableObject
         }
         kvs.TryGetValue("to_score", out string toScore);
         kvs.TryGetValue("from_score", out string fromScore);
+        kvs.TryGetValue("quality_index", out string qiStr);
+        kvs.TryGetValue("linkable", out string linkableStr);
+        int qualityIndex = int.TryParse(qiStr, out int qi) ? qi : 0;
+        bool linkable = linkableStr == "1";
         ALE2GLQARecord record = LQARecords.Find(x => (x.Station == station && x.Path == path));
         if (record is not null)
         {
             record.ToScore = toScore ?? string.Empty;
             record.FromScore = fromScore ?? string.Empty;
+            record.QualityIndex = qualityIndex;
+            record.Linkable = linkable;
         }
         else
         {
-            LQARecords.Add(new(station, path, toScore ?? string.Empty, null, null, fromScore ?? string.Empty, null, null));
+            LQARecords.Add(new(station, path, toScore ?? string.Empty, null, null, fromScore ?? string.Empty, null, null, qualityIndex, linkable));
         }
         RaisePropertyChanged(nameof(LQARecords));
     }
@@ -510,6 +603,7 @@ public class ALE2G : ObservableObject
         {
             LQARecords.Add(new(station, path, null, toSinad ?? string.Empty, toBer ?? string.Empty, null, fromSinad ?? string.Empty, fromBer ?? string.Empty));
         }
+        RaisePropertyChanged(nameof(LQARecords));
     }
 
     internal void ParseStatus(string s)
@@ -560,6 +654,8 @@ public class ALE2G : ObservableObject
                                         default:
                                             Link = false;
                                             Linking = false;
+                                            LinkedStation = null; // clear stale peer so a prior link's address isn't mistaken for the next attempt's resolution
+                                            StationAddress = null;
                                             break;
                                     }
                                     RaisePropertyChanged(nameof(Link));
@@ -583,6 +679,12 @@ public class ALE2G : ObservableObject
                                 {
                                     status.Other = value;
                                     LinkedStation = value;
+                                }
+                                break;
+                            case "addr":
+                                {
+                                    status.Addr = value;
+                                    StationAddress = value;
                                 }
                                 break;
                             case "type": status.Type = value; break;
@@ -690,21 +792,40 @@ public class ALE2G : ObservableObject
                                 break;
                             case "sound":
                                 {
-                                    uint temp;
-                                    if ("Global" == value)
+                                    if (value == "0" || value.Equals("Off", StringComparison.OrdinalIgnoreCase))
                                     {
-                                        temp = 1;
+                                        config.Sound = false;
+                                        config.SoundPath = false;
+                                    }
+                                    else if (value.Equals("Path", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        config.Sound = true;
+                                        config.SoundPath = true;
+                                    }
+                                    else if (value == "1" || value.Equals("Global", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        config.Sound = true;
+                                        config.SoundPath = false;
                                     }
                                     else
                                     {
-                                        bool b = uint.TryParse(value, out temp);
-                                        if (!b || temp > 1)
-                                        {
-                                            Debug.WriteLine("ALE::ParseStatus - config - sound: Invalid key/value pair (" + kv + ")");
-                                            continue;
-                                        }
+                                        Debug.WriteLine($"ALE2G::ParseStatus - config - sound: unrecognized value ({kv})");
+                                        continue;
                                     }
-                                    config.Sound = Convert.ToBoolean(temp);
+                                }
+                                break;
+                            // TODO: sound_int is parsed to support the runtime "ale_config set 2g" auto-sound flow.
+                            // Revisit if the ALE API consolidates config read-back. No ticket yet.
+                            case "sound_int":
+                                {
+                                    int temp;
+                                    bool b = int.TryParse(value, out temp);
+                                    if (!b)
+                                    {
+                                        Debug.WriteLine("ALE::ParseStatus - config - sound_int: Invalid key/value pair (" + kv + ")");
+                                        continue;
+                                    }
+                                    config.SoundInterval = temp;
                                 }
                                 break;
                         }
@@ -1001,7 +1122,7 @@ public class ALE2G : ObservableObject
 
 public record ALE2GLQARecord
 {
-    public ALE2GLQARecord(string station, string path, string toScore, string toSinad, string toBer, string fromScore, string fromSinad, string fromBer)
+    public ALE2GLQARecord(string station, string path, string toScore, string toSinad, string toBer, string fromScore, string fromSinad, string fromBer, int qualityIndex = 0, bool linkable = false)
     {
         Station = station;
         Path = path;
@@ -1011,6 +1132,8 @@ public record ALE2GLQARecord
         FromScore = fromScore;
         FromSinad = fromSinad;
         FromBer = fromBer;
+        QualityIndex = qualityIndex;
+        Linkable = linkable;
     }
     public string Station { get; set; }
     public string Path { get; set; }
@@ -1020,9 +1143,11 @@ public record ALE2GLQARecord
     public string FromScore { get; set; }
     public string FromSinad { get; set; }
     public string FromBer { get; set; }
+    public int QualityIndex { get; set; }
+    public bool Linkable { get; set; }
     public override string ToString()
     {
-        return $"{Station},{Path},{ToScore},{ToBer},{ToSinad},{FromScore},{FromBer},{FromSinad}";
+        return $"{Station},{Path},{ToScore},{ToBer},{ToSinad},{FromScore},{FromBer},{FromSinad},{QualityIndex},{Linkable}";
     }
 }
 
@@ -1032,6 +1157,7 @@ public class ALE2GStatus
     public string State { get; set; }
     public bool Caller { get; set; }
     public string Other { get; set; }
+    public string Addr { get; set; }
     public string Type { get; set; }
     public string ToSinad { get; set; }
     public string FromSinad { get; set; }
@@ -1054,6 +1180,10 @@ public class ALE2GConfig
     public bool Amd { get; set; }
     public bool Dtm { get; set; }
     public bool Sound { get; set; }
+    // True when sounding is configured per-path ("sound=Path")
+    public bool SoundPath { get; set; }
+    // Global sounding interval in minutes (from the "sound_int" config status field).
+    public int SoundInterval { get; set; }
 }
 
 public class ALE2GStation : ALECallee

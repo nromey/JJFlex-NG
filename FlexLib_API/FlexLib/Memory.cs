@@ -16,7 +16,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
-using System.Windows.Media; // for Color class
 
 using Flex.UiWpfFramework.Mvvm;
 using Flex.Util;
@@ -362,6 +361,7 @@ namespace Flex.Smoothlake.FlexLib
                 {
                     case "LSB":
                     case "DIGL":
+                    case "FDVL":
                         if (new_cut < -12000) new_cut = -12000;
                         break;
                     case "CW":
@@ -386,7 +386,7 @@ namespace Flex.Smoothlake.FlexLib
                         break;
                     case "USB":
                     case "DIGU":
-                    case "FDV":
+                    case "FDVU":
                     default:
                         if (new_cut < 0.0) new_cut = 0;
                         break;
@@ -418,6 +418,7 @@ namespace Flex.Smoothlake.FlexLib
                 {
                     case "LSB":
                     case "DIGL":
+                    case "FDVL":
                         if (new_cut > 0) new_cut = 0;
                         break;
                     case "RTTY":
@@ -442,7 +443,7 @@ namespace Flex.Smoothlake.FlexLib
                         break;
                     case "USB":
                     case "DIGU":
-                    case "FDV":
+                    case "FDVU":
                     default:
                         if (new_cut > 12000) new_cut = 12000;
                         break;

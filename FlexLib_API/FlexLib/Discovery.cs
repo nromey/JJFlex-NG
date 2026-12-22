@@ -327,37 +327,50 @@ namespace Flex.Smoothlake.FlexLib
                     if (token.IsCancellationRequested)
                         break;
 
-                    // JJFlex diagnostic (Don 4.2.18 silent-discovery investigation 2026-04-30):
-                    // log every UDP packet that arrives at the discovery socket BEFORE any
-                    // length/VITA filtering so we can disambiguate "no packets reach socket"
-                    // from "packets arrive but are filtered out". Remove once the bug is
-                    // identified — this is debug-build instrumentation only.
-                    Trace.WriteLine($"Discovery: rx pkt len={packet.Buffer.Length} from={packet.RemoteEndPoint}");
-
-                    // ensure that the packet is at least long enough to inspect for VITA info
-                    if (packet.Buffer.Length < 16)
+                    // A bad packet, or a failure while handling one radio, must not reach the catch
+                    // below: that ends discovery for every radio for the life of the process. API
+                    // already gives each RadioAdded subscriber its own catch; this one covers parsing
+                    // the packet (VitaDiscoveryPacket trusts the size in the packet's header) and
+                    // refreshing a radio already in the list.
+                    try
                     {
-                        Trace.WriteLine("Discovery: rx pkt rejected (length < 16)");
-                        continue;
+                        // JJFlex diagnostic (Don 4.2.18 silent-discovery investigation 2026-04-30):
+                        // log every UDP packet that arrives at the discovery socket BEFORE any
+                        // length/VITA filtering so we can disambiguate "no packets reach socket"
+                        // from "packets arrive but are filtered out". Remove once the bug is
+                        // identified — this is debug-build instrumentation only.
+                        Trace.WriteLine($"Discovery: rx pkt len={packet.Buffer.Length} from={packet.RemoteEndPoint}");
+
+                        // ensure that the packet is at least long enough to inspect for VITA info
+                        if (packet.Buffer.Length < 16)
+                        {
+                            Trace.WriteLine("Discovery: rx pkt rejected (length < 16)");
+                            continue;
+                        }
+
+                        var vita = new VitaPacketPreamble(packet.Buffer);
+                        Trace.WriteLine($"Discovery: rx VITA OUI=0x{vita.class_id.OUI:X} pktType={vita.header.pkt_type} classCode=0x{vita.class_id.PacketClassCode:X}");
+
+                        // Check for a valid discovery packet
+                        if (vita.class_id.OUI != VitaFlex.FLEX_OUI ||
+                            vita.header.pkt_type != VitaPacketType.ExtDataWithStream ||
+                            vita.class_id.PacketClassCode != VitaFlex.SL_VITA_DISCOVERY_CLASS)
+                        {
+                            Trace.WriteLine($"Discovery: rx VITA filtered (expected OUI=0x{VitaFlex.FLEX_OUI:X} ExtDataWithStream classCode=0x{VitaFlex.SL_VITA_DISCOVERY_CLASS:X})");
+                            continue;
+                        }
+
+                        Trace.WriteLine($"Discovery: rx VITA accepted, processing discovery payload");
+
+                        Radio radio = ProcessVitaDiscoveryDataPacket(
+                            new VitaDiscoveryPacket(packet.Buffer, packet.Buffer.Length));
+
+                        OnRadioDiscoveredEventHandler(radio);
                     }
-
-                    var vita = new VitaPacketPreamble(packet.Buffer);
-                    Trace.WriteLine($"Discovery: rx VITA OUI=0x{vita.class_id.OUI:X} pktType={vita.header.pkt_type} classCode=0x{vita.class_id.PacketClassCode:X}");
-
-                    // Check for a valid discovery packet
-                    if (vita.class_id.OUI != VitaFlex.FLEX_OUI ||
-                        vita.header.pkt_type != VitaPacketType.ExtDataWithStream ||
-                        vita.class_id.PacketClassCode != VitaFlex.SL_VITA_DISCOVERY_CLASS)
+                    catch (Exception ex)
                     {
-                        Trace.WriteLine($"Discovery: rx VITA filtered (expected OUI=0x{VitaFlex.FLEX_OUI:X} ExtDataWithStream classCode=0x{VitaFlex.SL_VITA_DISCOVERY_CLASS:X})");
-                        continue;
+                        Trace.WriteLine($"Discovery::Receive: dropped a discovery packet from {packet.RemoteEndPoint}: {ex}");
                     }
-
-                    Trace.WriteLine($"Discovery: rx VITA accepted, processing discovery payload");
-
-                    Radio radio = ProcessVitaDiscoveryDataPacket(
-                        new VitaDiscoveryPacket(packet.Buffer, packet.Buffer.Length));
-                    OnRadioDiscoveredEventHandler(radio);
 
                     //watch.Stop();
                     //if(radio.Serial == "3424-1213-8601-4043")
@@ -383,7 +396,7 @@ namespace Flex.Smoothlake.FlexLib
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"Discovery::Receive: Exception reading from UDP socket: {ex}");
+                    Trace.WriteLine($"Discovery::Receive: Exception reading from UDP socket, discovery stopped: {ex}");
                     break;
                 }
             }

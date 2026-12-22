@@ -38,6 +38,12 @@ public sealed class MmcssPipelineScheduler : TaskScheduler
     [DllImport("avrt.dll", SetLastError = true)]
     private static extern bool AvRevertMmThreadCharacteristics(nint avrtHandle);
 
+#if NET462
+    private const bool IsWindowsPlatform = true;
+#else
+    private static readonly bool IsWindowsPlatform = OperatingSystem.IsWindows();
+#endif
+
     private readonly BlockingCollection<Task> _tasks = new();
     private readonly Thread[] _threads;
 
@@ -58,14 +64,23 @@ public sealed class MmcssPipelineScheduler : TaskScheduler
             };
             _threads[i].Start();
         }
+
+        if (!IsWindowsPlatform)
+        {
+            Debug.WriteLine("MmcssPipelineScheduler: MMCSS unavailable on this platform; threads run at normal priority.");
+        }
     }
 
     private void Run()
     {
-        uint taskIndex = 0;
-        var handle = AvSetMmThreadCharacteristicsW("Pro Audio", ref taskIndex);
-        if (handle == 0)
-            Debug.WriteLine($"MmcssPipelineScheduler: AvSetMmThreadCharacteristics failed ({Marshal.GetLastWin32Error()})");
+        nint handle = 0;
+        if (IsWindowsPlatform)
+        {
+            uint taskIndex = 0;
+            handle = AvSetMmThreadCharacteristicsW("Pro Audio", ref taskIndex);
+            if (handle == 0)
+                Debug.WriteLine($"MmcssPipelineScheduler: AvSetMmThreadCharacteristics failed ({Marshal.GetLastWin32Error()})");
+        }
 
         try
         {

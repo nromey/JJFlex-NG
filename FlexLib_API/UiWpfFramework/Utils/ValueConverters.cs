@@ -157,6 +157,19 @@ namespace Flex.UiWpfFramework.Utils
         }
     }
 
+    public class NotNullToBooleanConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        {
+            return value != null;
+        }
+
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        {
+            throw new NotImplementedException();
+        }
+    }
+
     public class NullOrEmptyStringToVisibilityConverter : IValueConverter
     {
         public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -384,33 +397,6 @@ namespace Flex.UiWpfFramework.Utils
     public class BoolToThicknessConverter : BoolToValueConverter<Thickness> { }
 
     public class BoolToFloatConverter : BoolToValueConverter<float> { }
-
-    public class EnumDescriptionTypeConverter : EnumConverter
-    {
-        public EnumDescriptionTypeConverter(Type type)
-            : base(type)
-        {
-        }
-        public override object ConvertTo(ITypeDescriptorContext context, CultureInfo culture, object value, Type destinationType)
-        {
-            if (destinationType == typeof(string))
-            {
-                if (value != null)
-                {
-                    FieldInfo fi = value.GetType().GetField(value.ToString());
-                    if (fi != null)
-                    {
-                        var attributes = (DescriptionAttribute[])fi.GetCustomAttributes(typeof(DescriptionAttribute), false);
-                        return ((attributes.Length > 0) && (!String.IsNullOrEmpty(attributes[0].Description))) ? attributes[0].Description : value.ToString();
-                    }
-                }
-
-                return string.Empty;
-            }
-
-            return base.ConvertTo(context, culture, value, destinationType);
-        }
-    }
 
     public class TwoArgsToTupleValueMultiConverter : IMultiValueConverter
     {

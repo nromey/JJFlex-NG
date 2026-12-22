@@ -364,12 +364,10 @@ public sealed class NoiseRepairRoundOneTests
         var held = catalog.Entries.Where(e => e.Level != null && !e.Level.ReportedBack)
             .ToDictionary(e => e.Id, e => e.Level!.Held);
         // Since the Track E follow-up (#1012, S5) the radio's own status
-        // carries Legacy NR, Spectral NR and Legacy Auto-Notch; only NR
-        // Filter's level is unreported, so only it is held.
-        Assert.Equal(new Dictionary<string, HeldNoiseLevel?>
-        {
-            ["radio_nrf"] = HeldNoiseLevel.NoiseReductionFilter,
-        }, held);
+        // carries Legacy NR, Spectral NR and Legacy Auto-Notch; NR Filter's
+        // level, the last unreported one, went with FlexLib 4.3.19
+        // (Slice.NRFLevel removed), so no level is held today.
+        Assert.Empty(held);
         Assert.All(catalog.Entries.Where(e => e.Level is { ReportedBack: true }), e => Assert.Null(e.Level!.Held));
     }
 

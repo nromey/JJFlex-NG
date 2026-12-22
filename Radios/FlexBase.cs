@@ -1467,17 +1467,18 @@ namespace Radios
         ///
         /// <para><b>On its own it proves nothing, and it no longer exempts
         /// anything on its own</b> (Sprint 45 Track H6, Sol's review finding
-        /// 6). It is set before <c>SendUpdateFile</c>, and FlexLib's
-        /// <c>SendUpdateFile</c> returns WITHOUT THROWING when the file is
-        /// missing or the upgrade port will not parse, and catches a failed
-        /// transfer itself — so a completed task is not evidence an image went
-        /// anywhere. Kept only until the next <see cref="Connect"/>, the flag
+        /// 6). It is set before the send, and until FlexLib 4.3.19 the send was
+        /// <c>SendUpdateFile</c>, which returns WITHOUT THROWING when the file
+        /// is missing or the upgrade port will not parse, and catches a failed
+        /// transfer itself. The app now calls <c>SendUpdateFileOrThrow</c>,
+        /// which faults on all of those, but a completed task is still not
+        /// evidence the radio is updating, so the rule below stands. Kept only until the next <see cref="Connect"/>, the flag
         /// used to misfile a genuine later drop on the same connection as a
         /// firmware restart and archive nothing. So the exemption now needs BOTH
         /// this and FlexLib's own confirmation that an update is in progress
         /// (<see cref="RadioReportsUpdating"/>), and this is cleared on every
         /// path that ends without one: the transfer settling with FlexLib not
-        /// updating, the transfer faulting, the call throwing, the exempted
+        /// updating, the transfer faulting, the exempted
         /// restart itself, and the next <see cref="Connect"/>.</para>
         ///
         /// <para><b>Why this exists at all.</b> While the archive hung off
@@ -1492,11 +1493,10 @@ namespace Radios
         private volatile bool _firmwareUpdateSent;
 
         /// <summary>
-        /// Completes when the last firmware transfer's outcome has been
-        /// settled against <see cref="_firmwareUpdateSent"/>. Tests await it;
-        /// nothing in production does.
+        /// The firmware attempt that set <see cref="_firmwareUpdateSent"/>: only
+        /// that attempt's own settle may clear it (4.3 step 2 repair 3).
         /// </summary>
-        private Task _firmwareTransferSettled = Task.CompletedTask;
+        private long _firmwareUpdateSentFor;
 
         /// <summary>
         /// FlexLib's own "this radio is updating" flag: <c>Radio.Updating</c>,
@@ -12405,12 +12405,10 @@ namespace Radios
                 }
             }
         }
-        // Sprint 49 Track E: public and gated like its switch (see SpectralNoiseReductionLevel).
-        public int NoiseReductionFilterLevel
-        {
-            get { return theRadio?.ActiveSlice?.NRFLevel ?? 0; }
-            set { if (RefuseCapabilityWrite(RadioCapability.NoiseReductionFilter)) return; if (HasActiveSlice) { NoteOperatorChangedRadioSetting("NoiseReductionFilterLevel"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.NRFLevel = value; }), "NRFLevel"); } }
-        }
+        // FlexLib 4.3.19 removed Slice.NRFLevel: NR Filter has an on switch and a
+        // window length (nrf_wlen) only, so the NoiseReductionFilterLevel property
+        // that read and wrote it is gone with it. Whether nrf_wlen becomes a
+        // control is Noel's to decide; nothing here offers it.
 
         // Neural noise reduction (RNN) - toggle only
         public OffOnValues NeuralNoiseReduction
@@ -12496,9 +12494,19 @@ namespace Radios
         public const int AGCThresholdIncrement = 5;
         public int AGCThreshold
         {
-            get { return theRadio?.ActiveSlice?.AGCThreshold ?? 0; }
-            set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("AGCThreshold"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.AGCThreshold = value; })); } }
+            get { return (int)(theRadio?.ActiveSlice?.AGCThreshold ?? 0u); }
+            set { if (HasActiveSlice) { NoteOperatorChangedRadioSetting("AGCThreshold"); q.Enqueue((FunctionDel)(() => { theRadio.ActiveSlice.AGCThreshold = AgcThresholdForFlexLib(value); })); } }
         }
+
+        /// <summary>
+        /// FlexLib 4.3.19 made <c>Slice.AGCThreshold</c> a uint and clamps it only
+        /// above (to 100); 4.2.20's int setter also clamped below at 0. Clamp to the
+        /// field's range BEFORE the cast, so a value under 0 cannot wrap to a huge
+        /// uint and land on 100. FlexLib's getter and status parse keep it 0 to 100,
+        /// so the reverse cast to int cannot wrap.
+        /// </summary>
+        internal static uint AgcThresholdForFlexLib(int value) =>
+            (uint)Math.Clamp(value, AGCThresholdMin, AGCThresholdMax);
 
         /// <summary>
         /// The fixed receive gain the radio applies while AGC is OFF (FlexLib
@@ -12560,7 +12568,7 @@ namespace Radios
             bool offNow = AgcFieldIsOffLevel(slice.AGCMode);
             if (offNow != offLevel)
             {
-                string sentence = AgcFieldSentence(offNow, offNow ? slice.AGCOffLevel : slice.AGCThreshold);
+                string sentence = AgcFieldSentence(offNow, offNow ? slice.AGCOffLevel : (int)slice.AGCThreshold);
                 Tracing.TraceLine(
                     $"WriteAgcField: refused {(offLevel ? "off gain" : "threshold")} {value}, AGC is now {slice.AGCMode}; said \"{sentence}\"",
                     TraceLevel.Info);
@@ -12570,7 +12578,7 @@ namespace Radios
                 return;
             }
             if (offLevel) slice.AGCOffLevel = value;
-            else slice.AGCThreshold = value;
+            else slice.AGCThreshold = AgcThresholdForFlexLib(value);
         }
 
         /// <summary>The AGC field's current label and value, as the field itself says them: "AGC Threshold 65".</summary>

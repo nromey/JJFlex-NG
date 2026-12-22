@@ -72,12 +72,18 @@ namespace Flex.Smoothlake.FlexLib
         private static readonly ImmutableDictionary<string, ALECompositeCurrentStatus> sliceModeAleStatuses = new Dictionary<string, ALECompositeCurrentStatus>{
             { "2ACH", new("2ACH (2G ALE Channel)", true, false, false) },
             { "2ALE", new ALECompositeCurrentStatus("2ALE (2G ALE Scan)", true, false, false)},
+            { "3ALE", new ALECompositeCurrentStatus("3ALE (3G ALE Scan)", false, true, false)},
             { "3ACH", new ALECompositeCurrentStatus("3ACH (3G ALE Channel)", false, true, false)},
             { "4ALE", new ALECompositeCurrentStatus("4ALE (4G ALE)", false, false, true)},
             { "DACH", new ALECompositeCurrentStatus("DACH (Dual ALE Channel: 2G + 3G)", true, true, false)},
             { "DALE", new ALECompositeCurrentStatus("DALE (Dual ALE Scan: 2G + 3G)", true, true, false)},
             { "PALE", new ALECompositeCurrentStatus("PALE (Parallel ALE: 2G + 3G + 4G)", true, true, true)},
         }.ToImmutableDictionary();
+
+        public static bool IsAleMode(string mode)
+        {
+            return !string.IsNullOrEmpty(mode) && sliceModeAleStatuses.ContainsKey(mode);
+        }
 
         private void SetALEControlsFromStatus(ALECompositeCurrentStatus status)
         {
@@ -242,6 +248,65 @@ namespace Flex.Smoothlake.FlexLib
                 Debug.WriteLine($"Command failed - '{cmd}', error = '{ex.Message}'");
             }
         }
+
+        /// <summary>
+        /// Sends a command and reports whether the radio accepted it, for callers that show state
+        /// optimistically and need to undo it when the radio refuses.
+        /// </summary>
+        /// <param name="cmd">Command to send.</param>
+        /// <returns>True when the radio accepted the command, false when it reported an error.</returns>
+        public async Task<bool> TrySendConfigCommand(string cmd)
+        {
+            try
+            {
+                await _radio.SendCommandAsync(cmd);
+                return true;
+            }
+            catch (SmartSdrCommandErrorException ex)
+            {
+                Debug.WriteLine($"Command failed - '{cmd}', error = '{ex.Message}'");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Trigger an ALE sounding ("ale sound=t") for the currently enabled ALE mode.
+        /// </summary>
+        public Task Sound() => SendConfigCommand("ale sound=t");
+
+        /// <summary>
+        /// Select the ALE channel-mode fixed path ("ale path=[id]") for the currently enabled ALE generation
+        /// </summary>
+        /// <param name="pathId">
+        /// The composite path id number
+        /// </param>
+        /// <returns>True when the radio accepted the path, false when it refused.</returns>
+        public Task<bool> SetFixedPath(string pathId) => TrySendConfigCommand($"ale path={pathId}");
+
+        /// <summary>
+        /// Set a periodic sounding configuration for 2G ale_config during runtime.
+        /// When enabled, global sounding starts immediately (first=0) at the given interval.
+        /// </summary>
+        /// <param name="configName">The live 2G config name to target (see <see cref="ActiveConfigName2G"/>).</param>
+        /// <param name="enabled">Whether periodic sounding is on.</param>
+        /// <param name="intervalMinutes">Sounding interval in minutes (ignored when disabled).</param>
+        /// <returns>True when the radio accepted the change, false when it refused.</returns>
+        public Task<bool> SetAutoSound2G(string configName, bool enabled, int intervalMinutes) =>
+            TrySendConfigCommand(enabled
+                ? $"ale_config set 2g name={configName} sounding=global first=0 interval={intervalMinutes}"
+                : $"ale_config set 2g name={configName} sounding=off");
+
+        /// <summary>
+        /// Set the periodic-LQA configuration for 3G ale_config during runtime
+        /// </summary>
+        /// <param name="configName">The live 3G config name to target (see <see cref="ActiveConfigName3G"/>).</param>
+        /// <param name="enabled">Whether periodic LQA sounding is on.</param>
+        /// <param name="intervalSeconds">LQA interval in seconds (ignored when disabled).</param>
+        /// <returns>True when the radio accepted the change, false when it refused.</returns>
+        public Task<bool> SetAutoSound3G(string configName, bool enabled, int intervalSeconds) =>
+            TrySendConfigCommand(enabled
+                ? $"ale_config set 3g name={configName} periodic_lqa=SOUND lqa_interval={intervalSeconds}"
+                : $"ale_config set 3g name={configName} periodic_lqa=NONE");
 
         #region Composite Paths
 
@@ -711,6 +776,15 @@ namespace Flex.Smoothlake.FlexLib
                                 return;
                             }
                             stationsListSet = true;
+                            mp.Gen = ALEGen.Gen3G;
+
+                            string[] stationNames = value.Split(',');
+                            foreach (string stationName in stationNames)
+                            {
+                                if (string.IsNullOrEmpty(stationName)) continue;
+                                var stn = _ale3g?.StationList.FirstOrDefault(x => x.Name == stationName);
+                                if (stn is not null) { mp.Stations3G.Add(stn); }
+                            }
                             break;
                         }
                     case "4g_stations":
@@ -722,12 +796,13 @@ namespace Flex.Smoothlake.FlexLib
                                 return;
                             }
                             stationsListSet = true;
+                            mp.Gen = ALEGen.Gen4G;
 
                             string[] stationNames = value.Split(',');
                             foreach (string stationName in stationNames)
                             {
                                 if (string.IsNullOrEmpty(stationName)) continue;
-                                var stn = _ale4g?.StationList.FirstOrDefault(x => x.Name == stationNames[0]);
+                                var stn = _ale4g?.StationList.FirstOrDefault(x => x.Name == stationName);
                                 if (stn is not null) { mp.Stations4G.Add(stn); }
                             }
                             break;
@@ -882,7 +957,7 @@ namespace Flex.Smoothlake.FlexLib
                             foreach (string stationName in stationNames)
                             {
                                 if (string.IsNullOrEmpty(stationName)) continue;
-                                var stn = _ale2g?.StationList.FirstOrDefault(x => x.Name == stationNames[0]);
+                                var stn = _ale2g?.StationList.FirstOrDefault(x => x.Name == stationName);
                                 if (stn is not null)
                                 {
                                     sg.Stations2G.Add(stn);
@@ -896,7 +971,7 @@ namespace Flex.Smoothlake.FlexLib
                             foreach (string stationName in stationNames)
                             {
                                 if (string.IsNullOrEmpty(stationName)) continue;
-                                var stn = _ale3g?.StationList.FirstOrDefault(x => x.Name == stationNames[0]);
+                                var stn = _ale3g?.StationList.FirstOrDefault(x => x.Name == stationName);
                                 if (stn is not null)
                                 {
                                     sg.Stations3G.Add(stn);
@@ -910,7 +985,7 @@ namespace Flex.Smoothlake.FlexLib
                             foreach (string stationName in stationNames)
                             {
                                 if (string.IsNullOrEmpty(stationName)) continue;
-                                var stn = _ale4g?.StationList.FirstOrDefault(x => x.Name == stationNames[0]);
+                                var stn = _ale4g?.StationList.FirstOrDefault(x => x.Name == stationName);
                                 if (stn is not null)
                                 {
                                     sg.Stations4G.Add(stn);
@@ -1055,8 +1130,54 @@ namespace Flex.Smoothlake.FlexLib
                 return;
             }
             Debug.WriteLine($"Parsed new config {config.Name}, valid = {config.IsValid}");
-            ConfigurationList.Add(config);
+
+            // A re-sent config for a name we already hold updates that entry rather than adding a
+            // second one: duplicates would show up twice in a client's config list, and the
+            // by-name lookups below would keep resolving to the older, staler instance.
+            ALEConfiguration knownConfig;
+            lock (_configurationList)
+            {
+                knownConfig = _configurationList.Find(c => c.Name == config.Name);
+                if (knownConfig is null)
+                    _configurationList.Add(config);
+                else
+                    CopyGenerationFlags(config, knownConfig);
+            }
+
+            ALEConfiguration liveConfig = knownConfig ?? config;
             RaisePropertyChanged(nameof(ConfigurationList));
+
+            // A CURRENT_COMPOSITE status naming this configuration may have arrived before this
+            // definition did; now that the capability flags are known, honor that selection.
+            if (_pendingCurrentConfigName == liveConfig.Name)
+            {
+                _pendingCurrentConfigName = null;
+                SelectCurrentComposite(liveConfig);
+            }
+        }
+
+        private static void CopyGenerationFlags(ALEConfiguration from, ALEConfiguration to)
+        {
+            to.Has2GConfig = from.Has2GConfig;
+            to.Valid2GConfig = from.Valid2GConfig;
+            to.Has3GConfig = from.Has3GConfig;
+            to.Valid3GConfig = from.Valid3GConfig;
+            to.Has4GConfig = from.Has4GConfig;
+            to.Valid4GConfig = from.Valid4GConfig;
+        }
+
+        /// <summary>
+        /// Adopt <paramref name="config"/> as the radio's current composite configuration and
+        /// derive the per-generation config names from its capability flags.
+        /// </summary>
+        private void SelectCurrentComposite(ALEConfiguration config)
+        {
+            config.Type = CurrentCompositeType;
+            SelectedALEConfig = config;
+
+            // "ale_config set 2g|3g name=<cfg>" targets the composite config by name
+            ActiveConfigName2G = config.Has2GConfig ? config.Name : null;
+            ActiveConfigName3G = config.Has3GConfig ? config.Name : null;
         }
 
         internal void ParseConfigurationTypeStatus(string[] words)
@@ -1096,30 +1217,38 @@ namespace Flex.Smoothlake.FlexLib
                     words[1].StartsWith("type="))
             {
                 // yes -- remove the configuration
+                if (configuration.Type == CurrentCompositeType)
+                {
+                    ActiveConfigName2G = null;
+                    ActiveConfigName3G = null;
+                }
                 RemoveConfiguration(configuration.Type);
                 RaisePropertyChanged(nameof(ConfigurationList));
             }
             else
             {
                 // no -- this status is to indicate that the "type" of a config is being updated.
+                ALEConfiguration existingConfig;
                 lock (_configurationList)
+                    existingConfig = _configurationList.Find(c => c.Name == configuration.Name);
+
+                if (existingConfig is null)
                 {
-                    ALEConfiguration existingConfig = _configurationList.Find(c => c.Name == configuration.Name);
-                    if (existingConfig is null)
-                    {
-                        // We will take no action if this status references a configuration not yet defined.
-                        return;
-                    }
-                    // Type is currently only used to indicate which is the current selected one.
-                    // The type string is expected to be "CURRENT_COMPOSITE". If it's anything else, don't do anything.
-                    // Might be used in the future.
-                    //if (configuration.Type == "CURRENT_COMPOSITE" && SelectedALEConfig?.Name != configuration.Name)
-                    if (configuration.Type == "CURRENT_COMPOSITE")
-                    {
-                        existingConfig.Type = configuration.Type;
-                        SelectedALEConfig = existingConfig;
-                    }
+                    // This status can beat the "composite config" status that defines the named
+                    // configuration and carries its capability flags. Hold the name so
+                    // ParseConfigStatus can honor the selection once that definition arrives,
+                    // rather than losing which configuration the radio is running.
+                    if (configuration.Type == CurrentCompositeType)
+                        _pendingCurrentConfigName = configuration.Name;
+                    return;
                 }
+
+                // Type is currently only used to indicate which is the current selected one.
+                // The type string is expected to be "CURRENT_COMPOSITE". If it's anything else, don't do anything.
+                // Might be used in the future.
+                if (configuration.Type == CurrentCompositeType)
+                    SelectCurrentComposite(existingConfig);
+
                 //RaisePropertyChanged(nameof(ConfigurationList));
                 OnALEConfigurationAdded(configuration);
             }
@@ -1337,6 +1466,15 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        /// <summary>
+        /// The "type" the radio uses to mark the composite configuration it is currently running.
+        /// </summary>
+        private const string CurrentCompositeType = "CURRENT_COMPOSITE";
+
+        // Name from a CURRENT_COMPOSITE status whose configuration had not been defined yet, held
+        // until the defining "composite config" status arrives. Only touched from status parsing.
+        private string _pendingCurrentConfigName;
+
         private ALEConfiguration _selectedALEConfig;
         public ALEConfiguration SelectedALEConfig
         {
@@ -1347,6 +1485,32 @@ namespace Flex.Smoothlake.FlexLib
                 _selectedALEConfig = value;
                 SendConfigCommand($"ale_config apply name={_selectedALEConfig.Name}");
                 RaisePropertyChanged(nameof(SelectedALEConfig));
+            }
+        }
+
+        // The name to target with "ale_config set 2g|3g name=...", derived from the CURRENT_COMPOSITE
+        // selection. Null when the composite has no config for that generation.
+        private string _activeConfigName2G;
+        public string ActiveConfigName2G
+        {
+            get => _activeConfigName2G;
+            private set
+            {
+                if (value == _activeConfigName2G) return;
+                _activeConfigName2G = value;
+                RaisePropertyChanged(nameof(ActiveConfigName2G));
+            }
+        }
+
+        private string _activeConfigName3G;
+        public string ActiveConfigName3G
+        {
+            get => _activeConfigName3G;
+            private set
+            {
+                if (value == _activeConfigName3G) return;
+                _activeConfigName3G = value;
+                RaisePropertyChanged(nameof(ActiveConfigName3G));
             }
         }
 
@@ -1426,8 +1590,8 @@ namespace Flex.Smoothlake.FlexLib
             {ALEGen.Gen4G, [ALELinkType.StationToStation, ALELinkType.Multipoint, ALELinkType.AutoAddress] },
         };
 
-        public readonly string AllcallAddress = "@?@";
-        public readonly string AnycallAddress = "@@?";
+        public const string AllcallAddress = "@?@";
+        public const string AnycallAddress = "@@?";
         private static readonly string _defaultALECompositeStatus = "Not Active";
     }
 
@@ -1447,8 +1611,8 @@ namespace Flex.Smoothlake.FlexLib
         public ALEGen Gen { get; set; } = ALEGen.Gen3G;
         // TODO - consume which stations are paired to the multipoint to show the user.
         // This is a nice-to-have and not necessary to make calls using multipoint.
-        public List<ALE3GStation> Stations3G { get; set; } = null;
-        public List<ALE4GStation> Stations4G { get; set; } = null;
+        public List<ALE3GStation> Stations3G { get; set; } = [];
+        public List<ALE4GStation> Stations4G { get; set; } = [];
     }
 
     public class ALEStationGroup : ALECallee

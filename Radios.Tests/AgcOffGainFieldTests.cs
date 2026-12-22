@@ -113,7 +113,7 @@ namespace Radios.Tests
         [Fact]
         public void The_field_reads_the_value_its_label_names()
         {
-            SetSliceField("_agc_threshold", 65);
+            SetSliceField("_agc_threshold", 65u);   // uint since FlexLib 4.3.19
             SetSliceField("_agc_off_level", 35);
             Assert.Equal(35, _rig.AgcFieldValue(true));
             Assert.Equal(65, _rig.AgcFieldValue(false));
@@ -164,7 +164,7 @@ namespace Radios.Tests
         public void A_write_from_a_field_whose_meaning_went_stale_writes_nothing()
         {
             SetSliceField("_agc_mode", AGCMode.Medium);
-            SetSliceField("_agc_threshold", 65);
+            SetSliceField("_agc_threshold", 65u);   // uint since FlexLib 4.3.19
             string? said = null;
             _rig.AgcFieldWentStale += sentence => said = sentence;
 

@@ -83,6 +83,7 @@ namespace Flex.Smoothlake.FlexLib
         ACC,
         RCA,
         TUNE,
+        VOX, // appended to keep the existing ordinal values unchanged
     }
 
     /// <summary>
@@ -147,6 +148,22 @@ namespace Flex.Smoothlake.FlexLib
         TGXL_InProgress,
         TGXL_OK,
         TGXL_Aborted
+    }
+
+    /// <summary>
+    /// The GPS position fix state, as reported in the "fix" field of the gps status. TimeOnly means
+    /// the receiver is serving time and frequency without a position fix, which is the normal
+    /// condition for a GPS-disciplined oscillator.
+    /// </summary>
+    public enum GPSFixState
+    {
+        /// <summary>The radio has not reported a fix state. Firmware predating the field never
+        /// sends it, so this is distinct from NoFix and must not be shown as one.</summary>
+        Unknown = 0,
+        NoFix,
+        TimeOnly,
+        TwoD,
+        ThreeD
     }
 
     public enum NetworkQuality
@@ -283,6 +300,55 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        private List<Preset> _presetList;
+        public List<Preset> PresetList
+        {
+            get
+            {
+                lock (_presetList)
+                    return _presetList;
+            }
+        }
+
+        private uint? _activePresetId;
+        /// <summary>
+        /// The Id of the last Preset the radio confirmed applying, or null if none has been applied
+        /// since connecting. The radio does not report a "currently active preset" on connect --
+        /// this only reflects apply confirmations seen during this session.
+        /// </summary>
+        public uint? ActivePresetId
+        {
+            get { return _activePresetId; }
+            internal set
+            {
+                if (_activePresetId != value)
+                {
+                    _activePresetId = value;
+                    RaisePropertyChanged(nameof(ActivePresetId));
+                }
+            }
+        }
+
+        private List<NtpSource> _ntpSourceList;
+        public List<NtpSource> NtpSourceList
+        {
+            get
+            {
+                // return a snapshot -- the internal list is mutated on the TCP parse thread
+                lock (_ntpSourceList)
+                    return _ntpSourceList.ToList();
+            }
+        }
+
+        // ids currently being replaced (removed then immediately re-created, e.g. for an
+        // edit or prefer change, since the API has no update subcommand).  Maps id -> whether
+        // the matching "removed" status has been observed yet.  While an id is present a
+        // "removed" status does NOT delete the UI object -- the object is kept and updated in
+        // place by the re-create status so the list does not flicker.  The bool prevents a
+        // stale/spontaneous status that arrives before the remove from prematurely ending the
+        // replace (which would then let the real remove delete the row).
+        private readonly Dictionary<string, bool> _ntpSourcesBeingReplaced = new Dictionary<string, bool>();
+
         private List<Waterfall> _waterfalls;
         private List<Meter> _meters;
         private List<Equalizer> _equalizers;
@@ -364,6 +430,11 @@ namespace Flex.Smoothlake.FlexLib
         }
 
         private CWX _cwx;
+
+        // AutoDX controllers are per-slice. They are keyed by slice index and created
+        // lazily, both when a slice's autodx status first arrives and when a consumer
+        // asks for one (Slice.AutoDX / FindAutoDXBySliceIndex).
+        private readonly Dictionary<int, AutoDX> _autoDXBySlice = new Dictionary<int, AutoDX>();
 
         private List<UsbCable> _usbCables;
         public List<UsbCable> UsbCables
@@ -1866,6 +1937,11 @@ namespace Flex.Smoothlake.FlexLib
                 return;
             }
 
+            // save the original values for later comparison
+            string original_name = filter.Name;
+            int original_low = filter.LowCut;
+            int original_high = filter.HighCut;
+
             // Populate these with the prexisting defaults in case a field is missing
             string name = filter.Name;
             int low_hz = filter.LowCut;
@@ -1907,10 +1983,19 @@ namespace Flex.Smoothlake.FlexLib
                         }
                         break;
                 }
-
-                // Update filter with the parsed values.
-                UpdateFilterPreset(mode_group, preset_index, name, low_hz, high_hz);
             }
+
+            // if nothing changed, no further action is required
+            if (original_name == name &&
+                original_low == low_hz &&
+                original_high == high_hz)
+            {
+                return;
+            }
+
+            // otherwise, go ahead and update the filter preset with the parsed values
+            filter.Update(name, low_hz, high_hz);
+            RaisePropertyChanged(nameof(FilterPresets));
         }
 
         /// <summary>
@@ -1968,27 +2053,6 @@ namespace Flex.Smoothlake.FlexLib
                     Debug.WriteLine("GetFilterPreset: Invalid mode group passed: (" + mode_group + ")");
                     return null;
             }
-        }
-
-        /// <summary>
-        /// Updates the Filter Preset in the specified mode group at specified index. Alerts UI of change
-        /// </summary>
-        /// <param name="mode"></param>
-        /// <param name="preset_index"></param>
-        /// <param name="name"></param>
-        /// <param name="low"></param>
-        /// <param name="high"></param>
-        public void UpdateFilterPreset(FilterPresetModeGroup mode, uint preset_index, string name, int low, int high)
-        {
-            // Update the preset
-            var filter_preset = GetFilterPreset(mode, preset_index);
-            if (filter_preset != null)
-            {
-                filter_preset.Update(name, low, high);
-            }
-
-            // Notify that filter presets have been updated
-            RaisePropertyChanged("FilterPresets");
         }
 
         /// <summary>
@@ -2273,6 +2337,8 @@ namespace Flex.Smoothlake.FlexLib
             _xvtrs = new List<Xvtr>();
             _guiClients = new List<GUIClient>();
             _memoryList = new List<Memory>();
+            _presetList = new List<Preset>();
+            _ntpSourceList = new List<NtpSource>();
             _usbCables = new List<UsbCable>();
             _amplifiers = new List<Amplifier>();
             _tuners = new List<Tuner>();
@@ -2431,6 +2497,19 @@ namespace Flex.Smoothlake.FlexLib
             // get list of Profiles
             GetProfileLists();
 
+            // JJFlex patch (4.3.19 upgrade, extends the v4.2.18 audio fix below):
+            // FlexLib 4.3.19 adds four subscriptions with no firmware check:
+            // cw, ntp_sources, preset and ha_api system. Older firmware that did
+            // not know the v4.2.18 subscriptions lost its audio (see below).
+            // Whether a 4.2.x radio tolerates these four is NOT MEASURED, so
+            // they are gated on a 4.3 firmware floor until a bench connect to a
+            // 4.2.x radio reads its replies to them. Lift the gate only on that
+            // evidence. Older firmware loses only what these four carry (the CW
+            // decoder and AutoDX status, NTP sources, presets, HA API system).
+            ulong v43SubsMinVersion = FlexVersion.Parse("4.3.0.0");
+            bool firmwareSupports43Subs = Version >= v43SubsMinVersion;
+            Debug.WriteLine($"JJFlex: v4.3 subs enabled={firmwareSupports43Subs}");
+
             // subscribe for status updates
             SendCommand("sub client all");
             SendCommand("sub tx all");
@@ -2442,8 +2521,12 @@ namespace Flex.Smoothlake.FlexLib
             SendCommand("sub gps all");
             SendCommand("sub audio_stream all");
             SendCommand("sub cwx all");
+            if (firmwareSupports43Subs) // JJFlex patch: 4.3 firmware floor (see above)
+                SendCommand("sub cw all"); // CW decoder + AutoDX status both ride on the cw object
             SendCommand("sub xvtr all");
             SendCommand("sub memories all");
+            if (firmwareSupports43Subs) // JJFlex patch: 4.3 firmware floor (see above)
+                SendCommand("sub ntp_sources all");
             SendCommand("sub daxiq all");
             SendCommand("sub dax all");
             SendCommand("sub license all");
@@ -2474,6 +2557,8 @@ namespace Flex.Smoothlake.FlexLib
             SendCommand("sub spot all");
             SendCommand("sub rapidm all");
             SendCommand("sub ale all");
+            if (firmwareSupports43Subs) // JJFlex patch: 4.3 firmware floor (see above)
+                SendCommand("sub preset all");
             SendCommand("sub log_manager");
             SendCommand("sub radio all");
             SendCommand("sub codec all");
@@ -2481,6 +2566,8 @@ namespace Flex.Smoothlake.FlexLib
             SendCommand("sub dvk all");
             SendCommand("sub ha_api amplifier");
             SendCommand("sub ha_api fault");
+            if (firmwareSupports43Subs) // JJFlex patch: 4.3 firmware floor (see above)
+                SendCommand("sub ha_api system");
             // TODO guard by model
             if (firmwareSupportsNewSubs)
             {
@@ -2652,6 +2739,19 @@ namespace Flex.Smoothlake.FlexLib
             RemoveAllAmplifiers();
 
             RemoveAllGUIClients();
+
+            // remove (with events, so ViewModels stay in sync) rather than Clear -- an
+            // in-place reconnect (e.g. firmware update) reuses this Radio object, and a
+            // stale list would show ghost sources that no longer exist on the radio
+            List<NtpSource> ntp_sources_to_remove;
+            lock (_ntpSourceList)
+                ntp_sources_to_remove = _ntpSourceList.ToList();
+            foreach (NtpSource ntp_source in ntp_sources_to_remove)
+                RemoveNtpSource(ntp_source);
+            // drop any in-flight replace bookkeeping so a reused Radio object (in-place
+            // reconnect) does not carry a stale id that would suppress a future removal
+            lock (_ntpSourcesBeingReplaced)
+                _ntpSourcesBeingReplaced.Clear();
 
             lock (_daxRXAudioStream)
                 _daxRXAudioStream.Clear();
@@ -3089,7 +3189,11 @@ namespace Flex.Smoothlake.FlexLib
             switch (preamble.class_id.PacketClassCode)
             {
                 case VitaFlex.SL_VITA_IF_NARROW_CLASS:
+                case VitaFlex.SL_VITA_IF_NARROW_CLASS_48kHz:
+                case VitaFlex.SL_VITA_IF_NARROW_CLASS_96kHz:
                 case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS:
+                case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_48kHz:
+                case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_96kHz:
                 case VitaFlex.SL_VITA_IF_WIDE_CLASS_24kHz:
                 case VitaFlex.SL_VITA_IF_WIDE_CLASS_48kHz:
                 case VitaFlex.SL_VITA_IF_WIDE_CLASS_96kHz:
@@ -3154,6 +3258,7 @@ namespace Flex.Smoothlake.FlexLib
             {
                 try
                 {
+                    mic_audio_stream.UpdateSampleRateFromClass(packet.ClassId.PacketClassCode);
                     mic_audio_stream.AddRXData(packet);
                 }
                 catch (Exception ex)
@@ -3438,6 +3543,40 @@ namespace Flex.Smoothlake.FlexLib
                     _cwx.StatusUpdate(tokens[1].Substring(4)); // "cwx "
                     break;
 
+                case "cw": // per-slice CW decoder status; routed by the slice= field
+                    {
+                        if (!TryParseSliceField(words, out int cw_slice))
+                        {
+                            Debug.WriteLine("ParseStatus: cw status missing slice index (" + s + ")");
+                            return;
+                        }
+                        Slice cw_slc = FindSliceByIndex(cw_slice);
+                        if (cw_slc != null)
+                            cw_slc.ParseCwDecodeStatus(tokens[1].Substring("cw ".Length));
+                        break;
+                    }
+
+                case "autodx": // per-slice AutoDX controller status (rides on the cw object)
+                    {
+                        if (!TryParseSliceField(words, out int adx_slice))
+                        {
+                            Debug.WriteLine("ParseStatus: autodx status missing slice index (" + s + ")");
+                            return;
+                        }
+                        // Gate on a live slice, like the cw case above. FindAutoDXBySliceIndex
+                        // lazy-creates, so materializing here for a stale/removed index (e.g. an
+                        // autodx status trailing the slice-removed status in a teardown race) would
+                        // leak a controller that is never reclaimed (_autoDXBySlice is pruned only
+                        // in RemoveSlice). Lazy-create stays for the consumer path (Slice.AutoDX).
+                        if (FindSliceByIndex(adx_slice) == null)
+                        {
+                            Debug.WriteLine("ParseStatus: autodx status for unknown slice " + adx_slice + " (" + s + ")");
+                            return;
+                        }
+                        FindAutoDXBySliceIndex(adx_slice).StatusUpdate(tokens[1].Substring("autodx ".Length));
+                        break;
+                    }
+
                 case "display":
                     {
                         if (words.Length < 4)
@@ -3675,6 +3814,10 @@ namespace Flex.Smoothlake.FlexLib
                     ParseMeterStatus(tokens[1].Substring("meter ".Length));
                     break;
 
+                case "ntp_sources":
+                    ParseNtpSourcesStatus(tokens[1].Substring("ntp_sources ".Length));
+                    break;
+
                 case "mic_audio_stream":
                     {
                         if (words.Length < 3)
@@ -3725,6 +3868,10 @@ namespace Flex.Smoothlake.FlexLib
 
                 case "navtex":
                     _navtex.ParseStatus(tokens[1].Substring("navtex ".Length));
+                    break;
+
+                case "preset":
+                    Preset.ParseStatus(this, tokens[1].Substring("preset ".Length));
                     break;
 
                 case "profile":
@@ -5171,6 +5318,7 @@ namespace Flex.Smoothlake.FlexLib
                     {
                         case "LSB":
                         case "DIGL":
+                        case "FDVL":
                             {
                                 freq = target_slice.Freq + (((target_slice.FilterLow - target_slice.FilterHigh) / 2.0) * 1e-6);
                             }
@@ -5191,7 +5339,7 @@ namespace Flex.Smoothlake.FlexLib
 
                         case "USB":
                         case "DIGU":
-                        case "FDV":
+                        case "FDVU":
                         default:
                             {
                                 freq = target_slice.Freq + (((target_slice.FilterHigh - target_slice.FilterLow) / 2.0) * 1e-6);
@@ -5820,6 +5968,47 @@ namespace Flex.Smoothlake.FlexLib
                 return _slices.FirstOrDefault(slc => slc.Index == index);
         }
 
+        // Extract the "slice=<index>" field from a status word list. The cw and autodx
+        // status objects carry the slice as a key/value pair (not positionally), so
+        // both handlers locate their target this way.
+        private static bool TryParseSliceField(string[] words, out int index)
+        {
+            index = -1;
+            foreach (string w in words)
+            {
+                // Stop at the first quoted field (text="..." / dx_call="..."). This word
+                // list is a naive space-split, so arbitrary over-the-air text inside a
+                // quoted value can be broken into words -- and could contain a literal
+                // slice=N that would mis-route the status or fail int.TryParse and drop it.
+                // The genuine slice= is a leading bare field emitted ahead of any quoted
+                // field, so it is already found before this break.
+                if (w.Contains("=\""))
+                    break;
+                if (w.StartsWith("slice="))
+                    return int.TryParse(w.Substring("slice=".Length), out index);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Gets the AutoDX controller bound to the given slice index, creating it if
+        /// this is the first reference. Always returns a usable object so consumers
+        /// (and bindings) can configure a controller before its first status arrives.
+        /// </summary>
+        public AutoDX FindAutoDXBySliceIndex(int index)
+        {
+            lock (_autoDXBySlice)
+            {
+                AutoDX adx;
+                if (!_autoDXBySlice.TryGetValue(index, out adx))
+                {
+                    adx = new AutoDX(this, index);
+                    _autoDXBySlice[index] = adx;
+                }
+                return adx;
+            }
+        }
+
         public Slice FindSliceByLetter(string slice_letter, uint gui_client_handle)
         {
             if (string.IsNullOrEmpty(slice_letter)) return null;
@@ -5864,9 +6053,18 @@ namespace Flex.Smoothlake.FlexLib
                 _slices.Remove(slc);
             }
 
+            // Drop the slice's AutoDX controller so a slot reused at this index does
+            // not inherit a prior slice's controller state.
+            lock (_autoDXBySlice)
+                _autoDXBySlice.Remove(slc.Index);
+
             UpdateGuiClientListTXSlices();
             OnSliceRemoved(slc);
             RaisePropertyChanged("SliceList");
+
+            // Removing the TX Slice changes the transmit antenna, which decides
+            // whether an external tuner is in the TX path
+            UpdateExternalTunerState();
         }
 
         internal void RemoveAllSlices()
@@ -6004,6 +6202,14 @@ namespace Flex.Smoothlake.FlexLib
             RaisePropertyChanged("TransmitSlice");
             UpdateExternalTunerState();
         }
+
+        /// <summary>
+        /// Gets the antenna port that this client transmits on, or null when it is
+        /// not known.  This comes from the TX Slice; the Active Slice is only the
+        /// Slice last selected and can carry a different TXAnt.  Clients that do not
+        /// own a TX Slice fall back to the Active Slice.
+        /// </summary>
+        internal string TransmitAnt => (TransmitSlice ?? ActiveSlice)?.TXAnt;
 
         public Amplifier ActiveAmplifier
         {
@@ -6968,16 +7174,26 @@ namespace Flex.Smoothlake.FlexLib
                 if (m.Source == Meter.SOURCE_SLICE)
                 {
                     // get a hold of the slice in order to remove the meter from its meter list
-                    Slice slc = FindSliceByIndex(m.SourceIndex);
+                    Slice slc = FindSliceByIndex((int)m.SourceIndex);
                     if (slc != null)
                         slc.RemoveMeter(m);
                 }
 
-                if (m.Source == Meter.SOURCE_AMPLIFIER)
+                if (Meter.SOURCE_AMPLIFIER.Equals(m.Source, StringComparison.OrdinalIgnoreCase))
                 {
-                    Amplifier amp = FindAmplifierByHandle("0x" + m.SourceIndex.ToString("X8"));
+                    string source_handle = ClientHandleHelper.ToStatusString(m.SourceIndex);
+
+                    Amplifier amp = FindAmplifierByHandle(source_handle);
                     if (amp != null)
+                    {
                         amp.RemoveMeter(m);
+                    }
+                    else // see if it is maybe a Tuner Meter
+                    {
+                        Tuner tuner = FindTunerByHandle(source_handle);
+                        if (tuner != null)
+                            tuner.RemoveMeter(m);
+                    }
                 }
 
                 if (m.Source ==  Meter.SOURCE_HA_API)
@@ -7058,8 +7274,14 @@ namespace Flex.Smoothlake.FlexLib
                         break;
                     case "num":
                         {
-                            int source_index;
-                            b = StringHelper.TryParseInteger(value, out source_index); // strip the 0x on hex numbers if needed
+                            // num is dual-format: the radio sends 0x%08X for an external
+                            // refresh meter's client handle and plain decimal for every
+                            // other meter, so a Slice meter's num=10 has to read as ten.
+                            // This needs the parser that keys off the 0x prefix, not
+                            // ClientHandleHelper, which always reads hex and would bind
+                            // that meter to Slice 16.
+                            uint source_index;
+                            b = StringHelper.TryParseInteger(value, out source_index);
 
                             if (!b)
                             {
@@ -7067,8 +7289,9 @@ namespace Flex.Smoothlake.FlexLib
                                 continue;
                             }
 
-                            if (m.SourceIndex != source_index)
-                                m.SourceIndex = source_index;
+                            // SourceIndex is write once, so don't compare first -- a Slice
+                            // index of 0 would skip the only assignment the meter ever gets
+                            m.SourceIndex = source_index;
                         }
                         break;
                     case "nam":
@@ -7135,16 +7358,18 @@ namespace Flex.Smoothlake.FlexLib
             {
                 if (m.Source == Meter.SOURCE_SLICE)
                 {
-                    Slice slc = FindSliceByIndex(m.SourceIndex);
+                    Slice slc = FindSliceByIndex((int)m.SourceIndex);
                     if (slc != null)
                     {
                         if (slc.FindMeterByIndex(m.Index) == null)
                             slc.AddMeter(m);
                     }
                 }
-                else if (m.Source == Meter.SOURCE_AMPLIFIER)
+                else if (Meter.SOURCE_AMPLIFIER.Equals(m.Source, StringComparison.OrdinalIgnoreCase))
                 {
-                    Amplifier amp = FindAmplifierByHandle("0x" + m.SourceIndex.ToString("X"));
+                    string source_handle = ClientHandleHelper.ToStatusString(m.SourceIndex);
+
+                    Amplifier amp = FindAmplifierByHandle(source_handle);
                     if (amp != null)
                     {
                         if (amp.FindMeterByIndex(m.Index) == null)
@@ -7152,7 +7377,7 @@ namespace Flex.Smoothlake.FlexLib
                     }
                     else // see if it is maybe a Tuner Meter
                     {
-                        Tuner tuner = FindTunerByHandle("0x" + m.SourceIndex.ToString("X"));
+                        Tuner tuner = FindTunerByHandle(source_handle);
                         if (tuner != null)
                         {
                             if (tuner.FindMeterByIndex(m.Index) == null)
@@ -7257,14 +7482,18 @@ namespace Flex.Smoothlake.FlexLib
         }
 
         /// <summary>
-        /// Gets a Meter by its name
+        /// Gets a Meter by its name, searching every Meter on the radio.  When more than
+        /// one carries that name the most recently created one is returned, which
+        /// disambiguates a source that registered the same name twice.  Names are only
+        /// unique within a source, though -- each Slice has a LEVEL meter, for instance --
+        /// so use the Slice, Amplifier or Tuner finder when the source matters.
         /// </summary>
         /// <param name="s">The meter name</param>
-        /// <returns>The found Meter object</returns>
+        /// <returns>The found Meter object, or null when no Meter carries that name</returns>
         public Meter FindMeterByName(string s)
         {
             lock (_meters)
-                return _meters.FirstOrDefault(m => m.Name == s);
+                return Meter.FindNewestByName(_meters, s);
         }
 
         /// <summary>
@@ -7285,16 +7514,24 @@ namespace Flex.Smoothlake.FlexLib
 
         public ImmutableList<Meter> FindMetersByAmplifier(Amplifier amp)
         {
-            lock (_meters)
-                return _meters.FindAll(x => (x.Source.ToUpper() == Meter.SOURCE_AMPLIFIER &&
-                    $"0x{x.SourceIndex:X8}" == amp.Handle)).ToImmutableList();
+            return FindMetersByAmplifierHandle(amp.Handle);
         }
 
         public ImmutableList<Meter> FindMetersByTuner(Tuner tuner)
         {
+            return FindMetersByAmplifierHandle(tuner.Handle);
+        }
+
+        // a Tuner reports itself over the amplifier API, so both share the AMP
+        // meter source -- keep the lookup in one place so the two cannot drift
+        private ImmutableList<Meter> FindMetersByAmplifierHandle(string amplifier_handle)
+        {
+            if (!ClientHandleHelper.TryParse(amplifier_handle, out uint handle))
+                return ImmutableList<Meter>.Empty;
+
             lock (_meters)
-                return _meters.FindAll(x => (x.Source.ToUpper() == Meter.SOURCE_AMPLIFIER &&
-                    $"0x{x.SourceIndex:X8}" == tuner.Handle)).ToImmutableList();
+                return _meters.FindAll(x => (Meter.SOURCE_AMPLIFIER.Equals(x.Source, StringComparison.OrdinalIgnoreCase) &&
+                    x.SourceIndex == handle)).ToImmutableList();
         }
 
         private void AddMeter(Meter m)
@@ -7758,8 +7995,29 @@ namespace Flex.Smoothlake.FlexLib
                             RaisePropertyChanged(nameof(DiversityIsAllowed));
                             break;
                         }
+
+                    case "cw_decode_available":
+                        {
+                            // Only 0 and 1 are defined. Reject anything else rather than
+                            // treating it as non-zero-means-available: a future third state
+                            // would then read as fully available, which is the opposite of
+                            // what an unrecognized value should mean.
+                            if (value != "0" && value != "1")
+                            {
+                                Debug.WriteLine($"Radio::UpdateInfo - cw_decode_available: Error - unexpected value ({value})");
+                                continue;
+                            }
+                            _cwDecodeAvailable = (value == "1");
+                            break;
+                        }
                 }
             }
+
+            // Raised here rather than in the parse case: firmware predating the decoder omits
+            // the key entirely, and an absent key still has to resolve to a definitive false.
+            _cwDecodeAvailableReported = true;
+            RaisePropertyChanged(nameof(CWDecodeAvailableReported));
+            RaisePropertyChanged(nameof(CWDecodeAvailable));
         }
 
         private ScreensaverMode ParseScreensaverMode(string s)
@@ -7872,7 +8130,14 @@ namespace Flex.Smoothlake.FlexLib
                 if (changed)
                 {
                     AfterIdentityCached?.Invoke();
-                    SendCommand("radio name " + new_value);
+                    if (string.IsNullOrEmpty(new_value))
+                    {
+                        SendCommand("radio clear_name");
+                    }
+                    else
+                    {
+                        SendCommand("radio name " + new_value);
+                    }
                     RaisePropertyChanged(nameof(Nickname));
                 }
                 else if (new_value != value)
@@ -8142,8 +8407,9 @@ namespace Flex.Smoothlake.FlexLib
 
         private PTTSource _pttSource;
         /// <summary>
-        /// Gets the current push to talk (PTT) source of the radio:
-        /// SW, Mic, ACC, RCA.
+        /// Gets the current push to talk (PTT) source of the radio.
+        /// New sources may be added in future releases; callers should handle
+        /// unrecognized <see cref="PTTSource"/> values gracefully.
         /// </summary>
         public PTTSource PTTSource
         {
@@ -8449,17 +8715,39 @@ namespace Flex.Smoothlake.FlexLib
 
         private PTTSource ParsePTTSource(string s)
         {
-            PTTSource source = PTTSource.None;
+            if (string.IsNullOrEmpty(s)) return PTTSource.None;
 
-            switch (s)
+            // The radio reports source= as a comma-joined list of every latched PTT source, so
+            // several sources can be held at once - "MIC,VOX" while VOX is open during a
+            // footswitch transmit, for example. Report the first token we recognize. The radio
+            // emits hardware sources ahead of SW and VOX, so a hardware PTT wins while it is
+            // held, and the source becomes a bare "VOX" once it is released. Tokens with no
+            // member here (TC2, SWCW, HWCW, COUP, DVK) are skipped rather than failing the
+            // whole string.
+            // JJFlex patch (MIGRATION.md item 38): a comma list is NO source here,
+            // as it was in FlexLib 4.2.20, so the parser below skips the field and
+            // PTTSource keeps what it held. JJ Flexible's stranded-Tune safety
+            // (FlexBase.StrandedTune.cs) was built and reviewed on that reading: a
+            // composite such as MIC,SW is "a source FlexLib cannot read", which
+            // keeps the strand, its warning and its Stop. Reading it as its first
+            // token withdraws them while the radio names our handle transmitting.
+            // The raw list is still read by the app (FlexBase.PttSourceWatch.cs).
+            // Single tokens, VOX included, parse as the vendor wrote them.
+            if (s.IndexOf(',') >= 0) return PTTSource.None;
+            foreach (string token in s.Split(','))
             {
-                case "SW": source = PTTSource.SW; break;
-                case "MIC": source = PTTSource.Mic; break;
-                case "ACC": source = PTTSource.ACC; break;
-                case "RCA": source = PTTSource.RCA; break;
-                case "TUNE": source = PTTSource.TUNE; break;
+                switch (token)
+                {
+                    case "SW": return PTTSource.SW;
+                    case "MIC": return PTTSource.Mic;
+                    case "ACC": return PTTSource.ACC;
+                    case "RCA": return PTTSource.RCA;
+                    case "TUNE": return PTTSource.TUNE;
+                    // The radio reported VOX as "SW" until v4.3; it now has its own token.
+                    case "VOX": return PTTSource.VOX;
+                }
             }
-            return source;
+            return PTTSource.None;
         }
 
         private string _einterlockAmplifierHandlesCsv;
@@ -8981,6 +9269,30 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        public void DeleteCWProfile(string profile_name)
+        {
+            if (profile_name != null && profile_name != "")
+            {
+                SendCommand("profile cw delete \"" + profile_name.Replace("*", "") + "\"");
+            }
+        }
+
+        public void ResetCWProfile(string profile_name)
+        {
+            if (profile_name != null && profile_name != "")
+            {
+                SendCommand("profile cw reset \"" + profile_name.Replace("*", "") + "\"");
+            }
+        }
+
+        public void CreateCWProfile(string profile_name)
+        {
+            if (profile_name != null && profile_name != "")
+            {
+                SendCommand("profile cw create \"" + profile_name.Replace("*", "") + "\"");
+            }
+        }
+
         /// <summary>
         /// Send the profile autosave command to turn autosave on or off
         /// </summary>
@@ -9022,6 +9334,28 @@ namespace Flex.Smoothlake.FlexLib
                 SendCommand($"waveform restart {waveform_name}");
         }
 
+        // Stage a single environment variable for the next waveform deploy or recreate.
+        // The value may contain spaces; the radio reassembles the trailing tokens.
+        public void StageWaveformEnv(string key, string value)
+        {
+            if (!string.IsNullOrEmpty(key))
+                SendCommand($"waveform env {key}={value}");
+        }
+
+        // Clear any environment variables staged on the radio.
+        public void ClearWaveformEnv()
+        {
+            SendCommand("waveform env clear");
+        }
+
+        // Recreate a container waveform from its installed image using the staged
+        // environment, without re-uploading the image.
+        public void RecreateDockerWaveform(string waveform_name)
+        {
+            if (!string.IsNullOrEmpty(waveform_name))
+                SendCommand($"waveform recreate {waveform_name}");
+        }
+
         private ObservableCollection<string> _profileMICList;
         public ObservableCollection<string> ProfileMICList
         {
@@ -9061,6 +9395,38 @@ namespace Flex.Smoothlake.FlexLib
                             return;
                         }
                         RaisePropertyChanged("ProfileMICSelection");
+                    }
+                }
+            }
+        }
+
+        private ObservableCollection<string> _profileCWList;
+        public ObservableCollection<string> ProfileCWList
+        {
+            get
+            {
+                if (_profileCWList == null)
+                    return new ObservableCollection<string>();
+                return new ObservableCollection<string>(_profileCWList);
+            }
+
+        }
+
+        private string _profileCWSelection;
+        public string ProfileCWSelection
+        {
+            get { return _profileCWSelection; }
+            set
+            {
+                if (_profileCWSelection != value)
+                {
+                    _profileCWSelection = value;
+                    if (_profileCWSelection != null &&
+                        _profileCWSelection != "")
+                    {
+                        _profileCWSelection = _profileCWSelection.Replace("*", "");
+                        SendCommand("profile cw load \"" + _profileCWSelection + "\"");
+                        RaisePropertyChanged("ProfileCWSelection");
                     }
                 }
             }
@@ -9208,6 +9574,21 @@ namespace Flex.Smoothlake.FlexLib
             RaisePropertyChanged("ProfileMICList");
         }
 
+        private void UpdateProfileCwList(string s)
+        {
+            string[] inputs = s.Split('^');
+
+            _profileCWList = new ObservableCollection<string>();
+            foreach (string profile in inputs)
+            {
+                if (profile != "")
+                {
+                    _profileCWList.Add(profile);
+                }
+            }
+            RaisePropertyChanged("ProfileCWList");
+        }
+
         private void UpdateProfileTxList(string s)
         {
             string[] inputs = s.Split('^');
@@ -9259,6 +9640,7 @@ namespace Flex.Smoothlake.FlexLib
             SendCommand("profile global info");
             SendCommand("profile tx info");
             SendCommand("profile mic info");
+            SendCommand("profile cw info");
             SendCommand("profile display info");
         }
 
@@ -10176,21 +10558,12 @@ namespace Flex.Smoothlake.FlexLib
         {
             if (_netCWStream != null)
             {
-                string cwGuiClientHandle;
-
                 // If the GUI Client Handle was not specified, assume that this is the GUIClient, and use it as the Client Handle.
                 // Otherwise, use the passed in guiClientHandle.  This will usually be done for non-gui clients that have been
                 // bound to a different GUIClient context.
-                if (guiClientHandle == 0)
-                {
-                    cwGuiClientHandle = ClientHandle.ToString("X");
-                }
-                else
-                {
-                    cwGuiClientHandle = guiClientHandle.ToString("X");
-                }
+                string cwGuiClientHandle = ClientHandleHelper.ToStatusString(guiClientHandle == 0 ? ClientHandle : guiClientHandle);
 
-                string cmd = "cw ptt " + Convert.ToByte(state) + " time=0x" + timestamp + " index=" + _netCWStream.GetNextIndex() + " client_handle=0x" + cwGuiClientHandle;
+                string cmd = "cw ptt " + Convert.ToByte(state) + " time=0x" + timestamp + " index=" + _netCWStream.GetNextIndex() + " client_handle=" + cwGuiClientHandle;
                 _netCWStream.AddTXData(cmd);
                 Task.Factory.StartNew(() =>
                 {
@@ -10216,21 +10589,12 @@ namespace Flex.Smoothlake.FlexLib
         {
             if (_netCWStream != null)
             {
-                string cwGuiClientHandle;
-
                 // If the GUI Client Handle was not specified, assume that this is the GUIClient, and use it as the Client Handle.
                 // Otherwise, use the passed in guiClientHandle.  This will usually be done for non-gui clients that have been
                 // bound to a different GUIClient context.
-                if (guiClientHandle == 0)
-                {
-                    cwGuiClientHandle = ClientHandle.ToString("X");
-                }
-                else
-                {
-                    cwGuiClientHandle = guiClientHandle.ToString("X");
-                }
+                string cwGuiClientHandle = ClientHandleHelper.ToStatusString(guiClientHandle == 0 ? ClientHandle : guiClientHandle);
 
-                string cmd = "cw key " + Convert.ToByte(state) + " time=0x" + timestamp + " index=" + _netCWStream.GetNextIndex() + " client_handle=0x" + cwGuiClientHandle;
+                string cmd = "cw key " + Convert.ToByte(state) + " time=0x" + timestamp + " index=" + _netCWStream.GetNextIndex() + " client_handle=" + cwGuiClientHandle;
                 _netCWStream.AddTXData(cmd);
                 Task.Factory.StartNew(() =>
                 {
@@ -10591,6 +10955,29 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        // Matches the radio-side default TX_PTT_MIC_OVERRIDE_DEFAULT in smoothlake/transmitter.h
+        private bool _pttMicOverride = false;
+        /// <summary>
+        /// When true, a hardware PTT (footswitch/RCA, ACC, or front panel MIC) transmits from
+        /// the last used analog mic input even while DAX or remote/SmartLink TX audio is the
+        /// selected source. Has no effect when an analog input (MIC/BAL/LINE/ACC) is already
+        /// selected. When false, hardware PTT respects the selected mic input, matching MOX
+        /// behavior. This is a radio-wide setting shared by all clients.
+        /// </summary>
+        public bool PTTMicOverride
+        {
+            get { return _pttMicOverride; }
+            set
+            {
+                if (_pttMicOverride != value)
+                {
+                    _pttMicOverride = value;
+                    SendCommand("transmit set ptt_mic_override=" + Convert.ToByte(_pttMicOverride));
+                    RaisePropertyChanged(nameof(PTTMicOverride));
+                }
+            }
+        }
+
         private bool _simpleVOXEnable;
         /// <summary>
         /// Enables or disables VOX
@@ -10735,6 +11122,20 @@ namespace Flex.Smoothlake.FlexLib
 
                 _unsavedProfileChangesMIC = value;
                 RaisePropertyChanged("UnsavedProfileChangesMIC");
+            }
+        }
+
+        private bool _unsavedProfileChangesCW;
+        public bool UnsavedProfileChangesCW
+        {
+            get => _unsavedProfileChangesCW;
+            set
+            {
+                if (_unsavedProfileChangesCW == value)
+                    return;
+
+                _unsavedProfileChangesCW = value;
+                RaisePropertyChanged("UnsavedProfileChangesCW");
             }
         }
 
@@ -11413,6 +11814,22 @@ namespace Flex.Smoothlake.FlexLib
                             break;
                         }
 
+                    case "ptt_mic_override":
+                        {
+                            int temp;
+                            bool b = int.TryParse(value, out temp);
+
+                            if (!b || temp < 0 || temp > 1)
+                            {
+                                Debug.WriteLine("Radio::ParseTransmitStatus - ptt_mic_override: Invalid value (" + kv + ")");
+                                continue;
+                            }
+
+                            _pttMicOverride = Convert.ToBoolean(temp);
+                            RaisePropertyChanged(nameof(PTTMicOverride));
+                            break;
+                        }
+
                     case "vox_enable":
                         {
                             byte temp;
@@ -11673,6 +12090,32 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        private bool _cwDecodeAvailable;
+        /// <summary>
+        /// Returns true if the radio builds the CW receive decoder and the AutoDX
+        /// controller. Reported by the radio as "cw_decode_available" in the info
+        /// response, because the firmware gates the feature on a build capability rather
+        /// than on the model -- a client-side model list would go stale as platforms are
+        /// added. No fallback for firmware that omits the key: the capability was
+        /// advertised with the feature itself, so an absent key means the radio has no
+        /// AutoDX to offer.
+        /// </summary>
+        public bool CWDecodeAvailable
+        {
+            get { return _cwDecodeAvailable; }
+        }
+
+        private bool _cwDecodeAvailableReported;
+        /// <summary>
+        /// Returns true once the info response has been parsed and <see cref="CWDecodeAvailable"/>
+        /// holds the radio's answer. Until then CWDecodeAvailable reads false without meaning
+        /// the radio lacks the decoder.
+        /// </summary>
+        public bool CWDecodeAvailableReported
+        {
+            get { return _cwDecodeAvailableReported; }
+        }
+
         #endregion
 
         #region ATU Routines
@@ -11891,19 +12334,23 @@ namespace Flex.Smoothlake.FlexLib
         {
             string waveform_name = string.Empty;
             string waveform_version = string.Empty;
+            string env_b64 = string.Empty;
             string[] wf_statuses = docker_waveform_status.Split(' ');
 
             foreach (string kv in wf_statuses)
             {
-                string[] toks = kv.Split('=');
-                if (toks.Length != 2)
+                // The env value is base64-encoded JSON so it survives space/'=' delimiters;
+                // split only on the first '=' so the b64 payload (which can itself contain
+                // '=' padding) isn't truncated.
+                int eq = kv.IndexOf('=');
+                if (eq <= 0)
                 {
                     Debug.WriteLine("Radio::DockerUpdateWaveformList: Invalid key=value pair");
                     continue;
                 }
 
-                string key = toks[0];
-                string val = toks[1];
+                string key = kv.Substring(0, eq);
+                string val = kv.Substring(eq + 1);
 
                 switch (key.ToLower())
                 {
@@ -11913,6 +12360,10 @@ namespace Flex.Smoothlake.FlexLib
 
                     case "version":
                         waveform_version = val;
+                        break;
+
+                    case "env":
+                        env_b64 = val;
                         break;
                 }
             }
@@ -11942,8 +12393,40 @@ namespace Flex.Smoothlake.FlexLib
                 return;
             }
 
-            _dockerWaveforms.Add(new Waveform(waveform_name, waveform_version, IsContainer: true));
+            var env = DecodeWaveformEnv(env_b64);
+
+            // Upsert by name so an env-only update refreshes the existing instance
+            // (preserving identity for selection bindings) rather than replacing it.
+            // Crucially: don't fire WaveformsInstalledList PropertyChanged for an
+            // env-only update — the VM mirror rebuilds the entire collection on that
+            // notification, which causes the ListBox to lose its selection and the
+            // env grid to flicker on every wf_list broadcast.
+            var existing = _dockerWaveforms.FirstOrDefault(w =>
+                string.Equals(w.Name, waveform_name, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                existing.Env = env;
+                return;
+            }
+
+            _dockerWaveforms.Add(new Waveform(waveform_name, waveform_version, IsContainer: true) { Env = env });
             RaisePropertyChanged(nameof(WaveformsInstalledList));
+        }
+
+        private static IReadOnlyDictionary<string, string> DecodeWaveformEnv(string b64)
+        {
+            if (string.IsNullOrEmpty(b64)) return new Dictionary<string, string>();
+            try
+            {
+                string json = System.Text.Encoding.UTF8.GetString(System.Convert.FromBase64String(b64));
+                var dict = Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, string>>(json);
+                return dict ?? new Dictionary<string, string>();
+            }
+            catch (System.Exception ex)
+            {
+                Debug.WriteLine($"Radio::DecodeWaveformEnv: failed to decode env ({ex.Message})");
+                return new Dictionary<string, string>();
+            }
         }
 
         private void ParseWaveformStatus(string s)
@@ -11968,6 +12451,12 @@ namespace Flex.Smoothlake.FlexLib
                 return;
             }
 
+            if (s.StartsWith("restarted "))
+            {
+                ParseWaveformRestarted(s.Substring("restarted ".Length));
+                return;
+            }
+
             foreach (string kv in words)
             {
                 string[] tokens = kv.Split('=');
@@ -11989,6 +12478,33 @@ namespace Flex.Smoothlake.FlexLib
                         }
                 }
             }
+        }
+
+        public delegate void WaveformRestartedEventHandler(string waveformName, bool success);
+        // Raised when the radio reports a waveform's container has finished
+        // restarting/recreating (the daemon confirmed it's back). Lets clients
+        // clear "restarting" UI on the real event instead of a timer.
+        public event WaveformRestartedEventHandler WaveformRestarted;
+
+        private void ParseWaveformRestarted(string s)
+        {
+            string name = null;
+            bool success = true;
+            foreach (string kv in s.Split(' '))
+            {
+                int eq = kv.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = kv.Substring(0, eq);
+                string value = kv.Substring(eq + 1);
+                switch (key.ToLower())
+                {
+                    case "name": name = value; break;
+                    case "result": success = !string.Equals(value, "error", StringComparison.OrdinalIgnoreCase); break;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(name))
+                WaveformRestarted?.Invoke(name, success);
         }
 
         private void ParseWfpStatus(string s)
@@ -12168,6 +12684,23 @@ namespace Flex.Smoothlake.FlexLib
                         RaisePropertyChanged("UnsavedProfileChangesMIC");
                         break;
                     }
+                case "unsaved_changes_cw":
+                    {
+                        if (false == byte.TryParse(value, out var temp))
+                        {
+                            Debug.WriteLine($"Radio::ParseProfilesStatus - auto_save_unsaved_changes_cw: Invalid value (({kv})");
+                        }
+
+                        bool old_val = _unsavedProfileChangesCW;
+                        bool new_val = Convert.ToBoolean(temp);
+
+                        if (new_val == old_val)
+                            return;
+
+                        _unsavedProfileChangesCW = new_val;
+                        RaisePropertyChanged("UnsavedProfileChangesCW");
+                        break;
+                    }
             }
 
         }
@@ -12219,6 +12752,13 @@ namespace Flex.Smoothlake.FlexLib
                     if (changed) RaisePropertyChanged("ProfileMICSelection");
                     break;
                 }
+                case "cw":
+                    if (_profileCWSelection != profile_name)
+                    {
+                        _profileCWSelection = profile_name;
+                        RaisePropertyChanged("ProfileCWSelection");
+                    }
+                    break;
                 case "displays":
                     if (_profileDisplaySelection != profile_name)
                     {
@@ -12241,6 +12781,9 @@ namespace Flex.Smoothlake.FlexLib
                     break;
                 case "mic":
                     UpdateProfileMicList(list);
+                    break;
+                case "cw":
+                    UpdateProfileCwList(list);
                     break;
                 case "displays":
                     UpdateProfileDisplayList(list);
@@ -12457,6 +13000,37 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        private GPSFixState _gpsFixState = GPSFixState.Unknown;
+        /// <summary>
+        /// Gets the GPS position fix state
+        /// </summary>
+        public GPSFixState GPSFixState
+        {
+            get { return _gpsFixState; }
+            internal set
+            {
+                if (_gpsFixState != value)
+                {
+                    _gpsFixState = value;
+                    RaisePropertyChanged("GPSFixState");
+                }
+            }
+        }
+
+        private static GPSFixState ParseGPSFixState(string value)
+        {
+            switch (value.ToUpperInvariant())
+            {
+                case "3D": return GPSFixState.ThreeD;
+                case "2D": return GPSFixState.TwoD;
+                case "TIME_ONLY": return GPSFixState.TimeOnly;
+                case "NO_FIX": return GPSFixState.NoFix;
+                default:
+                    Debug.WriteLine("Radio::ParseGPSFixState: Unrecognized fix state (" + value + ")");
+                    return GPSFixState.Unknown;
+            }
+        }
+
         private void ParseGPSStatus(string s)
         {
             string[] words = s.Split('#');
@@ -12532,6 +13106,12 @@ namespace Flex.Smoothlake.FlexLib
                     case "time":
                         {
                             GPSUtcTime = value;
+                            break;
+                        }
+
+                    case "fix":
+                        {
+                            GPSFixState = ParseGPSFixState(value);
                             break;
                         }
                 }
@@ -12881,7 +13461,7 @@ namespace Flex.Smoothlake.FlexLib
                 timestamp_string = timestamp.ToLocalTime().ToString("MM-dd-yy_") + timestamp.ToLocalTime().ToShortTimeString().Replace(":", ".").Replace(" ", "_");
                 string version = FlexVersion.ToString(_version);
 
-                config_file = $"{path_list[1]}\\SSDR_Config_{timestamp_string}_v{version}.ssdr_cfg";
+                config_file = Path.Combine(path_list[1], $"SSDR_Config_{timestamp_string}_v{version}.ssdr_cfg");
                 file_stream = File.Create(config_file);
 
 
@@ -12919,7 +13499,7 @@ namespace Flex.Smoothlake.FlexLib
                     /* Kind of a hacky way of doing this but I didn't feel like making a helper class just to be 
                      * able to pass in whether the Memories export is passed */
 
-                    memories_file = $"{path_list[1]}\\SSDR_Memories_{timestamp_string}_v{version}.csv";
+                    memories_file = Path.Combine(path_list[1], $"SSDR_Memories_{timestamp_string}_v{version}.csv");
                     using (FileStream memories_stream = File.Create(memories_file))
                     {
                         using (ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(config_file))
@@ -13201,7 +13781,7 @@ namespace Flex.Smoothlake.FlexLib
             TcpClient tcp_client = null;
             NetworkStream tcp_stream = null;
 
-            string filename = meta_subset_filename.Substring(meta_subset_filename.LastIndexOf("\\") + 1);
+            string filename = Path.GetFileName(meta_subset_filename);
 
             SendReplyCommand(new ReplyHandler(UpdateUpgradePort), "file upload " + file_buffer.Length + " db_meta_subset");
 
@@ -13384,7 +13964,7 @@ namespace Flex.Smoothlake.FlexLib
             TcpClient tcp_client = null;
             NetworkStream tcp_stream = null;
 
-            string filename = database_filename.Substring(database_filename.LastIndexOf("\\") + 1);
+            string filename = Path.GetFileName(database_filename);
 
             SendReplyCommand(new ReplyHandler(UpdateUpgradePort), "file upload " + update_file_buffer.Length + " db_import");
 
@@ -13504,7 +14084,7 @@ namespace Flex.Smoothlake.FlexLib
             TcpClient tcp_client = null;
             NetworkStream tcp_stream = null;
 
-            string filename = memory_filename.Substring(memory_filename.LastIndexOf("\\") + 1);
+            string filename = Path.GetFileName(memory_filename);
 
             SendReplyCommand(new ReplyHandler(UpdateUpgradePort), "file upload " + update_file_buffer.Length + " memories_csv_file");
 
@@ -13626,7 +14206,7 @@ namespace Flex.Smoothlake.FlexLib
             TcpClient tcp_client = null;
             NetworkStream tcp_stream = null;
 
-            string filename = waveform_filename.Substring(waveform_filename.LastIndexOf("\\") + 1);
+            string filename = Path.GetFileName(waveform_filename);
             SendCommand("file filename " + filename);
             SendReplyCommand(new ReplyHandler(UpdateUpgradePort), "file upload " + update_file_buffer.Length + " new_waveform");
 
@@ -13734,14 +14314,44 @@ namespace Flex.Smoothlake.FlexLib
             }
         }
 
+        /// <summary>
+        /// Sends a firmware image to the radio over the upload port the radio nominates.
+        /// A missing file, an unusable upload port and a failed transfer are all logged and
+        /// swallowed, so the caller cannot tell a completed transfer from one that sent nothing.
+        /// </summary>
+        /// <remarks>
+        /// This lossy contract is long-standing and several shipping callers depend on it. New
+        /// code that needs to know whether the transfer succeeded should call
+        /// <see cref="SendUpdateFileOrThrow"/> instead.
+        /// </remarks>
+        /// <param name="updateFilename">Full path to the .ssdr image to send.</param>
         public async Task SendUpdateFile(string updateFilename)
+        {
+            try
+            {
+                await SendUpdateFileOrThrow(updateFilename);
+            }
+            catch (Exception ex)
+            {
+                // Deliberately swallowed: callers of this overload predate failure reporting and
+                // handle a silent no-op. SendUpdateFileOrThrow is the reporting entry point.
+                Debug.WriteLine($"Update: {ex.Message} ({updateFilename})");
+            }
+        }
+
+        /// <summary>
+        /// Sends a firmware image to the radio over the upload port the radio nominates,
+        /// reporting failure by throwing.
+        /// </summary>
+        /// <param name="updateFilename">Full path to the .ssdr image to send.</param>
+        /// <exception cref="FileNotFoundException"><paramref name="updateFilename"/> does not exist.</exception>
+        /// <exception cref="IOException">The radio did not return a usable upload port, or the
+        /// transfer itself failed.</exception>
+        public async Task SendUpdateFileOrThrow(string updateFilename)
         {
             // check to make sure the file exists
             if (!File.Exists(updateFilename))
-            {
-                Debug.WriteLine($"Update: Update file does not exist ({updateFilename})");
-                return;
-            }
+                throw new FileNotFoundException("Update file does not exist", updateFilename);
             
             await SendCommandAsync($"file filename {Path.GetFileName(updateFilename)}");
             
@@ -13751,10 +14361,7 @@ namespace Flex.Smoothlake.FlexLib
             
             // TODO: Does this need to default to 4995?
             if (!int.TryParse(response, out var upgradePort))
-            {
-                Debug.WriteLine($"Error parsing Upgrade Port ({response})");
-                return;
-            }
+                throw new IOException($"Radio did not return a usable upload port (\"{response}\")");
 
             // TODO: Do we need this to be on the object or do we only use it here?
             Debug.WriteLine($"Upgrade Port set to {upgradePort}");
@@ -13775,7 +14382,7 @@ namespace Flex.Smoothlake.FlexLib
             {
                 Debug.WriteLine($"Exception occurred during file transfer: {ex}");
                 _updating = false;
-                return;
+                throw new IOException("The firmware file transfer to the radio failed", ex);
             }
 
             // note: removing this delay causes both the radio and client to crash on the next line
@@ -14476,6 +15083,424 @@ namespace Flex.Smoothlake.FlexLib
 
         #endregion
 
+        #region Preset Routines
+
+        internal void AddPreset(Preset preset)
+        {
+            lock (_presetList)
+            {
+                if (_presetList.Contains(preset)) return;
+                _presetList.Add(preset);
+            }
+
+            OnPresetAdded(preset);
+            RaisePropertyChanged("PresetList");
+        }
+
+        internal void RemovePreset(Preset preset)
+        {
+            lock (_presetList)
+            {
+                if (!_presetList.Contains(preset)) return;
+                _presetList.Remove(preset);
+            }
+
+            OnPresetRemoved(preset);
+            RaisePropertyChanged("PresetList");
+        }
+
+        /// <summary>
+        /// Delegate event handler for the PresetRemoved event
+        /// </summary>
+        /// <param name="preset">The Preset object being removed</param>
+        public delegate void PresetRemovedEventHandler(Preset preset);
+        /// <summary>
+        /// This event is raised when a Preset is removed from the radio
+        /// </summary>
+        public event PresetRemovedEventHandler PresetRemoved;
+
+        private void OnPresetRemoved(Preset preset)
+        {
+            if (PresetRemoved != null)
+                PresetRemoved(preset);
+        }
+
+        /// <summary>
+        /// Delegate event handler for the PresetAdded event
+        /// </summary>
+        /// <param name="preset">The Preset object being added</param>
+        public delegate void PresetAddedEventHandler(Preset preset);
+        /// <summary>
+        /// This event is raised when a new Preset has been added to the radio
+        /// </summary>
+        public event PresetAddedEventHandler PresetAdded;
+
+        private void OnPresetAdded(Preset preset)
+        {
+            if (PresetAdded != null)
+                PresetAdded(preset);
+        }
+
+        /// <summary>
+        /// Find a Preset object by its id
+        /// </summary>
+        /// <param name="id">The id for the Preset</param>
+        /// <returns>The Preset object</returns>
+        public Preset FindPresetById(uint id)
+        {
+            lock (_presetList)
+                return _presetList.FirstOrDefault(x => x.Id == id);
+        }
+
+        #endregion
+
+        #region NTP Source Routines
+
+        private void ParseNtpSourcesStatus(string status)
+        {
+            string[] words = status.Split(' ');
+
+            // handle minimum words
+            if (words.Length < 2 || words[0] == "")
+            {
+                Debug.WriteLine("ParseNtpSourcesStatus: Too few words for NTP source status -- min 2 (\"ntp_sources " + status + "\")");
+                return;
+            }
+
+            // the first word is always id=<id>
+            string[] tokens = words[0].Split(new char[] { '=' }, 2);
+            if (tokens.Length != 2 || tokens[0] != "id" || tokens[1] == "")
+            {
+                Debug.WriteLine("ParseNtpSourcesStatus: Invalid NTP source id (\"ntp_sources " + status + "\")");
+                return;
+            }
+
+            string id = tokens[1];
+
+            // Find a reference to the NtpSource using the id (assuming it exists)
+            NtpSource ntp_source = FindNtpSourceById(id);
+            bool add_source = false;
+
+            // is the source being removed? (note: only check the word right after the id
+            // since the free text description could also contain the word "removed")
+            bool removed = (words[1] == "removed");
+
+            // do we need to add the NtpSource?
+            if (ntp_source == null)
+            {
+                // yes -- make sure that we aren't going to add the NtpSource just to need to remove it
+                if (removed) return;
+
+                // create the NtpSource and populate the fields
+                ntp_source = new NtpSource(this, id);
+                add_source = true;
+            }
+
+            if (removed)
+            {
+                // If we are replacing this source in place (edit / prefer change), record
+                // that the remove happened and keep the existing object so the imminent
+                // re-create status updates it in place -- the row does not disappear.
+                lock (_ntpSourcesBeingReplaced)
+                {
+                    if (_ntpSourcesBeingReplaced.ContainsKey(id))
+                    {
+                        _ntpSourcesBeingReplaced[id] = true; // removed observed
+                        return;
+                    }
+                }
+
+                RemoveNtpSource(ntp_source);
+                return;
+            }
+
+            // pass along the status message to be parsed within the NtpSource class
+            ntp_source.StatusUpdate(status.Substring(words[0].Length + 1)); // Send everything after this: "ntp_sources id=<id> "
+
+            if (add_source)
+                AddNtpSource(ntp_source);
+
+            // If this status is the re-create that completes a replace -- i.e. we have
+            // already observed the matching "removed" -- end the replace and release the
+            // enabled pin now that the intended state has been applied above.  A stale /
+            // spontaneous status arriving before the remove must not end it (that would let
+            // the real remove delete the row).
+            lock (_ntpSourcesBeingReplaced)
+            {
+                bool removed_seen;
+                if (_ntpSourcesBeingReplaced.TryGetValue(id, out removed_seen) && removed_seen)
+                {
+                    _ntpSourcesBeingReplaced.Remove(id);
+                    ntp_source.ClearEnabledPin();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Requests that a new NTP source be created on the radio.  On success the radio
+        /// publishes a status update and the source will appear in NtpSourceList via the
+        /// NtpSourceAdded event.
+        /// </summary>
+        /// <param name="id">A unique identifier for the source (max 64 characters: letters, digits and hyphens, no leading/trailing hyphen)</param>
+        /// <param name="address">The hostname or IP address of the source (max 253 characters: letters, digits and . : - _ %)</param>
+        /// <param name="directive">The chrony directive: server, pool or peer</param>
+        /// <param name="description">An optional description (max 62 characters: letters, digits, spaces and . _ -)</param>
+        /// <param name="prefer">True if the radio's time service should prefer this source</param>
+        /// <returns>True if the create was sent to the radio; false if the inputs failed
+        /// validation and nothing was sent (the caller must treat this as a failure)</returns>
+        public bool RequestNtpSource(string id, string address, string directive, string description, bool prefer)
+        {
+            return RequestNtpSource(id, address, directive, description, prefer, null);
+        }
+
+        /// <summary>
+        /// Requests that a new NTP source be created on the radio.  See the parameterless
+        /// reply overload for parameter rules; inputs that the radio would reject (which
+        /// could also corrupt the wire protocol) are rejected here without sending.
+        /// </summary>
+        /// <param name="reply_handler">An optional handler for the radio's command reply</param>
+        /// <returns>True if the create was sent to the radio; false if the inputs failed
+        /// validation and nothing was sent.  A false return means the supplied
+        /// <paramref name="reply_handler"/> will never fire, so callers that release
+        /// bookkeeping from the reply must treat false as a failure (otherwise a dropped
+        /// create can strand an already-removed source as a frozen phantom row).</returns>
+        public bool RequestNtpSource(string id, string address, string directive, string description, bool prefer, ReplyHandler reply_handler)
+        {
+            // mirror the radio's validation -- also protects the wire protocol from
+            // quotes, whitespace and control characters in caller-supplied values
+            if (!NtpSource.IsValidID(id) || !NtpSource.IsValidAddress(address) ||
+                !NtpSource.IsValidDirective(directive) || !NtpSource.IsValidDescription(description ?? ""))
+            {
+                Debug.WriteLine("RequestNtpSource: invalid id, address, directive or description -- not sent (id=" + id + ")");
+                return false;
+            }
+
+            string cmd = "ntp_sources create id=" + id + " address=" + address + " directive=" + directive;
+
+            if (!string.IsNullOrEmpty(description))
+                cmd += " description=\"" + description + "\"";
+
+            if (prefer)
+                cmd += " prefer=1";
+
+            if (reply_handler != null)
+                SendReplyCommand(reply_handler, cmd);
+            else
+                SendCommand(cmd);
+
+            return true;
+        }
+
+        /// <summary>
+        /// Sends the enable/disable command for an NTP source by id.  Useful when the
+        /// NtpSource object has not arrived via status yet (e.g. just after create).
+        /// </summary>
+        /// <param name="id">The unique identifier for the source</param>
+        /// <param name="enabled">True to enable the source, false to disable it</param>
+        public void SetNtpSourceEnabled(string id, bool enabled)
+        {
+            SendCommand("ntp_sources " + (enabled ? "enable" : "disable") + " id=" + id);
+        }
+
+        /// <summary>
+        /// Applies an edit to an existing NTP source.  The ntp_sources API has no update
+        /// subcommand, so the source is removed and re-created with the same id and the
+        /// supplied fields.  The id is flagged as "being replaced" and the existing object
+        /// is updated in place, so the row does not disappear and reappear in the UI while
+        /// the remove/create round-trips complete.  The enabled state is preserved, and if
+        /// the radio rejects the new definition the original is restored.
+        /// </summary>
+        /// <param name="source">The existing source to edit</param>
+        /// <param name="address">The new address</param>
+        /// <param name="directive">The new directive (server, pool or peer)</param>
+        /// <param name="description">The new description</param>
+        /// <param name="prefer">The new prefer flag</param>
+        /// <param name="completed">Optional callback: true if the edit succeeded, false if
+        /// it failed (the original definition is left in place / restored)</param>
+        /// <returns>False if the request was not started -- either the new definition failed
+        /// validation (nothing is removed; <paramref name="completed"/> is invoked with false)
+        /// or a replace for this source is already in flight (the request is ignored);
+        /// otherwise true.</returns>
+        public bool ReplaceNtpSource(NtpSource source, string address, string directive, string description, bool prefer, Action<bool> completed = null)
+        {
+            if (source == null) return false;
+
+            string id = source.ID;
+
+            // Validate the new definition BEFORE removing anything.  A replace removes the
+            // source first and re-creates it from the remove-reply callback; if that create
+            // failed validation it would be dropped without a reply, so the replace would
+            // never complete and the source would be stranded as a frozen phantom row
+            // (removed on the radio, its enabled pin and _ntpSourcesBeingReplaced entry never
+            // released).  The prefer path resends the source's own radio-supplied values, so
+            // this also guards a value the firmware allowed but the stricter client rejects --
+            // in that case nothing is removed and the caller reverts (e.g. the Prefer checkbox).
+            if (!NtpSource.IsValidID(id) || !NtpSource.IsValidAddress(address) ||
+                !NtpSource.IsValidDirective(directive) || !NtpSource.IsValidDescription(description ?? ""))
+            {
+                Debug.WriteLine("ReplaceNtpSource: invalid new definition -- not sent (id=" + id + ")");
+                if (completed != null) completed(false);
+                return false;
+            }
+
+            // reject a second replace for the same id while one is in flight -- overlapping
+            // remove/create sequences would corrupt the shared pin/bookkeeping and could lose
+            // the user's final intent
+            lock (_ntpSourcesBeingReplaced)
+            {
+                if (_ntpSourcesBeingReplaced.ContainsKey(id))
+                    return false;
+                _ntpSourcesBeingReplaced[id] = false; // removed not yet observed
+            }
+
+            bool was_enabled = source.Enabled;
+            string orig_address = source.Address;
+            string orig_directive = source.Directive;
+            string orig_description = source.Description;
+            bool orig_prefer = source.Prefer;
+
+            // keep the object alive across the remove/create (no flicker) and show the
+            // intended values immediately; status updates will confirm them.  Pin the
+            // enabled state so the transient enabled=1 of a re-created source does not
+            // blink the On box (the pin is released when the re-create status arrives).
+            source.SetEnabledPin(was_enabled);
+            source.ApplyLocalEdit(address, directive, description, prefer);
+
+            source.Remove((seq, resp_val, s) =>
+            {
+                if (resp_val != 0)
+                {
+                    // the remove was rejected -- nothing changed on the radio; revert the UI
+                    source.ApplyLocalEdit(orig_address, orig_directive, orig_description, orig_prefer);
+                    EndNtpSourceReplace(source);
+                    if (completed != null) completed(false);
+                    return;
+                }
+
+                RequestNtpSource(id, address, directive, description, prefer, (seq2, resp_val2, s2) =>
+                {
+                    if (resp_val2 != 0)
+                    {
+                        // the edited create was rejected -- restore the original definition so
+                        // the source is never silently lost
+                        source.ApplyLocalEdit(orig_address, orig_directive, orig_description, orig_prefer);
+                        if (!RequestNtpSource(id, orig_address, orig_directive, orig_description, orig_prefer,
+                            (seq3, resp_val3, s3) =>
+                            {
+                                if (resp_val3 != 0)
+                                {
+                                    // the rollback create also failed -- the source no longer
+                                    // exists on the radio; stop protecting it and drop the now
+                                    // phantom row rather than leaving it stuck forever
+                                    EndNtpSourceReplace(source);
+                                    RemoveNtpSource(source);
+                                    return;
+                                }
+
+                                if (!was_enabled)
+                                    SetNtpSourceEnabled(id, false);
+                                // the rollback create's status ends the replace (see ParseNtpSourcesStatus)
+                            }))
+                        {
+                            // the rollback create was not even sent -- the radio-supplied
+                            // original values fail the stricter client validation, so its reply
+                            // will never fire to end the replace.  Release the bookkeeping and
+                            // drop the now phantom row here instead of leaving it stranded.
+                            EndNtpSourceReplace(source);
+                            RemoveNtpSource(source);
+                        }
+                        if (completed != null) completed(false);
+                        return;
+                    }
+
+                    // a created source starts enabled -- preserve a disabled state
+                    if (!was_enabled)
+                        SetNtpSourceEnabled(id, false);
+                    if (completed != null) completed(true);
+                });
+            });
+
+            return true;
+        }
+
+        // ends an in-place replace early (failure paths) -- releases the enabled pin and
+        // drops the id from the bookkeeping so a later "removed" status is honored normally
+        private void EndNtpSourceReplace(NtpSource source)
+        {
+            lock (_ntpSourcesBeingReplaced)
+                _ntpSourcesBeingReplaced.Remove(source.ID);
+            source.ClearEnabledPin();
+        }
+
+        internal void AddNtpSource(NtpSource ntp_source)
+        {
+            lock (_ntpSourceList)
+            {
+                if (_ntpSourceList.Contains(ntp_source)) return;
+                _ntpSourceList.Add(ntp_source);
+            }
+
+            OnNtpSourceAdded(ntp_source);
+            RaisePropertyChanged("NtpSourceList");
+        }
+
+        internal void RemoveNtpSource(NtpSource ntp_source)
+        {
+            lock (_ntpSourceList)
+            {
+                if (!_ntpSourceList.Contains(ntp_source)) return;
+                _ntpSourceList.Remove(ntp_source);
+            }
+
+            OnNtpSourceRemoved(ntp_source);
+            RaisePropertyChanged("NtpSourceList");
+        }
+
+        /// <summary>
+        /// Delegate event handler for the NtpSourceAdded event
+        /// </summary>
+        /// <param name="ntp_source">The NtpSource object being added</param>
+        public delegate void NtpSourceAddedEventHandler(NtpSource ntp_source);
+        /// <summary>
+        /// This event is raised when a new NTP source has been added to the radio
+        /// </summary>
+        public event NtpSourceAddedEventHandler NtpSourceAdded;
+
+        private void OnNtpSourceAdded(NtpSource ntp_source)
+        {
+            if (NtpSourceAdded != null)
+                NtpSourceAdded(ntp_source);
+        }
+
+        /// <summary>
+        /// Delegate event handler for the NtpSourceRemoved event
+        /// </summary>
+        /// <param name="ntp_source">The NtpSource object being removed</param>
+        public delegate void NtpSourceRemovedEventHandler(NtpSource ntp_source);
+        /// <summary>
+        /// This event is raised when an NTP source is removed from the radio
+        /// </summary>
+        public event NtpSourceRemovedEventHandler NtpSourceRemoved;
+
+        private void OnNtpSourceRemoved(NtpSource ntp_source)
+        {
+            if (NtpSourceRemoved != null)
+                NtpSourceRemoved(ntp_source);
+        }
+
+        /// <summary>
+        /// Find an NtpSource object by its unique identifier
+        /// </summary>
+        /// <param name="id">The unique identifier for the NTP source</param>
+        /// <returns>The NtpSource object</returns>
+        public NtpSource FindNtpSourceById(string id)
+        {
+            lock (_ntpSourceList)
+                return _ntpSourceList.FirstOrDefault(x => x.ID == id);
+        }
+
+        #endregion
+
         #region Network Routines
 
         private IPAddress _staticIP;
@@ -14680,8 +15705,10 @@ namespace Flex.Smoothlake.FlexLib
         /// <returns>The Tuner object</returns>
         public Tuner FindTunerByHandle(string handle)
         {
+            // compare by value -- the radio has rendered the same handle at more
+            // than one width, and an unpadded handle used to miss here
             lock (_tuners)
-                return _tuners.FirstOrDefault(t => t.Handle == handle);
+                return _tuners.FirstOrDefault(t => ClientHandleHelper.Matches(t.Handle, handle));
         }
 
         internal void AddTuner(Tuner tuner)
@@ -14744,11 +15771,25 @@ namespace Flex.Smoothlake.FlexLib
                 TunerAdded(tuner);
         }
 
-        public bool ShouldUseExternalTuner => ActiveTuner != null &&
-                                              ActiveTuner.IsOperate &&
-                                              !string.IsNullOrEmpty(ActiveSlice?.TXAnt) &&
-                                              ((ActiveSlice?.TXAnt == ActiveTuner.PortAAnt) ||
-                                              (ActiveSlice?.TXAnt == ActiveTuner.PortBAnt));
+        /// <summary>
+        /// Returns true if the external tuner is in the current transmit path, i.e.
+        /// it is in Operate and one of its antenna ports matches the transmit antenna
+        /// </summary>
+        public bool ShouldUseExternalTuner
+        {
+            get
+            {
+                Tuner tuner = ActiveTuner;
+                if (tuner == null || !tuner.IsOperate)
+                    return false;
+
+                string tx_ant = TransmitAnt;
+                if (string.IsNullOrEmpty(tx_ant))
+                    return false;
+
+                return tx_ant == tuner.PortAAnt || tx_ant == tuner.PortBAnt;
+            }
+        }
 
         internal void UpdateExternalTunerState()
         {
@@ -14839,8 +15880,10 @@ namespace Flex.Smoothlake.FlexLib
         /// <returns>The Amplifier object</returns>
         public Amplifier FindAmplifierByHandle(string handle)
         {
+            // compare by value -- the radio has rendered the same handle at more
+            // than one width, and an unpadded handle used to miss here
             lock (_amplifiers)
-                return _amplifiers.FirstOrDefault(a => a.Handle == handle);
+                return _amplifiers.FirstOrDefault(a => ClientHandleHelper.Matches(a.Handle, handle));
         }
 
         internal void AddAmplifier(Amplifier amp)
@@ -15565,8 +16608,14 @@ namespace Flex.Smoothlake.FlexLib
         {
             try
             {
-                string path = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                path += "\\FlexRadio Systems\\smoothlake_dev";
+                // Path.Combine rather than a literal "\\" separator: this resolves to the same
+                // %APPDATA%\FlexRadio Systems\smoothlake_dev on Windows, but also works on the
+                // platforms Operator Console runs on, where a backslash is an ordinary filename
+                // character and the check silently never matched.
+                string path = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "FlexRadio Systems",
+                    "smoothlake_dev");
                 return File.Exists(path);
             }
             catch (Exception)
@@ -15786,7 +16835,11 @@ namespace Flex.Smoothlake.FlexLib
                                 DispatchToStreamWorker(vita_preamble.stream_id, data, bytes);
                                 break;
                             case VitaFlex.SL_VITA_IF_NARROW_CLASS: // DAX Audio and uncompressed Remote RX Audio
+                            case VitaFlex.SL_VITA_IF_NARROW_CLASS_48kHz: // ...at a 48 kHz slice
+                            case VitaFlex.SL_VITA_IF_NARROW_CLASS_96kHz: // ...at a 96 kHz slice
                             case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS: // DAX Audio Reduced BW
+                            case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_48kHz:
+                            case VitaFlex.SL_VITA_IF_NARROW_REDUCED_BW_CLASS_96kHz:
                                     _countDAX += bytes + UDP_HEADER_SIZE;
                                     DispatchToStreamWorker(vita_preamble.stream_id, data, bytes);
                                     break;
@@ -15985,7 +17038,7 @@ namespace Flex.Smoothlake.FlexLib
                     PersistenceLoaded = true;
                 }
 
-                Byte[] sendBytes = Encoding.ASCII.GetBytes("client udp_register handle=0x" + ClientHandle.ToString("X"));
+                Byte[] sendBytes = Encoding.ASCII.GetBytes("client udp_register handle=" + ClientHandleHelper.ToStatusString(ClientHandle));
                 try
                 {
                     await VitaSock.SendUdpAsync(sendBytes);

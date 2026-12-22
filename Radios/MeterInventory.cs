@@ -34,7 +34,11 @@ namespace Radios
             Name = meter.Name ?? "";
             Description = meter.Description ?? "";
             Source = (meter.Source ?? "").ToUpperInvariant();
-            SourceIndex = meter.SourceIndex;
+            // FlexLib 4.3.19 made Meter.SourceIndex a uint. Reinterpreted, not
+            // converted: 4.2.20 parsed an amplifier's or tuner's hex handle into an
+            // int, so a handle at or above 0x80000000 read negative, and saved alarm
+            // selectors hold that value. An unchecked cast gives the same int.
+            SourceIndex = unchecked((int)meter.SourceIndex);
             Units = meter.Units;
             Low = meter.Low;
             High = meter.High;

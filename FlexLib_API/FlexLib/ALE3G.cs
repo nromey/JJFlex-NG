@@ -22,6 +22,8 @@ namespace Flex.Smoothlake.FlexLib;
 
 public class ALE3G : ObservableObject
 {
+    public enum ALE3GLinkMode { Data, Audio }
+
     private Radio _radio;
 
     public ALE3G(Radio radio)
@@ -94,19 +96,60 @@ public class ALE3G : ObservableObject
         }
     }
 
-    public void SetLink(ALE3GStation station)
+    /// <summary>
+    /// The modem-reported numeric OTA address of the current link partner ("addr="). 3G's ALE
+    /// protocol only ever exchanges a numeric address — <see cref="LinkedStation"/> resolves to a
+    /// name via this radio's local directory and reports "N/A" for an ad-hoc/unconfigured peer, in
+    /// which case this address is the only identity available for that peer.
+    /// </summary>
+    private string _stationAddress = null;
+    public string StationAddress
+    {
+        get { return _stationAddress; }
+        set
+        {
+            if (_stationAddress != value)
+            {
+                _stationAddress = value;
+                RaisePropertyChanged("StationAddress");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Initiate an ALE 3G link to the specified station using the data link mode (legacy default)
+    /// </summary>
+    /// <param name="station">The remote station to link to, no-op if null.</param>
+    public void SetLink(ALE3GStation station) => SetLink(station, ALE3GLinkMode.Data);
+
+    /// <summary>
+    /// Initiate an ALE 3G link to the specified station using the requested link mode.
+    /// </summary>
+    /// <param name="station">The remote station to link to, no-op if null.</param>
+    /// <param name="mode">The link mode — Data data link, Audio for audio/voice over link.</param>
+    public void SetLink(ALE3GStation station, ALE3GLinkMode mode)
     {
         if (station == null) return;
-        if (Link || Linking)
-        {
-            return;
-        }
-        _radio.SendCommand($"ale link station={station.Name} data");
+        SetRawLink(station.Name, mode);
+    }
+
+    /// <summary>
+    /// Initiate an ALE 3G link to a raw address rather than a known station — covers ad-hoc
+    /// addressing (UI-FUNC-035) without requiring an entry in the modem's station directory.
+    /// </summary>
+    /// <param name="address">The raw OTA address to link to, no-op if null or empty.</param>
+    /// <param name="mode">The link mode — Data data link, Audio for audio/voice over link.</param>
+    public void SetRawLink(string address, ALE3GLinkMode mode)
+    {
+        if (string.IsNullOrWhiteSpace(address)) return;
+        if (Link || Linking) return;
+        string modeStr = mode == ALE3GLinkMode.Audio ? "audio" : "data";
+        _radio.SendCommand($"ale link station={address} {modeStr}");
     }
 
     public void Unlink()
     {
-        if (_link == false) return;
+        if (!_link && !_linking) return;
 
         _radio.SendCommand("ale unlink");
     }
@@ -124,6 +167,16 @@ public class ALE3G : ObservableObject
                 RaisePropertyChanged("Sound");
             }
         }
+    }
+
+    /// <summary>
+    /// Initiate a 3G LQA exchange ("ale 3g lqa poll=&lt;station&gt;") with the specified station.
+    /// </summary>
+    /// <param name="station">The remote station to poll, no-op if null.</param>
+    public void SoundExchange(ALE3GStation station)
+    {
+        if (station == null) return;
+        _radio.SendCommand($"ale 3g lqa poll={station.Name}");
     }
 
     public void SendAmd(ALE3GStation station, string msg, bool link)
@@ -295,15 +348,21 @@ public class ALE3G : ObservableObject
 
         kvs.TryGetValue("to_snr", out string toSnr);
         kvs.TryGetValue("from_snr", out string fromSnr);
+        kvs.TryGetValue("quality_index", out string qiStr);
+        kvs.TryGetValue("linkable", out string linkableStr);
+        int qualityIndex = int.TryParse(qiStr, out int qi) ? qi : 0;
+        bool linkable = linkableStr == "1";
         ALE3GLQARecord record = LQARecords.Find(x => (x.Station == station && x.Path == path));
         if (record is not null)
         {
             record.ToSnr = toSnr ?? string.Empty;
             record.FromSnr = fromSnr ?? string.Empty;
+            record.QualityIndex = qualityIndex;
+            record.Linkable = linkable;
         }
         else
         {
-            LQARecords.Add(new(station, path, toSnr ?? string.Empty, fromSnr ?? string.Empty));
+            LQARecords.Add(new(station, path, toSnr ?? string.Empty, fromSnr ?? string.Empty, qualityIndex, linkable));
         }
         RaisePropertyChanged(nameof(LQARecords));
     }
@@ -364,13 +423,23 @@ public class ALE3G : ObservableObject
                             case "mode": status.Mode = value; break;
                             case "other":
                                 {
-                                    if (Link)
+                                    if (Link || Linking)
                                         LinkedStation = value;
                                     else
                                         LinkedStation = null;
                                     RaisePropertyChanged("LinkedStation");
                                     break;
                                 }
+                            case "addr":
+                                {
+                                    // Surfaced unconditionally, unlike LinkedStation — this token arrives on the
+                                    // same status line as the link-state transition itself (state=), so gating it
+                                    // on Link here is redundant with (and racier than) letting the ViewModel gate
+                                    // on LinkStatus once the value reaches it.
+                                    status.Addr = value;
+                                    StationAddress = value;
+                                }
+                                break;
                             case "sync":
                                 {
                                     if (!uint.TryParse(value, out uint temp))
@@ -381,11 +450,85 @@ public class ALE3G : ObservableObject
                                     status.Sync = Convert.ToBoolean(temp);
                                     break;
                                 }
+                            case "caller":
+                                {
+                                    if (!uint.TryParse(value, out uint temp))
+                                    {
+                                        Debug.WriteLine("ALE3G::ParseStatus - status - caller: Invalid key/value pair (" + kv + ")");
+                                        continue;
+                                    }
+                                    status.Caller = Convert.ToBoolean(temp);
+                                    break;
+                                }
                         }
                     }
 
                     _status = status;
                     RaisePropertyChanged("Status");
+                }
+                break;
+
+            // TODO: 3G config read-back is parsed only to support the runtime "ale_config set 3g"
+            // auto-sound flow. Revisit if the ALE API consolidates config read-back. No ticket yet.
+            case "config":
+                {
+                    if (words.Length < 2)
+                    {
+                        Debug.WriteLine($"ALE3G::ParseStatus - config: Too few words -- min 2 ({words})");
+                        return;
+                    }
+
+                    ALE3GConfig config = new ALE3GConfig();
+
+                    string[] config_words = words.Skip(1).Take(words.Length - 1).ToArray(); // skip the "config"
+                    foreach (string kv in config_words)
+                    {
+                        string[] tokens = kv.Split('=');
+                        if (tokens.Length != 2)
+                        {
+                            Debug.WriteLine("ALE3G::ParseStatus - config: Invalid key/value pair (" + kv + ")");
+                            continue;
+                        }
+
+                        string key = tokens[0];
+                        string value = tokens[1];
+
+                        switch (key.ToLower())
+                        {
+                            case "name": config.Name = value; break;
+                            case "wf_timeout": config.Timeout = value; break;
+                            case "voice_timeout": config.VoiceTimeout = value; break;
+                            case "retries": config.CallRetries = value; break;
+                            case "periodic_lqa":
+                                {
+                                    if (value == "0" || value.Equals("NONE", StringComparison.OrdinalIgnoreCase))
+                                        config.PeriodicLqa = false;
+                                    else if (value == "1" || value.Equals("SOUND", StringComparison.OrdinalIgnoreCase))
+                                        config.PeriodicLqa = true;
+                                    else
+                                    {
+                                        Debug.WriteLine($"ALE3G::ParseStatus - config - periodic_lqa: unrecognized value ({kv})");
+                                        continue;
+                                    }
+                                }
+                                break;
+                            case "period_interval":
+                                {
+                                    int temp;
+                                    bool b = int.TryParse(value, out temp);
+                                    if (!b)
+                                    {
+                                        Debug.WriteLine("ALE3G::ParseStatus - config - period_interval: Invalid key/value pair (" + kv + ")");
+                                        continue;
+                                    }
+                                    config.LqaInterval = temp;
+                                }
+                                break;
+                        }
+                    }
+
+                    _config = config;
+                    RaisePropertyChanged("Config");
                 }
                 break;
 
@@ -539,20 +682,24 @@ public class ALE3G : ObservableObject
 
 public record ALE3GLQARecord
 {
-    public ALE3GLQARecord(string station, string path, string toSnr, string fromSnr)
+    public ALE3GLQARecord(string station, string path, string toSnr, string fromSnr, int qualityIndex = 0, bool linkable = false)
     {
         Station = station;
         Path = path;
         ToSnr = toSnr;
         FromSnr = fromSnr;
+        QualityIndex = qualityIndex;
+        Linkable = linkable;
     }
     public string Station { get; set; }
     public string Path { get; set; }
     public string ToSnr { get; set; }
     public string FromSnr { get; set; }
+    public int QualityIndex { get; set; }
+    public bool Linkable { get; set; }
     public override string ToString()
     {
-        return $"{Station},{Path},{ToSnr},{FromSnr}";
+        return $"{Station},{Path},{ToSnr},{FromSnr},{QualityIndex},{Linkable}";
     }
 }
 
@@ -562,8 +709,9 @@ public class ALE3GStatus
     public string Mode { get; set; }
 
     public bool Sync { get; set; }
-    public string Caller { get; set; }
+    public bool Caller { get; set; }
     public string Other { get; set; }
+    public string Addr { get; set; }
     public string Preset { get; set; }
     public string Type { get; set; }
     public string TrafficType { get; set; }
@@ -575,6 +723,9 @@ public class ALE3GConfig
     public string Description { get; set; }
     public string Rate { get; set; }
     public string Timeout { get; set; }
+    // Analog-voice link timeout ("voice_timeout"), distinct from Timeout (the waveform/data link
+    // timeout, "wf_timeout") -- 3G tracks these separately since it negotiates traffic type per link.
+    public string VoiceTimeout { get; set; }
     public string ListenBeforeTalk { get; set; }
     public string ScanRetries { get; set; }
     public string CallRetries { get; set; }
@@ -584,6 +735,9 @@ public class ALE3GConfig
     public bool Amd { get; set; }
     public bool Dtm { get; set; }
     public bool Sound { get; set; }
+    // Periodic-LQA (auto-sound) state and interval, from the "periodic_lqa"/"period_interval" config status fields.
+    public bool PeriodicLqa { get; set; }
+    public int LqaInterval { get; set; }
 }
 
 public class ALE3GStation : ALECallee

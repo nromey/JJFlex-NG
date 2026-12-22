@@ -2871,6 +2871,9 @@ namespace Radios.Tests
                 "audio.noise_surface.lever_refused",
                 "audio.noise_surface.lever_named",
                 "audio.noise_surface.no_levers",
+                // 4.3 step 2 track B (FlexLib 4.3.19 removed NR Filter's level):
+                // what the noise layer says where that level was. WORDING PLACEHOLDER: DRAFT.
+                "audio.noise_surface.no_level_in_library",
                 "audio.noise_surface.no_engine_yet",
                 "audio.noise_surface.listen_on",
                 "audio.noise_surface.listen_off",
@@ -4869,6 +4872,20 @@ namespace Radios.Tests
                 // visit's late success, once its put-back said it had no answer. DRAFT.
                 "settings.layer_restore.back_after_no_answer",
                 "settings.tuning_layer.steps_restored",
+                // FlexLib 4.3.19, track B repair 2: a firmware send that failed
+                // before any of the image reached the radio. WORDING PLACEHOLDER;
+                // its delivery is provisional for the words pass.
+                "settings.firmware.not_sent",
+                // Repair 3: a second firmware send while one is live, and the
+                // progress line before the send's replies are in. WORDING PLACEHOLDERS.
+                "settings.firmware.already_in_progress",
+                "settings.firmware.being_sent",
+                // Repair 5: an image for another family of radio, a watch that gave
+                // up not knowing what arrived, and the reworded transfer failure.
+                // WORDING PLACEHOLDERS.
+                "settings.firmware.wrong_family",
+                "settings.firmware.never_restarted_unknown",
+                "settings.firmware.transfer_fault",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -4986,7 +5003,9 @@ namespace Radios.Tests
             // Batch 36's approved words (2026-12-20, J5) left the count unchanged:
             // the reworded keys were already classified and the two new keys are
             // classified from the start.
-            Assert.Equal(2955, unclassified);
+            // One fewer (2955 to 2954): FlexLib 4.3.19 track B repair 5 reworded
+            // and classified settings.firmware.transfer_fault.
+            Assert.Equal(2954, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

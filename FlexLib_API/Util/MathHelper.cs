@@ -17,4 +17,9 @@ public class MathHelper
     {
         return (Math.PI / 180) * deg;
     }
+
+    public static bool IsPowerOf2(int n)
+    {
+        return n > 0 && (n & (n - 1)) == 0;
+    }
 }

@@ -36,6 +36,27 @@ public class DVK : ObservableObject
         _radio.SendCommand($"{cmd}");
     }
 
+    /// <summary>
+    /// Sends a DVK command and completes when the radio replies to it.
+    /// </summary>
+    /// <param name="cmd">The command to send.</param>
+    /// <returns>The reply text, when the radio accepts the command.</returns>
+    /// <exception cref="SmartSdrCommandErrorException">
+    /// The radio refused the command; <see cref="SmartSdrCommandErrorException.responseValue"/> holds its response code.
+    /// </exception>
+    /// <remarks>
+    /// The radio refuses a start (for example dvk playback_start) with only a response code, and no
+    /// status update follows, so a caller that shows the action as started before the status arrives
+    /// needs this reply to undo it. The task completes on the thread that reads radio replies. It
+    /// never completes if the radio is not connected when the command is sent, or if the connection
+    /// drops before the reply arrives (a disconnect discards pending replies without completing
+    /// them), so don't await it without a timeout.
+    /// </remarks>
+    public Task<string> SendCommandAsync(DVKCommand cmd)
+    {
+        return _radio.SendCommandAsync($"{cmd}");
+    }
+
     public void ShowWarning(MessageSeverity severity, string message)
     {
         _radio.OnMessageReceived(severity, message);
@@ -75,7 +96,16 @@ public class DVK : ObservableObject
                     _recordings.Remove(temp);
                 }
                 var recording = new DVKRecording(status.Id, status.Name ?? string.Empty, status.Duration ?? 0);
-                _recordings.Add(recording);
+
+                // Keep the list ordered by id so callers can rely on the order. A replaced
+                // recording is a new instance on purpose: updating one in place would raise
+                // PropertyChanged on an entry a client may have subscribed to, echoing the
+                // change straight back to the radio.
+                int insertAt = _recordings.FindIndex(rec => rec.Id > status.Id);
+                if (insertAt < 0)
+                    _recordings.Add(recording);
+                else
+                    _recordings.Insert(insertAt, recording);
             }
             else if (status.Deleted)
             {
@@ -106,13 +136,20 @@ public class DVK : ObservableObject
     }
 
     private List<DVKRecording> _recordings = [];
+    /// <summary>
+    /// The DVK recordings reported by the radio, in ascending <see cref="DVKRecording.Id"/> order.
+    /// </summary>
+    /// <remarks>
+    /// Status parsing inserts into this list by id and depends on the order, so an assigned list
+    /// is sorted into a copy rather than held by reference.
+    /// </remarks>
     public List<DVKRecording> Recordings
     {
         get => _recordings;
         set
         {
             if (value == _recordings) return;
-            _recordings = value;
+            _recordings = value is null ? [] : value.OrderBy(rec => rec.Id).ToList();
             RaisePropertyChanged(nameof(Recordings));
         }
     }
@@ -150,7 +187,7 @@ public class DVK : ObservableObject
         Debug.WriteLine($"Downloading DVK recording index {id}");
         Directory.CreateDirectory(downloadPath);
         string defaultName = $"Recording_{id}";
-        string filePath = $@"{downloadPath}\{(name is null ? defaultName : name)}.wav";
+        string filePath = Path.Combine(downloadPath, $"{(name is null ? defaultName : name)}.wav");
         using FileStream outputFile = File.Open(filePath, FileMode.Create);
         await stream.CopyToAsync(outputFile);
 

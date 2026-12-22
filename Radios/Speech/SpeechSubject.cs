@@ -1250,6 +1250,26 @@ namespace Radios.Speech
         /// </summary>
         public const string NetworkTestResultNotShown = "network-test-result-not-shown";
 
+        // ── Firmware sends (4.3 step 2 track B, repair 2) ──
+
+        /// <summary>
+        /// A firmware send failed before any of the image could reach the
+        /// radio, so nothing changed on it. True until the next send.
+        /// </summary>
+        public const string FirmwareSendNotSent = "firmware-send-not-sent";
+
+        /// <summary>
+        /// A firmware send was refused because an earlier attempt on the same
+        /// radio is still live. True until that attempt ends.
+        /// </summary>
+        public const string FirmwareSendAlreadyInProgress = "firmware-send-already-in-progress";
+
+        /// <summary>
+        /// A firmware send was refused because the image is for another family
+        /// of radio (repair 5). True until the next send.
+        /// </summary>
+        public const string FirmwareSendWrongFamily = "firmware-send-wrong-family";
+
         /// <summary>
         /// <see cref="NetworkTestResultNotShown"/> for one Settings window
         /// (#1355, repair 1 of batch 36's words): that window's close takes
