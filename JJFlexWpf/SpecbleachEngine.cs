@@ -35,12 +35,15 @@ namespace JJFlexWpf
     /// stored selection can reach it, but no menu, key or control does.
     /// </para>
     /// <para>
-    /// <b>The binary is pinned</b> (tag v0.4.1, built from the source vendored
+    /// <b>The binary is pinned</b> (tag v0.5.0, built from the source vendored
     /// in <c>third_party/libspecbleach</c>), and how it was built is in
     /// <c>runtimes/win-x64/native/README.md</c>. The LGPL lets an operator
     /// replace it with their own build, so a different version is traced, not
-    /// refused; the size check on the parameter block is what makes a changed
-    /// layout fail safely.
+    /// refused. The size check on the parameter block catches a changed layout
+    /// ONLY when the size changes: v0.5.0 appended a float that fits in the
+    /// x64 struct's old tail padding, so the size stayed 88 and a v0.4.1
+    /// binding would have been accepted while the library read padding.
+    /// <c>SpecbleachEngineTests</c> pins the last field's offset for that.
     /// </para>
     /// <para>
     /// <b>Loaded by absolute path</b>, bound by name from the handle, never
@@ -373,7 +376,12 @@ namespace JJFlexWpf
         internal static string NativeRuntimeFolder()
             => Path.Combine(AppContext.BaseDirectory, "runtimes", Environment.Is64BitProcess ? "win-x64" : "win-x86", "native");
 
-        /// <summary>The block's size as this binding lays it out: 88 bytes on x64, 76 on x86.</summary>
+        /// <summary>
+        /// The block's size as this binding lays it out: 88 bytes on x64 (unchanged
+        /// from v0.4.1, because <c>ReductionBlend</c> took the old tail padding),
+        /// 80 on x86 (76 before v0.5.0). The library refuses any other size, which
+        /// is why a size alone cannot prove the layout on x64.
+        /// </summary>
         internal static readonly uint ParametersSize = (uint)Marshal.SizeOf<SpecbleachDenoiserParameters>();
 
         /// <summary>
@@ -484,6 +492,7 @@ namespace JJFlexWpf
             _parameters.ReductionCurveEnabled = 0;
             _parameters.ReductionCurveBias = IntPtr.Zero;
             _parameters.ReductionCurveSize = 0;
+            _parameters.ReductionBlend = 0f;               // v0.5.0: 0 is upstream's "bit-identical to previous behavior"
             Compose();
             Volatile.Write(ref _dirty, 0);
 
@@ -522,7 +531,7 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The C API at tag v0.4.1, bound by name from one loaded handle.
+        /// The C API at tag v0.5.0, bound by name from one loaded handle.
         /// Signatures from <c>include/specbleach_denoiser.h</c> and
         /// <c>include/specbleach_version.h</c> at that tag; plain C functions,
         /// which are cdecl on x86. Every argument is blittable. A C
@@ -598,7 +607,7 @@ namespace JJFlexWpf
                     made.Version = text == IntPtr.Zero ? "" : Marshal.PtrToStringAnsi(text) ?? "";
 
                     // Traced, never refused: the LGPL entitles the operator to replace this library.
-                    Trace.WriteLine($"SpecbleachEngine: loaded {path}, which reports \"{made.Version}\" (built against libspecbleach 0.4.1).");
+                    Trace.WriteLine($"SpecbleachEngine: loaded {path}, which reports \"{made.Version}\" (built against libspecbleach 0.5.0).");
                     return made;
                 }, out bool loaded);
                 if (api != null) return api;
@@ -612,12 +621,15 @@ namespace JJFlexWpf
 
     /// <summary>
     /// <c>SpecbleachDenoiserParameters</c> from <c>include/specbleach_denoiser.h</c>
-    /// at tag v0.4.1, field for field in the header's order. Enums are four
+    /// at tag v0.5.0, field for field in the header's order. Enums are four
     /// bytes, a C <c>bool</c> is ONE byte (so <see cref="byte"/>, which also
     /// keeps the struct blittable), and the curve pointer is pointer-sized,
     /// so the layout differs by architecture: 88 bytes with the pointer at 64
-    /// on x64, 76 with it at 60 on x86. <c>SpecbleachEngineTests</c> pins the
-    /// offsets and every default by value on both.
+    /// and <c>ReductionBlend</c> at 84 on x64, 80 with the pointer at 60 and
+    /// <c>ReductionBlend</c> at 76 on x86. v0.5.0 appended
+    /// <c>reduction_blend</c>; on x64 it sits in what was tail padding, so the
+    /// size did not change and the library's size check cannot see it.
+    /// <c>SpecbleachEngineTests</c> pins the offsets and every default by value.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct SpecbleachDenoiserParameters
@@ -641,5 +653,6 @@ namespace JJFlexWpf
         public byte ReductionCurveEnabled;      // bool
         public uint ReductionCurveSize;
         public float TonalNoiseProfileScale;
+        public float ReductionBlend;            // v0.5.0; 0 = fully per-bin gains, the old behaviour
     }
 }

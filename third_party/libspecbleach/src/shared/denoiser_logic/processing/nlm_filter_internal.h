@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "shared/configurations.h"
 #include "shared/denoiser_logic/processing/nlm_filter.h"
+#include "shared/denoiser_logic/processing/patch_filter_context.h"
 #include "shared/utils/general_utils.h"
 #include "shared/utils/simd_utils.h"
 #include "shared/utils/thread_pool.h"
@@ -37,11 +38,7 @@ typedef bool (*nlm_process_impl_fn)(NlmFilter* filter, float* smoothed_snr);
 
 struct NlmFilter {
   NlmFilterConfig config;
-
-  // Ring buffer for SNR frames
-  float** frame_buffer;   // [time_buffer_size][spectrum_size]
-  uint32_t buffer_head;   // Next write position
-  uint32_t frames_filled; // Number of frames currently in buffer
+  PatchFilterContext context;
 
   // Target frame index (allows look-ahead)
   uint32_t target_frame_offset;
@@ -51,76 +48,12 @@ struct NlmFilter {
   float inv_h_squared; // Precomputed 1/h^2 for multiplication
   float distance_threshold_actual;
 
-  // Pre-computed frame pointer cache (populated once per process call)
-  // Indexed by [time_past + NLM_HALO_FRAMES + dt] where dt ranges from
-  // -search_range_time_past - NLM_HALO_FRAMES to
-  // +search_range_time_future + NLM_HALO_FRAMES
-  // (halo = max patch half-size 16/2, covers patch <= 16).
-  float** frame_ptrs;
-  uint32_t total_time_span; // search_time_past + search_time_future + 1 + 8
-
   // Scratch buffer for processing (avoid realloc)
   float* weight_accum;
 
   // Function pointer for runtime architecture dispatch
   nlm_process_impl_fn process_fn;
-
-  // Preallocated worker pool for the NLM smoothing loop (NULL if
-  // single-threaded)
-  SbThreadPool* pool;
-
-  // Number of threads executing the smoothing loop (caller included)
-  uint32_t num_threads;
 };
-
-// Helper: clamp index to valid range
-static inline SB_UNUSED uint32_t clamp_index(int32_t idx, uint32_t max_val) {
-  if (idx < 0) {
-    return 0;
-  }
-  if ((uint32_t)idx >= max_val) {
-    return max_val - 1;
-  }
-  return (uint32_t)idx;
-}
-
-// Helper: get frame from ring buffer (handles wrap-around)
-static inline SB_UNUSED float* get_frame(NlmFilter* self,
-                                         int32_t relative_offset) {
-  const int32_t size = (int32_t)self->config.time_buffer_size;
-  // Center is at (head - future - 1)
-  int32_t idx = (int32_t)self->buffer_head -
-                (int32_t)self->config.search_range_time_future - 1 +
-                relative_offset;
-
-  // Standard mathematical modulo for negative numbers
-  idx = ((idx % size) + size) % size;
-
-  return self->frame_buffer[idx];
-}
-
-// Pre-compute all frame pointers for the current processing window.
-// After this call, frame_ptrs[search_time_past + NLM_HALO_FRAMES + dt] gives
-// the frame at relative offset dt (where dt ranges from -past-halo to
-// +future+halo).
-static inline SB_UNUSED void populate_frame_ptrs(NlmFilter* self) {
-  const int32_t past = (int32_t)self->config.search_range_time_past;
-  const int32_t future = (int32_t)self->config.search_range_time_future;
-
-  // Halo of NLM_HALO_FRAMES covers the 16x16 patch comparison
-  for (int32_t dt = -past - (int32_t)NLM_HALO_FRAMES;
-       dt <= future + (int32_t)NLM_HALO_FRAMES; dt++) {
-    self->frame_ptrs[past + (int32_t)NLM_HALO_FRAMES + dt] =
-        get_frame(self, dt);
-  }
-}
-
-// O(1) frame lookup using pre-computed pointer cache.
-// dt ranges from -search_time_past - halo to +search_time_future + halo.
-static inline SB_UNUSED float* cached_get_frame(NlmFilter* self, int32_t dt) {
-  return self->frame_ptrs[(int32_t)self->config.search_range_time_past +
-                          (int32_t)NLM_HALO_FRAMES + dt];
-}
 
 // Chunked single-row SSD over n contiguous bins (8-wide + 4-wide + scalar
 // tail). Safe (in-bounds) segments only; edges use the clamped scalar path.
@@ -161,7 +94,7 @@ static inline SB_UNUSED float sb_patch_ssd_n(float* const* tgt_rows,
 }
 
 // Helper: compute squared Euclidean distance between two patches
-static inline SB_UNUSED float compute_patch_distance(NlmFilter* self,
+static inline SB_UNUSED float compute_patch_distance(const NlmFilter* self,
                                                      int32_t target_time,
                                                      uint32_t target_freq,
                                                      int32_t candidate_time,
@@ -183,8 +116,10 @@ static inline SB_UNUSED float compute_patch_distance(NlmFilter* self,
       int32_t t_target = target_time + (int32_t)dt - (int32_t)half_patch;
       int32_t t_cand = candidate_time + (int32_t)dt - (int32_t)half_patch;
 
-      const float* target_frame = get_frame(self, t_target);
-      const float* cand_frame = get_frame(self, t_cand);
+      const float* target_frame =
+          patch_filter_context_get_frame(&self->context, t_target);
+      const float* cand_frame =
+          patch_filter_context_get_frame(&self->context, t_cand);
       distance +=
           sb_vec8_ssd(sb_load8(target_frame + (target_freq - half_patch)),
                       sb_load8(cand_frame + (candidate_freq - half_patch)));
@@ -197,8 +132,10 @@ static inline SB_UNUSED float compute_patch_distance(NlmFilter* self,
       int32_t t_target = target_time + (int32_t)dt - (int32_t)half_patch;
       int32_t t_cand = candidate_time + (int32_t)dt - (int32_t)half_patch;
 
-      const float* target_frame = get_frame(self, t_target);
-      const float* cand_frame = get_frame(self, t_cand);
+      const float* target_frame =
+          patch_filter_context_get_frame(&self->context, t_target);
+      const float* cand_frame =
+          patch_filter_context_get_frame(&self->context, t_cand);
       distance +=
           sb_row_ssd_n(target_frame + (target_freq - half_patch),
                        cand_frame + (candidate_freq - half_patch), patch_size);
@@ -210,20 +147,19 @@ static inline SB_UNUSED float compute_patch_distance(NlmFilter* self,
     int32_t t_target = target_time + (int32_t)dt - (int32_t)half_patch;
     int32_t t_cand = candidate_time + (int32_t)dt - (int32_t)half_patch;
 
-    const float* target_frame = get_frame(self, t_target);
-    const float* cand_frame = get_frame(self, t_cand);
+    const float* target_frame =
+        patch_filter_context_get_frame(&self->context, t_target);
+    const float* cand_frame =
+        patch_filter_context_get_frame(&self->context, t_cand);
 
-    for (uint32_t df = 0; df < patch_size; df++) {
-      uint32_t f_target =
-          clamp_index((int32_t)target_freq + (int32_t)df - (int32_t)half_patch,
-                      spectrum_size);
-      uint32_t f_cand = clamp_index(
-          (int32_t)candidate_freq + (int32_t)df - (int32_t)half_patch,
-          spectrum_size);
-
-      float diff = target_frame[f_target] - cand_frame[f_cand];
-      distance += diff * diff;
-    }
+    distance = patch_filter_accumulate_patch_row_ssd(
+        distance, (PatchRowArgs){.target_row = target_frame,
+                                 .candidate_row = cand_frame,
+                                 .target_freq = target_freq,
+                                 .candidate_freq = candidate_freq,
+                                 .patch_size = patch_size,
+                                 .half_patch_size = half_patch,
+                                 .spectrum_size = spectrum_size});
   }
 
   return distance;
@@ -239,6 +175,179 @@ typedef struct {
   float* weight_sum;
   float* target_frame;
 } NlmBlockTask;
+
+// Per-block working state for nlm_process_block_range. Groups the scalars
+// and preloaded target data shared by the stage helpers so each helper stays
+// under the parameter-count limit. All arrays live on the caller's stack
+// (same footprint as the previous inline version); no allocation.
+typedef struct {
+  NlmFilter* filter;
+  float* smoothed_snr;
+  float* weight_sum;
+  uint32_t block_start;
+  uint32_t current_paste_limit;
+  uint32_t block_center;
+  uint32_t patch_size;
+  uint32_t half_patch_size;
+  uint32_t spectrum_size;
+  bool safe_block;
+  sb_vec8_t target_vecs[8];
+  // Flat preloaded target patch for the generalized (non-8) path:
+  // patch_size rows x NLM_MAX_PATCH_FRAMES stride, 1KB max on stack.
+  float target_patch[NLM_MAX_PATCH_FRAMES * NLM_MAX_PATCH_FRAMES];
+  float* tgt_rows[NLM_MAX_PATCH_FRAMES];
+} NlmBlockCtx;
+
+static inline SB_UNUSED bool nlm_preload_target(NlmBlockCtx* b) {
+  const NlmFilter* filter = b->filter;
+  const uint32_t block_center = b->block_center;
+  const uint32_t patch_size = b->patch_size;
+  const uint32_t half_patch_size = b->half_patch_size;
+  const uint32_t spectrum_size = b->spectrum_size;
+
+  // Patch rows span [center - half, center + (patch - half) - 1]; for odd
+  // patch sizes the upper reach is half + 1 bins, so the bound must use
+  // (patch_size - half_patch_size), not half_patch_size.
+  b->safe_block =
+      (block_center >= half_patch_size) &&
+      (block_center + (patch_size - half_patch_size) <= spectrum_size);
+
+  if (patch_size == 8) {
+    for (int r = 0; r < 8; r++) {
+      if (b->safe_block) {
+        int32_t t_offset = (int32_t)r - (int32_t)half_patch_size;
+        const float* row_ptr =
+            patch_filter_context_cached_get_frame(&filter->context, t_offset) +
+            (block_center - half_patch_size);
+        b->target_vecs[r] = sb_load8(row_ptr);
+      } else {
+        b->target_vecs[r] = sb_set8(0.0f);
+      }
+    }
+    return b->safe_block;
+  }
+  if (b->safe_block && patch_size <= NLM_MAX_PATCH_FRAMES) {
+    for (uint32_t r = 0; r < patch_size; r++) {
+      int32_t t_offset = (int32_t)r - (int32_t)half_patch_size;
+      const float* row_ptr =
+          patch_filter_context_cached_get_frame(&filter->context, t_offset) +
+          (block_center - half_patch_size);
+      float* dst = &b->target_patch[(size_t)r * NLM_MAX_PATCH_FRAMES];
+      memcpy(dst, row_ptr, patch_size * sizeof(float));
+      b->tgt_rows[r] = dst;
+    }
+  }
+  return b->safe_block;
+}
+
+static inline SB_UNUSED void nlm_load_candidate_rows(const NlmBlockCtx* b,
+                                                     int32_t dt,
+                                                     float** cand_rows,
+                                                     float** cand_rows_n) {
+  const NlmFilter* filter = b->filter;
+  const uint32_t patch_size = b->patch_size;
+  const uint32_t half_patch_size = b->half_patch_size;
+  if (patch_size == 8) {
+    for (int r = 0; r < 8; r++) {
+      cand_rows[r] =
+          patch_filter_context_cached_get_frame(&filter->context, dt + r - 4);
+    }
+    return;
+  }
+  if (patch_size <= NLM_MAX_PATCH_FRAMES) {
+    for (uint32_t r = 0; r < patch_size; r++) {
+      cand_rows_n[r] = patch_filter_context_cached_get_frame(
+          &filter->context, dt + (int32_t)r - (int32_t)half_patch_size);
+    }
+  }
+}
+
+static inline SB_UNUSED float nlm_dispatch_distance(const NlmBlockCtx* b,
+                                                    int32_t dt,
+                                                    uint32_t cand_center,
+                                                    float** cand_rows,
+                                                    float** cand_rows_n) {
+  const NlmFilter* filter = b->filter;
+  const uint32_t block_center = b->block_center;
+  const uint32_t patch_size = b->patch_size;
+  const uint32_t half_patch_size = b->half_patch_size;
+  const uint32_t spectrum_size = b->spectrum_size;
+
+  bool safe_bounds =
+      b->safe_block && (cand_center >= half_patch_size) &&
+      (cand_center + (patch_size - half_patch_size) <= spectrum_size);
+
+  if (patch_size == 8 && safe_bounds && cand_rows[0]) {
+    uint32_t cand_f_start = cand_center - 4;
+    float* cand_row_ptrs[8] = {
+        cand_rows[0] + cand_f_start, cand_rows[1] + cand_f_start,
+        cand_rows[2] + cand_f_start, cand_rows[3] + cand_f_start,
+        cand_rows[4] + cand_f_start, cand_rows[5] + cand_f_start,
+        cand_rows[6] + cand_f_start, cand_rows[7] + cand_f_start,
+    };
+    return sb_vec8_patch_ssd(b->target_vecs, cand_row_ptrs);
+  }
+  if (patch_size != 8 && safe_bounds && b->safe_block &&
+      patch_size <= NLM_MAX_PATCH_FRAMES && cand_rows_n[0]) {
+    const uint32_t cand_f_start = cand_center - half_patch_size;
+    float* cand_ptrs[NLM_MAX_PATCH_FRAMES];
+    float* tgt_ptrs[NLM_MAX_PATCH_FRAMES];
+    for (uint32_t r = 0; r < patch_size; r++) {
+      cand_ptrs[r] = cand_rows_n[r] + cand_f_start;
+      tgt_ptrs[r] = b->tgt_rows[r];
+    }
+    return sb_patch_ssd_n(tgt_ptrs, cand_ptrs, patch_size);
+  }
+  return compute_patch_distance(filter, 0, block_center, dt, cand_center);
+}
+
+static inline SB_UNUSED void nlm_accumulate_paste(NlmBlockCtx* b, int32_t df,
+                                                  float weight,
+                                                  const float* cand_frame) {
+  for (uint32_t i = 0; i < b->current_paste_limit; i++) {
+    uint32_t target_bin = b->block_start + i;
+    uint32_t cand_bin =
+        patch_filter_clamp_index((int32_t)target_bin + df, b->spectrum_size);
+
+    b->smoothed_snr[target_bin] += weight * cand_frame[cand_bin];
+    b->weight_sum[target_bin] += weight;
+  }
+}
+
+// One candidate time step: search every frequency offset for a block at time
+// offset dt and accumulate matches. Extracted so the search loops stay within
+// the nesting limit.
+static inline SB_UNUSED void nlm_search_time_step(NlmBlockCtx* b, int32_t dt,
+                                                  uint32_t search_freq,
+                                                  float dist_threshold,
+                                                  float inv_h2) {
+  float* cand_rows[8] = {NULL};
+  // Candidate row pointers for the generalized path (any patch <= 16).
+  float* cand_rows_n[NLM_MAX_PATCH_FRAMES] = {NULL};
+  nlm_load_candidate_rows(b, dt, cand_rows, cand_rows_n);
+
+  for (int32_t df = -(int32_t)search_freq; df <= (int32_t)search_freq; df++) {
+    uint32_t cand_center = patch_filter_clamp_index(
+        (int32_t)b->block_center + df, b->spectrum_size);
+
+    float distance =
+        nlm_dispatch_distance(b, dt, cand_center, cand_rows, cand_rows_n);
+
+    if (distance > dist_threshold) {
+      continue;
+    }
+
+    float weight = sb_fast_expf(-distance * inv_h2);
+    if (weight < NLM_MIN_WEIGHT) {
+      continue;
+    }
+
+    const float* cand_frame =
+        patch_filter_context_cached_get_frame(&b->filter->context, dt);
+
+    nlm_accumulate_paste(b, df, weight, cand_frame);
+  }
+}
 
 static inline SB_UNUSED void nlm_process_block_range(void* raw_ctx,
                                                      uint32_t first_block,
@@ -282,112 +391,23 @@ static inline SB_UNUSED void nlm_process_block_range(void* raw_ctx,
       continue;
     }
 
-    sb_vec8_t target_vecs[8];
-    // Flat preloaded target patch for the generalized (non-8) path:
-    // patch_size rows x NLM_MAX_PATCH_FRAMES stride, 1KB max on stack.
-    float target_patch[NLM_MAX_PATCH_FRAMES * NLM_MAX_PATCH_FRAMES];
-    float* tgt_rows[NLM_MAX_PATCH_FRAMES];
-
-    // Patch rows span [center - half, center + (patch - half) - 1]; for odd
-    // patch sizes the upper reach is half + 1 bins, so the bound must use
-    // (patch_size - half_patch_size), not half_patch_size.
-    bool safe_block =
-        (block_center >= half_patch_size) &&
-        (block_center + (patch_size - half_patch_size) <= spectrum_size);
-
-    if (patch_size == 8) {
-      for (int r = 0; r < 8; r++) {
-        if (safe_block) {
-          int32_t t_offset = (int32_t)r - (int32_t)half_patch_size;
-          float* row_ptr = cached_get_frame(filter, t_offset) +
-                           (block_center - half_patch_size);
-          target_vecs[r] = sb_load8(row_ptr);
-        } else {
-          target_vecs[r] = sb_set8(0.0f);
-        }
-      }
-    } else if (safe_block && patch_size <= NLM_MAX_PATCH_FRAMES) {
-      for (uint32_t r = 0; r < patch_size; r++) {
-        int32_t t_offset = (int32_t)r - (int32_t)half_patch_size;
-        const float* row_ptr = cached_get_frame(filter, t_offset) +
-                               (block_center - half_patch_size);
-        float* dst = &target_patch[(size_t)r * NLM_MAX_PATCH_FRAMES];
-        memcpy(dst, row_ptr, patch_size * sizeof(float));
-        tgt_rows[r] = dst;
-      }
-    }
+    NlmBlockCtx b = {
+        .filter = filter,
+        .smoothed_snr = smoothed_snr,
+        .weight_sum = weight_sum,
+        .block_start = block_start,
+        .current_paste_limit = current_paste_limit,
+        .block_center = block_center,
+        .patch_size = patch_size,
+        .half_patch_size = half_patch_size,
+        .spectrum_size = spectrum_size,
+        .safe_block = false,
+    };
+    nlm_preload_target(&b);
 
     for (int32_t dt = -search_time_past; dt <= search_time_future; dt++) {
-      float* cand_rows[8] = {NULL};
-      // Candidate row pointers for the generalized path (any patch <= 16).
-      float* cand_rows_n[NLM_MAX_PATCH_FRAMES] = {NULL};
-      if (patch_size == 8) {
-        for (int r = 0; r < 8; r++) {
-          cand_rows[r] = cached_get_frame(filter, dt + r - 4);
-        }
-      } else if (patch_size <= NLM_MAX_PATCH_FRAMES) {
-        for (uint32_t r = 0; r < patch_size; r++) {
-          cand_rows_n[r] = cached_get_frame(
-              filter, dt + (int32_t)r - (int32_t)half_patch_size);
-        }
-      }
-
-      for (int32_t df = -(int32_t)search_freq; df <= (int32_t)search_freq;
-           df++) {
-
-        uint32_t cand_center =
-            clamp_index((int32_t)block_center + df, spectrum_size);
-
-        float distance = 0.0F;
-
-        bool safe_bounds =
-            safe_block && (cand_center >= half_patch_size) &&
-            (cand_center + (patch_size - half_patch_size) <= spectrum_size);
-
-        if (patch_size == 8 && safe_bounds && cand_rows[0]) {
-          uint32_t cand_f_start = cand_center - 4;
-          float* cand_row_ptrs[8] = {
-              cand_rows[0] + cand_f_start, cand_rows[1] + cand_f_start,
-              cand_rows[2] + cand_f_start, cand_rows[3] + cand_f_start,
-              cand_rows[4] + cand_f_start, cand_rows[5] + cand_f_start,
-              cand_rows[6] + cand_f_start, cand_rows[7] + cand_f_start,
-          };
-          distance = sb_vec8_patch_ssd(target_vecs, cand_row_ptrs);
-        } else if (patch_size != 8 && safe_bounds && safe_block &&
-                   patch_size <= NLM_MAX_PATCH_FRAMES && cand_rows_n[0]) {
-          const uint32_t cand_f_start = cand_center - half_patch_size;
-          float* cand_ptrs[NLM_MAX_PATCH_FRAMES];
-          float* tgt_ptrs[NLM_MAX_PATCH_FRAMES];
-          for (uint32_t r = 0; r < patch_size; r++) {
-            cand_ptrs[r] = cand_rows_n[r] + cand_f_start;
-            tgt_ptrs[r] = tgt_rows[r];
-          }
-          distance = sb_patch_ssd_n(tgt_ptrs, cand_ptrs, patch_size);
-        } else {
-          distance =
-              compute_patch_distance(filter, 0, block_center, dt, cand_center);
-        }
-
-        if (distance > current_dist_threshold) {
-          continue;
-        }
-
-        float weight = sb_fast_expf(-distance * current_inv_h2);
-        if (weight < NLM_MIN_WEIGHT) {
-          continue;
-        }
-
-        float* cand_frame = cached_get_frame(filter, dt);
-
-        for (uint32_t i = 0; i < current_paste_limit; i++) {
-          uint32_t target_bin = block_start + i;
-          uint32_t cand_bin =
-              clamp_index((int32_t)target_bin + df, spectrum_size);
-
-          smoothed_snr[target_bin] += weight * cand_frame[cand_bin];
-          weight_sum[target_bin] += weight;
-        }
-      }
+      nlm_search_time_step(&b, dt, search_freq, current_dist_threshold,
+                           current_inv_h2);
     }
   }
 }
@@ -407,9 +427,10 @@ static inline SB_UNUSED bool nlm_filter_process_core(NlmFilter* filter,
   const uint32_t spectrum_size = filter->config.spectrum_size;
   const uint32_t paste_size = filter->config.paste_block_size;
 
-  populate_frame_ptrs(filter);
+  patch_filter_context_populate_frame_ptrs(&filter->context);
 
-  float* target_frame = cached_get_frame(filter, 0);
+  float* target_frame =
+      patch_filter_context_cached_get_frame(&filter->context, 0);
 
   if (filter->config.h_parameter <= 0.0F || filter->h_squared <= 0.0F) {
     memcpy(smoothed_snr, target_frame, spectrum_size * sizeof(float));
@@ -425,8 +446,8 @@ static inline SB_UNUSED bool nlm_filter_process_core(NlmFilter* filter,
   NlmBlockTask task_ctx = {filter, smoothed_snr, weight_sum, target_frame};
   const uint32_t num_blocks = (spectrum_size + paste_size - 1) / paste_size;
 
-  if (filter->pool) {
-    sb_thread_pool_parallel_for(filter->pool, num_blocks,
+  if (filter->context.pool) {
+    sb_thread_pool_parallel_for(filter->context.pool, num_blocks,
                                 nlm_process_block_range, &task_ctx);
   } else {
     nlm_process_block_range(&task_ctx, 0, num_blocks);

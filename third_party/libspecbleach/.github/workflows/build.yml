@@ -7,21 +7,20 @@ on:
   pull_request:
     branches:
       - "*"
-  schedule:
-    # Nightly full-suite run (including the slow integration suites)
-    - cron: "0 3 * * *"
   workflow_dispatch:
 
 jobs:
   build:
     name: ${{ matrix.config.name }}
     runs-on: ubuntu-24.04
+    env:
+      SONAR_CI_ENABLED: ${{ vars.SONAR_CI_ENABLED }}
     strategy:
       fail-fast: false
       matrix:
         config:
           - name: "Standard + Coverage"
-            cmake_flags: "-DENABLE_TESTS=ON -DENABLE_EXAMPLES=ON -DENABLE_COVERAGE=ON -DCMAKE_BUILD_TYPE=Debug"
+            cmake_flags: "-DENABLE_TESTS=ON -DENABLE_EXAMPLES=ON -DSPECBLEACH_BUILD_EXTRAS=ON -DENABLE_COVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Debug"
             run_coverage: true
           - name: "Sanitizers (ASan + UBSan)"
             cmake_flags: "-DENABLE_TESTS=ON -DENABLE_EXAMPLES=ON -DENABLE_SANITIZERS=ON -DCMAKE_BUILD_TYPE=Release"
@@ -29,9 +28,11 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.3.1
         with:
           submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up dependencies
         run: |
@@ -53,24 +54,31 @@ jobs:
       - name: Run CTest Suite
         run: |
           cd build
-          # PRs gate on the fast unit suite; the slower integration suites
-          # run on main pushes, the nightly schedule, and manual dispatches.
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            ctest --output-on-failure --test-dir . -LE integration
-          else
-            ctest --output-on-failure --test-dir .
-          fi
+          # Full suite (including integration) on every PR and main push.
+          ctest --output-on-failure --test-dir . --parallel 4
 
       - name: Generate coverage report
-        if: matrix.config.run_coverage && github.event_name != 'pull_request'
+        if: matrix.config.run_coverage && env.SONAR_CI_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         run: |
-          gcovr --xml build/coverage.xml -r . -e tests/ -e examples/ \
+          gcovr --xml build/coverage.xml -r . -e tests/ -e examples/ -e thirdparty/ \
             --gcov-ignore-parse-errors negative_hits.warn_once_per_file
+          # shortcut: Sonar's Cobertura parser reads "hits" as int32 and hard-fails on
+          # gcovr's >2^31 execution counts (hot DSP loops). Cap them until handled upstream.
+          sed -i -E 's/hits="[0-9]{10,}"/hits="2147483647"/g' build/coverage.xml
 
-      - name: Upload coverage to Codecov
-        if: matrix.config.run_coverage && github.event_name != 'pull_request'
-        uses: codecov/codecov-action@v5
+      - name: Cache SonarQube packages
+        if: matrix.config.run_coverage && env.SONAR_CI_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/cache@v4.3.0
         with:
-          files: build/coverage.xml
-          fail_ci_if_error: true
-          token: ${{ secrets.CODECOV_TOKEN }}
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      - name: SonarCloud analysis
+        if: matrix.config.run_coverage && env.SONAR_CI_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: SonarSource/sonarqube-scan-action@v8.3.0
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

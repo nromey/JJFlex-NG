@@ -67,7 +67,7 @@ public sealed class SpecbleachEngineTests
         Assert.Equal(480, e.FrameLength);
         Assert.Equal(Unavailability.None, e.Unavailability);
         Assert.Equal("", e.UnavailabilityDetail);
-        Assert.Equal("libspecbleach 0.4.1", e.LibraryVersion);
+        Assert.Equal("libspecbleach 0.5.0", e.LibraryVersion);
         Assert.Equal(512, e.LibraryFrameSize);
         Assert.Equal(512, e.LibraryFftSize);
         // The first load_parameters ran in the constructor and returned true:
@@ -80,7 +80,7 @@ public sealed class SpecbleachEngineTests
     public void TheParameterBlockHasTheHeadersLayoutOnThisArchitecture()
     {
         bool x64 = Environment.Is64BitProcess;
-        // Hand-counted from include/specbleach_denoiser.h at v0.4.1: four-byte
+        // Hand-counted from include/specbleach_denoiser.h at v0.5.0: four-byte
         // enums and floats, one-byte bools padded to the next four, a pointer
         // padded to its own size.
         var expected = new (string Field, int X64, int X86)[] {
@@ -90,13 +90,55 @@ public sealed class SpecbleachEngineTests
             ("MaskingDepth", 36, 36), ("SuppressionStrength", 40, 40), ("Aggressiveness", 44, 44),
             ("TonalReductionGain", 48, 48), ("TransientProtectionEnable", 52, 52), ("NoiseProfileScale", 56, 56),
             ("ReductionCurveBias", 64, 60), ("ReductionCurveEnabled", 72, 64), ("ReductionCurveSize", 76, 68),
-            ("TonalNoiseProfileScale", 80, 72),
+            ("TonalNoiseProfileScale", 80, 72), ("ReductionBlend", 84, 76),
         };
         foreach (var (field, o64, o86) in expected)
             Assert.True((x64 ? o64 : o86) == (int)Marshal.OffsetOf<SpecbleachDenoiserParameters>(field),
                 $"{field} sits at {Marshal.OffsetOf<SpecbleachDenoiserParameters>(field)}, expected {(x64 ? o64 : o86)}");
         Assert.Equal(expected.Length, typeof(SpecbleachDenoiserParameters).GetFields().Length);
-        Assert.Equal(x64 ? 88u : 76u, SpecbleachEngine.ParametersSize);
+        Assert.Equal(x64 ? 88u : 80u, SpecbleachEngine.ParametersSize);
+    }
+
+    /// <summary>
+    /// v0.5.0 appended <c>reduction_blend</c>, and on x64 it lands in what was
+    /// the v0.4.1 struct's tail padding: the block stays 88 bytes, so the
+    /// library's size check (the only check it makes) accepts a binding that
+    /// lacks the field, and reads the float from padding. The size proves
+    /// nothing here; the last field's offset does. Then the native side is
+    /// shown to read that offset: a nonzero blend changes the output, and a
+    /// block loaded the same way with the blend at zero gives the default
+    /// engine's output bit for bit (the control that the difference comes
+    /// from the field and not from the reload).
+    /// </summary>
+    [Fact]
+    public void TheLastFieldSitsWhereTheHeaderPutsItAndTheLibraryReadsIt()
+    {
+        if (Environment.Is64BitProcess)
+        {
+            // include/specbleach_denoiser.h at v0.5.0: tonal_noise_profile_scale
+            // at 80, then the float reduction_blend at 84, ending at 88.
+            Assert.Equal(84, (int)Marshal.OffsetOf<SpecbleachDenoiserParameters>(nameof(SpecbleachDenoiserParameters.ReductionBlend)));
+            Assert.Equal(88, Marshal.OffsetOf<SpecbleachDenoiserParameters>(nameof(SpecbleachDenoiserParameters.ReductionBlend)).ToInt32() + sizeof(float));
+        }
+        Assert.Equal(nameof(SpecbleachDenoiserParameters.ReductionBlend), typeof(SpecbleachDenoiserParameters).GetFields().Last().Name);
+
+        var signal = ToneBurstsInNoise(seconds: 3, out _);
+        float[] Through(float? blend)
+        {
+            using var e = Engine(20);
+            if (blend is float b)
+            {
+                var block = e.AppliedParameters;
+                block.ReductionBlend = b;
+                Assert.True(e.LoadParametersForTest(block, SpecbleachEngine.ParametersSize));
+            }
+            return Run(e, signal);
+        }
+        float[] plain = Through(null);
+        float[] zero = Through(0f);
+        float[] blended = Through(0.6f);
+        Assert.Equal(plain, zero);
+        Assert.NotEqual(plain, blended);
     }
 
     [Fact]
@@ -104,7 +146,8 @@ public sealed class SpecbleachEngineTests
     {
         using var e = Engine();
         var d = e.LibraryDefaults;
-        // specbleach_denoiser_get_default_parameters, src/processors/specbleach_denoiser.c lines 112 to 133.
+        // specbleach_denoiser_get_default_parameters, src/processors/denoiser/spectral_denoiser.c
+        // lines 114 to 137 at v0.5.0 (it lived in src/processors/specbleach_denoiser.c at v0.4.1).
         Assert.Equal(0.1f, d.ReductionGain);
         Assert.Equal(0.5f, d.SmoothingFactor);
         Assert.Equal(0.5f, d.MaskingDepth);
@@ -124,6 +167,7 @@ public sealed class SpecbleachEngineTests
         Assert.Equal(0, d.TransientProtectionEnable);
         Assert.Equal(0, d.ReductionCurveEnabled);
         Assert.Equal(0u, d.ReductionCurveSize);
+        Assert.Equal(0f, d.ReductionBlend);
     }
 
     [Fact]
@@ -139,6 +183,7 @@ public sealed class SpecbleachEngineTests
         Assert.Equal(0, applied.ReductionCurveEnabled);
         Assert.Equal(IntPtr.Zero, applied.ReductionCurveBias);
         Assert.Equal((int)SpecbleachNoiseEstimator.SppMmse, applied.NoiseEstimationMethod);
+        Assert.Equal(0f, applied.ReductionBlend);   // set to 0 explicitly: upstream's old behaviour
         // Everything not named is the library's own.
         Assert.Equal(d.TonalReductionGain, applied.TonalReductionGain);
         Assert.Equal(d.NoiseProfileScale, applied.NoiseProfileScale);

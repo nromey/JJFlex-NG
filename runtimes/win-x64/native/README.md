@@ -31,10 +31,10 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
 - **DeepFilterNet v0.5.6, pinned at tag commit `978576aa8400552a4ce9730838c635aa30db5e61`**,
   C API only, plus the upstream `DeepFilterNet3_onnx.tar.gz` model from the
   same commit. No version string of its own; see its section for the hashes
-- **libspecbleach v0.4.1, pinned at tag commit `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`**
-  (`specbleach.dll`, NR4), built here from the vendored source in
-  `third_party/libspecbleach/`. Its string says `libspecbleach 0.4.1`; trust
-  the SHA, not the string (see its section)
+- **libspecbleach v0.5.0, pinned at tag commit `5ab0e067f3a56bdb63371909e8284781f493668d`**
+  (`specbleach.dll`, NR4, x64 built here 2026-12-21; the x86 DLL is still
+  v0.4.1), from the vendored source in `third_party/libspecbleach/`. Its string
+  says `libspecbleach 0.5.0`; trust the SHA, not the string (see its section)
 
 **Both DLLs embed a readable version string, so the binary is the authority.**
 `opus_get_version_string()` returns `libopus 1.6.1-139-g02ba31e1` (the x64 DLL;
@@ -1057,9 +1057,15 @@ the operator surface lands.
 `NativeLoader.vb`) and binds its functions by name; it is never a `DllImport`
 and never found through the Windows search order. As the LGPL intends, an
 operator may replace this file with their own build of the library: the engine
-traces the version it finds and does not refuse a different one, and the
-parameter block carries a size check (below) that makes an incompatible layout
-fail safely rather than read the wrong memory.
+traces the version it finds and does not refuse a different one. The
+parameter block carries a size check (below), **but it catches a changed
+layout only when the size changes.** This file said until 2026-12-21 that the
+check "makes an incompatible layout fail safely rather than read the wrong
+memory"; v0.5.0 proved that false on x64. It appended a float that fits in
+the old struct's tail padding, so the size stayed 88 bytes, and the library
+would have accepted a v0.4.1 binding and read the new field from padding. A
+replacement library of another version can therefore misread silently; the
+binding's own layout tests are what guard OUR copy.
 
 Three files, identical layout in both architecture folders:
 
@@ -1073,20 +1079,26 @@ Three files, identical layout in both architecture folders:
 The licence files are named `LICENSE-...` so that the installer's
 `specbleach.*` exclusion does not catch them when it is lifted.
 
-**Pinned at tag `v0.4.1`, commit `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`.**
-**The source offer: the exact tree of that tag is in this repository**, at
-`third_party/libspecbleach/`, and the DLLs are built from it. Its git tree hash
-equals the tag's (`f3875ef9dce587672da31dcd3fb660ecce01a44e`); how it was taken
+**Pinned at tag `v0.5.0`, commit `5ab0e067f3a56bdb63371909e8284781f493668d`**
+(2026-12-13, a release, and `main`'s HEAD on 2026-12-21; v0.4.2 between them is
+a GitHub prerelease). **The source offer: the exact tree of that tag is in this
+repository**, at `third_party/libspecbleach/`, and the x64 DLL is built from it.
+(The x86 DLL in `runtimes/win-x86/native/` is still v0.4.1, built from the old
+tree, until 4.3 drops x86; its source is in this repository's history at tree
+`f3875ef9dce587672da31dcd3fb660ecce01a44e`.) Its git tree hash equals the
+tag's (`14162258ff7dc934dd592290af9a7294c0cc2e97`); how it was taken
 and how to check it is in `third_party/VENDORED-libspecbleach.md`. Nothing in
 that folder is ever edited: an edited LGPL library is a modified work with
 publishing obligations of its own.
 
 **Why 0.4.0 or later, and never an older copy.** Up to 0.3.1 libspecbleach
 links FFTW, which is GPL; 0.4.0 replaced it with the vendored PFFFT
-(`CHANGELOG.md`, "PFFFT Migration"). At this tag nothing compiled includes
-`fftw3.h` or calls an `fftw_` function: a case-insensitive search of the tree
-for `fftw` finds only two places, the changelog and a comment in
-`src/shared/spectral_processor.h`. **An older copy that links FFTW exists on
+(`CHANGELOG.md`, "PFFFT Migration"). At v0.4.1 nothing compiled included
+`fftw3.h` or called an `fftw_` function: a case-insensitive search of the tree
+for `fftw` found only two places, the changelog and a comment in
+`src/shared/spectral_processor.h`. At v0.5.0 the DLL's only import is still
+`KERNEL32.dll`, which proves no FFTW is linked, and no file under
+`thirdparty/pffft` changed. **An older copy that links FFTW exists on
 the machine that built this, and must never be used, copied or built from**:
 it would put GPL code into JJ Flexible's process. It also has the old API
 (`specbleach_initialize` and friends), which this binding does not speak.
@@ -1139,12 +1151,23 @@ Why each one:
 - **Tests, examples, sanitizers, coverage, the extras layer and the install
   step are all off**; only the library is built.
 
+**As built 2026-12-21** (v0.5.0, x64 only): the same command line as above with
+the `x64` pair only, Visual Studio 2026 Community, MSVC 19.52.37032 (toolset
+14.52.37025), the CMake inside Visual Studio (4.3.1-msvc1), Windows SDK
+10.0.26100.0. The generated project uses `MultiThreaded` throughout, compiles
+no AVX source and sets no `/arch`. The DLL holds 101 `ymm` instructions, the
+same count as the v0.4.1 DLL, where a link map put every one in the C
+runtime's own `memcpy` and `memset`; that map was not redrawn for v0.5.0.
+
 **Record of what is shipped:**
 
-- `specbleach.dll` x64: machine `8664`, SHA-256
-  `E8D4831D667D27C358B70437258FEB5DCD115C2D97A34052BD1D37E9723BFB68`, 267,264 bytes
-- `specbleach.dll` x86: machine `14C`, SHA-256
+- `specbleach.dll` x64 (v0.5.0): machine `8664`, SHA-256
+  `5B83670B70705D811A538E1BA3C9EB2615C3B8452C5D99D7AB125ED69B8DB74D`, 282,112 bytes.
+  Its string reads `libspecbleach 0.5.0`; its only import is `KERNEL32.dll`;
+  it exports the same 25 names as the v0.4.1 DLL; no build path is embedded.
+- `specbleach.dll` x86 (still v0.4.1): machine `14C`, SHA-256
   `4409D2C1FA0E8F69F707F52425CBF2BFB33DAC8B60D2E01BA342EBFFE2E3CC86`, 222,208 bytes
+- The v0.4.1 x64 DLL it replaced: `E8D4831D667D27C358B70437258FEB5DCD115C2D97A34052BD1D37E9723BFB68`, 267,264 bytes
 - `LICENSE-libspecbleach.txt` (both folders):
   `20C17D8B8C48A600800DFD14F95D5CB9FF47066A9641DDEAB48DC54AEC96E331`, LF line endings
 - `LICENSE-libspecbleach-pffft.txt` (both folders):
@@ -1156,20 +1179,32 @@ Both DLLs export the 25 functions of `include/specbleach_denoiser.h` and
 DLL hashes bit for bit (the linker stamps a time).
 
 **The version string is the Prism trap again.**
-`specbleach_get_version_string()` returns `libspecbleach 0.4.1`, but that text
+`specbleach_get_version_string()` returns `libspecbleach 0.5.0`, but that text
 is a macro in a header (`SPECBLEACH_VERSION_STRING`), so any build made from a
-tree past the tag still says `0.4.1`. **The commit SHA above is the record**;
+tree past the tag still says `0.5.0`. **The commit SHA above is the record**;
 the string is honest only because this DLL is built from the vendored tree
 exactly at the tag.
 
 **The parameter block is the dangerous part of the binding, and it is
 guarded.** `SpecbleachDenoiserParameters` mixes four-byte enums, floats,
-one-byte C `bool`s and a pointer, so its size differs by architecture: 88 bytes
-on x64 (the pointer at offset 64) and 76 on x86 (the pointer at 60).
+one-byte C `bool`s and a pointer, so its size differs by architecture: at
+v0.5.0, 88 bytes on x64 (the pointer at offset 64, `reduction_blend` at 84) and
+80 on x86 (the pointer at 60, `reduction_blend` at 76; 76 bytes before v0.5.0).
 `specbleach_denoiser_load_parameters` takes the caller's size and refuses any
 other with `false`; the engine treats that `false` as a hard failure.
-`SpecbleachEngineTests` pins the layout field by field, by value, on both
-architectures.
+**On x64 that check could not see v0.5.0's new field** (above), so
+`SpecbleachEngineTests` pins the layout field by field, by value, and also
+pins the LAST field's offset and shows the library reading it: a nonzero
+`ReductionBlend` changes the output, and zero reproduces the default engine
+bit for bit. The engine sets `ReductionBlend` to 0, which upstream documents
+as bit-identical to the previous behaviour.
+
+**What v0.5.0 changes that an operator could hear, before NR4 is ever
+offered:** the masking relief veto now requires either live masker evidence or
+the model's temporal persistence claim, with a capped relief ceiling
+(`f63b64b6`, CHANGELOG 0.5.0). Whenever `masking_depth` is above 0 (its default
+is 0.5) this is likely audible. NR4 is not selectable yet, so it needs a listen
+before it is.
 
 **To bump it:** take the new tag into `third_party/libspecbleach/` as
 `VENDORED-libspecbleach.md` describes, re-read `include/specbleach_denoiser.h`

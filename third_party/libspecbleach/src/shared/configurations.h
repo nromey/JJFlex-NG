@@ -299,6 +299,30 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #define BM3D_DEFAULT_H_PARAMETER NLM_DEFAULT_H_PARAMETER
 #define BM3D_MAX_H_PARAMETER NLM_MAX_H_PARAMETER
 
+// Neighborhood weighting ("reduction blend"): the gain statistic of each bin
+// is partly replaced by a separable neighborhood average of the power frames
+// (time radius in hops, symmetric Hann kernel on both axes). Wider kernels
+// trade single-bin spectral precision for band-wide gating behavior, which
+// suppresses musical noise at the cost of residual gaps after loud sections.
+// The future side of the time axis is clamped to the common 2D look-ahead;
+// in the causal low-latency mode only the current frame is available
+// (frequency-only degradations, no extra latency).
+#define REDUCTION_BLEND_MAX 1.0F
+#define NEIGHBOR_KERNEL_TAPS 5U // odd: center + halo each side
+#define NEIGHBOR_KERNEL_HALO ((NEIGHBOR_KERNEL_TAPS - 1U) / 2U)
+// Erb-scaled frequency halo: radius grows with center frequency so the
+// averaging half-width tracks (half of) the critical band, i.e. narrow
+// where hearing is fine-grained and wide where it is not. Clamped so the
+// kernel stays a local neighborhood at both extremes.
+#define NEIGHBOR_FREQ_HALO_MIN 2U
+#define NEIGHBOR_FREQ_HALO_MAX 8U
+#define NEIGHBOR_ERB_ROOT_HZ (24.7F)
+#define NEIGHBOR_ERB_PER_KHZ (4.37F)
+#define NEIGHBOR_ERB_HALO_SHARE (0.5F)
+// Symmetric Hann shaped kernel, sums to 1.0 (shared by both axes)
+#define NEIGHBOR_KERNEL_W                                                      \
+  { 0.0625F, 0.25F, 0.375F, 0.25F, 0.0625F }
+
 // Must be >= search_time_past + search_time_future + patch_size for NLM caching
 // Using power-of-two (64U) for efficient modulo wrap-around and future headroom
 #define DELAY_BUFFER_FRAMES 64U
@@ -332,7 +356,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #define CRITICAL_BANDS_TYPE BARK_SCALE
 #define GAIN_ESTIMATION_TYPE WIENER
 
-// Masking Veto defaults
+// Masking decomposition: the estimator's temporal layer (forward masking
+// persistence + backward masking off the lookahead frame, integrated by
+// power-law with the frequency threshold) owns ALL threshold dynamics.
+// Use false only to benchmark the frame-local (frequency-only) model.
 #define USE_TEMPORAL_MASKING_DEFAULT true
 
 // Absolute hearing thresholds
@@ -363,22 +390,52 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 // Temporal Masking Constants (seconds; the _SEC suffix is load-bearing:
 // hop_sec is seconds, so decays are expf(-hop_sec / tau_sec))
 // Frequency-dependent forward masking (Low: 100ms, High: 25ms)
-#define FORWARD_MASKING_TAU_LOW_SEC (0.100F)  // 100ms decay for low frequencies
-#define FORWARD_MASKING_TAU_HIGH_SEC (0.025F) // 25ms decay for high frequencies
+#define FORWARD_MASKING_TAU_LOW_SEC (0.070F)  // 70ms decay for low frequencies
+#define FORWARD_MASKING_TAU_HIGH_SEC (0.018F) // 18ms decay for high frequencies
 #define BACKWARD_MASKING_TAU_SEC (0.010F)     // 10ms decay for pre-masking
 
 // Schroeder Slope Adaptation Constants
 #define S_LEVEL_REF_DB 40.0F // Reference level for slope adaptation (dB SPL)
 #define S_SLOPE_FACTOR 0.2F  // Slope broadening factor per dB
 
-// Veto Parameters
-#define MASKING_VETO_SMOOTHING 0.5F  // Stabilization alpha for clean signal
-#define MASKING_VETO_NMR_RANGE 20.0F // NMR range for protection mapping (dB)
+// Veto Parameters (psychoacoustic audibility floor: depth-lerped relief stops
+// suppression where the residual would fall below the masking threshold —
+// deeper carving there is imperceptible and only breeds musical noise)
+#define MASKING_VETO_USE_ABSOLUTE_THRESHOLD (true)
+#define MASKING_VETO_SMOOTHING 0.5F // Stabilization alpha for clean signal
 #define MASKING_VETO_NOISE_GATE                                                \
   1.5F // Noise floor multiplier for clean signal estimation (gates noise
        // variance)
-#define MASKING_VETO_SNR_THRESHOLD                                             \
-  3.0F // ~5dB SNR local bin-level threshold for full protection
+#define MASKING_VETO_FLOOR_SMOOTH_SEC                                          \
+  (0.025F) // Mapper regularization, not psychoacoustics: symmetric one-pole
+           // stabilizing the audibility floor target against per-frame
+           // masker/lookahead fluctuations (musical noise). Psychoacoustic
+           // persistence in time belongs to the model's temporal layer.
+// No temporal attack/release here: the floor reports the masking threshold
+// as the model computes it, and the model's temporal masking layer (see
+// USE_TEMPORAL_MASKING_DEFAULT) carries all threshold persistence.
+#define MASKING_VETO_RELIEF_CEILING                                            \
+  (0.30F) // Maximum relief under a live or incoming masker: suppression
+          // never drops below ~-10dB. The masking model shapes the NMR
+          // mapping, it never overrides the reduction the user asked for
+          // (the legacy veto anchored at alpha = 1.0, never gain = 1.0)
+#define MASKING_VETO_PERSISTENCE_RELIEF_CEILING                                \
+  (0.30F) // Maximum relief held ONLY by the temporal claim (no live or
+          // incoming masker this frame): a weak persistence floor keeps
+          // low-level gap detail inaudible-but-present while the claim
+          // decays per the model's forward/backward law. The floors are
+          // tared equal so gap-tail relief is never outrun by live relief
+#define MASKING_VETO_RELIEF_RANGE_DB                                           \
+  (20.0F) // Audible-noise fadeout: relief fades to zero over this NMR span
+#define MASKING_VETO_MASKER_MIN_RATIO                                          \
+  (2.0F) // Relief prerequisite: estimated-masker energy must exceed the
+         // band noise estimate (biased noise estimators otherwise leave a
+         // phantom "masker" that keeps relief alive in noise-only sections)
+#define MASKING_VETO_PERSISTENCE_RATIO                                         \
+  (256.0F) // Persistence relief needs stronger evidence than a live masker:
+           // the model claims masking from this band's own recent/incoming
+           // maskers only, and relief held on that claim alone must fire well
+           // clear of the noise-estimator bias margin
 
 /* --------------------------------------------------------------------- */
 /* 7. Gain smoothing envelopes and runtime smoothing-mode crossfade.      */
@@ -409,7 +466,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 // get up to GAIN_KNEE_DECAY_BOOST extra knee width once the decay evidence
 // reaches GAIN_KNEE_DECAY_RANGE, forgiving weak component tails instead of
 // cutting them. Steady or rising bins keep the base knee.
-#define GAIN_KNEE_DECAY_BOOST (0.35F)
+#define GAIN_KNEE_DECAY_BOOST (0.30F)
 #define GAIN_KNEE_DECAY_RANGE (1.0F)
 
 // Pre-subtraction magnitude stabilization ("time smoothing of the signal
@@ -441,20 +498,5 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define SPECTRAL_EPSILON (1e-12F)
 #define MAX_SPECTRAL_CIRCULAR_BUFFER_LAYERS 8
-
-/* --------------------------------------------------------------------- */
-/* Compile-time assertions for configuration validity                     */
-/* --------------------------------------------------------------------- */
-_Static_assert(HANN_WINDOW >= 0 && HANN_WINDOW <= 3,
-               "HANN_WINDOW must be between 0 and 3");
-_Static_assert(HAMMING_WINDOW >= 0 && HAMMING_WINDOW <= 3,
-               "HAMMING_WINDOW must be between 0 and 3");
-_Static_assert(BLACKMAN_WINDOW >= 0 && BLACKMAN_WINDOW <= 3,
-               "BLACKMAN_WINDOW must be between 0 and 3");
-_Static_assert(VORBIS_WINDOW >= 0 && VORBIS_WINDOW <= 3,
-               "VORBIS_WINDOW must be between 0 and 3");
-
-// Additional C17 compile-time validations
-_Static_assert(sizeof(uint32_t) == 4, "uint32_t must be exactly 32 bits");
 
 #endif // SPECBLEACH_CONFIGURATIONS_H

@@ -181,9 +181,12 @@ typedef struct SpecbleachDenoiserParameters {
   SpecbleachNoiseEstimationMethod noise_estimation_method;
 
   /**
-   * Masking veto/protection depth (0.0 - 1.0): depth of signal energy
-   * preservation. Applies to both smoothing modes. Values outside the range
-   * are clamped.
+   * Masking audibility floor depth (0.0 - 1.0): how far suppression is
+   * relieved where the denoised residual would fall below the psychoacoustic
+   * masking threshold. 0.0 disables the veto; 1.0 applies the full relief,
+   * which is capped at a fixed ceiling so reduction is reduced but never
+   * fully disabled in masked bands. Applies to both smoothing modes. Values
+   * outside the range are clamped.
    */
   float masking_depth;
 
@@ -249,6 +252,17 @@ typedef struct SpecbleachDenoiserParameters {
    * 1.0 shift threshold higher (more reduction) at tonal bins.
    */
   float tonal_noise_profile_scale;
+
+  /**
+   * Normalized neighborhood weighting of the reduction decision (0.0 to
+   * 1.0, 0.0 = fully enforced per-bin gains). Higher values let the
+   * statistic each bin's gain is computed from borrow energy from its
+   * time-frequency neighborhood (past/future frames and neighboring bins),
+   * trading single-bin precision for band-wide gating behavior: fewer
+   * musical artifacts, at the cost of short residual bursts after loud
+   * sections. Values outside the range are clamped.
+   */
+  float reduction_blend;
 } SpecbleachDenoiserParameters;
 
 /**
