@@ -28,9 +28,10 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
   (exactly the tag `v1.0.0-rc1`, a GitHub prerelease; x64 built here 2026-12-21)
 - **NVDA controller client 2.0, from the NVDA 2026.2 release archive** (not
   built here — downloaded; see its section below for the hashes)
-- **DeepFilterNet v0.5.6, pinned at tag commit `978576aa8400552a4ce9730838c635aa30db5e61`**,
-  C API only, plus the upstream `DeepFilterNet3_onnx.tar.gz` model from the
-  same commit. No version string of its own; see its section for the hashes
+- **DeepFilterNet, main pinned at `7b14b895fe7fc42cab72b4a4c1e49c982bd6404b`**
+  (x64 built here 2026-12-21; the x86 DLL is still v0.5.6, `978576aa`), C API
+  only, plus the upstream `DeepFilterNet3_onnx.tar.gz` model, byte-identical at
+  both commits. No version string of its own; see its section for the hashes
 - **libspecbleach v0.5.0, pinned at tag commit `5ab0e067f3a56bdb63371909e8284781f493668d`**
   (`specbleach.dll`, NR4, x64 built here 2026-12-21; the x86 DLL is still
   v0.4.1), from the vendored source in `third_party/libspecbleach/`. Its string
@@ -911,16 +912,24 @@ Four files, identical layout in both architecture folders:
   `LICENSE-MIT` and `LICENSE-APACHE`, renamed so they plainly belong to this
   library. The code is MIT OR Apache-2.0 at our option.
 
-**Pinned at tag `v0.5.6`, commit `978576aa8400552a4ce9730838c635aa30db5e61`
-(2023-08-31)**, the newest release tag and the one carrying the final
-DeepFilterNet3 model (`models: Update final DeepFilterNet3 model`, `84d57ec`,
-2023-05-23). Upstream's `main` is 89 commits past the tag and its C API differs:
-`df_create` there takes a third `log_level` argument and log-message functions
-exist. **Do not take the binding from `main` or from any other project's copy of
-the header.** The binding in `JJFlexWpf/DeepFilterNet3Engine.cs` is written from
-`libDF/src/capi.rs` at this tag:
+**Pinned at `main`, commit `7b14b895fe7fc42cab72b4a4c1e49c982bd6404b`
+(2026-11-06), from 2026-12-21** (x64; the x86 DLL is still the v0.5.6 build).
+Ruled by Noel that day: libraries built from source take the current repository
+build (*"we need to take all new versions"*), although the native audit advised
+holding v0.5.6. `main` is 90 commits past the tag `v0.5.6` (`978576aa`,
+2023-08-31); the only commit after 2024-10-17 is `7b14b895` itself, a README
+change. The model archive is byte-identical at the tag and at this commit (git
+blob `1c4f4ffe`), so `DeepFilterNet3Engine.ModelSha256` is unchanged.
+**The C API changed, and the binding with it:** `df_create` takes a third
+`log_level` argument, and `df_next_log_msg` and `df_free_log_msg` exist. **Do
+not take the binding from any other project's copy of the header.** The binding
+in `JJFlexWpf/DeepFilterNet3Engine.cs` is written from `libDF/src/capi.rs` at
+this commit:
 
-- `df_create(const char *path, float atten_lim)` returns the state pointer
+- `df_create(const char *path, float atten_lim, const char *log_level)` returns
+  the state pointer. The engine passes NULL for `log_level`, which upstream maps
+  to no logger; a two-argument call would leave the third register undefined,
+  and the library reads any non-null value there as a C string
 - `df_get_frame_length(state)` returns `size_t` (480 for this model)
 - `df_set_atten_lim(state, float db)`, `df_set_post_filter_beta(state, float beta)`
 - `df_process_frame(state, float *in, float *out)` returns the frame's local SNR in dB; mono, floats in [-1, 1]
@@ -932,7 +941,7 @@ reach.** The `capi` feature does switch on `default-model`, which
 `include_bytes!` the archive into `DfParams::default()`, but the C API never
 calls that: `df_create` always does `CStr::from_ptr(path)` then
 `DfParams::new(path)`. **A NULL path is undefined behaviour, not "use the
-default"**, at this tag and on `main` alike. And because nothing reachable calls
+default"**, at v0.5.6 and at this commit alike. And because nothing reachable calls
 `default()`, the linker drops the embedded copy: searching the built DLL for the
 archive's bytes finds nothing (checked 2026-10-17). So the archive ships beside
 the DLL and the engine passes its path.
@@ -944,13 +953,69 @@ before it calls `df_create` at all. **When you bump the pin, update
 `DeepFilterNet3Engine.ModelSha256` in the same change**, or the engine will
 correctly refuse the new model and DeepFilterNet3 will be unavailable.
 
-**Exact build, as run 2026-10-17** with `rustc 1.98.0 (88d9e12ae 2026-08-18)`
-and `cargo 1.98.0`:
+**What changed in behaviour at this commit, for a listen before the engine is
+ever offered** (read from `libDF/src/capi.rs` and `libDF/src/tract.rs`; nothing
+upstream was edited). At v0.5.6 `df_create` used `RuntimeParams::default_with_ch(1)`
+with only the attenuation limit set. At `main` it hard-codes, from two
+2024-10-17 commits by an outside contributor (`8c2a464b` "Fixed rust capi
+RuntimeParams default value", `d375b2d8` "channel"):
+
+- `min_db_thresh` -15 (the library default, used at v0.5.6, is -10): a frame
+  whose local SNR is below this is treated as noise only and gets a zero mask.
+  So frames between -15 and -10 dB that v0.5.6 zeroed are now processed.
+- `max_db_erb_thresh` 35 (default 30): above it a frame is treated as clean
+  speech and left unprocessed. Frames between 30 and 35 dB are now processed.
+- `max_db_df_thresh` 35 (default 20): above it only the first (ERB) stage runs
+  and the deep-filter stage is skipped. Frames between 20 and 35 dB now get
+  both stages; at v0.5.6 they got the first stage only.
+- `with_post_filter(0.0)`: the post filter's beta becomes 0 (default 0.02) and
+  the filter stays off, as it was by default. Our engine sets the beta itself
+  through `df_set_post_filter_beta`, so this changes nothing we use.
+- `ReduceMask::MAX` (default `MEAN`): how the mask is reduced ACROSS
+  channels. The engine runs one channel per instance, so I infer it makes no
+  difference here; not measured.
+- Not in `df_create` but in `tract.rs` at this commit: a run of quiet input
+  (RMS under 1e-7) is now zeroed only after more than five consecutive quiet
+  frames, where v0.5.6 zeroed the first one.
+
+The ONNX engine moves from `tract` 0.19.16 to 0.21.4.
+
+**Exact build, as run 2026-12-21** with `rustc 1.100.1 (20ddd0171 2026-11-25)`
+and `cargo 1.100.1`, x64 only, from a fresh clone at
+`C:\dev\fourthree-native\deepfilternet` with `CARGO_TARGET_DIR` outside it:
+
+```bash
+git clone https://github.com/Rikorose/DeepFilterNet.git deepfilternet
+cd deepfilternet
+git checkout 7b14b895fe7fc42cab72b4a4c1e49c982bd6404b   # <-- the pin; update this line AND the SHA above when you bump it
+# Upstream's Cargo.lock at this commit is out of step with a workspace member
+# (the GUI demo's dependencies), so --locked refuses it. Let cargo re-resolve
+# the lock minimally (no --locked, once), then build --locked against that:
+cargo tree -p deep_filter --no-default-features --features capi --target x86_64-pc-windows-msvc > /dev/null
+export CARGO_TARGET_DIR=../build/deepfilternet-target
+RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=C:\\Users\\<you>\\.cargo=/cargo --remap-path-prefix=C:\\path\\to\\deepfilternet=/deepfilternet" \
+  cargo rustc --profile release-lto --locked -p deep_filter --lib --crate-type cdylib \
+              --no-default-features --features capi --target x86_64-pc-windows-msvc
+git checkout -- Cargo.lock    # leave the clone as it was
+# Copy $CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release-lto/df.dll here AS deepfilter.dll.
+```
+
+**The Cargo.lock workaround below (`cargo update -p time --precise 0.3.36`) is
+no longer needed**: the lock at this commit already pins `time` 0.3.36. A
+different one is: the re-resolution above. Checked 2026-12-21: of the crates
+`deep_filter` with `capi` builds from, 166 resolve to exactly the versions the
+upstream lock names, and one differs, `proc-macro2` 1.0.81 to 1.0.107, a
+build-time crate for procedural macros that ships no code of its own. The
+re-resolved lock's SHA-256 was
+`964804BB37297E1E65E53D2CCA4D83D54936C93E23BB48656471C231B3A70358`.
+
+**History: the v0.5.6 build, as run 2026-10-17** with `rustc 1.98.0 (88d9e12ae 2026-08-18)`
+and `cargo 1.98.0` (the x86 DLL is still this build):
 
 ```bash
 git clone https://github.com/Rikorose/DeepFilterNet.git deepfilternet-build
 cd deepfilternet-build
-git checkout v0.5.6          # <-- the pinned tag; update this line AND the SHA above when you bump it
+git checkout v0.5.6          # <-- the tag of that build
 # The tag's Cargo.lock pins time 0.3.28, which no longer compiles on current
 # Rust (E0282 in time's format_description parser). time is only a BUILD
 # dependency here (liquid, used by tract-linalg's code generator), so this
@@ -969,8 +1034,10 @@ done
 
 Why each flag:
 
-- **`cargo rustc --crate-type cdylib`.** At the tag `libDF` declares no crate
-  type, so a plain `cargo build` makes only an `rlib`. Upstream's own C-API
+- **`cargo rustc --crate-type cdylib`.** At v0.5.6 `libDF` declared no crate
+  type, so a plain `cargo build` made only an `rlib`. At `main` it declares
+  `cdylib`, `rlib` and `staticlib`; `--crate-type cdylib` still builds the one
+  we ship and nothing else. Upstream's own C-API
   workflow (`.github/workflows/build_capi.yml`) uses `cargo-c`'s `cinstall`;
   this produces the same library without installing `cargo-c`.
 - **`--profile release-lto`** is the profile upstream's C-API workflow uses: fat
@@ -990,8 +1057,12 @@ Why each flag:
 
 **Record of what is shipped** (SHA-256):
 
-- `deepfilter.dll` x64: `4305FDE2109F60002E02DF3FEFC11F1E20FA99195E29FD2BD06940B45D54D51F`, 12,769,280 bytes
-- `deepfilter.dll` x86: `12278781334765ECF08A0F3530F24DDFE76D0513BD941DB84EDC94D4F2E7AA54`, 10,491,904 bytes
+- `deepfilter.dll` x64 (`main` 7b14b895, built 2026-12-21): `A2BBC46227D7B23F80814E8B5F3629D080958EBD06BD8909D2098E5E3C3ABC98`, 12,826,624 bytes, machine `0x8664`.
+  Imports `bcryptprimitives`, `bcrypt`, `ADVAPI32`, `kernel32`,
+  `api-ms-win-core-synch-l1-2-0` and `ntdll`; no C runtime DLL. No
+  user-profile or clone path inside (the remap works).
+- `deepfilter.dll` x86 (still v0.5.6): `12278781334765ECF08A0F3530F24DDFE76D0513BD941DB84EDC94D4F2E7AA54`, 10,491,904 bytes
+- The v0.5.6 x64 DLL it replaced: `4305FDE2109F60002E02DF3FEFC11F1E20FA99195E29FD2BD06940B45D54D51F`, 12,769,280 bytes
 - `DeepFilterNet3_onnx.tar.gz` (both folders): `C94D91F70911001C946E0FABB4AA9ADC37045F45A03B56008CB0C8244CB63616`, 7,983,136 bytes
 - `deepfilter.LICENSE-MIT.txt`: `24E6BB09C928AF8D8E56268082F87413247CE36B39DD5D33ADD2F9893968065E`
   with LF line endings, as upstream's git stores it
@@ -1009,36 +1080,41 @@ copy.
 one.** The crate never compiles its own version into the binary (searching for
 `0.5.6` finds nothing) and there is no Win32 version resource. Identify a copy by:
 
-- **Exports** (`dumpbin /exports`): exactly `df_create`, `df_free`,
-  `df_get_frame_length`, `df_process_frame`, `df_process_frame_raw`,
-  `df_set_atten_lim`, `df_set_post_filter_beta`. **The POSITIVE CONTROL is
-  `df_process_frame`**: every build of this API exports it, so a search that
-  finds it proves the search works. A copy that ALSO exports `df_next_log_msg`
-  was built from upstream `main`, not from this tag, and takes a different
-  `df_create`.
+- **Exports** (`dumpbin /exports`): at this pin exactly `df_create`,
+  `df_free`, `df_free_log_msg`, `df_get_frame_length`, `df_next_log_msg`,
+  `df_process_frame`, `df_process_frame_raw`, `df_set_atten_lim`,
+  `df_set_post_filter_beta`. **The POSITIVE CONTROL is `df_process_frame`**:
+  every build of this API exports it, so a search that finds it proves the
+  search works. **`df_next_log_msg` is what tells the two builds apart**: a copy
+  that exports it was built from `main` and takes the three-argument
+  `df_create`; the v0.5.6 build (the x86 DLL) exports the seven names without
+  the two log functions.
 - **The ONNX engine it links:** the binary names its `tract` crates by version;
-  `grep -a -o "tract-core-0\.[0-9.]*"` reads `tract-core-0.19.16` for this pin.
-  Upstream `main` uses tract 0.21.
+  `grep -a -o "tract-core-0\.[0-9.]*"` reads `tract-core-0.21.4` for this pin
+  (`tract-core-0.19.16` for v0.5.6).
 - **The SHA-256 above.**
 
-**The model's licence is NOT settled — confirm before any public release.**
-Upstream's `README.md`, section *License*, says: *"All code in this repository
-is dual-licensed under either: MIT License … Apache License, Version 2.0 … at
-your option."* It says **code**. The model archives sit in the same repository
-under `models/`, and there is **no separate licence file for them**: none in
-`models/`, none inside `DeepFilterNet3_onnx.tar.gz` (its four entries are
-`enc.onnx`, `erb_dec.onnx`, `df_dec.onnx` and `config.ini`), and no licence
-statement in `config.ini`. Read 2026-10-17 at the pinned commit. The natural
-reading is that the repository's dual licence covers the trained weights too,
-but that is an inference, not a statement upstream has made, and the weights
-were trained on third-party speech and noise corpora whose own terms nobody has
-checked here. **Ask the author, or get a short legal read, before this ships in
-a public release.**
+**The model's licence: upstream has now said it covers the weights; the
+training corpora are still unchecked.** At `7b14b895` (2026-11-06, a README-only
+commit) upstream's `README.md`, section *License*, reads: *"All code and model
+weights in this repository are dual-licensed under either: MIT License …
+Apache License, Version 2.0 … at your option."* Until that commit it said
+**code** only (read 2026-10-17 at v0.5.6), and this paragraph called the
+model's licence not settled. The model archive we ship is byte-identical to the
+one in `models/` at that commit (git blob `1c4f4ffe`), so the statement covers
+exactly the weights we ship, on the plain reading of "in this repository".
+There is still no separate licence file for the models: none in `models/`, none
+inside `DeepFilterNet3_onnx.tar.gz` (its four entries are `enc.onnx`,
+`erb_dec.onnx`, `df_dec.onnx` and `config.ini`), and none in `config.ini`.
+**What the clarification does not answer** is the second concern this paragraph
+raised: the weights were trained on third-party speech and noise corpora, and
+nobody has checked their terms here. That question stands before a public
+release.
 
-**To bump it:** check out the new tag, record its full SHA here, re-read
+**To bump it:** check out the new pin, record its full SHA here, re-read
 `libDF/src/capi.rs` against the binding list above (the signatures moved
-between this tag and `main`), rebuild both targets with the recipe, replace all
-four files in BOTH folders, update every hash in this section and
+between v0.5.6 and `main`), rebuild with the recipe, replace all
+four files, update every hash in this section and
 `DeepFilterNet3Engine.ModelSha256`, and run `DeepFilterNet3EngineTests`.
 
 ### libspecbleach (specbleach.dll) — NR4, built here from vendored source

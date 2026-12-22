@@ -22,9 +22,11 @@ namespace JJFlexWpf
     /// </para>
     /// <para>
     /// <b>The binary and the model are pinned</b>, and how they were built is in
-    /// <c>runtimes/win-x64/native/README.md</c>: upstream tag <c>v0.5.6</c>. At
-    /// that tag the C API needs a path to the model archive; there is no
-    /// embedded default reachable from C, so the archive ships beside the DLL.
+    /// <c>runtimes/win-x64/native/README.md</c>: upstream <c>main</c> at
+    /// <c>7b14b895</c> (the code is unchanged since 2024-10-17; the model is
+    /// byte-identical to tag <c>v0.5.6</c>'s). The C API needs a path to the
+    /// model archive; there is no embedded default reachable from C, so the
+    /// archive ships beside the DLL.
     /// </para>
     /// <para>
     /// <b>Why the model's hash is checked before anything is handed to the
@@ -56,7 +58,9 @@ namespace JJFlexWpf
 
         /// <summary>
         /// SHA-256 of <see cref="ModelFileName"/> at upstream tag v0.5.6
-        /// (<c>models/DeepFilterNet3_onnx.tar.gz</c>, 7,983,136 bytes). Bump with the pin.
+        /// (<c>models/DeepFilterNet3_onnx.tar.gz</c>, 7,983,136 bytes), and
+        /// byte-identical at the current pin, <c>main</c> at 7b14b895 (same git
+        /// blob, 1c4f4ffe). Bump with the pin.
         /// </summary>
         public const string ModelSha256 = "c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616";
 
@@ -314,15 +318,24 @@ namespace JJFlexWpf
         }
 
         /// <summary>
-        /// The C API at upstream tag v0.5.6, bound by name from one loaded
-        /// handle. Signatures from <c>libDF/src/capi.rs</c> at that tag;
+        /// The C API at upstream <c>main</c> 7b14b895, bound by name from one
+        /// loaded handle. Signatures from <c>libDF/src/capi.rs</c> at that commit;
         /// <c>extern "C"</c> is cdecl on x86. The float arrays are blittable,
         /// so the marshaller pins them and passes the pointer.
+        /// <para>
+        /// <b><c>df_create</c> takes THREE arguments here</b>, where v0.5.6 took
+        /// two: <c>(const char *path, float atten_lim, const char *log_level)</c>.
+        /// A two-argument binding against this DLL leaves the third register
+        /// undefined, and the library reads it as a C string whenever it is not
+        /// null. We pass null, which upstream maps to "no logger", so
+        /// <c>df_next_log_msg</c> and <c>df_free_log_msg</c> (new exports) are
+        /// not bound. A v0.5.6 DLL ignores the extra argument.
+        /// </para>
         /// </summary>
         private sealed class Api
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-            private delegate IntPtr CreateFn(IntPtr pathUtf8, float attenLim);
+            private delegate IntPtr CreateFn(IntPtr pathUtf8, float attenLim, IntPtr logLevelUtf8);
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
             private delegate UIntPtr GetFrameLengthFn(IntPtr st);
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -339,7 +352,8 @@ namespace JJFlexWpf
             private ProcessFrameFn _process = null!;
             private FreeFn _free = null!;
 
-            public IntPtr Create(IntPtr pathUtf8, float attenLim) => _create(pathUtf8, attenLim);
+            // No logger: a null log_level makes df_create skip DfLogger::build.
+            public IntPtr Create(IntPtr pathUtf8, float attenLim) => _create(pathUtf8, attenLim, IntPtr.Zero);
             public ulong GetFrameLength(IntPtr st) => _frame(st).ToUInt64();
             public void SetAttenLim(IntPtr st, float db) => _atten(st, db);
             public void SetPostFilterBeta(IntPtr st, float beta) => _beta(st, beta);
