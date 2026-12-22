@@ -52,6 +52,18 @@ public sealed class FirmwareCatalog
     }
 
     /// <summary>
+    /// The family an image's file name says it is for, or empty when it names
+    /// none (a renamed file): FlexRadio puts the family in the name, as in
+    /// "FLEX-6x00_v4.2.20.41343.ssdr".
+    /// </summary>
+    public static string FamilyOfImage(string? fileName)
+    {
+        foreach (string family in new[] { FamilyForModel("", isBigBend: true), FamilyForModel("", isBigBend: false) })
+            if (fileName?.Contains(family, StringComparison.OrdinalIgnoreCase) == true) return family;
+        return string.Empty;
+    }
+
+    /// <summary>
     /// Every model FlexLib's <c>ModelInfo</c> table marks
     /// <c>RadioPlatform.BigBend</c>, by name, except its DEFAULT entry (#1265).
     /// A list, not a call to <c>ModelInfo.GetModelInfoForModel</c>: that

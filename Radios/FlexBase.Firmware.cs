@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using JJFlexUpdater.Firmware;
 using Flex.Smoothlake.FlexLib;
 using JJTrace;
 using Radios.Speech;
@@ -122,6 +123,12 @@ namespace Radios
                 return check;
             }
 
+            if (WrongFirmwareFamily(path) is string wrongFamily)
+            {
+                check.BlockReason = wrongFamily;
+                return check;
+            }
+
             try
             {
                 var info = new System.IO.FileInfo(path);
@@ -197,6 +204,21 @@ namespace Radios
 
             check.CanProceed = true;
             return check;
+        }
+
+        /// <summary>
+        /// The refusal for an image whose file name says it is for another family
+        /// of radio than the connected one; null when it matches, or names no
+        /// family we know (4.3 step 2 repair 5). FlexLib checks neither, and what a
+        /// radio does with the other family's image has not been measured.
+        /// </summary>
+        private string WrongFirmwareFamily(string path)
+        {
+            string image = FirmwareCatalog.FamilyOfImage(Path.GetFileName(path));
+            string radio = FirmwareCatalog.FamilyForModel(RadioModel, RadioIsBigBend);
+            return image.Length == 0 || image == radio
+                ? null
+                : Lexicon.Get("settings.firmware.wrong_family", ("imageFamily", image), ("radioFamily", radio));
         }
 
         /// <summary>The firmware version the radio is currently running.</summary>
@@ -362,8 +384,8 @@ namespace Radios
         /// <see cref="GuardedOutcome.Refused"/> when the change-nothing hold
         /// declined it and has already said so, so the caller says nothing
         /// more (#486); <see cref="GuardedOutcome.Failed"/> otherwise,
-        /// including the SmartLink refusal and the attempt-in-progress refusal
-        /// below, which speak their own reason (the latter is kept in
+        /// including the SmartLink, wrong-family and attempt-in-progress refusals
+        /// below, which speak their own reason (the last two are kept in
         /// <see cref="LastFirmwareStartRefusal"/> for the caller's text).
         /// </returns>
         public GuardedOutcome BeginFirmwareUpdate(string path, out FirmwareAttempt attempt, Action<string> onTransferFault = null)
@@ -389,6 +411,18 @@ namespace Radios
                 Tracing.TraceLine("BeginFirmwareUpdate: refused, connection is over SmartLink",
                     TraceLevel.Error);
                 ScreenReaderOutput.Speak(why, VerbosityLevel.Critical, interrupt: true);
+                return GuardedOutcome.Failed;
+            }
+
+            // Asked again at the write: the radio can have changed since the
+            // preflight, which this public method does not depend on (repair 5).
+            if (WrongFirmwareFamily(path) is string wrongFamily)
+            {
+                Tracing.TraceLine($"BeginFirmwareUpdate: refused, {Path.GetFileName(path)} is for another family of radio than {RadioModel}",
+                    TraceLevel.Error);
+                LastFirmwareStartRefusal = wrongFamily;
+                ScreenReaderOutput.Speak(wrongFamily, VerbosityLevel.Critical, interrupt: true,
+                    subject: SpeechSubject.FirmwareSendWrongFamily);
                 return GuardedOutcome.Failed;
             }
 
@@ -566,7 +600,8 @@ namespace Radios
 
         /// <summary>
         /// The sentence said when the last <see cref="BeginFirmwareUpdate"/> was
-        /// refused because an attempt still held the radio; null otherwise.
+        /// refused because an attempt still held the radio, or the image is for
+        /// another family of radio; null otherwise.
         /// </summary>
         public string LastFirmwareStartRefusal { get; private set; }
 
@@ -793,8 +828,8 @@ namespace Radios
         /// The shape of a healthy update is: radio answers, radio disappears
         /// (this is the good sign, not a fault), radio reappears on a different
         /// version. Two failures are distinguishable and worth distinguishing:
-        /// never disappearing means the upload silently did nothing, and coming
-        /// back on the same version means it was rejected. Both are far more
+        /// never disappearing after a finished send means the radio did not take
+        /// it, and coming back on the same version means it was rejected. Both are far more
         /// useful than a timeout.
         ///
         /// Runs on a background task and survives the dialog that started it, so
@@ -833,6 +868,7 @@ namespace Radios
                 // The send, until its outcome has been taken; then null.
                 Task<FirmwareSendOutcome> send = attempt.Outcome;
                 bool waitingToLeave = true;
+                bool transferred = false;   // the send finished: every byte went
 
                 // The ONE place the send's outcome is taken (repair 4). True when
                 // it was proven not sent, and so the watch is over.
@@ -850,7 +886,8 @@ namespace Radios
                     }
                     // "Sent" only now the bytes have gone, and only while that
                     // is still news (before the radio has left).
-                    if (done.Result.Result == FirmwareSendResult.Transferred && waitingToLeave)
+                    transferred = done.Result.Result == FirmwareSendResult.Transferred;
+                    if (transferred && waitingToLeave)
                         Tell(FirmwareUpdatePhase.Sending, Lexicon.Get("settings.firmware.sending"));
                     return false;
                 }
@@ -911,8 +948,13 @@ namespace Radios
 
                     if (waitingToLeave)
                     {
+                        // With the send still pending, or broken off partway,
+                        // nothing here knows what reached the radio (repair 5).
+                        if (SendEndedTheWatch()) return;
                         Report(FirmwareUpdatePhase.TimedOut,
-                            Lexicon.Get("settings.firmware.never_restarted", ("previousVersion", previousVersion)),
+                            transferred
+                                ? Lexicon.Get("settings.firmware.never_restarted", ("previousVersion", previousVersion))
+                                : Lexicon.Get("settings.firmware.never_restarted_unknown"),
                             previousVersion, terminal: true);
                         return;
                     }

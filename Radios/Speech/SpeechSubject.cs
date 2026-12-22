@@ -1265,6 +1265,12 @@ namespace Radios.Speech
         public const string FirmwareSendAlreadyInProgress = "firmware-send-already-in-progress";
 
         /// <summary>
+        /// A firmware send was refused because the image is for another family
+        /// of radio (repair 5). True until the next send.
+        /// </summary>
+        public const string FirmwareSendWrongFamily = "firmware-send-wrong-family";
+
+        /// <summary>
         /// <see cref="NetworkTestResultNotShown"/> for one Settings window
         /// (#1355, repair 1 of batch 36's words): that window's close takes
         /// back its own notice still waiting for the reader, and nothing any

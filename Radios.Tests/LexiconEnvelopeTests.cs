@@ -4880,6 +4880,12 @@ namespace Radios.Tests
                 // progress line before the send's replies are in. WORDING PLACEHOLDERS.
                 "settings.firmware.already_in_progress",
                 "settings.firmware.being_sent",
+                // Repair 5: an image for another family of radio, a watch that gave
+                // up not knowing what arrived, and the reworded transfer failure.
+                // WORDING PLACEHOLDERS.
+                "settings.firmware.wrong_family",
+                "settings.firmware.never_restarted_unknown",
+                "settings.firmware.transfer_fault",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
@@ -4997,7 +5003,9 @@ namespace Radios.Tests
             // Batch 36's approved words (2026-12-20, J5) left the count unchanged:
             // the reworded keys were already classified and the two new keys are
             // classified from the start.
-            Assert.Equal(2955, unclassified);
+            // One fewer (2955 to 2954): FlexLib 4.3.19 track B repair 5 reworded
+            // and classified settings.firmware.transfer_fault.
+            Assert.Equal(2954, unclassified);
             Assert.All(classified, key =>
                 Assert.True(key.StartsWith("facts.", StringComparison.Ordinal)
                             || Array.IndexOf(classifiedOutsideFacts, key) >= 0,

@@ -16,7 +16,7 @@ namespace Radios.Tests;
 /// <summary>
 /// How a firmware send that fails is reported: what is said, what the
 /// Settings line ends on, and whether the restart watch goes on (4.3 step 2
-/// repairs 1 to 4).
+/// repairs 1 to 5).
 /// </summary>
 /// <remarks>
 /// <para><b>Repair 1.</b> FlexLib 4.3.19 moved <c>Radio.SendUpdateFile</c>'s
@@ -31,8 +31,8 @@ namespace Radios.Tests;
 /// nothing. Now a failure before any of the image could reach the radio is
 /// said in its own words (<c>settings.firmware.not_sent</c>), ends the watch at
 /// once with that sentence as its last line, and is not handed to
-/// <c>onTransferFault</c>; a failure during the transfer keeps the old words
-/// and the watch, because what the radio did is uncertain.</para>
+/// <c>onTransferFault</c>; a failure during the transfer has its own words
+/// and keeps the watch, because what the radio did is uncertain.</para>
 /// <para><b>Repair 3.</b> Codex's recheck of repair 2: nothing stopped a
 /// second send while the first lived, and the two shared one restart
 /// exemption, one settle and one progress line, so a second send refused on
@@ -48,6 +48,10 @@ namespace Radios.Tests;
 /// first line was thrown away. Now a radio is free only when the send has
 /// settled and its watch has ended or never started, letting go is the last
 /// thing either does, and one place takes the send's outcome.</para>
+/// <para><b>Repair 5.</b> Codex's recheck of repair 4: an image for the other
+/// family of radio could be sent, and a send pending or broken off partway was
+/// said to have changed nothing. The first is refused before any file command;
+/// the second is said as not known.</para>
 /// <para>Every case runs the real <c>BeginFirmwareUpdate</c> and the real
 /// watcher over the vendored Radio and its fake command transport, answering
 /// commands by sequence as a radio does. What is said is read from the
@@ -104,6 +108,8 @@ public sealed class FirmwareSendFailureTests : IDisposable
     private static string SendingWords => Lexicon.Get("settings.firmware.sending");
     private static string BeingSentWords => Lexicon.Get("settings.firmware.being_sent");
     private static string AlreadyInProgressWords => Lexicon.Get("settings.firmware.already_in_progress");
+    private static string NeverRestartedWords => Lexicon.Get("settings.firmware.never_restarted", ("previousVersion", PreviousVersion));
+    private static string NeverRestartedUnknownWords => Lexicon.Get("settings.firmware.never_restarted_unknown");
     private static string NotSentWords(string detail) => Lexicon.Get("settings.firmware.not_sent", ("detail", detail));
 
     /// <summary>A rig the send is allowed from: connected, over the LAN, no hold.</summary>
@@ -359,7 +365,7 @@ public sealed class FirmwareSendFailureTests : IDisposable
     /// <summary>
     /// The transfer itself fails once the radio has named its upload port
     /// (FlexLib wraps the cause in an IOException): what the radio did is
-    /// uncertain, so the old words are said, the dialog's fault text is fed, and
+    /// uncertain, so it is said as that, the dialog's fault text is fed, and
     /// the watch carries on. Settled through the real settle with the task
     /// faulted as FlexLib faults it, because reaching it for real needs the
     /// upload connection.
@@ -691,6 +697,9 @@ public sealed class FirmwareSendFailureTests : IDisposable
             using var watch = Watch.Start(f.Rig, attempt);
             Assert.True(watch.Task.Wait(Promptly), "the watch did not give up");
             Assert.Equal(new[] { FlexBase.FirmwareUpdatePhase.Sending, FlexBase.FirmwareUpdatePhase.TimedOut }, watch.Phases);
+            // The send may still go on, so nothing is promised (repair 5).
+            Assert.Equal(NeverRestartedUnknownWords, watch.LastMessage);
+            Assert.DoesNotContain(NeverRestartedWords, Said());
             AssertHeld(f);
 
             f.Vendor.Reply(filename, RadioRefusal, "after the watch");
@@ -881,6 +890,113 @@ public sealed class FirmwareSendFailureTests : IDisposable
         int line = send.IndexOf("SetupFirmwareFileText.Text = p.Message;", StringComparison.Ordinal);
         Assert.True(faultGate >= 0 && fault > faultGate && fault < watch, "a fault for a radio no longer shown is written");
         Assert.True(lineGate > watch && line > lineGate, "a line for a radio no longer shown is written");
+    }
+
+    // ---- Repair 5: the right radio, and nothing promised that is not known ----
+
+    /// <summary>
+    /// A radio that never restarts: "nothing has been damaged" only when the
+    /// send is known to have finished. One that broke off partway may have
+    /// delivered anything. (A send still pending is in
+    /// <see cref="A_send_that_settles_after_its_watch_timed_out_frees_the_radio_then"/>.)
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_watch_that_gives_up_says_only_what_the_send_proved(bool finished)
+    {
+        TimeSpan was = FlexBase.FirmwareWatchMaxWaitToLeave;
+        FlexBase.FirmwareWatchMaxWaitToLeave = TimeSpan.Zero;
+        try
+        {
+            using var f = NewRig();
+            Assert.True(FlexBase.TryAdmitFirmwareAttempt(f.Vendor.Radio, out var attempt));
+            Task transfer = finished ? Task.CompletedTask : Task.FromException(
+                new IOException("The firmware file transfer to the radio failed", new SocketException((int)SocketError.ConnectionReset)));
+            attempt.Outcome = Task.FromResult(f.Rig.settleFirmwareSend(f.Vendor.Radio, attempt, transfer, null!));
+
+            using var watch = Watch.Start(f.Rig, attempt);
+            Assert.True(watch.Task.Wait(Promptly), "the watch did not give up");
+
+            string expected = finished ? NeverRestartedWords : NeverRestartedUnknownWords;
+            Assert.Equal(FlexBase.FirmwareUpdatePhase.TimedOut, watch.Phases.Last());
+            Assert.Equal(expected, watch.LastMessage);
+            Assert.Equal(1, Said().Count(s => s == expected));
+            Assert.DoesNotContain(finished ? NeverRestartedUnknownWords : NeverRestartedWords, Said());
+        }
+        finally { FlexBase.FirmwareWatchMaxWaitToLeave = was; }
+    }
+
+    /// <summary>
+    /// An image whose name says it is for the other family of radio is refused
+    /// by the preflight, and again at the write, said once, with no file command
+    /// sent and the radio left free. The right family, and a name that says
+    /// none, go ahead.
+    /// </summary>
+    [Theory]
+    [InlineData("FLEX-6300", "FLEX-9600_v4.3.19.1.ssdr", "FLEX-9600", "FLEX-6x00")]
+    [InlineData("FLEX-8600", "flex-6X00_v4.3.19.1.ssdr", "FLEX-6x00", "FLEX-9600")]
+    [InlineData("FLEX-6300", "FLEX-6x00_v4.3.19.1.ssdr", null, null)]
+    [InlineData("FLEX-8600", "FLEX-9600_v4.3.19.1.ssdr", null, null)]
+    [InlineData("FLEX-6300", "renamed.ssdr", null, null)]
+    [InlineData("FLEX-8600", "renamed.ssdr", null, null)]
+    public void An_image_for_another_family_of_radio_is_never_sent(string model, string name, string? imageFamily, string? radioFamily)
+    {
+        using var f = NewRig();
+        typeof(Radio).GetProperty(nameof(Radio.Model))!.GetSetMethod(nonPublic: true)!.Invoke(f.Vendor.Radio, new object[] { model });
+        string dir = Path.Combine(Path.GetTempPath(), "jjflex-family-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string image = Path.Combine(dir, name);
+            File.WriteAllBytes(image, new byte[] { 1, 2, 3, 4 });
+            var check = f.Rig.PreflightFirmwareUpdate(image);
+            var started = f.Rig.BeginFirmwareUpdate(image, out var attempt);
+
+            if (imageFamily == null)
+            {
+                Assert.True(check.CanProceed, check.BlockReason);
+                Assert.Equal(GuardedOutcome.Done, started);
+                SequenceOfCommand(f, "file filename " + name);
+                return;
+            }
+            string refusal = Lexicon.Get("settings.firmware.wrong_family", ("imageFamily", imageFamily), ("radioFamily", radioFamily!));
+            Assert.Contains(imageFamily, refusal);
+            Assert.Contains(radioFamily!, refusal);
+            Assert.False(check.CanProceed);
+            Assert.Equal(refusal, check.BlockReason);
+            Assert.Equal(GuardedOutcome.Failed, started);
+            Assert.Null(attempt);
+            Assert.Equal(refusal, f.Rig.LastFirmwareStartRefusal);
+            Assert.Equal(1, Said().Count(s => s == refusal));
+            Assert.DoesNotContain(f.Vendor.Transport.Commands, c => c.StartsWith("file ", StringComparison.Ordinal));
+            Assert.False(f.Rig.FirmwareUpdateInProgress, "a refused image holds the radio");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    /// <summary>
+    /// The dialog remembers which radio an image was chosen for, and drops it
+    /// once another is shown (pinned from source).
+    /// </summary>
+    [Fact]
+    public void The_settings_dialog_drops_an_image_chosen_for_another_radio()
+    {
+        string dialog = DialogSource("SettingsDialog.RadioSetup.cs");
+        string decides = SourceMember.CSharp(dialog, "private void UpdateSendFirmwareButton()");
+        int other = decides.IndexOf("!string.Equals(shown, _chosenFirmwareFor, StringComparison.OrdinalIgnoreCase)", StringComparison.Ordinal);
+        int dropped = decides.IndexOf("_chosenFirmwarePath = string.Empty;", StringComparison.Ordinal);
+        Assert.Contains("string shown = RadioIdentity(_rig);", decides);
+        Assert.Contains("shown.Length > 0", decides);
+        Assert.True(other >= 0 && dropped > other && decides.IndexOf("SetupSendFirmwareButton.IsEnabled =", StringComparison.Ordinal) > dropped,
+            "an image chosen for another radio is not dropped before Send is decided");
+
+        // The radio at the press, not the one shown when a download ends.
+        string get = SourceMember.CSharp(dialog, "private async void SetupGetFirmwareButton_Click(");
+        int captured = get.IndexOf("string chosenFor = RadioIdentity(_rig);", StringComparison.Ordinal);
+        Assert.True(captured >= 0 && captured < get.IndexOf("await ", StringComparison.Ordinal));
+        Assert.Contains("_chosenFirmwareFor = chosenFor;", get);
+        Assert.Contains("_chosenFirmwareFor = RadioIdentity(_rig);", SourceMember.CSharp(dialog, "private void SetupChooseFirmwareButton_Click("));
     }
 
     private static string DialogSource(string file) =>

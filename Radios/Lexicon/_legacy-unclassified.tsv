@@ -2228,7 +2228,6 @@ settings.firmware.never_restarted	5ec50c56d264e133
 settings.firmware.not_returned	feaf02f62c9a39df
 settings.firmware.restarting	61ac545b665f4a2d
 settings.firmware.sending	2e0d1e596e048314
-settings.firmware.transfer_fault	3441a182c2998d53
 settings.firmware.unknown_error	145226365b1fe12d
 settings.firmware.verified	92a3f0e45eff69e1
 settings.firmware.version_unchanged	a147716964d2717c

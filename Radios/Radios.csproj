@@ -70,6 +70,8 @@
     <ProjectReference Include="..\HamBands\HamBands.csproj" />
     <ProjectReference Include="..\JJPortaudio\JJPortaudio\JJPortaudio.csproj" />
     <ProjectReference Include="..\JJTrace\JJTrace.csproj" />
+    <!-- FirmwareCatalog's image family rule, asked before a firmware send. It references only JJTrace. -->
+    <ProjectReference Include="..\JJFlexUpdater\JJFlexUpdater.csproj" />
     <ProjectReference Include="..\MsgLib\MsgLib.csproj" />
     <ProjectReference Include="..\P-Opus-master\POpusCodec.csproj" />
     <ProjectReference Include="..\PortAudioSharp-src-0.19.3\PortAudioSharp\PortAudioSharp.csproj" />

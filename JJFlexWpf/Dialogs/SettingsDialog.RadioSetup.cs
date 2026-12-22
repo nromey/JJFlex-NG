@@ -719,6 +719,8 @@ namespace JJFlexWpf.Dialogs
         #region Step 3 — firmware
 
         private string _chosenFirmwarePath = string.Empty;
+        /// <summary>The serial of the radio the image was chosen for (repair 5).</summary>
+        private string _chosenFirmwareFor = string.Empty;
 
         /// <summary>The firmware attempt this dialog last started and shows; its callbacks alone write the line.</summary>
         private FlexBase.FirmwareAttempt? _firmwareAttempt;
@@ -741,11 +743,20 @@ namespace JJFlexWpf.Dialogs
         /// firmware attempt holds. The one place that decides it; also asked every
         /// second by the connection follow, so Send comes back whenever an attempt
         /// really ends, even one whose watch had already timed out or that an
-        /// earlier Settings window started (repair 4).
+        /// earlier Settings window started (repair 4). An image chosen for one
+        /// radio is dropped, and its line with it, once another is shown (repair
+        /// 5); no radio at all, as during a restart, is not another.
         /// </summary>
         private void UpdateSendFirmwareButton()
         {
             if (SetupSendFirmwareButton == null) return;
+            string shown = RadioIdentity(_rig);
+            if (_chosenFirmwarePath.Length > 0 && shown.Length > 0
+                && !string.Equals(shown, _chosenFirmwareFor, StringComparison.OrdinalIgnoreCase))
+            {
+                _chosenFirmwarePath = string.Empty;
+                SetupFirmwareFileText.Text = string.Empty;
+            }
             SetupSendFirmwareButton.IsEnabled = _rig != null && _rig.IsConnected && !_rig.IsWanConnection
                 && !string.IsNullOrEmpty(_chosenFirmwarePath) && !_rig.FirmwareUpdateInProgress;
         }
@@ -853,6 +864,7 @@ namespace JJFlexWpf.Dialogs
             }
 
             string model = _rig.RadioModel;
+            string chosenFor = RadioIdentity(_rig);
             SetupGetFirmwareButton.IsEnabled = false;
             SetupFirmwareFileText.Text = Lexicon.Get("settings.radio.firmware.looking");
             ScreenReaderOutput.Speak(Lexicon.Get("settings.radio.firmware.looking_spoken"),
@@ -953,6 +965,7 @@ namespace JJFlexWpf.Dialogs
                 }
 
                 _chosenFirmwarePath = path;
+                _chosenFirmwareFor = chosenFor;
                 var check = _rig.PreflightFirmwareUpdate(path, image.Sha256);
                 if (!check.CanProceed)
                 {
@@ -1009,6 +1022,7 @@ namespace JJFlexWpf.Dialogs
             }
 
             _chosenFirmwarePath = dlg.FileName;
+            _chosenFirmwareFor = RadioIdentity(_rig);
 
             // Run the preflight straight away rather than at send time. Hashing a
             // 60 MB image takes a moment, and finding out it is the wrong file is
@@ -1156,8 +1170,9 @@ namespace JJFlexWpf.Dialogs
             }
             else if (_rig.LastFirmwareStartRefusal != null)
             {
-                // An attempt still holds this radio: Begin has said so, and
-                // the line carries the same sentence (repair 3).
+                // An attempt still holds this radio, or the image is for another
+                // family of radio: Begin has said so, and the line carries the
+                // same sentence (repairs 3 and 5).
                 SetupFirmwareFileText.Text = _rig.LastFirmwareStartRefusal;
             }
             else
