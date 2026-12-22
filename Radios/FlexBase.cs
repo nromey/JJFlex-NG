@@ -1478,7 +1478,7 @@ namespace Radios
         /// this and FlexLib's own confirmation that an update is in progress
         /// (<see cref="RadioReportsUpdating"/>), and this is cleared on every
         /// path that ends without one: the transfer settling with FlexLib not
-        /// updating, the transfer faulting, the call throwing, the exempted
+        /// updating, the transfer faulting, the exempted
         /// restart itself, and the next <see cref="Connect"/>.</para>
         ///
         /// <para><b>Why this exists at all.</b> While the archive hung off
@@ -1497,13 +1497,6 @@ namespace Radios
         /// that attempt's own settle may clear it (4.3 step 2 repair 3).
         /// </summary>
         private long _firmwareUpdateSentFor;
-
-        /// <summary>
-        /// Completes when the last firmware transfer's outcome has been
-        /// settled against <see cref="_firmwareUpdateSent"/>. Tests await it;
-        /// nothing in production does.
-        /// </summary>
-        private Task _firmwareTransferSettled = Task.CompletedTask;
 
         /// <summary>
         /// FlexLib's own "this radio is updating" flag: <c>Radio.Updating</c>,

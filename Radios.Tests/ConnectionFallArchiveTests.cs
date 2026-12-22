@@ -493,11 +493,8 @@ namespace Radios.Tests
                 Assert.False(File.Exists(missing));
 
                 // The send is handed over (its task faults on the missing file)...
-                Assert.Equal(GuardedOutcome.Done, rig.BeginFirmwareUpdate(missing));
-                Task settled = (Task)typeof(FlexBase)
-                    .GetField("_firmwareTransferSettled", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(rig)!;
-                Assert.True(settled.Wait(TimeSpan.FromSeconds(10)), "the transfer never settled");
+                Assert.Equal(GuardedOutcome.Done, rig.BeginFirmwareUpdate(missing, out var attempt));
+                Assert.True(attempt.Outcome.Wait(TimeSpan.FromSeconds(10)), "the transfer never settled");
                 // ...but it is not updating, so the exemption is gone.
                 Assert.False(FlexBase.RadioReportsUpdating(radio));
                 Assert.False((bool)FirmwareSentField.GetValue(rig)!);

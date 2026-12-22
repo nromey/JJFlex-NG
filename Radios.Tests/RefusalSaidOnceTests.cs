@@ -112,7 +112,8 @@ public sealed class RefusalSaidOnceTests : IDisposable
         typeof(FlexBase).GetField("_IsConnected", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
             .SetValue(c.F.Rig, true);
         c.F.Rig.SetChangeNothingActive(true);
-        Assert.Equal(GuardedOutcome.Refused, c.F.Rig.BeginFirmwareUpdate(Path.Combine(Path.GetTempPath(), "no-such-image.ssdr")));
+        Assert.Equal(GuardedOutcome.Refused, c.F.Rig.BeginFirmwareUpdate(Path.Combine(Path.GetTempPath(), "no-such-image.ssdr"), out var attempt));
+        Assert.Null(attempt);
     }
 
     [Fact]
