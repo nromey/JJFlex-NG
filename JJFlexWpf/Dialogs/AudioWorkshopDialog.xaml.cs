@@ -190,8 +190,8 @@ public partial class AudioWorkshopDialog : JJFlexDialog
             "Opens the Check Your Audio tool, every way of checking how you sound. Alt+C does the same "
             + "anywhere in this window, and Control+J then Alt+C from anywhere in JJ Flexible.");
         JJFlexHelp.SetText(CloseButton,
-            "Closes the Audio Workshop, the same as its title bar. A check running in Check your "
-            + "audio carries on; Escape there stops it.");
+            "Closes the Audio Workshop, the same as its title bar. A check running in the Check Your Audio tool "
+            + "carries on; Escape there stops it.");
         BuildTxAudioTab();
         ApplyTxAudioTabOrder();
         BuildLiveMetersTab();

@@ -758,7 +758,7 @@ public static class KeyInventory
         // is an action. It opens Check your audio and never starts the check
         // (13:57). Keywords are the words an operator hunting "how do I sound"
         // would try, including the method names' own words.
-        new("Leader", "JJ key", "Ctrl+J, Alt+C", "Open the Check Your Audio tool — test your microphone, hear yourself, or record and play back. Opening it never keys the radio",
+        new("Leader", "JJ key", "Ctrl+J, Alt+C", "The Check Your Audio tool — test your microphone, hear yourself, or record and play back. Opening it never keys the radio",
             new[] { "check", "audio", "hear", "myself", "yourself", "sound", "microphone", "mic", "test",
                     "monitor", "record", "playback", "loopback", "off-air", "verdict", "level", "leader" },
             "Global", "Audio"),
