@@ -369,9 +369,17 @@ namespace JJFlexWpf
             if (final != null)
             {
                 int lastPeak = -1;
+                // The equaliser alternatives are for a band JJ Clarity could not usefully change, never after
+                // a peak refusal: the computer's equaliser acts before the peak stages, so a boost can raise the
+                // peaks the report has just called too high. The bands are judged independently, so one band's
+                // peak refusal withholds BOTH alternatives (Codex's 2026-12-15 words: the peak refusal stands
+                // alone; its check of the S1 round reproduced brightness withdrawn beside fullness at its most).
+                bool highPeak = PeakRefusal(true, final.Brightness, r.Prediction);
+                bool lowPeak = PeakRefusal(false, final.Fullness, null);
+                bool eqAlternatives = !highPeak && !lowPeak;
                 parts.Add(MainBand(high: true, final.Brightness, final.Proposed.High, r.Prediction, guarded));
-                if (PeakRefusal(true, final.Brightness, r.Prediction)) lastPeak = parts.Count - 1;
-                else if (final.Brightness is ClarityJudgement.AtTheRulesMost or ClarityJudgement.CannotLiftItMeasurably)
+                if (highPeak) lastPeak = parts.Count - 1;
+                else if (eqAlternatives && final.Brightness is ClarityJudgement.AtTheRulesMost or ClarityJudgement.CannotLiftItMeasurably)
                     parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.eq_alternative"));
                 if (final.Brightness == ClarityJudgement.Proposed && guarded)
                 {
@@ -381,8 +389,8 @@ namespace JJFlexWpf
                     if (r.Prediction is { } expect) parts.Add(ExpectSentence(expect));
                 }
                 parts.Add(MainBand(high: false, final.Fullness, final.Proposed.Low, null, guarded));
-                if (PeakRefusal(false, final.Fullness, null)) lastPeak = parts.Count - 1;
-                else if (final.Fullness == ClarityJudgement.AtTheRulesMost)
+                if (lowPeak) lastPeak = parts.Count - 1;
+                else if (eqAlternatives && final.Fullness == ClarityJudgement.AtTheRulesMost)
                     parts.Add(Lexicon.Get("audio.clarity_suggest.fullness.eq_alternative"));
                 if (final.Brightness == ClarityJudgement.RegionOutsidePassband || final.Fullness == ClarityJudgement.RegionOutsidePassband)
                     parts.Add(Lexicon.Get("audio.clarity_suggest.filter_new_take"));

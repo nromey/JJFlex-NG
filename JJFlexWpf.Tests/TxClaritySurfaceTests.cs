@@ -2160,6 +2160,50 @@ public sealed class TxClaritySurfaceTests
         Assert.Empty(report.Intersect(details));
     }
 
+    /// <summary>
+    /// A peak refusal in one band withholds the equaliser alternative in the other (#1495; Codex's check of the S1
+    /// round, 2026-12-21). The bands are judged independently, so brightness can be withdrawn on peaks while fullness
+    /// is at the rule's most; the computer's equaliser acts before the peak stages, so suggesting a boost straight
+    /// after "the peaks would go too far" is advice the report has just refuted. The same take with a cooler voice is
+    /// the positive control: brightness offered, fullness at its most, and there the fullness alternative IS said.
+    /// </summary>
+    [Fact]
+    public void A_peak_refusal_in_one_band_withholds_the_equaliser_alternative_in_the_other()
+    {
+        string fullnessAlternative = Said("audio.clarity_suggest.fullness.eq_alternative");
+        string brightnessAlternative = Said("audio.clarity_suggest.brightness.eq_alternative");
+        foreach (bool hot in new[] { false, true })
+        {
+            using var f = new FlowBench();
+            f.Current = HighAt(20, 50, lowMix: 60);
+            f.Chain = new TxNoiseSetup { Clarity = f.Current.Clone(), Limiter = TxLimiterSetup.ForNewSetup() };
+            f.Take = ShapedOffAirTake(f.Root, "USB", -3.5, -8, null);
+            f.Retained = hot ? HotHarmonicVoice(f.Chain, f.Current) : HarmonicVoice(4);
+            var o = f.Flow().Run(CancellationToken.None, null);
+            var final = o.Result.Guard!.Proposal;
+            var report = ClaritySuggestFlow.Report(o);
+            _out.WriteLine((hot ? "hot" : "control") + $": brightness {final.Brightness}, fullness {final.Fullness}, compressor on {o.CompressorOn}");
+            foreach (var line in report) _out.WriteLine("  " + line);
+            Assert.Equal(ClarityJudgement.AtTheRulesMost, final.Fullness);
+            Assert.False(o.CompressorOn);
+            Assert.DoesNotContain(brightnessAlternative, report);
+            if (hot)
+            {
+                Assert.Equal(ClarityJudgement.WithdrawnByPeakGuard, final.Brightness);
+                Assert.False(o.CanKeep);
+                string withdrawnOpening = Lexicon.Get("audio.clarity_suggest.brightness.withdrawn").Split('{')[0];
+                Assert.Contains(report, s => s.StartsWith(withdrawnOpening, StringComparison.Ordinal));
+                Assert.DoesNotContain(fullnessAlternative, report);
+            }
+            else
+            {
+                Assert.Equal(ClarityJudgement.Proposed, final.Brightness);
+                Assert.True(o.CanKeep);
+                Assert.Contains(fullnessAlternative, report);
+            }
+        }
+    }
+
     [Fact]
     public void With_clarity_on_the_pass_adds_to_what_is_set_and_keeping_does_not_say_it_switched_on()
     {
