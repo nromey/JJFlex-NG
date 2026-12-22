@@ -2,9 +2,11 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Threading.Tasks;
 using Flex.Smoothlake.FlexLib;
 using JJTrace;
+using Radios.Speech;
 
 namespace Radios
 {
@@ -320,13 +322,20 @@ namespace Radios
         /// </summary>
         /// <param name="path">Firmware image to send.</param>
         /// <param name="onTransferFault">
-        /// Called (on a worker thread) if the transfer task faults: the image is
-        /// missing, the radio refuses <c>file filename</c> or <c>file upload</c>,
-        /// the command never leaves this machine, the radio's upload port will not
-        /// parse, or the transfer itself fails (e.g. the radio resets the socket
-        /// mid-upload while entering update mode). The argument is the low-level
-        /// exception message. The announcement is spoken here either way; the
-        /// callback is for UI text.
+        /// Called (on a worker thread) if the transfer fails once the image may
+        /// have started to move: the upload connection or the copy itself fails
+        /// (e.g. the radio resets the socket mid-upload while entering update
+        /// mode), so whether the radio installed anything is uncertain and
+        /// discovery keeps watching. The argument is the low-level exception
+        /// message. The announcement is spoken here either way; the callback is
+        /// for UI text.
+        /// <para>NOT called for a send that failed before any of the image could
+        /// reach the radio (4.3 step 2 repair 2): the image is missing, the radio
+        /// refuses <c>file filename</c> or <c>file upload</c>, the command never
+        /// leaves this machine, or the radio's upload port will not parse. That is
+        /// said here in its own words, and reported as
+        /// <see cref="FirmwareSendResult.NotSent"/> through
+        /// <see cref="LastFirmwareSend"/> and the watcher, which ends at once.</para>
         /// </param>
         /// <returns>
         /// <see cref="GuardedOutcome.Done"/> if the transfer was started;
@@ -337,6 +346,7 @@ namespace Radios
         /// </returns>
         public GuardedOutcome BeginFirmwareUpdate(string path, Action<string> onTransferFault = null)
         {
+            _lastFirmwareSend = null;
             if (theRadio == null || !IsConnected)
             {
                 Tracing.TraceLine("BeginFirmwareUpdate: no radio connected", TraceLevel.Error);
@@ -380,25 +390,23 @@ namespace Radios
                 // refusing the file commands completed the task successfully and
                 // nothing was said. Pinned by FirmwareSendFailureTests.
                 //
-                // One continuation for EVERY outcome, not only a fault: a task
-                // that completes successfully is not evidence the radio installed
+                // One settle for EVERY outcome, not only a fault: a task that
+                // completes successfully is not evidence the radio installed
                 // anything, and each completion has to settle the exemption flag.
-                _firmwareTransferSettled = sending.SendUpdateFileOrThrow(path).ContinueWith(
-                    t =>
-                    {
-                        if (t.IsFaulted)
-                        {
-                            string detail = t.Exception?.GetBaseException().Message ?? Lexicon.Get("settings.firmware.unknown_error");
-                            Tracing.TraceLine($"BeginFirmwareUpdate: transfer task faulted: {detail}", TraceLevel.Error);
-                            ScreenReaderOutput.Speak(
-                                Lexicon.Get("settings.firmware.transfer_fault"),
-                                VerbosityLevel.Critical, true);
-                            try { onTransferFault?.Invoke(detail); }
-                            catch (Exception cbEx) { Tracing.TraceLine($"BeginFirmwareUpdate: fault callback threw: {cbEx.Message}", TraceLevel.Error); }
-                        }
-                        settleFirmwareExemption(sending, t.IsFaulted);
-                    },
-                    TaskScheduler.Default);
+                //
+                // A task that has ALREADY failed when it comes back (a missing
+                // image, a command refused on this machine) is settled here,
+                // before this returns, so the caller can see the send was refused
+                // before it says "sending" over the refusal (repair 2, Codex's
+                // finding 3). Anything still running is settled on the pool, never
+                // inline on whichever thread completes it (a radio reply arrives
+                // on the command reader).
+                Task transfer = sending.SendUpdateFileOrThrow(path);
+                Task<FirmwareSendOutcome> outcome = transfer.IsCompleted
+                    ? Task.FromResult(settleFirmwareSend(sending, transfer, onTransferFault))
+                    : transfer.ContinueWith(t => settleFirmwareSend(sending, t, onTransferFault), TaskScheduler.Default);
+                _lastFirmwareSend = outcome;
+                _firmwareTransferSettled = outcome;
                 return GuardedOutcome.Done;
             }
             catch (Exception ex)
@@ -407,6 +415,127 @@ namespace Radios
                 _firmwareUpdateSent = false;
                 Tracing.TraceLine($"BeginFirmwareUpdate: {ex.Message}", TraceLevel.Error);
                 return GuardedOutcome.Failed;
+            }
+        }
+
+        /// <summary>How a firmware send ended, as far as this machine can know.</summary>
+        public enum FirmwareSendResult
+        {
+            /// <summary>FlexLib finished the transfer. Discovery says whether the radio installed it.</summary>
+            Transferred,
+            /// <summary>Failed before any of the image could reach the radio: nothing changed on it.</summary>
+            NotSent,
+            /// <summary>Failed once the image may have started to move: what the radio did is uncertain.</summary>
+            TransferFailed,
+        }
+
+        /// <summary>The outcome of one firmware send.</summary>
+        public sealed class FirmwareSendOutcome
+        {
+            public FirmwareSendOutcome(FirmwareSendResult result, string detail, string sentence)
+            {
+                Result = result;
+                Detail = detail ?? string.Empty;
+                Sentence = sentence ?? string.Empty;
+            }
+            public FirmwareSendResult Result { get; }
+            /// <summary>The low-level reason, empty when nothing failed.</summary>
+            public string Detail { get; }
+            /// <summary>What was said for it, empty when nothing was.</summary>
+            public string Sentence { get; }
+        }
+
+        /// <summary>
+        /// Cleared first thing in every <see cref="BeginFirmwareUpdate"/>, so a
+        /// start that sends nothing leaves no outcome behind for a watcher to
+        /// mistake for its own.
+        /// </summary>
+        private Task<FirmwareSendOutcome> _lastFirmwareSend;
+
+        /// <summary>
+        /// The most recent firmware send's outcome, completing when it is
+        /// settled; null when the last <see cref="BeginFirmwareUpdate"/> did not
+        /// start a send. Read straight after a Done start, it is already
+        /// complete for a send refused on the spot.
+        /// </summary>
+        public Task<FirmwareSendOutcome> LastFirmwareSend => _lastFirmwareSend;
+
+        /// <summary>
+        /// The sentence already said for <paramref name="send"/> if it is known
+        /// to have failed before any of the image could reach the radio; null
+        /// while it is running or for any other outcome.
+        /// </summary>
+        public static string NotSentSentence(Task<FirmwareSendOutcome> send) =>
+            send != null && send.Status == TaskStatus.RanToCompletion
+                && send.Result?.Result == FirmwareSendResult.NotSent
+                ? send.Result.Sentence
+                : null;
+
+        /// <summary>FlexLib's own message for a radio that names no usable upload port, thrown before the transfer.</summary>
+        internal const string FlexLibNoUploadPortMessage = "Radio did not return a usable upload port";
+
+        /// <summary>
+        /// True when <paramref name="thrown"/> is one FlexLib's
+        /// <c>SendUpdateFileOrThrow</c> raises BEFORE it sets its updating flag
+        /// and opens the upload connection, so none of the image can have
+        /// reached the radio. Anything not recognised counts as uncertain: a
+        /// wrong "nothing changed" is worse than a cautious "watching".
+        /// </summary>
+        internal static bool NothingCouldHaveReachedTheRadio(Exception thrown) => thrown switch
+        {
+            FileNotFoundException => true,
+            SmartSdrCommandErrorException => true,
+            CommandNotSentException => true,
+            // The transfer's own failure is an IOException WITH the cause
+            // inside; the unusable port is one without, in FlexLib's words.
+            IOException io => io.InnerException == null
+                && io.Message.StartsWith(FlexLibNoUploadPortMessage, StringComparison.Ordinal),
+            _ => false,
+        };
+
+        /// <summary>
+        /// Settle one firmware send: say how it ended, tell the caller of an
+        /// uncertain transfer fault, and settle the restart exemption.
+        /// </summary>
+        internal FirmwareSendOutcome settleFirmwareSend(Radio sending, Task transfer, Action<string> onTransferFault)
+        {
+            try
+            {
+                if (!transfer.IsFaulted)
+                {
+                    settleFirmwareExemption(sending, false);
+                    return new FirmwareSendOutcome(FirmwareSendResult.Transferred, null, null);
+                }
+
+                Exception thrown = transfer.Exception?.InnerExceptions.Count == 1
+                    ? transfer.Exception.InnerException
+                    : transfer.Exception;
+                string detail = transfer.Exception?.GetBaseException().Message ?? Lexicon.Get("settings.firmware.unknown_error");
+
+                if (NothingCouldHaveReachedTheRadio(thrown))
+                {
+                    Tracing.TraceLine($"BeginFirmwareUpdate: not sent, failed before the transfer ({thrown?.GetType().Name}): {detail}", TraceLevel.Error);
+                    string sentence = Lexicon.Get("settings.firmware.not_sent", ("detail", detail));
+                    ScreenReaderOutput.Speak(sentence, VerbosityLevel.Critical, interrupt: true,
+                        subject: SpeechSubject.FirmwareSendNotSent);
+                    settleFirmwareExemption(sending, true);
+                    return new FirmwareSendOutcome(FirmwareSendResult.NotSent, detail, sentence);
+                }
+
+                Tracing.TraceLine($"BeginFirmwareUpdate: transfer task faulted: {detail}", TraceLevel.Error);
+                string spoken = Lexicon.Get("settings.firmware.transfer_fault");
+                ScreenReaderOutput.Speak(spoken, VerbosityLevel.Critical, true);
+                try { onTransferFault?.Invoke(detail); }
+                catch (Exception cbEx) { Tracing.TraceLine($"BeginFirmwareUpdate: fault callback threw: {cbEx.Message}", TraceLevel.Error); }
+                settleFirmwareExemption(sending, true);
+                return new FirmwareSendOutcome(FirmwareSendResult.TransferFailed, detail, spoken);
+            }
+            catch (Exception ex)
+            {
+                // Never leave the outcome faulted: the watcher reads it.
+                Tracing.TraceLine($"BeginFirmwareUpdate: settling the send threw: {ex.Message}", TraceLevel.Error);
+                try { settleFirmwareExemption(sending, true); } catch { }
+                return new FirmwareSendOutcome(FirmwareSendResult.TransferFailed, ex.Message, null);
             }
         }
 
@@ -471,6 +600,11 @@ namespace Radios
             VersionUnchanged,
             /// <summary>Never left, or never came back, inside the time allowed.</summary>
             TimedOut,
+            /// <summary>
+            /// The send failed before any of the image could reach the radio, so
+            /// nothing will restart. Terminal, and already said by the send.
+            /// </summary>
+            NotSent,
         }
 
         public sealed class FirmwareUpdateProgress
@@ -487,10 +621,22 @@ namespace Radios
         /// <summary>
         /// Watch a firmware update through to a verified answer.
         ///
-        /// This exists because FlexLib's <c>SendUpdateFile</c> gives nothing back:
-        /// no completion event, no error, every failure path is a Debug.WriteLine
-        /// and a return. Without this the honest thing the UI could say was "sent,
-        /// good luck".
+        /// This exists because FlexLib's send cannot say whether the radio
+        /// INSTALLED anything. Its task resolves about five seconds after the
+        /// bytes go, and through <c>SendUpdateFileOrThrow</c> (4.3.19) it faults
+        /// when the send fails, but a completed task only means the bytes left.
+        /// (Until 4.3.19 the app called <c>SendUpdateFile</c>, which reported no
+        /// error at all.) Without this the honest thing the UI could say was
+        /// "sent, good luck".
+        ///
+        /// <para>It follows the send <see cref="BeginFirmwareUpdate"/> started
+        /// last (<see cref="LastFirmwareSend"/>), so start it straight after a
+        /// Done start. If that send fails before any of the image could reach
+        /// the radio, nothing will restart: the watch ends at once with a
+        /// terminal <see cref="FirmwareUpdatePhase.NotSent"/> carrying the
+        /// sentence the send already said, never "sent", and says nothing more
+        /// (repair 2). A send that failed during the transfer is uncertain, so
+        /// discovery keeps watching.</para>
         ///
         /// So instead of waiting to be told, watch the radio. Discovery packets
         /// carry the firmware version and arrive with no connection at all, which
@@ -525,10 +671,13 @@ namespace Radios
             TimeSpan maxWaitToLeave = TimeSpan.FromMinutes(5);
             TimeSpan maxWaitToReturn = TimeSpan.FromMinutes(15);
             TimeSpan pollInterval = TimeSpan.FromSeconds(5);
+            // The send this watch follows, taken now: the caller starts the watch
+            // straight after BeginFirmwareUpdate returned Done.
+            Task<FirmwareSendOutcome> send = _lastFirmwareSend;
 
             return Task.Run(async () =>
             {
-                void Report(FirmwareUpdatePhase phase, string message, string current = "", bool terminal = false)
+                void Report(FirmwareUpdatePhase phase, string message, string current = "", bool terminal = false, bool speak = true)
                 {
                     var p = new FirmwareUpdateProgress
                     {
@@ -541,22 +690,41 @@ namespace Radios
                     Tracing.TraceLine($"WatchFirmwareUpdate: {phase} — {message}", TraceLevel.Info);
                     try { onProgress?.Invoke(p); } catch (Exception ex) { Tracing.TraceLine($"WatchFirmwareUpdate: progress callback threw: {ex.Message}", TraceLevel.Error); }
 
-                    if (terminal && speakResult)
+                    if (terminal && speakResult && speak)
                         ScreenReaderOutput.Speak(message, VerbosityLevel.Critical, true);
                 }
 
+                // The send already said it; the watch only ends, with its words.
+                void ReportNotSent(string sentence) =>
+                    Report(FirmwareUpdatePhase.NotSent, sentence, previousVersion, terminal: true, speak: false);
+
                 try
                 {
+                    string refused = NotSentSentence(send);
+                    if (refused != null) { ReportNotSent(refused); return; }
+
                     Report(FirmwareUpdatePhase.Sending,
                         Lexicon.Get("settings.firmware.sending"));
 
-                    // Phase 1 — wait for the radio to drop off the network.
+                    // Phase 1 — wait for the radio to drop off the network, or for
+                    // the send to fail before anything reached it.
                     var start = DateTime.UtcNow;
                     bool left = false;
                     while (DateTime.UtcNow - start < maxWaitToLeave)
                     {
                         if (cancellationToken.IsCancellationRequested) return;
-                        await Task.Delay(pollInterval, cancellationToken).ConfigureAwait(false);
+                        Task delay = Task.Delay(pollInterval, cancellationToken);
+                        if (send != null)
+                        {
+                            await Task.WhenAny(send, delay).ConfigureAwait(false);
+                            if (send.IsCompleted)
+                            {
+                                refused = NotSentSentence(send);
+                                send = null;
+                                if (refused != null) { ReportNotSent(refused); return; }
+                            }
+                        }
+                        await delay.ConfigureAwait(false);
                         if (FindDiscoveredRadio(serial) == null) { left = true; break; }
                     }
 

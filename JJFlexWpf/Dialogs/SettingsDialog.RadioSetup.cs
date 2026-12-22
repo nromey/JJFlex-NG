@@ -1058,14 +1058,27 @@ namespace JJFlexWpf.Dialogs
             var started = _rig.BeginFirmwareUpdate(_chosenFirmwarePath,
                 onTransferFault: detail => Dispatcher.BeginInvoke(() =>
                 {
-                    // Spoken announcement comes from FlexBase; this is the text
-                    // for whoever still has the dialog open. The watcher keeps
+                    // A fault once the image may have started to move. Spoken
+                    // announcement comes from FlexBase; this is the text for
+                    // whoever still has the dialog open. The watcher keeps
                     // running and will report what version the radio returns on.
+                    // A send refused before anything moved never comes here: the
+                    // watcher ends with its sentence instead (repair 2).
                     if (SetupFirmwareFileText == null) return;
                     SetupFirmwareFileText.Text =
                         Lexicon.Get("settings.radio.firmware.transfer_fault", ("detail", detail));
                 }));
-            if (started == GuardedOutcome.Done)
+            // Refused on the spot (a missing image, a command this machine would
+            // not send): FlexBase has already said so, and "sending" must not be
+            // said over it, nor a watch started on a radio sent nothing.
+            string refusedAtOnce = started == GuardedOutcome.Done
+                ? FlexBase.NotSentSentence(_rig.LastFirmwareSend)
+                : null;
+            if (refusedAtOnce != null)
+            {
+                SetupFirmwareFileText.Text = refusedAtOnce;
+            }
+            else if (started == GuardedOutcome.Done)
             {
                 SetupFirmwareFileText.Text =
                     Lexicon.Get("settings.radio.firmware.sending");
@@ -1073,10 +1086,12 @@ namespace JJFlexWpf.Dialogs
                     Lexicon.Get("settings.radio.firmware.sending_spoken"),
                     VerbosityLevel.Critical, interrupt: true);
 
-                // FlexLib reports nothing back, so watch the radio instead of
-                // waiting to be told. The watcher outlives this dialog on purpose:
-                // the answer arrives minutes later and the user should not have to
-                // sit on this tab to hear it.
+                // FlexLib cannot say whether the radio installed anything, so
+                // watch the radio instead of waiting to be told. The watcher
+                // outlives this dialog on purpose: the answer arrives minutes
+                // later and the user should not have to sit on this tab to hear
+                // it. A send refused later, before anything moved, ends the watch
+                // with its own sentence as the last line (repair 2).
                 _ = _rig.WatchFirmwareUpdateAsync(
                     serial,
                     previousVersion,

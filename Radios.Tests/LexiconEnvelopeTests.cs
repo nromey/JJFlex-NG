@@ -4872,6 +4872,10 @@ namespace Radios.Tests
                 // visit's late success, once its put-back said it had no answer. DRAFT.
                 "settings.layer_restore.back_after_no_answer",
                 "settings.tuning_layer.steps_restored",
+                // FlexLib 4.3.19, track B repair 2: a firmware send that failed
+                // before any of the image reached the radio. WORDING PLACEHOLDER;
+                // its delivery is provisional for the words pass.
+                "settings.firmware.not_sent",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from
