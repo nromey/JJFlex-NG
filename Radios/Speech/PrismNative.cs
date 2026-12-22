@@ -66,6 +66,17 @@ namespace Radios.Speech
         SupportsStop = 1UL << 7,
         SupportsPause = 1UL << 8,
         SupportsResume = 1UL << 9,
+        // Bits 10 to 26 (volume, rate, pitch, voices, format, silence
+        // trimming) exist in prism.h too and are left out: nothing here reads
+        // them, and a ulong Flags enum prints an unnamed bit as a number.
+        SupportsSpeakSsml = 1UL << 27,
+        SupportsSpeakToMemorySsml = 1UL << 28,
+        // Classification bits, new at the v1.0.0-rc1 pin (prism.h at 4f5d359a).
+        // Named so a debugger or a future trace shows what a backend IS;
+        // nothing reads them yet.
+        IsScreenReader = 1UL << 56,
+        IsSpeechEngine = 1UL << 57,
+        RequiresExplicitSelection = 1UL << 58,
     }
 
     /// <summary>
@@ -106,6 +117,19 @@ namespace Radios.Speech
     ///
     /// If Prism's config struct changes again, this crashes the same way. Check
     /// it against include/prism.h whenever the pinned commit moves.
+    ///
+    /// It DID change again, at the v1.0.0-rc1 pin (4f5d359a): PRISM_CONFIG_VERSION
+    /// went from 3 to 4 and the struct gained a trailing
+    /// availability_baseline_callback (PrismAvailabilityBaselineCallback,
+    /// void(*)(void* userdata), cdecl), fired once the priming sweep has
+    /// recorded the baseline. On x64 the native struct grew from 48 to 56
+    /// bytes: version at 0, registry 8, availability_callback 16,
+    /// availability_userdata 24, the three uint32 at 32, 36 and 40, the C bool
+    /// at 44, padding to 48, and the new pointer at 48.
+    /// PrismConfigLayoutTests pins every offset and the size. Leaving the new
+    /// field null is accepted: prism_init passes nullptr through when it is
+    /// unset. Setting Version back to 3 is NOT a substitute, because
+    /// prism_config_init has already written the 56-byte struct by value.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct PrismConfig
@@ -118,6 +142,7 @@ namespace Radios.Speech
         public uint AvailabilityDebounceSamples;
         public uint AvailabilityBackoffMaxMs;
         [MarshalAs(UnmanagedType.U1)] public bool AvailabilityAutoPowerManage;
+        public IntPtr AvailabilityBaselineCallback;
     }
 
     internal static class PrismNative
@@ -197,7 +222,7 @@ namespace Radios.Speech
         internal static extern IntPtr prism_error_string(PrismError error);
 
         /// <summary>
-        /// The library's own version string, e.g. "0.18.1". Safe without a
+        /// The library's own version string, e.g. "1.0.0-rc1". Safe without a
         /// context — it is a baked-in constant. Surfaced on the About page
         /// because #9 wants every component version reported honestly, and
         /// until 2026-08-21 the DLL exported this and nothing ever asked.
@@ -208,7 +233,9 @@ namespace Radios.Speech
         /// the tag — the DLL we shipped before 2026-08-21 said "0.17.3" while
         /// being 46 commits newer. It is honest ONLY because our build policy
         /// is to build exactly at the pinned tag; the pinned SHA in CLAUDE.md
-        /// is the real identifier.
+        /// is the real identifier. From v1.0.0-rc1 the text comes from the
+        /// repository's VERSION file (full SemVer, prerelease included),
+        /// still read at configure time, so the caveat is unchanged.
         /// </summary>
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
         internal static extern IntPtr prism_version_string();
@@ -242,6 +269,10 @@ namespace Radios.Speech
             (0x344B951962E3B835UL, "PC-Talker"),
             (0xED4760890B55C2F2UL, "Sense Reader"),
             (0x285aba1c16f3300fUL, "BoyPC Reader"),
+            // New at the v1.0.0-rc1 pin (PRISM_BACKEND_DOLPHIN, prism.h at
+            // 4f5d359a; upstream calls the backend experimental, 087e35bc).
+            // Last, so it is tried only after every established reader.
+            (0x266E22228D0BA5BFUL, "Dolphin"),
         };
 
         /// <summary>UI Automation notifications. Reaches any reader that

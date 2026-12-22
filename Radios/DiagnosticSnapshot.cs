@@ -136,11 +136,11 @@ namespace Radios
         /// <summary>FlexLib's file/product version, from the loaded assembly.</summary>
         public string FlexLibVersion { get; private set; }
 
-        /// <summary>opus_get_version_string() from the loaded libopus.dll, e.g. "libopus 1.6.1".</summary>
+        /// <summary>opus_get_version_string() from the loaded libopus.dll, e.g. "libopus 1.6.1-139-g02ba31e1".</summary>
         public string OpusVersion { get; private set; }
 
         /// <summary>
-        /// prism_version_string() from the loaded prism.dll, e.g. "0.18.1".
+        /// prism_version_string() from the loaded prism.dll, e.g. "1.0.0-rc1".
         /// Null when prism.dll did not load, or when render is off — the #171
         /// silent channel promises Prism is never loaded then, and a version
         /// probe would load it.
@@ -158,7 +158,7 @@ namespace Radios
         public string PortAudioVersionText { get; private set; }
 
         /// <summary>
-        /// The revision stamped into portaudio.dll ("a880212"), "unknown" when
+        /// The revision stamped into portaudio.dll ("628552c"), "unknown" when
         /// the DLL was built without a stamp, or null when the DLL did not load.
         /// </summary>
         public string PortAudioRevision { get; private set; }
@@ -681,7 +681,7 @@ namespace Radios
                     return;
                 }
 
-                // "PortAudio V19.7.0-devel, revision a880212" → "a880212".
+                // "PortAudio V19.7.0-devel, revision 628552c" → "628552c".
                 int idx = PortAudioVersionText.IndexOf("revision", StringComparison.OrdinalIgnoreCase);
                 if (idx >= 0)
                 {
@@ -790,7 +790,7 @@ namespace Radios
 
                 // Pair the library's SELF-REPORTED version with its identity,
                 // so the Speech line answers both "what library" and "what
-                // engine" in one read: "Prism 0.18.1, using NVDA directly".
+                // engine" in one read: "Prism 1.0.0-rc1, using NVDA directly".
                 // Until 2026-08-21 the DLL exported this string and nothing
                 // ever asked — #9 wants every component version honest and
                 // present, and this one was silently absent.

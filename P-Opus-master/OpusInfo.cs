@@ -30,7 +30,7 @@ namespace POpusCodec
 
         /// <summary>
         /// The version string embedded in the loaded libopus.dll, e.g.
-        /// "libopus 1.6.1". Throws (DllNotFoundException and friends) when the
+        /// "libopus 1.6.1-139-g02ba31e1". Throws (DllNotFoundException and friends) when the
         /// native library cannot load — callers report that honestly rather
         /// than substituting a guess.
         /// </summary>

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-13
+
+### Added
+- **Reduction blend**: `reduction_blend` parameter (0-1) progressively replaces the per-bin gain statistic with a separable time-frequency neighborhood average (Hann time taps, ERB-scaled frequency radius), with per-bin gating that keeps the enforced statistic on transient bins. The default (0) is bit-identical to previous behavior; the frequency-only blend degrades in the causal low-latency mode.
+- **Model-time masking persistence**: the masking estimator integrates forward and backward masking for all threshold dynamics, and the relief veto now requires either live masker evidence or the model's temporal persistence claim, with a capped relief ceiling.
+
+### Fixed
+- **Shared library soname**: Pre-1.0 soname now includes the minor version
+  (`libspecbleach.so.0.5`), so an ABI-breaking minor upgrade can no longer
+  satisfy an older plugin's package dependency and fail at load time.
+- **CMake package compatibility**: pre-1.0 `find_package(libspecbleach)`
+  requests now require the same minor version, matching the soname ABI policy.
+
+### Improved & Refactored
+- Extracted the reusable spectral engine behind the denoiser facade and continued maintainability refactors; no behavior change.
+
 ## [0.4.1] - 2026-09-15
 
 ### Added
@@ -130,9 +146,10 @@ This project follows **Semantic Versioning**:
   - When MAJOR changes, SOVERSION will be incremented
   - Breaking changes to public API or ABI
   
-- **MINOR version** (x.Y.z): New features, backward-compatible
-  - New functionality added without breaking existing code
-  - New functions or capabilities
+- **MINOR version** (x.Y.z): New features
+  - Pre-1.0 minor releases may include incompatible API/ABI changes, so the
+    SOVERSION (major.minor) changes with them and consumers must be rebuilt
+  - After 1.0.0, minor releases keep the existing API/ABI compatible
   
 - **PATCH version** (x.y.Z): Backward-compatible bug fixes
   - Bug fixes that don't change API/ABI
@@ -142,6 +159,7 @@ This project follows **Semantic Versioning**:
 ### ABI Stability Promise
 
 - Libraries with the same **SOVERSION** are binary compatible
-- Current **SOVERSION: 0** (pre-1.0 release, API may still evolve)
+- Pre-1.0 **SOVERSION is `0.<minor>`** (e.g. `libspecbleach.so.0.5`); every
+  minor release gets a new soname because exported symbols may change
 - SOVERSION will be incremented to 1 when API reaches stability (1.0.0 release)
 - After 1.0.0, SOVERSION will match MAJOR version number

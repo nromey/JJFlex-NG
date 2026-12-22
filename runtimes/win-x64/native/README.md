@@ -25,22 +25,23 @@ their hashes are in git history before 4.3 and in the NAS history.
 - **RNNoise, upstream pinned at commit `70f1d256acd4b34a572f999a05c87bf00b67730d`** (the 0.2 line; no release is newer than `v0.2`, and the tag is a different model), with the model tarball its `model_version` names (both architectures built here; no version string)
 - **RNNoise at the `v0.2` tag, `rnnoise_v02.dll`**, from commit `904a876dce1f9ab8860c0a5000ed151f9f6eef58` with the model `rnnoise_data-0b50c45.tar.gz`, plus our `native/rnv02/rnv02.c` (both architectures built here; exports `rnv02_*` only)
 - **RNNoise v0.1.1's voice detector and old model, `rnnoise_vad011.dll`**, from tag `v0.1.1` at `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6` plus our `native/rnvad011/rnvad011.c` (both architectures built here)
-- **Opus 1.6.1**
-- **PortAudio: master pinned at `a880212` (commit date 2026-08-07)**
-- **Prism v0.18.1, pinned at tag commit `d2998e9281806fe1efd3394971c6e44ac11b9e75`**
-- **NVDA controller client 2.0, from the NVDA 2026.2 release archive** (not
+- **Opus, main pinned at `02ba31e11009478dfde4a0604f2e56a8cefd7548`** (2026-12-18, 139 commits past `v1.6.1`; x64 built here 2026-12-21; its string reads `libopus 1.6.1-139-g02ba31e1`)
+- **PortAudio: master pinned at `628552cae0e9fefc3d035cc86ad93fa7574928cf` (commit date 2026-12-09)**; built here 2026-12-21
+- **Prism v1.0.0-rc1, pinned at master commit `4f5d359a887c7e67ac730685585450b37baf95c9`**
+  (exactly the tag `v1.0.0-rc1`, a GitHub prerelease; x64 built here 2026-12-21)
+- **NVDA controller client 3.0, from the NVDA 2026.3.3 release archive** (not
   built here — downloaded; see its section below for the hashes)
-- **DeepFilterNet v0.5.6, pinned at tag commit `978576aa8400552a4ce9730838c635aa30db5e61`**,
-  C API only, plus the upstream `DeepFilterNet3_onnx.tar.gz` model from the
-  same commit. No version string of its own; see its section for the hashes
-- **libspecbleach v0.4.1, pinned at tag commit `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`**
-  (`specbleach.dll`, NR4), built here from the vendored source in
-  `third_party/libspecbleach/`. Its string says `libspecbleach 0.4.1`; trust
-  the SHA, not the string (see its section)
+- **DeepFilterNet, main pinned at `7b14b895fe7fc42cab72b4a4c1e49c982bd6404b`**
+  (built here 2026-12-21), C API
+  only, plus the upstream `DeepFilterNet3_onnx.tar.gz` model, byte-identical at
+  both commits. No version string of its own; see its section for the hashes
+- **libspecbleach v0.5.0, pinned at tag commit `5ab0e067f3a56bdb63371909e8284781f493668d`**
+  (`specbleach.dll`, NR4, built here 2026-12-21), from the vendored source in `third_party/libspecbleach/`. Its string
+  says `libspecbleach 0.5.0`; trust the SHA, not the string (see its section)
 
 **Both DLLs embed a readable version string, so the binary is the authority.**
-`opus_get_version_string()` returns `libopus 1.6.1`, and `Pa_GetVersionText()`
-returns `PortAudio V19.7.0-devel, revision a880212`. Searching the DLL for
+`opus_get_version_string()` returns `libopus 1.6.1-139-g02ba31e1`, and `Pa_GetVersionText()` returns
+`PortAudio V19.7.0-devel, revision 628552c`. Searching the DLL for
 `libopus 1.` or `PortAudio V` answers the question in seconds. Neither carries a
 Win32 VERSIONINFO resource, so Windows file properties show nothing useful.
 
@@ -66,22 +67,63 @@ exactly how the pre-2026-08-11 build came to be five years stale.
 
 ### Opus (libopus.dll)
 
+**The recipe is `tools/native-build/build-opus.bat`** (give it an empty
+scratch folder outside every repository). In outline:
+
 ```bash
 git clone https://gitlab.xiph.org/xiph/opus.git
 cd opus
-git checkout v1.6.1           # <-- the pinned tag; update this line when you bump it
-cmake -S . -B build-x64 -A x64 -DCMAKE_BUILD_TYPE=Release -DOPUS_BUILD_SHARED_LIBRARY=ON
-cmake --build build-x64 --config Release
-# Copy build-x64/Release/opus.dll here AS libopus.dll  (note the rename)
+git checkout 02ba31e11009478dfde4a0604f2e56a8cefd7548   # <-- the pinned commit on main; update this line when you bump it
+cmake -S . -B ../build-x64 -A x64 -DCMAKE_BUILD_TYPE=Release -DOPUS_BUILD_SHARED_LIBRARY=ON -DOPUS_STATIC_RUNTIME=ON
+cmake --build ../build-x64 --config Release
+# Copy ../build-x64/Release/opus.dll here AS libopus.dll  (note the rename)
 ```
 
-**Unlike PortAudio, Opus pins to a real tag** — it releases normally, so
-`v1.6.1` is a genuine release rather than a snapshot, and no revision stamp is
-needed because `opus_get_version_string()` already reports `libopus 1.6.1` from
-the tag itself. Do not omit the checkout: without it you build master, and the
-DLL will then claim a version nobody chose.
+**`-DOPUS_STATIC_RUNTIME=ON` is not optional** (#1266, the script's header
+says why): without it the DLL imports `VCRUNTIME140.dll`, which the installer
+does not install, and `NativeRuntimeImportsTests` fails. This recipe omitted it
+until 2026-12-21; the script had it.
 
-**Why 1.6.1 specifically:** it fixes reversed math and an integer overflow in
+**The pin is a commit on main, not a tag, from 2026-12-21.** Noel ruled that
+libraries built from source take the current repository build, and on Opus in
+particular: *"changes to damaged packets is important and I know it changes the
+sound, I think it's fine."* `02ba31e1` (2026-12-18) is 139 commits past
+`v1.6.1`: decode-path hardening, a reworked packet loss concealment, DTX and
+mode-switch changes, a SILK stereo saturation fix. The public API is unchanged
+(the only header change since the tag is documentation in `opus_projection.h`).
+
+**So the version string is no longer plain `libopus 1.6.1`.** Opus's CMake
+takes the package version from `git describe --tags --match "v*"` at configure
+time, and this DLL reports **`libopus 1.6.1-139-g02ba31e1`**. That is a real
+revision stamp, but only as honest as the tree: it says nothing about local
+changes, so the clean-tree check in the script still matters. This file said
+until 2026-12-21 that no stamp was needed because the tag supplied the string;
+that was true only while the pin was the tag.
+
+**The machine-learning features stay OFF.** DRED, OSCE, Deep PLC and PFA are
+off by default at this commit and none is set on the command line; the build's
+`CMakeCache.txt` reads `OPUS_DRED:BOOL=OFF`, `OPUS_OSCE:BOOL=OFF` and
+`OPUS_PFA:BOOL=OFF` (there is no Deep PLC option; it builds only when one of
+those is on), and the generated project defines none of `ENABLE_DRED`,
+`ENABLE_OSCE`, `ENABLE_DEEP_PLC` or `ENABLE_PFA`. Ruled by Noel 2026-12-21: the
+models are trained on clean speech, so concealment would invent clean speech
+where the band had noise, fading or CW. Revisit only if FlexRadio's firmware
+adopts them.
+
+Record of what is shipped (x64), built 2026-12-21 from a fresh clone at
+`C:\dev\fourthree-native\opus` with the CMake inside Visual Studio (4.3.1-msvc1),
+the "Visual Studio 18 2026" generator, MSVC 19.52.37032 (toolset 14.52.37025),
+Windows SDK 10.0.26100.0:
+
+- `libopus.dll`: SHA-256 `49256E6815BE1248BAFB6A993373A35B1BFF22206E5DBB32F9E3B20205E1356F`,
+  613,376 bytes, machine `0x8664`.
+- Imports `KERNEL32.dll` only. Exports 87 names, exactly the 87 of the 1.6.1
+  DLL it replaces.
+- It embeds the source file paths of the clone (`C:\dev\fourthree-native\opus\celt\...`,
+  from Opus's own assertion and error text). The 1.6.1 DLL it replaces embedded a
+  user-profile scratchpad path in the same places; this one carries none.
+
+**Why 1.6.1 was taken before it:** it fixes reversed math and an integer overflow in
 `compute_stereo_width()`, plus a stereo overflow in `tone_detect()`. Those run
 in the encoder's stereo-analysis pass under `OPUS_APPLICATION_AUDIO` — exactly
 the transmit profile this app uses (stereo, super-wideband, 10 ms frames, about
@@ -97,19 +139,50 @@ carries the operator's voice.
 ```bash
 git clone https://github.com/PortAudio/portaudio.git
 cd portaudio
-git checkout a880212          # <-- the pinned commit; update this line when you bump it
-cmake -S . -B build-x64 -A x64 -DPA_BUILD_SHARED_LIBS=ON \
+git checkout 628552cae0e9fefc3d035cc86ad93fa7574928cf   # <-- the pinned commit; update this line when you bump it
+git status --short --ignored  # must print nothing
+cmake --fresh -S . -B ../build-x64 -G "Visual Studio 18 2026" -A x64 -DPA_BUILD_SHARED_LIBS=ON \
       -DPA_USE_WASAPI=ON -DPA_USE_WDMKS=ON -DPA_USE_WMME=ON -DPA_USE_DS=ON \
-      -DCMAKE_C_FLAGS=/DPA_GIT_REVISION=a880212
-cmake --build build-x64 --config Release
-# Copy build-x64/Release/portaudio.dll here (no rename needed)
+      -DCMAKE_C_FLAGS=/DPA_GIT_REVISION=628552c
+cmake --build ../build-x64 --config Release
+# Copy ../build-x64/Release/portaudio.dll here (no rename needed)
 ```
+
+The static C runtime needs no flag here: PortAudio's own
+`PA_DLL_LINK_WITH_STATIC_RUNTIME` defaults ON on MSVC (the build's
+`CMakeCache.txt` confirms it).
+
+Record of what is shipped (x64), built 2026-12-21 from a fresh clone at
+`C:\dev\fourthree-native\portaudio` with the CMake inside Visual Studio
+(4.3.1-msvc1), MSVC 19.52.37032 (toolset 14.52.37025), Windows SDK 10.0.26100.0:
+
+- `portaudio.dll`: SHA-256 `22B0E769B0AE1BC9AD2C3C858DCE0834C470F6189D996E93A149A13FFB0F0252`,
+  307,200 bytes, machine `0x8664`.
+- `Pa_GetVersionText()` text: `PortAudio V19.7.0-devel, revision 628552c`.
+- Imports `WINMM`, `ole32`, `SETUPAPI`, `KERNEL32`, `USER32` and `ADVAPI32`,
+  the same six as the `a880212` DLL; no C runtime DLL. Exports the same 57
+  names.
+- One build path is embedded (WASAPI's assertion text names
+  `src\hostapi\wasapi\pa_win_wasapi.c` under the clone), as in the DLL it
+  replaces; no user-profile path.
+
+**What moved from `a880212`** (19 commits): a Windows crash fix, `17967f32`
+(WDM-KS freed and returned the wrong pointer in three places); an undefined
+behaviour fix in the integer converters on every platform, `7c45fed9`; a
+documentation line in `portaudio.h` (no PortAudio calls from the
+stream-finished callback, `d7174663`); the rest is ALSA, JACK, PulseAudio,
+CoreAudio and tests. **`pa_win_wasapi.c` and `pa_win_wasapi.h` did not
+change** (`git diff --stat a880212 628552c` lists neither), so the mirrors in
+`JJPortaudio/JJPortaudio/StreamEnd.cs`, `TxSelfClockedSource.cs` and
+`WasapiAutoConvert.cs`, written at `a880212`, still hold and now say so.
 
 **`-DPA_GIT_REVISION` is not optional.** `PA_GIT_REVISION` defaults to
 `unknown`, and without it the resulting DLL is indistinguishable from any other
 PortAudio build ever made. Stamp the same SHA you checked out, and **update the
 pinned commit in this file in the same change** so the record and the binary
-agree.
+agree. **This file is the tracked record.** `build-native/portaudio-pinned-commit.txt`
+is a local note in a gitignored folder (`.gitignore`, `build-native/`), so it
+exists only on the machine that wrote it and is not updated by a commit.
 
 CMake ships with Visual Studio if it is not on PATH — look under
 `Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`.
@@ -119,11 +192,55 @@ CMake ships with Visual Studio if it is not on PATH — look under
 ```bash
 git clone https://github.com/ethindp/prism.git
 cd prism
-git checkout v0.18.1          # <-- the pinned tag; update this line AND the SHA above when you bump it
-cmake -S . -B build-x64 -A x64
-cmake --build build-x64 --config Release
-# Copy build-x64/Release/prism.dll here (no rename needed)
+git checkout 4f5d359a887c7e67ac730685585450b37baf95c9   # <-- = v1.0.0-rc1; update this line AND the SHA above when you bump it
+git status --short --ignored  # must print nothing
+cmake --fresh -S . -B ../build/prism-x64 -G "Visual Studio 18 2026" -A x64
+cmake --build ../build/prism-x64 --config Release
+# Copy ../build/prism-x64/Release/prism.dll here (no rename needed)
 ```
+
+**As built 2026-12-21** (4.3 step 2), from a fresh clone at
+`C:\dev\fourthree-native\prism`, building OUT of the clone so the tree stayed
+clean before and after: the CMake inside Visual Studio (4.3.1-msvc1), the
+"Visual Studio 18 2026" generator, MSVC 19.52.37032 (toolset 14.52.37025),
+Windows SDK 10.0.26100.0, Prism's own defaults and nothing else on the command
+line. Prism fetches its third-party sources with CPM at configure time, into
+the build folder. **The C runtime:** since `fbfc4aa5` Prism chooses it in its
+own scope (`cmake/PrismOptions.cmake`): built as the top-level project it sets
+`MultiThreaded` (the static runtime) for Release, which the generated project
+confirms. **So no flag is needed, but the imports must be read after every
+rebuild**, because a parent project or a cache entry that defines
+`CMAKE_MSVC_RUNTIME_LIBRARY` overrides it. `NativeRuntimeImportsTests` checks it.
+
+Record of what is shipped (x64):
+
+- `prism.dll`: SHA-256 `ACADB578E7C72F2186ACF9D68CA9A4D3E7CA86F80946C3DBFE084FA0CE895A32`,
+  1,371,136 bytes, machine `0x8664`.
+- `prism_version_string()` reports `1.0.0-rc1` (read through `PrismNative` by
+  `PrismConfigLayoutTests`). From this pin the text comes from the repository's
+  `VERSION` file (full SemVer, prerelease included), still read at configure
+  time, so the clean-tree rule below still applies.
+- Imports (`dumpbin /dependents`): `ole32`, `KERNEL32`, `ADVAPI32`, `RPCRT4`,
+  `USER32`, `OLEAUT32`, `SHLWAPI`, `XmlLite`, `UIAutomationCore`, and the
+  `api-ms-win-power-base`, `api-ms-win-core-synch`, `api-ms-win-core-winrt` and
+  `winrt-error` sets. No C runtime DLL. **The delay-load table is gone**: the
+  v0.18.1 DLL delay-loaded `ZDSRAPI_x64.dll`, `byctrl-x64.dll` and
+  `PCTKUSR.dll`; this pin loads optional Windows DLLs at run time instead,
+  explicit locations first (`d0153e43`, `8f19365f`).
+- One build path is embedded, as in the v0.18.1 DLL: highway's
+  `third_party\highway\hwy\targets.cc` under the clone
+  (`C:\dev\fourthree-native\prism\...`). No user-profile path and no `.pdb`
+  reference.
+
+**`PrismConfig` changed at this pin, and the app crashes at launch without
+the matching edit.** `PRISM_CONFIG_VERSION` went from 3 to 4 and the struct
+gained a trailing `availability_baseline_callback` pointer: 48 bytes became 56
+on x64. `prism_config_init` returns the struct by value with `version = 4`.
+`Radios/Speech/PrismNative.cs` carries the field, and `PrismConfigLayoutTests`
+pins every offset and the size, then calls `prism_config_init` and `prism_init`
+on this DLL through `PrismNative` (a context and no backend, so nothing speaks
+and no window is made). Against the v0.18.1 DLL three of its four tests fail,
+which is the check that they can.
 
 **Build EXACTLY at the tag, from a clean tree — this is Prism's version of the
 PortAudio trap.** `prism_version_string()` returns CMake's `PROJECT_VERSION`,
@@ -136,7 +253,17 @@ recorded in the shipped-versions list above and in CLAUDE.md: **the SHA is the
 record, the string is a convenience.** Verify the tree is clean
 (`git status --short` prints nothing) before building.
 
-**Why v0.18.1 specifically:** commit `b1446f4` (in v0.18.0) fixes the NVDA
+**Why v1.0.0-rc1, a release candidate:** ruled by Noel 2026-12-21 (*"we need
+to take all new versions, also 1.0 prism"*), under the policy that libraries
+we build from source take the current repository build. Master's HEAD was
+exactly the tag on the day. Move to `v1.0.0` final when upstream tags it. What
+an operator could notice: on the tier 3 voice (no screen reader running) SAPI
+now plays through XAudio2 and OneCore through AudioGraph, on the default audio
+device rather than the communications device; and the UIA backend now shows
+its own zero-size window (`SWP_SHOWWINDOW | SWP_NOACTIVATE`, `4f5d359a`). Both
+are for a harness check and a listen, not for this file to judge.
+
+**Why v0.18.1 was taken before it:** commit `b1446f4` (in v0.18.0) fixes the NVDA
 backend leaking its RPC binding, which made every `initialize()` after the
 first FAIL — the bug that made screen-reader recovery (#167) impossible on the
 old DLL. An operator whose NVDA started late or restarted could never be
@@ -172,10 +299,15 @@ until Prism grows the feature upstream.
 
 **Record of what is shipped:**
 
-- Source: `https://download.nvaccess.org/releases/2026.2/nvda_2026.2_controllerClient.zip`
-- Archive SHA-256: `510736F021AEFA33378076FA342A4524B586BC1C6B096DB9479AF42B28AAC649` (4,795,290 bytes), downloaded and hashed 2026-09-06
-- `x64/nvdaControllerClient.dll`: SHA-256 `598B7EC3DC469814F571275929F676CE73834C469FBDB359A06FD4DB4E0FC866`, 263,832 bytes
-- Client API version 2.0 (introduced in NVDA 2024.1). Interfaces: `NvdaController` v1.0 and `NvdaController2` v1.0. On NVDA older than 2024.1 the v2 calls return `1717` (RPC_S_UNKNOWN_IF), which the app treats as "channel absent" and falls back to Prism.
+- x64, from 2026-12-21 (ruled by Noel 2026-12-21: the client follows the installed NVDA, 2026.3.3, which is also the newest stable release):
+  - Source: `https://download.nvaccess.org/releases/2026.3.3/nvda_2026.3.3_controllerClient.zip`
+  - Archive SHA-256: `B15FC9EB7B17A27A52F4B5999D6E116ED7A7299AFF5370EE275B2CC99191FD4F` (4,708,265 bytes), downloaded into an empty folder and hashed 2026-12-21, matching the figure the native audit recorded that morning before anything was used
+  - `x64/nvdaControllerClient.dll`: SHA-256 `7BB40ECE6935F938E8EF29071DC615C43E0D68B149A2B23268BEE7A3E9805767`, 268,440 bytes; imports `USER32`, `RPCRT4` and `KERNEL32` only
+  - Client API version 3.0 (introduced in NVDA 2026.3). Interfaces: `NvdaController`, `NvdaController2` and the new `NvdaController3`, whose one function is `nvdaController_isSpeaking(boolean *speaking)`. On NVDA older than 2026.3 that call returns `1717`; the 2.0 calls behave as before.
+  - Exports: `nvdaController_brailleMessage`, `cancelSpeech`, `getProcessId`, `isSpeaking`, `setOnSsmlMarkReachedCallback`, `speakSsml`, `speakText`, `testIfRunning` (each with the `nvdaController_` prefix)
+  - The archive's `license.txt` is byte-identical to `nvdaControllerClient.LICENSE.txt` here (SHA-256 `36B6D3FA47916943FD5FEC313C584784946047EC1337A78B440E5992CB595F89`), LGPL 2.1, unchanged. The archive also carries arm64 and arm64ec clients and C, C#, Python and Rust examples; none is shipped.
+  - **`nvdaController_isSpeaking` is NOT bound yet.** The pinned Prism already asks NVDA's `NvdaController3.isSpeaking` itself when NVDA registers that interface, so binding it in `NvdaControllerClient.cs` may duplicate it. The trace line `Prism backend up: ... isSpeaking=` settles it, and no trace has shown it yet.
+- The 2026.2 x64 client it replaced: `598B7EC3DC469814F571275929F676CE73834C469FBDB359A06FD4DB4E0FC866`, 263,832 bytes
 
 **The byte-search recipe — run it on any copy before trusting it.** The DLL
 carries no version resource, but its export names are plain ASCII in the
@@ -189,9 +321,10 @@ works:
 - `nvdaController_speakSsml` — must be present. Absent means the pre-2024.1
   client, which cannot ask the question (#541: thirty such copies were swept
   out of four build trees on 2026-09-05, last written 2026-02-22).
-- `nvdaController_isSpeaking` — must be ABSENT for 2026.2. It arrives with
-  `NvdaController3` in NVDA 2026.3. When the pin moves to a client that has
-  it, update this line, because its presence is how you tell the two apart.
+- `nvdaController_isSpeaking` — **must be PRESENT** (2026.3.3, client API 3.0).
+  It arrives with `NvdaController3` in NVDA 2026.3, and the 2026.2 client (API
+  2.0) lacks it, so its presence is how you tell the two apart.
+  `SpeechOutcomeTests` checks it.
 
 **The app loads this DLL by ABSOLUTE PATH, deliberately.** `Radios/Speech/NvdaControllerClient.cs`
 calls `NativeLibrary.Load` on the full path under this folder and binds every
@@ -203,9 +336,10 @@ about RPC. Keeping the DLL out of `NativeLoader` is a decision, not an
 omission.
 
 **To bump it:** download the `*_controllerClient.zip` for the NVDA release
-you want, record the archive hash, copy `x64/nvdaControllerClient.dll`
-here, run the recipe above on it, and update the three
-lines that name what should be present and absent.
+you want into an empty folder, record the archive hash, copy
+`x64/nvdaControllerClient.dll` here, run the recipe above, compare the
+archive's `license.txt` with the one here, and update the lines that name what
+should be present and absent.
 
 ### RNNoise (rnnoise.dll) — built here from upstream
 
@@ -756,9 +890,9 @@ new model. A linker timestamp can change hashes on an otherwise equal rebuild.
 speech denoiser by Hendrik Schröter et al. (FAU Erlangen-Nürnberg), from
 `https://github.com/Rikorose/DeepFilterNet`. Its `libDF` crate has a C API that
 runs the model with `tract`, a pure-Rust ONNX engine, so **no ONNX Runtime is
-involved.** It is the candidate second PC-side receive noise reducer (#731). As
-of Sprint 48 Track G it is built, tested and benched but **nothing an operator
-can reach selects it**; RNNoise is still the only engine the app runs.
+involved.** It is one of the receive noise reducers the app
+offers (#731; in the noise reduction list since Sprint 49 Track E), and the
+installer ships it.
 
 Four files, in this folder:
 
@@ -771,16 +905,24 @@ Four files, in this folder:
   `LICENSE-MIT` and `LICENSE-APACHE`, renamed so they plainly belong to this
   library. The code is MIT OR Apache-2.0 at our option.
 
-**Pinned at tag `v0.5.6`, commit `978576aa8400552a4ce9730838c635aa30db5e61`
-(2023-08-31)**, the newest release tag and the one carrying the final
-DeepFilterNet3 model (`models: Update final DeepFilterNet3 model`, `84d57ec`,
-2023-05-23). Upstream's `main` is 89 commits past the tag and its C API differs:
-`df_create` there takes a third `log_level` argument and log-message functions
-exist. **Do not take the binding from `main` or from any other project's copy of
-the header.** The binding in `JJFlexWpf/DeepFilterNet3Engine.cs` is written from
-`libDF/src/capi.rs` at this tag:
+**Pinned at `main`, commit `7b14b895fe7fc42cab72b4a4c1e49c982bd6404b`
+(2026-11-06), from 2026-12-21**.
+Ruled by Noel that day: libraries built from source take the current repository
+build (*"we need to take all new versions"*), although the native audit advised
+holding v0.5.6. `main` is 90 commits past the tag `v0.5.6` (`978576aa`,
+2023-08-31); the only commit after 2024-10-17 is `7b14b895` itself, a README
+change. The model archive is byte-identical at the tag and at this commit (git
+blob `1c4f4ffe`), so `DeepFilterNet3Engine.ModelSha256` is unchanged.
+**The C API changed, and the binding with it:** `df_create` takes a third
+`log_level` argument, and `df_next_log_msg` and `df_free_log_msg` exist. **Do
+not take the binding from any other project's copy of the header.** The binding
+in `JJFlexWpf/DeepFilterNet3Engine.cs` is written from `libDF/src/capi.rs` at
+this commit:
 
-- `df_create(const char *path, float atten_lim)` returns the state pointer
+- `df_create(const char *path, float atten_lim, const char *log_level)` returns
+  the state pointer. The engine passes NULL for `log_level`, which upstream maps
+  to no logger; a two-argument call would leave the third register undefined,
+  and the library reads any non-null value there as a C string
 - `df_get_frame_length(state)` returns `size_t` (480 for this model)
 - `df_set_atten_lim(state, float db)`, `df_set_post_filter_beta(state, float beta)`
 - `df_process_frame(state, float *in, float *out)` returns the frame's local SNR in dB; mono, floats in [-1, 1]
@@ -792,7 +934,7 @@ reach.** The `capi` feature does switch on `default-model`, which
 `include_bytes!` the archive into `DfParams::default()`, but the C API never
 calls that: `df_create` always does `CStr::from_ptr(path)` then
 `DfParams::new(path)`. **A NULL path is undefined behaviour, not "use the
-default"**, at this tag and on `main` alike. And because nothing reachable calls
+default"**, at v0.5.6 and at this commit alike. And because nothing reachable calls
 `default()`, the linker drops the embedded copy: searching the built DLL for the
 archive's bytes finds nothing (checked 2026-10-17). So the archive ships beside
 the DLL and the engine passes its path.
@@ -804,13 +946,69 @@ before it calls `df_create` at all. **When you bump the pin, update
 `DeepFilterNet3Engine.ModelSha256` in the same change**, or the engine will
 correctly refuse the new model and DeepFilterNet3 will be unavailable.
 
-**Exact build, as run 2026-10-17** with `rustc 1.98.0 (88d9e12ae 2026-08-18)`
+**What changed in behaviour at this commit, for a listen before the engine is
+ever offered** (read from `libDF/src/capi.rs` and `libDF/src/tract.rs`; nothing
+upstream was edited). At v0.5.6 `df_create` used `RuntimeParams::default_with_ch(1)`
+with only the attenuation limit set. At `main` it hard-codes, from two
+2024-10-17 commits by an outside contributor (`8c2a464b` "Fixed rust capi
+RuntimeParams default value", `d375b2d8` "channel"):
+
+- `min_db_thresh` -15 (the library default, used at v0.5.6, is -10): a frame
+  whose local SNR is below this is treated as noise only and gets a zero mask.
+  So frames between -15 and -10 dB that v0.5.6 zeroed are now processed.
+- `max_db_erb_thresh` 35 (default 30): above it a frame is treated as clean
+  speech and left unprocessed. Frames between 30 and 35 dB are now processed.
+- `max_db_df_thresh` 35 (default 20): above it only the first (ERB) stage runs
+  and the deep-filter stage is skipped. Frames between 20 and 35 dB now get
+  both stages; at v0.5.6 they got the first stage only.
+- `with_post_filter(0.0)`: the post filter's beta becomes 0 (default 0.02) and
+  the filter stays off, as it was by default. Our engine sets the beta itself
+  through `df_set_post_filter_beta`, so this changes nothing we use.
+- `ReduceMask::MAX` (default `MEAN`): how the mask is reduced ACROSS
+  channels. The engine runs one channel per instance, so I infer it makes no
+  difference here; not measured.
+- Not in `df_create` but in `tract.rs` at this commit: a run of quiet input
+  (RMS under 1e-7) is now zeroed only after more than five consecutive quiet
+  frames, where v0.5.6 zeroed the first one.
+
+The ONNX engine moves from `tract` 0.19.16 to 0.21.4.
+
+**Exact build, as run 2026-12-21** with `rustc 1.100.1 (20ddd0171 2026-11-25)`
+and `cargo 1.100.1`, x64 only, from a fresh clone at
+`C:\dev\fourthree-native\deepfilternet` with `CARGO_TARGET_DIR` outside it:
+
+```bash
+git clone https://github.com/Rikorose/DeepFilterNet.git deepfilternet
+cd deepfilternet
+git checkout 7b14b895fe7fc42cab72b4a4c1e49c982bd6404b   # <-- the pin; update this line AND the SHA above when you bump it
+# Upstream's Cargo.lock at this commit is out of step with a workspace member
+# (the GUI demo's dependencies), so --locked refuses it. Let cargo re-resolve
+# the lock minimally (no --locked, once), then build --locked against that:
+cargo tree -p deep_filter --no-default-features --features capi --target x86_64-pc-windows-msvc > /dev/null
+export CARGO_TARGET_DIR=../build/deepfilternet-target
+RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=C:\\Users\\<you>\\.cargo=/cargo --remap-path-prefix=C:\\path\\to\\deepfilternet=/deepfilternet" \
+  cargo rustc --profile release-lto --locked -p deep_filter --lib --crate-type cdylib \
+              --no-default-features --features capi --target x86_64-pc-windows-msvc
+git checkout -- Cargo.lock    # leave the clone as it was
+# Copy $CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release-lto/df.dll here AS deepfilter.dll.
+```
+
+**The Cargo.lock workaround below (`cargo update -p time --precise 0.3.36`) is
+no longer needed**: the lock at this commit already pins `time` 0.3.36. A
+different one is: the re-resolution above. Checked 2026-12-21: of the crates
+`deep_filter` with `capi` builds from, 166 resolve to exactly the versions the
+upstream lock names, and one differs, `proc-macro2` 1.0.81 to 1.0.107, a
+build-time crate for procedural macros that ships no code of its own. The
+re-resolved lock's SHA-256 was
+`964804BB37297E1E65E53D2CCA4D83D54936C93E23BB48656471C231B3A70358`.
+
+**History: the v0.5.6 build, as run 2026-10-17** with `rustc 1.98.0 (88d9e12ae 2026-08-18)`
 and `cargo 1.98.0`:
 
 ```bash
 git clone https://github.com/Rikorose/DeepFilterNet.git deepfilternet-build
 cd deepfilternet-build
-git checkout v0.5.6          # <-- the pinned tag; update this line AND the SHA above when you bump it
+git checkout v0.5.6          # <-- the tag of that build
 # The tag's Cargo.lock pins time 0.3.28, which no longer compiles on current
 # Rust (E0282 in time's format_description parser). time is only a BUILD
 # dependency here (liquid, used by tract-linalg's code generator), so this
@@ -827,8 +1025,10 @@ done
 
 Why each flag:
 
-- **`cargo rustc --crate-type cdylib`.** At the tag `libDF` declares no crate
-  type, so a plain `cargo build` makes only an `rlib`. Upstream's own C-API
+- **`cargo rustc --crate-type cdylib`.** At v0.5.6 `libDF` declared no crate
+  type, so a plain `cargo build` made only an `rlib`. At `main` it declares
+  `cdylib`, `rlib` and `staticlib`; `--crate-type cdylib` still builds the one
+  we ship and nothing else. Upstream's own C-API
   workflow (`.github/workflows/build_capi.yml`) uses `cargo-c`'s `cinstall`;
   this produces the same library without installing `cargo-c`.
 - **`--profile release-lto`** is the profile upstream's C-API workflow uses: fat
@@ -848,7 +1048,11 @@ Why each flag:
 
 **Record of what is shipped** (SHA-256):
 
-- `deepfilter.dll` x64: `4305FDE2109F60002E02DF3FEFC11F1E20FA99195E29FD2BD06940B45D54D51F`, 12,769,280 bytes
+- `deepfilter.dll` x64 (`main` 7b14b895, built 2026-12-21): `A2BBC46227D7B23F80814E8B5F3629D080958EBD06BD8909D2098E5E3C3ABC98`, 12,826,624 bytes, machine `0x8664`.
+  Imports `bcryptprimitives`, `bcrypt`, `ADVAPI32`, `kernel32`,
+  `api-ms-win-core-synch-l1-2-0` and `ntdll`; no C runtime DLL. No
+  user-profile or clone path inside (the remap works).
+- The v0.5.6 x64 DLL it replaced: `4305FDE2109F60002E02DF3FEFC11F1E20FA99195E29FD2BD06940B45D54D51F`, 12,769,280 bytes
 - `DeepFilterNet3_onnx.tar.gz`: `C94D91F70911001C946E0FABB4AA9ADC37045F45A03B56008CB0C8244CB63616`, 7,983,136 bytes
 - `deepfilter.LICENSE-MIT.txt`: `24E6BB09C928AF8D8E56268082F87413247CE36B39DD5D33ADD2F9893968065E`
   with LF line endings, as upstream's git stores it
@@ -866,36 +1070,41 @@ copy.
 one.** The crate never compiles its own version into the binary (searching for
 `0.5.6` finds nothing) and there is no Win32 version resource. Identify a copy by:
 
-- **Exports** (`dumpbin /exports`): exactly `df_create`, `df_free`,
-  `df_get_frame_length`, `df_process_frame`, `df_process_frame_raw`,
-  `df_set_atten_lim`, `df_set_post_filter_beta`. **The POSITIVE CONTROL is
-  `df_process_frame`**: every build of this API exports it, so a search that
-  finds it proves the search works. A copy that ALSO exports `df_next_log_msg`
-  was built from upstream `main`, not from this tag, and takes a different
-  `df_create`.
+- **Exports** (`dumpbin /exports`): at this pin exactly `df_create`,
+  `df_free`, `df_free_log_msg`, `df_get_frame_length`, `df_next_log_msg`,
+  `df_process_frame`, `df_process_frame_raw`, `df_set_atten_lim`,
+  `df_set_post_filter_beta`. **The POSITIVE CONTROL is `df_process_frame`**:
+  every build of this API exports it, so a search that finds it proves the
+  search works. **`df_next_log_msg` is what tells the two builds apart**: a copy
+  that exports it was built from `main` and takes the three-argument
+  `df_create`; the v0.5.6 build exports the seven names without
+  the two log functions.
 - **The ONNX engine it links:** the binary names its `tract` crates by version;
-  `grep -a -o "tract-core-0\.[0-9.]*"` reads `tract-core-0.19.16` for this pin.
-  Upstream `main` uses tract 0.21.
+  `grep -a -o "tract-core-0\.[0-9.]*"` reads `tract-core-0.21.4` for this pin
+  (`tract-core-0.19.16` for v0.5.6).
 - **The SHA-256 above.**
 
-**The model's licence is NOT settled — confirm before any public release.**
-Upstream's `README.md`, section *License*, says: *"All code in this repository
-is dual-licensed under either: MIT License … Apache License, Version 2.0 … at
-your option."* It says **code**. The model archives sit in the same repository
-under `models/`, and there is **no separate licence file for them**: none in
-`models/`, none inside `DeepFilterNet3_onnx.tar.gz` (its four entries are
-`enc.onnx`, `erb_dec.onnx`, `df_dec.onnx` and `config.ini`), and no licence
-statement in `config.ini`. Read 2026-10-17 at the pinned commit. The natural
-reading is that the repository's dual licence covers the trained weights too,
-but that is an inference, not a statement upstream has made, and the weights
-were trained on third-party speech and noise corpora whose own terms nobody has
-checked here. **Ask the author, or get a short legal read, before this ships in
-a public release.**
+**The model's licence: upstream has now said it covers the weights; the
+training corpora are still unchecked.** At `7b14b895` (2026-11-06, a README-only
+commit) upstream's `README.md`, section *License*, reads: *"All code and model
+weights in this repository are dual-licensed under either: MIT License …
+Apache License, Version 2.0 … at your option."* Until that commit it said
+**code** only (read 2026-10-17 at v0.5.6), and this paragraph called the
+model's licence not settled. The model archive we ship is byte-identical to the
+one in `models/` at that commit (git blob `1c4f4ffe`), so the statement covers
+exactly the weights we ship, on the plain reading of "in this repository".
+There is still no separate licence file for the models: none in `models/`, none
+inside `DeepFilterNet3_onnx.tar.gz` (its four entries are `enc.onnx`,
+`erb_dec.onnx`, `df_dec.onnx` and `config.ini`), and none in `config.ini`.
+**What the clarification does not answer** is the second concern this paragraph
+raised: the weights were trained on third-party speech and noise corpora, and
+nobody has checked their terms here. That question stands before a public
+release.
 
-**To bump it:** check out the new tag, record its full SHA here, re-read
+**To bump it:** check out the new pin, record its full SHA here, re-read
 `libDF/src/capi.rs` against the binding list above (the signatures moved
-between this tag and `main`), rebuild with the recipe, replace all
-four files here, update every hash in this section and
+between v0.5.6 and `main`), rebuild with the recipe, replace all
+four files, update every hash in this section and
 `DeepFilterNet3Engine.ModelSha256`, and run `DeepFilterNet3EngineTests`.
 
 ### libspecbleach (specbleach.dll) — NR4, built here from vendored source
@@ -903,20 +1112,24 @@ four files here, update every hash in this section and
 **What it is.** libspecbleach is Luciano Dato's single-channel spectral
 denoiser, from `https://github.com/lucianodato/libspecbleach`, licensed **LGPL
 2.1**. It is JJ Flexible's **NR4**: an adaptive spectral subtractor that keeps
-estimating the noise continuously, with no capture step. As of Sprint 49 Track C
-it is built, tested and wrapped as an engine (`JJFlexWpf/SpecbleachEngine.cs`),
-but **nothing an operator can reach selects it**, and the release installer
-still leaves it out (`install template.nsi`, the `specbleach.*` exclusion) until
-the operator surface lands.
+estimating the noise continuously, with no capture step. It is wrapped as an engine
+in `JJFlexWpf/SpecbleachEngine.cs`, the noise reduction list offers it, and the
+installer ships it (Sprint 49 Track E).
 
 **Loaded by absolute path, and replaceable.** The engine loads
-`runtimes\win-{arch}\native\specbleach.dll` by its full path (located by
+`runtimes\win-x64\native\specbleach.dll` by its full path (located by
 `NativeLoader.vb`) and binds its functions by name; it is never a `DllImport`
 and never found through the Windows search order. As the LGPL intends, an
 operator may replace this file with their own build of the library: the engine
-traces the version it finds and does not refuse a different one, and the
-parameter block carries a size check (below) that makes an incompatible layout
-fail safely rather than read the wrong memory.
+traces the version it finds and does not refuse a different one. The
+parameter block carries a size check (below), **but it catches a changed
+layout only when the size changes.** This file said until 2026-12-21 that the
+check "makes an incompatible layout fail safely rather than read the wrong
+memory"; v0.5.0 proved that false on x64. It appended a float that fits in
+the old struct's tail padding, so the size stayed 88 bytes, and the library
+would have accepted a v0.4.1 binding and read the new field from padding. A
+replacement library of another version can therefore misread silently; the
+binding's own layout tests are what guard OUR copy.
 
 Three files, in this folder:
 
@@ -930,20 +1143,25 @@ Three files, in this folder:
 The licence files are named `LICENSE-...` so that the installer's
 `specbleach.*` exclusion does not catch them when it is lifted.
 
-**Pinned at tag `v0.4.1`, commit `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`.**
-**The source offer: the exact tree of that tag is in this repository**, at
-`third_party/libspecbleach/`, and the DLLs are built from it. Its git tree hash
-equals the tag's (`f3875ef9dce587672da31dcd3fb660ecce01a44e`); how it was taken
+**Pinned at tag `v0.5.0`, commit `5ab0e067f3a56bdb63371909e8284781f493668d`**
+(2026-12-13, a release, and `main`'s HEAD on 2026-12-21; v0.4.2 between them is
+a GitHub prerelease). **The source offer: the exact tree of that tag is in this
+repository**, at `third_party/libspecbleach/`, and the DLL is built from it.
+(The v0.4.1 DLL shipped before it was built from tree
+`f3875ef9dce587672da31dcd3fb660ecce01a44e`, in this repository's history.) Its git tree hash equals the
+tag's (`14162258ff7dc934dd592290af9a7294c0cc2e97`); how it was taken
 and how to check it is in `third_party/VENDORED-libspecbleach.md`. Nothing in
 that folder is ever edited: an edited LGPL library is a modified work with
 publishing obligations of its own.
 
 **Why 0.4.0 or later, and never an older copy.** Up to 0.3.1 libspecbleach
 links FFTW, which is GPL; 0.4.0 replaced it with the vendored PFFFT
-(`CHANGELOG.md`, "PFFFT Migration"). At this tag nothing compiled includes
-`fftw3.h` or calls an `fftw_` function: a case-insensitive search of the tree
-for `fftw` finds only two places, the changelog and a comment in
-`src/shared/spectral_processor.h`. **An older copy that links FFTW exists on
+(`CHANGELOG.md`, "PFFFT Migration"). At v0.4.1 nothing compiled included
+`fftw3.h` or called an `fftw_` function: a case-insensitive search of the tree
+for `fftw` found only two places, the changelog and a comment in
+`src/shared/spectral_processor.h`. At v0.5.0 the DLL's only import is still
+`KERNEL32.dll`, which proves no FFTW is linked, and no file under
+`thirdparty/pffft` changed. **An older copy that links FFTW exists on
 the machine that built this, and must never be used, copied or built from**:
 it would put GPL code into JJ Flexible's process. It also has the old API
 (`specbleach_initialize` and friends), which this binding does not speak.
@@ -995,10 +1213,21 @@ Why each one:
 - **Tests, examples, sanitizers, coverage, the extras layer and the install
   step are all off**; only the library is built.
 
+**As built 2026-12-21** (v0.5.0, x64 only): the same command line as above with
+the `x64` pair only, Visual Studio 2026 Community, MSVC 19.52.37032 (toolset
+14.52.37025), the CMake inside Visual Studio (4.3.1-msvc1), Windows SDK
+10.0.26100.0. The generated project uses `MultiThreaded` throughout, compiles
+no AVX source and sets no `/arch`. The DLL holds 101 `ymm` instructions, the
+same count as the v0.4.1 DLL, where a link map put every one in the C
+runtime's own `memcpy` and `memset`; that map was not redrawn for v0.5.0.
+
 **Record of what is shipped:**
 
-- `specbleach.dll` x64: machine `8664`, SHA-256
-  `E8D4831D667D27C358B70437258FEB5DCD115C2D97A34052BD1D37E9723BFB68`, 267,264 bytes
+- `specbleach.dll` x64 (v0.5.0): machine `8664`, SHA-256
+  `5B83670B70705D811A538E1BA3C9EB2615C3B8452C5D99D7AB125ED69B8DB74D`, 282,112 bytes.
+  Its string reads `libspecbleach 0.5.0`; its only import is `KERNEL32.dll`;
+  it exports the same 25 names as the v0.4.1 DLL; no build path is embedded.
+- The v0.4.1 x64 DLL it replaced: `E8D4831D667D27C358B70437258FEB5DCD115C2D97A34052BD1D37E9723BFB68`, 267,264 bytes
 - `LICENSE-libspecbleach.txt`:
   `20C17D8B8C48A600800DFD14F95D5CB9FF47066A9641DDEAB48DC54AEC96E331`, LF line endings
 - `LICENSE-libspecbleach-pffft.txt`:
@@ -1010,19 +1239,30 @@ Both DLLs export the 25 functions of `include/specbleach_denoiser.h` and
 DLL hashes bit for bit (the linker stamps a time).
 
 **The version string is the Prism trap again.**
-`specbleach_get_version_string()` returns `libspecbleach 0.4.1`, but that text
+`specbleach_get_version_string()` returns `libspecbleach 0.5.0`, but that text
 is a macro in a header (`SPECBLEACH_VERSION_STRING`), so any build made from a
-tree past the tag still says `0.4.1`. **The commit SHA above is the record**;
+tree past the tag still says `0.5.0`. **The commit SHA above is the record**;
 the string is honest only because this DLL is built from the vendored tree
 exactly at the tag.
 
 **The parameter block is the dangerous part of the binding, and it is
 guarded.** `SpecbleachDenoiserParameters` mixes four-byte enums, floats,
-one-byte C `bool`s and a pointer, so its size depends on the architecture: 88 bytes
-on x64 (the pointer at offset 64). (A 32-bit build, retired in 4.3, laid it out in 76.)
+one-byte C `bool`s and a pointer: at v0.5.0 it is 88 bytes (the pointer at
+offset 64, `reduction_blend` at 84).
 `specbleach_denoiser_load_parameters` takes the caller's size and refuses any
 other with `false`; the engine treats that `false` as a hard failure.
-`SpecbleachEngineTests` pins the layout field by field, by value.
+**On x64 that check could not see v0.5.0's new field** (above), so
+`SpecbleachEngineTests` pins the layout field by field, by value, and also
+pins the LAST field's offset and shows the library reading it: a nonzero
+`ReductionBlend` changes the output, and zero reproduces the default engine
+bit for bit. The engine sets `ReductionBlend` to 0, which upstream documents
+as bit-identical to the previous behaviour.
+
+**What v0.5.0 changes that an operator could hear:** the masking relief veto now requires either live masker evidence or
+the model's temporal persistence claim, with a capped relief ceiling
+(`f63b64b6`, CHANGELOG 0.5.0). Whenever `masking_depth` is above 0 (its default
+is 0.5) this is likely audible. NR4 is already selectable in the noise reduction
+list, so this build needs a listen.
 
 **To bump it:** take the new tag into `third_party/libspecbleach/` as
 `VENDORED-libspecbleach.md` describes, re-read `include/specbleach_denoiser.h`
@@ -1057,6 +1297,7 @@ The binary has no Windows version resource; it embeds `reference libFLAC 1.5.0`.
 The New BSD licence is shipped beside the DLL as `libFLAC.COPYING.Xiph.txt`.
 Only the library DLL is shipped; the zip's command-line tools are not.
 
-- Opus: https://opus-codec.org/downloads/ — or vcpkg, whose port tracks 1.6.1.
+- Opus: **do not use a download or vcpkg**; both are 1.6.1, and the pin is a
+  commit on main. Build it with `tools/native-build/build-opus.bat`.
 - PortAudio: **do not use vcpkg or the stable tarball**; both are 19.7.0. Build
   from the pinned master commit above.

@@ -11,10 +11,14 @@ intends.
 - Licence: GNU Lesser General Public License 2.1 or later (the tree's own
   `LICENSE`). PFFFT, compiled into the same DLL, carries its own BSD-style notice
   in `thirdparty/pffft/LICENSE.txt`.
-- Tag: `v0.4.1`
-- Commit: `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`
-- Tree: `f3875ef9dce587672da31dcd3fb660ecce01a44e`
-- Taken: 2026-11-02, by Sprint 49 Track C
+- Tag: `v0.5.0` (a release, not a prerelease; also `main`'s HEAD on the day)
+- Commit: `5ab0e067f3a56bdb63371909e8284781f493668d`
+- Tree: `14162258ff7dc934dd592290af9a7294c0cc2e97`
+- Taken: 2026-12-21, by 4.3 step 2 track C, from a fresh clone at
+  `C:\dev\fourthree-native\libspecbleach`
+- Previously: tag `v0.4.1`, commit `ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129`,
+  tree `f3875ef9dce587672da31dcd3fb660ecce01a44e`, taken 2026-11-02 by Sprint 49
+  Track C
 
 ## How it was taken
 
@@ -22,15 +26,23 @@ From a clone of the upstream repository whose `git rev-parse HEAD` printed the
 commit above and whose `git status --short` printed nothing:
 
 ```
-git -c core.autocrlf=false archive --format=tar ab4ae8b4be74f5c52c5a3386a6d9bbea29fbd129 | tar -x -C third_party/libspecbleach
+git rm -r -q third_party/libspecbleach
+git -C <clone> -c core.autocrlf=false archive --format=tar 5ab0e067f3a56bdb63371909e8284781f493668d | tar -x -C third_party/libspecbleach
+git add third_party/libspecbleach
 ```
+
+The old folder is removed first so that files upstream deleted or renamed do
+not linger (v0.5.0 removed `src/processors/specbleach_denoiser.c` and renamed
+several files).
 
 `core.autocrlf=false` matters on Windows: without it `git archive` converts the
 text files to CRLF and the copy is no longer byte-identical to the tag. The root
 `.gitattributes` marks this folder `-text` for the same reason, so a checkout
 of this repository never converts it either. Two files are executable upstream
-(`tests/generate_reference_files.sh` and `tests/test_data/Speech.wav`) and were
-staged with `git update-index --chmod=+x` so their modes match.
+(`tests/generate_reference_files.sh` and `tests/test_data/Speech.wav`, the same
+two at v0.5.0) and were staged with `git update-index --chmod=+x` so their
+modes match. `git ls-tree -r <commit> | awk '$1=="100755"'` in the clone lists
+them.
 
 ## How to check it has not been touched
 
@@ -40,8 +52,10 @@ The folder's git tree hash must equal the tag's tree hash:
 git rev-parse HEAD:third_party/libspecbleach
 ```
 
-must print `f3875ef9dce587672da31dcd3fb660ecce01a44e`, which is what
-`git rev-parse v0.4.1^{tree}` prints in an upstream clone. Equal tree hashes
+must print `14162258ff7dc934dd592290af9a7294c0cc2e97`, which is what
+`git rev-parse v0.5.0^{tree}` prints in an upstream clone (checked 2026-12-21,
+both before the commit with `git write-tree --prefix=third_party/libspecbleach/`
+and against the clone). Equal tree hashes
 mean every file name, mode and byte is the same, with nothing added and nothing
 missing. A recursive diff against a fresh `git -c core.autocrlf=false archive`
 of the commit says the same thing more slowly.

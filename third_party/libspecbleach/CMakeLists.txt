@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(libspecbleach VERSION 0.4.1 LANGUAGES C)
+project(libspecbleach VERSION 0.5.0 LANGUAGES C)
 
 # Guard against drift between the project version and the static
 # include/specbleach_version.h macros (single source of truth: this file).
@@ -12,6 +12,15 @@ if(NOT SPECBLEACH_HEADER_VERSION VERSION_EQUAL PROJECT_VERSION)
     message(FATAL_ERROR
         "specbleach_version.h reports ${SPECBLEACH_HEADER_VERSION} but "
         "CMake project() is ${PROJECT_VERSION}; keep them in sync.")
+endif()
+
+# ABI policy: pre-1.0 minor releases may rename or remove exported symbols,
+# so the soname tracks major.minor. Package managers then refuse an
+# incompatible upgrade instead of leaving already-built plugins unable to
+# resolve symbols at load time.
+set(SPECBLEACH_SOVERSION "${PROJECT_VERSION_MAJOR}")
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(SPECBLEACH_SOVERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 endif()
 
 # Optional C++ support (used only by the header-wrapper smoke test; the
@@ -85,7 +94,8 @@ if(ENABLE_SANITIZERS AND NOT MSVC)
 endif()
 
 if(ENABLE_COVERAGE AND NOT MSVC)
-    add_compile_options(--coverage -O0)
+    # Keep -O2 under coverage: -O0 made hot DSP loops ~5-10x slower in CI.
+    add_compile_options(--coverage -O2)
     add_link_options(--coverage)
 endif()
 
@@ -97,6 +107,10 @@ file(GLOB_RECURSE SPECLEACH_SHARED_SOURCES
 )
 list(FILTER SPECLEACH_SHARED_SOURCES EXCLUDE REGEX ".*nlm_filter_avx\\.c$")
 
+file(GLOB SPECLEACH_TOP_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
+)
+
 file(GLOB_RECURSE SPECLEACH_PROCESSOR_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/processors/*.c"
 )
@@ -105,6 +119,7 @@ file(GLOB_RECURSE SPECLEACH_PROCESSOR_SOURCES
 # 6. Target Definition
 # ==============================================================================
 add_library(libspecbleach
+    ${SPECLEACH_TOP_SOURCES}
     ${SPECLEACH_SHARED_SOURCES}
     ${SPECLEACH_PROCESSOR_SOURCES}
     ${PFFFT_SOURCES}
@@ -113,7 +128,7 @@ add_library(libspecbleach
 set_target_properties(libspecbleach PROPERTIES
     OUTPUT_NAME "specbleach"
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}
+    SOVERSION ${SPECBLEACH_SOVERSION}
     C_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
@@ -182,7 +197,7 @@ if(SPECBLEACH_BUILD_EXTRAS)
     set_target_properties(libspecbleach_extras PROPERTIES
         OUTPUT_NAME "specbleach_extras"
         VERSION ${PROJECT_VERSION}
-        SOVERSION ${PROJECT_VERSION_MAJOR}
+        SOVERSION ${SPECBLEACH_SOVERSION}
         C_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
     )
@@ -246,6 +261,7 @@ if(ENABLE_TESTS)
     # the library sources instead. The public shared artifact is untouched.
     if(BUILD_SHARED_LIBS)
         add_library(specbleach_test_internal STATIC EXCLUDE_FROM_ALL
+            ${SPECLEACH_TOP_SOURCES}
             ${SPECLEACH_SHARED_SOURCES}
             ${SPECLEACH_PROCESSOR_SOURCES}
             ${PFFFT_SOURCES}
@@ -280,14 +296,13 @@ if(ENABLE_TESTS)
             target_link_libraries(${test_name} PRIVATE ${MATH_LIB})
         endif()
         add_test(NAME ${test_name} COMMAND ${test_name})
-        # PR CI runs `ctest -LE integration`; engine-flow/slow suites are
-        # labeled separately (see mark_integration_test below).
+        # Slower engine-flow suites are labeled separately
+        # (see mark_integration_test below) for selective local runs.
         set_tests_properties(${test_name} PROPERTIES LABELS "unit")
     endmacro()
 
     # Engine-driven suites (STFT round-trips, quality metrics, audio
-    # regressions) are slower: they run on main pushes and nightly, and are
-    # excluded from PR checks via ctest -LE integration.
+    # regressions) are slower but run in CI on every PR and main push.
     macro(mark_integration_test test_name)
         if(TARGET ${test_name})
             set_tests_properties(${test_name} PROPERTIES LABELS "integration")
@@ -308,14 +323,16 @@ if(ENABLE_TESTS)
     add_specbleach_test(test_shared_utils "test_shared_utils.c")
     add_specbleach_test(test_frame_rate_norm "test_frame_rate_norm.c")
     add_specbleach_test(test_spectral_smoother "test_spectral_smoother.c")
+    add_specbleach_test(test_spectral_neighbors "test_spectral_neighbors.c")
     add_specbleach_test(test_spectral_utils "test_spectral_utils.c")
     add_specbleach_test(test_noise_profile "test_noise_profile.c")
     add_specbleach_test(test_specbleach_denoiser "test_specbleach_denoiser.c")
-    add_specbleach_test(test_spectral_denoiser "test_spectral_denoiser.c")
+    add_specbleach_test(test_spectral_engine "test_spectral_engine.c")
     add_specbleach_test(test_noise_floor_manager "test_noise_floor_manager.c")
     add_specbleach_test(test_adaptive_noise_estimator "test_adaptive_noise_estimator.c")
     add_specbleach_test(test_nlm_filter "test_nlm_filter.c")
     add_specbleach_test(test_bm3d_filter "test_bm3d_filter.c")
+    add_specbleach_test(test_patch_filter_context "test_patch_filter_context.c")
     add_specbleach_test(test_dftt_filter "test_dftt_filter.c")
     add_specbleach_test(test_thread_pool "test_thread_pool.c")
     add_specbleach_test(test_suppression_engine "test_suppression_engine.c")
@@ -387,10 +404,17 @@ if(SPECBLEACH_INSTALL)
         INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/libspecbleach
     )
 
+    # ABI policy: pre-1.0 minor releases may break the API/ABI, so find_package
+    # must stay within the same minor version. 1.0+ uses normal major compat.
+    set(SPECBLEACH_PACKAGE_COMPATIBILITY SameMajorVersion)
+    if(PROJECT_VERSION_MAJOR EQUAL 0)
+        set(SPECBLEACH_PACKAGE_COMPATIBILITY SameMinorVersion)
+    endif()
+
     write_basic_package_version_file(
         "${CMAKE_CURRENT_BINARY_DIR}/libspecbleachConfigVersion.cmake"
         VERSION ${PROJECT_VERSION}
-        COMPATIBILITY SameMajorVersion
+        COMPATIBILITY ${SPECBLEACH_PACKAGE_COMPATIBILITY}
     )
 
     install(EXPORT libspecbleachTargets
@@ -473,4 +497,3 @@ if(SPECBLEACH_INSTALL)
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
     )
 endif()
-
