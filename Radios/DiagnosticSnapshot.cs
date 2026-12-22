@@ -136,7 +136,7 @@ namespace Radios
         /// <summary>FlexLib's file/product version, from the loaded assembly.</summary>
         public string FlexLibVersion { get; private set; }
 
-        /// <summary>opus_get_version_string() from the loaded libopus.dll, e.g. "libopus 1.6.1".</summary>
+        /// <summary>opus_get_version_string() from the loaded libopus.dll, e.g. "libopus 1.6.1-139-g02ba31e1".</summary>
         public string OpusVersion { get; private set; }
 
         /// <summary>

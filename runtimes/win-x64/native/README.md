@@ -22,7 +22,7 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
 - **RNNoise, upstream pinned at commit `70f1d256acd4b34a572f999a05c87bf00b67730d`** (the 0.2 line; no release is newer than `v0.2`, and the tag is a different model), with the model tarball its `model_version` names (both architectures built here; no version string)
 - **RNNoise at the `v0.2` tag, `rnnoise_v02.dll`**, from commit `904a876dce1f9ab8860c0a5000ed151f9f6eef58` with the model `rnnoise_data-0b50c45.tar.gz`, plus our `native/rnv02/rnv02.c` (both architectures built here; exports `rnv02_*` only)
 - **RNNoise v0.1.1's voice detector and old model, `rnnoise_vad011.dll`**, from tag `v0.1.1` at `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6` plus our `native/rnvad011/rnvad011.c` (both architectures built here)
-- **Opus 1.6.1**
+- **Opus, main pinned at `02ba31e11009478dfde4a0604f2e56a8cefd7548`** (2026-12-18, 139 commits past `v1.6.1`; x64 built here 2026-12-21; its string reads `libopus 1.6.1-139-g02ba31e1`)
 - **PortAudio: master pinned at `a880212` (commit date 2026-08-07)**
 - **Prism v1.0.0-rc1, pinned at master commit `4f5d359a887c7e67ac730685585450b37baf95c9`**
   (exactly the tag `v1.0.0-rc1`, a GitHub prerelease; x64 built here 2026-12-21)
@@ -37,8 +37,9 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
   the SHA, not the string (see its section)
 
 **Both DLLs embed a readable version string, so the binary is the authority.**
-`opus_get_version_string()` returns `libopus 1.6.1`, and `Pa_GetVersionText()`
-returns `PortAudio V19.7.0-devel, revision a880212`. Searching the DLL for
+`opus_get_version_string()` returns `libopus 1.6.1-139-g02ba31e1` (the x64 DLL;
+x86 still says `libopus 1.6.1`), and `Pa_GetVersionText()` returns
+`PortAudio V19.7.0-devel, revision a880212`. Searching the DLL for
 `libopus 1.` or `PortAudio V` answers the question in seconds. Neither carries a
 Win32 VERSIONINFO resource, so Windows file properties show nothing useful.
 
@@ -64,22 +65,65 @@ exactly how the pre-2026-08-11 build came to be five years stale.
 
 ### Opus (libopus.dll)
 
+**The recipe is `tools/native-build/build-opus.bat`** (give it an empty
+scratch folder outside every repository). In outline:
+
 ```bash
 git clone https://gitlab.xiph.org/xiph/opus.git
 cd opus
-git checkout v1.6.1           # <-- the pinned tag; update this line when you bump it
-cmake -S . -B build-x64 -A x64 -DCMAKE_BUILD_TYPE=Release -DOPUS_BUILD_SHARED_LIBRARY=ON
-cmake --build build-x64 --config Release
-# Copy build-x64/Release/opus.dll here AS libopus.dll  (note the rename)
+git checkout 02ba31e11009478dfde4a0604f2e56a8cefd7548   # <-- the pinned commit on main; update this line when you bump it
+cmake -S . -B ../build-x64 -A x64 -DCMAKE_BUILD_TYPE=Release -DOPUS_BUILD_SHARED_LIBRARY=ON -DOPUS_STATIC_RUNTIME=ON
+cmake --build ../build-x64 --config Release
+# Copy ../build-x64/Release/opus.dll here AS libopus.dll  (note the rename)
 ```
 
-**Unlike PortAudio, Opus pins to a real tag** — it releases normally, so
-`v1.6.1` is a genuine release rather than a snapshot, and no revision stamp is
-needed because `opus_get_version_string()` already reports `libopus 1.6.1` from
-the tag itself. Do not omit the checkout: without it you build master, and the
-DLL will then claim a version nobody chose.
+**`-DOPUS_STATIC_RUNTIME=ON` is not optional** (#1266, the script's header
+says why): without it the DLL imports `VCRUNTIME140.dll`, which the installer
+does not install, and `NativeRuntimeImportsTests` fails. This recipe omitted it
+until 2026-12-21; the script had it.
 
-**Why 1.6.1 specifically:** it fixes reversed math and an integer overflow in
+**The pin is a commit on main, not a tag, from 2026-12-21.** Noel ruled that
+libraries built from source take the current repository build, and on Opus in
+particular: *"changes to damaged packets is important and I know it changes the
+sound, I think it's fine."* `02ba31e1` (2026-12-18) is 139 commits past
+`v1.6.1`: decode-path hardening, a reworked packet loss concealment, DTX and
+mode-switch changes, a SILK stereo saturation fix. The public API is unchanged
+(the only header change since the tag is documentation in `opus_projection.h`).
+
+**So the version string is no longer plain `libopus 1.6.1`.** Opus's CMake
+takes the package version from `git describe --tags --match "v*"` at configure
+time, and this DLL reports **`libopus 1.6.1-139-g02ba31e1`**. That is a real
+revision stamp, but only as honest as the tree: it says nothing about local
+changes, so the clean-tree check in the script still matters. This file said
+until 2026-12-21 that no stamp was needed because the tag supplied the string;
+that was true only while the pin was the tag.
+
+**The machine-learning features stay OFF.** DRED, OSCE, Deep PLC and PFA are
+off by default at this commit and none is set on the command line; the build's
+`CMakeCache.txt` reads `OPUS_DRED:BOOL=OFF`, `OPUS_OSCE:BOOL=OFF` and
+`OPUS_PFA:BOOL=OFF` (there is no Deep PLC option; it builds only when one of
+those is on), and the generated project defines none of `ENABLE_DRED`,
+`ENABLE_OSCE`, `ENABLE_DEEP_PLC` or `ENABLE_PFA`. Ruled by Noel 2026-12-21: the
+models are trained on clean speech, so concealment would invent clean speech
+where the band had noise, fading or CW. Revisit only if FlexRadio's firmware
+adopts them.
+
+Record of what is shipped (x64), built 2026-12-21 from a fresh clone at
+`C:\dev\fourthree-native\opus` with the CMake inside Visual Studio (4.3.1-msvc1),
+the "Visual Studio 18 2026" generator, MSVC 19.52.37032 (toolset 14.52.37025),
+Windows SDK 10.0.26100.0:
+
+- `libopus.dll`: SHA-256 `49256E6815BE1248BAFB6A993373A35B1BFF22206E5DBB32F9E3B20205E1356F`,
+  613,376 bytes, machine `0x8664`.
+- Imports `KERNEL32.dll` only. Exports 87 names, exactly the 87 of the 1.6.1
+  DLL it replaces.
+- It embeds the source file paths of the clone (`C:\dev\fourthree-native\opus\celt\...`,
+  from Opus's own assertion and error text). The 1.6.1 DLL it replaces embedded a
+  user-profile scratchpad path in the same places; this one carries none.
+- The x86 DLL in `runtimes/win-x86/native/` was NOT rebuilt (4.3 drops x86,
+  #1260) and is still 1.6.1.
+
+**Why 1.6.1 was taken before it:** it fixes reversed math and an integer overflow in
 `compute_stereo_width()`, plus a stereo overflow in `tone_detect()`. Those run
 in the encoder's stereo-analysis pass under `OPUS_APPLICATION_AUDIO` — exactly
 the transmit profile this app uses (stereo, super-wideband, 10 ms frames, about
@@ -1130,6 +1174,7 @@ The binaries have no Windows version resource; both embed `reference libFLAC 1.5
 The New BSD licence is shipped beside each DLL as `libFLAC.COPYING.Xiph.txt`.
 Only the library DLL is shipped; the zip's command-line tools are not.
 
-- Opus: https://opus-codec.org/downloads/ — or vcpkg, whose port tracks 1.6.1.
+- Opus: **do not use a download or vcpkg**; both are 1.6.1, and the pin is a
+  commit on main. Build it with `tools/native-build/build-opus.bat`.
 - PortAudio: **do not use vcpkg or the stable tarball**; both are 19.7.0. Build
   from the pinned master commit above.
