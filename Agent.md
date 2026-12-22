@@ -9,6 +9,34 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-22 (COVERS 2026-12-21 05:50 TO 2026-12-22 05:50, MEASURED FROM `7c69f3e3a`) — .NET 11, 64-BIT ONLY AND FLEXLIB 4.3.19 IN LOCAL MAIN; THE NATIVE LIBRARIES, WDSP 2.2.0 AND THE REMAINING PACKAGES BUILT, CHECKED AND WAITING ON A TRANSMIT BENCH; THE TWENTY-FIRST NIGHT MODE
+
+*Night mode ran from 20:29 on 2026-12-21 to 05:33 ("morning"), with Noel up from about 00:22 to 00:51. Two windows: the 4.3 step 2 orchestrator (this seal) and audio processing (wrapped up 05:33). The two morning merges were on Noel's word; the night's were under his 20:07 permission for these tracks only. Nothing is pushed.*
+
+**Main (`fe1ad9d7c`, local only; origin is at `233d41b5e`):**
+- `7c69f3e3a`: the seal asks whether the weekly dependency sweep is due, by its newest record's date.
+- `76ff6b98e` and `61c08ab79` (07:40): SharpCompress 0.50.12, twelve published advisories, and FlexLib's dead and redundant packages removed as MIGRATION.md item 36.
+- `10178895b` (02:46; #1271, #1260): **.NET 11 and 64-bit only.** SDK 11.0.101, runtime 11.0.1 in the app. Codex found that .NET 11's clocks leave out time asleep, which could stretch a transmit limit; every transmit limit now counts sleep (`Radios/SleepInclusiveClock.cs`). Full tests 13,993 and 4,678, all green. The 8600 bench passed with keying into the dummy load; a 10 second limit cut at 10.04 and 10.16 s.
+- `fe1ad9d7c` (03:36; #706): **FlexLib 4.3.19.42208**, every recorded patch carried, items 37 to 39 new. Five repair rounds, all on the firmware send: a refused update is announced again, one attempt per radio, and an image goes only to a radio of its family. Full tests 14,027 and 4,679. On the 8600 at firmware 4.2.20, receive passed: 5 min 40 s of audio, no gap. **Transmit on this build is not tested yet.**
+
+**Built, Codex MERGE, not in main:** the native libraries (C, `eb91a9b68`: Prism 1.0 rc1, Opus and PortAudio at master, DeepFilterNet main, libspecbleach 0.5.0, the NVDA 2026.3.3 client), WDSP 2.2.0 and FFTW master (D, `3dab2f0dd`, with the helper repository's `245351a`), and the remaining packages (E, `1ad477132`: NAudio 3.4.0, WebView2, the analyzers and test packages, record-index). `merge/fourthree-e` (`06a40dcef`, `C:\dev\jjflex-m43e`) holds all five: Radios.Tests 14,031 of 14,031; windowless 4,681 of 4,682, the one failure #1483's known test fault. The rehearsals of C (`2b7965d4b`) and D (`79ad91e20`) were run whole too. C had three failures from one test race, now explained in #1354.
+
+**KEYING IS STOPPED** since 02:36: two script tunes at 2 W read 50 and 87 percent reflected, and two more made 0.05 and 0.32 W. It may be a meter sampling fault. No keying until Noel says the antenna 1 cable and the dummy load are checked. Then: `agile/worktree-briefs-2026-12-22/bench-43b-transmit.md`, then C, D and E into main one at a time.
+
+**Measured:** the radio's own transmit timeout cuts a software key and a tune on time (#1508). Left at 0.
+
+**Audio processing window:** the Sprint 49 words (#1495) are done on `words/1495-s1-placeholders` (`fbdae8af9`): Codex MERGE, full tests green. It waits for Noel's word, and is no longer a fast-forward.
+
+**Register:** #1506 to #1522 opened, all targeted; the seven JUNKBOX ones prioritized. #739 closed (32-bit is gone). Ten entries updated. 386 junk box entries, 0 unprioritized. Most important: #1506 (the installer leaves an old 32-bit copy behind; blocks shipping 4.3), #1508 (time and warn about every transmission, the hand mic included) and #1517 (4.3's new words).
+
+**Rulings this span:** the dependency policy (every new version; the current repository build for libraries built from source; a report every week before anything is applied); the five-track split and its merge permission; A first and alone; ruled-words briefs launch without asking; the orchestrator launches tracks, not Noel; Opus's machine-learning features stay off; NAudio's new sound stays; agents and this window on Opus 5.6; repairs stay simple and edge cases are tracked.
+
+**Seal checks:** no vulnerable packages in the solution. Outside it, `tools/record-index` still carries one moderate advisory in main, fixed by track E. Step 3b and `WEEKLY-SWEEP.md` now read the projects outside the solution. The sweep's age: current, one day. Memory: 482 entries, all reachable; none removed or changed overnight (compared with the 00:48 backup). Drift: no new candidate that is wrong. Codex 0.179.0, sandbox healthy, prompt-input control present. for-claude: nothing old enough to archive. **No nightly promote:** main's build has not been transmitted on yet. Freight Fate holds 16 unpushed commits, rigmeter 13 and the WDSP helper 6, all Noel's call.
+
+**Rigmeter, since 2026-12-21** (from midnight, so it includes the last seal's own night): work done across 34 commits, +26,032 / -7,223 (net +18,809) over 389 files; repository size change +18,817 lines. C# +25,134 / -4,565; vendor trees hold 5,899 of the added lines. Authored: 20,132 added lines, about half a Moby Dick. The tracks still outside main are not counted.
+
+**Next:** Noel checks the load; the transmit bench; C, D and E into main. Then the harness checks and Sprint 49's bench that waited for .NET 11 (#1271), and Noel's listen (NAudio, Opus, Prism's fallback voice, DeepFilterNet, NR4, NR2, NNR). Open for Noel: pushing main; the words merge (#1495); night questions J1 to J5, W1 and W2 (`for-noel/2026-12-21-night-questions.md`).
+
 ## END-OF-DAY SEAL — 2026-12-21 (COVERS 2026-12-19 07:51 TO 2026-12-21 05:50, MEASURED FROM `304b7d421`; NO SEAL ON 2026-12-20) — SPRINT 49 IN MAIN; THE STRANDED TUNE FIX, JUNK BOX BATCHES 35 AND 36 WITH THEIR WORDS, THE SPLIT WORK, THE TUNING BUILD AND THE CANCEL SENTENCE ALL IN LOCAL MAIN; NOTHING PUSHED; A NAP AND THE TWENTIETH NIGHT MODE
 
 *This seal covers two days. On 2026-12-19 Sprint 49 went into main in the morning; nap mode ran from 11:34 on the 19th until Noel came back at 17:12 on the 20th, and a nap does not seal. Night mode then ran from 21:55 to 05:39 on the 21st ("morning"). Two windows: the junk box (this seal) and sound processing (wrapped up 05:40). Every main move below was on Noel's word. Nothing is pushed.*

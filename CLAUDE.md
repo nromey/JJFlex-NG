@@ -389,6 +389,8 @@ Detection: Use `theRadio.Model`, `theRadio.DiversityIsAllowed`, `theRadio.MaxSli
 
 ## Migration Status (.NET 10 + x64) - COMPLETED
 
+*Historical. Main moved to .NET 11 and dropped 32-bit on 2026-12-22 (#1271, #1260); see Tech Stack.*
+
 **All phases complete:**
 - Phase 0: Legacy cleanup (removed Icom, Kenwood, Generic radio support)
 - Phase 0.5: Added FLEX-8400 and Aurora AU-510 to RigTable
@@ -720,7 +722,12 @@ Added 2026-08-06 after the index hit the warning threshold; rewritten
    --include-transitive` from the repo root. Two seconds, and it is the only
    security gate in the seal. Any `NU1902`/`NU1903` line names a package with a
    published advisory — record it in the seal entry and fix it, or say
-   explicitly why not. **Freshness is a different question and does NOT belong
+   explicitly why not. **Run it on the tracked projects OUTSIDE the
+   solution as well, one at a time** (`git ls-files '*.csproj'`, less the ones
+   `JJFlexRadio.sln` names; sixteen on 2026-12-22). The solution alone reads as
+   clean without them: on 2026-12-21 `tools/record-index` carried two published
+   advisories this step could not show. `ComPortPTT` cannot restore and is dead;
+   report it as not read, never as clean. **Freshness is a different question and does NOT belong
    here** — `--outdated` returns twenty-odd packages that move on a scale of
    months, and reading that list daily trains you to ignore it. Freshness is
    Dependabot's job; this step is only about advisories. Added 2026-08-17 after
