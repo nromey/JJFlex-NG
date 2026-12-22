@@ -123,6 +123,47 @@ public sealed partial class HelperLifecycleTests
     }
 
     /// <summary>
+    /// What this side holds about the helper's settings, checked against what a
+    /// named helper offers (4.3 step 2 track D, the move to WDSP 2.2.0). Two
+    /// things here are copies of the helper's own facts, held so that they are
+    /// known before the helper has ever started, and a copy can go stale
+    /// without anything failing: the catalog's mirror of the NNR and NR2
+    /// settings (a stale one is only traced), and the expander's list of the
+    /// settings that move its delay (a stale one sends a setting the helper
+    /// refuses on an open channel, so it never arrives). WDSP 2.2.0 moved
+    /// both: NR2's trained threshold starts at -0.5, and the expander's two
+    /// side-chain corners now move its delay. Only a helper
+    /// JJFLEX_WDSP_HELPER names is held to this: the default build may be an
+    /// older helper, whose different offer is compatibility, not a defect.
+    /// </summary>
+    [Fact]
+    public void Real_helper_offers_what_the_catalog_mirrors_and_the_expander_rebuilds_for()
+    {
+        string? path = ExplicitRealHelper(out string notRun);
+        if (path == null) { _out.WriteLine("NOT RUN: " + notRun); return; }
+        _out.WriteLine("RAN against " + path);
+        using var rig = new HelperTestRig(path: path);
+        var nnr = rig.Engine("nnr");
+        var nr2 = rig.Engine("nr2");
+        Assert.True(nnr.IsAvailable, nnr.UnavailabilityDetail);
+        Assert.True(nr2.IsAvailable, nr2.UnavailabilityDetail);
+        var hello = rig.Host.CurrentConnection!.Hello!;
+        _out.WriteLine($"helper {hello.HelperVersion}, WDSP {hello.WdspVersion} ({hello.WdspCommit}), FFTW {hello.FftwVersion}");
+        Assert.Null(DenoiseEngineCatalog.MirrorDisagreement("nnr", nnr.Settings));
+        Assert.Null(DenoiseEngineCatalog.MirrorDisagreement("nr2", nr2.Settings));
+
+        // The expander, opened for transmit with what the app sends it.
+        var sent = TxWdspExpander.ValuesFor(new TxNoiseGateSetup { Enabled = true, ExpanderMode = ExpanderModes.Wdsp }, -50f);
+        using var dexp = new WdspHelperEngine(rig.Host, TxWdspExpander.EngineId, DenoiseDirection.Transmit, sent);
+        Assert.True(dexp.IsAvailable, dexp.UnavailabilityDetail);
+        _out.WriteLine($"dexp: delay {dexp.LatencySamples} samples at the app's default corners");
+        var moves = dexp.Settings.Where(d => d.ChangesLatency).Select(d => d.Name).Where(sent.ContainsKey).OrderBy(n => n, StringComparer.Ordinal);
+        Assert.Equal(TxWdspExpander.LatencySettings.OrderBy(n => n, StringComparer.Ordinal), moves);
+        // Every setting the app sends is one the helper offers.
+        Assert.All(sent.Keys, name => Assert.Contains(dexp.Settings, d => d.Name == name));
+    }
+
+    /// <summary>
     /// The real helper's own exit before it connects (2, a bad command line) is
     /// named, not left a bare number, and gives up at once (ruled 2026-11-06).
     /// </summary>

@@ -21,8 +21,11 @@ public sealed class TxDelayLineCapacityTests
     private const int Carry = Frame - 1;                       // a bank's carry once its input is not frame-aligned
     // The helper's offered delays at 48 kHz (its README): NR2 4,064; NNR 2,454 (standard and premium models).
     private const int Nr2Algorithmic = 4064, NnrPremiumAlgorithmic = 2454;
-    // dexp with its side-channel filter on (16 samples); the app never turns WDSP's audio delay on.
-    private const int DexpAlgorithmic = 16;
+    // dexp with its side-channel filter on, at the corners that delay it most
+    // (1,000 to 1,500 Hz: 201 samples on WDSP 2.2.0, the helper's own
+    // dexp_delay_range test; 40 at the default corners; WDSP 2.11 had 16
+    // whatever the corners). The app never turns WDSP's audio delay on.
+    private const int DexpAlgorithmic = 201;
 
     private static int TwoSlotsWorst =>
         Nr2Algorithmic + WdspPipelineDepth.Nr2 * Frame + Carry
@@ -36,7 +39,7 @@ public sealed class TxDelayLineCapacityTests
     public void The_whole_chains_worst_case_fits_the_preallocated_line()
     {
         Assert.Equal(9876, TwoSlotsWorst);       // NR2 5,024 and NNR Premium 3,894, plus two carries
-        Assert.Equal(1920, ExpanderWorst);        // the look-ahead at 192 kHz; WDSP's in its place is 1,455
+        Assert.Equal(1920, ExpanderWorst);        // the look-ahead at 192 kHz; WDSP's in its place is 1,640
         Assert.True(TwoSlotsWorst + ExpanderWorst <= TxAudioConditioner.DelayLineCapacityFrames,
             $"the worst case {TwoSlotsWorst + ExpanderWorst} frames outgrows the line's {TxAudioConditioner.DelayLineCapacityFrames}");
     }

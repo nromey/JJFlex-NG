@@ -42,6 +42,8 @@ public sealed class TxWdspExpanderTests
     private sealed class Holder
     {
         public readonly List<WdspHelperEngine> Made = new();
+        /// <summary>The settings each engine was built with, in the order built.</summary>
+        public readonly List<IReadOnlyDictionary<string, EngineSettingValue>> Asked = new();
         public readonly TxWdspExpander X;
         public int Told;
         public Holder(WdspHost host, bool offlineWait = false)
@@ -49,7 +51,7 @@ public sealed class TxWdspExpanderTests
             X = new TxWdspExpander(v =>
             {
                 var e = new WdspHelperEngine(host, TxWdspExpander.EngineId, DenoiseDirection.Transmit, v, offlineWait: offlineWait);
-                lock (Made) Made.Add(e);
+                lock (Made) { Made.Add(e); Asked.Add(v); }
                 return e;
             });
             X.FellBack += () => Interlocked.Increment(ref Told);
@@ -100,6 +102,53 @@ public sealed class TxWdspExpanderTests
         Assert.True(h.X.Process(buf, buf.Length, Rate, keyed: true));
         Assert.False(h.X.Process(buf, buf.Length, Rate, keyed: false));
         Assert.Equal(0, h.X.AppliedLatencySamples());
+    }
+
+    /// <summary>
+    /// WDSP 2.2.0: the side-chain corners move the expander's delay (the audio
+    /// is held back by the filter's own delay at the centre of its band), so
+    /// the helper refuses a new corner on an open channel. A new corner must
+    /// therefore build a new bank, as the filter's switch does; pushed as a
+    /// setting it would be refused and never arrive. The control: a new
+    /// threshold, which does not move the delay, builds nothing. Engines are
+    /// built in order, so had the threshold built one, the second engine
+    /// would carry the old corner and there would be four at the end.
+    /// </summary>
+    [Fact]
+    public void A_new_side_chain_corner_builds_a_new_bank_and_a_new_threshold_does_not()
+    {
+        using var rig = new HelperTestRig();
+        var h = new Holder(rig.Host);
+        var buf = new float[Buffer * 2];
+        int Count() { lock (h.Made) return h.Made.Count; }
+
+        h.X.WantWdsp(true);
+        h.X.Update(WdspGate(), -50f, keyed: false);
+        HelperTestRig.Until(() => h.X.BankBuilt, "WDSP's expander built");
+        Assert.True(h.X.Process(buf, buf.Length, Rate, keyed: false));
+        Assert.Equal(1, Count());
+
+        // The control: a threshold is sent to the running engine; nothing is built.
+        h.X.Update(WdspGate(), -45f, keyed: false);
+        h.X.Update(WdspGate(), -45f, keyed: false);
+        Assert.True(h.X.BankBuilt);
+
+        // Each corner on its own builds a new bank, with the new corner in what it was built with.
+        var low = WdspGate();
+        low.SideChainLowCutHz = 300f;
+        h.X.Update(low, -45f, keyed: false);
+        HelperTestRig.Until(() => Count() == 2, "a new bank for a new low corner");
+        lock (h.Made) Assert.Equal(300.0, h.Asked[1]["low_cut_hz"].Number);
+
+        var high = WdspGate();
+        high.SideChainLowCutHz = 300f;
+        high.SideChainHighCutHz = 3000f;
+        HelperTestRig.Until(() => h.X.BankBuilt, "the low corner's bank built");
+        h.X.Update(high, -45f, keyed: false);
+        HelperTestRig.Until(() => Count() == 3, "a new bank for a new high corner");
+        lock (h.Made) Assert.Equal(3000.0, h.Asked[2]["high_cut_hz"].Number);
+        HelperTestRig.Until(() => h.X.BankBuilt, "the high corner's bank built");
+        Assert.Equal(3, Count());
     }
 
     [Fact]

@@ -107,7 +107,10 @@ public sealed class NoiseCatalogTests
     {
         // Written out here from Track A's report (2026-11-05, "The descriptors
         // and every label key the helper sends"), not copied from the mirror,
-        // so a change to either side is a red test.
+        // so a change to either side is a red test. One figure has moved since:
+        // the trained threshold's default is -0.5 from the helper built on
+        // WDSP 2.2.0 (4.3 step 2 track D's report, 2026-12-21), where WDSP 2.11
+        // and that report had -2.
         var nnr = Catalog.Find("nnr")!.Settings;
         Assert.Equal(new[] { "model", "mask_floor_db" }, nnr.Select(d => d.Name));
         var model = nnr[0];
@@ -128,7 +131,7 @@ public sealed class NoiseCatalogTests
         Assert.Equal("osms", nr2[1].Default.Choice);
         Assert.Equal(new[] { "off", "on" }, nr2[2].Options!.Select(o => o.Name));
         Assert.Equal("on", nr2[2].Default.Choice);
-        Assert.Equal((-5.0, 5.0, 0.1, -2.0), (nr2[3].Min, nr2[3].Max, nr2[3].Step, nr2[3].Default.Number));
+        Assert.Equal((-5.0, 5.0, 0.1, -0.5), (nr2[3].Min, nr2[3].Max, nr2[3].Step, nr2[3].Default.Number));
         Assert.Equal((0.02, 0.3, 0.01, 0.2), (nr2[4].Min, nr2[4].Max, nr2[4].Step, nr2[4].Default.Number));
         Assert.All(nr2, d => Assert.False(d.ChangesLatency));
         Assert.All(nr2, d => Assert.True(d.Advanced));

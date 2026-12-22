@@ -218,8 +218,10 @@ namespace JJFlexWpf
                     new EngineSettingOption("off", "audio.denoise.nr2.artefact_elimination.off"),
                     new EngineSettingOption("on", "audio.denoise.nr2.artefact_elimination.on"),
                 }),
+            // -0.5 is what WDSP 2.2.0 creates it at, and what the helper built on
+            // 2.2.0 offers (WDSP 2.11, and the helper built on it, had -2).
             new EngineSettingDescriptor("trained_t1", "audio.denoise.nr2.trained_t1", EngineSettingKind.Number,
-                new EngineSettingValue(-2), -5, 5, 0.1, Advanced: true, ShownWhen: ("gain_method", "trained")),
+                new EngineSettingValue(-0.5), -5, 5, 0.1, Advanced: true, ShownWhen: ("gain_method", "trained")),
             new EngineSettingDescriptor("trained_t2", "audio.denoise.nr2.trained_t2", EngineSettingKind.Number,
                 new EngineSettingValue(0.2), 0.02, 0.3, 0.01, Advanced: true, ShownWhen: ("gain_method", "trained")),
         };
