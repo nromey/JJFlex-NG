@@ -196,8 +196,14 @@ namespace Radios.Tests
             Assert.Contains("nvdaController_speakText", ascii);
             Assert.Contains("nvdaController_speakSsml", ascii);
             Assert.Contains("nvdaController_setOnSsmlMarkReachedCallback", ascii);
-            // Absent for the 2026.2 client; arrives with NvdaController3 in 2026.3.
-            Assert.DoesNotContain("nvdaController_isSpeaking", ascii);
+            // Arrives with NvdaController3 in NVDA 2026.3 (client API 3.0). The
+            // x64 client is 2026.3.3's from 2026-12-21, so it must be there;
+            // the x86 client is still 2026.2's, where it is absent, until x86
+            // is dropped (#1260) and this InlineData goes with it.
+            if (arch == "win-x64")
+                Assert.Contains("nvdaController_isSpeaking", ascii);
+            else
+                Assert.DoesNotContain("nvdaController_isSpeaking", ascii);
 
             // The README's recorded hash must be THIS file's hash, or the
             // record has drifted from the binary — the defect class this

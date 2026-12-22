@@ -26,8 +26,9 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
 - **PortAudio: master pinned at `628552cae0e9fefc3d035cc86ad93fa7574928cf` (commit date 2026-12-09)**; x64 built here 2026-12-21 (x86 is still `a880212`)
 - **Prism v1.0.0-rc1, pinned at master commit `4f5d359a887c7e67ac730685585450b37baf95c9`**
   (exactly the tag `v1.0.0-rc1`, a GitHub prerelease; x64 built here 2026-12-21)
-- **NVDA controller client 2.0, from the NVDA 2026.2 release archive** (not
-  built here — downloaded; see its section below for the hashes)
+- **NVDA controller client 3.0, from the NVDA 2026.3.3 release archive** (x64;
+  not built here — downloaded; see its section below for the hashes). The x86
+  copy is still 2026.2's client 2.0
 - **DeepFilterNet, main pinned at `7b14b895fe7fc42cab72b4a4c1e49c982bd6404b`**
   (x64 built here 2026-12-21; the x86 DLL is still v0.5.6, `978576aa`), C API
   only, plus the upstream `DeepFilterNet3_onnx.tar.gz` model, byte-identical at
@@ -302,11 +303,20 @@ until Prism grows the feature upstream.
 
 **Record of what is shipped:**
 
-- Source: `https://download.nvaccess.org/releases/2026.2/nvda_2026.2_controllerClient.zip`
-- Archive SHA-256: `510736F021AEFA33378076FA342A4524B586BC1C6B096DB9479AF42B28AAC649` (4,795,290 bytes), downloaded and hashed 2026-09-06
-- `x64/nvdaControllerClient.dll`: SHA-256 `598B7EC3DC469814F571275929F676CE73834C469FBDB359A06FD4DB4E0FC866`, 263,832 bytes
-- `x86/nvdaControllerClient.dll`: SHA-256 `96295979A25AB1C8DDC9B6AAFFDD81ED72C9504880850D49E99F1DB96055A7D0`, 215,192 bytes
-- Client API version 2.0 (introduced in NVDA 2024.1). Interfaces: `NvdaController` v1.0 and `NvdaController2` v1.0. On NVDA older than 2024.1 the v2 calls return `1717` (RPC_S_UNKNOWN_IF), which the app treats as "channel absent" and falls back to Prism.
+- x64, from 2026-12-21 (ruled by Noel 2026-12-21: the client follows the installed NVDA, 2026.3.3, which is also the newest stable release):
+  - Source: `https://download.nvaccess.org/releases/2026.3.3/nvda_2026.3.3_controllerClient.zip`
+  - Archive SHA-256: `B15FC9EB7B17A27A52F4B5999D6E116ED7A7299AFF5370EE275B2CC99191FD4F` (4,708,265 bytes), downloaded into an empty folder and hashed 2026-12-21, matching the figure the native audit recorded that morning before anything was used
+  - `x64/nvdaControllerClient.dll`: SHA-256 `7BB40ECE6935F938E8EF29071DC615C43E0D68B149A2B23268BEE7A3E9805767`, 268,440 bytes; imports `USER32`, `RPCRT4` and `KERNEL32` only
+  - Client API version 3.0 (introduced in NVDA 2026.3). Interfaces: `NvdaController`, `NvdaController2` and the new `NvdaController3`, whose one function is `nvdaController_isSpeaking(boolean *speaking)`. On NVDA older than 2026.3 that call returns `1717`; the 2.0 calls behave as before.
+  - Exports: `nvdaController_brailleMessage`, `cancelSpeech`, `getProcessId`, `isSpeaking`, `setOnSsmlMarkReachedCallback`, `speakSsml`, `speakText`, `testIfRunning` (each with the `nvdaController_` prefix)
+  - The archive's `license.txt` is byte-identical to `nvdaControllerClient.LICENSE.txt` here (SHA-256 `36B6D3FA47916943FD5FEC313C584784946047EC1337A78B440E5992CB595F89`), LGPL 2.1, unchanged. The archive also carries arm64 and arm64ec clients and C, C#, Python and Rust examples; none is shipped.
+  - **`nvdaController_isSpeaking` is NOT bound yet.** The pinned Prism already asks NVDA's `NvdaController3.isSpeaking` itself when NVDA registers that interface, so binding it in `NvdaControllerClient.cs` may duplicate it. The trace line `Prism backend up: ... isSpeaking=` settles it, and no trace has shown it yet.
+- x86, still from 2026-09-06 until x86 is dropped (#1260):
+  - Source: `https://download.nvaccess.org/releases/2026.2/nvda_2026.2_controllerClient.zip`
+  - Archive SHA-256: `510736F021AEFA33378076FA342A4524B586BC1C6B096DB9479AF42B28AAC649` (4,795,290 bytes), downloaded and hashed 2026-09-06
+  - `x86/nvdaControllerClient.dll`: SHA-256 `96295979A25AB1C8DDC9B6AAFFDD81ED72C9504880850D49E99F1DB96055A7D0`, 215,192 bytes
+  - Client API version 2.0 (introduced in NVDA 2024.1). Interfaces: `NvdaController` v1.0 and `NvdaController2` v1.0. On NVDA older than 2024.1 the v2 calls return `1717` (RPC_S_UNKNOWN_IF), which the app treats as "channel absent" and falls back to Prism.
+- The 2026.2 x64 client it replaced: `598B7EC3DC469814F571275929F676CE73834C469FBDB359A06FD4DB4E0FC866`, 263,832 bytes
 
 **The byte-search recipe — run it on any copy before trusting it.** The DLL
 carries no version resource, but its export names are plain ASCII in the
@@ -320,9 +330,10 @@ works:
 - `nvdaController_speakSsml` — must be present. Absent means the pre-2024.1
   client, which cannot ask the question (#541: thirty such copies were swept
   out of four build trees on 2026-09-05, last written 2026-02-22).
-- `nvdaController_isSpeaking` — must be ABSENT for 2026.2. It arrives with
-  `NvdaController3` in NVDA 2026.3. When the pin moves to a client that has
-  it, update this line, because its presence is how you tell the two apart.
+- `nvdaController_isSpeaking` — **must be PRESENT in the x64 client** (2026.3.3,
+  client API 3.0) and is absent from the x86 one (2026.2, client API 2.0). It
+  arrives with `NvdaController3` in NVDA 2026.3; its presence is how you tell
+  the two apart. `SpeechOutcomeTests` checks it per architecture.
 
 **The app loads this DLL by ABSOLUTE PATH, deliberately.** `Radios/Speech/NvdaControllerClient.cs`
 calls `NativeLibrary.Load` on the full path under this folder and binds every
@@ -334,9 +345,10 @@ about RPC. Keeping the DLL out of `NativeLoader` is a decision, not an
 omission.
 
 **To bump it:** download the `*_controllerClient.zip` for the NVDA release
-you want, record the archive hash, copy `x64/` and `x86/nvdaControllerClient.dll`
-here and into `win-x86`, run the recipe above on both, and update the three
-lines that name what should be present and absent.
+you want into an empty folder, record the archive hash, copy
+`x64/nvdaControllerClient.dll` here, run the recipe above, compare the
+archive's `license.txt` with the one here, and update the lines that name what
+should be present and absent.
 
 ### RNNoise (rnnoise.dll) — built here from upstream
 
