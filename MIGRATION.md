@@ -10,7 +10,7 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
 5. **Discovery.Receive race fix (added 2026-04-15)**: In `FlexLib_API/FlexLib/Discovery.cs`, keep the patched `Receive()` method that (a) captures a local `UdpClient` reference at entry, (b) null-guards on entry, (c) catches `ObjectDisposedException` and `SocketException` around `ReceiveAsync`, and (d) only nulls the static `udp` field if it still points at the captured local. Stock FlexLib NREs at line 75 when `Discovery.Start()` fires a second time before a prior `Receive` task has fully terminated (trigger: `apiInit(force=true)` via `LocalRadios()`). Our patch also adds `Debug.WriteLine` traces at task start/exit for future race visibility. See `flexlib-discovery-nre-report.txt` at repo root for the full write-up (reportable upstream to Flex). Remove this patch if/when a FlexLib release ships its own fix.
 6. **Firmware short-read patch — 4.1.x ONLY, obsolete in 4.2.x**: 4.1.x's `Private_SendUpdateFile` in `Radio.cs` called `stream.Read(buffer, 0, length)` once and ignored the return value; a short read would stream a partially-zero firmware image. Our patch (commit `7c93c7f8`) looped until full. **4.2.x rewrote firmware upload as `public async Task SendUpdateFile` using `fileStream.CopyToAsync(tcpStream)` — no buffer, no unchecked read — so the patch is structurally unnecessary there.** If you ever downgrade back to a 4.1.x tree, re-apply it. Note the 4.2.x signature change (`void` → `async Task`): `FlexBase.BeginFirmwareUpdate` attaches an `OnlyOnFaulted` continuation to trace transfer errors; completion is still verified via discovery polling (`WatchFirmwareUpdateAsync`), never via the task. (The same unchecked-read pattern still exists in 4.2.x for waveform/turf/database import — not on the firmware path, left as vendor-stock.)
 7. **Do NOT carry diagnostic patches forward**: the R5 diagnostic (`Vita/MmcssPipelineScheduler.cs` redirecting `Instance` to `TaskScheduler.Default`) was a silent-discovery experiment that disables MMCSS real-time audio scheduling. It must be vendor-stock in anything shipped. The R6 discovery-cascade + instrumentation in `Discovery.cs` IS kept (Debug.WriteLine compiles out of Release).
-8. **Version-stamp the new drop (added 2026-08-16)**: In `FlexLib_API/FlexLib/FlexLib.csproj`, update `<Version>` and `<InformationalVersion>` to the new vendor version (e.g. `4.2.20.41343`). The About page, crash reports, and debug bundles all report FlexLib's version by querying the built DLL at runtime — the stamp is what makes that query honest. The csproj sat at `0.0.0.0` from the SDK-style conversion until 2026-08-16, so every FlexLib.dll built in between claims no version at all. If the stamp is ever forgotten, the About page will loudly report the missing stamp rather than a version.
+8. **Version-stamp the new drop (added 2026-08-16)**: In `FlexLib_API/FlexLib/FlexLib.csproj`, update `<Version>` and `<InformationalVersion>` to the new vendor version (e.g. `4.2.20.41343`). The About page, crash reports, and debug bundles all report FlexLib's version by querying the built DLL at runtime — the stamp is what makes that query honest. The csproj sat at `0.0.0.0` from the SDK-style conversion until 2026-08-16, so every FlexLib.dll built in between claims no version at all. If the stamp is ever forgotten, the About page will loudly report the missing stamp rather than a version. Stamped `4.3.19.42208` at the 4.3.19 upgrade (2026-12-21).
 9. **VitaSocket UDP resilience patch (added 2026-08-05)**: In `FlexLib_API/Vita/VitaSocket.cs`, keep four JJFlex patches (all comment-marked): (a) the `SIO_UDP_CONNRESET` ioctl in the base constructor — suppresses Windows' behavior of throwing `SocketException(ConnectionReset)` on the next Send/Receive after an ICMP port-unreachable echo; (b) send methods (`SendUdp`/`SendUdpAsync`) log-and-continue instead of `Dispose()` on exception, and early-return when `_radioEndpoint` is null; (c) `ReceiveLoop` treats `ConnectionReset` as a non-event and only disposes after 50 consecutive receive failures; (d) the static `TraceSink` hook. Vendor 4.2.x stock code called `Dispose()` from ALL of these catch sites, so a single ICMP bounce during the WAN hole-punch race silently killed the entire UDP data plane (no audio, no meters, `PersistenceLoaded` never set, `start_call` timeout ~34-54s — the 2026-08-05 field-test signature). Companion edits: `FlexLib/Radio.cs` `UdpRegistrationLoop` traces loop start + first success through `VitaSocket.TraceSink` (JJFlex-patch-marked); `Radios/FlexBase.cs` constructor wires `TraceSink` to `Tracing.TraceLine`. Reportable upstream to Flex. Remove (a)-(c) if a FlexLib release ships its own fix; keep the TraceSink wiring regardless.
 
 10. **Package version bumps inside the vendor tree (added 2026-08-17)**: the
@@ -35,6 +35,12 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     and also removes QRCoder, QRCoder.Xaml, RestSharp and Nito.AsyncEx with
     their only users. Of this item's bumps only Newtonsoft.Json and
     AsyncAwaitBestPractices remain to re-apply.
+    **At the 4.3.19 upgrade (2026-12-21):** FlexLib 4.3.19 still ships
+    Newtonsoft.Json 13.0.3 and AsyncAwaitBestPractices 10.0.0. Re-apply
+    Newtonsoft.Json **13.0.4** (unchanged) and AsyncAwaitBestPractices
+    **11.0.0** (raised from 10.0.0 by the 2026-12-21 dependency audit), both in
+    `FlexLib/FlexLib.csproj`. 4.3.19 also dropped DotNetZip from its own
+    project file, which this tree had already done.
 
 11. **Public accessor for the meter list (applied 2026-08-19, Sprint 32 Track
     A)**: in `FlexLib_API/FlexLib/Radio.cs`, next to `FindMeterByName`, keep the
@@ -690,6 +696,17 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
     but a wholesale copy of `Slice.cs` drops them silently and the three levels
     read 0 again. `Radios.Tests` `SliceNoiseLevelStatusTests` fails if they go.
     Remove if a later FlexLib release parses these keys itself.
+    **RETIRED at the 4.3.19 upgrade (2026-12-21): FlexLib 4.3.19 parses all
+    three itself**, in `Slice.StatusUpdate` cases of its own with the same keys,
+    the same private fields and the same property notices, and never through the
+    public setters. The three-way merge conflicted on exactly these five blocks
+    (two of the vendor's cases sit where ours did), and every one was resolved
+    to the vendor's code, so no JJFlex patch is left here. Two differences from
+    our cases, both read from the vendor source: the vendor accepts any whole
+    number rather than 0 to 100 (the noise surfaces clamp what they read to the
+    level's range), and FlexLib 4.3.19 removed NR Filter's level outright, so
+    there is still no `nrf_level` case. `SliceNoiseLevelStatusTests` now pins the
+    vendor's own cases; it fails if FlexLib ever drops them again.
 
 35. **One admission at the bytes for every command line (2026-12-18, Sprint 49
     repair round fourteen, #1444, the S4 ruling, Route A)**. Ruled by Noel
@@ -1252,6 +1269,70 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       (QRCoder, QRCoder.Xaml, RestSharp and eight `Nito.*`), plus QRCoder's
       transitive `System.Drawing.Common` 6.0.0 and `Microsoft.Win32.SystemEvents`
       6.0.0 in Util and Vita.
+    - **Re-applied at the 4.3.19 upgrade (2026-12-21).** The search above was
+      re-run on the merged tree first and found no new user of any of the
+      removed packages or files (control: `Netify` still found in
+      `SmartSDRNetwork.cs`). 4.3.19 changes `Util.csproj`, `UiWpfFramework.csproj`
+      and `Vita.csproj` only to add a plain `net8.0` target with its own item
+      groups, which this tree does not build (one Windows target, see the
+      upgrade procedure below), so those three project files are unchanged here
+      and the patch stands as it was. In `ValueConverters.cs` the vendor moved
+      `EnumDescriptionTypeConverter` into a file of its own and added
+      `NotNullToBooleanConverter`; the merge was clean and the
+      `#if JJFLEX_KEEP_QR` blocks are intact.
+
+37. **The four 4.3 subscriptions, gated at a 4.3 firmware floor (2026-12-21,
+    the 4.3.19 upgrade)**: keep the comment-marked JJFlex patch in
+    `FlexLib_API/FlexLib/Radio.cs`, just before FlexLib's "subscribe for status
+    updates" block: `v43SubsMinVersion` (`FlexVersion.Parse("4.3.0.0")`) and
+    `firmwareSupports43Subs`, and the `if (firmwareSupports43Subs)` in front of
+    each of `sub cw all`, `sub ntp_sources all`, `sub preset all` and
+    `sub ha_api system`. Stock 4.3.19 sends all four to every radio. It extends
+    the v4.2.18 audio fix that sits beside it (`newSubsMinVersion`,
+    `firmwareSupportsNewSubs`), which exists because subscriptions older
+    firmware does not know cost it its audio; that gate is one of the patches
+    #1466 records as missing from this list.
+    - **The floor is a choice, and it is not measured.** 4.3.0.0 is the lowest
+      version that can carry what the four subscriptions ask for (the CW decoder,
+      NTP sources, presets and the HA API arrived with SmartSDR 4.3). Whether a
+      4.2.x radio actually loses anything when it receives them has NOT been
+      measured; the gate is the safe default until it is. A firmware older than
+      the floor gets none of the four, so FlexLib's CW decode, NTP source and
+      preset lists stay empty there, which is also all such firmware can offer.
+    - **Re-apply after an upgrade.** Merge, never blind-copy, `Radio.cs`. A
+      subscription a later FlexLib adds goes behind a floor of its own, at the
+      firmware that introduced it.
+    - **When it could be removed.** When it is measured that firmware below the
+      floor ignores these subscriptions harmlessly, or when JJ Flexible stops
+      supporting firmware below 4.3.
+
+38. **A comma list in the interlock source is no source, as in 4.2.20
+    (2026-12-21, the 4.3.19 upgrade)**: keep the comment-marked JJFlex patch
+    in `Radio.ParsePTTSource` in `FlexLib_API/FlexLib/Radio.cs`, the one line
+    that returns `PTTSource.None` when the field holds a comma. FlexLib 4.3.19
+    rewrote the parser to read a list such as `MIC,SW` as its first known
+    token; 4.2.20 read any list as no source, and its interlock parser then
+    skipped the field, so `Radio.PTTSource` kept what it held.
+    - **Why it is kept.** The stranded-Tune safety (#1452,
+      `FlexBase.StrandedTune.cs`) was built and reviewed through its repair
+      rounds on the 4.2.20 reading: a composite source is one FlexLib cannot
+      read, so a fall decided on it stays stranded, with its warning and its
+      Stop, and is never unkeyed by itself. Under 4.3.19's reading a `MIC,SW`
+      line becomes `Mic`, which that code treats as not a tune, and seven
+      `StrandedTuneKeyTests` cases fail: the strand, its warning and its Stop are
+      withdrawn while the radio still names our handle transmitting. A library
+      upgrade must not change a transmit-safety judgement by itself, so the
+      4.2.20 reading stays until that judgement is made on purpose.
+    - **What it does not undo.** Single tokens parse as the vendor wrote them,
+      including 4.3's new `VOX` token (the radio reported VOX as `SW` before
+      4.3). The raw list is still read by the app's own reading
+      (`PttSourceReading`, through `FlexBase.WatchPttSource`), which is how a
+      hardware line beside the app's key is seen.
+    - **Pinned by** `Radios.Tests` `StrandedTuneKeyTests` (the composite cases)
+      and `PttSourceReadingTests`, both unchanged from 4.2.20.
+    - **When it could be removed.** When the stranded-Tune code is changed, on
+      purpose and reviewed, to judge a composite source from the radio's raw
+      list, after which FlexLib's own list reading can be taken.
 
 ## Other vendored trees — NOT FlexLib, but they carry patches too
 
@@ -1269,6 +1350,62 @@ FlexLib drop. Recorded here so a future upgrade of the tree in question finds it
   figure is logged once per stream open by `JJPortaudio/JJPortaudio/Audio.cs`,
   alongside the bitrate libopus chose. Re-apply after any P-Opus drop; nothing
   breaks without it except the honesty of that trace line.
+
+## Upgrade procedure that worked for 4.2.20 → 4.3.19 (2026-12-21)
+
+The same three-way merge as the 4.2.18 → 4.2.20 procedure below, at a much
+larger scale: 36 numbered items carried, and four files carrying thousands of lines of
+our patches. Items 37 and 38 were added at this upgrade. What changed and
+what was learned:
+
+1. **Never pull a tree from `track/flexlib-42`, and never merge main into it.**
+   The patched tree is main's own `FlexLib_API`. The pristine drops sit outside
+   the repo, read-only: `C:\dev\flexlib-api-4.2.20` (base) and
+   `C:\dev\flexlib-api-4.3.19` (theirs).
+2. **Classify every file three ways before touching any**, with line endings
+   normalized to LF and a byte-order mark stripped on all three sides (the repo
+   stores LF and checks out CRLF; the vendor zips mix CRLF and LF, and some
+   4.3.19 files ship LF). 4.2.20 → 4.3.19: 11 files changed on both sides
+   (`API.cs`, `Discovery.cs`, `FlexLib.csproj`, `Radio.cs`, `Slice.cs`,
+   `TcpCommandCommunication.cs`, `Xvtr.cs`, `UiWpfFramework.csproj`,
+   `Utils/ValueConverters.cs`, `Util.csproj`, `Vita.csproj`); 11 changed only by
+   us; 34 changed only by the vendor, seven of them new files, copied
+   byte-for-byte from the drop; 95 identical.
+3. **`git merge-file` each both-sides file**, then resolve by reading. Conflicts
+   at 4.3.19: `Discovery.cs` 1 (the vendor's per-packet `try` wrapped around our
+   diagnostic traces), `Radio.cs` 3 (the nickname setter, the CW profile case
+   beside our patched microphone case, the `udp_register` handle format),
+   `Slice.cs` 7 (two were both sides adding beside each other; five were item 34,
+   resolved to the vendor), `TcpCommandCommunication.cs` 9 (our item 16 rewrite
+   kept; the vendor's receive buffer change taken by hand, see below).
+   `API.cs`, `Xvtr.cs` and `ValueConverters.cs` merged clean.
+4. **A file we rewrote takes the vendor's change by hand.** 4.3.19 removed
+   `client.ReceiveBufferSize = 1024` and read through a 16 KB
+   `READ_BUFFER_SIZE`; our item 16 rewrite of `TcpCommandCommunication.cs` keeps
+   its own read loop, so the constant and the reader's buffer were carried into
+   it, and the vendor's other edits to a read loop that no longer exists here
+   (a 250 ms drain, `Debug` to `Trace` on two socket errors) were not.
+5. **Project files keep one Windows target.** 4.3.19 multi-targets
+   `net462;net8.0-windows;net8.0`; this tree builds `net10.0-windows` only, and
+   the plain `net8.0` target and its conditional item groups were not carried.
+6. **Re-check every numbered item**, item 35's (a) to (l) by reading as well as
+   by test, and item 36's search on the merged tree. Restore
+   `MmcssPipelineScheduler.cs` to vendor stock (item 7).
+7. **Build the app, not just FlexLib.** The public API changes that broke the
+   app at 4.3.19: `Slice.AGCThreshold` became `uint` (4.3.19 clamps only above
+   100, so the app clamps to 0 to 100 before the cast); `Meter.SourceIndex`
+   became `uint` (the app keeps `int`, by an unchecked cast, so saved alarm
+   selectors keep their values); `Slice.NRFLevel` was removed (NR Filter now has
+   its switch and a window length).
+8. **Run the tests that pin vendor behaviour** and read each failure as either
+   our defect or the vendor's change. At 4.3.19 the vendor's changes were the
+   licence item count (13 to 18), its own "Get SmartSDR+" wording and the
+   field type of `_agc_threshold`, each taken; and the interlock `source=` list
+   now read by FlexLib as its first token, which changed the stranded-Tune
+   safety and was patched back to the 4.2.20 reading (item 38).
+9. **Line counts** (`wc -l`): `Radio.cs` patched 4.2.20 = 16,023; pristine
+   4.3.19 = 16,216; merged = 17,076. `Slice.cs` pristine 4.3.19 = 4,395;
+   merged = 4,648.
 
 ## Upgrade procedure that worked for 4.2.18 → 4.2.20 (2026-08-03)
 
