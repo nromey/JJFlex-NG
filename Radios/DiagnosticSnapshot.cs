@@ -158,7 +158,7 @@ namespace Radios
         public string PortAudioVersionText { get; private set; }
 
         /// <summary>
-        /// The revision stamped into portaudio.dll ("a880212"), "unknown" when
+        /// The revision stamped into portaudio.dll ("628552c"), "unknown" when
         /// the DLL was built without a stamp, or null when the DLL did not load.
         /// </summary>
         public string PortAudioRevision { get; private set; }
@@ -681,7 +681,7 @@ namespace Radios
                     return;
                 }
 
-                // "PortAudio V19.7.0-devel, revision a880212" → "a880212".
+                // "PortAudio V19.7.0-devel, revision 628552c" → "628552c".
                 int idx = PortAudioVersionText.IndexOf("revision", StringComparison.OrdinalIgnoreCase);
                 if (idx >= 0)
                 {

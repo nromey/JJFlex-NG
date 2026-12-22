@@ -23,7 +23,7 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
 - **RNNoise at the `v0.2` tag, `rnnoise_v02.dll`**, from commit `904a876dce1f9ab8860c0a5000ed151f9f6eef58` with the model `rnnoise_data-0b50c45.tar.gz`, plus our `native/rnv02/rnv02.c` (both architectures built here; exports `rnv02_*` only)
 - **RNNoise v0.1.1's voice detector and old model, `rnnoise_vad011.dll`**, from tag `v0.1.1` at `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6` plus our `native/rnvad011/rnvad011.c` (both architectures built here)
 - **Opus, main pinned at `02ba31e11009478dfde4a0604f2e56a8cefd7548`** (2026-12-18, 139 commits past `v1.6.1`; x64 built here 2026-12-21; its string reads `libopus 1.6.1-139-g02ba31e1`)
-- **PortAudio: master pinned at `a880212` (commit date 2026-08-07)**
+- **PortAudio: master pinned at `628552cae0e9fefc3d035cc86ad93fa7574928cf` (commit date 2026-12-09)**; x64 built here 2026-12-21 (x86 is still `a880212`)
 - **Prism v1.0.0-rc1, pinned at master commit `4f5d359a887c7e67ac730685585450b37baf95c9`**
   (exactly the tag `v1.0.0-rc1`, a GitHub prerelease; x64 built here 2026-12-21)
 - **NVDA controller client 2.0, from the NVDA 2026.2 release archive** (not
@@ -39,7 +39,7 @@ The same recipes build the x86 set — substitute `Win32` for `x64` and target
 **Both DLLs embed a readable version string, so the binary is the authority.**
 `opus_get_version_string()` returns `libopus 1.6.1-139-g02ba31e1` (the x64 DLL;
 x86 still says `libopus 1.6.1`), and `Pa_GetVersionText()` returns
-`PortAudio V19.7.0-devel, revision a880212`. Searching the DLL for
+`PortAudio V19.7.0-devel, revision 628552c` (x86: `revision a880212`). Searching the DLL for
 `libopus 1.` or `PortAudio V` answers the question in seconds. Neither carries a
 Win32 VERSIONINFO resource, so Windows file properties show nothing useful.
 
@@ -139,19 +139,50 @@ carries the operator's voice.
 ```bash
 git clone https://github.com/PortAudio/portaudio.git
 cd portaudio
-git checkout a880212          # <-- the pinned commit; update this line when you bump it
-cmake -S . -B build-x64 -A x64 -DPA_BUILD_SHARED_LIBS=ON \
+git checkout 628552cae0e9fefc3d035cc86ad93fa7574928cf   # <-- the pinned commit; update this line when you bump it
+git status --short --ignored  # must print nothing
+cmake --fresh -S . -B ../build-x64 -G "Visual Studio 18 2026" -A x64 -DPA_BUILD_SHARED_LIBS=ON \
       -DPA_USE_WASAPI=ON -DPA_USE_WDMKS=ON -DPA_USE_WMME=ON -DPA_USE_DS=ON \
-      -DCMAKE_C_FLAGS=/DPA_GIT_REVISION=a880212
-cmake --build build-x64 --config Release
-# Copy build-x64/Release/portaudio.dll here (no rename needed)
+      -DCMAKE_C_FLAGS=/DPA_GIT_REVISION=628552c
+cmake --build ../build-x64 --config Release
+# Copy ../build-x64/Release/portaudio.dll here (no rename needed)
 ```
+
+The static C runtime needs no flag here: PortAudio's own
+`PA_DLL_LINK_WITH_STATIC_RUNTIME` defaults ON on MSVC (the build's
+`CMakeCache.txt` confirms it).
+
+Record of what is shipped (x64), built 2026-12-21 from a fresh clone at
+`C:\dev\fourthree-native\portaudio` with the CMake inside Visual Studio
+(4.3.1-msvc1), MSVC 19.52.37032 (toolset 14.52.37025), Windows SDK 10.0.26100.0:
+
+- `portaudio.dll`: SHA-256 `22B0E769B0AE1BC9AD2C3C858DCE0834C470F6189D996E93A149A13FFB0F0252`,
+  307,200 bytes, machine `0x8664`.
+- `Pa_GetVersionText()` text: `PortAudio V19.7.0-devel, revision 628552c`.
+- Imports `WINMM`, `ole32`, `SETUPAPI`, `KERNEL32`, `USER32` and `ADVAPI32`,
+  the same six as the `a880212` DLL; no C runtime DLL. Exports the same 57
+  names.
+- One build path is embedded (WASAPI's assertion text names
+  `src\hostapi\wasapi\pa_win_wasapi.c` under the clone), as in the DLL it
+  replaces; no user-profile path.
+
+**What moved from `a880212`** (19 commits): a Windows crash fix, `17967f32`
+(WDM-KS freed and returned the wrong pointer in three places); an undefined
+behaviour fix in the integer converters on every platform, `7c45fed9`; a
+documentation line in `portaudio.h` (no PortAudio calls from the
+stream-finished callback, `d7174663`); the rest is ALSA, JACK, PulseAudio,
+CoreAudio and tests. **`pa_win_wasapi.c` and `pa_win_wasapi.h` did not
+change** (`git diff --stat a880212 628552c` lists neither), so the mirrors in
+`JJPortaudio/JJPortaudio/StreamEnd.cs`, `TxSelfClockedSource.cs` and
+`WasapiAutoConvert.cs`, written at `a880212`, still hold and now say so.
 
 **`-DPA_GIT_REVISION` is not optional.** `PA_GIT_REVISION` defaults to
 `unknown`, and without it the resulting DLL is indistinguishable from any other
 PortAudio build ever made. Stamp the same SHA you checked out, and **update the
 pinned commit in this file in the same change** so the record and the binary
-agree.
+agree. **This file is the tracked record.** `build-native/portaudio-pinned-commit.txt`
+is a local note in a gitignored folder (`.gitignore`, `build-native/`), so it
+exists only on the machine that wrote it and is not updated by a commit.
 
 CMake ships with Visual Studio if it is not on PATH — look under
 `Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe`.

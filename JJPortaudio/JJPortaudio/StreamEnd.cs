@@ -73,7 +73,8 @@ namespace JJPortaudio
         public static bool WasapiStateHandlerAllowed(PortAudio.PaHostApiTypeId hostApiType) =>
             hostApiType == PortAudio.PaHostApiTypeId.paWASAPI;
 
-        // PaWasapiStreamState, pa_win_wasapi.h at a880212.
+        // PaWasapiStreamState, pa_win_wasapi.h at a880212, unchanged at the
+        // current pin 628552c (the WASAPI files did not change between them).
         public const uint WasapiStateError = 1u << 0;
         public const uint WasapiStateThreadPrepare = 1u << 1;
         public const uint WasapiStateThreadStart = 1u << 2;
