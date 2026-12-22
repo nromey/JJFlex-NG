@@ -13,7 +13,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4129.50" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <PackageReference Include="NAudio" Version="3.4.0" />
     <!-- Since 3.3.0 the NAudio metapackage is one net9.0 package that brings
          Core, Midi, WinMM and Wasapi to every target framework, so these two
