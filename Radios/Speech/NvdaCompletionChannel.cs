@@ -77,7 +77,11 @@ namespace Radios.Speech
             }
         }
 
-        public string Name => "NVDA controller client 2026.2";
+        // The client shipped per architecture (runtimes/win-x64/native/README.md):
+        // 2026.3.3 (client API 3.0) for x64 from 2026-12-21, 2026.2 for x86.
+        public string Name => Environment.Is64BitProcess
+            ? "NVDA controller client 2026.3.3"
+            : "NVDA controller client 2026.2";
 
         public bool CanReportCompletion
         {

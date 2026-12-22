@@ -19,9 +19,12 @@ namespace Radios.Tests
     //  THE POSITIVE CONTROL FOR THESE TESTS IS NOT IN THEM. The task's own
     //  warning is that a fix which reports delivery failures on healthy
     //  utterances would be worse than the silence it replaces, so the healthy
-    //  return value had to be established rather than assumed. It was read at
-    //  the pinned Prism source (v0.18.1, tag commit d2998e9, the build we
-    //  actually ship), source/prism.cpp:356:
+    //  return value had to be established rather than assumed. It was read in
+    //  prism_backend_speak at the pinned Prism source: first at v0.18.1 (tag
+    //  commit d2998e9), source/prism.cpp:356, and again at the current pin,
+    //  v1.0.0-rc1 (4f5d359a), source/prism.cpp:395-396, where the two lines
+    //  are unchanged inside a guard() that maps an escaping C++ exception to
+    //  MemoryFailure or Internal:
     //
     //      const auto r = backend->impl->speak(text, interrupt);
     //      return r ? PRISM_OK : to_prism_error(r.error());

@@ -15,7 +15,8 @@ namespace JJPortaudio
     /// the DEFAULT host API such a device could not carry radio audio at
     /// all: the negotiation ladder legally cannot pick 44100 for an Opus
     /// stream, and everything else is refused. Verified against the pinned
-    /// PortAudio source (a880212, pa_win_wasapi.c): without a stream info,
+    /// PortAudio source (a880212, pa_win_wasapi.c, unchanged at the current
+    /// pin 628552c): without a stream info,
     /// GetClosestFormat answers a non-mix-format rate with
     /// paInvalidSampleRate via the sharedClosestMatch path.
     ///

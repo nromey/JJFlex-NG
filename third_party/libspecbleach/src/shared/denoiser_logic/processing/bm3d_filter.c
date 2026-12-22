@@ -25,75 +25,37 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 
 #include "shared/configurations.h"
+#include "shared/denoiser_logic/processing/patch_filter_context.h"
 #include "shared/utils/simd_utils.h"
 #include "shared/utils/thread_pool.h"
 
 struct Bm3dFilter {
   Bm3dFilterConfig config;
-  float** frame_buffer;
-  uint32_t buffer_head;
-  uint32_t frames_filled;
+  PatchFilterContext context;
   float h_squared;
   float inv_h_squared;
-  // Pre-computed frame pointer cache (same halo scheme as the NLM filter).
-  float** frame_ptrs;
-  uint32_t total_time_span;
-  SbThreadPool* pool;
-  uint32_t num_threads;
 };
 
-static inline uint32_t bm3d_clamp(int32_t idx, uint32_t max_val) {
-  if (idx < 0) {
-    return 0;
-  }
-  if ((uint32_t)idx >= max_val) {
-    return max_val - 1;
-  }
-  return (uint32_t)idx;
-}
-
-static inline float* bm3d_get_frame(Bm3dFilter* self, int32_t rel) {
-  const int32_t size = (int32_t)self->config.time_buffer_size;
-  int32_t idx = (int32_t)self->buffer_head -
-                (int32_t)self->config.search_range_time_future - 1 + rel;
-  idx = ((idx % size) + size) % size;
-  return self->frame_buffer[idx];
-}
-
-static inline void bm3d_populate_ptrs(Bm3dFilter* self) {
-  const int32_t past = (int32_t)self->config.search_range_time_past;
-  const int32_t future = (int32_t)self->config.search_range_time_future;
-  for (int32_t dt = -past - (int32_t)NLM_HALO_FRAMES;
-       dt <= future + (int32_t)NLM_HALO_FRAMES; dt++) {
-    self->frame_ptrs[past + (int32_t)NLM_HALO_FRAMES + dt] =
-        bm3d_get_frame(self, dt);
-  }
-}
-
-static inline float* bm3d_cached_frame(Bm3dFilter* self, int32_t dt) {
-  return self->frame_ptrs[(int32_t)self->config.search_range_time_past +
-                          (int32_t)NLM_HALO_FRAMES + dt];
-}
-
 // Scalar clamped patch SSD (edges / non-8 patch sizes).
-static float bm3d_patch_ssd_scalar(Bm3dFilter* self, uint32_t target_freq,
+static float bm3d_patch_ssd_scalar(const Bm3dFilter* self, uint32_t target_freq,
                                    int32_t cand_dt, uint32_t cand_freq) {
   const uint32_t patch = self->config.patch_size;
   const uint32_t half = patch / 2;
   const uint32_t n = self->config.spectrum_size;
   float ssd = 0.0F;
   for (uint32_t dt = 0; dt < patch; dt++) {
-    const float* t_row = bm3d_cached_frame(self, (int32_t)dt - (int32_t)half);
-    const float* c_row =
-        bm3d_cached_frame(self, cand_dt + (int32_t)dt - (int32_t)half);
-    for (uint32_t df = 0; df < patch; df++) {
-      uint32_t tf =
-          bm3d_clamp((int32_t)target_freq + (int32_t)df - (int32_t)half, n);
-      uint32_t cf =
-          bm3d_clamp((int32_t)cand_freq + (int32_t)df - (int32_t)half, n);
-      float d = t_row[tf] - c_row[cf];
-      ssd += d * d;
-    }
+    const float* t_row = patch_filter_context_cached_get_frame(
+        &self->context, (int32_t)dt - (int32_t)half);
+    const float* c_row = patch_filter_context_cached_get_frame(
+        &self->context, cand_dt + (int32_t)dt - (int32_t)half);
+    ssd = patch_filter_accumulate_patch_row_ssd(
+        ssd, (PatchRowArgs){.target_row = t_row,
+                            .candidate_row = c_row,
+                            .target_freq = target_freq,
+                            .candidate_freq = cand_freq,
+                            .patch_size = patch,
+                            .half_patch_size = half,
+                            .spectrum_size = n});
   }
   return ssd;
 }
@@ -108,6 +70,158 @@ typedef struct {
   float* out;
   const float* target_frame;
 } Bm3dBlockTask;
+
+// Per-block working state for bm3d_process_block_range. Groups the scalars,
+// preloaded target vectors and match lists shared by the stage helpers so
+// each helper stays under the parameter-count limit. Same stack footprint
+// as the previous inline version; no allocation.
+typedef struct {
+  Bm3dFilter* filter;
+  const float* target;
+  float* out;
+  uint32_t center;
+  uint32_t limit;
+  uint32_t block_start;
+  uint32_t patch;
+  uint32_t half;
+  uint32_t n;
+  int32_t past;
+  int32_t future;
+  int32_t search_f;
+  float dist_thresh;
+  float thr;
+  bool use_vec8;
+  sb_vec8_t target_vecs[8];
+  int32_t m_dt[BM3D_STACK_MAX - 1];
+  int32_t m_df[BM3D_STACK_MAX - 1];
+  float m_w[BM3D_STACK_MAX - 1];
+  float m_d[BM3D_STACK_MAX - 1];
+} Bm3dBlockCtx;
+
+static inline SB_UNUSED bool bm3d_preload_target(Bm3dBlockCtx* b) {
+  const Bm3dFilter* filter = b->filter;
+  // Reference patch at the block center; SIMD fast path for patch == 8.
+  b->use_vec8 = (b->patch == 8) && (b->center >= b->half) &&
+                (b->center + (b->patch - b->half) <= b->n);
+  if (!b->use_vec8) {
+    return false;
+  }
+  for (int r = 0; r < 8; r++) {
+    b->target_vecs[r] = sb_load8(patch_filter_context_cached_get_frame(
+                                     &filter->context, r - (int32_t)b->half) +
+                                 (b->center - b->half));
+  }
+  return true;
+}
+
+static inline SB_UNUSED uint32_t bm3d_worst_slot(const float* m_d) {
+  uint32_t worst = 0;
+  for (uint32_t i = 1; i < BM3D_STACK_MAX - 1; i++) {
+    if (m_d[i] > m_d[worst]) {
+      worst = i;
+    }
+  }
+  return worst;
+}
+
+static inline SB_UNUSED float bm3d_candidate_distance(const Bm3dBlockCtx* b,
+                                                      int32_t dt, uint32_t cf,
+                                                      float** const cand_rows) {
+  if (b->use_vec8 && cf >= b->half && cf + (b->patch - b->half) <= b->n) {
+    const uint32_t fs = cf - b->half;
+    float* ptrs[8] = {cand_rows[0] + fs, cand_rows[1] + fs, cand_rows[2] + fs,
+                      cand_rows[3] + fs, cand_rows[4] + fs, cand_rows[5] + fs,
+                      cand_rows[6] + fs, cand_rows[7] + fs};
+    return sb_vec8_patch_ssd(b->target_vecs, ptrs);
+  }
+  return bm3d_patch_ssd_scalar(b->filter, b->center, dt, cf);
+}
+
+static inline SB_UNUSED void bm3d_search_block(Bm3dBlockCtx* b) {
+  const Bm3dFilter* filter = b->filter;
+  for (uint32_t i = 0; i < BM3D_STACK_MAX - 1; i++) {
+    b->m_d[i] = b->dist_thresh;
+    b->m_w[i] = 0.0F;
+    b->m_dt[i] = 0;
+    b->m_df[i] = 0;
+  }
+  for (int32_t dt = -b->past; dt <= b->future; dt++) {
+    float* cand_rows[8] = {NULL};
+    if (b->use_vec8) {
+      for (int r = 0; r < 8; r++) {
+        cand_rows[r] = patch_filter_context_cached_get_frame(
+            &filter->context, dt + r - (int32_t)b->half);
+      }
+    }
+    for (int32_t df = -b->search_f; df <= b->search_f; df++) {
+      if (dt == 0 && df == 0) {
+        continue;
+      }
+      uint32_t cf = patch_filter_clamp_index((int32_t)b->center + df, b->n);
+      float d = bm3d_candidate_distance(b, dt, cf, cand_rows);
+      if (d >= b->dist_thresh) {
+        continue;
+      }
+      float w = sb_fast_expf(-d * filter->inv_h_squared);
+      if (w < NLM_MIN_WEIGHT) {
+        continue;
+      }
+      uint32_t worst = bm3d_worst_slot(b->m_d);
+      if (d < b->m_d[worst]) {
+        b->m_d[worst] = d;
+        b->m_w[worst] = w;
+        b->m_dt[worst] = dt;
+        b->m_df[worst] = df;
+      }
+    }
+  }
+}
+
+static inline SB_UNUSED void bm3d_collab_bin(Bm3dBlockCtx* b, uint32_t k) {
+  const Bm3dFilter* filter = b->filter;
+  // Weighted mean of (mean + kept residuals): matches whose residual
+  // survives the hard threshold keep their value, the rest collapse to
+  // the stack mean. Flat regions denoise harder than NLM averaging while
+  // strong structure survives via residuals. Measured better than a
+  // canonical stack-DCT hard-threshold on the low-SNR white-noise case:
+  // SSD-matched stacks have low variance, so the residual-keep preserves
+  // detail the transform-domain cut averages away.
+  float mean = b->target[k]; // anchor weight 1
+  float w_sum = 1.0F;
+  for (uint32_t m = 0; m < BM3D_STACK_MAX - 1; m++) {
+    if (b->m_w[m] <= 0.0F) {
+      continue;
+    }
+    mean +=
+        b->m_w[m] * patch_filter_context_cached_get_frame(
+                        &filter->context, b->m_dt[m])[patch_filter_clamp_index(
+                        (int32_t)k + b->m_df[m], b->n)];
+    w_sum += b->m_w[m];
+  }
+  mean /= w_sum;
+  float num = mean; // anchor: mean * 1
+  float den = 1.0F;
+  for (uint32_t m = 0; m < BM3D_STACK_MAX - 1; m++) {
+    if (b->m_w[m] <= 0.0F) {
+      continue;
+    }
+    float v = patch_filter_context_cached_get_frame(
+        &filter->context,
+        b->m_dt[m])[patch_filter_clamp_index((int32_t)k + b->m_df[m], b->n)];
+    float r = v - mean;
+    if (fabsf(r) > b->thr) {
+      num += b->m_w[m] * (mean + r);
+      den += b->m_w[m];
+    } else {
+      num += b->m_w[m] * mean;
+      den += b->m_w[m];
+    }
+  }
+  // confidence blend-back against the raw bin (trust raw at high SNR)
+  // now happens once at engine level for all 2D modes, on the aligned
+  // delayed map.
+  b->out[k] = num / den;
+}
 
 static void bm3d_process_block_range(void* raw_ctx, uint32_t first_block,
                                      uint32_t block_count) {
@@ -129,7 +243,7 @@ static void bm3d_process_block_range(void* raw_ctx, uint32_t first_block,
 
   for (uint32_t b = 0; b < block_count; b++) {
     const uint32_t block_start = (first_block + b) * paste;
-    uint32_t center = block_start + paste / 2;
+    uint32_t center = block_start + (paste / 2U);
     if (center >= n) {
       center = n - 1;
     }
@@ -147,118 +261,33 @@ static void bm3d_process_block_range(void* raw_ctx, uint32_t first_block,
       continue;
     }
 
+    Bm3dBlockCtx blk = {
+        .filter = filter,
+        .target = target,
+        .out = out,
+        .center = center,
+        .limit = limit,
+        .block_start = block_start,
+        .patch = patch,
+        .half = half,
+        .n = n,
+        .past = past,
+        .future = future,
+        .search_f = search_f,
+        .dist_thresh = dist_thresh,
+        .thr = thr,
+        .use_vec8 = false,
+    };
+
     // Reference patch at the block center; SIMD fast path for patch == 8.
-    bool use_vec8 =
-        (patch == 8) && (center >= half) && (center + (patch - half) <= n);
-    sb_vec8_t target_vecs[8];
-    if (use_vec8) {
-      for (int r = 0; r < 8; r++) {
-        target_vecs[r] = sb_load8(bm3d_cached_frame(filter, r - (int32_t)half) +
-                                  (center - half));
-      }
-    }
+    bm3d_preload_target(&blk);
 
     // Top-(STACK_MAX-1) matches; the target anchors the stack at combine.
-    int32_t m_dt[BM3D_STACK_MAX - 1];
-    int32_t m_df[BM3D_STACK_MAX - 1];
-    float m_w[BM3D_STACK_MAX - 1];
-    float m_d[BM3D_STACK_MAX - 1];
-    for (uint32_t i = 0; i < BM3D_STACK_MAX - 1; i++) {
-      m_d[i] = dist_thresh;
-      m_w[i] = 0.0F;
-      m_dt[i] = 0;
-      m_df[i] = 0;
-    }
-    for (int32_t dt = -past; dt <= future; dt++) {
-      float* cand_rows[8] = {NULL};
-      if (use_vec8) {
-        for (int r = 0; r < 8; r++) {
-          cand_rows[r] = bm3d_cached_frame(filter, dt + r - (int32_t)half);
-        }
-      }
-      for (int32_t df = -search_f; df <= search_f; df++) {
-        if (dt == 0 && df == 0) {
-          continue;
-        }
-        uint32_t cf = bm3d_clamp((int32_t)center + df, n);
-        float d;
-        if (use_vec8 && cf >= half && cf + (patch - half) <= n) {
-          const uint32_t fs = cf - half;
-          float* ptrs[8] = {cand_rows[0] + fs, cand_rows[1] + fs,
-                            cand_rows[2] + fs, cand_rows[3] + fs,
-                            cand_rows[4] + fs, cand_rows[5] + fs,
-                            cand_rows[6] + fs, cand_rows[7] + fs};
-          d = sb_vec8_patch_ssd(target_vecs, ptrs);
-        } else {
-          d = bm3d_patch_ssd_scalar(filter, center, dt, cf);
-        }
-        if (d >= dist_thresh) {
-          continue;
-        }
-        float w = sb_fast_expf(-d * filter->inv_h_squared);
-        if (w < NLM_MIN_WEIGHT) {
-          continue;
-        }
-        uint32_t worst = 0;
-        for (uint32_t i = 1; i < BM3D_STACK_MAX - 1; i++) {
-          if (m_d[i] > m_d[worst]) {
-            worst = i;
-          }
-        }
-        if (d < m_d[worst]) {
-          m_d[worst] = d;
-          m_w[worst] = w;
-          m_dt[worst] = dt;
-          m_df[worst] = df;
-        }
-      }
-    }
+    bm3d_search_block(&blk);
 
     // Per-bin collaborative shrink with the shared match list.
     for (uint32_t i = 0; i < limit; i++) {
-      const uint32_t k = block_start + i;
-      // Weighted mean of (mean + kept residuals): matches whose residual
-      // survives the hard threshold keep their value, the rest collapse to
-      // the stack mean. Flat regions denoise harder than NLM averaging while
-      // strong structure survives via residuals. Measured better than a
-      // canonical stack-DCT hard-threshold on the low-SNR white-noise case:
-      // SSD-matched stacks have low variance, so the residual-keep preserves
-      // detail the transform-domain cut averages away.
-      {
-        float mean = target[k]; // anchor weight 1
-        float w_sum = 1.0F;
-        for (uint32_t m = 0; m < BM3D_STACK_MAX - 1; m++) {
-          if (m_w[m] <= 0.0F) {
-            continue;
-          }
-          mean += m_w[m] *
-                  bm3d_cached_frame(
-                      filter, m_dt[m])[bm3d_clamp((int32_t)k + m_df[m], n)];
-          w_sum += m_w[m];
-        }
-        mean /= w_sum;
-        float num = mean; // anchor: mean * 1
-        float den = 1.0F;
-        for (uint32_t m = 0; m < BM3D_STACK_MAX - 1; m++) {
-          if (m_w[m] <= 0.0F) {
-            continue;
-          }
-          float v = bm3d_cached_frame(
-              filter, m_dt[m])[bm3d_clamp((int32_t)k + m_df[m], n)];
-          float r = v - mean;
-          if (fabsf(r) > thr) {
-            num += m_w[m] * (mean + r);
-            den += m_w[m];
-          } else {
-            num += m_w[m] * mean;
-            den += m_w[m];
-          }
-        }
-        // confidence blend-back against the raw bin (trust raw at high SNR)
-        // now happens once at engine level for all 2D modes, on the aligned
-        // delayed map.
-        out[k] = num / den;
-      }
+      bm3d_collab_bin(&blk, block_start + i);
     }
   }
 }
@@ -272,21 +301,10 @@ Bm3dFilter* bm3d_filter_initialize(Bm3dFilterConfig config) {
     return NULL;
   }
   self->config = config;
-  if (self->config.patch_size == 0) {
-    self->config.patch_size = NLM_PATCH_SIZE;
-  }
-  if (self->config.paste_block_size == 0) {
-    self->config.paste_block_size = NLM_PASTE_BLOCK_SIZE;
-  }
-  if (self->config.search_range_freq == 0) {
-    self->config.search_range_freq = NLM_SEARCH_RANGE_FREQ;
-  }
-  if (self->config.search_range_time_past == 0) {
-    self->config.search_range_time_past = NLM_SEARCH_RANGE_TIME_PAST;
-  }
-  if (self->config.search_range_time_future == 0) {
-    self->config.search_range_time_future = NLM_SEARCH_RANGE_TIME_FUTURE;
-  }
+  sb_resolve_patch_geometry_defaults(
+      &self->config.patch_size, &self->config.paste_block_size,
+      &self->config.search_range_freq, &self->config.search_range_time_past,
+      &self->config.search_range_time_future);
   if (self->config.time_buffer_size == 0) {
     self->config.time_buffer_size = self->config.search_range_time_past +
                                     self->config.search_range_time_future + 1;
@@ -305,39 +323,10 @@ Bm3dFilter* bm3d_filter_initialize(Bm3dFilterConfig config) {
                                         ? BM3D_DEFAULT_H_PARAMETER
                                         : config.h_parameter);
 
-  self->num_threads = self->config.num_threads > 0U ? self->config.num_threads
-                                                    : NLM_NUM_THREADS_DEFAULT;
-  if (self->num_threads > NLM_MAX_THREADS) {
-    self->num_threads = NLM_MAX_THREADS;
-  }
-  if (self->num_threads > 1U) {
-    self->pool = sb_thread_pool_create(self->num_threads - 1U);
-    if (!self->pool) {
-      self->num_threads = 1U;
-    }
-  } else {
-    self->num_threads = 1U;
-  }
-
-  self->frame_buffer =
-      (float**)calloc(self->config.time_buffer_size, sizeof(float*));
-  if (!self->frame_buffer) {
-    bm3d_filter_free(self);
-    return NULL;
-  }
-  for (uint32_t i = 0; i < self->config.time_buffer_size; i++) {
-    self->frame_buffer[i] =
-        (float*)calloc(self->config.spectrum_size, sizeof(float));
-    if (!self->frame_buffer[i]) {
-      bm3d_filter_free(self);
-      return NULL;
-    }
-  }
-  self->total_time_span = self->config.search_range_time_past +
-                          self->config.search_range_time_future + 1U +
-                          2U * NLM_HALO_FRAMES;
-  self->frame_ptrs = (float**)calloc(self->total_time_span, sizeof(float*));
-  if (!self->frame_ptrs) {
+  if (!patch_filter_context_initialize(
+          &self->context, self->config.spectrum_size,
+          self->config.time_buffer_size, self->config.search_range_time_past,
+          self->config.search_range_time_future, self->config.num_threads)) {
     bm3d_filter_free(self);
     return NULL;
   }
@@ -348,15 +337,7 @@ void bm3d_filter_free(Bm3dFilter* filter) {
   if (!filter) {
     return;
   }
-  if (filter->frame_buffer) {
-    for (uint32_t i = 0; i < filter->config.time_buffer_size; i++) {
-      free(filter->frame_buffer[i]);
-    }
-    free(filter->frame_buffer);
-  }
-  free(filter->frame_ptrs);
-  sb_thread_pool_free(filter->pool);
-  filter->pool = NULL;
+  patch_filter_context_free(&filter->context);
   free(filter);
 }
 
@@ -380,36 +361,25 @@ void bm3d_filter_push_frame(Bm3dFilter* filter, const float* snr_frame) {
   if (!filter || !snr_frame) {
     return;
   }
-  memcpy(filter->frame_buffer[filter->buffer_head], snr_frame,
-         filter->config.spectrum_size * sizeof(float));
-  filter->buffer_head =
-      (filter->buffer_head + 1) % filter->config.time_buffer_size;
-  if (filter->frames_filled < filter->config.time_buffer_size) {
-    filter->frames_filled++;
-  }
+  patch_filter_context_push_frame(&filter->context, snr_frame);
 }
 
-bool bm3d_filter_is_ready(Bm3dFilter* filter) {
-  return filter && filter->frames_filled >= filter->config.time_buffer_size;
+bool bm3d_filter_is_ready(const Bm3dFilter* filter) {
+  return filter && patch_filter_context_is_ready(&filter->context);
 }
 
 void bm3d_filter_reset(Bm3dFilter* filter) {
   if (!filter) {
     return;
   }
-  for (uint32_t i = 0; i < filter->config.time_buffer_size; i++) {
-    memset(filter->frame_buffer[i], 0,
-           filter->config.spectrum_size * sizeof(float));
-  }
-  filter->buffer_head = 0;
-  filter->frames_filled = 0;
+  patch_filter_context_reset(&filter->context);
 }
 
-uint32_t bm3d_filter_get_latency_frames(Bm3dFilter* filter) {
+uint32_t bm3d_filter_get_latency_frames(const Bm3dFilter* filter) {
   if (!filter) {
     return 0;
   }
-  return filter->config.search_range_time_future;
+  return patch_filter_context_get_latency_frames(&filter->context);
 }
 
 bool bm3d_filter_process(Bm3dFilter* filter, float* smoothed_snr) {
@@ -417,8 +387,9 @@ bool bm3d_filter_process(Bm3dFilter* filter, float* smoothed_snr) {
     return false;
   }
   sb_simd_state_t old_state = sb_simd_enable_ftz_daz();
-  bm3d_populate_ptrs(filter);
-  float* target = bm3d_cached_frame(filter, 0);
+  patch_filter_context_populate_frame_ptrs(&filter->context);
+  const float* target =
+      patch_filter_context_cached_get_frame(&filter->context, 0);
 
   if (filter->config.h_parameter <= 0.0F) {
     memcpy(smoothed_snr, target, filter->config.spectrum_size * sizeof(float));
@@ -430,8 +401,8 @@ bool bm3d_filter_process(Bm3dFilter* filter, float* smoothed_snr) {
   const uint32_t paste = filter->config.paste_block_size;
   const uint32_t num_blocks = (n + paste - 1U) / paste;
   Bm3dBlockTask task = {filter, smoothed_snr, target};
-  if (filter->pool) {
-    sb_thread_pool_parallel_for(filter->pool, num_blocks,
+  if (filter->context.pool) {
+    sb_thread_pool_parallel_for(filter->context.pool, num_blocks,
                                 bm3d_process_block_range, &task);
   } else {
     bm3d_process_block_range(&task, 0, num_blocks);
@@ -440,7 +411,7 @@ bool bm3d_filter_process(Bm3dFilter* filter, float* smoothed_snr) {
   return true;
 }
 
-void bm3d_filter_calculate_snr(Bm3dFilter* filter,
+void bm3d_filter_calculate_snr(const Bm3dFilter* filter,
                                const float* reference_spectrum,
                                const float* noise_spectrum, float* snr_frame) {
   if (!filter || !reference_spectrum || !noise_spectrum || !snr_frame) {
@@ -455,7 +426,7 @@ void bm3d_filter_calculate_snr(Bm3dFilter* filter,
   }
 }
 
-void bm3d_filter_reconstruct_magnitude(Bm3dFilter* filter,
+void bm3d_filter_reconstruct_magnitude(const Bm3dFilter* filter,
                                        const float* smoothed_snr,
                                        const float* noise_spectrum,
                                        float* magnitude_spectrum) {

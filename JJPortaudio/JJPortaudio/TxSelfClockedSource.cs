@@ -137,7 +137,8 @@ namespace JJPortaudio
                     // Sleep(1) is about 1 ms in practice while a WASAPI stream
                     // is open in this process: PortAudio's WASAPI OpenStream
                     // calls timeBeginPeriod(1) (pa_win_wasapi.c line 4131 at
-                    // the pinned a880212, through SystemTimer_SetGranularity)
+                    // a880212, and pa_win_wasapi.c is unchanged at the current pin
+                    // 628552c, through SystemTimer_SetGranularity)
                     // and CloseStream restores it (line 4257). The capture
                     // stream is only STOPPED while this pump runs, never
                     // closed, so the request holds. It is not guaranteed: an
