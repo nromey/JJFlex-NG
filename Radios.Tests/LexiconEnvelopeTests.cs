@@ -4876,6 +4876,10 @@ namespace Radios.Tests
                 // before any of the image reached the radio. WORDING PLACEHOLDER;
                 // its delivery is provisional for the words pass.
                 "settings.firmware.not_sent",
+                // Repair 3: a second firmware send while one is live, and the
+                // progress line before the send's replies are in. WORDING PLACEHOLDERS.
+                "settings.firmware.already_in_progress",
+                "settings.firmware.being_sent",
             };
 
             // 3095: the naming sweep classified 38 reworded entries, from

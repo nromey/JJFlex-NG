@@ -720,6 +720,9 @@ namespace JJFlexWpf.Dialogs
 
         private string _chosenFirmwarePath = string.Empty;
 
+        /// <summary>The firmware attempt this dialog last started and shows; its callbacks alone write the line.</summary>
+        private FlexBase.FirmwareAttempt _firmwareAttempt;
+
         /// <summary>
         /// Report where the radio's firmware stands relative to what this build of
         /// FlexLib expects.
@@ -747,7 +750,10 @@ namespace JJFlexWpf.Dialogs
             bool local = !_rig.IsWanConnection;
             SetupGetFirmwareButton.IsEnabled = local;
             SetupChooseFirmwareButton.IsEnabled = local;
-            SetupSendFirmwareButton.IsEnabled = local && !string.IsNullOrEmpty(_chosenFirmwarePath);
+            // Not while a firmware attempt on this radio is live: pressing Send
+            // again over an update that looks stalled starts nothing (repair 3).
+            SetupSendFirmwareButton.IsEnabled = local && !string.IsNullOrEmpty(_chosenFirmwarePath)
+                && !_rig.FirmwareUpdateInProgress;
 
             var (parts, showSuppress) = FirmwareStatusSentences(_rig.RadioFirmwareVersion, _rig.IsInRecoveryState,
                 FlexBase.FirmwareVersionCheckBypassed, _rig.FirmwareDiffersFromLibraryExpectation, local);
@@ -933,7 +939,7 @@ namespace JJFlexWpf.Dialogs
                     return;
                 }
 
-                SetupSendFirmwareButton.IsEnabled = true;
+                SetupSendFirmwareButton.IsEnabled = !_rig.FirmwareUpdateInProgress;
                 SetupFirmwareFileText.Text =
                     Lexicon.Get("settings.radio.firmware.downloaded",
                         ("version", image.Version),
@@ -1001,7 +1007,7 @@ namespace JJFlexWpf.Dialogs
                 return;
             }
 
-            SetupSendFirmwareButton.IsEnabled = true;
+            SetupSendFirmwareButton.IsEnabled = !_rig.FirmwareUpdateInProgress;
             string mb = (check.SizeBytes / 1024.0 / 1024.0).ToString("F1");
             SetupFirmwareFileText.Text =
                 Lexicon.Get("settings.radio.firmware.chosen",
@@ -1055,9 +1061,14 @@ namespace JJFlexWpf.Dialogs
             string serial = _rig.SelectedRadioSerial;
             string previousVersion = _rig.RadioFirmwareVersion;
 
+            // Every callback below acts only for the attempt this press started
+            // (repair 3). Null until Begin returns: a fault settled inside Begin
+            // is this press's own.
+            FlexBase.FirmwareAttempt mine = null;
             var started = _rig.BeginFirmwareUpdate(_chosenFirmwarePath,
                 onTransferFault: detail => Dispatcher.BeginInvoke(() =>
                 {
+                    if (mine != null && !ReferenceEquals(_firmwareAttempt, mine)) return;
                     // A fault once the image may have started to move. Spoken
                     // announcement comes from FlexBase; this is the text for
                     // whoever still has the dialog open. The watcher keeps
@@ -1071,15 +1082,23 @@ namespace JJFlexWpf.Dialogs
             // Refused on the spot (a missing image, a command this machine would
             // not send): FlexBase has already said so, and "sending" must not be
             // said over it, nor a watch started on a radio sent nothing.
+            if (started == GuardedOutcome.Done)
+            {
+                mine = _rig.LastFirmwareAttempt;
+                _firmwareAttempt = mine;
+            }
             string refusedAtOnce = started == GuardedOutcome.Done
                 ? FlexBase.NotSentSentence(_rig.LastFirmwareSend)
                 : null;
             if (refusedAtOnce != null)
             {
+                // Over already, so Send stays as it was and a retry is possible.
                 SetupFirmwareFileText.Text = refusedAtOnce;
             }
             else if (started == GuardedOutcome.Done)
             {
+                // Off for the attempt's whole life; the terminal line puts it back.
+                SetupSendFirmwareButton.IsEnabled = false;
                 SetupFirmwareFileText.Text =
                     Lexicon.Get("settings.radio.firmware.sending");
                 ScreenReaderOutput.Speak(
@@ -1098,8 +1117,10 @@ namespace JJFlexWpf.Dialogs
                     onProgress: p => Dispatcher.BeginInvoke(() =>
                     {
                         // The dialog may be gone by now; the spoken announcement
-                        // from the watcher is the part that always lands.
+                        // from the watcher is the part that always lands. A line
+                        // from an attempt this dialog no longer shows is dropped.
                         if (SetupFirmwareFileText == null) return;
+                        if (!ReferenceEquals(_firmwareAttempt, mine)) return;
                         SetupFirmwareFileText.Text = p.Message;
                         if (p.IsTerminal)
                         {
@@ -1114,6 +1135,12 @@ namespace JJFlexWpf.Dialogs
                 // The change-nothing hold refused it and has said so; the line
                 // carries the same sentence, and nothing more is spoken (#486).
                 SetupFirmwareFileText.Text = FlexBase.HoldRefusalSentence("settings.guard.action.firmware");
+            }
+            else if (_rig.LastFirmwareStartRefusal != null)
+            {
+                // An attempt on this radio is still live: Begin has said so, and
+                // the line carries the same sentence (repair 3).
+                SetupFirmwareFileText.Text = _rig.LastFirmwareStartRefusal;
             }
             else
             {

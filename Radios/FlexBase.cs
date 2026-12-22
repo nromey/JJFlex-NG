@@ -1493,6 +1493,12 @@ namespace Radios
         private volatile bool _firmwareUpdateSent;
 
         /// <summary>
+        /// The firmware attempt that set <see cref="_firmwareUpdateSent"/>: only
+        /// that attempt's own settle may clear it (4.3 step 2 repair 3).
+        /// </summary>
+        private long _firmwareUpdateSentFor;
+
+        /// <summary>
         /// Completes when the last firmware transfer's outcome has been
         /// settled against <see cref="_firmwareUpdateSent"/>. Tests await it;
         /// nothing in production does.

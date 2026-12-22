@@ -1259,6 +1259,12 @@ namespace Radios.Speech
         public const string FirmwareSendNotSent = "firmware-send-not-sent";
 
         /// <summary>
+        /// A firmware send was refused because an earlier attempt on the same
+        /// radio is still live. True until that attempt ends.
+        /// </summary>
+        public const string FirmwareSendAlreadyInProgress = "firmware-send-already-in-progress";
+
+        /// <summary>
         /// <see cref="NetworkTestResultNotShown"/> for one Settings window
         /// (#1355, repair 1 of batch 36's words): that window's close takes
         /// back its own notice still waiting for the reader, and nothing any

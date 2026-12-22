@@ -16,7 +16,7 @@ namespace Radios.Tests;
 /// <summary>
 /// How a firmware send that fails is reported: what is said, what the
 /// Settings line ends on, and whether the restart watch goes on (4.3 step 2
-/// repairs 1 and 2).
+/// repairs 1 to 3).
 /// </summary>
 /// <remarks>
 /// <para><b>Repair 1.</b> FlexLib 4.3.19 moved <c>Radio.SendUpdateFile</c>'s
@@ -33,6 +33,15 @@ namespace Radios.Tests;
 /// once with that sentence as its last line, and is not handed to
 /// <c>onTransferFault</c>; a failure during the transfer keeps the old words
 /// and the watch, because what the radio did is uncertain.</para>
+/// <para><b>Repair 3.</b> Codex's recheck of repair 2: nothing stopped a
+/// second send while the first lived, and the two shared one restart
+/// exemption, one settle and one progress line, so a second send refused on
+/// the spot cleared the first's exemption and said nothing would restart
+/// while the first could still install; and a send proven not sent was
+/// ignored once the watch had seen the radio leave. Now there is one attempt
+/// per radio at a time, each owning its settle, exemption and lines; a proven
+/// "not sent" ends the watch in every phase; and the first line says the
+/// firmware is being sent until the send's replies are in.</para>
 /// <para>Every case runs the real <c>BeginFirmwareUpdate</c> and the real
 /// watcher over the vendored Radio and its fake command transport, answering
 /// commands by sequence as a radio does. What is said is read from the
@@ -88,9 +97,13 @@ public sealed class FirmwareSendFailureTests : IDisposable
         typeof(FlexBase).GetField("_firmwareTransferSettled", BindingFlags.Instance | BindingFlags.NonPublic)!;
     private static readonly FieldInfo LastSendField =
         typeof(FlexBase).GetField("_lastFirmwareSend", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    private static readonly FieldInfo LastAttemptField =
+        typeof(FlexBase).GetField("_lastFirmwareAttempt", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     private static string TransferFaultWords => Lexicon.Get("settings.firmware.transfer_fault");
     private static string SendingWords => Lexicon.Get("settings.firmware.sending");
+    private static string BeingSentWords => Lexicon.Get("settings.firmware.being_sent");
+    private static string AlreadyInProgressWords => Lexicon.Get("settings.firmware.already_in_progress");
     private static string NotSentWords(string detail) => Lexicon.Get("settings.firmware.not_sent", ("detail", detail));
 
     /// <summary>A rig the send is allowed from: connected, over the LAN, no hold.</summary>
@@ -101,7 +114,7 @@ public sealed class FirmwareSendFailureTests : IDisposable
         typeof(FlexBase).GetField("_IsConnected", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(f.Rig, true);
         Assert.False(f.Rig.IsWanConnection);
-        Assert.True(SentField != null && SettledField != null && LastSendField != null,
+        Assert.True(SentField != null && SettledField != null && LastSendField != null && LastAttemptField != null,
             "FlexBase's firmware fields moved; these tests would be vacuous");
         return f;
     }
@@ -138,12 +151,16 @@ public sealed class FirmwareSendFailureTests : IDisposable
     }
 
     /// <summary>The watch as the dialog starts it, recording every progress line.</summary>
-    private sealed class Watch
+    /// <remarks>Disposing it cancels a watch still running and waits for it, so none outlives its test.</remarks>
+    private sealed class Watch : IDisposable
     {
         public readonly List<FlexBase.FirmwareUpdateProgress> Lines = new();
         public readonly ManualResetEventSlim Sending = new(false);
+        public readonly ManualResetEventSlim Restarting = new(false);
         public readonly CancellationTokenSource Stop = new();
         public Task Task = Task.CompletedTask;
+        /// <summary>Whether the radio still had a live attempt when the terminal line arrived.</summary>
+        public bool? InProgressAtTerminal;
 
         public static Watch Start(FlexBase rig, string serial)
         {
@@ -152,10 +169,18 @@ public sealed class FirmwareSendFailureTests : IDisposable
                 onProgress: p =>
                 {
                     lock (w.Lines) w.Lines.Add(p);
+                    if (p.IsTerminal) w.InProgressAtTerminal = rig.FirmwareUpdateInProgress;
                     if (p.Phase == FlexBase.FirmwareUpdatePhase.Sending) w.Sending.Set();
+                    if (p.Phase == FlexBase.FirmwareUpdatePhase.RadioRestarting) w.Restarting.Set();
                 },
                 speakResult: true, cancellationToken: w.Stop.Token);
             return w;
+        }
+
+        public void Dispose()
+        {
+            try { Stop.Cancel(); } catch { }
+            try { Task.Wait(Ceiling); } catch { }
         }
 
         public FlexBase.FirmwareUpdatePhase[] Phases { get { lock (Lines) return Lines.Select(l => l.Phase).ToArray(); } }
@@ -186,7 +211,7 @@ public sealed class FirmwareSendFailureTests : IDisposable
         Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image, _ => Interlocked.Increment(ref faults)));
         // Not refused on the spot, so the dialog says "sending" and starts the watch.
         Assert.Null(FlexBase.NotSentSentence(f.Rig.LastFirmwareSend));
-        var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+        using var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
         Assert.True(watch.Sending.Wait(Ceiling), "the watch never reported sending");
 
         refuse(f);
@@ -202,8 +227,10 @@ public sealed class FirmwareSendFailureTests : IDisposable
         Assert.True(watch.Task.Wait(Promptly), "the watch went on after the send was refused before anything moved");
         Assert.Equal(new[] { FlexBase.FirmwareUpdatePhase.Sending, FlexBase.FirmwareUpdatePhase.NotSent }, watch.Phases);
         Assert.Equal(expected, watch.LastMessage);
-        Assert.Equal(SendingWords, watch.Lines[0].Message);
+        // Before the replies, being sent; never "sent" (repair 3).
+        Assert.Equal(BeingSentWords, watch.Lines[0].Message);
         Assert.True(watch.Lines[1].IsTerminal);
+        Assert.False(watch.InProgressAtTerminal, "the radio was still held when the watch said its last line");
 
         // Said once, in its own words; never the upload-connection sentence.
         string[] said = Said();
@@ -232,7 +259,8 @@ public sealed class FirmwareSendFailureTests : IDisposable
         Assert.Contains(detailContains, outcome.Detail);
         Assert.Equal(NotSentWords(outcome.Detail), line);
 
-        var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+        Assert.False(f.Rig.FirmwareUpdateInProgress, "a send refused on the spot still holds the radio");
+        using var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
         Assert.True(watch.Task.Wait(Promptly), "a watch on a send refused on the spot did not end at once");
         Assert.Equal(new[] { FlexBase.FirmwareUpdatePhase.NotSent }, watch.Phases);
         Assert.Equal(line, watch.LastMessage);
@@ -324,7 +352,8 @@ public sealed class FirmwareSendFailureTests : IDisposable
         var failed = Task.FromException(new IOException("The firmware file transfer to the radio failed",
             new SocketException((int)SocketError.ConnectionReset)));
 
-        var outcome = f.Rig.settleFirmwareSend(f.Vendor.Radio, failed, d => { lock (faults) faults.Add(d); });
+        Assert.True(FlexBase.TryAdmitFirmwareAttempt(f.Vendor.Radio, out var attempt));
+        var outcome = f.Rig.settleFirmwareSend(f.Vendor.Radio, attempt, failed, d => { lock (faults) faults.Add(d); });
 
         Assert.Equal(FlexBase.FirmwareSendResult.TransferFailed, outcome.Result);
         Assert.Single(faults);
@@ -336,11 +365,16 @@ public sealed class FirmwareSendFailureTests : IDisposable
 
         // The watch is not ended by it: still waiting for the radio after
         // "sending", until the test stops it.
-        LastSendField.SetValue(f.Rig, Task.FromResult(outcome));
+        attempt.Outcome = Task.FromResult(outcome);
+        LastAttemptField.SetValue(f.Rig, attempt);
+        LastSendField.SetValue(f.Rig, attempt.Outcome);
         Assert.Null(FlexBase.NotSentSentence(f.Rig.LastFirmwareSend));
-        var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+        using var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
         Assert.True(watch.Sending.Wait(Ceiling), "the watch never reported sending");
         Assert.False(watch.Task.Wait(TimeSpan.FromMilliseconds(500)), "an uncertain transfer ended the watch");
+        Assert.True(f.Rig.FirmwareUpdateInProgress, "an uncertain transfer under watch no longer holds the radio");
+        // Its line keeps the words the failure said; it never claims "sent" (repair 3).
+        Assert.Equal(TransferFaultWords, watch.Lines[0].Message);
         watch.Stop.Cancel();
         Assert.True(watch.Task.Wait(Ceiling));
         Assert.Equal(new[] { FlexBase.FirmwareUpdatePhase.Sending }, watch.Phases);
@@ -352,7 +386,7 @@ public sealed class FirmwareSendFailureTests : IDisposable
     {
         using var f = NewRig();
         int faults = 0;
-        var outcome = f.Rig.settleFirmwareSend(f.Vendor.Radio, Task.CompletedTask, _ => Interlocked.Increment(ref faults));
+        var outcome = f.Rig.settleFirmwareSend(f.Vendor.Radio, null, Task.CompletedTask, _ => Interlocked.Increment(ref faults));
         Assert.Equal(FlexBase.FirmwareSendResult.Transferred, outcome.Result);
         Assert.Equal(0, faults);
         Assert.Equal("", outcome.Sentence);
@@ -440,6 +474,225 @@ public sealed class FirmwareSendFailureTests : IDisposable
         Assert.True(sending > shown && watch > shown, "\"sending\" or the watch is not behind the refusal check");
         Assert.Contains("else if (started == GuardedOutcome.Done)", send.Substring(shown, sending - shown));
         Assert.Contains("SetupFirmwareFileText.Text = p.Message;", send.Substring(watch));
+    }
+
+    // ---- Repair 3: one attempt per radio at a time, each owning its state ----
+
+    /// <summary>
+    /// A second send while the first lives (an update that looks stalled, Send
+    /// pressed again): refused, said once, no second file command, and the
+    /// first keeps its exemption, its settle, its watch and its hold.
+    /// </summary>
+    [Fact]
+    public void A_second_send_while_one_lives_is_refused_and_changes_nothing_of_the_first()
+    {
+        using var f = NewRig();
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+        var first = f.Rig.LastFirmwareAttempt;
+        Assert.NotNull(first);
+        var firstSettle = (Task)SettledField.GetValue(f.Rig)!;
+        using var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+        Assert.True(watch.Sending.Wait(Ceiling), "the watch never reported sending");
+        SequenceOfCommand(f, "file filename ");
+        Assert.True(f.Rig.FirmwareUpdateInProgress);
+        Assert.True((bool)SentField.GetValue(f.Rig)!);
+
+        Assert.Equal(GuardedOutcome.Failed, f.Rig.BeginFirmwareUpdate(_image));
+
+        Assert.Equal(AlreadyInProgressWords, f.Rig.LastFirmwareStartRefusal);
+        Assert.Null(f.Rig.LastFirmwareAttempt);
+        Assert.Equal(1, Said().Count(s => s == AlreadyInProgressWords));
+        Assert.Single(f.Vendor.Transport.Commands, c => c.StartsWith("file filename ", StringComparison.Ordinal));
+        // Nothing of the first changed.
+        Assert.True((bool)SentField.GetValue(f.Rig)!, "the refused send cleared the first's restart exemption");
+        Assert.Same(firstSettle, SettledField.GetValue(f.Rig));
+        Assert.True(f.Rig.FirmwareUpdateInProgress);
+        Assert.False(watch.Task.IsCompleted, "the refused send ended the first's watch");
+        Assert.True(FlexBase.IsNewestFirmwareAttempt(first!));
+        Assert.DoesNotContain(watch.Phases, p => p == FlexBase.FirmwareUpdatePhase.NotSent);
+        Assert.False(first!.Outcome!.IsCompleted, "the refused send settled the first");
+    }
+
+    /// <summary>
+    /// An older attempt that settles late, as one not sent, does not clear the
+    /// restart exemption a newer attempt set.
+    /// </summary>
+    [Fact]
+    public void An_older_attempts_settle_cannot_clear_a_newer_exemption()
+    {
+        using var f = NewRig();
+        // The older attempt, from before the newer one was admitted.
+        var older = new FlexBase.FirmwareAttempt(f.Vendor.Radio.Serial, DateTime.UtcNow - TimeSpan.FromHours(1));
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+        var newer = f.Rig.LastFirmwareAttempt;
+        Assert.True((bool)SentField.GetValue(f.Rig)!);
+
+        var late = f.Rig.settleFirmwareSend(f.Vendor.Radio, older,
+            Task.FromException(new FileNotFoundException("Update file does not exist", "old.ssdr")), null);
+
+        Assert.Equal(FlexBase.FirmwareSendResult.NotSent, late.Result);
+        Assert.True((bool)SentField.GetValue(f.Rig)!, "an older attempt's settle cleared the newer one's restart exemption");
+        Assert.True(f.Rig.FirmwareUpdateInProgress, "an older attempt's settle ended the newer one");
+        Assert.True(FlexBase.IsNewestFirmwareAttempt(newer!));
+
+        // A failed transfer of the older one feeds no fault text over the newer's line.
+        int faults = 0;
+        var failed = f.Rig.settleFirmwareSend(f.Vendor.Radio, older,
+            Task.FromException(new IOException("The firmware file transfer to the radio failed",
+                new SocketException((int)SocketError.ConnectionReset))),
+            _ => Interlocked.Increment(ref faults));
+        Assert.Equal(FlexBase.FirmwareSendResult.TransferFailed, failed.Result);
+        Assert.Equal(0, faults);
+        Assert.True((bool)SentField.GetValue(f.Rig)!, "an older attempt's failed transfer cleared the newer one's restart exemption");
+    }
+
+    /// <summary>
+    /// An older watch going on after a newer attempt was admitted (its own was
+    /// over) writes no line over the newer one's, and ends.
+    /// </summary>
+    [Fact]
+    public void An_older_watch_cannot_write_over_a_newer_one()
+    {
+        using var f = NewRig();
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+        var older = f.Rig.LastFirmwareAttempt!;
+        using var oldWatch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+        Assert.True(oldWatch.Sending.Wait(Ceiling), "the older watch never reported sending");
+        int oldFilename = SequenceOfCommand(f, "file filename ");
+
+        // The older attempt is over (as a send not sent is the moment it is
+        // settled, before its watch hears), so a newer one is admitted.
+        older.MarkSettled(notSent: true);
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+        var newer = f.Rig.LastFirmwareAttempt!;
+        Assert.NotSame(older, newer);
+        using var newWatch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+        Assert.True(newWatch.Sending.Wait(Ceiling), "the newer watch never reported sending");
+
+        // Now the older send is refused: its watch hears, and must stay silent.
+        f.Vendor.Reply(oldFilename, RadioRefusal, "old one");
+        Assert.True(oldWatch.Task.Wait(Promptly), "the older watch went on after losing its attempt");
+        Assert.Equal(new[] { FlexBase.FirmwareUpdatePhase.Sending }, oldWatch.Phases);
+        Assert.Equal(new[] { FlexBase.FirmwareUpdatePhase.Sending }, newWatch.Phases);
+        Assert.False(newWatch.Task.IsCompleted);
+        Assert.True((bool)SentField.GetValue(f.Rig)!, "the older send's settle cleared the newer exemption");
+        Assert.True(f.Rig.FirmwareUpdateInProgress);
+    }
+
+    /// <summary>
+    /// A send proven not sent after the watch saw the radio leave still ends
+    /// the watch, with its sentence (Codex reproduced the old watch ignoring it).
+    /// </summary>
+    [Fact]
+    public void A_send_not_sent_ends_a_watch_already_past_the_restart()
+    {
+        TimeSpan was = FlexBase.FirmwareWatchPollInterval;
+        FlexBase.FirmwareWatchPollInterval = TimeSpan.FromMilliseconds(50);
+        try
+        {
+            using var f = NewRig();
+            Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+            // The fake serial is in no discovery list, so the radio "leaves" at the first poll.
+            using var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+            Assert.True(watch.Restarting.Wait(Ceiling), "the watch never reached the restart");
+
+            f.Vendor.Reply(SequenceOfCommand(f, "file filename "), RadioRefusal, "late");
+
+            var outcome = Outcome(f);
+            Assert.Equal(FlexBase.FirmwareSendResult.NotSent, outcome.Result);
+            Assert.True(watch.Task.Wait(Promptly), "a send proven not sent did not end a watch past the restart");
+            Assert.Equal(new[] { FlexBase.FirmwareUpdatePhase.Sending, FlexBase.FirmwareUpdatePhase.RadioRestarting,
+                FlexBase.FirmwareUpdatePhase.NotSent }, watch.Phases);
+            Assert.Equal(outcome.Sentence, watch.LastMessage);
+            Assert.False(f.Rig.FirmwareUpdateInProgress);
+        }
+        finally { FlexBase.FirmwareWatchPollInterval = was; }
+    }
+
+    /// <summary>
+    /// After a send not sent, the radio is free at the watch's last line, and a
+    /// retry is admitted and sends.
+    /// </summary>
+    [Fact]
+    public void A_retry_after_a_send_not_sent_is_admitted()
+    {
+        using var f = NewRig();
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+        var first = f.Rig.LastFirmwareAttempt;
+        using var watch = Watch.Start(f.Rig, f.Vendor.Radio.Serial);
+        Assert.True(watch.Sending.Wait(Ceiling), "the watch never reported sending");
+        f.Vendor.Reply(SequenceOfCommand(f, "file filename "), RadioRefusal, "not now");
+        Assert.True(watch.Task.Wait(Promptly), "the watch went on after a send not sent");
+        Assert.False(watch.InProgressAtTerminal, "the radio was still held when the watch said its last line");
+        Assert.False(f.Rig.FirmwareUpdateInProgress);
+
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+        Assert.Null(f.Rig.LastFirmwareStartRefusal);
+        Assert.NotSame(first, f.Rig.LastFirmwareAttempt);
+        var until = DateTime.UtcNow + Ceiling;
+        while (f.Vendor.Transport.Commands.Count(c => c.StartsWith("file filename ", StringComparison.Ordinal)) < 2
+               && DateTime.UtcNow < until) Thread.Sleep(5);
+        Assert.Equal(2, f.Vendor.Transport.Commands.Count(c => c.StartsWith("file filename ", StringComparison.Ordinal)));
+        Assert.True(f.Rig.FirmwareUpdateInProgress);
+    }
+
+    /// <summary>
+    /// A send refused on the spot (no watch ever starts, as in the dialog)
+    /// leaves the radio free, and the retry is admitted and sends.
+    /// </summary>
+    [Fact]
+    public void A_retry_after_a_send_refused_on_the_spot_is_admitted()
+    {
+        using var f = NewRig();
+        string missing = _image + ".gone";
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(missing));
+        Assert.NotNull(FlexBase.NotSentSentence(f.Rig.LastFirmwareSend));
+        Assert.False(f.Rig.FirmwareUpdateInProgress, "a send refused on the spot still holds the radio");
+
+        Assert.Equal(GuardedOutcome.Done, f.Rig.BeginFirmwareUpdate(_image));
+        Assert.Null(f.Rig.LastFirmwareStartRefusal);
+        Assert.Null(FlexBase.NotSentSentence(f.Rig.LastFirmwareSend));
+        SequenceOfCommand(f, "file filename " + Path.GetFileName(_image));
+        Assert.True(f.Rig.FirmwareUpdateInProgress);
+    }
+
+    /// <summary>
+    /// The dialog holds Send off for the attempt's whole life, puts it back at
+    /// the terminal line through the refresh, says the in-progress refusal, and
+    /// lets only its own attempt write the line (pinned from source).
+    /// </summary>
+    [Fact]
+    public void The_settings_dialog_holds_send_for_the_attempts_life()
+    {
+        string dialog = File.ReadAllText(Path.Combine(RepoRoot(), "JJFlexWpf", "Dialogs", "SettingsDialog.RadioSetup.cs"));
+        int refresh = dialog.IndexOf("private void RefreshFirmwareStatus()", StringComparison.Ordinal);
+        Assert.True(refresh >= 0);
+        string refreshBody = dialog.Substring(refresh, 1500);
+        Assert.Contains("&& !_rig.FirmwareUpdateInProgress", refreshBody);
+        Assert.Equal(2, CountOf(dialog, "SetupSendFirmwareButton.IsEnabled = !_rig.FirmwareUpdateInProgress;"));
+        Assert.DoesNotContain("SetupSendFirmwareButton.IsEnabled = true;", dialog);
+
+        int begin = dialog.IndexOf("_rig.BeginFirmwareUpdate(_chosenFirmwarePath,", StringComparison.Ordinal);
+        string send = dialog.Substring(begin, Math.Min(6000, dialog.Length - begin));
+        int done = send.IndexOf("else if (started == GuardedOutcome.Done)", StringComparison.Ordinal);
+        int off = send.IndexOf("SetupSendFirmwareButton.IsEnabled = false;", StringComparison.Ordinal);
+        int watch = send.IndexOf("_rig.WatchFirmwareUpdateAsync(", StringComparison.Ordinal);
+        Assert.True(done >= 0 && off > done && watch > off, "Send is not turned off when an attempt starts");
+        string progress = send.Substring(watch);
+        int own = progress.IndexOf("if (!ReferenceEquals(_firmwareAttempt, mine)) return;", StringComparison.Ordinal);
+        int line = progress.IndexOf("SetupFirmwareFileText.Text = p.Message;", StringComparison.Ordinal);
+        Assert.True(own >= 0 && line > own, "an older attempt's watch can write the line");
+        Assert.True(progress.IndexOf("RefreshFirmwareStatus();", StringComparison.Ordinal) > line,
+            "the terminal line no longer refreshes Send");
+        Assert.Contains("if (mine != null && !ReferenceEquals(_firmwareAttempt, mine)) return;", send);
+        Assert.Contains("SetupFirmwareFileText.Text = _rig.LastFirmwareStartRefusal;", send);
+    }
+
+    private static int CountOf(string text, string what)
+    {
+        int n = 0, i = 0;
+        while ((i = text.IndexOf(what, i, StringComparison.Ordinal)) >= 0) { n++; i += what.Length; }
+        return n;
     }
 
     private static string RepoRoot()

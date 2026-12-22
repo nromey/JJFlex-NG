@@ -364,6 +364,8 @@
   "settings.firmware.restarting": "The radio has restarted and is applying the firmware. This takes several minutes.",
   "settings.firmware.sending": "Firmware sent. Waiting for the radio to restart.",
   "settings.firmware.transfer_fault": "The radio closed the connection during the upload. The update was not applied.",
+  "settings.firmware.already_in_progress": { "text": "WORDING PLACEHOLDER: a firmware update on this radio is already in progress, so another was not started; wait for it to finish or end before sending again", "delivery": { "shelfLife": "forgettable", "validity": "request-scoped", "receipt": "none" } },
+  "settings.firmware.being_sent": { "text": "WORDING PLACEHOLDER: the firmware is being sent to the radio; it has not finished sending yet", "delivery": { "shelfLife": "forgettable", "validity": "request-scoped", "receipt": "none" } },
   "settings.firmware.not_sent": { "text": "WORDING PLACEHOLDER: the firmware update was not sent; it was refused or failed before any of the image reached the radio (the radio refused it, or this computer could not send it), so nothing changed on the radio and it will not restart; then the reason: {detail}", "delivery": { "shelfLife": "forgettable", "validity": "request-scoped", "receipt": "none" } },
   "settings.firmware.unknown_error": "unknown error",
   "settings.firmware.verified": "Firmware update complete and verified. The radio is back and running firmware {current}. You can connect to it again.",
