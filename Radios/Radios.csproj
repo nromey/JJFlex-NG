@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <Platforms>x64;AnyCPU</Platforms>
     <PlatformTarget Condition="'$(Platform)'=='x64'">x64</PlatformTarget>
     <RootNamespace>Radios</RootNamespace>
@@ -16,7 +16,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4129.50" />
     <!-- System.Collections.Immutable and System.Security.Cryptography.ProtectedData
-         are supplied by the net10.0 shared framework (NU1510); removed 2026-08-17.
+         are supplied by the shared framework (NU1510; net10.0 then); removed 2026-08-17.
          System.IO.Ports is NOT - it stays a real package reference. -->
     <PackageReference Include="System.IO.Ports" Version="10.0.11" />
   </ItemGroup>

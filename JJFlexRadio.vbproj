@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <UseWPF>true</UseWPF>
     <EnableDefaultPageItems>false</EnableDefaultPageItems>
@@ -9,9 +9,10 @@
     <Platforms>x64</Platforms>
     <PlatformTarget Condition="'$(Platform)'=='x64'">x64</PlatformTarget>
     <RuntimeIdentifier Condition="'$(Platform)'=='x64'">win-x64</RuntimeIdentifier>
-    <!-- Sprint 29 Track J: ship self-contained .NET 10 from 4.2.0 onward. The
-         install bundle carries its own runtime so the JJF installer "just works"
-         on a clean Windows machine with no .NET 10 install dance. SelfContained
+    <!-- Sprint 29 Track J: ship self-contained .NET from 4.2.0 onward (.NET 11
+         from 4.3). The install bundle carries its own runtime so the JJF
+         installer "just works" on a clean Windows machine with no .NET install
+         dance. SelfContained
          applies to `dotnet build` (not just publish) when set in the project.
          PublishReadyToRun pre-JITs to ImageBase native code at build time —
          worth the extra disk for cold-startup speed on a per-user installer.
@@ -83,7 +84,7 @@
 
   <!-- System.Resources.Extensions, System.Collections.Immutable and
        System.Security.Cryptography.ProtectedData used to be referenced here at
-       8.0.0/9.0.0. On net10.0-windows the shared framework provides all three,
+       8.0.0/9.0.0. On net10.0-windows and later the shared framework provides all three,
        so an explicit reference cannot be pruned and only risks shadowing the
        runtime's own copy with an older one - which is what NU1510 reports.
        Removed 2026-08-17. Do not re-add without checking NU1510 first. -->

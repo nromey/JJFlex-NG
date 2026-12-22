@@ -47,7 +47,7 @@ plan can never describe a different build from the one being probed.
 
 ```
 dotnet build tools/uia-probe/UiaProbe.csproj -c Debug -p:Platform=x64
-tools/uia-probe/bin/x64/Debug/net10.0-windows/jjprobe.exe --help
+tools/uia-probe/bin/x64/Debug/net11.0-windows/jjprobe.exe --help
 ```
 
 Default process name is `jjflexible`. Every command takes `--pid N` or

@@ -220,7 +220,7 @@ namespace Radios.Tests
         /// <c>#if dontIgnore</c> prose in <c>ScreenSaver.cs</c>; a Debug-only
         /// symbol list missed RELEASE; a typed list missed attributed
         /// <c>DefineConstants</c> and the six projects that target plain
-        /// <c>net10.0</c>; and any fixed list breaks on a negation such as
+        /// <c>net11.0</c> (<c>net10.0</c> when this was found); and any fixed list breaks on a negation such as
         /// <c>#if !WINDOWS</c>.
         /// </para>
         /// <para>
@@ -303,7 +303,7 @@ namespace Radios.Tests
         [InlineData("x.cs", "#if DEBUG\nvar s = \"A real sentence a Debug build speaks must still be counted here.\";\n#endif", "A real", false)]
         [InlineData("x.cs", "#if !DEBUG\nvar s = \"A real sentence only a Release build speaks is still counted.\";\n#endif", "A real", false)]
         [InlineData("x.cs", "#if RELEASE\nvar s = \"A real sentence a Release build speaks must still be counted.\";\n#endif", "A real", false)]
-        [InlineData("x.cs", "#if !WINDOWS\nvar s = \"A real sentence a plain net10.0 build speaks is still counted.\";\n#endif", "A real", false)]
+        [InlineData("x.cs", "#if !WINDOWS\nvar s = \"A real sentence a plain net11.0 build speaks is still counted.\";\n#endif", "A real", false)]
         [InlineData("x.cs", "#if WINDOWS10_0_19041\nvar s = \"A real sentence under a symbol a later SDK might supply.\";\n#endif", "A real", false)]
         [InlineData("x.cs", "#if FOO && !BAR\nvar s = \"A real sentence one combination of two symbols switches on.\";\n#endif", "A real", false)]
         [InlineData("x.cs", "#if spokenOnly\nvar s = \"A real sentence a Release-only project symbol switches on.\";\n#endif", "A real", false)]
@@ -327,7 +327,7 @@ namespace Radios.Tests
         public void The_build_scan_reads_the_real_build_files()
         {
             string text = BuildText.Value;
-            Assert.Contains("net10.0-windows", text);
+            Assert.Contains("-windows</TargetFramework>", text);   // every Windows project says so, whatever the version
             Assert.True(CouldBeDefinedByABuild("TargetFramework", text),
                 "a word every project file contains was judged absent from the build, so the scan is not reading it");
             Assert.False(CouldBeDefinedByABuild("dontIgnore", text),

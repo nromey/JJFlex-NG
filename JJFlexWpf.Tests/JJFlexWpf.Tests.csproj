@@ -10,7 +10,7 @@
   -->
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <RootNamespace>JJFlexWpf.Tests</RootNamespace>
     <AssemblyName>JJFlexWpf.Tests</AssemblyName>

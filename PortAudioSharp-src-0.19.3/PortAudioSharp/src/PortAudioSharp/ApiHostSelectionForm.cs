@@ -66,5 +66,14 @@ namespace PortAudioSharp
 		public void update() {
 			okButton.Enabled = deviceControl.Valid;
 		}
+
+		// Moved here from the Designer partial, unchanged, for .NET 11's
+		// WFO3001 (the Designer partial is for generated code only). 4.3, #1271.
+		void ApiHostSelectionFormLoad(object sender, System.EventArgs e)
+		{
+			audioSettingsControl = new PortAudioSharp.AudioSettingsControl(this);
+			deviceControl = (PortAudioSharp.IDeviceControl) audioSettingsControl;
+			this.settingsTableLayoutPanel.Controls.Add(audioSettingsControl, 0, 0);
+		}
 	}
 }

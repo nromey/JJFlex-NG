@@ -82,6 +82,15 @@ namespace Radios.Alarms
         /// so small or so large that "G15" would write an exponent is expanded
         /// through <see cref="decimal"/>, which has none.
         /// </para>
+        /// <para>
+        /// <b>The expansion parses the fifteen digits; it never casts the
+        /// double.</b> Until .NET 11 a cast from double to decimal rounded to
+        /// fifteen significant digits, so casting gave the same answer. From
+        /// .NET 11 the cast is exact, and 0.0000001 was spoken
+        /// "0.0000000999999999999999954748" (found by this method's test on the
+        /// move, 4.3, #1271). Parsing the "G15" text keeps the digits it already
+        /// chose, whatever the runtime's conversion does.
+        /// </para>
         /// </remarks>
         public static string AsEntered(double value)
         {
@@ -89,8 +98,9 @@ namespace Radios.Alarms
             if (value == 0) return "0";   // and not "-0"
             string s = value.ToString("G15", CultureInfo.CurrentCulture);
             if (s.IndexOf('E') < 0 && s.IndexOf('e') < 0) return s;
-            try { return ((decimal)value).ToString(CultureInfo.CurrentCulture); }
-            catch (OverflowException) { return s; }
+            return decimal.TryParse(s, NumberStyles.Float, CultureInfo.CurrentCulture, out decimal expanded)
+                ? expanded.ToString(CultureInfo.CurrentCulture)
+                : s;   // beyond decimal's range: the exponent form is all there is
         }
 
         private static string Units(MeterUnits units) => MeterReading.UnitsText(units);

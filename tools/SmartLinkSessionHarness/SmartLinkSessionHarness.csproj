@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <Nullable>enable</Nullable>
@@ -33,8 +33,8 @@
       every nightly.
 
       The RID appends to the output path, matching the main app's shape
-      (bin\x64\Debug\net10.0-windows\win-x64\). build-debug.bat and this
-      tool's README name that path.
+      (bin\x64\Debug\<framework>-windows\win-x64\). build-debug.bat asks
+      MSBuild for that path rather than typing it.
     -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>

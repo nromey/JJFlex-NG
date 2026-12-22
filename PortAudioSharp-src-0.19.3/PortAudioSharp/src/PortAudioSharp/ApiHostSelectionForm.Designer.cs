@@ -127,12 +127,5 @@ namespace PortAudioSharp
 		private System.Windows.Forms.Button cancelButton;
 		private System.Windows.Forms.Button okButton;
 		private System.Windows.Forms.FlowLayoutPanel flowLayoutPanel1;
-	
-		void ApiHostSelectionFormLoad(object sender, System.EventArgs e)
-		{
-			audioSettingsControl = new PortAudioSharp.AudioSettingsControl(this);
-			deviceControl = (PortAudioSharp.IDeviceControl) audioSettingsControl;
-			this.settingsTableLayoutPanel.Controls.Add(audioSettingsControl, 0, 0);
-		}
 	}
 }

@@ -565,8 +565,11 @@ if ($SkipSmoke) {
                 # Optional outside-in check via jjprobe (read-only
                 # `windows` — it observes, it cannot inject; see
                 # tools/uia-probe/README.md).
-                $jjprobe = Join-Path $RepoRoot "tools\uia-probe\bin\$Platform\$Config\net10.0-windows\jjprobe.exe"
-                if (Test-Path $jjprobe) {
+                # The probe's folder is asked of MSBuild, never typed (#1271).
+                $probeProj = Join-Path $RepoRoot 'tools\uia-probe\UiaProbe.csproj'
+                $probeRel = & dotnet msbuild $probeProj -getProperty:OutputPath "-p:Configuration=$Config" "-p:Platform=$Platform" -nodeReuse:false 2>$null | Select-Object -Last 1
+                $jjprobe = if ($probeRel -and $probeRel.Trim()) { Join-Path (Join-Path (Split-Path $probeProj) $probeRel.Trim()) 'jjprobe.exe' } else { '' }
+                if ($jjprobe -and (Test-Path $jjprobe)) {
                     $probeOut = & $jjprobe windows --pid $proc.Id 2>&1
                     $line = ($probeOut | Select-Object -First 1)
                     if ($line -match '(\d+) top-level window') {

@@ -223,7 +223,15 @@ echo.
 REM ---------------------------------------------------------------------------
 REM Build
 REM ---------------------------------------------------------------------------
-set "BIN_DIR=bin\x64\Debug\net10.0-windows\win-x64"
+REM The output folder is asked of MSBuild (the project's own OutputPath), never
+REM typed here, so a framework move changes nothing in this file (#1271).
+set "BIN_DIR="
+for /f "usebackq delims=" %%o in (`dotnet msbuild "%~dp0JJFlexRadio.vbproj" -getProperty:OutputPath -p:Configuration^=Debug -p:Platform^=x64 -nodeReuse:false 2^>nul`) do set "BIN_DIR=%%o"
+if "%BIN_DIR%"=="" (
+    echo ERROR: could not ask MSBuild for JJFlexRadio.vbproj's OutputPath ^(Debug^|x64^).
+    exit /b 1
+)
+if "%BIN_DIR:~-1%"=="\" set "BIN_DIR=%BIN_DIR:~0,-1%"
 
 REM A running instance holds Radios.dll (and its own exe) open, which makes the
 REM purge below fail silently and then the build fail with a confusing file-lock
@@ -338,7 +346,10 @@ REM the "Bundling harness" line simply absent. It reproduced on both branches
 REM of the question people kept asking - it fails whether or not the
 REM destination folder already exists, because a directory is never a valid
 REM redirection target.
-set "HARNESS_SRC=tools\SmartLinkSessionHarness\bin\x64\Debug\net10.0-windows\win-x64"
+set "HARNESS_OUT="
+for /f "usebackq delims=" %%o in (`dotnet msbuild "%~dp0tools\SmartLinkSessionHarness\SmartLinkSessionHarness.csproj" -getProperty:OutputPath -p:Configuration^=Debug -p:Platform^=x64 -nodeReuse:false 2^>nul`) do set "HARNESS_OUT=%%o"
+if "!HARNESS_OUT:~-1!"=="\" set "HARNESS_OUT=!HARNESS_OUT:~0,-1!"
+set "HARNESS_SRC=tools\SmartLinkSessionHarness\!HARNESS_OUT!"
 set "HARNESS_DST=%BIN_DIR%\tools\harness"
 set "HARNESS_STATUS=not bundled"
 if exist "%HARNESS_SRC%\SmartLinkSessionHarness.exe" (

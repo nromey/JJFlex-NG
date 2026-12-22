@@ -28,7 +28,7 @@ You are a pair coder, not a human contractor. Do NOT constrain decisions by huma
 | Build (Debug) | `dotnet build JJFlexRadio.sln -c Debug -p:Platform=x64` |
 | Rebuild (Release) | `dotnet clean JJFlexRadio.sln -c Release -p:Platform=x64 && dotnet build JJFlexRadio.sln -c Release -p:Platform=x64` |
 | Installer | Runs automatically after Release build |
-| Output x64 | `bin\x64\Release\net10.0-windows\win-x64\jjflexible.exe` |
+| Output x64 | `bin\x64\Release\net11.0-windows\win-x64\jjflexible.exe` (ask the build rather than typing it: `dotnet msbuild JJFlexRadio.vbproj -getProperty:OutputPath -p:Configuration=Release -p:Platform=x64`) |
 | Installer x64 | `Setup JJFlex_[version]_x64.exe` |
 
 **Note**: Use `dotnet build` (preferred) or `msbuild` if in VS Developer shell. Add `--verbosity minimal` to reduce output noise.
@@ -38,7 +38,7 @@ You are a pair coder, not a human contractor. Do NOT constrain decisions by huma
 ## Tech Stack
 
 - **Languages**: VB.NET (main app) + C# (libraries)
-- **Framework**: `net10.0-windows` (.NET 10)
+- **Framework**: `net11.0-windows` (.NET 11, SDK pinned by `global.json` at 11.0.101 with `latestFeature` roll-forward and no prereleases; moved from .NET 10 in 4.3, #1271). Six tools (LufsHarness, RigSurface, TxFactAudit, TxGateHarness, prose and its tests) target plain `net11.0`. **Scripts and tests never type the framework folder**: scripts ask MSBuild (`dotnet msbuild <project> -getProperty:OutputPath`), and `Radios.Tests` reads the app's folder from `JJFlexRadio.vbproj` through one helper, `Radios.Tests/BuiltApp.cs`
 - **Platforms**: x64 only. **32-bit (x86) was retired in 4.3** (#1260): no x86 build, no `runtimes/win-x86/`, and the installer refuses 32-bit Windows. The last x86 builds stay in the NAS history
 - **UI**: WinForms (primary), WPF (UiWpfFramework)
 - **Auth**: WebView2 (Edge/Chromium) for SmartLink Auth0
@@ -187,7 +187,7 @@ it in an agent brief, never set it "to get the tests running."
 ```
 dotnet build JJFlexWpf.Tests/JJFlexWpf.Tests.csproj -c Debug -p:Platform=x64 --disable-build-servers -nodeReuse:false
 dotnet build tools/deskrun/DeskRun.csproj -c Debug -p:Platform=x64 --disable-build-servers -nodeReuse:false
-tools/deskrun/bin/x64/Debug/net10.0-windows/deskrun.exe JJFlexWpf.Tests/JJFlexWpf.Tests.csproj -c Debug -p:Platform=x64 --disable-build-servers --filter "FullyQualifiedName~DialogEarlyExitTests"
+tools/deskrun/bin/x64/Debug/net11.0-windows/deskrun.exe JJFlexWpf.Tests/JJFlexWpf.Tests.csproj -c Debug -p:Platform=x64 --disable-build-servers --filter "FullyQualifiedName~DialogEarlyExitTests"
 ```
 
 - **One class per run, named in the filter.** Pass `--disable-build-servers` only: deskrun refuses a forwarded `-nodeReuse:false` and sets `MSBUILDDISABLENODEREUSE=1` in the child itself.
@@ -279,7 +279,7 @@ Python sweep) still sizes its pool to the machine on purpose.
 **After every build, verify the exe timestamp matches the current time.** Stale binaries have wasted entire testing sessions. Run:
 
 ```batch
-powershell -Command "(Get-Item 'bin\x64\Release\net10.0-windows\win-x64\jjflexible.exe').LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')"
+powershell -Command "(Get-Item 'bin\x64\Release\net11.0-windows\win-x64\jjflexible.exe').LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')"
 ```
 
 If the timestamp doesn't match the current time, the build did NOT produce a fresh binary. Also note: building the **solution** (`JJFlexRadio.sln`) may skip the main project — always build the **project** directly (`JJFlexRadio.vbproj`) to be safe.
@@ -301,7 +301,7 @@ time. The zip filename's 4-part version identifies the build exactly.
 ### Platforms
 - x64 only. 32-bit (x86) was retired in 4.3 (#1260); every project, solution
   and script builds x64 alone, and `Radios.Tests` refuses an x86 run outright
-- Framework: `net10.0-windows` only
+- Framework: `net11.0-windows` only (`net10.0-windows` until 4.3)
 
 ### Installer Generation
 Installer runs automatically as post-build step for Release builds. Creates:
@@ -318,7 +318,7 @@ The installer:
 - Refuses to run on 32-bit Windows, in its first moment, before the welcome
 - Includes the architecture suffix in its filename
 
-### Self-contained .NET 10 (Sprint 29 Track J onward — 4.2.0+)
+### Self-contained .NET (Sprint 29 Track J onward — 4.2.0+; .NET 11 from 4.3)
 
 `JJFlexRadio.vbproj` sets `<SelfContained>true</SelfContained>` plus
 `<PublishReadyToRun>true</PublishReadyToRun>`, so `dotnet build` (not just
@@ -345,7 +345,7 @@ output to build the NSIS uninstaller's deleteList — every file gets a
 introduced by future SDK upgrades clean up automatically.
 
 **Fresh-VM verification (mandatory before public release):** install on
-a Windows VM that has never had .NET 10. jjflexible.exe must launch and
+a Windows VM that has never had .NET 11. jjflexible.exe must launch and
 display Home without prompting for a runtime install. The first user
 install is the load-bearing accessibility test.
 
@@ -438,7 +438,7 @@ dotnet clean JJFlexRadio.vbproj -c Release -p:Platform=x64 && dotnet build JJFle
 
 **Verify the version before distributing:**
 ```batch
-powershell -Command "(Get-Item 'bin\x64\Release\net10.0-windows\win-x64\jjflexible.exe').VersionInfo.ProductVersion"
+powershell -Command "(Get-Item 'bin\x64\Release\net11.0-windows\win-x64\jjflexible.exe').VersionInfo.ProductVersion"
 ```
 
 ### Creating a GitHub Release
@@ -500,7 +500,7 @@ Content flows forward: nightly → stable → public. Nothing skips tiers. See `
 
 1. Verify a fresh Debug x64 build exists:
    - `dotnet build JJFlexRadio.sln -c Debug -p:Platform=x64 --verbosity minimal`
-   - Confirm exe timestamp is current: `powershell -Command "(Get-Item 'bin\x64\Debug\net10.0-windows\win-x64\jjflexible.exe').LastWriteTime"`
+   - Confirm exe timestamp is current: `powershell -Command "(Get-Item 'bin\x64\Debug\net11.0-windows\win-x64\jjflexible.exe').LastWriteTime"`
 
 2. Zip the build folder and archive to the NAS historical tree:
    - **Invariant:** a nightly build IS a Debug build, stamped with the full 4-part version. Release installers go through `build-installers.bat` and land in the same per-version historical tree, just under `installers\` / `x64\` instead of `x64-debug\` (the `x86\` folders of versions before 4.3 stay as history) — do not conflate Debug and Release subfolders.

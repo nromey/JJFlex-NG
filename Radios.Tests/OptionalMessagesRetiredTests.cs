@@ -96,7 +96,7 @@ namespace Radios.Tests
             string? app = null;
             foreach (string config in new[] { "Debug", "Release" })
             {
-                string path = Path.Combine(root, "bin", "x64", config, "net10.0-windows", "win-x64", "jjflexible.dll");
+                string path = BuiltApp.AssemblyPath(root, config);
                 if (File.Exists(path)) { app = path; break; }
             }
             Assert.True(app != null,

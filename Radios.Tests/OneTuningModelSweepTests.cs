@@ -348,7 +348,7 @@ namespace Radios.Tests
         {
             foreach (string config in new[] { "Debug", "Release" })
             {
-                string path = Path.Combine(Root, "bin", "x64", config, "net10.0-windows", "win-x64", "jjflexible.dll");
+                string path = BuiltApp.AssemblyPath(Root, config);
                 if (File.Exists(path)) return path;
             }
             return null;

@@ -48,7 +48,7 @@ Build the test project first; `deskrun` always adds `--no-build`.
 
 ```
 dotnet build JJFlexWpf.Tests/JJFlexWpf.Tests.csproj -c Debug -p:Platform=x64
-tools/deskrun/bin/x64/Debug/net10.0-windows/deskrun.exe JJFlexWpf.Tests/JJFlexWpf.Tests.csproj -c Debug -p:Platform=x64 --filter "FullyQualifiedName~DialogEarlyExitTests"
+tools/deskrun/bin/x64/Debug/net11.0-windows/deskrun.exe JJFlexWpf.Tests/JJFlexWpf.Tests.csproj -c Debug -p:Platform=x64 --filter "FullyQualifiedName~DialogEarlyExitTests"
 ```
 
 - `--timeout SECONDS` before the project sets how long the run may take
