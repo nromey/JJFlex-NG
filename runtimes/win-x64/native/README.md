@@ -216,8 +216,8 @@ Record of what is shipped (x64):
 
 - `prism.dll`: SHA-256 `ACADB578E7C72F2186ACF9D68CA9A4D3E7CA86F80946C3DBFE084FA0CE895A32`,
   1,371,136 bytes, machine `0x8664`.
-- `prism_version_string()` reports `1.0.0-rc1` (read through `PrismNative` by
-  `PrismConfigLayoutTests`). From this pin the text comes from the repository's
+- `prism_version_string()` reports `1.0.0-rc1` (read by `PrismConfigLayoutTests` from a
+  renamed copy of this DLL). From this pin the text comes from the repository's
   `VERSION` file (full SemVer, prerelease included), still read at configure
   time, so the clean-tree rule below still applies.
 - Imports (`dumpbin /dependents`): `ole32`, `KERNEL32`, `ADVAPI32`, `RPCRT4`,
@@ -238,8 +238,9 @@ gained a trailing `availability_baseline_callback` pointer: 48 bytes became 56
 on x64. `prism_config_init` returns the struct by value with `version = 4`.
 `Radios/Speech/PrismNative.cs` carries the field, and `PrismConfigLayoutTests`
 pins every offset and the size, then calls `prism_config_init` and `prism_init`
-on this DLL through `PrismNative` (a context and no backend, so nothing speaks
-and no window is made). Against the v0.18.1 DLL three of its four tests fail,
+on a renamed copy of this DLL, loaded by the test itself and not through
+`PrismNative`, so no later import in the test process can bind to live speech
+(a context and no backend, so nothing speaks and no window is made). Against the v0.18.1 DLL three of its four tests fail,
 which is the check that they can.
 
 **Build EXACTLY at the tag, from a clean tree — this is Prism's version of the
@@ -1140,8 +1141,8 @@ Three files, in this folder:
   unchanged. PFFFT is the FFT library compiled into the DLL, under its own
   BSD-style notice.
 
-The licence files are named `LICENSE-...` so that the installer's
-`specbleach.*` exclusion does not catch them when it is lifted.
+The licence files are named `LICENSE-...` so that a `specbleach.*` pattern does
+not catch them. The installer once left `specbleach.*` out; it ships now.
 
 **Pinned at tag `v0.5.0`, commit `5ab0e067f3a56bdb63371909e8284781f493668d`**
 (2026-12-13, a release, and `main`'s HEAD on 2026-12-21; v0.4.2 between them is

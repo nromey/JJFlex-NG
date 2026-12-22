@@ -129,7 +129,7 @@ the child exists and both read back:
   SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX` (0x8003)**, set before
   `CreateProcess` and inherited, because deskrun never passes
   `CREATE_DEFAULT_ERROR_MODE` and neither does .NET's `Process.Start` (read in
-  `Process.Windows.cs` at dotnet/runtime v10.0.0, and in VSTest 17.11.1's
+  `Process.Windows.cs` at dotnet/runtime v10.0.0, and in VSTest 17.11.1's (the same in 18.13.0)
   `ProcessHelper`, which calls it with `UseShellExecute` false; round 4 cited
   `SafeProcessHandle.Windows.cs`, which Codex found is not where .NET 10 makes
   that call), which is how dotnet starts vstest and vstest starts testhost. It also covers what the job limit does not: the
