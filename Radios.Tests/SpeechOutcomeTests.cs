@@ -181,7 +181,6 @@ namespace Radios.Tests
 
         [Theory]
         [InlineData("win-x64")]
-        [InlineData("win-x86")]
         public void ShippedClient_HasSpeakSsml_AndTheRecordMatchesTheBinary(string arch)
         {
             string root = RepoRoot();

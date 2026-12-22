@@ -497,9 +497,10 @@ namespace Radios
             [DllImport("user32.dll")]
             internal static extern nint GetWindow(nint hWnd, uint uCmd);
 
-            // GetWindowLongPtrW is a real export only in 64-bit user32; on
-            // x86 it is a macro over GetWindowLongW, and this app still ships
-            // an x86 build. Pick at run time by pointer size.
+            // GetWindowLongPtrW is a real export only in 64-bit user32; in a
+            // 32-bit process it is a macro over GetWindowLongW. The app is
+            // 64-bit only since 4.3 (#1260); the pick by pointer size stays
+            // because it is correct either way.
             [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
             private static extern nint GetWindowLongPtr64(nint hWnd, int nIndex);
 

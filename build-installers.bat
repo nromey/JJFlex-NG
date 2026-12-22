@@ -1,7 +1,10 @@
 @echo off
-REM build-installers.bat - Build JJFlexRadio installers for both architectures
-REM Usage: build-installers.bat [x64^|x86^|both] [release^|nopub]
-REM Default: both arch, daily publish
+REM build-installers.bat - Build the JJFlexRadio installer (64-bit only)
+REM Usage: build-installers.bat [x64] [release^|nopub]
+REM Default: x64, daily publish
+REM
+REM 64-BIT ONLY since 4.3 (#1260). "both" is still accepted and means x64, so
+REM an old habit or script keeps working; anything else is refused.
 REM
 REM VERSIONING (as of 2026-04-14)
 REM   Base version (first three components) lives in JJFlexRadio.vbproj <Version>.
@@ -38,14 +41,15 @@ REM ---------------------------------------------------------------------------
 REM ARGS
 REM ---------------------------------------------------------------------------
 set "ARCH=%~1"
-if "%ARCH%"=="" set "ARCH=both"
+if "%ARCH%"=="" set "ARCH=x64"
+if /i "%ARCH%"=="both" set "ARCH=x64"
 
 set "PUBMODE=%~2"
 if /i "%PUBMODE%"=="" set "PUBMODE=daily"
 
 if /i not "%PUBMODE%"=="daily" if /i not "%PUBMODE%"=="release" if /i not "%PUBMODE%"=="nopub" (
     echo Invalid publish mode: %PUBMODE%
-    echo Usage: build-installers.bat [x64^^^|x86^^^|both] [release^^^|nopub]
+    echo Usage: build-installers.bat [x64] [release^^^|nopub]
     exit /b 1
 )
 
@@ -119,28 +123,12 @@ REM ---------------------------------------------------------------------------
 REM DISPATCH
 REM ---------------------------------------------------------------------------
 set "BUILD_X64=0"
-set "BUILD_X86=0"
 if /i "%ARCH%"=="x64"  set "BUILD_X64=1"
-if /i "%ARCH%"=="x86"  set "BUILD_X86=1"
-if /i "%ARCH%"=="both" set "BUILD_X64=1" & set "BUILD_X86=1"
 
-if "%BUILD_X64%%BUILD_X86%"=="00" (
-    echo Invalid architecture: %ARCH%
-    echo Usage: build-installers.bat [x64^^^|x86^^^|both] [release^^^|nopub]
+if "%BUILD_X64%"=="0" (
+    echo Invalid architecture: %ARCH%. JJ Flexible is 64-bit only.
+    echo Usage: build-installers.bat [x64] [release^^^|nopub]
     exit /b 1
-)
-
-if "%BUILD_X64%%BUILD_X86%"=="11" (
-    echo Cleaning all previous builds and setup files...
-    if exist "bin\x64\Release" rmdir /s /q "bin\x64\Release"
-    if exist "bin\x86\Release" rmdir /s /q "bin\x86\Release"
-    del /q "Setup JJFlex_*_x64.exe" >nul 2>&1
-    del /q "Setup JJFlex_*_x86.exe" >nul 2>&1
-    del /q "Setup JJFlex_x64.exe" >nul 2>&1
-    del /q "Setup JJFlex_x86.exe" >nul 2>&1
-    del /q "Setup JJFlexRadio_*_x64.exe" >nul 2>&1
-    del /q "Setup JJFlexRadio_*_x86.exe" >nul 2>&1
-    echo.
 )
 
 if "%BUILD_X64%"=="1" (
@@ -167,36 +155,13 @@ if "%BUILD_X64%"=="1" (
     echo.
 )
 
-if "%BUILD_X86%"=="1" (
-    echo [x86] Cleaning previous build...
-    if exist "bin\x86\Release" rmdir /s /q "bin\x86\Release"
-
-    echo [x86] Building Release as %APPVER%...
-    dotnet build JJFlexRadio.vbproj -c Release -p:Platform=x86 --no-incremental --verbosity minimal -p:Version=%APPVER%
-    if errorlevel 1 (
-        echo ERROR: x86 build failed
-        exit /b 1
-    )
-
-    echo [x86] Creating installer...
-    call "%~dp0install.bat" "%~dp0" Release jjflexible x86
-    if errorlevel 1 (
-        echo ERROR: x86 installer failed
-        exit /b 1
-    )
-    echo.
-)
 REM Clean up legacy unversioned copies (install.bat creates these as convenience aliases)
 del /q "Setup JJFlex_x64.exe" >nul 2>&1
-del /q "Setup JJFlex_x86.exe" >nul 2>&1
 
 echo ============================================
 echo Build complete. Installers created:
 echo ============================================
 for %%f in ("Setup JJFlex_*_x64.exe") do (
-    if exist "%%f" echo   %%~nxf
-)
-for %%f in ("Setup JJFlex_*_x86.exe") do (
     if exist "%%f" echo   %%~nxf
 )
 echo.
@@ -223,11 +188,15 @@ if not "%JJFLEX_MANIFEST_GEN_MODE%"=="" (
         if /i "%JJFLEX_MANIFEST_GEN_MODE%"=="dry-run" set "MGEN_FLAGS=--dry-run"
         if /i "%JJFLEX_MANIFEST_GEN_MODE%"=="live" set "MGEN_FLAGS=--update-app-manifest"
 
+        REM The published folder is asked of MSBuild, never typed here.
+        set "RELOUT="
+        for /f "usebackq delims=" %%o in (`dotnet msbuild "%~dp0JJFlexRadio.vbproj" -getProperty:OutputPath -p:Configuration^=Release -p:Platform^=x64 -nodeReuse:false 2^>nul`) do set "RELOUT=%%o"
+        if "!RELOUT:~-1!"=="\" set "RELOUT=!RELOUT:~0,-1!"
         if "%BUILD_X64%"=="1" (
             echo.
             echo [manifest-gen] x64 ^(mode=%JJFLEX_MANIFEST_GEN_MODE% channel=%JJFLEX_MANIFEST_GEN_CHANNEL%^)
             python "%~dp0tools\jjflex-manifest-gen\manifest_gen.py" generate ^
-                --published-dir "%~dp0bin\x64\Release\net10.0-windows\win-x64" ^
+                --published-dir "%~dp0!RELOUT!" ^
                 --version %APPVER% ^
                 --platform win-x64 ^
                 --channel %JJFLEX_MANIFEST_GEN_CHANNEL% ^
@@ -235,17 +204,6 @@ if not "%JJFLEX_MANIFEST_GEN_MODE%"=="" (
             if errorlevel 1 echo WARNING: manifest-gen x64 returned non-zero.
         )
 
-        if "%BUILD_X86%"=="1" (
-            echo.
-            echo [manifest-gen] x86 ^(mode=%JJFLEX_MANIFEST_GEN_MODE% channel=%JJFLEX_MANIFEST_GEN_CHANNEL%^)
-            python "%~dp0tools\jjflex-manifest-gen\manifest_gen.py" generate ^
-                --published-dir "%~dp0bin\x86\Release\net10.0-windows\win-x86" ^
-                --version %APPVER% ^
-                --platform win-x86 ^
-                --channel %JJFLEX_MANIFEST_GEN_CHANNEL% ^
-                !MGEN_FLAGS!
-            if errorlevel 1 echo WARNING: manifest-gen x86 returned non-zero.
-        )
     )
 )
 
@@ -258,9 +216,7 @@ if /i "%PUBMODE%"=="nopub" (
     goto :eof
 )
 
-if /i "%ARCH%"=="both" set "ARCH_LIST=x64,x86"
-if /i "%ARCH%"=="x64"  set "ARCH_LIST=x64"
-if /i "%ARCH%"=="x86"  set "ARCH_LIST=x86"
+set "ARCH_LIST=x64"
 
 set "RELEASE_FLAG="
 if /i "%PUBMODE%"=="release" set "RELEASE_FLAG=-Release"

@@ -54,7 +54,7 @@ pytest
 
 ```powershell
 python manifest_gen.py generate `
-    --published-dir C:\dev\JJFlex-NG\bin\x64\Release\net10.0-windows\win-x64\publish `
+    --published-dir C:\dev\JJFlex-NG\bin\x64\Release\net11.0-windows\win-x64\publish `
     --version 4.2.0.42 `
     --platform win-x64 `
     --channel nightly `

@@ -78,7 +78,16 @@ foreach ($arch in $Archs) {
     Copy-Item -Path $srcPath -Destination (Join-Path $instDir $installerName) -Force
     Write-Host "  installer : $installerName -> $Version\installers\"
 
-    $binDir = Join-Path $ProjectRoot "bin\$arch\Release\net10.0-windows\win-$arch"
+    # The output folder is asked of MSBuild (the project's own OutputPath), never
+    # typed here, so a framework move changes nothing in this script (#1271).
+    $outRel = & dotnet msbuild (Join-Path $ProjectRoot 'JJFlexRadio.vbproj') -getProperty:OutputPath '-p:Configuration=Release' "-p:Platform=$arch" -nodeReuse:false 2>$null |
+        Select-Object -Last 1
+    if (-not $outRel -or -not $outRel.Trim()) {
+        Write-Warning "[$arch] could not ask MSBuild for the Release output folder -- exe and pdb NOT PUBLISHED."
+        $missing += $arch
+        continue
+    }
+    $binDir = Join-Path $ProjectRoot $outRel.Trim()
     # The shipped executable is jjflexible.exe from 4.2.x on. Versions archived
     # before the rename keep JJFlexRadio.exe/.pdb under their own version
     # folders — this script only ever writes the current build.

@@ -79,7 +79,7 @@ public sealed class ChainAuditionTwinTests
         TimeSpan? wait = null) => new(() => setup, () => live, catalog, wait ?? TimeSpan.FromSeconds(20));
 
     private static string LibraryPath(string file) =>
-        Path.Combine(RepoPaths.RequireRoot(), "runtimes", Environment.Is64BitProcess ? "win-x64" : "win-x86", "native", file);
+        Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-x64", "native", file);
 
     /// <summary>
     /// The offline catalog with NR4 pointed at the repository's own library:
@@ -163,14 +163,11 @@ public sealed class ChainAuditionTwinTests
     {
         using var rig = new HelperTestRig();
         var catalog = RealCatalog(rig.Host);
-        bool rnnoise = catalog.Find("rnnoise")!.Availability() == Unavailability.None;
+        // 64-bit only since 4.3 (#1260): RNNoise always loads, so the control
+        // always runs the neural slot too.
+        Assert.Equal(Unavailability.None, catalog.Find("rnnoise")!.Availability());
         Assert.Equal(Unavailability.None, catalog.Find("nr4")!.Availability());
-        if (!rnnoise)
-        {
-            Assert.False(Environment.Is64BitProcess, "RNNoise must load on x64: " + catalog.Find("rnnoise")!.Availability());
-            _out.WriteLine("x86: RNNoise cannot load here (#739), so the control runs NR4 and the gate only.");
-        }
-        var setup = Setup(spectral: "nr4", neural: rnnoise ? "rnnoise" : null, gate: true, margin: 8f);
+        var setup = Setup(spectral: "nr4", neural: "rnnoise", gate: true, margin: 8f);
         var take = Take(8);
 
         var twin = Twin(setup, () => RealCatalog(rig.Host)).Process((float[])take.Clone(), Rate, CancellationToken.None, null);
@@ -290,7 +287,7 @@ public sealed class ChainAuditionTwinTests
             .Process(Take(6), Rate, CancellationToken.None, null);
         Assert.True(r.Available, r.UnavailableKey + " " + string.Join(", ", r.UnavailableArgs));
         string line = trace.Lines.First(l => l.Contains("Neural nnr: engine frames"));
-        _out.WriteLine((Environment.Is64BitProcess ? "x64: " : "x86: ") + line);
+        _out.WriteLine("x64: " + line);
         Assert.Contains("fallback 0, latched 0", line);
         Assert.Matches(@"late (\d+) \(expected \1\)", line);
     }
@@ -516,9 +513,8 @@ public sealed class ChainAuditionTwinTests
     /// the bundled reference speech (seconds 25 to 35) between five seconds of
     /// room before and after, white room noise at -50 dBFS throughout, real
     /// RNNoise at strength 1 in the neural slot; RNNoise takes the room to the
-    /// numerical floor and the threshold derives at about -112 dB. RNNoise does
-    /// not load on x86 (#739), so there that case says NOT RUN and the
-    /// <c>quiet</c> case still bites: a generated -95 dBFS white room with a
+    /// numerical floor and the threshold derives at about -112 dB. The
+    /// <c>quiet</c> case bites too: a generated -95 dBFS white room with a
     /// one-second voiced burst, no noise reduction, deriving about -92 dB. The
     /// figure expected is worked out apart from the report: for <c>native</c>,
     /// the threshold the take's upstream pass hands WDSP's expander (the same
@@ -540,12 +536,8 @@ public sealed class ChainAuditionTwinTests
         TxNoiseSetup setup;
         if (take == "native")
         {
-            if (catalog.Find("rnnoise")!.Availability() != Unavailability.None)
-            {
-                Assert.False(Environment.Is64BitProcess, "RNNoise must load on x64: " + catalog.Find("rnnoise")!.Availability());
-                _out.WriteLine("NOT RUN on x86: RNNoise cannot load here (#739); the quiet case covers the clamp on this architecture.");
-                return;
-            }
+            // 64-bit only since 4.3 (#1260): RNNoise must load.
+            Assert.Equal(Unavailability.None, catalog.Find("rnnoise")!.Availability());
             raw = NativeClampTake();
             setup = Setup(neural: "rnnoise", gate: true, margin: 8f);
             setup.Neural.Engines.Add(new DenoiseEngineSettings { EngineId = "rnnoise", Direction = DenoiseDirection.Transmit, Strength = 1f });

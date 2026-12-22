@@ -1,9 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <Platforms>x64;x86;AnyCPU</Platforms>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Platforms>x64;AnyCPU</Platforms>
     <PlatformTarget Condition="'$(Platform)'=='x64'">x64</PlatformTarget>
-    <PlatformTarget Condition="'$(Platform)'=='x86'">x86</PlatformTarget>
     <RootNamespace>Radios</RootNamespace>
     <AssemblyName>Radios</AssemblyName>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
@@ -11,15 +10,15 @@
     <UseWpf>true</UseWpf>
     <!-- RuntimeIdentifier removed: Radios is a class library, not an exe.
          The exe project (JJFlexRadio.vbproj) sets RuntimeIdentifier for final output.
-         Having it here broke clean x86 builds (NETSDK1047 assets file mismatch). -->
+         Having it here broke clean builds of a second platform (NETSDK1047 assets file mismatch). -->
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4129.50" />
     <!-- System.Collections.Immutable and System.Security.Cryptography.ProtectedData
-         are supplied by the net10.0 shared framework (NU1510); removed 2026-08-17.
+         are supplied by the shared framework (NU1510; net10.0 then); removed 2026-08-17.
          System.IO.Ports is NOT - it stays a real package reference. -->
-    <PackageReference Include="System.IO.Ports" Version="10.0.11" />
+    <PackageReference Include="System.IO.Ports" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
@@ -57,7 +56,7 @@
   </ItemGroup>
 
   <!-- No screen-reader natives are copied to the app root. Speech and braille
-       ship as prism.dll under runtimes\win-{x64,x86}\native\, copied by
+       ship as prism.dll under runtimes\win-x64\native\, copied by
        JJFlexRadio.vbproj alongside portaudio and libopus, and resolved by
        NativeLoader. -->
 

@@ -162,7 +162,7 @@ namespace Radios
         //   bit 1         pending: that reading has not been kept yet
         //   bit 0         missing: what the newest kept reading found
         // Changed only by compare-and-swap; read on the audio thread with one
-        // Interlocked.Read, which is atomic on x86 as well as x64 and takes no
+        // Interlocked.Read, which is atomic on every architecture and takes no
         // lock. Sixty-two bits of reading number never wrap in practice, so two
         // readings can never be mistaken for each other. Starts as reading 0,
         // kept, missing: before any reading the hold holds, the safe side.

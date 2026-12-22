@@ -242,7 +242,31 @@ namespace JJFlexWpf
 
         // The lock's timeout clock: time held by hand, which stands still while
         // a recording's send rides the lock (#835; Noel, 2026-10-30 00:00).
+        // Read only through TransmitClockMs, so time asleep counts.
         private readonly Radios.LockTimeoutClock _lockClock = new();
+
+        /// <summary>
+        /// The clock the lock's timeout and the fifteen-minute hard kill read,
+        /// in milliseconds, INCLUDING time the computer spent asleep
+        /// (<see cref="SleepInclusiveClock"/>; #1271, repair round 1). On
+        /// .NET 11 <c>Environment.TickCount64</c> leaves sleep out, so a lock
+        /// that slept past its limit woke still counting. Replaced by tests,
+        /// which simulate a sleep by moving it without ticking anything.
+        /// </summary>
+        internal Func<long> TransmitClockMs { get; set; } = SleepInclusiveClock.NowMs;
+
+        /// <summary>
+        /// When the fifteen-minute hard kill is due, on
+        /// <see cref="TransmitClockMs"/>; <see cref="long.MaxValue"/> when it is
+        /// not armed. The kill's DispatcherTimer times itself with
+        /// <c>Environment.TickCount</c> inside WPF, so after a sleep it fires
+        /// late by the time asleep; the warning tick and the resume check read
+        /// this deadline instead and cut at once when it has passed.
+        /// </summary>
+        private long _hardKillDueMs = long.MaxValue;
+
+        /// <summary>The resume watch, while <see cref="WatchSystemResume"/> has it on.</summary>
+        private Microsoft.Win32.PowerModeChangedEventHandler? _resumeHandler;
         private string _rideWhat = "";
         private Func<bool>? _rideStillGoing;
 
@@ -1126,7 +1150,7 @@ namespace JJFlexWpf
                 return Lexicon.Get(unconfirmed ? "audio.ptt.status_hold_unconfirmed" : "audio.ptt.status_hold");
 
             // Locked or warning states — calculate time remaining
-            var elapsed = _lockClock.ElapsedSeconds(Environment.TickCount64);
+            var elapsed = _lockClock.ElapsedSeconds(TransmitClockMs());
             var remaining = Math.Max(0, EffectiveTimeoutSeconds - elapsed);
 
             string timeLeft;
@@ -2278,7 +2302,7 @@ namespace JJFlexWpf
         /// </summary>
         public void BeginRecordingSendRide(string what, Func<bool>? stillGoing = null)
         {
-            if (!_lockClock.BeginSendRide(Environment.TickCount64)) return;
+            if (!_lockClock.BeginSendRide(TransmitClockMs())) return;
             _rideWhat = what;
             _rideStillGoing = stillGoing;
             bool locked = State is PttState.Locked or PttState.Warning1 or PttState.Warning2 or PttState.OhCrap;
@@ -2300,7 +2324,7 @@ namespace JJFlexWpf
         /// </summary>
         public void EndRecordingSendRide(string what)
         {
-            long now = Environment.TickCount64;
+            long now = TransmitClockMs();
             if (!_lockClock.EndSendRide(now)) return;
             _rideStillGoing = null;
             if (State == PttState.Idle)
@@ -2395,7 +2419,7 @@ namespace JJFlexWpf
             if (fromIdle) KeyDownTone();
             else if (_keyedElsewhere) EarconPlayer.TxElsewhereStartTone();
             else if (_config.ChirpEnabled) EarconPlayer.TxStartTone();
-            _lockClock.Start(Environment.TickCount64);
+            _lockClock.Start(TransmitClockMs());
             _alcZeroConsecutiveSeconds = 0;
             _healthSilentMicWarned = false;
             _healthAlcHighWarned = false;
@@ -2631,8 +2655,13 @@ namespace JJFlexWpf
         /// </summary>
         internal Func<FlexBase?, bool?> RadioReportsTransmit { get; set; } = rig => rig?.RadioReportsTransmitNow;
 
-        /// <summary>The wait's clock, in milliseconds. Replaced by tests.</summary>
-        internal Func<long> ReleaseClockMs { get; set; } = () => Environment.TickCount64;
+        /// <summary>
+        /// The wait's clock, in milliseconds, including time asleep
+        /// (<see cref="SleepInclusiveClock"/>; #1271, repair round 1): a release
+        /// that slept past its one second asks once more on waking and then
+        /// says the radio is still transmitting, as on .NET 10. Replaced by tests.
+        /// </summary>
+        internal Func<long> ReleaseClockMs { get; set; } = SleepInclusiveClock.NowMs;
 
         // ── Whose release a wait belongs to (repair 7o, Codex 7n B1 and F1) ──
         //
@@ -3451,6 +3480,10 @@ namespace JJFlexWpf
         private void WarningTimerTick(object? sender, EventArgs e)
         {
             if (State == PttState.Idle) { StopAllTimers(); return; }
+            // The fifteen-minute hard kill first, on the clock that counts
+            // sleep: its own timer fires late after a sleep (#1271, repair
+            // round 1), and it runs regardless of everything below.
+            if (CutIfHardKillOverdue("the timeout ladder's tick")) return;
             // A planned stop that comes first owns the cut, so the ladder for
             // a later timeout would only be noise. A shorter operator timeout
             // still wins, and the 15-minute hard kill runs regardless.
@@ -3470,7 +3503,7 @@ namespace JJFlexWpf
                 EndRecordingSendRide(_rideWhat);
             }
 
-            var elapsed = _lockClock.ElapsedSeconds(Environment.TickCount64);
+            var elapsed = _lockClock.ElapsedSeconds(TransmitClockMs());
             var timeout = EffectiveTimeoutSeconds;
 
             // Check escalation thresholds (most urgent first)
@@ -3625,22 +3658,124 @@ namespace JJFlexWpf
         private void StartHardKillTimer()
         {
             _hardKillTimer?.Stop();
+            _hardKillDueMs = TransmitClockMs() + PttConfig.HardKillSeconds * 1000L;
             _hardKillTimer = new DispatcherTimer
             {
                 Interval = TimeSpan.FromSeconds(PttConfig.HardKillSeconds)
             };
-            _hardKillTimer.Tick += (s, e) =>
+            _hardKillTimer.Tick += (s, e) => HardKillNow();
+            _hardKillTimer.Start();
+        }
+
+        /// <summary>
+        /// How late the hard kill's own timer must be before the overdue check
+        /// acts instead. While the computer is awake that timer fires on time,
+        /// and a ladder tick landing in the same few milliseconds must not
+        /// claim the cut, so awake behaviour is exactly as before. After a
+        /// sleep the timer is late by the time asleep, far past this.
+        /// </summary>
+        private const long HardKillLateMs = 1000;
+
+        /// <summary>
+        /// The fifteen-minute hard kill: the timer's own action, and the overdue
+        /// check's, which passes <paramref name="late"/> to say why it acted.
+        /// The unkey is asked before any line is written, as every limit asks it.
+        /// </summary>
+        private void HardKillNow(string? late = null)
+        {
+            _hardKillTimer?.Stop();
+            _hardKillDueMs = long.MaxValue;
+            if (State != PttState.Idle)
             {
-                _hardKillTimer?.Stop();
-                if (State != PttState.Idle)
+                AskTheSafetyStopsUnkeyFirst();
+                Tracing.TraceLine("PTT: HARD KILL (15 min absolute)" + (late == null ? "" : "; " + late), TraceLevel.Warning);
+                EarconPlayer.HardKillTone();
+                GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true, safetyStop: true);
+            }
+        }
+
+        /// <summary>
+        /// Runs the hard kill now when its deadline has passed on
+        /// <see cref="TransmitClockMs"/>, which counts sleep. True when it cut.
+        /// While the computer is awake the kill's own timer gets there first and
+        /// this finds nothing; it matters after a sleep, when that timer is
+        /// late by the time asleep (#1271, repair round 1).
+        /// </summary>
+        private bool CutIfHardKillOverdue(string seenBy)
+        {
+            if (State == PttState.Idle || _hardKillDueMs == long.MaxValue) return false;
+            long overdue = TransmitClockMs() - _hardKillDueMs;
+            if (overdue < HardKillLateMs) return false;
+            // No line of its own: HardKillNow asks the unkey before it writes one.
+            HardKillNow("the limit passed " + (overdue / 1000) + " s ago and was seen by " + seenBy
+                + ", its timer being late, as after a sleep");
+            return true;
+        }
+
+        // -------------------------------------------------------------------
+        // Waking from sleep (#1271, repair round 1)
+        // -------------------------------------------------------------------
+        //
+        // On .NET 11 a DispatcherTimer's interval does not count time asleep,
+        // so after a sleep every limit's timer is late by the time asleep: the
+        // one-second ladders by up to a second, the fifteen-minute kill by the
+        // whole sleep. The limits' clocks count sleep, so the late tick gets the
+        // answer right, but a transmit limit should not wait for a late tick.
+        // When Windows reports the resume, every limit is checked at once.
+
+        /// <summary>
+        /// Start watching for Windows resuming from sleep; idempotent. The app
+        /// calls it on the controller it builds (MainWindow). Tests do not: they
+        /// call <see cref="OnSystemResumed"/> directly, and never subscribe a
+        /// test process to system power events. Stopped by <see cref="Dispose"/>.
+        /// </summary>
+        public void WatchSystemResume()
+        {
+            if (_resumeHandler != null || _disposed) return;
+            _resumeHandler = (_, e) =>
+            {
+                if (e.Mode != Microsoft.Win32.PowerModes.Resume) return;
+                try { _dispatcher.BeginInvoke(new Action(OnSystemResumed)); }
+                catch (Exception ex)
                 {
-                    AskTheSafetyStopsUnkeyFirst();
-                    Tracing.TraceLine("PTT: HARD KILL (15 min absolute)", TraceLevel.Warning);
-                    EarconPlayer.HardKillTone();
-                    GoIdle(Lexicon.Get("audio.ptt.hard_limit"), forceSpeech: true, safetyStop: true);
+                    Tracing.TraceLine("PTT: the resume check could not be posted: " + ex.Message, TraceLevel.Error);
                 }
             };
-            _hardKillTimer.Start();
+            try { Microsoft.Win32.SystemEvents.PowerModeChanged += _resumeHandler; }
+            catch (Exception ex)
+            {
+                _resumeHandler = null;
+                Tracing.TraceLine("PTT: the resume watch could not start (" + ex.Message
+                    + "); the limits are still checked on their next tick", TraceLevel.Error);
+            }
+        }
+
+        private void StopWatchingSystemResume()
+        {
+            var h = _resumeHandler;
+            _resumeHandler = null;
+            if (h == null) return;
+            try { Microsoft.Win32.SystemEvents.PowerModeChanged -= h; } catch { }
+        }
+
+        /// <summary>
+        /// Windows has resumed from sleep: check every transmit limit now, on
+        /// the clocks that counted the sleep, and end the transmission at once
+        /// when one has passed. Nothing happens when nothing is keyed, or when
+        /// no limit has passed. On the dispatcher thread.
+        /// </summary>
+        internal void OnSystemResumed()
+        {
+            if (_disposed || State == PttState.Idle) return;
+            Tracing.TraceLine("PTT: the computer resumed from sleep while " + State + "; checking the transmit limits now",
+                TraceLevel.Info);
+            if (CutIfHardKillOverdue("the resume check")) return;
+            if (State == PttState.PttHold)
+            {
+                if (_holdTimer != null) HoldTimerTick(null, EventArgs.Empty);
+                return;
+            }
+            if (_warningTimer != null) WarningTimerTick(null, EventArgs.Empty);
         }
 
         // -------------------------------------------------------------------
@@ -3666,8 +3801,13 @@ namespace JJFlexWpf
         // the rig, connection and controller lifetime the hold keyed, and
         // stops at teardown, so it can never act on the next connection.
 
-        /// <summary>The held key's clock, in milliseconds. Replaced by tests.</summary>
-        internal Func<long> HoldClockMs { get; set; } = () => Environment.TickCount64;
+        /// <summary>
+        /// The held key's clock, in milliseconds, including time asleep
+        /// (<see cref="SleepInclusiveClock"/>; #1271, repair round 1), so a hold
+        /// that slept past its fifteen minutes ends when the computer wakes.
+        /// Replaced by tests.
+        /// </summary>
+        internal Func<long> HoldClockMs { get; set; } = SleepInclusiveClock.NowMs;
 
         /// <summary>
         /// Told when this controller ends a hold the operator may still be
@@ -4388,6 +4528,7 @@ namespace JJFlexWpf
             _warningTimer?.Stop();
             _beepTimer?.Stop();
             _hardKillTimer?.Stop();
+            _hardKillDueMs = long.MaxValue;
             _alcTimer?.Stop();
         }
 
@@ -4397,6 +4538,7 @@ namespace JJFlexWpf
         public void Dispose()
         {
             _disposed = true;
+            StopWatchingSystemResume();
             EndReleaseWatch("the controller is going away");
             StopRefusalWatchTimer();
             if (State != PttState.Idle)

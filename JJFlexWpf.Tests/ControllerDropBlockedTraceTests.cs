@@ -105,7 +105,7 @@ public sealed class ControllerDropBlockedTraceTests : IDisposable
 
         // A hold whose release was posted a grace and more ago, with the
         // controller still reporting it: the verdict that runs the full kill.
-        long now = Environment.TickCount64;
+        long now = SystemWideKeys.WatchClockMs();   // the watch's own clock (#1271, repair round 2)
         var watch = Watch();
         watch.Reset();
         watch.NoteDown(now - 10_000);

@@ -71,7 +71,7 @@ namespace Radios.Tests
         {
             Path = @"C:\traces\JJFlexRadioTrace.txt",
             Instance = 1,
-            AssemblyPath = @"C:\dev\jjflex\bin\x64\Debug\net10.0-windows\win-x64\jjflexible.dll",
+            AssemblyPath = @"C:\dev\jjflex\bin\x64\Debug\net11.0-windows\win-x64\jjflexible.dll",
             Version = "4.1.16.0",
             StartedAt = new DateTime(2026, 9, 29, 8, 0, 0, DateTimeKind.Local),
             Level = "Info",

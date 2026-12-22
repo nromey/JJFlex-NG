@@ -147,6 +147,22 @@ namespace JJFlexWpf
         private static readonly SystemWidePttWatch _watch = new SystemWidePttWatch();
 
         /// <summary>
+        /// The clock the watch reads, and only the watch (#1271, repair round
+        /// 2): its fifteen-minute ceiling on a held key and its grace for a
+        /// release not honoured bound how long we transmit, so time asleep
+        /// counts, as it did on .NET 10. The poll runs every
+        /// <see cref="SystemWidePttWatch.PollMs"/> ms, so its first poll after
+        /// a wake sees the time asleep. The layer's timeout and the bare
+        /// Control gestures stay on <see cref="Environment.TickCount64"/>: they
+        /// bound no transmission, and a bare Control's time is compared with
+        /// the check's countdown, which stamps that clock
+        /// (CheckYourAudioDialog.Countdown.cs), so the two move together or
+        /// not at all. Every stamp the watch is given comes from here.
+        /// Replaced by tests.
+        /// </summary>
+        internal static Func<long> WatchClockMs { get; set; } = SleepInclusiveClock.NowMs;
+
+        /// <summary>
         /// The clock on the layer's bare waiting state (Noel, 2026-10-05:
         /// it times out, every key press resets it, and the explorer
         /// suspends it). Host-clocked like the watch, polled by the same
@@ -426,7 +442,7 @@ namespace JJFlexWpf
                 _bareGestures.Reset();
                 if (releasePtt)
                 {
-                    _watch.HandOffHold(Environment.TickCount64);
+                    _watch.HandOffHold(WatchClockMs());
                     StartWatchLocked();
                 }
                 else if (!_watch.Busy)
@@ -492,11 +508,11 @@ namespace JJFlexWpf
                     switch (d.Action)
                     {
                         case SystemWideAction.PttDown:
-                            _watch.NoteDown(now);
+                            _watch.NoteDown(WatchClockMs());
                             StartWatchLocked();
                             break;
                         case SystemWideAction.PttUp:
-                            _watch.NoteUp(now);
+                            _watch.NoteUp(WatchClockMs());
                             StartWatchLocked();   // stays up until the release is seen honoured
                             break;
                     }
@@ -615,7 +631,7 @@ namespace JJFlexWpf
                 _bareGestures.Reset();
                 if (releasePtt)
                 {
-                    _watch.HandOffHold(Environment.TickCount64);
+                    _watch.HandOffHold(WatchClockMs());
                     StartWatchLocked();
                 }
             }
@@ -696,8 +712,8 @@ namespace JJFlexWpf
                 bool layerExpired;
                 lock (_gate)
                 {
-                    long now = Environment.TickCount64;
-                    verdict = _watch.Poll(now, physicallyDown, holding);
+                    long now = Environment.TickCount64;   // the layer's clock; the watch has its own
+                    verdict = _watch.Poll(WatchClockMs(), physicallyDown, holding);
                     if (verdict == SystemWidePttWatch.Verdict.UnkeyMissedRelease)
                         _decider.ForceReleasePtt();
 

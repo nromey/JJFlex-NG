@@ -163,8 +163,8 @@ namespace JJFlexWpf
                 if (!File.Exists(library)) return Unavailability.LibraryMissing;
                 using var stream = File.OpenRead(library);
                 using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
-                var expected = Environment.Is64BitProcess ? System.Reflection.PortableExecutable.Machine.Amd64 : System.Reflection.PortableExecutable.Machine.I386;
-                return pe.PEHeaders.CoffHeader.Machine == expected ? Unavailability.None : Unavailability.InitFailed;
+                if (!Radios.NativeRuntimeFolder.ProcessCanLoad("RnnoiseEngine")) return Unavailability.InitFailed;
+                return pe.PEHeaders.CoffHeader.Machine == System.Reflection.PortableExecutable.Machine.Amd64 ? Unavailability.None : Unavailability.InitFailed;
             }
             catch { return Unavailability.InitFailed; }
         }
@@ -374,12 +374,11 @@ namespace JJFlexWpf
         }
 
         public static string DefaultLibraryPath() => DefaultLibraryPath(LibraryFileName);
-        public static string DefaultLibraryPath(string file) => Path.Combine(AppContext.BaseDirectory, "runtimes",
-            Environment.Is64BitProcess ? "win-x64" : "win-x86", "native", file);
+        public static string DefaultLibraryPath(string file) => Radios.NativeRuntimeFolder.AppFile(file);
 
         /// <summary>
         /// One model's entry points, bound by that library's own names: plain C,
-        /// cdecl even on x86, blittable arrays pinned by the marshaller. The three
+        /// cdecl, blittable arrays pinned by the marshaller. The three
         /// libraries share no export name (RnnoiseModelTests reads all of them).
         /// </summary>
         private sealed class Api

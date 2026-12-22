@@ -32,13 +32,13 @@ namespace Radios.Speech
     /// not installed, not because the DLL was.</para>
     ///
     /// <para><b>Marshalling, from the shipped <c>nvdaController.h</c>.</b>
-    /// Every function is <c>__stdcall</c> (matters on x86, cosmetic on x64)
+    /// Every function is <c>__stdcall</c> (cosmetic on x64)
     /// and returns <c>error_status_t</c>, a 32-bit unsigned Windows error
     /// code. Strings are <c>const wchar_t*</c>. The MIDL <c>boolean</c> is one
     /// byte. The enums are <c>v1_enum</c>, so 32-bit ints. The mark callback
     /// is <c>error_status_t (__stdcall*)(const wchar_t*)</c> and must return
     /// 0 — the official C# binding returns <c>int</c>, not <c>void</c>, and
-    /// on x86 a void-returning delegate would hand the RPC runtime whatever
+    /// in a 32-bit process a void-returning delegate would hand the RPC runtime whatever
     /// happened to be in EAX.</para>
     /// </summary>
     internal static class NvdaControllerClient
@@ -138,15 +138,10 @@ namespace Radios.Speech
         internal static string? Diagnosis { get { lock (_loadLock) { return _diagnosis; } } }
 
         /// <summary>
-        /// The one place the shipped path is spelled: beside prism.dll, per
-        /// architecture, exactly where the vbproj copies it.
+        /// The one place the shipped path is spelled: beside prism.dll, exactly
+        /// where the vbproj copies it.
         /// </summary>
-        internal static string ShippedPath()
-        {
-            string arch = Environment.Is64BitProcess ? "x64" : "x86";
-            return Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native",
-                "nvdaControllerClient.dll");
-        }
+        internal static string ShippedPath() => NativeRuntimeFolder.AppFile("nvdaControllerClient.dll");
 
         /// <summary>
         /// Load the shipped DLL once. Never throws; false with

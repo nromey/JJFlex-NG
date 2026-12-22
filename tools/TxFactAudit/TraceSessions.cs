@@ -70,7 +70,7 @@ namespace JJFlex.TxFactAudit
         {
             get
             {
-                // ...\<root>\bin\x64\Debug\net10.0-windows\win-x64\jjflexible.dll
+                // ...\<root>\bin\x64\Debug\net11.0-windows\win-x64\jjflexible.dll
                 string dir = System.IO.Path.GetDirectoryName(AssemblyPath) ?? "";
                 int bin = dir.IndexOf(@"\bin\", StringComparison.OrdinalIgnoreCase);
                 return bin > 0 ? dir[..bin] : dir;

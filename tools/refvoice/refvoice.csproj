@@ -27,7 +27,7 @@
        under the same name. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>refvoice</AssemblyName>
@@ -35,6 +35,6 @@
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="System.Speech" Version="10.0.0" />
+    <PackageReference Include="System.Speech" Version="11.0.1" />
   </ItemGroup>
 </Project>

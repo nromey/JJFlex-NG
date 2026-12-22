@@ -1253,6 +1253,28 @@ This app carries a small, non-breaking shim to enforce TLS 1.2+ without editing 
       transitive `System.Drawing.Common` 6.0.0 and `Microsoft.Win32.SystemEvents`
       6.0.0 in Util and Vita.
 
+37. **The four vendor projects target .NET 11 (2026-12-21, 4.3 step 2 track A,
+    #1271).** A fresh vendor drop brings back
+    whatever framework FlexRadio targets, so re-apply this after every drop.
+    - **The four lines:** `<TargetFramework>net11.0-windows</TargetFramework>` in
+      `FlexLib/FlexLib.csproj`, `UiWpfFramework/UiWpfFramework.csproj`,
+      `Util/Util.csproj` and `Vita/Vita.csproj` (each was `net10.0-windows`; on
+      FlexLib 4.2.20 they sit at lines 23, 15, 14 and 12). Nothing else in those
+      files changes for the framework move.
+    - **Why it is a patch at all:** the app builds self-contained with one
+      runtime, so every project in the solution must target the same framework
+      as `JJFlexRadio.vbproj`. A vendor project left on an older framework still
+      builds against the newer runtime, which hides the mismatch until something
+      the older target lacks is called.
+    - **Not touched:** `FlexLib_API/ComPortPTT` targets .NET Framework 4.0
+      Client, is in no solution we build, and was left as it came.
+    - **On the next drop**, set the four lines to whatever `JJFlexRadio.vbproj`
+      targets then, and run the integration pass's build. If FlexRadio has
+      itself moved past that framework, the app follows FlexLib, not the other
+      way round, and that is a ruling for Noel.
+    - **When it could be removed.** When FlexRadio ships FlexLib targeting the
+      framework the app targets.
+
 ## Other vendored trees — NOT FlexLib, but they carry patches too
 
 FlexLib is not the only vendor code in this repo, and a patch in one of the
@@ -1269,6 +1291,15 @@ FlexLib drop. Recorded here so a future upgrade of the tree in question finds it
   figure is logged once per stream open by `JJPortaudio/JJPortaudio/Audio.cs`,
   alongside the bitrate libopus chose. Re-apply after any P-Opus drop; nothing
   breaks without it except the honesty of that trace line.
+- **`PortAudioSharp-src-0.19.3` — one event handler moved out of a Designer
+  file (applied 2026-12-21, 4.3 step 2 track A, #1271).** .NET 11's Windows
+  Forms analyzer reports `WFO3001` as an ERROR when a `*.Designer.cs` partial
+  holds a hand-written member, and that stopped the build.
+  `ApiHostSelectionFormLoad` moves, unchanged, from
+  `src/PortAudioSharp/ApiHostSelectionForm.Designer.cs` to
+  `ApiHostSelectionForm.cs` beside it; `InitializeComponent` still wires it to
+  `Load`. No behaviour changes. Re-apply after any PortAudioSharp drop, or the
+  build fails on .NET 11 and later.
 
 ## Upgrade procedure that worked for 4.2.18 → 4.2.20 (2026-08-03)
 

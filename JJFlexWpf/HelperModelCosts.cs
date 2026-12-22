@@ -24,7 +24,7 @@ namespace JJFlexWpf
     /// <summary>The helper's last measurement of its model slots, for one architecture.</summary>
     public sealed class HelperModelCostRecord
     {
-        /// <summary>"x64" or "x86": the helper that measured, which is the app's own architecture.</summary>
+        /// <summary>"x64" (or another architecture's lower-case name): the helper that measured, which is the app's own architecture.</summary>
         [XmlAttribute] public string Architecture { get; set; } = "";
         [XmlAttribute] public string HelperVersion { get; set; } = "";
         [XmlAttribute] public DateTime MeasuredUtc { get; set; }
@@ -57,8 +57,9 @@ namespace JJFlexWpf
     /// What each of the helper's model slots costs on this machine, remembered
     /// between runs (Sprint 49 Track K, #1002; ruled 2026-11-07, question 11:
     /// "remembered per machine and re-measured when the helper restarts").
-    /// Kept per architecture, because an x86 helper and an x64 helper are
-    /// different programs with different costs. Since Sprint 49 Track K2 (ruled
+    /// Kept per architecture, because helpers built for different
+    /// architectures are different programs with different costs (the app
+    /// ships x64 only since 4.3, #1260; the file keeps the shape). Since Sprint 49 Track K2 (ruled
     /// 2026-11-19, X11) the file keeps the last <see cref="Kept"/> measurements
     /// of each architecture, oldest first, so the CW rule can read the middle
     /// of them rather than whichever one came last. A file written with one
@@ -140,7 +141,6 @@ namespace JJFlexWpf
         /// <summary>This process's architecture as a record names it.</summary>
         public static string ThisArchitecture => RuntimeInformation.ProcessArchitecture switch
         {
-            Architecture.X86 => "x86",
             Architecture.X64 => "x64",
             var other => other.ToString().ToLowerInvariant(),
         };

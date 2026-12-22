@@ -33,8 +33,8 @@ namespace Radios.Speech
             Tracing.TraceLine(
                 "Speech backend: NONE. Prism could not initialise, so the application "
                 + "has no speech and no braille. prism.dll is expected at "
-                + "runtimes\\win-{x64,x86}\\native\\prism.dll — check it shipped and "
-                + "matches the process architecture.",
+                + "runtimes\\win-x64\\native\\prism.dll — check it shipped and "
+                + "that the process is 64-bit.",
                 TraceLevel.Error);
             return new NullScreenReader();
         }

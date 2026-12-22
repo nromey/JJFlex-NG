@@ -287,12 +287,8 @@ namespace JJFlexWpf
             return DefaultLibraryPath();
         }
 
-        /// <summary><c>runtimes\win-{arch}\native\deepfilter.dll</c> under the app base directory.</summary>
-        public static string DefaultLibraryPath()
-        {
-            string arch = Environment.Is64BitProcess ? "x64" : "x86";
-            return Path.Combine(AppContext.BaseDirectory, "runtimes", $"win-{arch}", "native", LibraryFileName);
-        }
+        /// <summary><c>runtimes\win-x64\native\deepfilter.dll</c> under the app base directory.</summary>
+        public static string DefaultLibraryPath() => Radios.NativeRuntimeFolder.AppFile(LibraryFileName);
 
         /// <summary>Null when the model file is the pinned one; otherwise what is wrong with it.</summary>
         private static string? CheckModel(string path)
@@ -316,7 +312,7 @@ namespace JJFlexWpf
         /// <summary>
         /// The C API at upstream tag v0.5.6, bound by name from one loaded
         /// handle. Signatures from <c>libDF/src/capi.rs</c> at that tag;
-        /// <c>extern "C"</c> is cdecl on x86. The float arrays are blittable,
+        /// <c>extern "C"</c>, cdecl. The float arrays are blittable,
         /// so the marshaller pins them and passes the pointer.
         /// </summary>
         private sealed class Api

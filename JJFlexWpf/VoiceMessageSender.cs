@@ -70,6 +70,16 @@ internal static class VoiceMessageSender
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>
+    /// The clock a send is timed by: the wait for the radio to key, and the
+    /// run-long limit that ends a send kept up past its recording's length
+    /// (#1271, repair round 2). Time asleep counts, as it did on .NET 10,
+    /// where <see cref="Environment.TickCount64"/> still counted it: a send
+    /// the computer slept through ends at the first 50 ms tick after the wake
+    /// instead of transmitting on for the rest of its length. Replaced by tests.
+    /// </summary>
+    internal static Func<long> ClockMs { get; set; } = SleepInclusiveClock.NowMs;
+
     private static VoiceMessageSend? _send;
     private static DispatcherTimer? _timer;
     private static PttSafetyController? _watchedBy;
@@ -567,7 +577,7 @@ internal static class VoiceMessageSender
         HandOffNow(info);
         PieceHolds holds = PieceHolds.Take(rig, Name(info));
         VoiceMessageSend send;
-        try { send = VoiceMessageSend.Begin(new FlexBaseVoiceMessageRig(rig), label, Environment.TickCount64); }
+        try { send = VoiceMessageSend.Begin(new FlexBaseVoiceMessageRig(rig), label, ClockMs()); }
         catch
         {
             holds.Dispose();
@@ -1102,7 +1112,7 @@ internal static class VoiceMessageSender
             return false;
         }
         HandOffNow(info);
-        var send = VoiceMessageSend.BeginKeyed(info.Owned, Name(info), Environment.TickCount64, options);
+        var send = VoiceMessageSend.BeginKeyed(info.Owned, Name(info), ClockMs(), options);
         KeyedWithNotice(info, sliceNotice);
         Launch(rig, info, send, info.Path ?? "", "box", holds);
         return true;
@@ -1526,7 +1536,7 @@ internal static class VoiceMessageSender
             if (paused.Rig == null || !paused.Rig.IsConnected) EndPausedOnDisconnect(paused);
             return;
         }
-        if (!send.Finished) send.Tick(Environment.TickCount64);
+        if (!send.Finished) send.Tick(ClockMs());
         if (send.Finished) Settle();
     }
 

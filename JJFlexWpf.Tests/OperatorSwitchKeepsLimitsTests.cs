@@ -78,7 +78,7 @@ public sealed class OperatorSwitchKeepsLimitsTests : IDisposable
         var clock = Read<object>("_lockClock");
         var start = clock.GetType().GetField("_startMs", Any);
         Assert.True(start != null, "LockTimeoutClock._startMs is missing");
-        start!.SetValue(clock, Environment.TickCount64 - (long)(seconds * 1000));
+        start!.SetValue(clock, _controller.TransmitClockMs() - (long)(seconds * 1000));   // the lock reads this clock (#1271)
     }
 
     private void Tick()

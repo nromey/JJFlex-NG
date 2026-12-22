@@ -121,6 +121,14 @@ public sealed class PlayAfterStopTests : IDisposable
         typeof(CheckYourAudioDialog).GetNestedType("AudioCheckSession", BindingFlags.NonPublic)
         ?? throw new InvalidOperationException("production type CheckYourAudioDialog.AudioCheckSession is missing");
 
+    /// <summary>The check's keyed clock now, read through the production seam (#1271, repair round 2).</summary>
+    private static long KeyedClockNow()
+    {
+        var p = SessionType.GetProperty("KeyedClockMs", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        Assert.True(p != null, "production clock AudioCheckSession.KeyedClockMs is missing");
+        return ((Func<long>)p!.GetValue(null)!)();
+    }
+
     private static FieldInfo SessionField(string name)
     {
         var f = SessionType.GetField(name, Any);
@@ -163,7 +171,7 @@ public sealed class PlayAfterStopTests : IDisposable
         SessionField("_method").SetValue(session, AudioCheckListenMethods.RecordPlayback);
         SessionField("_recorderTarget").SetValue(session, SliceRecorderTarget.Letter('A'));
         SessionField("_restores").SetValue(session, Activator.CreateInstance(SessionField("_restores").FieldType));
-        SessionField("_keyedAt").SetValue(session, DateTime.UtcNow.AddSeconds(-6));
+        SessionField("_keyedAtMs").SetValue(session, KeyedClockNow() - 6_000);   // the check's own clock (#1271)
         SessionField("_watcher").SetValue(session, Activator.CreateInstance(SessionField("_watcher").FieldType));
         SessionField("_phase").SetValue(session, Enum.Parse(SessionField("_phase").FieldType, "Keyed"));
         SessionType.GetProperty("Active", Any)!.SetValue(session, true);

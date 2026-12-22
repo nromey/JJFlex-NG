@@ -110,7 +110,7 @@ namespace Radios.Tests
 
         [Theory]
         [InlineData("private void EnterHardKillFromTimeout()")]
-        [InlineData("private void StartHardKillTimer()")]
+        [InlineData("private void HardKillNow(string? late = null)")]   // the kill timer's body, moved (#1271)
         [InlineData("private void EndHoldAtLimit()")]
         public void A_time_limit_asks_its_unkey_before_its_line_and_its_earcon(string signature)
         {
@@ -120,6 +120,20 @@ namespace Radios.Tests
             Assert.True(ask < body.IndexOf("Tracing.TraceLine(", StringComparison.Ordinal), "its line comes before its unkey");
             Assert.True(ask < body.IndexOf("EarconPlayer.HardKillTone()", StringComparison.Ordinal), "its earcon comes before its unkey");
             Assert.True(ask < body.IndexOf("GoIdle(", StringComparison.Ordinal));
+        }
+
+        [Fact]
+        public void The_late_hard_kill_check_writes_no_line_before_the_kill_asks_its_unkey()
+        {
+            // #1271, repair round 1: after a sleep the fifteen-minute kill is run
+            // by an overdue check; its reason travels into the kill's own line,
+            // which the kill writes after asking the unkey.
+            string body = Code(MethodBody(Controller(), "private bool CutIfHardKillOverdue(string seenBy)"));
+            Assert.Contains("HardKillNow(", body, StringComparison.Ordinal);   // positive control: it is the kill's route
+            Assert.DoesNotContain("Tracing.TraceLine", body, StringComparison.Ordinal);
+            string timer = Code(MethodBody(Controller(), "private void StartHardKillTimer()"));
+            Assert.Contains("HardKillNow()", timer, StringComparison.Ordinal);
+            Assert.DoesNotContain("Tracing.TraceLine", timer, StringComparison.Ordinal);
         }
 
         [Fact]

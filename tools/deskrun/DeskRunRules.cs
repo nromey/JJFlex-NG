@@ -173,7 +173,7 @@ internal static class DeskRunRules
     /// <summary>Configuration names: Debug, Release, or another plain word.</summary>
     private static readonly Regex PlainWord = new("^[A-Za-z0-9_.-]+$", RegexOptions.CultureInvariant);
 
-    /// <summary>A platform: x64, x86, AnyCPU. Letters and digits only, so no second property can ride along.</summary>
+    /// <summary>A platform: x64, AnyCPU. Letters and digits only, so no second property can ride along.</summary>
     private static readonly Regex PlatformValue = new("^[A-Za-z0-9]+$", RegexOptions.CultureInvariant);
 
     /// <summary>

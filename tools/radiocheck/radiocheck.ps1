@@ -62,7 +62,8 @@ param(
     [ValidateSet('Debug', 'Release')]
     [string]$Config = 'Debug',
 
-    [ValidateSet('x64', 'x86')]
+    # 64-bit only since 4.3 (#1260).
+    [ValidateSet('x64')]
     [string]$Platform = 'x64',
 
     # Override the app exe under test. Default is computed from RepoRoot,
@@ -139,8 +140,15 @@ if (-not $OutDir) { $OutDir = Join-Path $StateDir "runs\$runId" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 if (-not $ExePath) {
-    $winArch = if ($Platform -eq 'x64') { 'win-x64' } else { 'win-x86' }
-    $ExePath = Join-Path $RepoRoot "bin\$Platform\$Config\net10.0-windows\$winArch\jjflexible.exe"
+    # The output folder is asked of MSBuild (the project's own OutputPath),
+    # never typed here, so a framework move changes nothing in this script.
+    $outRel = & dotnet msbuild (Join-Path $RepoRoot 'JJFlexRadio.vbproj') -getProperty:OutputPath "-p:Configuration=$Config" "-p:Platform=$Platform" -nodeReuse:false 2>$null |
+        Select-Object -Last 1
+    if (-not $outRel -or -not $outRel.Trim()) {
+        [Console]::Error.WriteLine("Could not ask MSBuild for JJFlexRadio.vbproj's OutputPath ($Config|$Platform); the instrument cannot find the build")
+        exit 3
+    }
+    $ExePath = Join-Path (Join-Path $RepoRoot $outRel.Trim()) 'jjflexible.exe'
 }
 
 $branch  = (& git -C $RepoRoot rev-parse --abbrev-ref HEAD 2>$null)
@@ -557,8 +565,11 @@ if ($SkipSmoke) {
                 # Optional outside-in check via jjprobe (read-only
                 # `windows` — it observes, it cannot inject; see
                 # tools/uia-probe/README.md).
-                $jjprobe = Join-Path $RepoRoot "tools\uia-probe\bin\$Platform\$Config\net10.0-windows\jjprobe.exe"
-                if (Test-Path $jjprobe) {
+                # The probe's folder is asked of MSBuild, never typed (#1271).
+                $probeProj = Join-Path $RepoRoot 'tools\uia-probe\UiaProbe.csproj'
+                $probeRel = & dotnet msbuild $probeProj -getProperty:OutputPath "-p:Configuration=$Config" "-p:Platform=$Platform" -nodeReuse:false 2>$null | Select-Object -Last 1
+                $jjprobe = if ($probeRel -and $probeRel.Trim()) { Join-Path (Join-Path (Split-Path $probeProj) $probeRel.Trim()) 'jjprobe.exe' } else { '' }
+                if ($jjprobe -and (Test-Path $jjprobe)) {
                     $probeOut = & $jjprobe windows --pid $proc.Id 2>&1
                     $line = ($probeOut | Select-Object -First 1)
                     if ($line -match '(\d+) top-level window') {

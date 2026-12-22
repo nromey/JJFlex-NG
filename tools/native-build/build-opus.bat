@@ -1,7 +1,7 @@
 @echo off
-rem Build libopus.dll for both architectures, exactly at the pinned tag, with the
-rem STATIC C runtime, and copy the results into runtimes\win-x64\native and
-rem runtimes\win-x86\native.
+rem Build libopus.dll for x64, exactly at the pinned tag, with the STATIC C
+rem runtime, and copy the result into runtimes\win-x64\native. (64-bit only
+rem since 4.3, #1260.)
 rem
 rem Why the static runtime (#1266): a DLL built with the default /MD imports
 rem VCRUNTIME140.dll, which is part of the Visual C++ redistributable, and our
@@ -78,8 +78,8 @@ for /f "delims=" %%S in ('git status --porcelain --ignored') do (
   popd & exit /b 1
 )
 
-for %%A in (x64 x86) do (
-  if "%%A"=="x64" (set GEN=x64) else (set GEN=Win32)
+for %%A in (x64) do (
+  set GEN=x64
   "%CMAKE%" -S . -B "%SCRATCH%\build-%%A" -A !GEN! -DCMAKE_BUILD_TYPE=Release -DOPUS_BUILD_SHARED_LIBRARY=ON -DOPUS_STATIC_RUNTIME=ON || (popd & exit /b 1)
   "%CMAKE%" --build "%SCRATCH%\build-%%A" --config Release || (popd & exit /b 1)
   rem Renamed to match the DllImport declarations.

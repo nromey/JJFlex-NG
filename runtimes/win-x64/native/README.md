@@ -14,8 +14,11 @@ which the engine runs when that model is chosen. Each has its `.COPYING.txt`
 beside it. The three models are an Advanced choice of RNNoise (#1019).
 `specbleach.dll` is libspecbleach, NR4 (LGPL 2.1, built from the source vendored
 in `third_party/libspecbleach/`, not yet selectable).
-The same recipes build the x86 set — substitute `Win32` for `x64` and target
-`runtimes/win-x86/native/`.
+**64-bit only since 4.3 (#1260).** `runtimes/win-x86/` is deleted and nothing
+here builds or pins a 32-bit library any more. The recipes below build x64
+alone; where a dated measurement or finding was taken on x86 too, it is left
+as the record of that day, not as an instruction. The last x86 builds and
+their hashes are in git history before 4.3 and in the NAS history.
 
 ## What is currently shipped — verify, do not trust this heading
 
@@ -172,7 +175,6 @@ until Prism grows the feature upstream.
 - Source: `https://download.nvaccess.org/releases/2026.2/nvda_2026.2_controllerClient.zip`
 - Archive SHA-256: `510736F021AEFA33378076FA342A4524B586BC1C6B096DB9479AF42B28AAC649` (4,795,290 bytes), downloaded and hashed 2026-09-06
 - `x64/nvdaControllerClient.dll`: SHA-256 `598B7EC3DC469814F571275929F676CE73834C469FBDB359A06FD4DB4E0FC866`, 263,832 bytes
-- `x86/nvdaControllerClient.dll`: SHA-256 `96295979A25AB1C8DDC9B6AAFFDD81ED72C9504880850D49E99F1DB96055A7D0`, 215,192 bytes
 - Client API version 2.0 (introduced in NVDA 2024.1). Interfaces: `NvdaController` v1.0 and `NvdaController2` v1.0. On NVDA older than 2024.1 the v2 calls return `1717` (RPC_S_UNKNOWN_IF), which the app treats as "channel absent" and falls back to Prism.
 
 **The byte-search recipe — run it on any copy before trusting it.** The DLL
@@ -201,15 +203,15 @@ about RPC. Keeping the DLL out of `NativeLoader` is a decision, not an
 omission.
 
 **To bump it:** download the `*_controllerClient.zip` for the NVDA release
-you want, record the archive hash, copy `x64/` and `x86/nvdaControllerClient.dll`
-here and into `win-x86`, run the recipe above on both, and update the three
+you want, record the archive hash, copy `x64/nvdaControllerClient.dll`
+here, run the recipe above on it, and update the three
 lines that name what should be present and absent.
 
 ### RNNoise (rnnoise.dll) — built here from upstream
 
-RNNoise is Xiph's BSD-style speech denoiser. We build both architectures
-because the retired package shipped the same x64 binary in its x86 folder
-(#739).
+RNNoise is Xiph's BSD-style speech denoiser. We build it here because the
+retired package shipped the same x64 binary in its x86 folder (#739); since
+4.3 only the x64 build is made.
 
 **What ships, and why a commit rather than a tag.** Noel ruled on 2026-11-08
 (#873) to take "the latest" RNNoise. The newest release tag is still `v0.2`
@@ -259,13 +261,13 @@ $includes = @('/imsvc' + $msvcRoot + '\include', '/imsvc' + $sdkRoot + '\Include
 $sources = @('denoise','rnn','pitch','kiss_fft','celt_lpc','nnet','nnet_default','parse_lpcnet_weights','rnnoise_tables') | ForEach-Object { Join-Path $sourceRoot "src\$_.c" }
 $sources += Join-Path $modelSrc 'rnnoise_data.c'
 $common = @('/nologo','/O2','/MT','/fp:precise','/DWIN32','/DRNNOISE_BUILD','/DDLL_EXPORT','/D_USE_MATH_DEFINES','/DDISABLE_DEBUG_FLOAT',"/I$sourceRoot\include","/I$sourceRoot\src","/I$modelSrc")
-foreach ($nativeArch in @('x64','x86')) {
+foreach ($nativeArch in @('x64')) {
     $outputRoot = Join-Path $nativeRoot "rnnoise-70f1d256-$nativeArch"
     Remove-Item -Recurse -Force $outputRoot -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
     Push-Location $outputRoot
     try {
-        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        $target = 'x86_64-pc-windows-msvc'
         & $compiler "--target=$target" /LD @common @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO /Brepro "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise.dll
         if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
     } finally { Pop-Location }
@@ -316,8 +318,7 @@ Windows SDK 10.0.26100.0. What differs from the v0.1.1 recipe, and why:
   both architectures. (The v0.1.1 note below, "a linker timestamp can change
   hashes", is why it was added.)
 
-Copy `build-native/rnnoise-70f1d256-x64/rnnoise.dll` to this folder and the
-x86 counterpart to `runtimes/win-x86/native/`. Write the pin's `COPYING` beside
+Copy `build-native/rnnoise-70f1d256-x64/rnnoise.dll` to this folder. Write the pin's `COPYING` beside
 each as `rnnoise.COPYING.txt` **from git's blob, not from the working tree**
 (`git -C build-native/rnnoise-70f1d256 cat-file blob 70f1d256acd4b34a572f999a05c87bf00b67730d:COPYING`),
 because this machine's `core.autocrlf` rewrites checkouts.
@@ -325,7 +326,6 @@ because this machine's `core.autocrlf` rewrites checkouts.
 Shipped SHA-256 and sizes:
 
 - x64 DLL: `827DD730DDDD0076C0034066B0297595383924A156D90373014B42A716B90F35`, 3,741,184 bytes, machine `0x8664`.
-- x86 DLL: `B47148D17EF3518B2433C69C9481C49F82F5D71204E69F165606D12EBC2D9CE9`, 3,705,344 bytes, machine `0x14C`.
 - `rnnoise.COPYING.txt` (both): `45D37CA1CDB278C088E1AA85E0E65CA3A534ED86A28DCC96CA16810248A61D35`,
   1,612 bytes with LF endings, byte-identical to upstream's blob `59d7d09c`.
   Read in full 2026-11-08: the three-clause BSD licence, the same terms as
@@ -407,9 +407,9 @@ digest in base64). Built 2026-11-08 for the comparison only, not shipped: x64
 
 To bump: place a clean checkout at the new full pin, read `Makefile.am`,
 `configure.ac` (its defaults) and `include/rnnoise.h` again, take the model the
-pin's own `model_version` names and check its hash, rebuild both architectures,
-replace both DLLs and licences, update pin, recipe and hashes here, measure the
-delay (`EngineLatencyTests`), and run the RNNoise tests on both architectures.
+pin's own `model_version` names and check its hash, rebuild x64, replace the
+DLL and licence, update pin, recipe and hashes here, measure the delay
+(`EngineLatencyTests`), and run the RNNoise tests.
 Compare model output deliberately before adopting a new model, on real
 material as well as mixes, and on CW.
 
@@ -456,21 +456,20 @@ $msvcRoot = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC
 $sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
 $includes = @('/imsvc' + $msvcRoot + '\include', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\ucrt', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\shared', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\um')
 $sources = @('C:\dev\jjflex-49r\native\rnvad011\rnvad011.c', (Join-Path $sourceRoot 'src\rnn_data.c')) + (@('pitch','kiss_fft','celt_lpc') | ForEach-Object { Join-Path $sourceRoot "src\$_.c" })
-foreach ($nativeArch in @('x64','x86')) {
+foreach ($nativeArch in @('x64')) {
     $outputRoot = Join-Path $nativeRoot "rnnoise-vad011-$nativeArch"
     Remove-Item -Recurse -Force $outputRoot -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
     Push-Location $outputRoot
     try {
-        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        $target = 'x86_64-pc-windows-msvc'
         & $compiler "--target=$target" /nologo /LD /O2 /MT /fp:precise /DWIN32 /D_USE_MATH_DEFINES "/I$sourceRoot\include" "/I$sourceRoot\src" @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO /Brepro "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise_vad011.dll
         if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
     } finally { Pop-Location }
 }
 ```
 
-Copy `build-native/rnnoise-vad011-x64/rnnoise_vad011.dll` here and the x86
-counterpart to `runtimes/win-x86/native/`. Its licence is the **v0.1.1**
+Copy `build-native/rnnoise-vad011-x64/rnnoise_vad011.dll` here. Its licence is the **v0.1.1**
 `COPYING`, from git's blob
 (`git -C build-native/rnnoise-v011 cat-file blob 6cbfd53eb348a8d394e0757b4025c6ded34eb2b6:COPYING`),
 beside each as `rnnoise_vad011.COPYING.txt`.
@@ -478,7 +477,6 @@ beside each as `rnnoise_vad011.COPYING.txt`.
 Shipped SHA-256 and sizes:
 
 - x64 DLL: `3DF015C8385286E135CF128A6B4757F6688AE484AF0BEE058D9022829A469637`, 260,096 bytes, machine `0x8664`.
-- x86 DLL: `47617A180A54AA07D4378FE7C2091F44952553BC1257DC0016DD1B197D098BCF`, 224,256 bytes, machine `0x14C`.
 - `rnnoise_vad011.COPYING.txt` (both): `E2F59FF41D9D03ADC3DCF3DEFF170F8C8CF4A6EB4A9B174762A7656D23200FFA`,
   1,581 bytes, LF; byte-identical to upstream's blob `01ea4b1a` and to the
   `rnnoise.COPYING.txt` that shipped with v0.1.1. Three-clause BSD.
@@ -593,13 +591,13 @@ $sources += Join-Path $modelSrc 'rnnoise_data.c'
 $sources += Join-Path $repoRoot 'native\rnv02\rnv02.c'
 # DLL_EXPORT deliberately NOT defined: upstream's rnnoise_* functions are compiled but not exported.
 $common = @('/nologo','/O2','/MT','/fp:precise','/DWIN32','/DRNNOISE_BUILD','/D_USE_MATH_DEFINES','/DDISABLE_DEBUG_FLOAT',"/I$sourceRoot\include","/I$sourceRoot\src","/I$modelSrc")
-foreach ($nativeArch in @('x64','x86')) {
+foreach ($nativeArch in @('x64')) {
     $outputRoot = Join-Path $nativeRoot "rnnoise-v02-$nativeArch"
     Remove-Item -Recurse -Force $outputRoot -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
     Push-Location $outputRoot
     try {
-        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        $target = 'x86_64-pc-windows-msvc'
         & $compiler "--target=$target" /LD @common @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO /Brepro "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise_v02.dll
         if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
     } finally { Pop-Location }
@@ -616,15 +614,13 @@ the generic path with no run-time CPU dispatch, `/Brepro`), for the same reasons
 The only differences are the pin, the model, the wrapper and the missing
 `DLL_EXPORT`.
 
-Copy `build-native/rnnoise-v02-x64/rnnoise_v02.dll` here and the x86 counterpart to
-`runtimes/win-x86/native/`. Its licence is the tag's `COPYING`, from git's blob
+Copy `build-native/rnnoise-v02-x64/rnnoise_v02.dll` here. Its licence is the tag's `COPYING`, from git's blob
 (`git -C build-native/rnnoise-v0.2 cat-file blob 904a876dce1f9ab8860c0a5000ed151f9f6eef58:COPYING`),
 beside each as `rnnoise_v02.COPYING.txt`.
 
 Shipped SHA-256 and sizes:
 
 - x64 DLL: `730D06AF957A2DD22B0E47FB01BB24E5744C34584BFFB0199BD192660D1382DE`, 1,581,056 bytes, machine `0x8664`.
-- x86 DLL: `CA4023F3E102032A09C2D69DA300741B7D4BF96DD24B414833CA4B70DAAFB156`, 1,548,288 bytes, machine `0x14C`.
 - `rnnoise_v02.COPYING.txt` (both): `45D37CA1CDB278C088E1AA85E0E65CA3A534ED86A28DCC96CA16810248A61D35`,
   1,612 bytes, LF; byte-identical to upstream's blob `59d7d09c` at the tag, and to
   `rnnoise.COPYING.txt` above (the licence did not change between the tag and
@@ -672,9 +668,8 @@ shipped from 2026-11-02 (Sprint 49 Track D) until Track R moved the engine to th
 line. The v0.1.1 model still ships, inside `rnnoise_vad011.dll` above, and the tests
 hold that library's full frame to this build's output by digest.
 
-RNNoise is Xiph's BSD-style speech denoiser. We build both architectures
-because the retired package shipped the same x64 binary in its x86 folder
-(#739). The model was the classic one: repository
+RNNoise is Xiph's BSD-style speech denoiser. We built it here because the
+retired package shipped the same x64 binary in its x86 folder (#739). The model was the classic one: repository
 `https://github.com/xiph/rnnoise`, tag `v0.1.1`, full commit
 `6cbfd53eb348a8d394e0757b4025c6ded34eb2b6`. Its weights are `src/rnn_data.c`
 in git; no model download is needed. Build only at that SHA, with a clean
@@ -693,12 +688,12 @@ $msvcRoot = 'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC
 $sdkRoot = 'C:\Program Files (x86)\Windows Kits\10'
 $includes = @('/imsvc' + $msvcRoot + '\include', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\ucrt', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\shared', '/imsvc' + $sdkRoot + '\Include\10.0.26100.0\um')
 $sources = @('denoise','rnn','rnn_data','rnn_reader','pitch','kiss_fft','celt_lpc') | ForEach-Object { Join-Path $sourceRoot "src\$_.c" }
-foreach ($nativeArch in @('x64','x86')) {
+foreach ($nativeArch in @('x64')) {
     $outputRoot = Join-Path $nativeRoot "rnnoise-$nativeArch"
     New-Item -ItemType Directory -Force -Path $outputRoot | Out-Null
     Push-Location $outputRoot
     try {
-        $target = if ($nativeArch -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'i686-pc-windows-msvc' }
+        $target = 'x86_64-pc-windows-msvc'
         & $compiler "--target=$target" /nologo /LD /O2 /MT /fp:precise /DWIN32 /DRNNOISE_BUILD /DDLL_EXPORT /D_USE_MATH_DEFINES "/I$sourceRoot\include" "/I$sourceRoot\src" @includes @sources /link /DEBUG:NONE /INCREMENTAL:NO "/LIBPATH:$msvcRoot\lib\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\ucrt\$nativeArch" "/LIBPATH:$sdkRoot\Lib\10.0.26100.0\um\$nativeArch" /OUT:rnnoise.dll
         if ($LASTEXITCODE -ne 0) { throw "Native build $nativeArch failed: $LASTEXITCODE" }
     } finally { Pop-Location }
@@ -709,7 +704,7 @@ Compiler: clang 22.1.3, LLVM commit
 `e9846648fd6183ee6d8cbdb4502213fcf902a211`, MSVC libraries 14.51.36231,
 Windows SDK 10.0.26100.0. The MSBuild ClangCL toolset is not required.
 
-- `--target` selects genuine x64 or x86 code; `/LD` makes a DLL.
+- `--target` selects genuine x64 code; `/LD` makes a DLL.
 - `/O2 /fp:precise` optimizes without fast-math changes. clang-cl accepts
   the upstream variable-length arrays that Microsoft's C compiler rejects.
 - `/MT` links the C runtime statically. Both binaries depend only on
@@ -720,14 +715,12 @@ Windows SDK 10.0.26100.0. The MSBuild ClangCL toolset is not required.
 - `/DEBUG:NONE /INCREMENTAL:NO` avoids a PDB path and incremental link state.
   Neither DLL contains a `.pdb` reference or the builder's user-profile path.
 
-Copy `build-native/rnnoise-x64/rnnoise.dll` to this folder and the x86
-counterpart to `runtimes/win-x86/native/`. Copy upstream's unmodified
+Copy `build-native/rnnoise-x64/rnnoise.dll` to this folder. Copy upstream's unmodified
 `COPYING` beside each as `rnnoise.COPYING.txt`.
 
 SHA-256 and sizes as shipped then:
 
 - x64 DLL: `97C0940D963B549D5DC97F1A165AAD8A6EA4815BEA9774FF8004DFE265DE57F6`, 293,888 bytes.
-- x86 DLL: `48EF23974BDD824A805CEB6E55DAF4C8DB7D12C37C121C5793EC3F71FD527F82`, 254,976 bytes.
 - `rnnoise.COPYING.txt` (both): `E2F59FF41D9D03ADC3DCF3DEFF170F8C8CF4A6EB4A9B174762A7656D23200FFA`, 1,581 bytes, as git stores and checks it out (`.gitattributes` sets `eol=lf`); byte-identical to upstream's own `COPYING` blob `01ea4b1a`. A Windows checkout that converts it to CRLF reads 1,612 bytes and a different hash.
 
 There is no version function or embedded version string. The full source
@@ -753,9 +746,8 @@ samples. This confirms the classic model is unchanged for that input.
 
 To bump: place a clean checkout at the new full pin, read `Makefile.am`
 and `include/rnnoise.h` again, check whether weights now need a separate
-download (v0.2 and later do), rebuild both architectures, replace both DLLs
-and licences, update pin, recipe and hashes here, and run the RNNoise tests
-on both architectures. Compare model output deliberately before adopting a
+download (v0.2 and later do), rebuild x64, replace the DLL and licence,
+update pin, recipe and hashes here, and run the RNNoise tests. Compare model output deliberately before adopting a
 new model. A linker timestamp can change hashes on an otherwise equal rebuild.
 
 ### DeepFilterNet3 (deepfilter.dll, DeepFilterNet3_onnx.tar.gz) — built here from upstream
@@ -768,7 +760,7 @@ involved.** It is the candidate second PC-side receive noise reducer (#731). As
 of Sprint 48 Track G it is built, tested and benched but **nothing an operator
 can reach selects it**; RNNoise is still the only engine the app runs.
 
-Four files, identical layout in both architecture folders:
+Four files, in this folder:
 
 - `deepfilter.dll` — the C API library. Built as `df.dll` (the crate's library
   name is `df`) and **renamed**, because a two-letter DLL name is a collision
@@ -824,15 +816,13 @@ git checkout v0.5.6          # <-- the pinned tag; update this line AND the SHA 
 # dependency here (liquid, used by tract-linalg's code generator), so this
 # changes no shipped code. It is the only change to the tree:
 cargo update -p time --precise 0.3.36
-rustup target add i686-pc-windows-msvc     # once, for the x86 build
-for t in x86_64-pc-windows-msvc i686-pc-windows-msvc; do
+for t in x86_64-pc-windows-msvc; do
   RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=C:\\Users\\<you>\\.cargo=/cargo --remap-path-prefix=C:\\path\\to\\deepfilternet-build=/deepfilternet" \
   cargo rustc --profile release-lto --locked -p deep_filter --lib --crate-type cdylib \
               --no-default-features --features capi --target $t
 done
-# Copy target/x86_64-pc-windows-msvc/release-lto/df.dll here AS deepfilter.dll,
-# and target/i686-pc-windows-msvc/release-lto/df.dll to ../../win-x86/native/ the same way.
-# Copy models/DeepFilterNet3_onnx.tar.gz, LICENSE-MIT and LICENSE-APACHE beside each.
+# Copy target/x86_64-pc-windows-msvc/release-lto/df.dll here AS deepfilter.dll.
+# Copy models/DeepFilterNet3_onnx.tar.gz, LICENSE-MIT and LICENSE-APACHE beside it.
 ```
 
 Why each flag:
@@ -859,8 +849,7 @@ Why each flag:
 **Record of what is shipped** (SHA-256):
 
 - `deepfilter.dll` x64: `4305FDE2109F60002E02DF3FEFC11F1E20FA99195E29FD2BD06940B45D54D51F`, 12,769,280 bytes
-- `deepfilter.dll` x86: `12278781334765ECF08A0F3530F24DDFE76D0513BD941DB84EDC94D4F2E7AA54`, 10,491,904 bytes
-- `DeepFilterNet3_onnx.tar.gz` (both folders): `C94D91F70911001C946E0FABB4AA9ADC37045F45A03B56008CB0C8244CB63616`, 7,983,136 bytes
+- `DeepFilterNet3_onnx.tar.gz`: `C94D91F70911001C946E0FABB4AA9ADC37045F45A03B56008CB0C8244CB63616`, 7,983,136 bytes
 - `deepfilter.LICENSE-MIT.txt`: `24E6BB09C928AF8D8E56268082F87413247CE36B39DD5D33ADD2F9893968065E`
   with LF line endings, as upstream's git stores it
 - `deepfilter.LICENSE-APACHE.txt`: `1EAEE808C5FB6B4E895BA30425285A5CDC5DD25BBA2CD230F264C2200C331AEC`
@@ -905,8 +894,8 @@ a public release.**
 
 **To bump it:** check out the new tag, record its full SHA here, re-read
 `libDF/src/capi.rs` against the binding list above (the signatures moved
-between this tag and `main`), rebuild both targets with the recipe, replace all
-four files in BOTH folders, update every hash in this section and
+between this tag and `main`), rebuild with the recipe, replace all
+four files here, update every hash in this section and
 `DeepFilterNet3Engine.ModelSha256`, and run `DeepFilterNet3EngineTests`.
 
 ### libspecbleach (specbleach.dll) — NR4, built here from vendored source
@@ -929,7 +918,7 @@ traces the version it finds and does not refuse a different one, and the
 parameter block carries a size check (below) that makes an incompatible layout
 fail safely rather than read the wrong memory.
 
-Three files, identical layout in both architecture folders:
+Three files, in this folder:
 
 - `specbleach.dll`, the library. CMake's `OUTPUT_NAME` is `specbleach`, so MSVC
   produces this name; it is not renamed.
@@ -966,7 +955,7 @@ Studio (4.3.1-msvc1), from PowerShell:
 ```powershell
 $cm  = 'C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 $src = '<repo>\third_party\libspecbleach'          # the vendored tree; build OUT of it
-foreach ($pair in @(@('x64','x64'), @('Win32','x86'))) {
+foreach ($pair in @(@('x64','x64'))) {
   $bld = "<a folder outside the repo>\build-jjflex-$($pair[1])"
   & $cm --fresh -S $src -B $bld -G "Visual Studio 18 2026" -A $pair[0] `
      -DBUILD_SHARED_LIBS=ON -DENABLE_AVX=OFF -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF `
@@ -974,9 +963,8 @@ foreach ($pair in @(@('x64','x64'), @('Win32','x86'))) {
      "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" "-DCMAKE_C_FLAGS_INIT=/experimental:c11atomics"
   & $cm --build $bld --config Release
 }
-# Copy build-jjflex-x64\Release\specbleach.dll here, and build-jjflex-x86\Release\specbleach.dll
-# to ..\..\win-x86\native\. Copy LICENSE and thirdparty\pffft\LICENSE.txt from the vendored
-# tree beside each, as LICENSE-libspecbleach.txt and LICENSE-libspecbleach-pffft.txt.
+# Copy build-jjflex-x64\Release\specbleach.dll here. Copy LICENSE and thirdparty\pffft\LICENSE.txt
+# from the vendored tree beside it, as LICENSE-libspecbleach.txt and LICENSE-libspecbleach-pffft.txt.
 ```
 
 No source file was changed; every adjustment is a flag on the command line.
@@ -1011,11 +999,9 @@ Why each one:
 
 - `specbleach.dll` x64: machine `8664`, SHA-256
   `E8D4831D667D27C358B70437258FEB5DCD115C2D97A34052BD1D37E9723BFB68`, 267,264 bytes
-- `specbleach.dll` x86: machine `14C`, SHA-256
-  `4409D2C1FA0E8F69F707F52425CBF2BFB33DAC8B60D2E01BA342EBFFE2E3CC86`, 222,208 bytes
-- `LICENSE-libspecbleach.txt` (both folders):
+- `LICENSE-libspecbleach.txt`:
   `20C17D8B8C48A600800DFD14F95D5CB9FF47066A9641DDEAB48DC54AEC96E331`, LF line endings
-- `LICENSE-libspecbleach-pffft.txt` (both folders):
+- `LICENSE-libspecbleach-pffft.txt`:
   `6C99FCE38C991FF104307ECEBE20FF014B5E1F5D9E3426DA292DA8417C7A78CD`, LF line endings
 
 Both DLLs export the 25 functions of `include/specbleach_denoiser.h` and
@@ -1032,19 +1018,17 @@ exactly at the tag.
 
 **The parameter block is the dangerous part of the binding, and it is
 guarded.** `SpecbleachDenoiserParameters` mixes four-byte enums, floats,
-one-byte C `bool`s and a pointer, so its size differs by architecture: 88 bytes
-on x64 (the pointer at offset 64) and 76 on x86 (the pointer at 60).
+one-byte C `bool`s and a pointer, so its size depends on the architecture: 88 bytes
+on x64 (the pointer at offset 64). (A 32-bit build, retired in 4.3, laid it out in 76.)
 `specbleach_denoiser_load_parameters` takes the caller's size and refuses any
 other with `false`; the engine treats that `false` as a hard failure.
-`SpecbleachEngineTests` pins the layout field by field, by value, on both
-architectures.
+`SpecbleachEngineTests` pins the layout field by field, by value.
 
 **To bump it:** take the new tag into `third_party/libspecbleach/` as
 `VENDORED-libspecbleach.md` describes, re-read `include/specbleach_denoiser.h`
 against the binding (field order of the parameter block above all), rebuild
-both architectures with the recipe, replace all three files in BOTH folders,
-update every hash and the SHA here, and run `SpecbleachEngineTests` on x64 and
-x86.
+with the recipe, replace all three files here, update every hash and the SHA
+here, and run `SpecbleachEngineTests`.
 
 ## Where the build trees live
 
@@ -1067,10 +1051,10 @@ submodule cannot.
 
 ## Prebuilt binaries
 
-FLAC: `libFLAC.dll` for x64 and x86 comes from Xiph's `flac-1.5.0-win.zip`,
+FLAC: `libFLAC.dll` (x64; the x86 copy left with 4.3) comes from Xiph's `flac-1.5.0-win.zip`,
 SHA-256 `53f1500f0d6e7c61379d7fee50d4a9f7f504c650009506d9ba015530d76c0dde`.
-The binaries have no Windows version resource; both embed `reference libFLAC 1.5.0`.
-The New BSD licence is shipped beside each DLL as `libFLAC.COPYING.Xiph.txt`.
+The binary has no Windows version resource; it embeds `reference libFLAC 1.5.0`.
+The New BSD licence is shipped beside the DLL as `libFLAC.COPYING.Xiph.txt`.
 Only the library DLL is shipped; the zip's command-line tools are not.
 
 - Opus: https://opus-codec.org/downloads/ — or vcpkg, whose port tracks 1.6.1.

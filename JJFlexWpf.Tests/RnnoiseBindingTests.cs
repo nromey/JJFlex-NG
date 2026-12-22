@@ -17,7 +17,7 @@ public sealed class RnnoiseBindingTests
 {
     public RnnoiseBindingTests() => NoiseReductionPerChannelTests.AssertWindowless();
     private static string RepoLibrary() => Path.Combine(RepoPaths.RequireRoot(), "runtimes",
-        Environment.Is64BitProcess ? "win-x64" : "win-x86", "native", "rnnoise.dll");
+        "win-x64", "native", "rnnoise.dll");
 
     [Fact]
     public void Default_path_loads_our_architecture_and_exact_repository_binary()
@@ -25,7 +25,7 @@ public sealed class RnnoiseBindingTests
         string path = RnnoiseEngine.DefaultLibraryPath();
         using var stream = File.OpenRead(path);
         using var pe = new PEReader(stream);
-        Assert.Equal(Environment.Is64BitProcess ? Machine.Amd64 : Machine.I386, pe.PEHeaders.CoffHeader.Machine);
+        Assert.Equal(Machine.Amd64, pe.PEHeaders.CoffHeader.Machine);
         Assert.Equal(SHA256.HashData(File.ReadAllBytes(RepoLibrary())), SHA256.HashData(File.ReadAllBytes(path)));
         using var engine = new RnnoiseEngine();
         Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);
@@ -46,8 +46,8 @@ public sealed class RnnoiseBindingTests
     [Fact]
     public void Wrong_architecture_gives_InitFailed_and_explains_the_load_failure()
     {
-        string path = Path.Combine(RepoPaths.RequireRoot(), "runtimes",
-            Environment.Is64BitProcess ? "win-x86" : "win-x64", "native", "rnnoise.dll");
+        using var wrong = new WrongArchitectureDll(RepoLibrary());
+        string path = wrong.Path;
         using var engine = new RnnoiseEngine(libraryPath: path);
         Assert.False(engine.IsAvailable);
         Assert.Equal(Unavailability.InitFailed, engine.Unavailability);
@@ -67,14 +67,13 @@ public sealed class RnnoiseBindingTests
             RnnoiseEngine.LibraryLocator = _ => path;
             var entry = new DenoiseEngineCatalog().Find("rnnoise")!;
             using (var stream = File.OpenRead(path)) using (var pe = new PEReader(stream)) {
-                Assert.Equal(Environment.Is64BitProcess ? Machine.Amd64 : Machine.I386, pe.PEHeaders.CoffHeader.Machine);
+                Assert.Equal(Machine.Amd64, pe.PEHeaders.CoffHeader.Machine);
             }
             Assert.Equal(Unavailability.None, entry.Availability());
             File.Delete(path); // probe kept no loaded handle
             Assert.Equal(Unavailability.LibraryMissing, entry.Availability());
-            string wrong = Path.Combine(RepoPaths.RequireRoot(), "runtimes",
-                Environment.Is64BitProcess ? "win-x86" : "win-x64", "native", "rnnoise.dll");
-            RnnoiseEngine.LibraryLocator = _ => wrong;
+            using var wrong = new WrongArchitectureDll(RepoLibrary());
+            RnnoiseEngine.LibraryLocator = _ => wrong.Path;
             Assert.Equal(Unavailability.InitFailed, entry.Availability());
         }
         finally { RnnoiseEngine.LibraryLocator = previous; if (File.Exists(path)) File.Delete(path); }

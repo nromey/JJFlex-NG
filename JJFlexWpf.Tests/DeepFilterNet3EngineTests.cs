@@ -28,7 +28,7 @@ public sealed class DeepFilterNet3EngineTests
 {
     private static string NativeDir()
     {
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         return Path.Combine(RepoPaths.RequireRoot(), "runtimes", $"win-{arch}", "native");
     }
 
@@ -120,13 +120,10 @@ public sealed class DeepFilterNet3EngineTests
     public void TheCommittedModelIsThePinnedFile()
     {
         NoiseReductionPerChannelTests.AssertWindowless();
-        foreach (string arch in new[] { "x64", "x86" })
-        {
-            string model = Path.Combine(RepoPaths.RequireRoot(), "runtimes", $"win-{arch}", "native", DeepFilterNet3Engine.ModelFileName);
-            using var fs = File.OpenRead(model);
-            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
-            Assert.Equal(DeepFilterNet3Engine.ModelSha256, hash, ignoreCase: true);
-        }
+        string model = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-x64", "native", DeepFilterNet3Engine.ModelFileName);
+        using var fs = File.OpenRead(model);
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(fs));
+        Assert.Equal(DeepFilterNet3Engine.ModelSha256, hash, ignoreCase: true);
     }
 
     [Fact]

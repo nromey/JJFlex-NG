@@ -139,16 +139,21 @@ namespace JJFlexWpf
         /// <summary>
         /// Where the app's copy of the helper lives. Set by
         /// <c>NativeLoader.Initialize</c>; when unset, or when it answers
-        /// nothing, the default is <c>runtimes\win-{arch}\native</c> under the
+        /// nothing, the default is <c>runtimes\win-x64\native</c> under the
         /// app base directory. No app-directory fallback.
         /// </summary>
         public static Func<string?>? HelperLocator { get; set; }
 
-        public static string DefaultHelperPath() => Path.Combine(AppContext.BaseDirectory, "runtimes",
-            "win-" + (Environment.Is64BitProcess ? "x64" : "x86"), "native", HelperFileName);
+        public static string DefaultHelperPath() => Radios.NativeRuntimeFolder.AppFile(HelperFileName);
 
-        internal static string LocateHelper()
+        /// <summary>
+        /// The helper to start, or null in a 32-bit process: JJ Flexible ships the
+        /// 64-bit helper only (#1260), and <see cref="Radios.NativeRuntimeFolder.ProcessCanLoad"/>
+        /// says so in the trace. A null reads as the helper missing.
+        /// </summary>
+        internal static string? LocateHelper()
         {
+            if (!Radios.NativeRuntimeFolder.ProcessCanLoad("WdspHelperEngine")) return null;
             try
             {
                 string? fromLoader = HelperLocator?.Invoke();

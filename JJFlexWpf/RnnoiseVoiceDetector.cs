@@ -132,10 +132,9 @@ namespace JJFlexWpf
         // No locator hook yet: nothing in the app constructs a detector (#873). When
         // something does, wire one from NativeLoader the way RnnoiseEngine's is.
         internal static string LocateLibrary() => DefaultLibraryPath();
-        public static string DefaultLibraryPath() => Path.Combine(AppContext.BaseDirectory, "runtimes",
-            Environment.Is64BitProcess ? "win-x64" : "win-x86", "native", LibraryFileName);
+        public static string DefaultLibraryPath() => Radios.NativeRuntimeFolder.AppFile(LibraryFileName);
 
-        /// <summary>Our own entry points (native/rnvad011/rnvad011.c): plain C, cdecl even on x86.</summary>
+        /// <summary>Our own entry points (native/rnvad011/rnvad011.c): plain C, cdecl.</summary>
         private sealed class Api
         {
             [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

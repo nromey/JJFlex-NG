@@ -77,7 +77,7 @@ Namespace My
             ' line of the process.
             JJTrace.Tracing.DetachDefaultListener()
 
-            ' Initialize native library resolver FIRST (enables x86/x64 DLL loading)
+            ' Initialize native library resolver FIRST (the runtimes\win-x64\native DLLs)
             NativeLoader.Initialize()
             Radios.ComputerRecorder.Install(New Radios.ComputerFlacRecorder(
                 Function(path) JJFlexWpf.RecordingPlayer.Play(path),

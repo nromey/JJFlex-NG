@@ -1582,7 +1582,26 @@ public partial class CheckYourAudioDialog
         private readonly DispatcherTimer _watcher;
 
         private Phase _phase = Phase.Idle;
-        private DateTime _keyedAt;
+
+        /// <summary>
+        /// When the check keyed, on <see cref="KeyedClockMs"/> (#1271, repair
+        /// round 2). It was <see cref="DateTime.UtcNow"/>, which counts sleep
+        /// but which the operator or the time service can set back, stretching
+        /// a recording check's two-minute stop.
+        /// </summary>
+        private long _keyedAtMs;
+
+        /// <summary>
+        /// The clock the check's own limits read: a recording check's stop at
+        /// <see cref="FlexBase.SliceRecordBufferSeconds"/> and its minute
+        /// reminders. Monotonic and counting time asleep, so the watcher's
+        /// first tick after a wake ends a recording check that slept past its
+        /// stop. Replaced by tests.
+        /// </summary>
+        internal static Func<long> KeyedClockMs { get; set; } = SleepInclusiveClock.NowMs;
+
+        /// <summary>How long the check has been keyed, in seconds, by <see cref="KeyedClockMs"/>.</summary>
+        private double KeyedSeconds => (KeyedClockMs() - _keyedAtMs) / 1000.0;
 
         /// <summary>
         /// The transmission this check keyed, taken the moment it keyed: the
@@ -2195,7 +2214,7 @@ public partial class CheckYourAudioDialog
             }
             SayConfirmation();
 
-            _keyedAt = DateTime.UtcNow;
+            _keyedAtMs = KeyedClockMs();
             // Which transmission is the check's (7i-2): taken with no await since
             // KeyForCheck, so nothing can have keyed in between (repair round
             // three moved the taking above the wait for the key's own answer).
@@ -2537,7 +2556,7 @@ public partial class CheckYourAudioDialog
                 return;
             }
 
-            var elapsed = (DateTime.UtcNow - _keyedAt).TotalSeconds;
+            var elapsed = KeyedSeconds;
 
             if (Records && elapsed >= FlexBase.SliceRecordBufferSeconds)
             {

@@ -90,8 +90,8 @@ namespace Radios.Tests
             // A body extractor that returned the wrong span would pass every
             // DoesNotContain above for free. Prove it finds what is there.
             string callback = MethodBody(Keys(), "private static IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)");
-            Assert.Contains("_watch.NoteDown(now)", callback);
-            Assert.Contains("_watch.NoteUp(now)", callback);
+            Assert.Contains("_watch.NoteDown(WatchClockMs())", callback);   // the watch's own clock (#1271)
+            Assert.Contains("_watch.NoteUp(WatchClockMs())", callback);
             Assert.DoesNotContain("HandOffHold", callback);
 
             string kill = MethodBody(Controller(), "public void KillTransmitNow(string source, string? spokenOutcome, string? subject)");

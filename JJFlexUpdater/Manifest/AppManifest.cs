@@ -40,7 +40,7 @@ public sealed class AppManifestEntry
     [JsonPropertyName("published_at")]
     public DateTimeOffset? PublishedAt { get; set; }
 
-    /// <summary>"win-x64" / "win-x86".</summary>
+    /// <summary>"win-x64", the only platform shipped since 4.3.</summary>
     [JsonPropertyName("platform")]
     public string Platform { get; set; } = string.Empty;
 

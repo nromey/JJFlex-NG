@@ -33,7 +33,7 @@ namespace JJPortaudio
     /// The struct layout mirrors include/pa_win_wasapi.h at the pinned
     /// commit exactly: five 32-bit fields, two pointers, three 32-bit enums,
     /// and the four-field PaWasapiStreamPassthrough added in 19.8.0. Natural
-    /// alignment matches the C compiler on both x64 and x86, and the
+    /// alignment matches the C compiler on x64, and the
     /// version-checked <c>size</c> field means a mismatch would be rejected
     /// by PortAudio rather than silently misread.
     /// </summary>

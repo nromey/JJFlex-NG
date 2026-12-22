@@ -14,9 +14,8 @@ namespace Radios.Speech
     // compile time:
     //
     //  - Calling convention is __cdecl (PRISM_CALL). On x64 Windows there is
-    //    one native convention so the attribute is cosmetic there, but JJ
-    //    Flexible also ships x86, where cdecl vs stdcall is the difference
-    //    between working and corrupting the stack.
+    //    one native convention, so the attribute is cosmetic; it stays so the
+    //    declaration says what the header says.
     //  - `const char*` IN parameters marshal as UTF-8.
     //  - `const char*` RETURN values are owned by Prism and must NOT be freed,
     //    so they come back as IntPtr and are read with PtrToStringUTF8.
@@ -123,9 +122,9 @@ namespace Radios.Speech
 
     internal static class PrismNative
     {
-        // Resolved by NativeLoader's DllImportResolver to the per-architecture
-        // copy under runtimes/win-{x64,x86}/native/, the same way portaudio and
-        // libopus are resolved.
+        // Resolved by NativeLoader's DllImportResolver to the copy under
+        // runtimes/win-x64/native/, the same way portaudio and libopus are
+        // resolved.
         private const string Lib = "prism";
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

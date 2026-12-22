@@ -360,20 +360,18 @@ namespace JJFlexWpf
         internal static Unavailability ProbeAt(string library)
             => File.Exists(library) ? Unavailability.None : Unavailability.LibraryMissing;
 
-        /// <summary><c>runtimes\win-{arch}\native\specbleach.dll</c> under the app base directory.</summary>
+        /// <summary><c>runtimes\win-x64\native\specbleach.dll</c> under the app base directory.</summary>
         public static string DefaultLibraryPath() => Path.Combine(NativeRuntimeFolder(), LibraryFileName);
 
         /// <summary>
-        /// <c>runtimes\win-{arch}\native</c> under the app base directory, for
-        /// the running process's architecture. The same composition as
-        /// <c>DeepFilterNet3Engine.DefaultLibraryPath</c>, which this track may
-        /// not edit; the two belong in one shared helper (reported, Sprint 49
-        /// Track C), and until then this is the copy that says so.
+        /// <c>runtimes\win-x64\native</c> under the app base directory: the
+        /// shared <see cref="Radios.NativeRuntimeFolder"/>, which every engine's
+        /// default path now composes from (the one helper Sprint 49 Track C
+        /// asked for).
         /// </summary>
-        internal static string NativeRuntimeFolder()
-            => Path.Combine(AppContext.BaseDirectory, "runtimes", Environment.Is64BitProcess ? "win-x64" : "win-x86", "native");
+        internal static string NativeRuntimeFolder() => Radios.NativeRuntimeFolder.App;
 
-        /// <summary>The block's size as this binding lays it out: 88 bytes on x64, 76 on x86.</summary>
+        /// <summary>The block's size as this binding lays it out: 88 bytes on x64.</summary>
         internal static readonly uint ParametersSize = (uint)Marshal.SizeOf<SpecbleachDenoiserParameters>();
 
         /// <summary>
@@ -525,7 +523,7 @@ namespace JJFlexWpf
         /// The C API at tag v0.4.1, bound by name from one loaded handle.
         /// Signatures from <c>include/specbleach_denoiser.h</c> and
         /// <c>include/specbleach_version.h</c> at that tag; plain C functions,
-        /// which are cdecl on x86. Every argument is blittable. A C
+        /// cdecl. Every argument is blittable. A C
         /// <c>bool</c> comes back as one byte, read as <see cref="byte"/>.
         /// </summary>
         private sealed class Api
@@ -615,9 +613,8 @@ namespace JJFlexWpf
     /// at tag v0.4.1, field for field in the header's order. Enums are four
     /// bytes, a C <c>bool</c> is ONE byte (so <see cref="byte"/>, which also
     /// keeps the struct blittable), and the curve pointer is pointer-sized,
-    /// so the layout differs by architecture: 88 bytes with the pointer at 64
-    /// on x64, 76 with it at 60 on x86. <c>SpecbleachEngineTests</c> pins the
-    /// offsets and every default by value on both.
+    /// so the layout is 88 bytes with the pointer at 64 on x64.
+    /// <c>SpecbleachEngineTests</c> pins the offsets and every default by value.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct SpecbleachDenoiserParameters

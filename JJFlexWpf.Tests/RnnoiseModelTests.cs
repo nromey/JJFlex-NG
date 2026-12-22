@@ -23,10 +23,10 @@ public sealed class RnnoiseModelTests
 {
     public RnnoiseModelTests() => NoiseReductionPerChannelTests.AssertWindowless();
 
-    private static string Arch(bool other = false) => Environment.Is64BitProcess ^ other ? "win-x64" : "win-x86";
-    private static string NativeFolder(bool other = false) => Path.Combine(RepoPaths.RequireRoot(), "runtimes", Arch(other), "native");
-    /// <summary>The repository's copy of a model's library, either architecture.</summary>
-    private static string RepoLibrary(string model, bool other = false) => Path.Combine(NativeFolder(other), RnnoiseModels.LibraryFileName(model));
+    // 64-bit only since 4.3 (#1260): one folder.
+    private static string NativeFolder() => Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-x64", "native");
+    /// <summary>The repository's copy of a model's library.</summary>
+    private static string RepoLibrary(string model) => Path.Combine(NativeFolder(), RnnoiseModels.LibraryFileName(model));
 
     /// <summary>The copy the engine loads (the test output's runtimes folder), which must be the repository's, byte for byte.</summary>
     private static string Library(string model)
@@ -189,15 +189,15 @@ public sealed class RnnoiseModelTests
     [Fact]
     public void No_rnnoise_export_outside_rnnoise_dll_and_every_file_is_its_folders_architecture()
     {
-        foreach (bool other in new[] { false, true })
+        foreach (bool _ in new[] { false })   // one architecture since 4.3 (#1260); the loop keeps the shape
         {
-            var expected = (Environment.Is64BitProcess ^ other) ? Machine.Amd64 : Machine.I386;
+            var expected = Machine.Amd64;
             var all = new List<string>();
             foreach (string model in RnnoiseModels.All)
             {
-                var (machine, exports) = Read(RepoLibrary(model, other));
+                var (machine, exports) = Read(RepoLibrary(model));
                 Assert.Equal(expected, machine);
-                Assert.NotEqual(expected == Machine.Amd64 ? Machine.I386 : Machine.Amd64, machine); // the wrong machine fails
+                Assert.NotEqual(Machine.I386, machine); // the wrong machine fails
                 if (model != RnnoiseModels.Newest)
                     Assert.DoesNotContain(exports, e => e.StartsWith("rnnoise_", StringComparison.Ordinal));
                 else

@@ -9,14 +9,14 @@ This guide walks you through installing JJ Flexible Radio Access and connecting 
 
 ## System Requirements
 
-- Windows 10 or later (64-bit recommended, 32-bit supported)
-- The .NET 10 runtime (the installer will prompt you to install it if you don't already have it)
+- WORDING PLACEHOLDER: JJ Flexible needs 64-bit Windows 10 or 11; 32-bit Windows is no longer supported (from 4.3).
+- WORDING PLACEHOLDER: no separate .NET install is needed, because the installer carries everything the app runs on. (The line here said the installer prompts for the .NET runtime, which has not been true since 4.2.0 shipped self-contained.)
 - A FlexRadio FLEX-6000, FLEX-8000 series, or Flex Aurora  transceiver
 - Your radio and computer on the same local network, or a SmartLink account which is attached to a physical radio for remote operation
 
 ## Installation
 
-1. Run the installer. It's named for the version you downloaded — `Setup JJFlex_4.2.0_x64.exe` for 64-bit Windows, or `Setup JJFlex_4.2.0_x86.exe` for 32-bit systems.
+1. Run the installer. It's named for the version you downloaded — `Setup JJFlex_4.2.0_x64.exe`.
 2. Follow the prompts. The default install location is fine for most people.
 3. Launch JJ Flexible Radio Access from the Start menu or the desktop shortcut. When the application starts up, you'll hear "Welcome to JJ Flexible Radio Access" spoken.
 

@@ -196,7 +196,7 @@ public sealed class RnnoiseModelSettingTests
     {
         string folder = Path.Combine(Path.GetTempPath(), "jjflex-49s-models-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        string native = Path.Combine(RepoPaths.RequireRoot(), "runtimes", Environment.Is64BitProcess ? "win-x64" : "win-x86", "native");
+        string native = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-x64", "native");
         File.Copy(Path.Combine(native, RnnoiseEngine.LibraryFileName), Path.Combine(folder, RnnoiseEngine.LibraryFileName));
         File.Copy(Path.Combine(native, RnnoiseVoiceDetector.LibraryFileName), Path.Combine(folder, RnnoiseVoiceDetector.LibraryFileName));
         var previous = RnnoiseEngine.LibraryLocator;
@@ -258,7 +258,7 @@ public sealed class RnnoiseModelSettingTests
     {
         string folder = Path.Combine(Path.GetTempPath(), "jjflex-49s-fav-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        string native = Path.Combine(RepoPaths.RequireRoot(), "runtimes", Environment.Is64BitProcess ? "win-x64" : "win-x86", "native");
+        string native = Path.Combine(RepoPaths.RequireRoot(), "runtimes", "win-x64", "native");
         File.Copy(Path.Combine(native, RnnoiseEngine.LibraryFileName), Path.Combine(folder, RnnoiseEngine.LibraryFileName));
         File.Copy(Path.Combine(native, RnnoiseVoiceDetector.LibraryFileName), Path.Combine(folder, RnnoiseVoiceDetector.LibraryFileName));
         var previous = RnnoiseEngine.LibraryLocator;

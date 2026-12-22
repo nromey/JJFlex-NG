@@ -6,18 +6,32 @@
   -->
 
   <PropertyGroup>
-    <!-- .NET 8 analysis level with recommended rules enabled -->
-    <AnalysisLevel>8.0-recommended</AnalysisLevel>
+    <!-- .NET 11 analysis level with recommended rules enabled (8.0 until 4.3, #1271) -->
+    <AnalysisLevel>11.0-recommended</AnalysisLevel>
 
     <!-- NuGet dependency auditing at build time -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditLevel>low</NuGetAuditLevel>
     <NuGetAuditMode>all</NuGetAuditMode>
 
-    <!-- Suppress known-harmless noisy warnings:
-         NU1903: DotNetZip vulnerability advisory (replacing with System.IO.Compression)
-         MSB3277: System.Drawing.Common 6.0 vs 8.0 version conflict in FlexLib vendor code -->
-    <NoWarn>$(NoWarn);NU1903;MSB3277</NoWarn>
+    <!-- No NoWarn here since 4.3 (#1271). NU1903 silenced DotNetZip's
+         advisory, and DotNetZip is gone; MSB3277 silenced a
+         System.Drawing.Common 6.0 conflict that arrived through FlexLib's
+         QRCoder, which left with MIGRATION.md item 36. Measured 2026-12-21
+         with both removed: neither fires in a clean Debug x64 build of the
+         solution, the app and Radios.Tests. A suppression here hides an
+         advisory from every project, so add one only with its reason.
+
+         SIDE EFFECT, measured the same day: the Visual Basic SDK hides its
+         implicit-conversion warnings (41999, 42016 to 42022, 42032, 42036)
+         only when NoWarn is EMPTY when its props run. This line made it
+         non-empty, so from the day it was written the VB app showed them:
+         105 in that build (BC42016 79, BC42018 6, BC42017, BC42019 and
+         BC42021 5 each, BC42020 3, BC42022 2). With the line gone the SDK's
+         default hides them again. Reported for a ruling (#1271); to show
+         them, set a non-empty NoWarn for .vbproj projects here. Never a
+         bare semicolon: vbc reads an empty /nowarn list as "hide every
+         warning". -->
 
     <!--
       Task #135: XML documentation files do not ship.
@@ -47,7 +61,7 @@
 
   <!-- SonarAnalyzer for VB.NET projects -->
   <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.vbproj'">
-    <PackageReference Include="SonarAnalyzer.VisualBasic" Version="10.32.0.713">
+    <PackageReference Include="SonarAnalyzer.VisualBasic" Version="10.38.0.16364">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
@@ -55,7 +69,7 @@
 
   <!-- SonarAnalyzer + Roslynator + Meziantou for C# projects -->
   <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
-    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.32.0.713">
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>

@@ -13,7 +13,9 @@
 ;   MYEXE        executable base name — "jjflexible" (so "$INSTDIR\MYEXE.exe").
 ;   MYVER        4-part version
 ;   MYOUTDIR     build output directory to package
-;   MYPROGFILES  $PROGRAMFILES64 or $PROGRAMFILES
+;
+; 64-bit only (#1260): the default directory is always $PROGRAMFILES64, and
+; .onInit refuses to run on 32-bit Windows before anything is shown.
 
 ;--------------------------------
 
@@ -22,8 +24,8 @@ Name "MYPGM"
 ; The file to write (version appended via MYVER)
 OutFile "Setup MYPGM_MYVER.exe"
 
-; The default installation directory (architecture-specific Program Files)
-InstallDir "MYPROGFILES\MYPGM"
+; The default installation directory (64-bit Program Files)
+InstallDir "$PROGRAMFILES64\MYPGM"
 
 ; Registry key to check for directory (so if you install again, it will 
 ; overwrite the old one automatically)
@@ -46,8 +48,17 @@ VIAddVersionKey /LANG=1033 "ProductName" "JJ Flexible Radio Access"
 VIAddVersionKey /LANG=1033 "FileDescription" "JJ Flexible Radio Access installer"
 
 
+; RunningX64 comes from NSIS's own x64.nsh.
+!include "x64.nsh"
+
 ; Get a welcome message
 Function .onInit
+; Refuse 32-bit Windows first, plainly, before the welcome: JJ Flexible ships
+; 64-bit only from 4.3 (#1260). /SD IDOK lets a silent install end the same way.
+${IfNot} ${RunningX64}
+  MessageBox MB_OK|MB_ICONSTOP "WORDING PLACEHOLDER: say that this version of JJ Flexible Radio Access needs 64-bit Windows 10 or 11 and cannot be installed on this 32-bit Windows, name the last version that had a 32-bit installer and where to get it, and say that nothing was installed." /SD IDOK
+  Abort
+${EndIf}
 MessageBox MB_OK "\
 Welcome to JJ Flexible Radio Access, an amateur radio monitoring/control program by Jim Shaffer, KE5AL (SK) and Noel Romey K5NER.$\r\
 With assistance from Anthropic's Claude and ChatGPT's Codex.$\r\

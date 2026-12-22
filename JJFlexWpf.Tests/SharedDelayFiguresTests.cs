@@ -41,7 +41,7 @@ public sealed class SharedDelayFiguresTests
 
         foreach (string model in RnnoiseModels.All)
             Measure(figures, "Neural", "rnnoise", model, () => new RnnoiseEngine(model: model), speech);
-        string arch = Environment.Is64BitProcess ? "x64" : "x86";
+        string arch = "x64";
         string native = Path.Combine(RepoPaths.RequireRoot(), "runtimes", $"win-{arch}", "native");
         Measure(figures, "Neural", "deepfilternet3", "", () => new DeepFilterNet3Engine(libraryPath: Path.Combine(native, DeepFilterNet3Engine.LibraryFileName)), speech);
         Measure(figures, "Spectral", "nr4", "", () => new SpecbleachEngine(libraryPath: Path.Combine(native, SpecbleachEngine.LibraryFileName)), speech);
