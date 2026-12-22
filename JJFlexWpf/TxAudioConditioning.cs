@@ -786,11 +786,14 @@ namespace JJFlexWpf
         /// Phase 2 repair 1 (B3): the timing of a lever WDSP's expander shares
         /// (the threshold and how it is worked out, attack, hold, release, the
         /// side-chain corners). The JJ expander takes them live while keyed (S15),
-        /// but WDSP's takes its settings only at the unkey, because every one of
-        /// its setters restarts its detector and would duck a word; so while
+        /// but WDSP's takes its settings only at the unkey: with WDSP 2.11 every
+        /// one of its setters restarted its detector and would duck a word, and
+        /// the corners (and the side-chain filter) move its delay, so they need a
+        /// new bank, which is adopted only unkeyed. So while
         /// WDSP's mode is chosen or still in force and the key is down, a change
         /// that would have been "now" is truthfully "at the unkey". Nothing is
-        /// sent to the helper early to make "now" true.
+        /// sent to the helper early to make "now" true. (WDSP 2.2.0's setters
+        /// no longer restart the stage; the timing here was not changed with it.)
         /// </summary>
         internal static TxChangeResult WdspHolds(bool shared, TxChangeResult result)
         {
@@ -2144,10 +2147,18 @@ namespace JJFlexWpf
     /// bank (the first build, or a rebuild for a setting that changes the
     /// delay). The mode comes into force only once its bank is built, so the
     /// expander never goes missing while the helper starts.</para>
-    /// <para><b>Its levers reach it at the unkey.</b> Every one of WDSP's
-    /// setters for this stage rebuilds its curves and restarts its detector,
-    /// which closes it until it re-attacks: a change mid-word would duck the
-    /// word. So settings are pushed by the policy tick while unkeyed only.</para>
+    /// <para><b>Its levers reach it at the unkey.</b> In WDSP 2.11 every one
+    /// of the setters for this stage rebuilt its curves and restarted its
+    /// detector, which closed it until it re-attacked: a change mid-word would
+    /// duck the word. So settings are pushed by the policy tick while unkeyed
+    /// only. WDSP 2.2.0's setters change only what they set, so that reason is
+    /// gone for the threshold, depth and times; the timing was kept as it was
+    /// (a change of it is a decision, not a port).</para>
+    /// <para><b>The corners move its delay</b> (WDSP 2.2.0): the audio is held
+    /// back by the side-channel filter's own delay at the centre of its band,
+    /// 40 samples at the default corners and up to 201 over the range offered,
+    /// where 2.11 held it 16 whatever the corners. So a new corner needs a new
+    /// channel, like the filter's switch; the helper refuses it on an open one.</para>
     /// <para><b>Unavailable is not hidden.</b> When the helper cannot run it,
     /// its bank passes the microphone through unprocessed at the same delay,
     /// and the choice is kept; the operator is told once per failure.</para>
@@ -2213,14 +2224,19 @@ namespace JJFlexWpf
             ourThresholdDb - OurToneBiasDb + (sideFilter ? 0.0 : DetectorOffsetDb);
 
         // The settings that move the audio in time: a change of one needs a new channel.
-        private static readonly string[] LatencySettings = { "side_filter", "audio_delay" };
+        // The two corners are among them since WDSP 2.2.0 (see the remarks above).
+        // Internal for the test that holds it to what a real helper marks so.
+        internal static readonly string[] LatencySettings = { "side_filter", "low_cut_hz", "high_cut_hz", "audio_delay" };
 
         /// <summary>
         /// The helper's settings for a gate setup and the threshold in force (on
         /// our scale). The JJ mode's attack, hold and release, side-chain filter
         /// and corners carry across; the depth is the WDSP mode's own; the
-        /// hysteresis is ours (3 dB); WDSP's audio delay stays off, because it
-        /// acts after the gain is decided and so is not look-ahead.
+        /// hysteresis is ours (3 dB); WDSP's audio delay stays off. (In WDSP
+        /// 2.11 it acted after the gain was decided and so was not look-ahead.
+        /// In 2.2.0 part of it is: up to the attack time plus twice the
+        /// detector's time constant holds the audio back before the gate.
+        /// Nothing here uses that yet.)
         /// </summary>
         internal static Dictionary<string, EngineSettingValue> ValuesFor(TxNoiseGateSetup g, float thresholdDb) => new(StringComparer.Ordinal)
         {
