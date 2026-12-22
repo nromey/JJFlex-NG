@@ -2,8 +2,8 @@
 
 `third_party/libspecbleach/` is the complete, unmodified source tree of
 libspecbleach at one pinned tag. It is the source of the `specbleach.dll` files
-shipped under `runtimes/win-x64/native/` and `runtimes/win-x86/native/`, which
-JJ Flexible uses as its NR4 noise reducer, and it is here so that the source of
+shipped under `runtimes/win-x64/native/` (and under `runtimes/win-x86/native/`
+until 4.3 dropped 32-bit, #1260), which JJ Flexible uses as its NR4 noise reducer, and it is here so that the source of
 what we ship is available from the same place as the binaries, as the LGPL
 intends.
 
