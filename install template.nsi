@@ -66,12 +66,15 @@ VIAddVersionKey /LANG=1033 "FileDescription" "JJ Flexible Radio Access installer
 ; RunningX64 and IsNativeARM64 come from NSIS's own x64.nsh.
 !include "x64.nsh"
 !include "WinVer.nsh"
+!include "FileFunc.nsh"
 !ifndef IsNativeARM64
   !error "NSIS 3.04 or later is needed: this one's x64.nsh cannot recognise Windows on ARM."
 !endif
 
-; Set when an old 32-bit copy is on this computer, and why removing it failed.
+; Set when an old 32-bit copy is on this computer, when removing one has begun,
+; and why removing it failed.
 Var OldCopyFound
+Var OldCopyBegun
 Var OldCopyProblem
 
 ; Two bytes of an open file, low byte first. At the end of the file it sets the
@@ -208,8 +211,11 @@ Function CleanFolder
 FunctionEnd
 
 ; Push a clean folder, call, pop "1" when its last part is exactly the package
-; name. Nothing is ever removed from any other folder: one that somebody else's
-; files share could hold a Newtonsoft.Json.dll of their own. NSIS's folder picker
+; name and it is a real folder on a drive of this computer: not a network path,
+; and neither it nor its runtimes folder a junction or other link, because then
+; the files in it are really in some other folder. Nothing is ever removed from
+; any folder that is not ours: one that somebody else's files share could hold a
+; Newtonsoft.Json.dll of their own. NSIS's folder picker
 ; adds the package name to what the operator picks, so nearly every custom folder
 ; still qualifies.
 Function IsOurFolder
@@ -218,11 +224,25 @@ Function IsOurFolder
   StrLen $1 "\MYPGM"
   IntOp $1 0 - $1
   StrCpy $1 $0 "" $1
+  Push $2
+  Push $3
+  StrCpy $2 $0 2
+  ${GetFileAttributes} "$0" "REPARSE_POINT" $3
   ${If} $1 == "\MYPGM"
-    StrCpy $0 "1"
+  ${AndIf} $2 != "\\"
+  ${AndIf} $3 == "0"
+    ; "" here is no runtimes folder at all, which is fine.
+    ${GetFileAttributes} "$0\runtimes" "REPARSE_POINT" $3
+    ${If} $3 == "1"
+      StrCpy $0 ""
+    ${Else}
+      StrCpy $0 "1"
+    ${EndIf}
   ${Else}
     StrCpy $0 ""
   ${EndIf}
+  Pop $3
+  Pop $2
   Pop $1
   Exch $0
 FunctionEnd
@@ -308,7 +328,7 @@ Function NoteOldCopy
       ; Not when it is where this version goes anyway, such as a damaged copy
       ; being repaired.
       ${If} $0 != $INSTDIR
-        MessageBox MB_OK|MB_ICONINFORMATION "WORDING PLACEHOLDER: say that there is an older JJ Flexible in the folder below that this installer will not remove, because the folder is not named MYPGM or its program file cannot be read; that this version is installed in its own folder; and that the operator can delete the old folder by hand, but must not run the uninstaller in it, because that also removes the new version's shortcuts and its entry in Windows' list of installed apps.$\r$\n$\r$\n$0" /SD IDOK
+        MessageBox MB_OK|MB_ICONINFORMATION "WORDING PLACEHOLDER: say that there is an older JJ Flexible in the folder below that this installer will not remove, because the folder is not named MYPGM, is a link to another folder, is on the network, or holds a program file that cannot be read; that this version is installed in its own folder; and that the operator can delete the old JJ Flexible's own files by hand (never the whole folder when others' files are in it), but must not run the uninstaller in it, because that also removes the new version's shortcuts and its entry in Windows' list of installed apps.$\r$\n$\r$\n$0" /SD IDOK
       ${EndIf}
     ${EndIf}
   ${EndIf}
@@ -331,6 +351,13 @@ FunctionEnd
 ; "help" and "Resources". That is accepted inside a folder that is ours by name:
 ; those subfolders are ours too.
 ;
+; Whose uninstall.exe it is, is not checked: it is the program Windows' own list
+; of installed apps would run, as administrator, in a folder that is ours.
+;
+; Once removal has begun, a missing or unreadable program no longer means "nothing
+; here": trying again finishes the job, with the uninstaller if it is still there
+; and then the files by name. It has succeeded when the old program is gone.
+;
 ; None of the uninstallers we shipped for this package name touches AppData.
 Function RemoveOldCopy
   Call CleanFolder
@@ -342,26 +369,31 @@ Function RemoveOldCopy
   Call IsOurFolder
   Pop $R1
   StrCmp $R1 "1" 0 done
+  StrCpy $OldCopyBegun ""
   again:
+  StrCmp $OldCopyBegun "1" begun
   Push $R0
   Call CopyKind
   Pop $R1
   StrCmp $R1 "32" 0 done
+  begun:
 
   ; Asked before anything is removed, so a running copy is never left half there.
   Push $R0
   Call StillOpen
   Pop $R1
   ${If} $R1 == "1"
-    StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old JJ Flexible is running, or its program file cannot be changed; close it and try again. Nothing has been removed."
+    StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old JJ Flexible is running, or its program file cannot be changed; close it and try again."
     Goto ask
   ${EndIf}
 
   ${IfNot} ${FileExists} "$R0\uninstall.exe"
+    StrCmp $OldCopyBegun "1" by_name
     StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old copy's own uninstaller is missing, so it was not removed."
     Goto ask
   ${EndIf}
   DetailPrint "WORDING PLACEHOLDER: removing the old 32-bit copy from this folder: $R0"
+  StrCpy $OldCopyBegun "1"
   ClearErrors
   ExecWait '"$R0\uninstall.exe" /S _?=$R0' $R1
   ${If} ${Errors}
@@ -369,6 +401,7 @@ Function RemoveOldCopy
     StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old copy's uninstaller could not be run, or it reported a problem, so the old copy may be only partly removed."
     Goto ask
   ${EndIf}
+  by_name:
 !include "old-32bit-files.nsh"
 
   Push $R0
@@ -499,7 +532,7 @@ Section "MYPGM (required)"
   Call CopyKind
   Pop $R9
   ${If} $R9 == "32"
-    MessageBox MB_OK|MB_ICONSTOP "WORDING PLACEHOLDER: say that the chosen folder, below, holds an old 32-bit JJ Flexible that this installer does not remove because the folder is not named MYPGM, that nothing was changed there, and that the operator should run the installer again and choose another folder.$\r$\n$\r$\n$INSTDIR" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "WORDING PLACEHOLDER: say that the chosen folder, below, holds an old 32-bit JJ Flexible that this installer does not remove because the folder is not named MYPGM, is a link to another folder, or is on the network, that nothing was changed there, and that the operator should run the installer again and choose another folder.$\r$\n$\r$\n$INSTDIR" /SD IDOK
     Abort
   ${EndIf}
 

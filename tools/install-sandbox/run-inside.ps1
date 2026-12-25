@@ -19,6 +19,10 @@ The cases, each from a cleared machine:
   Old32Stranger the same with files of the operator's own in the old folder.
   Old32Other    a 32-bit copy in a folder that is not named JJFlexRadio: it is
                 left alone, every file of it, and 4.3 goes to its own folder.
+  Old32Junction a 32-bit copy reached through a junction named JJFlexRadio, in a
+                folder it shares with other people's files: every file survives.
+  Old32NoUninstaller  the old copy's uninstaller is missing: 4.3 stops, and
+                nothing changed.
   Old64         64-bit 4.1.16.44 in its usual folder, then 4.3 on top.
   Old64Custom   the same in a folder of the operator's own, with spaces.
   Both          32-bit, then 64-bit, then 4.3: both dealt with.
@@ -33,7 +37,7 @@ silent install shows none (that itself is checked). And 4.1.16.44 needs a .NET
 this clean Windows does not have, so "running" is its program held open by its
 own "install .NET" box; the program file is locked all the same.
 #>
-param([string] $Case = 'Clean,Stranger,Old32,Old32Stranger,Old32Other,Old64,Old64Custom,Both,Old32Running,Running64')
+param([string] $Case = 'Clean,Stranger,Old32,Old32Stranger,Old32Other,Old32Junction,Old32NoUninstaller,Old64,Old64Custom,Both,Old32Running,Running64')
 
 $ErrorActionPreference = 'Stop'
 
@@ -75,10 +79,11 @@ function Test-Fact([string] $Expected, [bool] $Ok, [string] $Saw) {
 
 # Something the rest of the case rests on: when it is not so, the case ends here
 # rather than print passes that mean nothing.
-function Confirm-Setup([string] $Expected, [bool] $Ok, [string] $Saw) {
-  Test-Fact "set up: $Expected" $Ok $Saw
-  if (-not $Ok) { throw 'the set-up line above failed, so the rest of this case was not run' }
+function Confirm-Fact([string] $Expected, [bool] $Ok, [string] $Saw) {
+  Test-Fact $Expected $Ok $Saw
+  if (-not $Ok) { throw 'the line above failed, so the rest of this case was not run' }
 }
+function Confirm-Setup([string] $Expected, [bool] $Ok, [string] $Saw) { Confirm-Fact "set up: $Expected" $Ok $Saw }
 
 Add-Type @'
 using System;
@@ -128,10 +133,19 @@ function Invoke-Installer([string] $Name, [string] $Arguments = '/S', [switch] $
   return [pscustomobject]@{ Exit = $p.ExitCode; Windows = @($seen.Keys) }
 }
 
+# Shares the file, so a running program can be read. Not Get-FileHash, which
+# Windows PowerShell started from PowerShell 7 can fail to find.
+function Get-Sha([string] $Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
+  try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant() }
+  finally { $stream.Dispose(); $sha.Dispose() }
+}
+
 function Get-TreeText([string] $Path) {
   if (-not (Test-Path -LiteralPath $Path)) { return '(no folder)' }
   $lines = Get-ChildItem -LiteralPath $Path -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
-    '{0} {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash, $_.FullName.Substring($Path.Length)
+    '{0} {1}' -f (Get-Sha $_.FullName), $_.FullName.Substring($Path.Length)
   }
   return ($lines -join "`n")
 }
@@ -163,25 +177,26 @@ function Get-Names([string] $Path) {
   @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($Path.Length + 1) })
 }
 
-# Every installed file against the build's own manifest, so a mix of two versions
-# cannot pass. The three kinds the installer leaves out are the template's.
-function Get-WrongFiles([string] $Folder) {
-  $list = Join-Path $Folder 'install-manifest.json'
-  if (-not (Test-Path -LiteralPath $list)) { return 'there is no install-manifest.json' }
-  foreach ($f in ([System.IO.File]::ReadAllText($list) | ConvertFrom-Json).files) {
-    $name = $f.path.Replace('/', '\')
-    # The installer writes its own copy of the changelog over the build's.
-    if ($name -like '*.pdb' -or $name -like '*.xml' -or $name -like '*runPgm.bat' -or $name -eq 'changelog.md') { continue }
+# Every installed file against the list make-sandbox.ps1 made from the build, so
+# neither a mix of two versions nor an old copy with its own manifest can pass.
+# A list that is missing, empty or cut short is itself an answer: wrong.
+function Get-WrongFiles([string] $Folder, [string] $List) {
+  if (-not (Test-Path -LiteralPath $List)) { return 'there is no list of expected files' }
+  $lines = @([System.IO.File]::ReadAllLines($List) | Where-Object { $_ })
+  if ($lines.Count -lt 300 -or $lines[0] -ne "count $($lines.Count - 1)") { return "the list of expected files is short: $($lines.Count) lines" }
+  foreach ($line in $lines | Select-Object -Skip 1) {
+    if ($line -notmatch '^([0-9a-f]{64})  (.+)$') { "unreadable line in the list: $line"; continue }
+    $hash = $Matches[1]; $name = $Matches[2]
     $full = Join-Path $Folder $name
     if (-not (Test-Path -LiteralPath $full)) { "$name is missing" }
-    elseif ((Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash -ne $f.sha256) { "$name differs" }
+    elseif ((Get-Sha $full) -ne $hash) { "$name differs" }
   }
 }
 
 # The state 4.3 must leave, whatever was there before.
 function Test-Installed([string] $Folder) {
-  $wrong = @(Get-WrongFiles $Folder)
-  Test-Fact 'every file is the new version''s, by the build''s manifest' ($wrong.Count -eq 0) ("$($wrong.Count) wrong: " + (@($wrong | Select-Object -First 5) -join ', '))
+  $wrong = @(Get-WrongFiles $Folder (Join-Path $in 'expected-files.txt'))
+  Test-Fact 'every file is the new version''s, by the list made from the build' ($wrong.Count -eq 0) ("$($wrong.Count) wrong: " + (@($wrong | Select-Object -First 5) -join ', '))
   Test-Fact "jjflexible.exe is in $Folder" (Test-Path -LiteralPath (Join-Path $Folder 'jjflexible.exe')) ("$(@(Get-ChildItem -LiteralPath $Folder -ErrorAction SilentlyContinue).Count) items there")
   Test-Fact 'the old JJFlexRadio.exe is not beside it' (-not (Test-Path -LiteralPath (Join-Path $Folder 'JJFlexRadio.exe'))) $Folder
   $missing = @('exe', 'SOURCE.txt', 'COPYING.txt', 'WDSP-NOTICE.txt', 'FFTW-COPYRIGHT.txt', 'FFTW-AUTHORS.txt' | Where-Object {
@@ -200,18 +215,21 @@ function Test-Installed([string] $Folder) {
 
 function Install-Old([string] $Name, [string] $Arguments, [string] $Folder) {
   $r = Invoke-Installer $Name $Arguments -CloseBoxes
-  Confirm-Setup "$Name installed to $Folder" (Test-Path -LiteralPath (Join-Path $Folder 'JJFlexRadio.exe')) ("exit $($r.Exit); windows: " + ($r.Windows -join ' ; '))
+  Confirm-Setup "$Name installed to $Folder" ("$($r.Exit)" -eq '0' -and (Test-Path -LiteralPath (Join-Path $Folder 'JJFlexRadio.exe'))) ("exit $($r.Exit); windows: " + ($r.Windows -join ' ; '))
 }
 
 function Install-New([string] $Expect = '0', $Close = $null) {
   $r = Invoke-Installer 'new.exe' '/S' -Close $Close
-  Test-Fact "4.3's silent install ends with exit code $Expect" ("$($r.Exit)" -eq $Expect) "$($r.Exit)"
+  Confirm-Fact "4.3's silent install ends with exit code $Expect" ("$($r.Exit)" -eq $Expect) "$($r.Exit)"
   Test-Fact '4.3''s silent install shows no window' ($r.Windows.Count -eq 0) ($r.Windows -join ' ; ')
 }
 
 function Clear-Machine {
   Get-Process -Name 'jjflexible', 'JJFlexRadio', 'jjflex-wdsp-helper' -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Seconds 1
+  # The link alone, never what it points at.
+  $link = Get-Item -LiteralPath 'C:\My Radio\JJFlexRadio' -Force -ErrorAction SilentlyContinue
+  if ($link -and ($link.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) { [System.IO.Directory]::Delete($link.FullName) }
   foreach ($p in "$pf64\JJFlexRadio", "$pf32\JJFlexRadio", "$pf64\jjshaffer", "$pf32\jjshaffer", 'C:\My Radio', $settings) {
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
   }
@@ -318,6 +336,33 @@ function Test-Old32OtherCase {
   Test-Installed "$pf64\JJFlexRadio"
 }
 
+function Test-Old32JunctionCase {
+  $shared = 'C:\My Radio\Shared'
+  $link = 'C:\My Radio\JJFlexRadio'
+  New-Item -ItemType Directory -Force -Path $shared | Out-Null
+  New-Item -ItemType Junction -Path $link -Target $shared | Out-Null
+  Install-Old 'old32.exe' "/S /D=$link" $link
+  # Other people's files, two of them under names the removal list knows.
+  foreach ($name in 'their-notes.txt', 'Newtonsoft.Json.dll', 'Welcome.txt', 'runtimes\their-file.txt') {
+    Set-Content -LiteralPath (Join-Path $shared $name) -Value 'somebody else''s'
+  }
+  $before = Get-TreeText $shared
+  Install-New
+  Test-Fact 'every file in the shared folder survives, by hash' ($before -eq (Get-TreeText $shared)) "$shared, $(@(Get-Names $shared).Count) files"
+  Test-Installed "$pf64\JJFlexRadio"
+}
+
+function Test-Old32NoUninstallerCase {
+  $dir = "$pf32\JJFlexRadio"
+  Install-Old 'old32.exe' '/S' $dir
+  Remove-Item -LiteralPath (Join-Path $dir 'uninstall.exe') -Force
+  $before = Get-TreeText $dir
+  Install-New -Expect '2'
+  Test-Fact 'the old copy was not touched, by hash' ($before -eq (Get-TreeText $dir)) $dir
+  Test-Fact 'nothing new was installed' (-not (Test-Path -LiteralPath "$pf64\JJFlexRadio")) "$pf64\JJFlexRadio"
+  Test-Fact 'the registry still names the old folder' ((Get-InstallDir) -eq $dir) (Get-InstallDir)
+}
+
 function Test-Running64Case {
   $dir = "$pf64\JJFlexRadio"
   Install-New
@@ -401,6 +446,8 @@ try {
         'Old32' { Test-Old32Case }
         'Old32Stranger' { Test-Old32StrangerCase }
         'Old32Other' { Test-Old32OtherCase }
+        'Old32Junction' { Test-Old32JunctionCase }
+        'Old32NoUninstaller' { Test-Old32NoUninstallerCase }
         'Running64' { Test-Running64Case }
         'Old64' { Test-Old64Case }
         'Old64Custom' { Test-Old64CustomCase }

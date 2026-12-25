@@ -141,6 +141,55 @@ namespace Radios.Tests
         }
 
         /// <summary>
+        /// The sandbox's list of expected files, made outside the installation, and
+        /// the comparison with it: two functions that only read, lifted out of their
+        /// scripts. Neither script is run.
+        /// </summary>
+        [Fact]
+        public void The_sandbox_compares_an_installation_with_a_list_from_outside_it()
+        {
+            string scratch = Path.Combine(Path.GetTempPath(), "jjflex-expected-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string built = Path.Combine(scratch, "built"), sub = Path.Combine(built, "runtimes");
+                Directory.CreateDirectory(sub);
+                for (int i = 0; i < 300; i++) File.WriteAllText(Path.Combine(i % 2 == 0 ? built : sub, "f" + i + ".dll"), "file " + i);
+                foreach (string f in new[] { "changelog.md", "left-out.pdb", "left-out.xml", "runPgm.bat" }) File.WriteAllText(Path.Combine(built, f), f);
+                string list = Path.Combine(scratch, "list.txt"), root = CaptureMeterSetTests.RepoRoot();
+                string answers = Lifted(
+                    new[] { ("make-sandbox.ps1", "Get-Sha"), ("make-sandbox.ps1", "Get-ExpectedFiles"), ("run-inside.ps1", "Get-WrongFiles") },
+                    $"$b = '{built}'; $l = '{list}'; "
+                    + $"Get-ExpectedFiles $b '{Path.Combine(root, "install template.nsi")}' | Set-Content -LiteralPath $l -Encoding UTF8; "
+                    + "'count: ' + (Get-Content $l)[0]; 'whole: ' + (@(Get-WrongFiles $b $l) -join ','); "
+                    + "Set-Content (Join-Path $b 'changelog.md') 'other'; Remove-Item (Join-Path $b 'f0.dll'); 'two wrong: ' + ((@(Get-WrongFiles $b $l) | Sort-Object) -join ','); "
+                    + "(Get-Content $l | Select-Object -First 301) | Set-Content $l; 'cut: ' + (@(Get-WrongFiles $b $l) -join ','); "
+                    + "Set-Content $l ''; 'empty: ' + (@(Get-WrongFiles $b $l) -join ','); Remove-Item $l; 'none: ' + (@(Get-WrongFiles $b $l) -join ',')");
+                Assert.Equal(new[]
+                {
+                    "count: count 301", "whole: ", "two wrong: changelog.md differs,f0.dll is missing",
+                    "cut: the list of expected files is short: 301 lines", "empty: the list of expected files is short: 0 lines",
+                    "none: there is no list of expected files",
+                }, answers.Replace("\r\n", "\n").Trim('\n').Split('\n'));
+            }
+            finally { if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true); }
+        }
+
+        /// <summary>Runs a command with the named functions, and nothing else, of the sandbox scripts defined.</summary>
+        private static string Lifted((string Script, string Function)[] functions, string command)
+        {
+            string define = string.Concat(functions.Select(f =>
+                "$ast = [System.Management.Automation.Language.Parser]::ParseFile('"
+                + Path.Combine(CaptureMeterSetTests.RepoRoot(), "tools", "install-sandbox", f.Script).Replace("'", "''") + "', [ref]$null, [ref]$null); "
+                + "$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq '" + f.Function + "' }, $true); "
+                + ". ([scriptblock]::Create($f.Extent.Text)); "));
+            var psi = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            foreach (string a in new[] { "-NoProfile", "-NonInteractive", "-Command", define + command }) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!;
+            return p.StandardOutput.ReadToEnd();
+        }
+
+        /// <summary>
         /// The sandbox script deletes program folders and settings, so its guard is
         /// called here with values: the one function, lifted out of the script by
         /// PowerShell's own parser. The script itself is never run on a real computer.
@@ -153,15 +202,7 @@ namespace Radios.Tests
         [InlineData("", "", "", "False")]
         public void The_sandbox_script_knows_the_sandbox_by_its_account_and_its_machine(string sid, string maker, string model, string expected)
         {
-            string script = Path.Combine(CaptureMeterSetTests.RepoRoot(), "tools", "install-sandbox", "run-inside.ps1");
-            string command = "$ast = [System.Management.Automation.Language.Parser]::ParseFile('" + script.Replace("'", "''") + "', [ref]$null, [ref]$null); "
-                + "$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-IsSandbox' }, $true); "
-                + $". ([scriptblock]::Create($f.Extent.Text)); Test-IsSandbox '{sid}' '{maker}' '{model}'";
-            var psi = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"))
-            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
-            foreach (string a in new[] { "-NoProfile", "-NonInteractive", "-Command", command }) psi.ArgumentList.Add(a);
-            using var p = Process.Start(psi)!;
-            Assert.Equal(expected, p.StandardOutput.ReadToEnd().Trim());
+            Assert.Equal(expected, Lifted(new[] { ("run-inside.ps1", "Test-IsSandbox") }, $"Test-IsSandbox '{sid}' '{maker}' '{model}'").Trim());
         }
 
         [Fact]
