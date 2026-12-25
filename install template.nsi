@@ -16,6 +16,13 @@
 ;
 ; 64-bit only (#1260): the default directory is always $PROGRAMFILES64, and
 ; .onInit refuses to run on 32-bit Windows before anything is shown.
+;
+; WINDOWS ON ARM: the same 64-bit build, run by Windows' own emulation. Windows
+; 11 on ARM is let through; Windows 10 on ARM runs 32-bit programs only
+; (learn.microsoft.com/windows/arm/apps-on-arm-x86-emulation) and is refused.
+; Both answers need x64.nsh from NSIS 3.04 or later: it asks IsWow64Process2,
+; where the call older versions used says "not 64-bit" on ARM. An older makensis
+; is refused at compile time below, so it cannot quietly turn ARM away.
 
 ;--------------------------------
 
@@ -27,9 +34,12 @@ OutFile "Setup MYPGM_MYVER.exe"
 ; The default installation directory (64-bit Program Files)
 InstallDir "$PROGRAMFILES64\MYPGM"
 
-; Registry key to check for directory (so if you install again, it will 
-; overwrite the old one automatically)
-InstallDirRegKey HKLM "Software\NSIS_MYPGM" "Install_Dir"
+; There is deliberately no InstallDirRegKey. It named a key nothing ever wrote
+; (Software\NSIS_MYPGM) until 4.3, so no installer ever found the copy already
+; there (#1506). Naming the right key would have put 4.3 into Program Files (x86)
+; over an old 32-bit copy, so .onInit reads it and decides. The key is
+; SOFTWARE\MYPGM in the 32-bit view: every installer we shipped, for 32-bit and
+; 64-bit alike, is itself a 32-bit program, and so is this one.
 
 ; Request application privileges for Windows Vista
 RequestExecutionLevel admin
@@ -48,8 +58,153 @@ VIAddVersionKey /LANG=1033 "ProductName" "JJ Flexible Radio Access"
 VIAddVersionKey /LANG=1033 "FileDescription" "JJ Flexible Radio Access installer"
 
 
-; RunningX64 comes from NSIS's own x64.nsh.
+; RunningX64 and IsNativeARM64 come from NSIS's own x64.nsh.
 !include "x64.nsh"
+!include "WinVer.nsh"
+!ifndef IsNativeARM64
+  !error "NSIS 3.04 or later is needed: this one's x64.nsh cannot recognise Windows on ARM."
+!endif
+
+; Set when an old 32-bit copy is on this computer, and why removing it failed.
+Var OldCopyFound
+Var OldCopyProblem
+
+; What kind of JJ Flexible is in a folder: push the folder, call, pop "32", "64",
+; or "" when there is none. Read from the executable itself (the machine field of
+; its PE header), never from the folder's name. jjflexible.exe is the name since
+; 4.2, JJFlexRadio.exe the one before.
+Function CopyKind
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  StrCpy $1 "$0\MYEXE.exe"
+  ${IfNot} ${FileExists} $1
+    StrCpy $1 "$0\JJFlexRadio.exe"
+  ${EndIf}
+  StrCpy $0 ""
+  ${If} ${FileExists} $1
+    ClearErrors
+    FileOpen $1 $1 r
+    ${IfNot} ${Errors}
+      ; The PE header's offset is at 0x3C; the machine is 4 bytes into it.
+      FileSeek $1 60
+      FileReadByte $1 $2
+      FileReadByte $1 $3
+      IntOp $3 $3 * 256
+      IntOp $2 $2 + $3
+      IntOp $2 $2 + 4
+      FileSeek $1 $2
+      FileReadByte $1 $2
+      FileReadByte $1 $3
+      FileClose $1
+      IntOp $3 $3 * 256
+      IntOp $2 $2 + $3
+      ${If} $2 = 0x14C
+        StrCpy $0 "32"
+      ${Else}
+        StrCpy $0 "64"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; Call FUNC with every folder an old 32-bit copy can be in: the one the registry
+; names, then the two our 32-bit installers used by default (jjshaffer until
+; 4.1.14). The registry remembers only the last install, so a 32-bit copy older
+; than a 64-bit one is found by its folder.
+!macro EachOldFolder FUNC
+  ReadRegStr $R9 HKLM "SOFTWARE\MYPGM" "Install_Dir"
+  ${If} $R9 != ""
+  ${AndIf} $R9 != "$PROGRAMFILES32\MYPGM"
+  ${AndIf} $R9 != "$PROGRAMFILES32\jjshaffer\MYPGM"
+    Push $R9
+    Call ${FUNC}
+  ${EndIf}
+  Push "$PROGRAMFILES32\MYPGM"
+  Call ${FUNC}
+  Push "$PROGRAMFILES32\jjshaffer\MYPGM"
+  Call ${FUNC}
+!macroend
+
+Function NoteOldCopy
+  Call CopyKind
+  Exch $0
+  ${If} $0 == "32"
+    StrCpy $OldCopyFound "1"
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
+; Remove the 32-bit copy in the folder on the stack; do nothing when there is
+; none (#1506, ruled 2026-12-24). Its own uninstaller first, silently. "_?="
+; keeps an NSIS uninstaller from copying itself away and returning at once, and
+; also makes it leave itself and its folder behind. Then the files by name,
+; because most of those uninstallers leave the program itself (the .nsh says
+; why). Never the folder by force. It must finish before the section writes
+; anything: the old uninstaller deletes the shortcuts and the uninstall entry
+; both versions share.
+;
+; None of the uninstallers we shipped for this package name touches AppData.
+Function RemoveOldCopy
+  Exch $R0
+  Push $R1
+  again:
+  Push $R0
+  Call CopyKind
+  Pop $R1
+  StrCmp $R1 "32" 0 done
+
+  ; A running program cannot be opened for writing. Asked before anything is
+  ; removed, so a running copy is never left half there.
+  StrCpy $R1 "$R0\MYEXE.exe"
+  ${IfNot} ${FileExists} $R1
+    StrCpy $R1 "$R0\JJFlexRadio.exe"
+  ${EndIf}
+  ClearErrors
+  FileOpen $R1 $R1 a
+  ${If} ${Errors}
+    StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old JJ Flexible is running, or its program file cannot be changed; close it and try again. Nothing has been removed."
+    Goto ask
+  ${EndIf}
+  FileClose $R1
+
+  ${IfNot} ${FileExists} "$R0\uninstall.exe"
+    StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old copy's own uninstaller is missing, so it was not removed."
+    Goto ask
+  ${EndIf}
+  DetailPrint "WORDING PLACEHOLDER: removing the old 32-bit copy from this folder: $R0"
+  ExecWait '"$R0\uninstall.exe" /S _?=$R0'
+!include "old-32bit-files.nsh"
+
+  Push $R0
+  Call CopyKind
+  Pop $R1
+  ${If} $R1 == ""
+    Delete "$R0\uninstall.exe"
+    ; Without /r both succeed only on an empty folder.
+    RMDir "$R0"
+    RMDir "$PROGRAMFILES32\jjshaffer"
+    Goto done
+  ${EndIf}
+  StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old copy's uninstaller ran, but the old program is still there."
+
+  ; Cancel stops the installation with nothing new written, and is what Escape
+  ; and a silent install choose. Yes tries again; No leaves the old copy where it
+  ; is and carries on. (makensis has no Cancel, Try Again, Continue box, and
+  ; Abort, Retry, Ignore cannot be closed with Escape.)
+  ask:
+  MessageBox MB_YESNOCANCEL|MB_ICONEXCLAMATION "WORDING PLACEHOLDER: say that the old 32-bit copy in the folder below could not be removed, why (the reason is the last line), and ask whether to try again: Yes tries again, No installs the new version and leaves the old copy, Cancel stops the installation.$\r$\n$\r$\n$R0$\r$\n$\r$\n$OldCopyProblem" /SD IDCANCEL IDYES again IDNO done
+  Abort
+
+  done:
+  Pop $R1
+  Pop $R0
+FunctionEnd
 
 ; Get a welcome message
 Function .onInit
@@ -59,13 +214,42 @@ ${IfNot} ${RunningX64}
   MessageBox MB_OK|MB_ICONSTOP "WORDING PLACEHOLDER: say that this version of JJ Flexible Radio Access needs 64-bit Windows 10 or 11 and cannot be installed on this 32-bit Windows, name the last version that had a 32-bit installer and where to get it, and say that nothing was installed." /SD IDOK
   Abort
 ${EndIf}
+; Windows 10 on ARM: no 64-bit emulation, so the program could not start there.
+${If} ${IsNativeARM64}
+${AndIfNot} ${AtLeastWin11}
+  MessageBox MB_OK|MB_ICONSTOP "WORDING PLACEHOLDER: say that on a computer with an ARM processor JJ Flexible Radio Access needs Windows 11, that this Windows 10 cannot run it, and that nothing was installed." /SD IDOK
+  Abort
+${EndIf}
 MessageBox MB_OK "\
 Welcome to JJ Flexible Radio Access, an amateur radio monitoring/control program by Jim Shaffer, KE5AL (SK) and Noel Romey K5NER.$\r\
 With assistance from Anthropic's Claude and ChatGPT's Codex.$\r\
 JJ Flexible Radio Access is designed with blind users in mind, but anyone is encouraged to try it out.$\r\r\
 The application works well with braille displays, but speech output continues to improve. Stay tuned!$\r\
 JJ Flex Radio would not exist without the hard work of Jim Shaffer. JJ buddy, we miss you.$\r\
-JJ Flex Radio lives on! RIP my friend."
+JJ Flex Radio lives on! RIP my friend." /SD IDOK
+
+; Land on top of a 64-bit copy that is already here, wherever the operator put
+; it. Anything else the registry names (a 32-bit copy, a folder since emptied)
+; decides nothing. A folder given with /D= wins, so this looks only when the
+; folder is still the default.
+${If} $INSTDIR == "$PROGRAMFILES64\MYPGM"
+  ReadRegStr $R9 HKLM "SOFTWARE\MYPGM" "Install_Dir"
+  ${If} $R9 != ""
+    Push $R9
+    Call CopyKind
+    Pop $R8
+    ${If} $R8 == "64"
+      StrCpy $INSTDIR $R9
+    ${EndIf}
+  ${EndIf}
+${EndIf}
+
+; Say once that an old 32-bit copy will be replaced. The section removes it,
+; after the operator has chosen Install.
+!insertmacro EachOldFolder NoteOldCopy
+${If} $OldCopyFound == "1"
+  MessageBox MB_OK|MB_ICONINFORMATION "WORDING PLACEHOLDER: say once that the 32-bit JJ Flexible Radio Access on this computer will be removed and replaced by this 64-bit version, that the operator's settings are kept, and that JJ Flexible now needs 64-bit Windows, so this version does not work on 32-bit systems." /SD IDOK
+${EndIf}
 FunctionEnd
 
 ;--------------------------------
@@ -89,6 +273,9 @@ Section "MYPGM (required)"
   ; install for all users.
   SetShellVarContext all  
   
+  ; Before anything new is written (#1506).
+  !insertmacro EachOldFolder RemoveOldCopy
+
   ; Set output path to the installation directory.
   SetOutPath $INSTDIR
   
@@ -101,11 +288,12 @@ Section "MYPGM (required)"
   ; DeepFilterNet3 (deepfilter.*, DeepFilterNet3_onnx.tar.gz) and NR4
   ; (specbleach.*) ship now: the noise surface offers them (Sprint 49 Track E,
   ; the plan's "remove the release-installer exclusions for DeepFilterNet3
-  ; and NR4 when this merges"). The WDSP helper (jjflex-wdsp-helper.*) and
-  ; its FFTW (libfftw3*.dll) stay held out of the release installer until
-  ; the public repository holds the exact source of the shipped helper; they
-  ; remain in the build tree for debug builds and the offline bench.
-  File /r /x "*.pdb" /x "*.xml" /x "runPgm.bat" /x "jjflex-wdsp-helper.*" /x "libfftw3*.dll" "MYOUTDIR\*.*"
+  ; and NR4 when this merges"). The WDSP helper (jjflex-wdsp-helper.*) ships
+  ; since 4.3 (#1522): its public repository holds the exact source, and
+  ; install.bat refuses to package any other build of it. FFTW is inside the
+  ; helper, so there is no DLL of it.
+  ; generate-deletelist.ps1 mirrors the exclusions on this line.
+  File /r /x "*.pdb" /x "*.xml" /x "runPgm.bat" "MYOUTDIR\*.*"
 
   ; Include changelog
   File "docs\CHANGELOG.md"
