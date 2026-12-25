@@ -187,7 +187,13 @@ namespace Radios.Tests
             PutBackMic(Swap("MIC"));
             Assert.DoesNotContain("mic input MIC", Writes("mic input"));
 
-            Interlock("READY");                            // control: receive writes it
+            // Control: receive writes it. The withheld MIC is owed, and goes
+            // out on another thread at this report, so it must be over (the
+            // cache follows the write) before a second put-back is asked for:
+            // landing after BAL's status it would make BAL void (#1354).
+            Interlock("READY");
+            WaitFor(() => _f.Vendor.Radio.MicInput == "MIC", "the owed mic input to go out");
+            Assert.Contains("mic input MIC", Writes("mic input"));
             PutBackMic(Swap("BAL"));
             Assert.Contains("mic input BAL", Writes("mic input"));
         }
