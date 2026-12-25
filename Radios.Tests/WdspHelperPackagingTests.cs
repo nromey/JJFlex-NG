@@ -63,6 +63,7 @@ namespace Radios.Tests
         {
             Assert.Matches("^[0-9a-f]{40}$", Pin("commit"));
             Assert.Equal("https://github.com/nromey/jjflex-wdsp-helper", Pin("repository"));
+            foreach (string f in Staged.Where(f => !f.EndsWith("SOURCE.txt"))) Assert.Matches("^[0-9a-f]{64}$", Pin(Regex.Escape(f)));
         }
 
         [Fact]
@@ -108,33 +109,57 @@ namespace Radios.Tests
             Assert.True(stage > 0 && build > 0 && stage < build, script + ": staged at " + stage + ", builds at " + build);
         }
 
+        /// <summary>
+        /// The real script over a throwaway tree with a pin of its own, because no
+        /// test can make a file with the real helper's hash.
+        /// </summary>
         [Fact]
-        public void Check_passes_a_whole_staged_set_and_refuses_a_missing_file_a_swapped_exe_and_another_commit()
+        public void Check_compares_every_file_with_the_pin_and_believes_nothing_in_the_output()
         {
-            string folder = Path.Combine(_scratch, Native);
+            string tree = Path.Combine(_scratch, "tree"), folder = Path.Combine(_scratch, "out", Native);
+            Directory.CreateDirectory(Path.Combine(tree, "scripts"));
+            Directory.CreateDirectory(Path.Combine(tree, Native));
             Directory.CreateDirectory(folder);
-            Assert.Equal(7, Script("-Mode", "Check", "-OutputDir", _scratch).Exit);
+            foreach (string f in new[] { "stage-wdsp-helper.ps1", "wdsp-helper-source-notice.txt" })
+                File.Copy(Path.Combine(Root, "scripts", f), Path.Combine(tree, "scripts", f));
+            var hashed = Staged.Where(f => !f.EndsWith("SOURCE.txt")).ToList();
+            string commit = new string('a', 40);
+            File.WriteAllText(Path.Combine(tree, Native, "wdsp-helper-pin.txt"), "# a comment=ignored\nrepository=https://example.invalid/helper\ncommit=" + commit + "\n"
+                + string.Concat(hashed.Select(f => f + "=" + Sha("good " + f) + "\n")));
+            string Source(string exeHash) => File.ReadAllText(Path.Combine(Root, "scripts", "wdsp-helper-source-notice.txt")).Trim()
+                + "\r\n\r\nRepository: https://example.invalid/helper\r\nCommit: " + commit + "\r\nSource: https://example.invalid/helper/tree/" + commit
+                + "\r\nSHA-256: " + exeHash + "\r\n";
+            void Whole()
+            {
+                foreach (string f in hashed) File.WriteAllText(Path.Combine(folder, f), "good " + f);
+                File.WriteAllText(Path.Combine(folder, "jjflex-wdsp-helper.SOURCE.txt"), Source(Sha("good " + Helper)));
+            }
+            (int Exit, string Output) Check() => ScriptAt(tree, "-Mode", "Check", "-OutputDir", Path.Combine(_scratch, "out"));
 
-            foreach (string f in Staged) File.WriteAllText(Path.Combine(folder, f), "x");
-            string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("x"))).ToLowerInvariant();
-            string source = Path.Combine(folder, "jjflex-wdsp-helper.SOURCE.txt");
-            File.WriteAllText(source, "Commit: " + Pin("commit") + "\r\nSHA-256: " + hash + "\r\n");
-            var good = Script("-Mode", "Check", "-OutputDir", _scratch);
+            Assert.Equal(7, Check().Exit);
+            Whole();
+            var good = Check();
             Assert.True(good.Exit == 0, good.Output);
 
-            File.Delete(Path.Combine(folder, "jjflex-wdsp-helper.COPYING.txt"));
-            var missing = Script("-Mode", "Check", "-OutputDir", _scratch);
-            Assert.Equal(7, missing.Exit);
-            Assert.Contains("COPYING", missing.Output);
-            File.WriteAllText(Path.Combine(folder, "jjflex-wdsp-helper.COPYING.txt"), "x");
+            foreach (string f in Staged)
+            {
+                Whole();
+                File.WriteAllText(Path.Combine(folder, f), "");
+                var emptied = Check();
+                Assert.True(emptied.Exit == 8, f + " emptied: exit " + emptied.Exit);
+                Assert.Contains(f, emptied.Output);
+                File.Delete(Path.Combine(folder, f));
+                Assert.Equal(7, Check().Exit);
+            }
 
-            File.WriteAllText(Path.Combine(folder, Helper), "another build");
-            Assert.Equal(8, Script("-Mode", "Check", "-OutputDir", _scratch).Exit);
-            File.WriteAllText(Path.Combine(folder, Helper), "x");
-
-            File.WriteAllText(source, "Commit: " + new string('0', 40) + "\r\nSHA-256: " + hash + "\r\n");
-            Assert.Equal(8, Script("-Mode", "Check", "-OutputDir", _scratch).Exit);
+            // Another program with a SOURCE file that vouches for it.
+            Whole();
+            File.WriteAllText(Path.Combine(folder, Helper), "another program");
+            File.WriteAllText(Path.Combine(folder, "jjflex-wdsp-helper.SOURCE.txt"), Source(Sha("another program")));
+            Assert.Equal(8, Check().Exit);
         }
+
+        private static string Sha(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
         [Fact]
         public void Stage_refuses_an_absent_helper_a_dirty_tree_and_a_build_that_is_not_the_pin_and_stages_nothing()
@@ -158,9 +183,11 @@ namespace Radios.Tests
             Assert.Empty(Directory.GetFiles(native));
         }
 
-        private static (int Exit, string Output) Script(params string[] args) =>
+        private static (int Exit, string Output) Script(params string[] args) => ScriptAt(Root, args);
+
+        private static (int Exit, string Output) ScriptAt(string tree, params string[] args) =>
             Run(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"), Root,
-                new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Root, "scripts", "stage-wdsp-helper.ps1") }.Concat(args).ToArray());
+                new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(tree, "scripts", "stage-wdsp-helper.ps1") }.Concat(args).ToArray());
 
         private static (int Exit, string Output) Run(string file, string folder, params string[] args)
         {

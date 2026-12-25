@@ -6,30 +6,55 @@ refuses to run anywhere but in the sandbox. NEVER RUN IT BY HAND ON A REAL
 COMPUTER, not even to see it refuse.
 
 One line per check in results.txt: PASS, FAIL or NOT CHECKED, the case, what was
-expected, and what was seen. The last line is DONE; a file without it is a run
-that did not finish.
+expected, and what was seen. A NOTE line is a fact, not a verdict. When something
+a case rests on is not so, its line is a FAIL and the case stops there. The last
+line is DONE; a file without it is a run that did not finish.
 
 The cases, each from a cleared machine:
   Clean         4.3 on a clean Windows: files, helper, start, uninstall.
+  Stranger      files of the operator's own in 4.3's folder and its runtimes:
+                uninstall leaves them, and nothing else.
   Old32         32-bit 4.1.16.44, then 4.3: the old folder is gone, the settings
                 are identical, one uninstall entry, shortcuts to the new program.
+  Old32Stranger the same with files of the operator's own in the old folder.
+  Old32Other    a 32-bit copy in a folder that is not named JJFlexRadio: it is
+                left alone, every file of it, and 4.3 goes to its own folder.
   Old64         64-bit 4.1.16.44 in its usual folder, then 4.3 on top.
   Old64Custom   the same in a folder of the operator's own, with spaces.
   Both          32-bit, then 64-bit, then 4.3: both dealt with.
   Old32Running  32-bit copy running while 4.3 installs silently: it stops, and
                 nothing of the old copy is touched. Then closed, and it installs.
+  Running64     4.3 running while 4.3 installs silently, as our updater does it.
+                Left open: the installer waits, stops, and changes nothing.
+                Closed ten seconds in: it goes ahead and every file is right.
 
 What this cannot show: the message boxes. Every install here is silent, and a
 silent install shows none (that itself is checked). And 4.1.16.44 needs a .NET
 this clean Windows does not have, so "running" is its program held open by its
 own "install .NET" box; the program file is locked all the same.
 #>
-param([string] $Case = 'Clean,Old32,Old64,Old64Custom,Both,Old32Running')
+param([string] $Case = 'Clean,Stranger,Old32,Old32Stranger,Old32Other,Old64,Old64Custom,Both,Old32Running,Running64')
 
 $ErrorActionPreference = 'Stop'
-if ($env:USERNAME -ne 'WDAGUtilityAccount' -or $env:USERPROFILE -ne 'C:\Users\WDAGUtilityAccount' -or
-    -not (Test-Path 'C:\jjf-in\inputs.txt') -or -not (Test-Path 'C:\jjf-out')) {
-  Write-Host 'This script deletes program folders and settings. It runs in Windows Sandbox only.'
+
+# Is this Windows Sandbox? Asked of Windows itself, never of environment variables
+# or folders, which anyone can have. The sandbox signs in as WDAGUtilityAccount,
+# the built-in account whose SID ends in -504; on an ordinary computer that
+# account is disabled, so nobody is signed in as it. And the machine must be a
+# Hyper-V virtual one. Pure, so a test can call it with values.
+function Test-IsSandbox([string] $Sid, [string] $Manufacturer, [string] $Model) {
+  return ($Sid -match '^S-1-5-21-\d+-\d+-\d+-504$' -and $Manufacturer -eq 'Microsoft Corporation' -and $Model -eq 'Virtual Machine')
+}
+
+$machine = Get-CimInstance Win32_ComputerSystem
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if (-not (Test-IsSandbox $sid $machine.Manufacturer $machine.Model)) {
+  Write-Host 'STOPPED, nothing was done. This script deletes program folders and settings and runs in Windows Sandbox only.'
+  Write-Host "Seen: account $sid, machine '$($machine.Manufacturer)' '$($machine.Model)'"
+  exit 1
+}
+if (-not (Test-Path 'C:\jjf-in\inputs.txt') -or -not (Test-Path 'C:\jjf-out')) {
+  Write-Host 'STOPPED, nothing was done. The folders make-sandbox.ps1 maps are not here.'
   exit 1
 }
 
@@ -46,6 +71,13 @@ function Write-Line([string] $Text) { Add-Content -LiteralPath $results -Value $
 function Test-Fact([string] $Expected, [bool] $Ok, [string] $Saw) {
   $word = if ($Ok) { 'PASS' } else { 'FAIL' }
   Write-Line ('{0}  [{1}]  {2}  Saw: {3}' -f $word, $script:current, $Expected, $Saw)
+}
+
+# Something the rest of the case rests on: when it is not so, the case ends here
+# rather than print passes that mean nothing.
+function Confirm-Setup([string] $Expected, [bool] $Ok, [string] $Saw) {
+  Test-Fact "set up: $Expected" $Ok $Saw
+  if (-not $Ok) { throw 'the set-up line above failed, so the rest of this case was not run' }
 }
 
 Add-Type @'
@@ -79,14 +111,17 @@ public static class Boxes {
 '@
 
 # Runs an installer. The old ones show their welcome box even when silent (it has
-# no /SD), so -CloseBoxes answers it. Every window seen is returned.
-function Invoke-Installer([string] $Name, [string] $Arguments = '/S', [switch] $CloseBoxes, [int] $Seconds = 300) {
+# no /SD), so -CloseBoxes answers it. Every window seen is returned. -Close is a
+# running program to end ten seconds in, as an app that is closing would.
+function Invoke-Installer([string] $Name, [string] $Arguments = '/S', [switch] $CloseBoxes, [int] $Seconds = 300, $Close = $null) {
+  $closeAt = (Get-Date).AddSeconds(10)
   $p = Start-Process -FilePath (Join-Path $in $Name) -ArgumentList $Arguments -PassThru
   $null = $p.Handle   # or ExitCode is empty in Windows PowerShell
   $seen = @{}
   $until = (Get-Date).AddSeconds($Seconds)
   while (-not $p.HasExited -and (Get-Date) -lt $until) {
     foreach ($w in [Boxes]::Of($p.Id, [bool] $CloseBoxes)) { $seen[$w] = $true }
+    if ($Close -and (Get-Date) -ge $closeAt -and -not $Close.HasExited) { $Close.Kill() }
     Start-Sleep -Milliseconds 200
   }
   if (-not $p.HasExited) { $p.Kill(); return [pscustomobject]@{ Exit = 'timed out'; Windows = @($seen.Keys) } }
@@ -123,8 +158,30 @@ function Get-UninstallEntries {
 
 function Get-InstallDir { if (Test-Path $key) { (Get-Item $key).GetValue('Install_Dir') } else { '(no key)' } }
 
+# The files under a folder, by path from it.
+function Get-Names([string] $Path) {
+  @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName.Substring($Path.Length + 1) })
+}
+
+# Every installed file against the build's own manifest, so a mix of two versions
+# cannot pass. The three kinds the installer leaves out are the template's.
+function Get-WrongFiles([string] $Folder) {
+  $list = Join-Path $Folder 'install-manifest.json'
+  if (-not (Test-Path -LiteralPath $list)) { return 'there is no install-manifest.json' }
+  foreach ($f in ([System.IO.File]::ReadAllText($list) | ConvertFrom-Json).files) {
+    $name = $f.path.Replace('/', '\')
+    # The installer writes its own copy of the changelog over the build's.
+    if ($name -like '*.pdb' -or $name -like '*.xml' -or $name -like '*runPgm.bat' -or $name -eq 'changelog.md') { continue }
+    $full = Join-Path $Folder $name
+    if (-not (Test-Path -LiteralPath $full)) { "$name is missing" }
+    elseif ((Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash -ne $f.sha256) { "$name differs" }
+  }
+}
+
 # The state 4.3 must leave, whatever was there before.
 function Test-Installed([string] $Folder) {
+  $wrong = @(Get-WrongFiles $Folder)
+  Test-Fact 'every file is the new version''s, by the build''s manifest' ($wrong.Count -eq 0) ("$($wrong.Count) wrong: " + (@($wrong | Select-Object -First 5) -join ', '))
   Test-Fact "jjflexible.exe is in $Folder" (Test-Path -LiteralPath (Join-Path $Folder 'jjflexible.exe')) ("$(@(Get-ChildItem -LiteralPath $Folder -ErrorAction SilentlyContinue).Count) items there")
   Test-Fact 'the old JJFlexRadio.exe is not beside it' (-not (Test-Path -LiteralPath (Join-Path $Folder 'JJFlexRadio.exe'))) $Folder
   $missing = @('exe', 'SOURCE.txt', 'COPYING.txt', 'WDSP-NOTICE.txt', 'FFTW-COPYRIGHT.txt', 'FFTW-AUTHORS.txt' | Where-Object {
@@ -143,11 +200,11 @@ function Test-Installed([string] $Folder) {
 
 function Install-Old([string] $Name, [string] $Arguments, [string] $Folder) {
   $r = Invoke-Installer $Name $Arguments -CloseBoxes
-  Test-Fact "set up: $Name installed to $Folder" (Test-Path -LiteralPath (Join-Path $Folder 'JJFlexRadio.exe')) ("exit $($r.Exit); windows: " + ($r.Windows -join ' ; '))
+  Confirm-Setup "$Name installed to $Folder" (Test-Path -LiteralPath (Join-Path $Folder 'JJFlexRadio.exe')) ("exit $($r.Exit); windows: " + ($r.Windows -join ' ; '))
 }
 
-function Install-New([string] $Expect = '0') {
-  $r = Invoke-Installer 'new.exe' '/S'
+function Install-New([string] $Expect = '0', $Close = $null) {
+  $r = Invoke-Installer 'new.exe' '/S' -Close $Close
   Test-Fact "4.3's silent install ends with exit code $Expect" ("$($r.Exit)" -eq $Expect) "$($r.Exit)"
   Test-Fact '4.3''s silent install shows no window' ($r.Windows.Count -eq 0) ($r.Windows -join ' ; ')
 }
@@ -166,9 +223,35 @@ function Clear-Machine {
   }
 }
 
+# The uninstaller copies itself away and returns at once. It is over when its
+# last step, removing itself, is done; what follows that takes no time.
+function Uninstall-New([string] $Folder) {
+  Start-Process -FilePath (Join-Path $Folder 'uninstall.exe') -ArgumentList '/S' -Wait
+  $until = (Get-Date).AddSeconds(90)
+  while ((Test-Path -LiteralPath (Join-Path $Folder 'uninstall.exe')) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+  Start-Sleep -Seconds 5
+}
+
+# Files that are not ours, in the folders that are.
+function New-StrangerFiles([string] $Folder) {
+  foreach ($name in 'operator-notes.txt', 'runtimes\operator-file.txt') {
+    Set-Content -LiteralPath (Join-Path $Folder $name) -Value 'the operator''s own'
+  }
+}
+
+function Test-StrangerCase {
+  $dir = "$pf64\JJFlexRadio"
+  Install-New
+  Confirm-Setup '4.3 is installed' (Test-Path -LiteralPath (Join-Path $dir 'jjflexible.exe')) $dir
+  New-StrangerFiles $dir
+  Uninstall-New $dir
+  $left = @(Get-Names $dir | Sort-Object)
+  Test-Fact 'uninstall leaves the operator''s two files and nothing else' (($left -join '|') -eq 'operator-notes.txt|runtimes\operator-file.txt') ($left -join ' ; ')
+}
+
 function Test-CleanCase {
   $dir = "$pf64\JJFlexRadio"
-  Test-Fact 'set up: no .NET is installed here' (-not (Test-Path "$pf64\dotnet\shared")) "$pf64\dotnet"
+  Confirm-Setup 'no .NET is installed here' (-not (Test-Path "$pf64\dotnet\shared")) "$pf64\dotnet"
   Install-New
   Test-Installed $dir
 
@@ -195,10 +278,7 @@ function Test-CleanCase {
   if (Test-Path -LiteralPath $trace) { Copy-Item -LiteralPath $trace -Destination 'C:\jjf-out\Clean-trace.txt' }
 
   $before = Get-TreeText $settings
-  Start-Process -FilePath (Join-Path $dir 'uninstall.exe') -ArgumentList '/S' -Wait
-  # The uninstaller copies itself away and returns at once.
-  $until = (Get-Date).AddSeconds(90)
-  while ((Test-Path -LiteralPath $dir) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
+  Uninstall-New $dir
   $left = @(Get-ChildItem -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
   Test-Fact 'uninstall leaves nothing in Program Files' (-not (Test-Path -LiteralPath $dir)) ($left -join ' ; ')
   Test-Fact 'uninstall leaves no uninstall entry and no key' (@(Get-UninstallEntries).Count -eq 0 -and -not (Test-Path $key)) ((@(Get-UninstallEntries) -join ' ; ') + ' ' + (Get-InstallDir))
@@ -214,6 +294,49 @@ function Test-Old32Case {
   $left = @(Get-ChildItem -LiteralPath "$pf32\JJFlexRadio" -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
   Test-Fact 'the old 32-bit folder is gone' (-not (Test-Path -LiteralPath "$pf32\JJFlexRadio")) ('left: ' + ($left -join ' ; '))
   Test-Fact 'the settings are identical, by hash' ($before -eq (Get-TreeText $settings)) "$settings, $(@($before -split "`n").Count) files"
+}
+
+function Test-Old32StrangerCase {
+  Install-Old 'old32.exe' '/S' "$pf32\JJFlexRadio"
+  New-StrangerFiles "$pf32\JJFlexRadio"
+  Install-New
+  Test-Installed "$pf64\JJFlexRadio"
+  $left = @(Get-Names "$pf32\JJFlexRadio")
+  Test-Fact 'the operator''s file in the old folder survives' ($left -contains 'operator-notes.txt') ($left -join ' ; ')
+  Test-Fact 'nothing of ours is left there' (@($left | Where-Object { $_ -notlike '*operator-*' }).Count -eq 0) ($left -join ' ; ')
+  # Not a verdict: 4.1.16.44's own uninstaller deletes "runtimes" with what is in
+  # it, and running it is what was ruled. That is accepted in a folder ours by name.
+  Write-Line "NOTE  [Old32Stranger]  the operator's file in the old runtimes folder is still there: $($left -contains 'runtimes\operator-file.txt') (False is expected: the old version's own uninstaller deletes that folder whole)"
+}
+
+function Test-Old32OtherCase {
+  $dir = 'C:\My Radio\Old Copy'
+  Install-Old 'old32.exe' "/S /D=$dir" $dir
+  $before = Get-TreeText $dir
+  Install-New
+  Test-Fact 'the old copy was not touched, by hash' ($before -eq (Get-TreeText $dir)) $dir
+  Test-Installed "$pf64\JJFlexRadio"
+}
+
+function Test-Running64Case {
+  $dir = "$pf64\JJFlexRadio"
+  Install-New
+  Confirm-Setup '4.3 is installed' (Test-Path -LiteralPath (Join-Path $dir 'jjflexible.exe')) $dir
+  $p = Start-Process -FilePath (Join-Path $dir 'jjflexible.exe') -PassThru
+  $null = $p.Handle
+  Start-Sleep -Seconds 15
+  Confirm-Setup '4.3 is running' (-not $p.HasExited) ([Boxes]::Of($p.Id, $false) -join ' ; ')
+  $before = Get-TreeText $dir
+
+  $started = Get-Date
+  Install-New -Expect '2'
+  $waited = [int]((Get-Date) - $started).TotalSeconds
+  Test-Fact 'it waited about 60 seconds before it stopped' ($waited -ge 55 -and $waited -le 120) "$waited seconds"
+  Test-Fact 'nothing in the folder changed, by hash' ($before -eq (Get-TreeText $dir)) $dir
+
+  Confirm-Setup '4.3 is still running' (-not $p.HasExited) "$($p.HasExited)"
+  Install-New -Close $p
+  Test-Installed $dir
 }
 
 function Test-Old64Case {
@@ -246,7 +369,7 @@ function Test-Old32RunningCase {
   $before = Get-TreeText "$pf32\JJFlexRadio"
   $p = Start-Process -FilePath "$pf32\JJFlexRadio\JJFlexRadio.exe" -PassThru
   Start-Sleep -Seconds 5
-  Test-Fact 'set up: the old program is running' (-not $p.HasExited) ([Boxes]::Of($p.Id, $false) -join ' ; ')
+  Confirm-Setup 'the old program is running' (-not $p.HasExited) ([Boxes]::Of($p.Id, $false) -join ' ; ')
   Install-New -Expect '2'
   Test-Fact 'the running old copy was not touched' ($before -eq (Get-TreeText "$pf32\JJFlexRadio")) "$pf32\JJFlexRadio"
   Test-Fact 'nothing new was installed' (-not (Test-Path -LiteralPath "$pf64\JJFlexRadio\jjflexible.exe")) "$pf64\JJFlexRadio"
@@ -262,12 +385,11 @@ try {
     ', Windows build ' + [Environment]::OSVersion.Version.Build)
   Get-Content -LiteralPath (Join-Path $in 'inputs.txt') | ForEach-Object { Write-Line $_ }
   $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-  Test-Fact 'running as administrator, or every install would stop at a prompt' $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) $env:USERNAME
+  Confirm-Setup 'running as administrator, or every install would stop at a prompt' $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) $env:USERNAME
   # The app speaks and plays sounds, and the sandbox plays them on the real
   # computer's speakers. With Windows Audio stopped there is nothing to hear.
   Stop-Service -Name Audiosrv -Force
-  Test-Fact 'set up: Windows Audio is stopped' ((Get-Service Audiosrv).Status -eq 'Stopped') "$((Get-Service Audiosrv).Status)"
-  if ((Get-Service Audiosrv).Status -ne 'Stopped') { throw 'the sandbox can make noise; nothing was run' }
+  Confirm-Setup 'Windows Audio is stopped, so the sandbox can make no noise' ((Get-Service Audiosrv).Status -eq 'Stopped') "$((Get-Service Audiosrv).Status)"
 
   foreach ($name in $Case -split ',') {
     $script:current = $name
@@ -275,7 +397,11 @@ try {
       Clear-Machine
       switch ($name) {
         'Clean' { Test-CleanCase }
+        'Stranger' { Test-StrangerCase }
         'Old32' { Test-Old32Case }
+        'Old32Stranger' { Test-Old32StrangerCase }
+        'Old32Other' { Test-Old32OtherCase }
+        'Running64' { Test-Running64Case }
         'Old64' { Test-Old64Case }
         'Old64Custom' { Test-Old64CustomCase }
         'Both' { Test-BothCase }

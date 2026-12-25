@@ -44,6 +44,11 @@ InstallDir "$PROGRAMFILES64\MYPGM"
 ; Request application privileges for Windows Vista
 RequestExecutionLevel admin
 
+; A file that is open cannot be skipped. With skipping allowed, which is NSIS's
+; default, a silent install steps over every locked file and ends as a mix of two
+; versions (NSIS's own Examples\silent.nsi shows it). Off, it stops instead.
+AllowSkipFiles off
+
 ; LZMA solid compression - compresses all files as one stream for best size
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
@@ -69,48 +74,198 @@ VIAddVersionKey /LANG=1033 "FileDescription" "JJ Flexible Radio Access installer
 Var OldCopyFound
 Var OldCopyProblem
 
-; What kind of JJ Flexible is in a folder: push the folder, call, pop "32", "64",
-; or "" when there is none. Read from the executable itself (the machine field of
-; its PE header), never from the folder's name. jjflexible.exe is the name since
-; 4.2, JJFlexRadio.exe the one before.
-Function CopyKind
+; Two bytes of an open file, low byte first. At the end of the file it sets the
+; error flag.
+!macro ReadWord HANDLE OUT TEMP
+  FileReadByte ${HANDLE} ${OUT}
+  FileReadByte ${HANDLE} ${TEMP}
+  IntOp ${TEMP} ${TEMP} * 256
+  IntOp ${OUT} ${OUT} + ${TEMP}
+!macroend
+
+; What one program file was built for: push its path, call, pop "32" or "64", ""
+; when there is no such file, or "?" when it cannot be told. "?" is a file that
+; cannot be read, is cut short, is not a Windows program, or is for some other
+; machine. Read from the file's own PE header, never from a name.
+Function ExeKind
   Exch $0
   Push $1
   Push $2
   Push $3
-  StrCpy $1 "$0\MYEXE.exe"
-  ${IfNot} ${FileExists} $1
-    StrCpy $1 "$0\JJFlexRadio.exe"
-  ${EndIf}
-  StrCpy $0 ""
-  ${If} ${FileExists} $1
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  StrCpy $8 ""
+  ${If} ${FileExists} $0
+    StrCpy $8 "?"
     ClearErrors
-    FileOpen $1 $1 r
+    FileOpen $1 $0 r
     ${IfNot} ${Errors}
-      ; The PE header's offset is at 0x3C; the machine is 4 bytes into it.
+      !insertmacro ReadWord $1 $2 $7      ; "MZ"
       FileSeek $1 60
-      FileReadByte $1 $2
-      FileReadByte $1 $3
-      IntOp $3 $3 * 256
-      IntOp $2 $2 + $3
-      IntOp $2 $2 + 4
-      FileSeek $1 $2
-      FileReadByte $1 $2
-      FileReadByte $1 $3
+      !insertmacro ReadWord $1 $3 $7      ; where the PE header is,
+      !insertmacro ReadWord $1 $4 $7      ; and the high half of that, always 0
+      FileSeek $1 $3
+      !insertmacro ReadWord $1 $5 $7      ; "PE"
+      !insertmacro ReadWord $1 $6 $7      ; two zero bytes
+      !insertmacro ReadWord $1 $3 $7      ; the machine
       FileClose $1
-      IntOp $3 $3 * 256
-      IntOp $2 $2 + $3
-      ${If} $2 = 0x14C
-        StrCpy $0 "32"
-      ${Else}
-        StrCpy $0 "64"
+      ${IfNot} ${Errors}
+      ${AndIf} $2 = 0x5A4D
+      ${AndIf} $4 = 0
+      ${AndIf} $5 = 0x4550
+      ${AndIf} $6 = 0
+        ${If} $3 = 0x014C
+          StrCpy $8 "32"
+        ${ElseIf} $3 = 0x8664
+        ${OrIf} $3 = 0xAA64
+          StrCpy $8 "64"
+        ${EndIf}
       ${EndIf}
     ${EndIf}
   ${EndIf}
+  StrCpy $0 $8
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
   Pop $3
   Pop $2
   Pop $1
   Exch $0
+FunctionEnd
+
+; What kind of JJ Flexible is in a folder: push the folder, call, pop "32", "64",
+; "" (none) or "?" (cannot tell). jjflexible.exe is the name since 4.2,
+; JJFlexRadio.exe the one before; a folder where the two disagree is "?".
+Function CopyKind
+  Exch $0
+  Push $1
+  Push "$0\MYEXE.exe"
+  Call ExeKind
+  Pop $1
+  Push "$0\JJFlexRadio.exe"
+  Call ExeKind
+  Pop $0
+  ${If} $0 == ""
+    StrCpy $0 $1
+  ${ElseIf} $1 != ""
+  ${AndIf} $1 != $0
+    StrCpy $0 "?"
+  ${EndIf}
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; Push a folder as the registry or the operator gave it, call, pop it in one
+; canonical form, or "" when it is not a folder that exists on a drive or a
+; share. Quotes and wildcards are refused outright: Windows would match them
+; against other names.
+Function CleanFolder
+  Exch $0
+  Push $1
+  Push $2
+  ${Do}
+    StrCpy $1 $0 1 -1
+    ${If} $1 != "\"
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $0 $0 -1
+  ${Loop}
+  StrCpy $1 $0 2 1
+  StrCpy $2 $0 2
+  ${If} $1 != ":\"
+  ${AndIf} $2 != "\\"
+    StrCpy $0 ""
+  ${EndIf}
+  StrCpy $2 0
+  ${Do}
+    StrCpy $1 $0 1 $2
+    ${If} $1 == ""
+      ${ExitDo}
+    ${EndIf}
+    ${If} $1 == '"'
+    ${OrIf} $1 == "*"
+    ${OrIf} $1 == "?"
+    ${OrIf} $1 == "<"
+    ${OrIf} $1 == ">"
+    ${OrIf} $1 == "|"
+      StrCpy $0 ""
+      ${ExitDo}
+    ${EndIf}
+    IntOp $2 $2 + 1
+  ${Loop}
+  ${If} $0 != ""
+    ; Resolves "..", and leaves "" when there is no such folder.
+    GetFullPathName $0 $0
+  ${EndIf}
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; Push a clean folder, call, pop "1" when its last part is exactly the package
+; name. Nothing is ever removed from any other folder: one that somebody else's
+; files share could hold a Newtonsoft.Json.dll of their own. NSIS's folder picker
+; adds the package name to what the operator picks, so nearly every custom folder
+; still qualifies.
+Function IsOurFolder
+  Exch $0
+  Push $1
+  StrLen $1 "\MYPGM"
+  IntOp $1 0 - $1
+  StrCpy $1 $0 "" $1
+  ${If} $1 == "\MYPGM"
+    StrCpy $0 "1"
+  ${Else}
+    StrCpy $0 ""
+  ${EndIf}
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; Push a folder, call, pop "1" when a JJ Flexible program file in it is open (it
+; cannot be opened for writing), else "". A silent install waits up to 60 seconds
+; first: our own updater starts this installer while JJ Flexible is still closing
+; its radio connection and its trace. Changes nothing.
+!macro ProbeOpen FILE
+  ${If} ${FileExists} "${FILE}"
+    ClearErrors
+    FileOpen $R3 "${FILE}" a
+    ${If} ${Errors}
+      StrCpy $R2 "1"
+    ${Else}
+      FileClose $R3
+    ${EndIf}
+  ${EndIf}
+!macroend
+Function StillOpen
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  StrCpy $R1 0
+  ${Do}
+    StrCpy $R2 ""
+    !insertmacro ProbeOpen "$R0\MYEXE.exe"
+    !insertmacro ProbeOpen "$R0\JJFlexRadio.exe"
+    !insertmacro ProbeOpen "$R0\runtimes\win-x64\native\jjflex-wdsp-helper.exe"
+    ${If} $R2 == ""
+    ${OrIfNot} ${Silent}
+    ${OrIf} $R1 >= 120
+      ${ExitDo}
+    ${EndIf}
+    Sleep 500
+    IntOp $R1 $R1 + 1
+  ${Loop}
+  StrCpy $R0 $R2
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Exch $R0
 FunctionEnd
 
 ; Call FUNC with every folder an old 32-bit copy can be in: the one the registry
@@ -131,54 +286,89 @@ FunctionEnd
   Call ${FUNC}
 !macroend
 
+; Before the operator chooses anything: remember a 32-bit copy the section will
+; remove, and say so now about one it will leave alone.
 Function NoteOldCopy
-  Call CopyKind
+  Call CleanFolder
   Exch $0
-  ${If} $0 == "32"
-    StrCpy $OldCopyFound "1"
+  Push $1
+  Push $2
+  ${If} $0 != ""
+    Push $0
+    Call CopyKind
+    Pop $1
+    Push $0
+    Call IsOurFolder
+    Pop $2
+    ${If} $1 == "32"
+    ${AndIf} $2 == "1"
+      StrCpy $OldCopyFound "1"
+    ${ElseIf} $1 == "32"
+    ${OrIf} $1 == "?"
+      ; Not when it is where this version goes anyway, such as a damaged copy
+      ; being repaired.
+      ${If} $0 != $INSTDIR
+        MessageBox MB_OK|MB_ICONINFORMATION "WORDING PLACEHOLDER: say that there is an older JJ Flexible in the folder below that this installer will not remove, because the folder is not named MYPGM or its program file cannot be read; that this version is installed in its own folder; and that the operator can delete the old folder by hand, but must not run the uninstaller in it, because that also removes the new version's shortcuts and its entry in Windows' list of installed apps.$\r$\n$\r$\n$0" /SD IDOK
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
+  Pop $2
+  Pop $1
   Pop $0
 FunctionEnd
 
 ; Remove the 32-bit copy in the folder on the stack; do nothing when there is
-; none (#1506, ruled 2026-12-24). Its own uninstaller first, silently. "_?="
-; keeps an NSIS uninstaller from copying itself away and returning at once, and
-; also makes it leave itself and its folder behind. Then the files by name,
-; because most of those uninstallers leave the program itself (the .nsh says
-; why). Never the folder by force. It must finish before the section writes
-; anything: the old uninstaller deletes the shortcuts and the uninstall entry
-; both versions share.
+; none, when it cannot be told, or when the folder is not ours by name (#1506,
+; ruled 2026-12-24). Its own uninstaller first, silently. "_?=" keeps an NSIS
+; uninstaller from copying itself away and returning at once, and also makes it
+; leave itself and its folder behind. Then the files by name, because most of
+; those uninstallers leave the program itself (the .nsh says why). It must finish
+; before the section writes anything: the old uninstaller deletes the shortcuts
+; and the uninstall entry both versions share.
+;
+; This installer never deletes a folder with what is in it. The old uninstallers
+; do, for "runtimes" (4.1.15 and later) and, in development builds after them,
+; "help" and "Resources". That is accepted inside a folder that is ours by name:
+; those subfolders are ours too.
 ;
 ; None of the uninstallers we shipped for this package name touches AppData.
 Function RemoveOldCopy
+  Call CleanFolder
   Exch $R0
   Push $R1
+  Push $R2
+  StrCmp $R0 "" done
+  Push $R0
+  Call IsOurFolder
+  Pop $R1
+  StrCmp $R1 "1" 0 done
   again:
   Push $R0
   Call CopyKind
   Pop $R1
   StrCmp $R1 "32" 0 done
 
-  ; A running program cannot be opened for writing. Asked before anything is
-  ; removed, so a running copy is never left half there.
-  StrCpy $R1 "$R0\MYEXE.exe"
-  ${IfNot} ${FileExists} $R1
-    StrCpy $R1 "$R0\JJFlexRadio.exe"
-  ${EndIf}
-  ClearErrors
-  FileOpen $R1 $R1 a
-  ${If} ${Errors}
+  ; Asked before anything is removed, so a running copy is never left half there.
+  Push $R0
+  Call StillOpen
+  Pop $R1
+  ${If} $R1 == "1"
     StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old JJ Flexible is running, or its program file cannot be changed; close it and try again. Nothing has been removed."
     Goto ask
   ${EndIf}
-  FileClose $R1
 
   ${IfNot} ${FileExists} "$R0\uninstall.exe"
     StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old copy's own uninstaller is missing, so it was not removed."
     Goto ask
   ${EndIf}
   DetailPrint "WORDING PLACEHOLDER: removing the old 32-bit copy from this folder: $R0"
-  ExecWait '"$R0\uninstall.exe" /S _?=$R0'
+  ClearErrors
+  ExecWait '"$R0\uninstall.exe" /S _?=$R0' $R1
+  ${If} ${Errors}
+  ${OrIf} $R1 <> 0
+    StrCpy $OldCopyProblem "WORDING PLACEHOLDER: the old copy's uninstaller could not be run, or it reported a problem, so the old copy may be only partly removed."
+    Goto ask
+  ${EndIf}
 !include "old-32bit-files.nsh"
 
   Push $R0
@@ -198,10 +388,19 @@ Function RemoveOldCopy
   ; is and carries on. (makensis has no Cancel, Try Again, Continue box, and
   ; Abort, Retry, Ignore cannot be closed with Escape.)
   ask:
+  Push $INSTDIR
+  Call CleanFolder
+  Pop $R2
+  ${If} $R2 == $R0
+    ; The new version goes into this very folder, so "leave it alone" is not on offer.
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "WORDING PLACEHOLDER: say that the old 32-bit copy in the folder below could not be removed, why (the reason is the last line), and that the new version was to go into that same folder, so it cannot be installed there until the old one is gone: Retry tries again, Cancel stops the installation.$\r$\n$\r$\n$R0$\r$\n$\r$\n$OldCopyProblem" /SD IDCANCEL IDRETRY again
+    Abort
+  ${EndIf}
   MessageBox MB_YESNOCANCEL|MB_ICONEXCLAMATION "WORDING PLACEHOLDER: say that the old 32-bit copy in the folder below could not be removed, why (the reason is the last line), and ask whether to try again: Yes tries again, No installs the new version and leaves the old copy, Cancel stops the installation.$\r$\n$\r$\n$R0$\r$\n$\r$\n$OldCopyProblem" /SD IDCANCEL IDYES again IDNO done
   Abort
 
   done:
+  Pop $R2
   Pop $R1
   Pop $R0
 FunctionEnd
@@ -230,15 +429,20 @@ JJ Flex Radio lives on! RIP my friend." /SD IDOK
 
 ; Land on top of a 64-bit copy that is already here, wherever the operator put
 ; it. Anything else the registry names (a 32-bit copy, a folder since emptied)
-; decides nothing. A folder given with /D= wins, so this looks only when the
-; folder is still the default.
+; decides nothing. A folder given with /D= is kept, except one: /D= naming the
+; default folder cannot be told from no /D= at all, and an existing custom copy
+; then wins.
 ${If} $INSTDIR == "$PROGRAMFILES64\MYPGM"
   ReadRegStr $R9 HKLM "SOFTWARE\MYPGM" "Install_Dir"
   ${If} $R9 != ""
     Push $R9
+    Call CleanFolder
+    Pop $R9
+    Push $R9
     Call CopyKind
     Pop $R8
-    ${If} $R8 == "64"
+    ${If} $R9 != ""
+    ${AndIf} $R8 == "64"
       StrCpy $INSTDIR $R9
     ${EndIf}
   ${EndIf}
@@ -273,8 +477,31 @@ Section "MYPGM (required)"
   ; install for all users.
   SetShellVarContext all  
   
-  ; Before anything new is written (#1506).
+  ; Before anything is written or removed: the program that is about to be
+  ; replaced must be closed.
+  look_again:
+  Push $INSTDIR
+  Call StillOpen
+  Pop $R9
+  ${If} $R9 == "1"
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "WORDING PLACEHOLDER: say that JJ Flexible Radio Access is still running in the folder below, or its program file cannot be changed, and that nothing has been changed yet: close it and choose Retry, or Cancel to stop the installation.$\r$\n$\r$\n$INSTDIR" /SD IDCANCEL IDRETRY look_again
+    Abort
+  ${EndIf}
+
+  ; Then an old 32-bit copy, wherever it is, the chosen folder included (#1506).
   !insertmacro EachOldFolder RemoveOldCopy
+  Push $INSTDIR
+  Call RemoveOldCopy
+
+  ; Still a 32-bit copy where the new version was to go: the folder is not ours
+  ; by name, so nothing was removed, and it is not installed over either.
+  Push $INSTDIR
+  Call CopyKind
+  Pop $R9
+  ${If} $R9 == "32"
+    MessageBox MB_OK|MB_ICONSTOP "WORDING PLACEHOLDER: say that the chosen folder, below, holds an old 32-bit JJ Flexible that this installer does not remove because the folder is not named MYPGM, that nothing was changed there, and that the operator should run the installer again and choose another folder.$\r$\n$\r$\n$INSTDIR" /SD IDOK
+    Abort
+  ${EndIf}
 
   ; Set output path to the installation directory.
   SetOutPath $INSTDIR
@@ -379,11 +606,10 @@ Section "Uninstall"
 
   ; Remove files and subdirectories.
   ; Sprint 29 Track J: deleteList.txt now carries Delete lines for every file
-  ; (recursive walk) and RMDir /r lines for every top-level subdir of the
-  ; install (runtimes, help, Resources, satellite-resource dirs cs/de/es/...
-  ; introduced by the self-contained .NET 10 publish). Generated by
-  ; install.bat at build time so any new subdir the publish drops gets cleaned
-  ; up automatically.
+  ; (recursive walk) and a plain RMDir line for every subdir, deepest first,
+  ; so a folder holding a file that is not ours stays. Generated by install.bat
+  ; at build time so any new subdir the publish drops gets cleaned up
+  ; automatically.
 !include "deleteList.txt"
   Delete "$INSTDIR\uninstall.exe"
 

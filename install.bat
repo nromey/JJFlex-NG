@@ -180,7 +180,7 @@ REM ...) plus runtimes/, help/, Resources/. The legacy approach (top-level
 REM `dir /b` + sed wrap into Delete lines) left every subdirectory dangling at
 REM uninstall time because NSIS Delete silently no-ops on directories. The PS1
 REM helper enumerates files recursively (one Delete each) and subdirectories
-REM (one RMDir /r each), and writes ASCII-without-BOM (NSIS !include chokes on
+REM (one plain RMDir each, deepest first), and writes ASCII-without-BOM (NSIS !include chokes on
 REM the BOM bytes the legacy fallback emitted).
 echo Creating deleteList.txt by recursively enumerating output...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0generate-deletelist.ps1" -OutputDir "!OUTDIR!" -OutFile "%~dp0deleteList.txt" || (echo deleteList.txt generation failed & exit /b 8)

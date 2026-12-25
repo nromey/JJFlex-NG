@@ -4,13 +4,20 @@ Sprint 29 Track J — generate deleteList.txt for the NSIS uninstaller.
 
 Walks the publish output directory and emits:
   - one `Delete "$INSTDIR\<rel-path>"` line per file (recursive)
-  - one `RMDir /r "$INSTDIR\<top-level-subdir>"` line per immediate subdirectory
+  - one plain `RMDir "$INSTDIR\<rel-path>"` line per subdirectory, deepest first
 
 Self-contained .NET 10 publishes 13 satellite-resource subdirs (cs/, de/, ...),
-plus runtimes/, help/, Resources/, etc. The recursive Delete + per-subdir
-RMDir /r mirror what the installer's `File /r` actually drops into the install
-root, so the uninstaller cleans up any subfolder the publish happened to add
-without us having to hardcode the list per architecture.
+plus runtimes/, help/, Resources/, etc. The Delete and RMDir lines mirror what
+the installer's `File /r` actually drops into the install root, so the
+uninstaller cleans up any subfolder the publish happened to add without us
+having to hardcode the list per architecture.
+
+THE UNINSTALLER DELETES ONLY WHAT WE INSTALLED (#1506, from Codex's check,
+2026-12-24). Until 4.3 the subfolders went with `RMDir /r`, contents and all, and
+the .pdb files with a wildcard, so a file of the operator's own in one of our
+folders went too. A plain RMDir succeeds only on an empty folder. The price is
+accepted: something an older version left in one of our folders, and that this
+list does not name, now stays behind with its folder.
 
 Output is ASCII without a BOM — NSIS !include is sensitive to BOM bytes.
 
@@ -59,9 +66,11 @@ Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
   $lines.Add('Delete "$INSTDIR\' + $rel + '"')
 }
 
-Get-ChildItem -LiteralPath $root -Directory | ForEach-Object {
-  $lines.Add('RMDir /r "$INSTDIR\' + $_.Name + '"')
-}
+# Longest path first puts every folder before the one that holds it.
+Get-ChildItem -LiteralPath $root -Recurse -Directory |
+  ForEach-Object { $_.FullName.Substring($rootLen) } |
+  Sort-Object @{ Expression = 'Length'; Descending = $true }, @{ Expression = { $_ } } |
+  ForEach-Object { $lines.Add('RMDir "$INSTDIR\' + $_ + '"') }
 
 # --- Legacy sweep -----------------------------------------------------------
 # Litter shipped by EARLIER installers and no longer present in the publish
@@ -70,11 +79,9 @@ Get-ChildItem -LiteralPath $root -Directory | ForEach-Object {
 # non-empty, which makes the deliberate `RMDir "$INSTDIR"` (no /r, so it only
 # succeeds when empty) fail and leave the folder behind.
 #
-# .pdb is wildcarded because there were a dozen of them and their names track
-# project names; a .pdb under Program Files\JJFlexRadio can only have come from
-# this installer. The API-doc XMLs are named explicitly rather than wildcarded,
-# because *.xml in an install root is the kind of pattern that eventually eats
-# something it should not.
+# Everything is named, never wildcarded: a pattern in an install root eventually
+# eats something that is not ours. The .pdb names were read out of the archived
+# installers, 1.2.1 to 4.1.16.44.
 #
 # The Tolk-era speech natives (#541) are the case this sweep exists for, and
 # the one with teeth. Tolk went away in 4d71fc20 (2026-08-17) and Radios.csproj
@@ -96,7 +103,14 @@ Get-ChildItem -LiteralPath $root -Directory | ForEach-Object {
 # cannot see. Sweeping it is what defuses that, not the build-tree cleanup.
 $lines.Add('')
 $lines.Add('; Litter from earlier releases (see generate-deletelist.ps1).')
-$lines.Add('Delete "$INSTDIR\*.pdb"')
+foreach ($name in @(
+    'adif', 'DotNetZip', 'escapes', 'Flex.UiWpfFramework', 'FlexLib', 'HamBands',
+    'HamQTHLookup', 'JJArclusterLib', 'JJCountriesDB', 'JJFlexControl', 'JJFlexRadio', 'JJLogIO',
+    'JJLogLib', 'JJMinimalTelnet', 'JJPortaudio', 'JJTrace', 'JJW2WattMeter', 'MsgLib',
+    'POpusCodec', 'PortAudioSharp', 'RadioBoxes', 'Radios', 'skcc', 'Util',
+    'Vita')) {
+  $lines.Add('Delete "$INSTDIR\' + $name + '.pdb"')
+}
 $lines.Add('Delete "$INSTDIR\JJLogIO.xml"')
 $lines.Add('Delete "$INSTDIR\JJTrace.xml"')
 $lines.Add('Delete "$INSTDIR\runPgm.bat"')

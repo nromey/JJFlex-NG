@@ -10,21 +10,26 @@ script refuses rather than stage a helper nobody else could rebuild.
 
   -Mode Stage   before a build. Copies the helper's x64 Release build and its
                 notices into runtimes\win-x64\native\, after checking that
-                  - the exe reports the pinned commit,
+                  - the exe reports the pinned commit, and is byte for byte the
+                    build the pin records,
                   - the helper's tree is clean,
                   - the pinned commit is on the origin/main of the repository
                     the pin names.
   -Mode Check   at package time, on a build's output folder. Checks that every
-                staged file is there, that it was staged for the pin this tree
-                has now, and that the exe is the one that was staged.
+                file is there and is the one the pin records.
 
-The pin is runtimes\win-x64\native\wdsp-helper-pin.txt.
+The pin is runtimes\win-x64\native\wdsp-helper-pin.txt. It holds the commit and
+the SHA-256 of the exe and of each notice, and it is tracked. Nothing in the
+output folder is believed: the SOURCE file there is compared with what the pin
+says it must hold, like the rest.
 
 HOW THE COMMIT IS READ. The helper's build puts one string, from `git describe`,
 in both its handshake and its version resource (src\version.h.in and
 version.rc.in, filled by one CMake run). The resource is read here, so nothing is
 started. What the string cannot show: it is taken when the build is configured,
-so files changed after that and changed back leave no mark.
+so files changed after that and changed back leave no mark. The SHA-256 is what
+ties the pin to one finished file; the pin's own header says how to record a new
+one.
 
 origin/main is this computer's record of the last push or fetch; the script
 makes no network call.
@@ -33,12 +38,12 @@ EXIT CODES
   0  staged, or the output is right
   1  the pin or this script's own files cannot be read
   2  the helper's repository or its x64 Release build is not there
-  3  the built helper does not report the pinned commit
+  3  the built helper is not the pinned one, by its commit or by its SHA-256
   4  the helper's tree has uncommitted changes
   5  the pinned commit is not on the public repository's main
-  6  a copy or a notice failed
+  6  a copy failed, or a notice is not the text the pin records
   7  Check: a staged file is missing from the output
-  8  Check: the staged helper is not the pinned one
+  8  Check: a file in the output is not the pinned one
 
 Usage:
   stage-wdsp-helper.ps1 [-HelperRepo <folder>]
@@ -92,11 +97,21 @@ function Get-HashText([string] $Path) {
 $pin = @{}
 if (Test-Path -LiteralPath $pinFile) {
   foreach ($line in [System.IO.File]::ReadAllLines($pinFile)) {
-    if ($line -match '^\s*(repository|commit)\s*=\s*(\S+)\s*$') { $pin[$Matches[1]] = $Matches[2] }
+    if ($line -match '^\s*([^#=\s]+)\s*=\s*(\S+)\s*$') { $pin[$Matches[1]] = $Matches[2] }
   }
 }
-if ($pin['commit'] -notmatch '^[0-9a-f]{40}$' -or -not $pin['repository']) {
-  Stop-Refused 1 @("the WDSP helper pin cannot be read: $pinFile", 'It must name repository= and a full 40-digit commit=.')
+$hashed = @($exeName, $wdspNoticeName) + @($notices.Keys)
+if ($pin['commit'] -notmatch '^[0-9a-f]{40}$' -or -not $pin['repository'] -or @($hashed | Where-Object { $pin[$_] -notmatch '^[0-9a-f]{64}$' }).Count -gt 0) {
+  Stop-Refused 1 @("the WDSP helper pin cannot be read: $pinFile", 'It must name repository=, a full 40-digit commit=, and a SHA-256 for each of:', ($hashed -join ', '))
+}
+if (-not (Test-Path -LiteralPath $noticeTemplate)) { Stop-Refused 1 @("missing: $noticeTemplate") }
+
+# The SOURCE file, whole: our words, then the facts from the pin.
+function Get-SourceText {
+  $lines = @([System.IO.File]::ReadAllText($noticeTemplate).Replace("`r`n", "`n").Trim().Replace("`n", "`r`n"), '',
+    ('Repository: ' + $pin['repository']), ('Commit: ' + $pin['commit']),
+    ('Source: ' + $pin['repository'] + '/tree/' + $pin['commit']), ('SHA-256: ' + $pin[$exeName]))
+  return ($lines -join "`r`n") + "`r`n"
 }
 
 if ($Mode -eq 'Check') {
@@ -109,22 +124,17 @@ if ($Mode -eq 'Check') {
     Stop-Refused 7 @('the WDSP helper is not in this build.', ('Missing from ' + $folder + ': ' + ($missing -join ', ')),
       'Run scripts\stage-wdsp-helper.ps1, then build again.')
   }
-  $facts = [System.IO.File]::ReadAllText((Join-Path $folder $sourceName))
-  if ($facts -notmatch ('(?m)^Commit: ' + $pin['commit'] + '\s*$')) {
-    Stop-Refused 8 @('the WDSP helper in this build was staged for another commit than the pin.', ('Pinned: ' + $pin['commit']),
-      'Run scripts\stage-wdsp-helper.ps1, then build again.')
-  }
-  $actual = Get-HashText (Join-Path $folder $exeName)
-  if ($facts -notmatch ('(?m)^SHA-256: ' + $actual + '\s*$')) {
-    Stop-Refused 8 @('the WDSP helper in this build is not the file that was staged.', ('Its SHA-256 is ' + $actual),
-      'Run scripts\stage-wdsp-helper.ps1, then build again.')
+  $wrong = @($hashed | Where-Object { (Get-HashText (Join-Path $folder $_)) -ne $pin[$_] })
+  if ([System.IO.File]::ReadAllText((Join-Path $folder $sourceName)) -cne (Get-SourceText)) { $wrong += $sourceName }
+  if ($wrong.Count -gt 0) {
+    Stop-Refused 8 @('the WDSP helper in this build is not the pinned one.', ('Not what the pin records: ' + ($wrong -join ', ')),
+      ('Pinned commit: ' + $pin['commit']), 'Run scripts\stage-wdsp-helper.ps1, then build again.')
   }
   Write-Host ('WDSP helper: present, commit ' + $pin['commit'])
   exit 0
 }
 
 # --- Stage ------------------------------------------------------------------
-if (-not (Test-Path -LiteralPath $noticeTemplate)) { Stop-Refused 1 @("missing: $noticeTemplate") }
 if (-not $HelperRepo) { $HelperRepo = $env:JJFLEX_WDSP_HELPER_REPO }
 if (-not $HelperRepo) { $HelperRepo = Join-Path (Split-Path -Parent $root) 'jjflex-wdsp-helper' }
 
@@ -153,6 +163,12 @@ $built = if ($stamp) { Invoke-HelperGit rev-parse --verify --quiet ($stamp + '^{
 if (-not $built -or $built.Code -ne 0 -or $built.Text -ne $pin['commit']) {
   Stop-Refused 3 @('the built WDSP helper is not the pinned one.', "It reports: '$stamp'", ('Pinned:     ' + $pin['commit']),
     'Check out the pinned commit in the helper''s repository and run: build.cmd x64 Release')
+}
+
+$exeHash = Get-HashText $exe
+if ($exeHash -ne $pin[$exeName]) {
+  Stop-Refused 3 @('the built WDSP helper reports the pinned commit but is not the build the pin records.', "Its SHA-256: $exeHash",
+    ('The pin''s:    ' + $pin[$exeName]), 'If it was rebuilt or signed on purpose, the pin file''s header says what to do.')
 }
 
 $origin = (Invoke-HelperGit remote get-url origin).Text -replace '\.git$', ''
@@ -193,14 +209,14 @@ try {
   Copy-Item -LiteralPath $exe -Destination $target -Force
   # The build copies newer files only; a pin moved back is an older file.
   (Get-Item -LiteralPath $target).LastWriteTime = Get-Date
-  $lines = @([System.IO.File]::ReadAllText($noticeTemplate).Trim(), '',
-    ('Repository: ' + $pin['repository']), ('Commit: ' + $pin['commit']),
-    ('Source: ' + $pin['repository'] + '/tree/' + $pin['commit']), ('SHA-256: ' + (Get-HashText $target)))
-  # Last, because Check reads it as "this set was staged whole".
-  [System.IO.File]::WriteAllText((Join-Path $NativeDir $sourceName), ($lines -join "`r`n") + "`r`n", $utf8)
+  [System.IO.File]::WriteAllText((Join-Path $NativeDir $sourceName), (Get-SourceText), $utf8)
+  foreach ($name in $hashed) {
+    $got = Get-HashText (Join-Path $NativeDir $name)
+    if ($got -ne $pin[$name]) { throw "$name is not what the pin records. Its SHA-256 is $got" }
+  }
 }
 catch {
-  Remove-Item -LiteralPath (Join-Path $NativeDir $sourceName) -Force -ErrorAction SilentlyContinue
+  $allFiles | ForEach-Object { Remove-Item -LiteralPath (Join-Path $NativeDir $_) -Force -ErrorAction SilentlyContinue }
   Stop-Refused 6 @('staging the WDSP helper failed.', $_.Exception.Message)
 }
 finally { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }

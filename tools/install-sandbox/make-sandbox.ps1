@@ -12,11 +12,13 @@ writable folder, where run-inside.ps1 leaves results.txt.
                    -Old32 <4.1.16.44 x86 installer> -Old64 <4.1.16.44 x64 installer>
                    [-HelperClient <jjflex-wdsp-client.exe>] [-Case Clean,Old32,...]
 
--Folder must be outside every repository. -HelperClient is the helper's own
+-Folder must be outside every repository, and the script refuses one inside a git
+tree: the results and the installers are not for committing. -HelperClient is the helper's own
 measurement client, from the build folder the shipped helper came from; without
 it "the helper answers" is reported as NOT CHECKED.
 
-Exit codes: 0 written; 1 something named here is missing or the folder is not empty.
+Exit codes: 0 written; 1 something named here is missing, or the folder is not
+empty or is inside a git tree.
 #>
 param(
   [Parameter(Mandatory = $true)] [string] $Folder,
@@ -25,11 +27,11 @@ param(
   [Parameter(Mandatory = $true)] [string] $Old64,
   [string] $HelperClient = '',
   # One comma-separated string, so it also works through powershell -File.
-  [string] $Case = 'Clean,Old32,Old64,Old64Custom,Both,Old32Running'
+  [string] $Case = 'Clean,Stranger,Old32,Old32Stranger,Old32Other,Old64,Old64Custom,Both,Old32Running,Running64'
 )
 $ErrorActionPreference = 'Stop'
 
-$known = 'Clean', 'Old32', 'Old64', 'Old64Custom', 'Both', 'Old32Running'
+$known = 'Clean', 'Stranger', 'Old32', 'Old32Stranger', 'Old32Other', 'Old64', 'Old64Custom', 'Both', 'Old32Running', 'Running64'
 foreach ($name in $Case -split ',') {
   if ($known -notcontains $name) { Write-Host "ERROR: no such case: $name. The cases are: $($known -join ', ')"; exit 1 }
 }
@@ -42,6 +44,10 @@ if ((Test-Path -LiteralPath $Folder) -and (Get-ChildItem -LiteralPath $Folder -F
   Write-Host "ERROR: $Folder is not empty. Old results there could be read as this run's."; exit 1
 }
 
+for ($up = [System.IO.Path]::GetFullPath($Folder); $up; $up = [System.IO.Path]::GetDirectoryName($up)) {
+  if (Test-Path -LiteralPath (Join-Path $up '.git')) { Write-Host "ERROR: $Folder is inside a git tree, $up"; exit 1 }
+}
+
 $in = (New-Item -ItemType Directory -Force -Path (Join-Path $Folder 'in')).FullName
 $out = (New-Item -ItemType Directory -Force -Path (Join-Path $Folder 'out')).FullName
 $manifest = foreach ($name in $copies.Keys) {
@@ -51,6 +57,8 @@ $manifest = foreach ($name in $copies.Keys) {
 $manifest | Set-Content -LiteralPath (Join-Path $in 'inputs.txt') -Encoding ASCII
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run-inside.ps1') -Destination $in
 
+# -NoExit below: a run that refuses to start writes no results, so its reason must
+# stay on the sandbox's screen. A run that finishes shuts the sandbox down anyway.
 $hostIn = [System.Security.SecurityElement]::Escape($in)
 $hostOut = [System.Security.SecurityElement]::Escape($out)
 $wsb = Join-Path $Folder 'install-test.wsb'
@@ -75,7 +83,7 @@ $wsb = Join-Path $Folder 'install-test.wsb'
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\jjf-in\run-inside.ps1 -Case $Case</Command>
+    <Command>powershell.exe -NoExit -NoProfile -ExecutionPolicy Bypass -File C:\jjf-in\run-inside.ps1 -Case $Case</Command>
   </LogonCommand>
 </Configuration>
 "@ | Set-Content -LiteralPath $wsb -Encoding ASCII
