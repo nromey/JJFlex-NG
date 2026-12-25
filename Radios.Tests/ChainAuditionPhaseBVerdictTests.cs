@@ -94,6 +94,17 @@ namespace Radios.Tests
             Assert.DoesNotContain("WORDING PLACEHOLDER", v);
         }
 
+        [Theory]
+        [InlineData("noise", "The preview used noise reduction.")]
+        [InlineData("compressor,limiter", "The preview used the computer's compressor and the limiter.")]
+        [InlineData("noise,expander,compressor", "The preview used noise reduction, the expander, and the computer's compressor.")]
+        public void The_rendered_stage_names_form_a_spoken_list(string stageIds, string expected)
+        {
+            var raw = ChainAuditionAnalysisTests.Take(8);
+            var chain = new Chain { Instead = ChainProcessing.Rendered(raw, 0, false, null, stages: stageIds.Split(',')) };
+            Assert.Contains(expected, Verdict(chain));
+        }
+
         [Fact]
         public void With_the_gate_off_neither_the_source_nor_the_live_figure_is_said()
         {

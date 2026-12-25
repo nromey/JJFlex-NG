@@ -265,6 +265,7 @@ namespace JJFlexWpf.Dialogs
                 Button.TabIndex = 1;
                 string label = Lexicon.Get("audio.clarity_suggest.details_label");
                 AutomationProperties.SetName(Text, label);
+                JJFlexHelp.SetText(Text, Lexicon.Get("audio.clarity_help.suggest.details"));
                 Heading = new Label { Content = label, Target = Text, Padding = new Thickness(0, 4, 0, 4), Visibility = Visibility.Collapsed };
                 // Right after the report (TabIndex 0) in its panel, as the button and the text are inside it.
                 KeyboardNavigation.SetTabIndex(Panel, 1);

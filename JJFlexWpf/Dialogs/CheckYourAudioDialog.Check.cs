@@ -338,7 +338,7 @@ public partial class CheckYourAudioDialog
         AutomationProperties.SetName(_closeButton, "Close");
         // DRAFT PROSE (#835): awaiting Noel.
         JJFlexHelp.SetText(_closeButton,
-            "Closes Check your audio, the same as its title bar. A running check stops, and "
+            "Closes the Check Your Audio tool, the same as its title bar. A running check stops, and "
             + "everything it changed on the radio is restored.");
         _closeButton.Click += (s, e) => Close();
         CheckContent.Children.Add(_closeButton);
@@ -363,7 +363,7 @@ public partial class CheckYourAudioDialog
         AudioCheckListenMethods.RecordPlayback => Lexicon.Get("audio.check.method.record"),
         AudioCheckListenMethods.OffAir => Lexicon.Get("audio.check.method.off_air"),
         AudioCheckListenMethods.Loopback => Lexicon.Get("audio.check.method.loopback"),
-        // #262, X7 ruled 2026-11-19 07:03. WORDING PLACEHOLDER for Codex.
+        // #262, X7 ruled 2026-11-19 07:03.
         AudioCheckListenMethods.Audition => Lexicon.Get("audio.check.method.audition"),
         _ => method.ToString()
     };

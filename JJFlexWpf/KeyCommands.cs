@@ -2396,7 +2396,7 @@ public class KeyCommands
             "Ctrl+J, Ctrl+K turns on or off whether sends key the radio when VOX is on; K for key. "
             + "The same box is in Home's Transmission group, after VOX gain and delay, and in Settings, PTT."),
         [CommandValues.StartAudioCheck] = new(UnboundReason.CommandFinderOnly,
-            "Starts the Audio Check. Ctrl+Enter does it from inside Check your audio, which "
+            "Starts the Audio Check. Ctrl+Enter does it from inside the Check Your Audio tool, which "
             + "is where you are when you want it, and Ctrl+J, Alt+C opens that window without "
             + "starting anything; a global chord that keys the transmitter from anywhere is "
             + "not something to hand out by default."),

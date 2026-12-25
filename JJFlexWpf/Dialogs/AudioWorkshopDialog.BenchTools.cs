@@ -78,7 +78,7 @@ public partial class AudioWorkshopDialog
         {
             Text = "Tools that prove the take machinery works, rather than check how you sound. "
                  + "None of them keys the radio. The diagnostic take records whatever you transmit "
-                 + "while it runs; to check how you sound, use Check your audio.",
+                 + "while it runs; to check how you sound, use the Check Your Audio tool.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(2, 0, 2, 6),
         });

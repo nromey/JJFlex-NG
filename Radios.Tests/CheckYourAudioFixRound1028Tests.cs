@@ -150,8 +150,8 @@ namespace Radios.Tests
             Assert.Contains("if (pressed == Key.C && Keyboard.Modifiers == ModifierKeys.Alt)", keys);
             Assert.Contains("CheckYourAudio_Click(this, new RoutedEventArgs());", keys);
             // Documented where the Workshop's keys are listed.
-            Assert.Contains("**Alt+C** — Open Check your audio", Source("docs/help/md/KeyboardReference/KeyboardReference.md"));
-            Assert.Contains("`Alt+C` — open Check your audio", Source("docs/help/md/AudioWorkshop/AudioWorkshop.md"));
+            Assert.Contains("**Alt+C** — Open the Check Your Audio tool", Source("docs/help/md/KeyboardReference/KeyboardReference.md"));
+            Assert.Contains("`Alt+C` — open the Check Your Audio tool", Source("docs/help/md/AudioWorkshop/AudioWorkshop.md"));
         }
 
         // ── Item 11: the Diagnostics page's short labels and their Ctrl+F1 ──

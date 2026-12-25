@@ -748,7 +748,6 @@ namespace Radios
         /// found, and, while the chain is not connected, the sentence that says
         /// so. Never a figure when no speech was heard.
         /// </summary>
-        // WORDING PLACEHOLDERS (#262): every key below is Codex's to write.
         public static string Verdict(ChainAuditionResult result)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
@@ -798,8 +797,16 @@ namespace Radios
             // Sprint 49 Track I: which stages produced the render, so a take
             // rendered with the equaliser or the de-esser on says so.
             if (result.RenderedStages.Count > 0)
-                parts.Add(Lexicon.Get("audio.audition.verdict.stages",
-                    ("stages", string.Join(", ", result.RenderedStages.Select(StageName)))));
+            {
+                var names = result.RenderedStages.Select(StageName).ToArray();
+                string stages = names.Length switch
+                {
+                    1 => names[0],
+                    2 => string.Join(" and ", names),
+                    _ => string.Join(", ", names[..^1]) + ", and " + names[^1],
+                };
+                parts.Add(Lexicon.Get("audio.audition.verdict.stages", ("stages", stages)));
+            }
             // Sprint 49 Track CL. The audition renders at 48 kHz whatever the
             // live stream runs at; said when they differ.
             if (result.RenderedStages.Count > 0 && result.Live is { TransmitRateHz: > 0 and not 48000 } other)

@@ -119,7 +119,7 @@ Plain `M` is spoken for: it is the mode layer, ruled and not yet built. Until it
 - **Alt+W** — Open a list of every window on your screen — the one with the keyboard first, then this program's own windows, then the rest — with the program that owns each and whether it is still running (see "What is on my screen" below)
 - **Alt+N** — Open the tracking notch filters, where you place a notch yourself instead of letting Auto Notch hunt for one (see "Tracking notch filters" below)
 - **Alt+F** — Open Recorded QSOs, your computer recordings — F for files. Play one, trim it, save it as another format, delete it or prune old ones (see "Recorded QSOs" below)
-- **Alt+C** — Open Check your audio — C for Check. It opens the window and never starts a check by itself (see "Check your audio" below)
+- **Alt+C** — Open the Check Your Audio tool — C for Check. It opens the window and never starts a check by itself (see "Check Your Audio tool" below)
 - **Alt+T** — Open Play takes, every take of your audio, newest first — T for takes. Play one, compare two, read the details, add a note, save a copy or delete one. Opening it never keys the radio
 
 ### Still finding their layer
@@ -737,21 +737,21 @@ These keys are active anywhere inside the Audio Workshop window (`Ctrl+Shift+W` 
 - **Alt+E** — Export a preset to a file you can share
 - **Alt+I** — Import a preset from a file (it joins your saved presets — nothing changes on the radio until you load it)
 - **Alt+R** — Reset the TX audio chain to defaults
-- **Alt+C** — Open Check your audio, the same window `Ctrl+J`, then `Alt+C` opens from anywhere
+- **Alt+C** — Open the Check Your Audio tool, the same window `Ctrl+J`, then `Alt+C` opens from anywhere
 - **F6 / Shift+F6** — Move between the sections in the current category and hear each section's name. The keys wrap at both ends and skip hidden sections
 - **Ctrl+Tab / Ctrl+Shift+Tab** — Move between workshop categories. Use F6 to move among the sections within the selected category
 
-The **Close** button, last in the tab order, closes the workshop the way its title bar does: a check running in Check your audio carries on.
+The **Close** button, last in the tab order, closes the workshop the way its title bar does: a check running in the Check Your Audio tool carries on.
 
-The Audio Check used to live here, on the Hear Yourself category, with `Ctrl+Enter` to start it and a two-press Escape. It has a window of its own now, Check your audio, and those keys went with it. The **Check your audio** button at the end of the workshop's toolbar opens it.
+The Audio Check used to live here, on the Hear Yourself category, with `Ctrl+Enter` to start it and a two-press Escape. It has a window of its own now, the Check Your Audio tool, and those keys went with it. The **Check your audio** button at the end of the workshop's toolbar opens it.
 
 Inside the Load Preset picker, the `Delete` key (or the Delete button) deletes the preset you're on — it asks before doing anything, and deleting never touches the radio.
 
 A note for anyone whose fingers learned the old way: Save Preset used to respond to its `Alt+S` button mnemonic, which also swallowed `Alt+Shift+S` — the Speak Transmit Status key that works anywhere inside JJ Flexible — while the workshop was focused. That mnemonic is gone; `Ctrl+S` is the Save key now, and the transmit status query is no longer blocked by the workshop.
 
-## Check your audio
+## Check Your Audio tool
 
-These keys work anywhere inside the Check your audio window (`Ctrl+J`, then `Alt+C` opens it, and so do the Audio menu and the button in the Audio Workshop). They do not work from other windows.
+These keys work anywhere inside the Check Your Audio tool (`Ctrl+J`, then `Alt+C` opens it, and so do the Audio menu and the button in the Audio Workshop). They do not work from other windows.
 
 - **Ctrl+Enter** — Start the check with the method shown, or stop the one that's running
 - **Escape** — While a check is transmitting, the first press unkeys and stays in the window; press again to close. Escape never leaves you transmitting. While the check of this computer's microphone is listening, the first press stops it and you hear the verdict; press again to close
@@ -903,7 +903,7 @@ Editor.
 **Waiting in the Command Finder on purpose.** Start scan, saved scan,
 collect debug info, start audio check, and undelivered details.
 Most of these are either rare, or better reached where you already are — the
-Audio Check has `Ctrl+Enter` inside Check your audio, which is where you are
+Audio Check has `Ctrl+Enter` inside the Check Your Audio tool, which is where you are
 when you want it, and `Ctrl+J`, `Alt+C` opens that window from anywhere. Undelivered details is the odd one out: it is new, and it has
 no key yet because which chord it deserves is still being decided rather than
 because it does not want one. It opens the list of things the radio told you
