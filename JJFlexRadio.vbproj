@@ -568,6 +568,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>runtimes\win-x64\native\LICENSE-libspecbleach-pffft.txt</Link>
     </Content>
+    <!-- The WDSP helper (NR2, NNR, WDSP's expander) with its licence and notices
+         (#1522). GPL, so never committed: scripts\stage-wdsp-helper.ps1 copies it
+         in, at the commit wdsp-helper-pin.txt names. A wildcard on purpose: it
+         matches nothing on a machine without the helper, and the app still
+         builds. WarnOnMissingWdspHelper below says so, and the packagers refuse. -->
+    <Content Include="runtimes\win-x64\native\jjflex-wdsp-helper.*" CopyToOutputDirectory="PreserveNewest" Link="runtimes\win-x64\native\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -614,6 +620,14 @@
           AfterTargets="CopyFilesToOutputDirectory"
           Condition="'$(DesignTimeBuild)' != 'true' and !Exists('$(MSBuildProjectDirectory)\docs\help\JJFlexRadio.chm')">
     <Warning Text="Compiled help is missing: docs\help\JJFlexRadio.chm was not found, so this build has no in-app help in its output. It is a build artifact and is not committed - run docs\help\build-help.bat to compile it. Packaging will refuse until you do." />
+  </Target>
+
+  <!-- The same weight for the same reason: the WDSP helper is never committed
+       (#1522), so a developer without it still builds, and hears about it. -->
+  <Target Name="WarnOnMissingWdspHelper"
+          AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(DesignTimeBuild)' != 'true' and !Exists('$(MSBuildProjectDirectory)\runtimes\win-x64\native\jjflex-wdsp-helper.exe')">
+    <Warning Text="The WDSP helper is missing: runtimes\win-x64\native\jjflex-wdsp-helper.exe was not found, so this build cannot run NR2, NNR or WDSP's expander. It is not committed - run scripts\stage-wdsp-helper.ps1 to copy it in. Packaging will refuse until you do." />
   </Target>
 
   <!-- QB Track M: known-good install manifest. Writes install-manifest.json

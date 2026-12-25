@@ -12,6 +12,16 @@ REM EXIT CODE 11 — the compiled help (JJFlexRadio.chm) is missing or stale, so
 REM   no installer was built. See the HELP GUARD block below; the fix is
 REM   always `docs\help\build-help.bat`, then rebuild, then package.
 REM
+REM EXIT CODE 12 — the WDSP helper is not in the build, or is not the pinned one.
+REM   See the WDSP HELPER GUARD block below; the fix is always
+REM   `scripts\stage-wdsp-helper.ps1`, then rebuild, then package.
+REM
+REM EXIT CODE 13 — makensis failed. Until 4.3 this only warned, and the caller saw
+REM   success with no installer, or with an older one of the same name.
+REM
+REM NSIS 3.04 OR LATER. From that version x64.nsh recognises Windows on ARM. The
+REM   template refuses to compile on an older one rather than turn ARM away.
+REM
 REM NAMES — two of them, kept deliberately separate:
 REM   exe  (3rd arg, = MSBuild $(TargetName))  the built executable, "jjflexible".
 REM        This is the signed file identity and what shortcuts point at.
@@ -123,6 +133,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0docs\help\help-stamp.p
     exit /b 11
 )
 
+REM ---------------------------------------------------------------------------
+REM WDSP HELPER GUARD (#1522), in the shape of the help guard above and called
+REM with `||` for the reason given there.
+REM
+REM The helper is GPL and never committed, so a tree can build without it; the
+REM app then says NR2, NNR and WDSP's expander are missing. The check also
+REM refuses a helper staged for another commit than the pin, or swapped since,
+REM because what ships must be the source we have made public.
+REM ---------------------------------------------------------------------------
+if not exist "%~dp0scripts\stage-wdsp-helper.ps1" (
+    echo ERROR: %~dp0scripts\stage-wdsp-helper.ps1 is missing - the WDSP helper
+    echo   cannot be checked, so nothing is packaged.
+    exit /b 12
+)
+echo Checking the WDSP helper...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\stage-wdsp-helper.ps1" -Mode Check -OutputDir "!OUTDIR!" || (
+    echo.
+    echo REFUSING TO PACKAGE: the WDSP helper did not pass the check above.
+    echo   No installer was built.
+    exit /b 12
+)
+
 REM Always package the executable we just built. Infer version for naming installers.
 set "PGM_EXE=%OUTDIR%\%exe%.exe"
 if not exist "%PGM_EXE%" (
@@ -169,8 +201,10 @@ if not defined MAKENSIS (
 echo makensis found: %MAKENSIS%
 
 echo Running makensis to create installer...
-"%MAKENSIS%" install.nsi
-echo makensis exit code: %ERRORLEVEL%
+"%MAKENSIS%" install.nsi || (
+    echo ERROR: makensis failed, so there is no installer. The reason is above.
+    exit /b 13
+)
 
 REM Rename installer with architecture suffix (short name: JJFlex)
 set "VERSIONED_SETUP=%~1\Setup %PKG%_%VIAPPVER%.exe"

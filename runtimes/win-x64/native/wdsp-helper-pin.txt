@@ -1,0 +1,13 @@
+# The WDSP helper JJ Flexible ships (#1522). The helper itself is GPL and is
+# never committed here: scripts/stage-wdsp-helper.ps1 copies it in at build time
+# and refuses any build but this one. To move the pin: push the helper's main
+# first, rebuild its x64 Release, change the commit below, run the script.
+#
+# The file is not called jjflex-wdsp-helper.anything because .gitignore keeps
+# every such file out of this repository.
+#
+# WDSP 2.2.0 (92e842f90aa903f56f48a5df9a9375cdb1db7c38) and FFTW master
+# (a7b679c528330cf6258253d6dcf5ec90552e6c93) are inside that commit's
+# third_party folder. FFTW is linked into the helper, so there is no FFTW DLL.
+repository=https://github.com/nromey/jjflex-wdsp-helper
+commit=245351a72fbfc8411b5ffbcd75f134735b95e9c3
