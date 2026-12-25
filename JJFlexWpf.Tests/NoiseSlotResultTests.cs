@@ -24,10 +24,10 @@ public sealed class NoiseSlotResultTests
         var rows = new[]
         {
             new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "audio.denoise.rnnoise", new[] { DenoiseDirection.Receive },
-                (_, _) => throw new InvalidOperationException("rnnoise.dll is the wrong architecture"), () => Unavailability.InitFailed),
+                (_, _) => throw new InvalidOperationException("rnnoise.dll is the wrong architecture"), _ => Unavailability.InitFailed),
             new DenoiseEngineEntry("spectral_capture", DenoiseSide.Pc, DenoiseFamily.Spectral, "audio.denoise.spectral_capture", new[] { DenoiseDirection.Receive },
                 (_, _) => new NoiseFixture.Engine("spectral_capture", SpectralCaptureEngine.SettingDescriptors, new Dictionary<string, EngineSettingValue>(), 0),
-                () => Unavailability.None, SettingDescriptors: SpectralCaptureEngine.SettingDescriptors),
+                _ => Unavailability.None, SettingDescriptors: SpectralCaptureEngine.SettingDescriptors),
         };
         return new RxAudioPipeline(48000, 2, new DenoiseEngineCatalog(rows), 0, writer);
     }

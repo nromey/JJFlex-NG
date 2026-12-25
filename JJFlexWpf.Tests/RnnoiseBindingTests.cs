@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using JJFlexWpf.Tests.Infrastructure;
 using NAudio.Wave;
+using Radios;
 using Xunit;
 
 namespace JJFlexWpf.Tests;
@@ -69,12 +70,12 @@ public sealed class RnnoiseBindingTests
             using (var stream = File.OpenRead(path)) using (var pe = new PEReader(stream)) {
                 Assert.Equal(Machine.Amd64, pe.PEHeaders.CoffHeader.Machine);
             }
-            Assert.Equal(Unavailability.None, entry.Availability());
+            Assert.Equal(Unavailability.None, entry.Availability(DenoiseDirection.Receive));
             File.Delete(path); // probe kept no loaded handle
-            Assert.Equal(Unavailability.LibraryMissing, entry.Availability());
+            Assert.Equal(Unavailability.LibraryMissing, entry.Availability(DenoiseDirection.Receive));
             using var wrong = new WrongArchitectureDll(RepoLibrary());
             RnnoiseEngine.LibraryLocator = _ => wrong.Path;
-            Assert.Equal(Unavailability.InitFailed, entry.Availability());
+            Assert.Equal(Unavailability.InitFailed, entry.Availability(DenoiseDirection.Receive));
         }
         finally { RnnoiseEngine.LibraryLocator = previous; if (File.Exists(path)) File.Delete(path); }
     }

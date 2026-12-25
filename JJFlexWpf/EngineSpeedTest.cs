@@ -254,7 +254,7 @@ namespace JJFlexWpf
             var ids = stages.Select(s => s.Id).ToArray();
             foreach (var stage in stages)
             {
-                var reason = stage.Availability();
+                var reason = stage.Availability(DenoiseDirection.Receive);
                 if (reason != Unavailability.None)
                     return new EngineSpeedResult(ids, null, EngineSpeedVerdict.Unavailable, null, 0, 0, reason, stage.Id);
             }

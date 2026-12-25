@@ -109,7 +109,7 @@ public sealed partial class HelperLifecycleTests
         Assert.Equal(missing ? WdspCondition.NoWorkingDirectory : WdspCondition.UnrecoverableExit, rig.Host.LastFailureCondition);
         var reason = missing ? Unavailability.HelperMissing : Unavailability.HelperNotRunning;
         Assert.Equal(reason, engine.Unavailability);
-        Assert.Equal(reason, rig.Host.ProbeState("nnr", fileExists: true));
+        Assert.Equal(reason, rig.Host.ProbeState("nnr", DenoiseDirection.Receive, fileExists: true));
         Assert.Contains($"exited with code {code} ({meaning})", engine.UnavailabilityDetail);
         if (missing) Assert.StartsWith("the helper is missing: ", engine.UnavailabilityDetail);
         Assert.Equal(opensFirst ? 3408 : 0, engine.LatencySamples);

@@ -46,7 +46,7 @@ public sealed class OfflineCatalogTests
         Assert.True(engine.IsAvailable, engine.UnavailabilityDetail);
         // The probe asks the host it was given (the stub, which exists), not the
         // app's default helper (which is not built beside the tests).
-        Assert.Equal(Unavailability.None, row.Availability());
+        Assert.Equal(Unavailability.None, row.Availability(DenoiseDirection.Receive));
     }
 
     [Fact]

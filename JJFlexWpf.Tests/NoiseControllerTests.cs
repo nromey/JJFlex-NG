@@ -1600,7 +1600,7 @@ public sealed class NoiseControllerTests
     {
         using var f = new NoiseFixture();
         int probes = 0;
-        var rows = f.Catalog.Entries.Select(e => e.Id == "nnr" ? e with { Probe = () => ++probes == 1 ? Unavailability.HelperNotRunning : Unavailability.None } : e);
+        var rows = f.Catalog.Entries.Select(e => e.Id == "nnr" ? e with { Probe = _ => ++probes == 1 ? Unavailability.HelperNotRunning : Unavailability.None } : e);
         var catalog = new DenoiseEngineCatalog(rows);
         var speaker = new SilentArbiterSpeaker();
         try

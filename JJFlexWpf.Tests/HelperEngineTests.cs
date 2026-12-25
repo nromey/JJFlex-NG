@@ -56,7 +56,7 @@ public sealed class HelperEngineTests
         Assert.Equal(0, engine.LatencySamples);
         Assert.Empty(WdspHost.Default.LaunchedProcessIds);
         var nr2 = new DenoiseEngineCatalog().Find("nr2")!;
-        Assert.Equal((DenoiseFamily.Spectral, Unavailability.HelperMissing), (nr2.Family!.Value, nr2.Availability()));
+        Assert.Equal((DenoiseFamily.Spectral, Unavailability.HelperMissing), (nr2.Family!.Value, nr2.Availability(DenoiseDirection.Receive)));
     }
 
     [Fact]

@@ -58,7 +58,7 @@ public sealed class TxNoiseChainTests
     {
         DenoiseEngineEntry Row(string id, DenoiseFamily family, float gain, params DenoiseDirection[] directions) =>
             new(id, DenoiseSide.Pc, family, "label", directions.Length == 0 ? new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit } : directions,
-                (initial, _) => new Engine(id, gain, initial), () => Unavailability.None, SettingDescriptors: Engine.Descriptors);
+                (initial, _) => new Engine(id, gain, initial), _ => Unavailability.None, SettingDescriptors: Engine.Descriptors);
         return new DenoiseEngineCatalog(new[]
         {
             Row("nr4", DenoiseFamily.Spectral, 1f),
@@ -223,9 +223,9 @@ public sealed class TxNoiseChainTests
         var catalog = new DenoiseEngineCatalog(new[]
         {
             new DenoiseEngineEntry("nr4", DenoiseSide.Pc, DenoiseFamily.Spectral, "label", new[] { DenoiseDirection.Transmit },
-                (_, _) => new TxLatchTests.DelayEngine("nr4", 0.5f, 100), () => Unavailability.None),
+                (_, _) => new TxLatchTests.DelayEngine("nr4", 0.5f, 100), _ => Unavailability.None),
             new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Transmit },
-                (_, _) => new TxLatchTests.DelayEngine("rnnoise", 3f, 260), () => Unavailability.None),
+                (_, _) => new TxLatchTests.DelayEngine("rnnoise", 3f, 260), _ => Unavailability.None),
         });
         var chain = new TxNoiseChain(catalog);
         chain.SetStrength("nr4", 1f); chain.SetStrength("rnnoise", 1f);
@@ -461,7 +461,7 @@ public sealed class TxNoiseChainTests
         DenoiseEngineEntry Row(string id, DenoiseFamily family) =>
             new(id, DenoiseSide.Pc, family, "label", new[] { DenoiseDirection.Receive, DenoiseDirection.Transmit },
                 (initial, _) => { threads.Enqueue(Environment.CurrentManagedThreadId); return new Engine(id, 1f, initial); },
-                () => Unavailability.None, SettingDescriptors: Engine.Descriptors);
+                _ => Unavailability.None, SettingDescriptors: Engine.Descriptors);
         var chain = new TxNoiseChain(new DenoiseEngineCatalog(new[] { Row("nr4", DenoiseFamily.Spectral), Row("rnnoise", DenoiseFamily.Neural), Row("nnr", DenoiseFamily.Neural) }));
         while (threads.TryDequeue(out _)) { } // the chain's first two engines are built where it is made, on the control side
         int audioThread = Environment.CurrentManagedThreadId;

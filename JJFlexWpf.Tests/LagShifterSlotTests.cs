@@ -258,7 +258,7 @@ public sealed class LagShifterSlotTests
         float[] Run(bool shifter)
         {
             DenoiseEngineEntry Row(string id, int d, float a, float b) => new(id, DenoiseSide.Pc, DenoiseFamily.Neural, "label",
-                new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), () => Unavailability.None);
+                new[] { DenoiseDirection.Receive }, (_, _) => new ColourEngine(id, d, a, b), _ => Unavailability.None);
             using var p = new RxAudioPipeline(catalog: new DenoiseEngineCatalog(new[] { Row("rnnoise", 480, 0.85f, 0.15f), Row("b", 3408, 1.1f, -0.2f) }));
             var slot = p.NeuralSlot;
             slot.SharedPlan = Plan(3408, "rnnoise", "b");
@@ -489,7 +489,7 @@ public sealed class LagShifterSlotTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         DenoiseEngineEntry Row() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
+            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), _ => Unavailability.None);
         var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row() }));
         try
         {
@@ -545,7 +545,7 @@ public sealed class LagShifterSlotTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         DenoiseEngineEntry Row() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
+            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), _ => Unavailability.None);
         var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row() }));
         using var gate = new System.Threading.ManualResetEventSlim(false);
         try
@@ -583,7 +583,7 @@ public sealed class LagShifterSlotTests
     {
         NoiseReductionPerChannelTests.AssertWindowless();
         DenoiseEngineEntry Row() => new("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None);
+            (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), _ => Unavailability.None);
         var writer = new JJTrace.ManualOffAudioScheduler();
         var slot = new PcDenoiseSlot(DenoiseFamily.Neural, "rnnoise", 48000, 2, new DenoiseEngineCatalog(new[] { Row() }), scheduler: writer);
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -686,9 +686,9 @@ public sealed class LagShifterSlotTests
             var catalog = new DenoiseEngineCatalog(new[]
             {
                 new DenoiseEngineEntry("rnnoise", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-                    (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), () => Unavailability.None),
+                    (_, _) => new AlignedSwitchTests.DelayGainEngine("rnnoise", 480, 1), _ => Unavailability.None),
                 new DenoiseEngineEntry("b", DenoiseSide.Pc, DenoiseFamily.Neural, "label", new[] { DenoiseDirection.Receive },
-                    (_, _) => new ForeverLate("b", delayB), () => Unavailability.None),
+                    (_, _) => new ForeverLate("b", delayB), _ => Unavailability.None),
             });
             P = new RxAudioPipeline(catalog: catalog);
             Slot.SharedPlan = plan;

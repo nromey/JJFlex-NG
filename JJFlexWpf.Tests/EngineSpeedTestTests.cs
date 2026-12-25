@@ -21,7 +21,7 @@ public sealed class EngineSpeedTestTests
 
     private static DenoiseEngineEntry Row(string id, DenoiseFamily family, Func<IDenoiseEngine> make, Unavailability probe = Unavailability.None) =>
         new(id, DenoiseSide.Pc, family, "audio.denoise." + id, new[] { DenoiseDirection.Receive },
-            (_, _) => make(), () => probe);
+            (_, _) => make(), _ => probe);
 
     private static readonly float[] OneSecond = EngineSpeedCore.GeneratedNoise(1);
 
@@ -53,7 +53,7 @@ public sealed class EngineSpeedTestTests
 
     private static DenoiseEngineEntry HelperRow(string id, DenoiseFamily family) =>
         new(id, DenoiseSide.Pc, family, "audio.denoise." + id, new[] { DenoiseDirection.Receive },
-            (_, _) => throw new InvalidOperationException("the helper must never be started by the speed test"), () => Unavailability.None,
+            (_, _) => throw new InvalidOperationException("the helper must never be started by the speed test"), _ => Unavailability.None,
             SettingDescriptors: DenoiseEngineCatalog.HelperMirror(id));
 
     private static WdspHelloAck Hello(params (string Id, uint Median, uint P99, ushort Frames)[] engines) =>
