@@ -9,6 +9,35 @@ This document captures the current state of JJ-Flex repository and active work.
 
 *Superseded history, kept for context: main was reverted off `track/flexlib-42` on 2026-05-15 after Don's LAN trace exposed a vendor-side station-name regression; that era's notes are `memory/project_flexlib_4218_*.md` and `memory/project_main_branch_41_posture.md`. 4.2.20 supersedes all of it and works.*
 
+## END-OF-DAY SEAL — 2026-12-25 (COVERS 2026-12-22 05:50 TO 2026-12-25 09:05, MEASURED FROM `e3f237620`; NO SEAL ON 2026-12-23 OR 2026-12-24) — ALL FIVE 4.3 UPDATES IN MAIN AND PUSHED; THE SPRINT 49 WORDS IN LOCAL MAIN; THE 4.3 INSTALLER BUILT AND CHECKED BUT NEVER RUN; THE 4.3 SHEET'S HARNESS BENCH, 56 OF 66; THE TWENTY-SECOND NIGHT
+
+*No work on 2026-12-23. The night ran from 02:51 on 2026-12-25 to 09:04 ("morning"). Two windows: the 4.3 orchestrator (this seal) and audio processing, which did no work in this span (wrapped up 09:05). Every main merge and the push were on Noel's word.*
+
+**Main (`6d16e29ad`, plus this seal; origin is at `be25a409f`, pushed 2026-12-22 10:57):**
+- `12bdeda74`, `8f75b46c5`, `4df931fe6` (2026-12-22 06:34): the native libraries (Prism 1.0 rc1, Opus and PortAudio at master, DeepFilterNet main, libspecbleach 0.5.0, the NVDA 2026.3.3 client), WDSP 2.2.0, and the remaining packages (NAudio 3.4.0, WebView2, analyzers, test packages). `be25a409f` corrects the records. **All of 4.3 step 2's five updates are in.** Full tests: Radios.Tests 14,031 of 14,031, windowless 4,682 of 4,682.
+- `6d16e29ad` (2026-12-24 20:43; #1495): Codex's reviewed Sprint 49 words. **Not pushed;** held to go out with the installer. Windowless 4,683 of 4,683; Radios.Tests 14,033 of 14,034, the one failure #1354's known test race.
+
+**Built, not in main:**
+- **The 4.3 installer** (`fourthree/installer`, `04498dbe8`, `C:\dev\jjflex-43f`; #1506, #1522, #1319): removes an old 32-bit copy and keeps the settings, says the app is 64-bit only, and carries the WDSP helper from its public commit. Two repair rounds, Codex MERGE. **It has never been run.** Windows Sandbox blocked every installer, old and new, because Smart App Control is on there and ours are unsigned.
+- **Two unreliable tests repaired** (`tests/1354-races`, `33e875295`; #1354): the old ones fail with forced timing, the repaired ones pass. Radios.Tests 14,034 of 14,034.
+
+**Benches on the 8600, all into the dummy load at 2 W set:**
+- 2026-12-22 06:17 to 06:33: transmit works on FlexLib 4.3.19 with firmware 4.2.20 (16 keys). The keying stop of the last seal is lifted; the load is good.
+- 2026-12-22 07:10 to 07:58: all five updates together, nothing broken (11 keys).
+- 2026-12-25 03:10 to 06:08: the harness steps of the guided 4.3 sheet. 236 keys, peak 2.28 W, worst reflected 7.9 percent. No check keyed above its promise and nothing stayed keyed. **66 steps: 56 passed or recorded, 10 failed; no failure is a transmit safety fault.**
+
+**Found and filed (#1529 to #1540).** High: after a Loopback Check and a new slice, the next connect brings slice A back receiving on the transverter port (#1529, cause inferred); NR2 and NNR pass the voice unprocessed the first time they are chosen for transmit (#1536); the power fields talk over a check's refusal (#1530).
+
+**Register:** #1523 to #1540 opened, all targeted, every JUNKBOX one prioritized. #1525, #1527 and #1528, with #733 and #786, hold Noel's ideas written down on 2026-12-25 (Windows on ARM, a time station and speech from the radio, Tailscale in the radio, connecting by address): recorded, not scheduled. #739 was closed at the last seal. 857 open; 400 junk box entries, 0 unprioritized.
+
+**Rulings this span:** the installer removes the old 32-bit copy, keeps settings and says 64-bit only; one installer later for ARM, downloading the ARM part when needed, and no ARM copy now; push main (2026-12-22); merge the Sprint 49 words.
+
+**Seal checks:** no vulnerable packages in the solution or in the tracked projects outside it (`ComPortPTT` cannot restore, so it was not read). Dependency sweep current, four days old; next due 2026-12-28. Codex instruction tests 5 of 5; Codex 0.179.0, sandbox healthy, prompt-input control present. Memory: 483 entries, all reachable; no new drift candidate. **No nightly promote:** no new debug build was packaged, and the bench's three high faults are open. Unpushed elsewhere: Freight Fate 16, rigmeter 13, jjf-data 1, all Noel's call.
+
+**Rigmeter, from 2026-12-22** (whole days, so it includes the last seal's own night): work done across 28 commits, +11,146 / -7,882 (net +3,264); repository size change +3,249 lines. Authored: 4,535 added lines. The installer branch is not counted.
+
+**Next:** Noel's three night questions (`for-noel/2026-12-25-night-questions.md`): Smart App Control inside the Sandbox, so the installer can be tested; one repair round for the bench's faults; Escape in the noise layer. Then the 4.3 words sheet (`for-noel/2026-12-25-words-43.md`), the test repairs' merge, the installer's merge after a real test, and pushing main.
+
 ## END-OF-DAY SEAL — 2026-12-22 (COVERS 2026-12-21 05:50 TO 2026-12-22 05:50, MEASURED FROM `7c69f3e3a`) — .NET 11, 64-BIT ONLY AND FLEXLIB 4.3.19 IN LOCAL MAIN; THE NATIVE LIBRARIES, WDSP 2.2.0 AND THE REMAINING PACKAGES BUILT, CHECKED AND WAITING ON A TRANSMIT BENCH; THE TWENTY-FIRST NIGHT MODE
 
 *Night mode ran from 20:29 on 2026-12-21 to 05:33 ("morning"), with Noel up from about 00:22 to 00:51. Two windows: the 4.3 step 2 orchestrator (this seal) and audio processing (wrapped up 05:33). The two morning merges were on Noel's word; the night's were under his 20:07 permission for these tracks only. Nothing is pushed.*
