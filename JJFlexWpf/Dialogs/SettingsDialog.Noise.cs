@@ -179,6 +179,9 @@ namespace JJFlexWpf.Dialogs
                 _advancedDepthStandard.Value = WdspPipelineDepth.NnrStandard;
                 _advancedDepthPremium.Value = WdspPipelineDepth.NnrPremium;
                 ApplyHelperDepths(WdspPipelineDepth.NnrStandard, WdspPipelineDepth.NnrPremium);
+                // Said through Windows (#1556, on trial). If a screen reader proves silent here,
+                // this line becomes ScreenReaderOutput.Speak(Lexicon.Get("audio.noise_advanced.defaults_done")).
+                UiaNotify.ActionCompleted(reset, Lexicon.Get("audio.noise_advanced.defaults_done"));
             };
             panel.Children.Add(reset);
 

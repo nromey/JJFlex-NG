@@ -3083,6 +3083,7 @@ namespace Radios.Tests
                 "audio.noise_advanced.difference_unknown",
                 "audio.noise_advanced.defaults_button",
                 "audio.noise_advanced.defaults",
+                "audio.noise_advanced.defaults_done",
                 "audio.noise_help.advanced.understood",
                 "audio.noise_help.advanced.crossfade",
                 "audio.noise_help.advanced.delays",

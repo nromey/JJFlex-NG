@@ -2443,6 +2443,7 @@
   "audio.noise_advanced.difference_unknown": {"text": "unknown until the engine runs", "delivery": null},
   "audio.noise_advanced.defaults_button": {"text": "_Return to defaults", "delivery": null},
   "audio.noise_advanced.defaults": {"text": "Return to defaults", "delivery": null},
+  "audio.noise_advanced.defaults_done": {"text": "WORDING PLACEHOLDER: advanced audio settings returned to defaults.", "delivery": null},
   "audio.noise_settings.switch_speech": {"text": "Speak receive noise reduction changes", "delivery": null},
   "audio.noise_settings.switch_beep": {"text": "Beep on receive noise reduction changes", "delivery": null},
   "audio.noise_settings.switch_mute": {"text": "Briefly mute audio on receive noise reduction changes", "delivery": null},
