@@ -450,6 +450,12 @@ namespace JJFlexWpf
                     parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on" : "audio.clarity_suggest.can_keep"));
                 }
                 else parts.Add(Lexicon.Get(o.KeepSwitchesOn ? "audio.clarity_suggest.can_keep_switches_on_without_playback" : "audio.clarity_suggest.can_keep_without_playback"));
+                // #1539: Keep leaves a band it suggests nothing for as it is set, so switching JJ Clarity on
+                // starts that band adding too, though the report has just said to keep it.
+                if (o.KeepSwitchesOn && !o.Offer!.ProposesBrightness && !o.Offer.Proposed.High.AddsNothing)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.brightness.comes_on_with_keep"));
+                if (o.KeepSwitchesOn && !o.Offer!.ProposesFullness && !o.Offer.Proposed.Low.AddsNothing)
+                    parts.Add(Lexicon.Get("audio.clarity_suggest.fullness.comes_on_with_keep"));
             }
             // "Suggests keeping your settings" only when the final outcome found no band short (repair 3).
             else if (NoBandShort(final)) parts.Add(Lexicon.Get("audio.clarity_suggest.nothing_needed"));

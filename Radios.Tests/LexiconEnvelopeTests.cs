@@ -4797,6 +4797,10 @@ namespace Radios.Tests
                 "audio.audition.verdict.threshold_from_take_no_loudness",
                 "audio.clarity_suggest.can_keep_without_playback",
                 "audio.clarity_suggest.can_keep_switches_on_without_playback",
+                // #1539: a band left as it is set starts adding when Keep switches
+                // JJ Clarity on. WORDING PLACEHOLDERS, read in the report, never spoken alone.
+                "audio.clarity_suggest.brightness.comes_on_with_keep",
+                "audio.clarity_suggest.fullness.comes_on_with_keep",
                 "audio.clarity_suggest.details.brightness.tune_lowered_without_playback",
                 "audio.clarity_suggest.brightness.tune_lowered_without_playback",
                 // #1430 sweep (2026-12-17): the tuning modes went, so the

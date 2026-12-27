@@ -492,7 +492,8 @@ public sealed class ClaritySuggestTests
     private const int TakeRate = 8000;
 
     /// <summary>A synthetic off-air take, the way the listen-back tests write one: a USB voice of tones, keyed throughout, with one gap.</summary>
-    private static string Take(string root, string mode = "USB", double presenceDb = 0)
+    /// <param name="pcChain">The header's <c>pc-chain</c> line, or null for a take that has none.</param>
+    private static string Take(string root, string mode = "USB", double presenceDb = 0, double fullnessDb = 0, string? pcChain = null)
     {
         string directory = Path.Combine(root, "take");
         Directory.CreateDirectory(directory);
@@ -509,7 +510,8 @@ public sealed class ClaritySuggestTests
                     int band = Array.IndexOf(LongTermSpectrumMeter.NominalCentresHz, (int)nominal);
                     double f = LongTermSpectrumMeter.CentreHz(band);
                     double a = 0.05 * Math.Pow(10, (ReferenceSpeechSpectrum.BandLevelDb((int)nominal) - ReferenceSpeechSpectrum.BandLevelDb(500)) / 20)
-                        * (nominal >= 1600 ? Math.Pow(10, presenceDb / 20) : 1);
+                        * (nominal >= 1600 ? Math.Pow(10, presenceDb / 20) : 1)
+                        * (nominal <= 315 ? Math.Pow(10, fullnessDb / 20) : 1);
                     re += a * Math.Cos(2 * Math.PI * f * i / TakeRate);
                     im += a * Math.Sin(2 * Math.PI * f * i / TakeRate);
                 }
@@ -525,6 +527,7 @@ public sealed class ClaritySuggestTests
                 ["processor"] = "True", ["processor-level"] = "50", ["compander"] = "False", ["compander-level"] = "30", ["mic-gain"] = "42",
                 ["render-scale"] = "1/32768; fixed; no normalization; no AGC", ["classifier"] = "noise-like",
             };
+            if (pcChain != null) facts["pc-chain"] = pcChain;
             foreach (var fact in facts) header.Write(fact.Key, fact.Value);
             header.Event("keying", new { Source = "radio-TransmitChange", Keyed = true, AtPair = 0 });
             header.Event("gap", new { AtPair = 12000, FillPairs = 800 });
@@ -587,6 +590,69 @@ public sealed class ClaritySuggestTests
                 Render: s => { calls++; return before; }), reuseRender: true);
             Assert.True(calls >= 2);
             Assert.True(seam.GuardRan);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    // ── one take, one answer; and what is not suggested is not touched (#1539) ──
+
+    /// <summary>A take's pc-chain line, as <c>TxAudioConditioning.DescribePcChain</c> writes it (the round trip is pinned in TxClaritySurfaceTests).</summary>
+    private static string PcChain(string clarity) => "setup=none (no-named-setup); stages=none; clarity=[" + clarity + "]; compressor=off; limiter=off";
+
+    /// <summary>A quiet voice: tones in words, which the peak guard passes as it is.</summary>
+    private static float[] Voice()
+    {
+        var x = Tones(48000, 4, (1200, 0.06), (700, 0.03));
+        for (int i = 0; i < x.Length; i++) if ((i / 24000) % 2 == 1) x[i] *= 0.003f;
+        return x;
+    }
+
+    [Theory]
+    [InlineData("off", -10.0)]
+    [InlineData("off", -5.0)]
+    [InlineData("high band tune 1600 Hz, drive 20 dB, mix 15 percent, even harmonics; low band off", -5.0)]
+    public void Suggest_Keep_Suggest_on_one_take_gives_the_same_figures_twice(string madeWith, double presenceDb)
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, presenceDb: presenceDb, fullnessDb: -8, pcChain: PcChain(madeWith));
+            var voice = Voice();
+            var now = new ClaritySettings(new ClarityBand(true, 1600f, 20f, madeWith == "off" ? 25f : 15f, ClarityHarmonics.Even), ClaritySettings.Default.Low);
+            var first = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, voice, 48000, StageEnabled: madeWith != "off"));
+            Assert.True(first.TryGetGuardedOffer(out var offer));
+            Assert.True(offer!.ProposesBrightness);
+            Assert.True(offer.ProposesFullness);
+            // Keep: the offer is what is in force now, and JJ Clarity is on. Then the same take again, and once more.
+            var again = first;
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.True(again.TryGetGuardedOffer(out var kept));
+                again = ClaritySuggest.FromTake(take, new ClaritySuggestInput(kept!.Proposed, voice, 48000), reuseRender: true);
+                Assert.True(again.TryGetGuardedOffer(out var next));
+                _out.WriteLine($"{kept.Proposed}  then  {next!.Proposed}");
+                Assert.Equal(offer.Proposed, next.Proposed);
+                Assert.Equal(first.Prediction!.PredictedLiftDb, again.Prediction!.PredictedLiftDb, 6);
+            }
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(true)]    // JJ Clarity on now
+    [InlineData(false)]   // off now, with brightness stored on: Keep switches JJ Clarity on, and must not switch brightness off
+    public void Keeping_a_suggestion_leaves_the_band_it_does_not_propose_exactly_as_the_operator_has_it(bool stageOn)
+    {
+        string root = Root();
+        try
+        {
+            string take = Take(root, fullnessDb: -10, pcChain: PcChain("off"));
+            var now = new ClaritySettings(new ClarityBand(true, 1800f, 12f, 20f, ClarityHarmonics.Odd), ClaritySettings.Default.Low);
+            var r = ClaritySuggest.FromTake(take, new ClaritySuggestInput(now, Voice(), 48000, StageEnabled: stageOn));
+            Assert.True(r.TryGetGuardedOffer(out var offer));
+            Assert.Equal(ClarityJudgement.AlreadyEnough, offer!.Brightness);   // "JJ Clarity suggests keeping your brightness setting."
+            Assert.True(offer.ProposesFullness);
+            Assert.Equal(now.High, offer.Proposed.High);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

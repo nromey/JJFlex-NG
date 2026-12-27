@@ -184,8 +184,8 @@ namespace JJFlexWpf
         /// Whether a start settles the estimator before the first real frame
         /// (#1555; <see cref="Settle"/>). Asked for on receive only, and only
         /// ever done with the library's default estimator: Brandt's and
-        /// Martin's believe the burst, and hold speech some 20 dB down for a
-        /// second and more after it (measured 2026-12-27).
+        /// Martin's believe the burst, and hold speech some 20 dB down after
+        /// it, Brandt's for a second and more (measured 2026-12-27).
         /// </summary>
         internal bool SettlesAtStart { get; }
 

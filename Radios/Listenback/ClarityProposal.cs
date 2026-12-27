@@ -53,6 +53,24 @@ public sealed record ClarityProposal(
     double MiddleDeviationDb,
     IReadOnlyList<BandDeviation> Deviations)
 {
+    /// <summary>
+    /// What a band this pass proposes nothing for is LEFT AS (#1539): the
+    /// operator's own setting now, its switch included, so keeping the offer
+    /// never changes a band the report says to keep. Apart from
+    /// <see cref="Current"/>, which is what the measurement is counted up from
+    /// and reads a band that was adding nothing as off. The same as
+    /// <see cref="Current"/> until <see cref="LeavingTheRestAs"/> says otherwise.
+    /// </summary>
+    public ClaritySettings LeftAs { get => _leftAs ?? Current; private init => _leftAs = value; }
+    private readonly ClaritySettings _leftAs;
+
+    /// <summary>This proposal with every band it proposes nothing for left as <paramref name="now"/> has it.</summary>
+    public ClarityProposal LeavingTheRestAs(ClaritySettings now) => this with
+    {
+        LeftAs = now,
+        Proposed = new ClaritySettings(ProposesBrightness ? Proposed.High : now.High, ProposesFullness ? Proposed.Low : now.Low),
+    };
+
     public bool ProposesBrightness => Brightness == ClarityJudgement.Proposed;
     public bool ProposesFullness => Fullness == ClarityJudgement.Proposed;
 

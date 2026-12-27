@@ -519,6 +519,33 @@ public sealed class TxClaritySurfaceTests
         Assert.Equal(1, listenback.Split("PcTransmitChain.DescribeNow()").Length - 1);
     }
 
+    /// <summary>#1539: the suggestion's reader gives back what that line wrote, which is what a take's suggestion is counted up from.</summary>
+    [Fact]
+    public void What_the_take_headers_line_says_reads_back_as_the_settings_it_was_made_with()
+    {
+        using var b = new Bridge();
+        var now = new ClaritySettings(new ClarityBand(true, 2000f, 21f, 44f, ClarityHarmonics.Odd), new ClarityBand(true, 130f, 12f, 33f, ClarityHarmonics.Both));
+        ClaritySettings Read() => ClarityOfTake.Read(TxAudioConditioning.DescribePcChain(), now);
+
+        var off = Read();                                        // off: the settings of now, adding nothing
+        Assert.Equal(now.High.WithEnabled(false), off.High);
+        Assert.Equal(now.Low.WithEnabled(false), off.Low);
+
+        TxAudioConditioning.ApplySetup(new TxNoiseSetup { Clarity = Bright() });
+        b.Unkey();
+        Assert.Equal(Bright().ToSettings().High, Read().High);
+        Assert.Equal(Bright().ToSettings().Low, Read().Low);
+
+        var one = Bright(); one.HighBand.Enabled = false;         // one band off: only that one is read from now
+        TxAudioConditioning.ApplySetup(new TxNoiseSetup { Clarity = one });
+        b.Unkey();
+        Assert.Equal(now.High.WithEnabled(false), Read().High);
+        Assert.Equal(Bright().ToSettings().Low, Read().Low);
+
+        Assert.Null(ClarityOfTake.Read("", now));                 // an older take: not known
+        Assert.Null(ClarityOfTake.Read("setup=none; compressor=off", now));
+    }
+
     // ── the audition twin (J6) ──
 
     private static ChainAuditionTwin Twin(TxNoiseSetup setup, ChainAuditionTwin.Passband? passband = null, Func<AuditionLiveState?>? live = null) =>
@@ -1056,6 +1083,58 @@ public sealed class TxClaritySurfaceTests
             ("compander", Lexicon.Get("audio.noise_surface.state.off")), ("compander_level", "30"), ("mic_gain", "42")), details[0]);
         Assert.Contains(Lexicon.Get("audio.clarity_suggest.details.retained_recording", ("file", "take-2026-11-24-230000")), details);
         Assert.DoesNotContain(details, s => s.Contains('{') || s.Contains("PLACEHOLDER", StringComparison.Ordinal));
+    }
+
+    /// <summary>#1539, end to end: suggest, Keep, and suggest again on the same take. The second answer is the first, not twice it.</summary>
+    [Fact]
+    public void Suggest_Keep_and_Suggest_again_on_one_take_offers_the_same_settings()
+    {
+        using var b = new Bridge();
+        using var f = new FlowBench();
+        f.Take = ShapedOffAirTake(f.Root, "USB", -5, -8, h => h["pc-chain"] = TxAudioConditioning.DescribePcChain());
+        f.Current = TxAudioConditioning.CaptureClarity();
+        var first = f.Flow().Run(CancellationToken.None, null);
+        Assert.True(first.CanKeep);
+        Assert.True(first.Offer!.ProposesBrightness);
+
+        b.Noise.KeepClaritySuggestion(first.Offer.Proposed, "test");
+        b.Unkey();
+        f.Current = TxAudioConditioning.CaptureClarity();
+        Assert.True(f.Current.Enabled);
+        var second = f.Flow().Run(CancellationToken.None, null);
+        Assert.True(second.CanKeep);
+        Assert.Equal(Fig(first.Offer.Proposed.High.MixPercent), Fig(second.Offer!.Proposed.High.MixPercent));
+        Assert.Equal(first.Offer.Proposed.High, second.Offer.Proposed.High);
+        Assert.Equal(first.Offer.Proposed.Low, second.Offer.Proposed.Low);
+    }
+
+    /// <summary>
+    /// #1539: "JJ Clarity suggests keeping your brightness setting" is true of
+    /// what Keep does. With JJ Clarity off and brightness stored on, keeping it
+    /// means it starts adding when Keep switches JJ Clarity on, and the report says so.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Keep_leaves_the_brightness_it_said_to_keep_and_says_when_that_comes_on(bool brightnessStoredOn)
+    {
+        using var b = new Bridge();
+        using var f = new FlowBench();
+        f.Take = ShapedOffAirTake(f.Root, "USB", 0, -10, h => h["pc-chain"] = TxAudioConditioning.DescribePcChain());
+        f.Current = Bright();
+        f.Current.Enabled = false;
+        f.Current.HighBand.Enabled = brightnessStoredOn;
+        var o = f.Flow().Run(CancellationToken.None, null);
+        Assert.True(o.CanKeep);
+        Assert.True(o.KeepSwitchesOn);
+        var report = ClaritySuggestFlow.Report(o);
+        Assert.Contains(Lexicon.Get("audio.clarity_suggest.brightness.already_enough"), report);
+        Assert.Equal(brightnessStoredOn, report.Contains(Lexicon.Get("audio.clarity_suggest.brightness.comes_on_with_keep")));
+        Assert.DoesNotContain(Lexicon.Get("audio.clarity_suggest.fullness.comes_on_with_keep"), report);   // fullness is the one suggested
+
+        b.Noise.KeepClaritySuggestion(o.Offer!.Proposed, "test");
+        b.Unkey();
+        Assert.Equal(f.Current.ToSettings().High, TxAudioConditioning.CaptureClarity().ToSettings().High);
     }
 
     [Fact]
@@ -1670,6 +1749,10 @@ public sealed class TxClaritySurfaceTests
         yield return Said("audio.clarity_suggest.retained_recording", ("file", "take-2026-11-24-230000"));
         if (o.Pair is { LevelMatched: false }) yield return Said("audio.clarity_suggest.not_level_matched");
         yield return Said(o.Current.Enabled ? "audio.clarity_suggest.can_keep" : "audio.clarity_suggest.can_keep_switches_on");
+        // #1539: a band with nothing suggested stays as it is set, so one set to on comes on with JJ Clarity.
+        var now = o.Current.ToSettings();
+        if (!o.Current.Enabled && !o.Offer!.ProposesBrightness && !now.High.AddsNothing) yield return Said("audio.clarity_suggest.brightness.comes_on_with_keep");
+        if (!o.Current.Enabled && !o.Offer!.ProposesFullness && !now.Low.AddsNothing) yield return Said("audio.clarity_suggest.fullness.comes_on_with_keep");
     }
 
     private static float[] Tone300() => Enumerable.Range(0, Rate * 3).Select(i => (float)(0.3 * Math.Sin(2 * Math.PI * 300 * i / (double)Rate))).ToArray();
@@ -2152,7 +2235,9 @@ public sealed class TxClaritySurfaceTests
         var details = ClaritySuggestFlow.Details(r.Outcome);
         foreach (var line in details) _out.WriteLine("  | " + line);
         Assert.NotEmpty(details);
-        Assert.All(report.Concat(details), s => Assert.False(s.Contains('{') || s.Contains('}') || s.Contains("PLACEHOLDER", StringComparison.Ordinal)
+        // The two sentences #1539 added wait for their wording; take this line out when they have it.
+        var unworded = new[] { Said("audio.clarity_suggest.brightness.comes_on_with_keep"), Said("audio.clarity_suggest.fullness.comes_on_with_keep") };
+        Assert.All(report.Concat(details).Except(unworded), s => Assert.False(s.Contains('{') || s.Contains('}') || s.Contains("PLACEHOLDER", StringComparison.Ordinal)
             || s.Contains(" ? ", StringComparison.Ordinal) || s.Contains("-", StringComparison.Ordinal) && System.Text.RegularExpressions.Regex.IsMatch(s, @"(^|\s)-\d"), s));
         if (r.Outcome.Result.Available)
             Assert.StartsWith(Lexicon.Get("audio.clarity_suggest.details.radio_was").Split('{')[0], details[0], StringComparison.Ordinal);

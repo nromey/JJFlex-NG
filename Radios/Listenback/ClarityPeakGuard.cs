@@ -127,12 +127,12 @@ public static class ClarityPeakGuard
         var fullness = p.Fullness;
         if (p.ProposesBrightness)
         {
-            if (!TrySmaller(settings.High, p.Current.High, out var b)) { settings = settings.WithHigh(p.Current.High); brightness = ClarityJudgement.WithdrawnByPeakGuard; }
+            if (!TrySmaller(settings.High, p.Current.High, out var b)) { settings = settings.WithHigh(p.LeftAs.High); brightness = ClarityJudgement.WithdrawnByPeakGuard; }
             else settings = settings.WithHigh(b);
         }
         if (p.ProposesFullness)
         {
-            if (!TrySmaller(settings.Low, p.Current.Low, out var b)) { settings = settings.WithLow(p.Current.Low); fullness = ClarityJudgement.WithdrawnByPeakGuard; }
+            if (!TrySmaller(settings.Low, p.Current.Low, out var b)) { settings = settings.WithLow(p.LeftAs.Low); fullness = ClarityJudgement.WithdrawnByPeakGuard; }
             else settings = settings.WithLow(b);
         }
         var next = p with { Proposed = settings, Brightness = brightness, Fullness = fullness };
@@ -196,12 +196,12 @@ public static class ClarityPeakGuard
         return (float)Math.Clamp(mix, least, Math.Max(least, most));
     }
 
-    /// <summary>The proposal with every changed band put back to the current setting, each said as withdrawn by the guard.</summary>
+    /// <summary>The proposal with every changed band put back to the operator's own setting, each said as withdrawn by the guard.</summary>
     private static ClarityProposal WithdrawAll(ClarityProposal p)
     {
         var settings = p.Proposed;
-        if (p.ProposesBrightness) settings = settings.WithHigh(p.Current.High);
-        if (p.ProposesFullness) settings = settings.WithLow(p.Current.Low);
+        if (p.ProposesBrightness) settings = settings.WithHigh(p.LeftAs.High);
+        if (p.ProposesFullness) settings = settings.WithLow(p.LeftAs.Low);
         return p with
         {
             Proposed = settings,

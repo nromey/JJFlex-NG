@@ -81,14 +81,30 @@ public sealed record ClaritySuggestInput(
     public Func<ClaritySettings, float[]> SolveRender { get; init; }
 
     /// <summary>
+    /// JJ Clarity as the take was made (#1539), where that is known:
+    /// <see cref="ClaritySuggest.FromTake"/> reads it from the take's own
+    /// header (<see cref="ClarityOfTake"/>). Null: not known, and
+    /// <see cref="EffectiveCurrent"/> stands in for it.
+    /// </summary>
+    public ClaritySettings MadeWith { get; init; }
+
+    /// <summary>
+    /// The settings a suggestion is counted up from: what the take was made
+    /// with, because the shortfall it measured is what was left with THOSE in
+    /// force. So measuring one take twice gives one answer, whatever was kept
+    /// in between.
+    /// </summary>
+    public ClaritySettings Basis => MadeWith ?? EffectiveCurrent;
+
+    /// <summary>
     /// The settings as they act now: <see cref="Current"/> while the stage is
     /// on; with the stage off, the same bands each read as off. An off band's
     /// mix counts as zero, and its stored tune, drive, mix and harmonics are
     /// kept exactly (phase 1's repair 2, the orchestrator's ruling, applied to
     /// the whole switch as it is to a band's own): so a proposal made with
     /// the stage off proposes each band on from zero, never below a stored
-    /// drive, and a band it does not propose stays off in what is offered,
-    /// which is what the operator then hears as "after".
+    /// drive. A band it does not propose is left as <see cref="Current"/> has
+    /// it, not as it reads here (#1539; <see cref="ClarityProposal.LeftAs"/>).
     /// </summary>
     public ClaritySettings EffectiveCurrent
     {
@@ -170,6 +186,7 @@ public static class ClaritySuggest
             return Refused(ClaritySuggestRefusal.NoTake, ClaritySuggestSource.OffAirTake, RadioProcessingFacts.Unknown, null);
         var take = TakeReader.Inspect(directory);
         var radio = RadioProcessingFacts.FromTake(take);
+        input = input with { MadeWith = input.MadeWith ?? ClarityOfTake.Read(take.Get("pc-chain"), input.Current) };
         var spectrum = LongTermSpectrumMeter.MeasureTake(directory, reuseRender);
         return Finish(spectrum, ClaritySuggestSource.OffAirTake, radio, input);
     }
@@ -195,7 +212,7 @@ public static class ClaritySuggest
         RadioProcessingFacts radio, ClaritySuggestInput input)
     {
         if (!spectrum.Available) return Refused(Map(spectrum.Refusal), source, radio, spectrum);
-        var proposal = ClarityProposalRule.Propose(spectrum, input.EffectiveCurrent);
+        var proposal = ClarityProposalRule.Propose(spectrum, input.Basis).LeavingTheRestAs(input.Current ?? ClaritySettings.Default);
         ClarityGuardResult guard = null;
         ClarityProposal solved = null;
         ClarityLiftPrediction prediction = null;
@@ -318,7 +335,7 @@ public static class ClaritySuggest
         var middle = proposal.Deviations.Where(d => d.NominalHz >= ClarityProposalRule.MiddleLowHz && d.NominalHz <= ClarityProposalRule.MiddleHighHz)
             .Select(d => d.NominalHz).ToArray();
         bool atMost = !(k0 < 1.0 - 1e-9);
-        if (atMost) result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(current) };
+        if (atMost) result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(proposal.LeftAs.High) };
         if (region.Length == 0 || middle.Length == 0) return (null, result);
         result.Region = region; result.Middle = middle;
         var context = new BrightnessContext
@@ -342,9 +359,9 @@ public static class ClaritySuggest
         var solution = ClarityBrightnessSolve.Solve(model, context.Region, context.Middle, context.Current, shape, proposal.PresenceShortfallDb);
         result.Model = model; result.Solution = solution;
         if (solution.MostLiftDb < ClarityBrightnessSolve.LeastUsefulLiftDb)
-            result.Proposal = proposal with { Brightness = ClarityJudgement.CannotLiftItMeasurably, Proposed = proposal.Proposed.WithHigh(context.Current) };
+            result.Proposal = proposal with { Brightness = ClarityJudgement.CannotLiftItMeasurably, Proposed = proposal.Proposed.WithHigh(proposal.LeftAs.High) };
         else if (solution.Band.Equals(context.Current))
-            result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(context.Current) };
+            result.Proposal = proposal with { Brightness = ClarityJudgement.AtTheRulesMost, Proposed = proposal.Proposed.WithHigh(proposal.LeftAs.High) };
         else
         {
             result.Proposal = proposal with { Brightness = ClarityJudgement.Proposed, Proposed = proposal.Proposed.WithHigh(solution.Band) };
